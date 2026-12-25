@@ -256,6 +256,7 @@ test("offline permissions stay visible and disable changes with a reconnect expl
   await open(page);
   const bob = bobCard(page);
   await bob.locator(".su-permission-trigger").click();
+  await expect(bob.getByRole("switch")).toBeEnabled();
   await context.setOffline(true);
   await expect(
     page.getByText("You're offline. Showing saved copies. Reconnect to change access.", {

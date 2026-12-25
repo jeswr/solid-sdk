@@ -143,6 +143,35 @@ it("archives and labels notes offline, shows them so at once and saves them on r
   expect(toasts.success).toHaveBeenCalledWith("Changes you made offline were saved to your notes");
 });
 
+it("tries again by itself when the first request after a lost connection fails", async () => {
+  // The change used to stay on this device until the connection was lost and found once more.
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Trip", body: "<p>Bags</p>" }, false, "default");
+  });
+  await vi.waitFor(() => expect(titled(s, "Trip")?.etag).toBeTruthy());
+  const { url } = titled(s, "Trip") as { url: string };
+  await goOffline();
+  await act(async () =>
+    s.value.offlineChanges.queue([titled(s, "Trip") as never], { type: "archive" }),
+  );
+  const real = s.session.fetch as ReturnType<typeof vi.fn>;
+  const answer = real.getMockImplementation() as typeof fetch;
+  let failed = 0;
+  real.mockImplementation(async (input: string, init?: RequestInit) => {
+    if (!failed && String(input) === url) {
+      failed++;
+      throw new TypeError("Failed to fetch");
+    }
+    return answer(input, init);
+  });
+  await goOnline();
+  await vi.waitFor(() => expect(failed).toBe(1));
+  expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]), 5000);
+});
+
 it("leaves a note changed in the pod since alone and tells the person", async () => {
   const s = fixture();
   await s.mount();

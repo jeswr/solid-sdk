@@ -5,8 +5,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { formatDay } from "@/lib/dates";
 import { itemHref } from "../lib/links";
-import { KIND_LABELS, progressLabel, statusLabel, timesLabel } from "../lib/view";
+import { progressLabel } from "../lib/progress";
+import { KIND_LABELS, statusLabel, timesLabel } from "../lib/view";
 import { MediaCover } from "./cover";
+import { ProgressText } from "./progress";
 import { Stars } from "./stars";
 
 /** One item on a shelf: its cover, name and the one fact that matters there. */
@@ -40,8 +42,11 @@ export function PosterFact({ record, times }: { record: MediaRecord; times: numb
     );
   return (
     <span className="media-small">
-      {(data.status === "in-progress" && progressLabel(data)) ||
-        statusLabel(data.status, data.kind)}{" "}
+      {data.status === "in-progress" && progressLabel(data) ? (
+        <ProgressText data={data} />
+      ) : (
+        statusLabel(data.status, data.kind)
+      )}{" "}
       {often}
     </span>
   );
@@ -70,12 +75,13 @@ export function MediaRow({ record, times }: { record: MediaRecord; times: number
           <span className="media-small">
             {data.finished
               ? `Finished ${formatDay(data.finished)}`
-              : [
-                  statusLabel(data.status, data.kind),
-                  data.status === "in-progress" && progressLabel(data),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+              : statusLabel(data.status, data.kind)}
+            {data.status === "in-progress" && progressLabel(data) && (
+              <>
+                {" · "}
+                <ProgressText data={data} />
+              </>
+            )}
           </span>
         </span>
       </Link>

@@ -14,6 +14,7 @@ import {
   ErrorState,
   LoadingSkeleton,
   Toaster,
+  toast,
 } from "@jeswr/suite-ui";
 import {
   Album,
@@ -40,10 +41,11 @@ import {
 import { AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { decodeRef } from "@/lib/refs";
 import { normalizePathname } from "@/lib/route-params";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
 import { setDocumentTitle } from "@/shell/lib/document-title";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { takeHandedOver } from "../lib/browser/handed-over";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
 import { usePhotosSearchItems } from "../state/use-search-items";
@@ -97,7 +99,7 @@ function usePageName({ photos, albums }: Pick<ReturnType<typeof usePhotos>, "pho
     setDocumentTitle([...(name ? [name] : []), "Photos", "Solid Suite"].join(" · "));
   }, [name, pathname]);
 }
-function Chrome({ children }: { children: ReactNode }) {
+function Chrome({ session, children }: { session: PodSession; children: ReactNode }) {
   const photos = usePhotos();
   const { pathname } = usePageAddress();
   usePageName(photos);
@@ -105,12 +107,22 @@ function Chrome({ children }: { children: ReactNode }) {
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
+  const uploadNow = useRef(photos.upload);
+  const account = useRef(session);
   useEffect(() => {
+    let remove = true;
     try {
-      setStrip(localStorage.getItem("photos-remove-location") !== "false");
+      remove = localStorage.getItem("photos-remove-location") !== "false";
     } catch {
       /* Storage may be disabled. */
     }
+    setStrip(remove);
+    const { files, lost } = takeHandedOver(account.current);
+    if (files.length) uploadNow.current(files, remove);
+    if (lost)
+      toast.error("Your photos weren't uploaded, because the page loaded again.", {
+        action: { label: "Choose again", onClick: () => picker.current?.click() },
+      });
   }, []);
   const request = () => picker.current?.click();
   // biome-ignore lint/correctness/useExhaustiveDependencies: request only reads a ref
@@ -332,7 +344,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       keep={keep}
     >
       <ViewingProvider viewer={<LightboxScreen />}>
-        <Chrome>{children}</Chrome>
+        <Chrome session={session.session}>{children}</Chrome>
       </ViewingProvider>
     </PhotosProvider>
   );

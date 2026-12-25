@@ -36,6 +36,7 @@ import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file
 import { RecentView, SearchView } from "../src/apps/drive/components/views";
 import * as operations from "../src/apps/drive/lib/operations/operations";
 import { clearCopiedDriveItems, copyDriveItems } from "../src/apps/drive/state/clipboard";
+import * as documentWork from "../src/apps/drive/state/document-work";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 
 const ROOT = "https://pod.example/drive/";
@@ -154,6 +155,75 @@ describe("renaming in the listing", () => {
     expect(document.activeElement).toBe(at(C));
     expect(at(C).getAttribute(view === "list" ? "aria-selected" : "aria-pressed")).toBe("true");
     expect(rename).toHaveBeenCalledTimes(1);
+  });
+
+  // The message used to say the old name until the listing had been read again.
+  it("deletes a document that was just renamed under its new name", async () => {
+    vi.spyOn(documentWork, "renameDocument").mockResolvedValue(undefined);
+    const trash = vi.spyOn(operations, "trashItems").mockResolvedValue({ done: [], failed: [] });
+    const deck: BrowserItem = {
+      ...file("Untitled"),
+      url: "https://pod.example/slides/talk.ttl",
+      app: "slides",
+      etag: '"1"',
+    };
+    await mount(tree([deck]));
+    await start(deck);
+    await type("Seed swap");
+    await key(input(), "Enter");
+    await key(at(deck), "Delete");
+    await vi.waitFor(() => expect(trash).toHaveBeenCalled());
+    expect(trash.mock.calls[0]?.[2]).toMatchObject([{ url: deck.url, name: "Seed swap" }]);
+    trash.mockRestore();
+  });
+
+  describe("a document whose title arrives while its name is being edited", () => {
+    const pointer: BrowserItem = {
+      ...file("Harbour"),
+      url: `${ROOT}Harbour.shortcut.ttl`,
+    };
+    const known: BrowserItem = {
+      ...pointer,
+      name: "Harbour: a map",
+      app: "slides",
+      target: "https://pod.example/slides/talk.ttl",
+    };
+
+    // The rest of the name used to replace what had been typed so far.
+    it("keeps what is typed, and the caret where it is", async () => {
+      const save = vi.spyOn(documentWork, "renameDocument").mockResolvedValue(undefined);
+      const page = await mount(tree([pointer]));
+      await start(pointer);
+      await type("Seed");
+      input().setSelectionRange(4, 4);
+      await page.render(tree([known]));
+      expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(["Seed", 4, 4]);
+      await key(input(), "Enter");
+      await vi.waitFor(() =>
+        expect(save.mock.calls[0]?.slice(1)).toEqual(["slides", known.target, "Seed"]),
+      );
+    });
+
+    // Enter used to give the document its file's name.
+    it("changes nothing when nothing was typed", async () => {
+      const save = vi.spyOn(documentWork, "renameDocument").mockResolvedValue(undefined);
+      const page = await mount(tree([pointer]));
+      await start(pointer);
+      await page.render(tree([known]));
+      await key(input(), "Enter");
+      expect(input()).toBeNull();
+      expect(at(known).getAttribute("aria-busy")).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("takes a title that no file could have", async () => {
+      await mount(tree([pointer]));
+      await start(pointer);
+      await type("Before / after");
+      await key(input(), "Enter");
+      expect(input()).toBeNull();
+      expect(at(pointer).textContent).toContain("Before / after");
+    });
   });
 
   it("Escape and an unchanged name change nothing", async () => {

@@ -65,6 +65,8 @@ export const isGuessedEnding = ({ source, kind, status }: MediaEntry): boolean =
 function mediaContents(entry: MediaEntry): string {
   return JSON.stringify(
     Object.values(COLUMNS).map((key) => {
+      // When it was put on a shelf says nothing about the log itself.
+      if (key === "added") return null;
       const value = entry[key];
       return typeof value === "string" ? value.trim() || null : (value ?? null);
     }),
@@ -226,10 +228,27 @@ function mergeDuplicates(
     if (!target) continue;
     target.rating ??= entry.rating;
     target.review ??= entry.review;
+    Object.assign(target, missingDetails(target, entry));
+    target.added ??= entry.added;
   }
   return kept;
 }
 
+/** What another record of the same time through a work says that this one doesn't. */
+export function missingDetails(target: MediaEntry, entry: MediaEntry): Partial<MediaEntry> {
+  const { privateNote, season, progressTotal, progressUnit } = entry;
+  return {
+    ...(privateNote && !target.privateNote ? { privateNote } : {}),
+    ...(season !== undefined && target.season === undefined ? { season } : {}),
+    // A length below the place that was reached is of another edition.
+    ...(progressTotal !== undefined &&
+    target.progressTotal === undefined &&
+    (target.progressUnit === undefined || target.progressUnit === progressUnit) &&
+    (target.progress ?? 0) <= progressTotal
+      ? { progressTotal, progressUnit }
+      : {}),
+  };
+}
 function date(raw: string | undefined): string | undefined {
   if (!raw?.trim()) return undefined;
   const parts = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(raw.trim());
@@ -238,6 +257,18 @@ function date(raw: string | undefined): string | undefined {
     : "";
   if (!isMediaDate(value)) throw new TypeError("Invalid date");
   return value;
+}
+/**
+ * A day on which another service says it was added, as an instant. Noon in UTC is that same day
+ * nearly everywhere. A date that can't be read is left out, as the entry is worth more than it.
+ */
+function addedOn(raw: string | undefined): string | undefined {
+  try {
+    const day = date(raw);
+    return day && `${day}T12:00:00.000Z`;
+  } catch {
+    return undefined;
+  }
 }
 function number(raw: string | undefined): number | undefined {
   if (!raw?.trim()) return undefined;
@@ -335,10 +366,15 @@ export function parseLetterboxdCsv(
       review,
       repeatCount: rewatch === "yes" ? 1 : 0,
       source: "Letterboxd",
+      // The diary's date is the day it was logged, the watchlist's the day it was put on it.
+      added: addedOn(row.Date),
       origin,
     };
   });
 }
+/** Pages of the edition someone has; anything but a count is left out. */
+const pages = (raw: string | undefined) =>
+  /^[1-9]\d{0,5}$/.test(raw?.trim() ?? "") ? Number(raw) : undefined;
 /** Goodreads zero ratings mean unrated. Date Added is never treated as Date Read. */
 export function parseGoodreadsCsv(text: string): MediaImport {
   return parse(text, ["Title", "Author", "Exclusive Shelf"], (row) => {
@@ -371,6 +407,10 @@ export function parseGoodreadsCsv(text: string): MediaImport {
       review: row["My Review"]?.replace(/<br\s*\/?>/gi, "\n") || undefined,
       repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
       source: "Goodreads",
+      added: addedOn(row["Date Added"]),
+      progressTotal: pages(row["Number of Pages"]),
+      ...(pages(row["Number of Pages"]) ? { progressUnit: "page" as const } : {}),
+      privateNote: row["Private Notes"]?.replace(/<br\s*\/?>/gi, "\n") || undefined,
       origin: id ? `https://www.goodreads.com/book/show/${id}` : undefined,
     };
   });
@@ -405,6 +445,7 @@ export function parseStoryGraphCsv(text: string): MediaImport {
       review: row.Review || undefined,
       repeatCount: count === undefined ? undefined : Math.max(0, count - 1),
       source: "StoryGraph",
+      added: addedOn(row["Date Added"]),
     };
   });
 }
@@ -547,9 +588,11 @@ export function parseNetflixCsv(text: string): MediaImport {
     const first = days[0] as Viewing;
     const last = days.at(-1) as Viewing;
     const watching = daysBetween(last.day, latest) <= WATCHING_DAYS;
+    const season = /\d+/.exec(last.season ?? "")?.[0];
     add(last.row, {
       title,
       kind: "tv",
+      ...(season ? { season: Number(season) } : {}),
       started: first.day,
       progress: new Set(
         days.flatMap(({ season, episode }) => (season === last.season ? [episode] : [])),
@@ -581,6 +624,10 @@ const COLUMNS = {
   Cover: "cover",
   Source: "source",
   Address: "origin",
+  Season: "season",
+  "Progress total": "progressTotal",
+  "Private note": "privateNote",
+  Added: "added",
 } as const satisfies Record<string, keyof MediaEntry>;
 
 /** Spreadsheets run cells that start like a formula, so those get a leading apostrophe. */
@@ -619,6 +666,10 @@ function parseOwnCsv(text: string): MediaImport {
       cover: read("Cover"),
       source: read("Source"),
       origin: read("Address"),
+      season: number(read("Season")),
+      progressTotal: number(read("Progress total")),
+      privateNote: read("Private note"),
+      added: read("Added"),
     };
   };
   return parse(text, ["Title", "Kind", "Status"], map, true);

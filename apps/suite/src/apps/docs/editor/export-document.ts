@@ -9,10 +9,11 @@ import { exportMarkdown } from "../lib/convert/markdown";
 import { htmlDocument } from "../lib/convert/schema";
 import { normaliseImageDestination } from "../lib/editor/destination";
 import { contentsAsList } from "../lib/editor/page-parts";
+import { embedPageSetup, type PageSetup } from "../lib/editor/page-setup";
 import { documentScopedFetch, type ImageConsent, imageConsent } from "./document-fetch";
 import { baseExtensions } from "./extensions";
 import { imagePng } from "./image-blob";
-import { loadDocumentContent } from "./persistence";
+import { loadDocument } from "./persistence";
 
 export type DownloadFormat = "docx" | "md" | "html";
 /** `resource` is the exported document: images in its own container are read with credentials. */
@@ -46,6 +47,7 @@ export async function downloadDocument(
   session: PodSession,
   resource?: string,
   images: ImageConsent = imageConsent(session, () => resource),
+  page: PageSetup = {},
 ) {
   const leftOut = new Set<string>();
   const readImage = (src: string) => {
@@ -64,7 +66,10 @@ export async function downloadDocument(
         ? new Blob(
             [
               htmlDocument(
-                generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                embedPageSetup(
+                  generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                  page,
+                ),
                 title,
               ),
             ],
@@ -72,7 +77,7 @@ export async function downloadDocument(
               type: "text/html;charset=utf-8",
             },
           )
-        : await Packer.toBlob(await toDocx(json, readImage));
+        : await Packer.toBlob(await toDocx(json, readImage, page));
   const url = downloadBlobUrl(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -90,5 +95,6 @@ export async function downloadDocument(
 
 /** Use the editor's incarnation validation before reading cached or pending content. */
 export async function rowExportJson(resource: string, session: PodSession): Promise<JSONContent> {
-  return loadDocumentContent(resource, session);
+  return (await rowExport(resource, session)).json;
 }
+export const rowExport = (resource: string, session: PodSession) => loadDocument(resource, session);

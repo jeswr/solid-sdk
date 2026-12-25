@@ -491,7 +491,13 @@ export async function loadRange(
 export type EventWrite = (
   | { kind: "create"; url: string; data: CalendarEvent }
   | { kind: "update"; url: string; data: CalendarEvent; etag: string }
-  | { kind: "delete"; url: string; etag: string }
+  | {
+      kind: "delete";
+      url: string;
+      etag: string;
+      /** Where in Trash a copy goes before the event does (`trash.ts`). */
+      keep?: string;
+    }
 ) & { confirmation?: { etag: string | null } };
 /** Serial per resource; each queued intent remains visible when an older write fails. */
 export function eventMutations(

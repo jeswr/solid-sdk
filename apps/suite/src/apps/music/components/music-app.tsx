@@ -25,25 +25,39 @@ import {
   ListMusic,
   Music2,
   Settings2,
+  Share2,
   Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
+import { AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { useRoutePathname } from "@/lib/route-params";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { useShortcut } from "@/shell/shortcuts/provider";
 import { DOWNLOADED } from "../lib/collections";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { DownloadsProvider } from "../state/downloads-context";
 import { MusicProvider, useMusic } from "../state/music-context";
 import { PlayerProvider } from "../state/player-context";
+import { SharingProvider, useSharing } from "../state/sharing-context";
 import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
+import { useDownloadsKeepUp } from "./downloads";
 import { MusicPlayer } from "./player";
-import { CreatePlaylist } from "./playlist-dialogs";
+import { CreatePlaylist, NewPlaylist } from "./playlist-dialogs";
+import { CopyingStatus } from "./sharing-status";
 
+// The suite's list of shared things reads the inbox, for which the library doesn't wait.
+const SharedWithYou = lazy(() =>
+  import("./shared-with-you").then(
+    ({ SharedWithYou }) => ({ default: SharedWithYou }),
+    // Without a connection the rest of Music is still there.
+    () => ({ default: () => null }),
+  ),
+);
 const navigation = [
   ["Home", "/music", House],
   ["Songs", "/music/tracks", Music2],
@@ -53,9 +67,10 @@ const navigation = [
   ["Liked songs", "/music/liked", Heart],
   ["History", "/music/history", History],
 ] as const;
-function Sidebar() {
+function Sidebar({ session }: { session: PodSession }) {
   const pathname = useRoutePathname();
   const music = useMusic();
+  const { sharing, keeper } = useSharing();
   const downloaded = music.snapshot?.downloaded?.size
     ? playlistHref(smartId(music.storage, DOWNLOADED))
     : undefined;
@@ -105,10 +120,21 @@ function Sidebar() {
             >
               <Icon size={16} aria-hidden="true" />
               <span className="mus-truncate">{name}</span>
+              {sharing && keeper.folder(id) && (
+                <Share2
+                  size={14}
+                  className="mus-shared-mark"
+                  role="img"
+                  aria-label="Shared by you"
+                />
+              )}
             </Link>
           </li>
         ))}
       </ul>
+      <Suspense fallback={null}>
+        <SharedWithYou session={session} />
+      </Suspense>
       <div className="mus-sidebar-foot">
         <Settings />
       </div>
@@ -152,15 +178,52 @@ function Settings() {
     </Dialog>
   );
 }
-function Chrome({ children }: { children: ReactNode }) {
+/** The player listens for its own keys; here they are only named, for the list that `?` opens. */
+const NAMED = [
+  ["Space", "Play or pause"],
+  ["Shift+N", "Next song"],
+  ["Shift+P", "Previous song"],
+] as const;
+function NamedKey({ keys, label }: { keys: string; label: string }) {
+  useShortcut({
+    id: `music.${keys}`,
+    keys,
+    label,
+    group: "Music",
+    run() {},
+    when: () => false,
+  });
+  return null;
+}
+/** Inside the frame, which is where the shell listens for keys. */
+function Shortcuts() {
+  const music = useMusic();
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <AppShortcuts
+        group="Music"
+        shortcuts={[
+          ["c", "New playlist", () => setCreating(true), Boolean(music.snapshot) && !creating],
+        ]}
+      />
+      {NAMED.map(([keys, label]) => (
+        <NamedKey key={keys} keys={keys} label={label} />
+      ))}
+      <NewPlaylist open={creating} onOpenChange={setCreating} />
+    </>
+  );
+}
+function Chrome({ session, children }: { session: PodSession; children: ReactNode }) {
   const pathname = useRoutePathname();
   const music = useMusic();
   useMusicSearchItems();
+  useDownloadsKeepUp();
   return (
     <AppFrame
       app="music"
       flush
-      sidebar={<Sidebar />}
+      sidebar={<Sidebar session={session} />}
       search={{
         placeholder: "Search in Music",
         action: "/music/search",
@@ -168,9 +231,11 @@ function Chrome({ children }: { children: ReactNode }) {
         suggest: true,
       }}
     >
+      <Shortcuts />
       <div className="mus-frame-body">
         <div className="mus-content">
           <AddingStatus />
+          <CopyingStatus />
           {music.snapshot?.offline && (
             <p role="status" className="mus-offline">
               <CloudOff size={16} aria-hidden="true" />
@@ -225,9 +290,11 @@ function SessionGate({ children }: { children: ReactNode }) {
     >
       <MusicProvider session={state.session}>
         <PlayerProvider session={state.session}>
-          <AddMusicProvider>
-            <Chrome>{children}</Chrome>
-          </AddMusicProvider>
+          <SharingProvider session={state.session}>
+            <AddMusicProvider>
+              <Chrome session={state.session}>{children}</Chrome>
+            </AddMusicProvider>
+          </SharingProvider>
         </PlayerProvider>
       </MusicProvider>
     </DownloadsProvider>

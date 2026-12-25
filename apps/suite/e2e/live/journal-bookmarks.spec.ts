@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Browser, Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { podUrl } from "./origins";
-import { expect, logIn, newContext, register, settled, test } from "./people";
+import { expect, logIn, newContext, podTrouble, register, settled, test } from "./people";
 
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string | RegExp) =>
@@ -144,6 +144,8 @@ test("Journal brings in another app's file, photo and all", async ({ page }) => 
   await expect(reader.getByRole("img")).toBeVisible();
   await button(page, "Close").click();
   const wordless = page.locator(".jn-entry").filter({ hasText: /^Photo/ });
+  // A photo loads once its entry is near the screen, which on a phone takes some scrolling.
+  await wordless.scrollIntoViewIfNeeded();
   await expect(wordless.getByRole("img")).toBeVisible();
   await importing();
   await expect(dialog.getByRole("status")).toContainText("Nothing new to import.");
@@ -199,16 +201,17 @@ test("a link is still saved when the page reloads before the server has it", asy
   const row = main(page).locator(".bkm-item").filter({ hasText: "Slow roses" });
   const files = /\/bookmarks\/[^/]+$/;
   let held = 0;
-  await page.route(files, async (route) => {
-    if (route.request().method() !== "PUT") return route.fallback();
-    held++; // Never answered: the reload cuts it off.
+  await podTrouble(page, ({ method, url }) => {
+    if (method !== "PUT" || !files.test(url)) return undefined;
+    held++;
+    return new Promise(() => {}); // Never answered: the reload cuts it off.
   });
   await input.fill("https://example.org/slow-roses #garden");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(row).toHaveCount(1);
   await expect.poll(() => held).toBeGreaterThan(0);
   await page.reload();
-  await page.unroute(files);
+  await podTrouble(page);
   await expect(row).toHaveCount(1, { timeout: 20_000 });
   await expect(row).toContainText("#garden");
   // It is in the pod now, once, and nothing is left to save.

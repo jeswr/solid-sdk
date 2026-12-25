@@ -3,6 +3,7 @@
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
+import { ContactsModel } from "../src/apps/contacts/lib/model";
 import { openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
@@ -17,6 +18,7 @@ import {
   GROUPS,
   INDEX,
   MemoryIntentStorage,
+  MemoryPod,
   PEOPLE,
   PM,
   ROOT,
@@ -549,6 +551,19 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     await expect(runner.run(journal, create)).rejects.toBeInstanceOf(PartialWriteError);
     expect(journal.list()[0]?.completed).toContain(plan.document.url);
     await runner.run(journal, journal.list()[0] as Intent);
+    expect(storage.length).toBe(0);
+  });
+
+  it("makes the address book that an earlier version had begun, also when a list it made is gone", async () => {
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "<#me> <https://example.org/p> <https://example.org/o> .");
+    const storage = new MemoryIntentStorage();
+    const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    const intent = newIntent("book", BOOK, INDEX);
+    intent.completed = [PEOPLE];
+    journal.put(intent);
+    await new IntentRunner(new ContactsModel(pod.fetch, ROOT), WEBID, vi.fn()).run(journal, intent);
+    expect([PEOPLE, GROUPS, BOOK].every((url) => pod.files.has(url))).toBe(true);
     expect(storage.length).toBe(0);
   });
 

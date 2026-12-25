@@ -68,7 +68,7 @@ test("a recipe shared with someone opens for them, picture and all, and they kee
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await button(dialog, "Add").click();
+  await button(dialog, "Share").click();
   await expect(dialog.getByRole("listitem").filter({ hasText: bob.person.name })).toBeVisible();
   await button(dialog, "Copy link").click();
   const link = await page.evaluate(() => navigator.clipboard.readText());

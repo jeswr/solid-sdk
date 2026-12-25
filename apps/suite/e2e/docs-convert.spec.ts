@@ -7,6 +7,8 @@ import { openArrayBuffer } from "mammoth/lib/zipfile.js";
 import { seedDemoSession } from "./demo-session";
 
 async function audit(page: Page) {
+  // A new document gets its own address once it is saved, and its title a moment later.
+  await expect(page).toHaveTitle(/\S/);
   const results = await new AxeBuilder({ page }).analyze();
   expect(
     results.violations.filter((item) => ["serious", "critical"].includes(item.impact ?? "")),
@@ -172,6 +174,7 @@ test("PDF document (.pdf) offers help and the print stylesheet hides the shell",
   }));
   expect(widths.page).toBeCloseTo(widths.parent ?? 0, 0);
   await page.emulateMedia({ media: "screen" });
+  await expect(page).toHaveURL(/\/docs\/d\//);
   await audit(page);
 });
 

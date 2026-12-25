@@ -5,7 +5,16 @@ import { readFile } from "node:fs/promises";
 import { type Locator, type Page, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, sheetCsv, signedIn } from "./people";
+import {
+  expect,
+  PHONE,
+  pageErrors,
+  type SignedIn,
+  settled,
+  sheetCsv,
+  sheetMenu,
+  signedIn,
+} from "./people";
 
 /** How long the other person may wait for something to appear, with a slow machine's margin. */
 const SOON = 15_000;
@@ -48,16 +57,15 @@ const said = (csv: string) => csv.replace(/,+(?=\r\n|$)/g, "").trim();
 const shows = (on: Page, csv: string, timeout = SOON) =>
   expect.poll(async () => said(await sheetCsv(on)), { timeout, intervals: [500] }).toBe(said(csv));
 async function choose(on: Page, menu: string, ...items: string[]) {
-  await on
-    .getByRole("navigation", { name: "Spreadsheet menus" })
-    .getByRole("button", { name: menu, exact: true })
-    .click();
-  // By key: a mouse that jumps from one menu to the next in no time closes the second.
-  for (const name of items)
-    await on
+  await sheetMenu(on, menu);
+  for (const name of items) {
+    const item = on
       .getByRole("menuitem", { name, exact: true })
-      .or(on.getByRole("menuitemcheckbox", { name, exact: true }))
-      .press("Enter");
+      .or(on.getByRole("menuitemcheckbox", { name, exact: true }));
+    // By key: a mouse that jumps from one menu to the next in no time closes the second.
+    if (PHONE) await item.click();
+    else await item.press("Enter");
+  }
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -82,9 +90,8 @@ test.beforeAll(async ({ browser }) => {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await hers.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
     dialog.getByRole("listitem").filter({ hasText: bob.person.name }).getByRole("combobox"),
   ).toContainText("Editor");
@@ -158,7 +165,7 @@ test("undo takes back only what that person did", async () => {
 
 /** What a person's screen would save as an Excel file: how A1 looks, and how wide A is. */
 async function firstCell(on: Page) {
-  await on.getByRole("button", { name: "File", exact: true }).click();
+  await sheetMenu(on, "File");
   const [download] = await Promise.all([
     on.waitForEvent("download"),
     on.getByRole("menuitem", { name: "Download as Excel (.xlsx)", exact: true }).click(),
@@ -235,6 +242,9 @@ test("a comment, its reply and its end reach the other while the spreadsheet sta
   await expect(theirs).toContainText("For both", { timeout: SOON });
   await panel.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(theirs).toContainText("Resolved", { timeout: SOON });
+  // They cover the cells on a phone.
+  for (const on of [hers, his])
+    await on.getByRole("button", { name: "Close comments", exact: true }).click();
 });
 
 test("what someone writes without a connection arrives when they are back", async () => {

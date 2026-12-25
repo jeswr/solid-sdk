@@ -85,6 +85,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     }
     case "events":
       return item === "index.ttl" ? page(query("/events", "event", encodeRef(url))) : page();
+    case "forms":
+      return direct && url.endsWith(".ttl") ? page(query("/forms", "form", section)) : page();
     case "health":
       return page(healthHref(iri, `${storageUrl}health/`));
     case "journal":
@@ -92,6 +94,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "mail":
       return item === "threads" ? page(`/mail/t/${encodeRef(iri)}`) : page();
     case "media":
+      if (section === "lists" && item?.endsWith(".ttl"))
+        return page(query("/media/list", "ref", url));
       return direct ? page(query("/media/item", "ref", url)) : page();
     case "money":
       if (section === "categories.ttl" && iri.includes("#")) return page(categoryHref(iri));
@@ -107,6 +111,8 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
       return section === "places" && item
         ? page(query("/places", "place", item.replace(/\.ttl$/u, "")))
         : page();
+    case "publish":
+      return item === "site.ttl" ? page(query("/publish", "site", section)) : page();
     case "recipes":
       return direct ? page(`/recipes?recipe=${encodeRef(url)}`) : page();
     case "sheets": {
@@ -137,6 +143,7 @@ const SHARED_PAGES: readonly (readonly [layout: RegExp, page: (url: string) => s
   [/\/notes\/(?:archive\/)?[^/]+\.ttl$/, (url) => `/notes/n/${encodeRef(url)}`],
   [/\/photos\/albums\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/a/${encodeRef(url)}`],
   [/\/photos\/items\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/p/${encodeRef(`${url}#it`)}`],
+  [/\/music\/shared\/[A-Za-z0-9-]{16,64}\/$/, (url) => `/music/shared/${encodeRef(url)}`],
   // Forms names every form it makes `#form` in its own file.
   [/\/forms\/[^/]+\.ttl$/, (url) => query("/forms/f", "form", `${url}#form`)],
 ];

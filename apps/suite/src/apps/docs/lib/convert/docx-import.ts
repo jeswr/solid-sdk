@@ -7,6 +7,7 @@ import { normaliseImageDestination } from "../editor/destination";
 import { imageAlignment } from "../editor/image-figure";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
 import { DocxImportError, stripUnsupported } from "./docx-inspect";
+import { readMargins } from "./docx-margins";
 import { type DocxBlockMetadata, identifyDocxBlocks } from "./docx-metadata";
 import { readNumbering } from "./docx-numbering";
 import { docxParts, openDocx, readable, readWordPart, TOO_LARGE } from "./docx-parts";
@@ -268,12 +269,11 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
       skipped: embedded.skipped,
     };
   }
-  const { inspected, identified } = await readable(async () => {
+  const { inspected, identified, page } = await readable(async () => {
     const parts = await docxParts(archive);
-    const inspected = stripUnsupported(await readWordPart(archive, parts.document));
-    for (const margin of parts.margins)
-      if (/<w:(?:t|drawing|pict)[ >]/.test(await readWordPart(archive, margin)))
-        reportSkipped(inspected.skipped, "Headers and footers");
+    const document = await readWordPart(archive, parts.document);
+    const inspected = stripUnsupported(document);
+    const page = await readMargins(archive, parts, document, inspected.skipped);
     reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
     const styles = archive.exists(parts.styles) ? await readWordPart(archive, parts.styles) : "";
     const numbering = readNumbering(
@@ -286,7 +286,7 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     const identified = identifyDocxBlocks(inspected.xml, styles, numbering);
     archive.write(parts.document, identified.xml);
     archive.write(parts.styles, identified.styles);
-    return { inspected, identified };
+    return { inspected, identified, page };
   });
   const { images, take } = pictures();
   const styleMap = [...DOCX_STYLE_MAP];
@@ -312,8 +312,6 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
   options.progress({ completed: 0, total: images.length });
   for (const [index, image] of images.entries()) {
     const contentType = pictureType(image.data, image.contentType);
-    // A picture whose data is missing is already reported, and not in the HTML.
-    if (!html.includes(image.placeholder)) continue;
     if (contentType) {
       const { src } = await uploadImage({ data: image.data, contentType }, options);
       html = html.replaceAll(image.placeholder, src);
@@ -329,6 +327,7 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
   return {
     html: sanitiseImport(figures(tidyDocx(html, inspected.skipped)), inspected.skipped),
     skipped: inspected.skipped,
+    page,
   };
 }
 

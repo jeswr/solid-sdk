@@ -38,7 +38,7 @@ describe("storage capabilities", () => {
       capabilityRows(demoCapabilities)
         .filter((row) => row.value === "Yes")
         .map((row) => row.key),
-    ).toEqual(["accessRequests", "trash", "move"]);
+    ).toEqual(["accessRequests", "trash", "publicLinks", "move"]);
     expect(
       capabilityRows({ ...demoCapabilities, serverSearch: true }).find(
         (row) => row.key === "serverSearch",

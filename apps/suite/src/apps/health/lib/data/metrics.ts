@@ -150,6 +150,9 @@ const EDITED = " (edited in Health)";
 export const editedSource = (source: string) => `${source}${EDITED}`;
 /** Whether an imported reading was corrected since: its file no longer has the last word. */
 export const isEdited = ({ source }: Pick<Measurement, "source">) => source.endsWith(EDITED);
+/** The device or file that a reading came from; for a corrected one, the one that recorded it. */
+export const recordedBy = (entry: Pick<Measurement, "source">) =>
+  isEdited(entry) ? entry.source.slice(0, -EDITED.length) : entry.source;
 /** Kept as the note of a reading from a file that gives its day alone. */
 export const NO_TIME = "Time not recorded";
 /** Noon of a day's total from a file, the only sign that the file gave no time for it. */
@@ -182,7 +185,7 @@ export function oneSourceADay(
     const sources = days.get(day) ?? new Map<string, { total: number; own: Measurement[] }>();
     days.set(day, sources);
     // A corrected reading is still one of those its device or file gave.
-    const source = isEdited(entry) ? entry.source.slice(0, -EDITED.length) : entry.source;
+    const source = recordedBy(entry);
     const found = sources.get(source) ?? { total: 0, own: [] };
     sources.set(source, found);
     found.total += entry.value;

@@ -121,7 +121,7 @@ describe("Tasks shared-project polling", () => {
       throw new TypeError("Failed to fetch");
     };
     await cache.loadTasks(project, true);
-    expect(list()).toEqual(before);
+    expect(list()).toEqual({ ...before, refreshing: false });
     pod.intercept = undefined;
     cache.readFailedAgain();
     await vi.waitFor(() =>

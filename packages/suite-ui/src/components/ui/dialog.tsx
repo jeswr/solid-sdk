@@ -5,15 +5,23 @@
 import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type * as React from "react";
+import { type BackLayerProps, useBackLayerRoot } from "../../lib/back-layer.js";
 import { DensityProvider, useDensity } from "../../lib/density.js";
 import { cn } from "../../lib/utils.js";
 import { Button } from "./button.js";
 import { IconButton } from "./icon-button.js";
 
-function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+function Dialog({
+  open,
+  defaultOpen,
+  onOpenChange,
+  backLayer,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Root> & BackLayerProps) {
+  const layer = useBackLayerRoot({ open, defaultOpen, onOpenChange, backLayer }, true);
   return (
     <DensityProvider>
-      <DialogPrimitive.Root data-slot="dialog" {...props} />
+      <DialogPrimitive.Root data-slot="dialog" {...props} {...layer} />
     </DensityProvider>
   );
 }

@@ -20,7 +20,7 @@ import {
 } from "@jeswr/suite-ui";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type Ref, useId, useState } from "react";
+import { type ReactNode, type Ref, useId, useState } from "react";
 import { type MusicTrack, matcher } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import { playlistHref } from "../lib/navigation";
@@ -33,9 +33,33 @@ import { useUnsaved } from "./unsaved";
 
 export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
   const music = useMusic();
+  const [open, setOpen] = useState(false);
+  return (
+    <NewPlaylist open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        {compact ? (
+          <IconButton label="New playlist" variant="ghost" disabled={!music.snapshot}>
+            <Plus size={18} aria-hidden="true" />
+          </IconButton>
+        ) : (
+          <Button disabled={!music.snapshot}>
+            <Plus size={16} aria-hidden="true" />
+            New playlist
+          </Button>
+        )}
+      </DialogTrigger>
+    </NewPlaylist>
+  );
+}
+/** The dialog that makes a playlist, and what opens it, if anything but a key does. */
+export function NewPlaylist({
+  open,
+  onOpenChange: setOpen,
+  children,
+}: ControlledDialog & { children?: ReactNode }) {
+  const music = useMusic();
   const router = useRouter();
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,18 +75,7 @@ export function CreatePlaylist({ compact = false }: { compact?: boolean }) {
         }
       }}
     >
-      <DialogTrigger asChild>
-        {compact ? (
-          <IconButton label="New playlist" variant="ghost" disabled={!music.snapshot}>
-            <Plus size={18} aria-hidden="true" />
-          </IconButton>
-        ) : (
-          <Button disabled={!music.snapshot}>
-            <Plus size={16} aria-hidden="true" />
-            New playlist
-          </Button>
-        )}
-      </DialogTrigger>
+      {children}
       <DialogContent className="mus-dialog">
         <DialogHeader>
           <DialogTitle>New playlist</DialogTitle>
@@ -418,7 +431,8 @@ export function AddToPlaylist({
             <DialogHeader>
               <DialogTitle>Add to playlist</DialogTitle>
               <DialogDescription>
-                Choose a playlist for {several ? `these ${trackIds.length} songs` : "this song"}.
+                {playlists.length ? "Choose a playlist for" : "Name a playlist for"}{" "}
+                {several ? `these ${trackIds.length} songs` : "this song"}.
               </DialogDescription>
             </DialogHeader>
             {naming ? (

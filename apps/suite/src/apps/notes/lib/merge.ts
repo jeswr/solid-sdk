@@ -3,7 +3,8 @@
  * Three-way merge of one note edited in two places: `base` is what both started from, `mine` what
  * was typed here and `theirs` what the pod holds now. Paragraphs and list items are the units, and
  * an item's words, its tick and its level are separate, so ticks from two phones both survive.
- * Undefined when both changed the same words: only a person can choose between those.
+ * Undefined when both changed the same words: only a person can choose between those. Once they
+ * chose their own (`mineWins`), it takes theirs there and still keeps the rest of both.
  */
 export interface MergeableNote {
   readonly title: string;
@@ -217,7 +218,12 @@ function origins(base: readonly Unit[], next: readonly Unit[]): number[] | undef
 
 const choose = <T>(base: T, mine: T, theirs: T): T => (mine === base ? theirs : mine);
 
-function mergeBody(base: string, mine: string, theirs: string): string | undefined {
+function mergeBody(
+  base: string,
+  mine: string,
+  theirs: string,
+  mineWins: boolean,
+): string | undefined {
   if (mine === theirs || theirs === base) return mine;
   if (mine === base) return theirs;
   if (typeof window === "undefined") return undefined;
@@ -245,6 +251,8 @@ function mergeBody(base: string, mine: string, theirs: string): string | undefin
   const [order, other] = sides[0].reordered ? sides : [sides[1], sides[0]];
   const orderFrom = order.from as number[];
   const otherFrom = other.from as number[];
+  const mineWords = (unit: Unit, counterpart: Unit) =>
+    (order === sides[0] ? unit : counterpart).key;
   type Row = { unit: Unit; origin: number };
   const rows: Row[] = [];
   /** Where each unit of the other side went in `rows`, for what comes after it there. */
@@ -273,9 +281,13 @@ function mergeBody(base: string, mine: string, theirs: string): string | undefin
       continue;
     }
     const counterpart = other.list[at] as Unit;
-    if (unit.key !== before.key && counterpart.key !== before.key && unit.key !== counterpart.key)
-      return undefined;
-    const words = choose(before.key, unit.key, counterpart.key) === unit.key ? unit : counterpart;
+    const clash =
+      unit.key !== before.key && counterpart.key !== before.key && unit.key !== counterpart.key;
+    if (clash && !mineWins) return undefined;
+    const chosen = clash
+      ? mineWords(unit, counterpart)
+      : choose(before.key, unit.key, counterpart.key);
+    const words = chosen === unit.key ? unit : counterpart;
     const row = {
       unit: {
         ...words,
@@ -305,10 +317,16 @@ export function mergeNotes(
   base: MergeableNote,
   mine: MergeableNote,
   theirs: MergeableNote,
+  mineWins = false,
 ): { title: string; body: string; labels: string[] } | undefined {
-  if (mine.title !== base.title && theirs.title !== base.title && mine.title !== theirs.title)
+  if (
+    !mineWins &&
+    mine.title !== base.title &&
+    theirs.title !== base.title &&
+    mine.title !== theirs.title
+  )
     return undefined;
-  const body = mergeBody(base.body, mine.body, theirs.body);
+  const body = mergeBody(base.body, mine.body, theirs.body, mineWins);
   if (body === undefined) return undefined;
   const removed = new Set(base.labels.filter((label) => !mine.labels.includes(label)));
   const added = mine.labels.filter((label) => !base.labels.includes(label));

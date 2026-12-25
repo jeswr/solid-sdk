@@ -56,7 +56,7 @@ const PARTIAL = "Some events you host couldn't be read, so they may be missing."
 
 /**
  * Loads the layer after everything else: `first` are the reads the first view waits for. Each new
- * `revision` reads it again, with what was there still shown.
+ * `revision` reads it again, with what was there still shown; while it is `hidden`, once it is not.
  */
 export function useHostedEvents(
   storageUrl: string,
@@ -65,12 +65,14 @@ export function useHostedEvents(
     ready,
     online,
     revision,
+    hidden,
     colour,
     first,
   }: {
     ready: boolean;
     online: boolean;
     revision: number;
+    hidden: boolean;
     colour: string | undefined;
     first: () => Iterable<Promise<unknown>>;
   },
@@ -82,6 +84,8 @@ export function useHostedEvents(
   });
   const latest = useRef({ items: state.items, online, first });
   latest.current = { items: state.items, online, first };
+  const [wanted, setWanted] = useState(revision);
+  if (!hidden && wanted !== revision) setWanted(revision);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a revision, or being online again, asks for another reading
   useEffect(() => {
     if (!ready) return;
@@ -105,7 +109,7 @@ export function useHostedEvents(
     return () => {
       live = false;
     };
-  }, [track, ready, online, revision]);
+  }, [track, ready, online, wanted]);
   return useMemo(
     () => ({
       ...state,

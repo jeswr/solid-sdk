@@ -20,6 +20,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
+import { useCreateIntent } from "@/shell/create-intent";
 import { formParam, TRASH } from "../lib/form-url";
 import { atAddress, hasClosed } from "../lib/questions";
 import { type FormTemplate, templates } from "../lib/templates";
@@ -95,6 +96,14 @@ export function FormsHome() {
 function FormsList() {
   const { status, entries, skipped, library, reload } = useForms();
   const { make, making } = useMakeForm();
+  // Asked for from the palette or the app launcher.
+  useCreateIntent({
+    form: () => {
+      if (!library) return false;
+      void make();
+      return true;
+    },
+  });
   const [sharing, setSharing] = useState<FormEntry>();
   const heading = useRef<HTMLHeadingElement>(null);
   const deleting = useDeleteForm(() => heading.current?.focus());

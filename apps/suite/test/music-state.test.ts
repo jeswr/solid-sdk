@@ -30,6 +30,7 @@ import {
 } from "../src/apps/music/lib/model";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -100,7 +101,13 @@ async function fixture(
     reset: async () => {},
   };
   const view = await mount(
-    h(MusicProvider, { session, children: h(PlayerProvider, { session, children: child }) }),
+    h(MusicProvider, {
+      session,
+      children: h(PlayerProvider, {
+        session,
+        children: h(SharingProvider, { session, children: child }),
+      }),
+    }),
   );
   return { pod, tracks, view };
 }
@@ -184,7 +191,7 @@ it("refetches after a 412, reports the conflict, and refreshes for pod events", 
   await act(async () => music.like(tracks[0] as string, true));
   await settled();
   expect(music.snapshot?.library.tracks[0]?.loved).toBe(false);
-  expect(music.notice).toContain("changed elsewhere");
+  expect(music.notice).toContain("changed somewhere else");
   const dataset = new Store();
   new Track(`${musicRoot(root)}tracks/new.ttl#it`, dataset).stampType().title = "New song";
   await act(async () =>
@@ -287,7 +294,7 @@ it.each([
   expect(writes).toBe(1);
   expect(music.snapshot?.playlists[0]?.tracks).toEqual(tracks);
   expect(listPlaylists(await loadLibrary(pod.fetch, root))[0]?.tracks).toEqual(tracks);
-  expect(music.notice).toContain("Queued song moves and removals were cancelled");
+  expect(music.notice).toContain("other moves and removals in this playlist were not made");
   rejectMove = false;
   await act(async () => {
     void music.edit(music.snapshot?.playlists[0] as MusicPlaylist, { kind: "remove", position: 1 });
@@ -357,7 +364,7 @@ it("returns a committed playlist and retains it when subsequent GETs fail, then 
   });
   expect(created).toBeDefined();
   expect(music.snapshot?.playlists.find((p) => p.id === created)?.name).toBe("Committed once");
-  expect(music.notice).toContain("refresh Music to retry");
+  expect(music.notice).toContain("couldn’t be loaded");
   expect(mocks.error).not.toHaveBeenCalled();
   await act(async () => music.refresh());
   expect(music.status).toBe("error");
@@ -384,7 +391,7 @@ it("reports a committed like with pending mirror work and repairs it on refresh"
   await act(async () => music.like(tracks[0] as string, true));
   await settled();
   expect(music.snapshot?.library.tracks[0]?.loved).toBe(true);
-  expect(music.notice).toContain("Playlist synchronization is pending");
+  expect(music.notice).toContain("Your Liked songs are saved");
   fail = false;
   await act(async () => music.refresh());
   expect(
@@ -531,8 +538,8 @@ it.each([
   await act(async () => music.refresh());
   mocks.error.mockClear();
   await submitDetails();
-  expect(music.notice).toContain("changed elsewhere");
-  expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("changed elsewhere"));
+  expect(music.notice).toContain("changed somewhere else");
+  expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("changed somewhere else"));
   expect(
     listPlaylists(await loadLibrary(pod.fetch, root))[0]?.[
       field === "Name" ? "name" : "description"

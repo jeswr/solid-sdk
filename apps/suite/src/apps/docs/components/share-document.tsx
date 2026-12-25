@@ -2,6 +2,7 @@
 "use client";
 import { encodeRef } from "@/lib/refs";
 import { DriveShareDialog, type DriveShareDialogProps } from "../../drive/components/drive-share";
+import { sharingSaved } from "../hooks/use-shared-label";
 import {
   applyDocumentSharing,
   documentGroupTargets,
@@ -17,8 +18,9 @@ export function ShareDocument({
   url,
   title,
   collabNote,
+  onSaved = () => {},
   ...props
-}: { url: string; title: string } & Pick<
+}: { url: string; title: string; onSaved?: (() => void) | undefined } & Pick<
   DriveShareDialogProps,
   "session" | "collabNote" | "disabledReason" | "onClose" | "onCloseAutoFocus"
 >) {
@@ -33,7 +35,10 @@ export function ShareDocument({
       scopedEditor={false}
       apply={applyDocumentSharing}
       groupTargets={documentGroupTargets}
-      onSaved={() => {}}
+      onSaved={() => {
+        sharingSaved(props.session, url);
+        onSaved();
+      }}
     />
   );
 }

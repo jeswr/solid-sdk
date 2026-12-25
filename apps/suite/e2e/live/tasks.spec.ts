@@ -2,7 +2,17 @@
 // Tasks where the server matters: two people in one project, and changes made offline.
 import { type Locator, type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import {
+  expect,
+  PHONE,
+  pageErrors,
+  quickAdd,
+  type SignedIn,
+  settled,
+  shareProject,
+  sidebar,
+  signedIn,
+} from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
@@ -10,7 +20,7 @@ test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
 const task = (page: Page, title: string) =>
   page.getByRole("main").getByRole("link", { name: title, exact: true });
 async function add(page: Page, title: string) {
-  await page.keyboard.press("q");
+  await quickAdd(page);
   const input = page.getByRole("textbox", { name: "Task title", exact: true });
   await input.fill(title);
   await input.press("Enter");
@@ -22,13 +32,23 @@ const complete = (page: Page, title: string) =>
   page
     .getByRole("main")
     .getByRole("checkbox", { name: `Complete '${title}'` })
+    // Its label is larger than the box, for a finger, and is what a click lands on.
+    .locator("xpath=..")
     .click();
 const details = (page: Page) => page.locator(".tsk-detail");
+/** Back to the list, which a task's details cover on a phone. */
+const closeDetails = (page: Page) =>
+  PHONE
+    ? details(page).getByRole("button", { name: "Back", exact: true }).click()
+    : page.keyboard.press("Escape");
 async function rename(page: Page, from: string, to: string) {
   await task(page, from).click();
   const title = details(page).getByRole("textbox", { name: "Task title", exact: true });
+  // Until then the field is still the one of the task that was open before.
+  await expect(title).toHaveValue(from);
   await title.fill(to);
   await title.press("Enter");
+  if (PHONE) await closeDetails(page);
   await expect(task(page, to)).toBeVisible();
 }
 /** The first opening makes the Inbox and its private folders, over a hundred requests in turn. */
@@ -40,6 +60,7 @@ async function openInbox(page: Page) {
 }
 async function newProject(page: Page, name: string) {
   await openInbox(page);
+  await sidebar(page);
   await page.getByRole("button", { name: "New project", exact: true }).click();
   await page.getByLabel("New project name", { exact: true }).fill(name);
   await page.getByLabel("New project name", { exact: true }).press("Enter");
@@ -66,14 +87,13 @@ test.describe("two people in one project", () => {
 
   /** Alice shares the open project with Bob as an editor, and he opens the link she copies. */
   async function shareWithBob(page: Page): Promise<Page> {
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareProject(page);
     const dialog: Locator = page.getByRole("dialog", { name: /^Share / });
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(bob.person.webId);
     await picker.press("Enter");
-    await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-    await page.getByRole("option", { name: "Editor", exact: true }).click();
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(
       dialog
         .getByRole("region", { name: "People with access", exact: true })
@@ -107,10 +127,10 @@ test.describe("two people in one project", () => {
         .getByRole("combobox");
       await people.fill(bob.person.webId);
       await people.press("Enter");
+      await closeDetails(page);
       await expect(
         page.getByRole("main").getByRole("img", { name: `Assigned to ${bob.person.name}` }),
       ).toBeVisible();
-      await page.keyboard.press("Escape");
       await settled(page);
     });
     await test.step("Bob sees it is his, and completes it", async () => {
@@ -154,6 +174,7 @@ test.describe("two people in one project", () => {
     await notes.fill("Use the long ladder");
     await notes.blur();
     await settled(theirs);
+    if (PHONE) await closeDetails(theirs);
     await rename(theirs, "Book the van", "Book two vans");
     await settled(theirs);
     await alice.context.setOffline(false);

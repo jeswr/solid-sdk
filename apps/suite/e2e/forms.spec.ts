@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
+import { historySettled } from "./history";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -387,6 +388,7 @@ test("a form with a last day closes by itself", async ({ page }) => {
   const link = await dialog.getByLabel("Link to send people", { exact: true }).inputValue();
   await expect(dialog.getByText(/Open to anyone until/)).toBeVisible();
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await list(page);
   const card = page
     .getByRole("listitem")

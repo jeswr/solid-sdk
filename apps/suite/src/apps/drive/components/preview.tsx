@@ -48,7 +48,6 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { useOnline } from "@/shell/lib/use-online";
 import type { PodSession } from "../../../lib/session/pod-session";
 import type { DriveClient, DriveItem } from "../lib/client/client";
@@ -723,7 +722,6 @@ export function PreviewDialog() {
     return () => clearTimeout(timer);
   }, [client, preview, status]);
   const open = preview !== undefined;
-  useBackLayer(open, () => setPreview(undefined));
   useEffect(() => {
     if (open) return () => forgetPictures(client);
   }, [client, open]);
@@ -748,7 +746,7 @@ export function PreviewDialog() {
     setPreview({ ...preview, index: preview.index + delta });
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && setPreview(undefined)}>
+    <Dialog open backLayer onOpenChange={(open) => !open && setPreview(undefined)}>
       <DialogContent
         className="drv-preview-dialog"
         onEscapeKeyDown={(event) => {

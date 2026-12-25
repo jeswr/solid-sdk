@@ -15,7 +15,7 @@ import {
   WorkbookCollaboration,
   workbookMirrorName,
 } from "../src/apps/sheets/lib/collaboration/persistence";
-import type { Snapshot } from "../src/apps/sheets/lib/contract";
+import { type Snapshot, WorkbookPartialSaveError } from "../src/apps/sheets/lib/contract";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { settleCopies } from "../src/lib/session/device-databases";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
@@ -1231,7 +1231,41 @@ it.each([
     expect(merged?.snapshot.sheets).toEqual(canes.sheets);
     // A file from before there was a log says nothing of it.
     expect(runtimes[0].stamp(snapshot)).toBe(snapshot);
+    // Nor does one that holds more than was sent from here become older than it is.
+    const elsewhere = new Y.Doc();
+    elsewhere.getMap("other").set("words", "Beans");
+    const ahead = { ...snapshot, collaboration: checkpoint(elsewhere) } as Snapshot;
+    expect(runtimes[0].stamp(ahead)).toBe(ahead);
   } finally {
     await Promise.all(runtimes.map((runtime) => runtime.destroy().catch(() => {})));
+  }
+});
+
+it("says what the log held when only part of a spreadsheet could be saved", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Part", snapshot });
+  const runtime = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  try {
+    edit(runtime, "Beans");
+    const next = { ...structuredClone(book.snapshot), collaboration: runtime.checkpoint() };
+    h.setHook((call) =>
+      call.method === "PUT" && call.url.endsWith("index.ttl")
+        ? new Response(null, { status: 503 })
+        : undefined,
+    );
+    const partial = await h.service
+      .save(book.container, next as Snapshot, book.version)
+      .catch((error: unknown) => error);
+    expect(partial).toBeInstanceOf(WorkbookPartialSaveError);
+    expect((partial as WorkbookPartialSaveError).version.logged).toBe(
+      runtime.checkpoint().stateVector,
+    );
+  } finally {
+    h.setHook(() => undefined);
+    await runtime.destroy().catch(() => {});
   }
 });

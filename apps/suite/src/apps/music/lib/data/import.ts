@@ -7,6 +7,7 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { mapConcurrent } from "@/lib/parallel";
 import { LyricsError, parseLrc } from "../lyrics";
 import { type SongDetails, songDetails } from "../metadata/details";
+import type { AudioMetadata } from "../metadata/metadata";
 import {
   type CoverImage,
   extractAudioCover,
@@ -33,10 +34,16 @@ export interface MusicFile {
   /** Where the file already is in the pod: it is linked, not copied. */
   readonly url?: string;
   read(): Promise<ArrayBuffer>;
+  /** What is known about the song without looking into the file, and comes before its tags. */
+  readonly tags?: Partial<AudioMetadata>;
   /** The .lrc file beside it. */
-  readonly lyrics?: (() => Promise<string>) | undefined;
+  readonly lyrics?: (() => Promise<string | undefined>) | undefined;
   /** The picture of its folder, for a file that holds none. */
-  readonly cover?: (() => Promise<CoverImage>) | undefined;
+  readonly cover?: (() => Promise<CoverImage | undefined>) | undefined;
+  /** It comes from a server, whose answer says why it can't be read. */
+  readonly remote?: boolean;
+  /** Its bytes are not needed any more. */
+  release?(): void;
 }
 export type ImportProblem =
   | "unreadable"
@@ -44,10 +51,11 @@ export type ImportProblem =
   | "conflict"
   | "offline"
   | "denied"
+  | "unshared"
   | "full"
   | "failed";
 /** Problems that every other file would meet as well. */
-const STOPS: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "full"]);
+const STOPS: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "unshared", "full"]);
 
 export interface ImportFailure {
   readonly file: MusicFile;
@@ -71,6 +79,8 @@ export interface ImportOptions {
   onProgress?(done: number, name: string): void;
   /** Runs a write to the library in turn with the person's other changes. */
   commit?(save: () => Promise<void>): Promise<void>;
+  /** Told of each file before it is stored: it may be among the files of a deleted song. */
+  needed?(urls: readonly string[]): Promise<void>;
 }
 
 const UPLOADS_AT_ONCE = 3;
@@ -80,15 +90,19 @@ const COMMITS = 20;
 const COMMIT_AT_LEAST = 10;
 
 class UnreadableFileError extends Error {}
+/** Someone else's file that the person may not open, or not any more. */
+export class NoLongerSharedError extends Error {}
 export function importProblem(error: unknown): ImportProblem {
   if (error instanceof UnreadableFileError) return "unreadable";
+  if (error instanceof NoLongerSharedError) return "unshared";
   if (error instanceof LyricsError) return "lyrics";
   if (error instanceof OwnedRecordingConflictError) return "conflict";
   // What a browser's fetch throws when there is no answer at all.
   if (error instanceof TypeError) return "offline";
   if (error instanceof MusicWriteError) {
     if (error.status === 401 || error.status === 403) return "denied";
-    if (error.status === 507) return "full";
+    // Some servers answer a pod that has reached its limit as if the file were too large.
+    if (error.status === 507 || error.status === 413) return "full";
   }
   return "failed";
 }
@@ -104,29 +118,44 @@ async function fileId(bytes: ArrayBuffer): Promise<string> {
 async function readTags(file: MusicFile) {
   const bytes = await file.read().catch((error: unknown) => {
     // A local file that can't be read has gone or is not ours to open; a pod's answer says why.
-    throw file.url ? error : new UnreadableFileError();
+    throw file.url || file.remote ? error : new UnreadableFileError();
   });
   const metadata = await extractAudioMetadata(bytes).catch(() => {
     throw new UnreadableFileError();
   });
   // Every playable file has a length, except some recordings that a browser made itself.
   if (!metadata.duration && !/webm|ogg/u.test(file.type)) throw new UnreadableFileError();
-  return metadata;
+  return { ...metadata, ...file.tags };
 }
 
+interface FoundFile {
+  readonly url: string;
+  readonly type: string;
+  readonly read: () => Promise<ArrayBuffer>;
+}
 /** A song whose files are in the pod, waiting for its place in the library. */
 interface Uploaded {
   readonly file: MusicFile;
   readonly song: OwnedSong;
   /** Files that this import wrote, to take back if the library can't be changed. */
   readonly written: readonly string[];
+  /** Files that were there already, and what to store if they have gone meanwhile. */
+  readonly found: readonly FoundFile[];
   /** Tells its doubles how it ended: with the song's identity, or the reason that it failed. */
   readonly claim: PromiseWithResolvers<string>;
 }
 
 export async function importMusic(
   files: readonly MusicFile[],
-  { fetch, storage, owner, signal, onProgress, commit = (save) => save() }: ImportOptions,
+  {
+    fetch,
+    storage,
+    owner,
+    signal,
+    onProgress,
+    commit = (save) => save(),
+    needed = async () => {},
+  }: ImportOptions,
 ): Promise<ImportOutcome> {
   const index = new SongIndex(await loadLibrary(fetch, storage));
   const now = new Date();
@@ -146,9 +175,13 @@ export async function importMusic(
   let saving: Promise<void> = Promise.resolve();
   let committedAt = Date.now();
 
+  /** Files in a row that were too large. One alone may be, but then a smaller one still fits. */
+  let tooLarge = 0;
   const fail = (file: MusicFile, error: unknown) => {
+    file.release?.();
     const problem = importProblem(error);
     failed.push({ file, problem, error });
+    if (error instanceof MusicWriteError && error.status === 413 && ++tooLarge < 2) return;
     if (STOPS.has(problem)) stopped ??= { problem, error };
   };
   /** Whether to go on with this file; if not, it is accounted for. */
@@ -156,6 +189,7 @@ export async function importMusic(
     if (signal?.aborted) left.push(file);
     else if (stopped) failed.push({ file, ...stopped });
     else return true;
+    file.release?.();
     return false;
   };
   const discard = (songs: readonly Uploaded[]) =>
@@ -184,6 +218,8 @@ export async function importMusic(
           const song = songs[place] as Uploaded;
           if (typeof result === "string") {
             added.push(result);
+            // Until now nothing in the library named these, so another device may have deleted them.
+            await storeAgain(fetch, storage, song.found).catch((error) => fail(song.file, error));
             song.claim.resolve(result);
           } else {
             refused.push(song);
@@ -238,6 +274,7 @@ export async function importMusic(
     claims.set(targetId, claim);
     try {
       const stored = await store();
+      tooLarge = 0;
       // Asked for only now: a group can have left while this file was on its way.
       waiting.push({ ...stored, file, claim });
     } catch (error) {
@@ -253,8 +290,16 @@ export async function importMusic(
       provisioned ??= provision(fetch, storage, owner);
       await provisioned;
       const written: string[] = [];
-      const write = async (url: string, body: ArrayBuffer, type: string) => {
+      const found: FoundFile[] = [];
+      const write = async (
+        url: string,
+        body: ArrayBuffer,
+        type: string,
+        read: FoundFile["read"] = async () => body,
+      ) => {
+        await needed([url]);
         if (await createMusicBinary(fetch, storage, url, body, type)) written.push(url);
+        else found.push({ url, type, read });
       };
       const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
       const wanted =
@@ -265,7 +310,7 @@ export async function importMusic(
       let lyricsUrl: string | undefined;
       if (wanted) covered.add(album);
       try {
-        if (bytes) await write(contentUrl, bytes, file.type);
+        if (bytes) await write(contentUrl, bytes, file.type, () => file.read());
         const cover = wanted
           ? ((await extractAudioCover(bytes)) ?? (await file.cover?.()))
           : undefined;
@@ -286,7 +331,11 @@ export async function importMusic(
         await removeUnused(fetch, storage, written);
         throw error;
       }
-      return { song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now }, written };
+      return {
+        song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now },
+        written,
+        found,
+      };
     }
   }
 
@@ -336,6 +385,24 @@ export async function importMusic(
 /** The folder of an album, whose discs can have folders of their own. */
 function albumFolder(path: string): string {
   return folderOf(path).replace(/(^|\/)(?:disc|disk|cd)\s*\d+[^/]*\/$/iu, "$1");
+}
+
+/** Stores those of these files that are no longer there. */
+async function storeAgain(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  found: readonly FoundFile[],
+): Promise<void> {
+  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  for (const { url, type, read } of found) {
+    // Without an answer there is no reason to think that it has gone.
+    const status = await scoped(url, { method: "HEAD", cache: "no-cache" }).then(
+      (response) => response.status,
+      () => 0,
+    );
+    if (status === 404 || status === 410)
+      await createMusicBinary(fetch, storage, url, await read(), type);
+  }
 }
 
 /** Delete files that nothing in the library uses. Any doubt keeps them: they only take space. */

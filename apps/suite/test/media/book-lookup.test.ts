@@ -25,7 +25,7 @@ it("sends only the words, without cookies or the page's address, and asks the sa
   expect(origin + pathname).toBe("https://openlibrary.org/search.json");
   expect(Object.fromEntries(searchParams)).toEqual({
     q: "The Copper Shore Aster Reed",
-    fields: "key,title,author_name,first_publish_year,cover_i",
+    fields: "key,title,author_name,first_publish_year,cover_i,number_of_pages_median",
     limit: "6",
   });
   expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer" });
@@ -48,8 +48,15 @@ it("reads what it can use from an answer and nothing else", async () => {
           author_name: ["Greta Holm", 4, " ", "B", "C", "D"],
           first_publish_year: 2017,
           cover_i: 7,
+          number_of_pages_median: 312,
         },
-        { key: "/works/OL2W", title: "Bare", first_publish_year: 12, cover_i: -1 },
+        {
+          key: "/works/OL2W",
+          title: "Bare",
+          first_publish_year: 12,
+          cover_i: -1,
+          number_of_pages_median: 0,
+        },
         { key: "/works/OL3W", title: "No author", author_name: [], first_publish_year: 99999 },
         { key: "javascript:alert(1)", title: "Not a work" },
         { key: "/works/OL4W", title: " " },
@@ -66,6 +73,7 @@ it("reads what it can use from an answer and nothing else", async () => {
       creator: "Greta Holm, B, C",
       year: 2017,
       cover: 7,
+      pages: 312,
     },
     { address: "https://openlibrary.org/works/OL2W", title: "Bare" },
     { address: "https://openlibrary.org/works/OL3W", title: "No author" },

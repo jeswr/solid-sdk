@@ -17,7 +17,6 @@ import {
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { useBackLayer } from "../lib/back-layer";
 import {
   emptySearchMessage,
   groupSearchResults,
@@ -33,7 +32,13 @@ import {
 import { runSearch, type SearchOutcome } from "../lib/search-run";
 import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
-import { PLACES_LABEL, PlaceRow, useMatchingPlaces } from "./places";
+import {
+  CREATES_LABEL,
+  PLACES_LABEL,
+  PlaceRow,
+  useMatchingCreates,
+  useMatchingPlaces,
+} from "./places";
 import { SearchResultRow } from "./result-row";
 import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
@@ -83,7 +88,14 @@ function SearchBox({
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
-  const places = useMatchingPlaces(term, 3).map((place) => ({ ...place, title: place.names[0] }));
+  const apps = useMatchingPlaces(term, 3);
+  // Only the sheet on a phone can be closed.
+  const creates = useMatchingCreates(term, !!onClose);
+  const places = [...apps, ...creates].map((place) => ({ ...place, title: place.names[0] }));
+  const placeGroups = [
+    { label: PLACES_LABEL, matches: places.slice(0, apps.length) },
+    { label: CREATES_LABEL, matches: places.slice(apps.length) },
+  ].filter(({ matches }) => matches.length);
   const response = outcome?.kind === "results" ? outcome : undefined;
   const found = response?.results ?? [];
   const inApp = found.filter((result) => !app || result.app === app);
@@ -285,17 +297,17 @@ function SearchBox({
           >
             {term ? (
               <>
-                {places.length > 0 && (
-                  <fieldset aria-label={PLACES_LABEL}>
+                {placeGroups.map(({ label, matches }) => (
+                  <fieldset aria-label={label} key={label}>
                     <div
                       aria-hidden="true"
                       className="px-2 py-1 text-xs font-semibold text-muted-foreground"
                     >
-                      {PLACES_LABEL}
+                      {label}
                     </div>
-                    {places.map((place) => optionLink(place, <PlaceRow place={place} />))}
+                    {matches.map((place) => optionLink(place, <PlaceRow place={place} />))}
                   </fieldset>
-                )}
+                ))}
                 {groups.map((group) => (
                   <fieldset aria-label={group.label} key={group.type}>
                     <div
@@ -397,7 +409,6 @@ export function GlobalSearch(props: GlobalSearchProps) {
     when: () => !!props.scope,
     run: () => setScopeEnabled((value) => !value),
   });
-  useBackLayer(mobile && sheetOpen, () => setSheetOpen(false));
   const box = (
     <SearchBox
       {...props}

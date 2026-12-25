@@ -240,7 +240,7 @@ it("offers copy recovery and keeps a retry available if saving fails", async () 
       root.render(createElement(DocumentEditor, { session, resource: undefined })),
     );
     const copy = [...host.querySelectorAll("button")].find(
-      (button) => button.textContent === "Save your changes as a copy",
+      (button) => button.textContent === "Keep my changes as a copy",
     );
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Private draft");
     await act(async () => copy?.click());

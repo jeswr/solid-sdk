@@ -3,7 +3,7 @@
 
 import { type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, PHONE, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
 test.beforeEach(() => markKnownGap(test.info()));
@@ -21,6 +21,9 @@ test.afterAll(async () => {
 
 const press = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true }).first().click();
+/** A phone keeps Share in the trip's menu. */
+const pressShare = (page: Page) =>
+  PHONE ? choose(page, "More actions for this trip", "Share") : press(page, "Share");
 async function choose(page: Page, menu: string, item: string) {
   await press(page, menu);
   await page.getByRole("menuitem", { name: item, exact: true }).click();
@@ -40,7 +43,8 @@ async function addFlight(page: Page, number: string, to: string, reference: stri
 async function openAgain(page: Page) {
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
-  await expect(page.getByText("This trip is private")).toHaveCount(0);
+  // Exactly: "1 booking on this trip is private." can rightly be there.
+  await expect(page.getByText("This trip is private", { exact: true })).toHaveCount(0);
 }
 
 test("a trip shared to view opens with its bookings for that person until access is removed", async () => {
@@ -55,13 +59,13 @@ test("a trip shared to view opens with its bookings for that person until access
   await addFlight(page, "EX 9", "Funchal", "WALK01");
   await settled(page);
 
-  await press(page, "Share");
+  await pressShare(page);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("confirmation WALK01")).toBeVisible();
   const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await people.fill(bob.person.webId);
   await people.press("Enter");
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   // Not the message that says access was removed, which names them too.
   const row = dialog
     .getByRole("region", { name: "People with access" })
@@ -77,7 +81,7 @@ test("a trip shared to view opens with its bookings for that person until access
   // Bob is asked once, for the trip and what is on it.
   const theirs = await bob.context.newPage();
   await theirs.goto(link);
-  await expect(theirs.getByText("This trip is private")).toBeVisible();
+  await expect(theirs.getByText("This trip is private", { exact: true })).toBeVisible();
   await press(theirs, "Open with your account");
   await expect(theirs.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
   await expect(
@@ -119,11 +123,11 @@ test("a trip shared to view opens with its bookings for that person until access
   await expect(settings.getByRole("button", { name: /Island walk/ })).toHaveCount(0);
   await settings.close();
   await theirs.reload();
-  await expect(theirs.getByText("This trip is private")).toBeVisible();
+  await expect(theirs.getByText("This trip is private", { exact: true })).toBeVisible();
   await press(theirs, "Open with your account");
   await expect(booking(theirs, "Flight to Funchal")).toBeVisible();
 
-  await press(page, "Share");
+  await pressShare(page);
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: /Remove/ }).click();
   await expect(row).toHaveCount(0);

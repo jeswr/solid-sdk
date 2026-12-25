@@ -40,9 +40,9 @@ const FIRST = [
 ];
 /** Folders that hold how the pod is run, not what is in it. */
 const SKIPPED = new Set(["settings", "agent", "private", "apps", "templates", "public"]);
-/** Parts of apps that repeat what another file says, or that hold no words. */
+/** Parts of apps that repeat what another file says, or hold no words or what was deleted. */
 const SKIPPED_PATHS =
-  /^(?:mail\/attachments\/|mail\/[^/]+\/threads\/|photos\/(?:originals|thumbs|trash)\/|wallet\/(?:credentials|files)\/|places\/journeys\/)/;
+  /^(?:(?:calendar|contacts)\/(?:.*\/)?\.trash\/|mail\/attachments\/|mail\/[^/]+\/threads\/|photos\/(?:originals|thumbs|trash)\/|wallet\/(?:credentials|files)\/|places\/journeys\/)/;
 const CONCURRENCY = 12;
 const MAX_REQUESTS = 1200;
 /** No single app may use up the reading of the others. */

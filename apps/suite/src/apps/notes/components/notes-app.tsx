@@ -21,10 +21,11 @@ import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
-import { NotesDeviceStatus, NotesLoadError, NotesMissingState } from "./notes-states";
+import { NotesDeviceStatus, NotesLoadError, NotesMissingState, NotesUnread } from "./notes-states";
 import { SharedNote } from "./shared-note";
 import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
+import { WaitingElsewhere } from "./waiting-elsewhere";
 
 const purged = new Set<string>();
 function NotesRoutes() {
@@ -112,7 +113,8 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, notes, openNote, offline, offlineChanges } = useNotesContext();
+  const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere, unread } =
+    useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
     session.webId,
@@ -165,6 +167,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     >
       <NotesDeviceStatus
         savedAt={offline.fromDevice}
+        missing={offline.missing}
         queued={offline.queued}
         changes={offlineChanges.changes}
         sending={offline.sending || offlineChanges.sending}
@@ -181,6 +184,8 @@ function NotesChrome({ children }: { children: ReactNode }) {
           if (entry) offlineChanges.discard(entry);
         }}
       />
+      <WaitingElsewhere waiting={elsewhere} />
+      <NotesUnread count={unread} retry={() => void refresh()} />
       <NotesRoutes />
       <NoteFailures failures={purgeFailures} />
       {children}
@@ -245,7 +250,11 @@ function SessionGate({ children }: { children: ReactNode }) {
       </div>
     );
   return (
-    <NotesProvider key={state.session.webId} session={state.session}>
+    // One WebID can move to another storage, and what one storage's notes keep never mixes.
+    <NotesProvider
+      key={`${state.session.webId} ${state.session.storageUrl}`}
+      session={state.session}
+    >
       <NotesChrome>{children}</NotesChrome>
     </NotesProvider>
   );

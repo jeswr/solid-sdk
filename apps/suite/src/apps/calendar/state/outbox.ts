@@ -38,7 +38,11 @@ export function reviveEventWrite(write: EventWrite): EventWrite {
     throw new TypeError("Invalid outbox");
   if (write.kind !== "create" && (!write.etag || write.etag === "*" || write.etag.startsWith("W/")))
     throw new TypeError("Invalid ETag");
-  if (write.kind === "delete") return write;
+  if (write.kind === "delete") {
+    if (write.keep !== undefined && typeof write.keep !== "string")
+      throw new TypeError("Invalid outbox");
+    return write;
+  }
   const raw = write.data;
   if (
     raw.retainFrom !== undefined &&

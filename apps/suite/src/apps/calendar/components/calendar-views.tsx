@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { dateLocale } from "@/lib/dates";
+import { movedOn } from "@/shell/focus-keeper";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
@@ -1174,8 +1175,7 @@ export function CalendarScreen({
     const frame = requestAnimationFrame(() => {
       const place = returnPlace.current;
       returnPlace.current = undefined;
-      const { activeElement, body } = document;
-      if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
+      if (movedOn() && document.activeElement?.id !== "main-content") return;
       const target = place && root.current && findReturnPlace(root.current, place);
       // An event just saved is brought into sight below, all of it.
       if (target) target.focus({ preventScroll: Boolean(savedEvent && target.dataset.occurrence) });
@@ -1218,10 +1218,21 @@ export function CalendarScreen({
       if (savedEvent.asked) return;
       const show = () => setSavedEvent({ ...savedEvent, at: Date.now(), asked: true });
       const hidden = place === "hidden";
+      const { invite, inviteNote } = savedEvent;
       setSavedEvent(undefined);
       toast(hidden ? "Event saved in a hidden calendar" : "Event saved", {
         description: savedEvent.when,
         duration: 10_000,
+        // An event in sight has the same offer in its details.
+        ...(invite && {
+          cancel: {
+            label: "Invite",
+            onClick: () => {
+              router.push(invite);
+              if (inviteNote) toast(inviteNote, { duration: 10_000 });
+            },
+          },
+        }),
         action: {
           label: hidden ? "Show calendar" : "View",
           onClick: () => {

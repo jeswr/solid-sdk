@@ -86,7 +86,7 @@ export interface PodCheck {
  * "assigned to", "status" ("unread"), "category" (of a place: "food", "home", "work") and "part of"
  * (a parent category, for a payment or a budget). A type can also be "profile" (the owner's own
  * details, with "role", "website" and "webid"), "account" and "budget", "planned meal" (`date` is its
- * day), "food diary" (`group` is the meal) and "symptom". A song also has "by". Any other label can be
+ * day and `group` its meal, if it has one), "food diary" (`group` is the meal) and "symptom". A song also has "by". Any other label can be
  * asked for by its own words, for example "balance" or "servings".
  *
  * An item of the kind "health" has the type "medication", "condition", "immunisation", "reading"

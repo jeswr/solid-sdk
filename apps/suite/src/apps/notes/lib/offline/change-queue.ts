@@ -414,6 +414,8 @@ const FAILED = "This change couldn't be made in your pod.";
 export async function drainNoteChanges(options: {
   storage: QueueStorage;
   webId: string;
+  /** Whether a note is in the storage being written to. Changes to any other wait untouched. */
+  here: (url: string) => boolean;
   read: (url: string) => Promise<StoredNote | undefined>;
   apply: (note: StoredNote, change: NoteChange) => Promise<StoredNote>;
   unreachable: (error: unknown) => boolean;
@@ -520,6 +522,7 @@ export async function drainNoteChanges(options: {
     return done(current);
   };
   for (const listed of listNoteChanges(storage, options.webId)) {
+    if (!options.here(listed.url)) continue;
     if (listed.error !== undefined && !options.retryFailed) continue;
     const current: Progress = {
       entry: { ...listed, error: undefined } as QueuedNoteChange,

@@ -320,6 +320,26 @@ describe("notes store", () => {
     expect(s.calls).toHaveLength(1);
   });
 
+  it("lists notes from a server that writes their size as text, and reads each once", async () => {
+    // Community Solid Server does. The size counts only once a note is over a minute old.
+    const s = await fixture();
+    const note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    const listing = `<${ROOT}> <http://www.w3.org/ns/ldp#contains> <${note.url}>.
+<${note.url}> <http://purl.org/dc/terms/modified>
+    "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+  <http://www.w3.org/ns/posix/stat#size> "1046".`;
+    let reads = 0;
+    s.intercept(async (url) => {
+      if (url === note.url) reads++;
+      return url === ROOT
+        ? new Response(listing, { headers: { "content-type": "text/turtle" } })
+        : undefined;
+    });
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect((await s.store.list("active")).map(({ title }) => title)).toEqual(["Shop"]);
+    expect(reads).toBe(1);
+  });
+
   it("keeps both changes when a note was changed elsewhere, unless they are to the same words", async () => {
     const s = await fixture();
     const start = await s.store.create({ title: "Shop", body: "<p>Milk</p>", labels: ["home"] });
@@ -510,6 +530,44 @@ describe("notes store", () => {
     s.intercept(unnamed);
     note = await s.store.save(unread, { labels: [] }, unread.etag);
     expect((await s.store.archive(note)).location).toBe("archived");
+  });
+
+  // The Community Solid Server answers a PUT without an ETag. Every edit of a note just written,
+  // and every second edit of any note, then failed with "Couldn't save" until a reload.
+  it("goes on saving and moving a note when the server doesn't say its version", async () => {
+    const s = await fixture();
+    s.intercept(async (url, init) => {
+      if (init?.method !== "PUT") return undefined;
+      const { status } = await s.pod.fetch(url, init);
+      return new Response(null, { status });
+    });
+    let note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    note = await s.store.save(note, { body: "<p>Milk and bread</p>" }, note.etag);
+    note = await s.store.save(note, { title: "Market" }, note.etag);
+    expect(note).toMatchObject({ title: "Market", body: "<p>Milk and bread</p>" });
+    const once = await s.store.createOnce({ title: "Seeds" }, "0123456789ab");
+    expect(once.etag).toBeTruthy();
+    expect((await s.store.archive(note)).etag).toBeTruthy();
+  });
+
+  it("asks for the version again at the next save when nobody answered", async () => {
+    const s = await fixture();
+    let answering = false;
+    s.intercept(async (url, init) => {
+      if (!url.endsWith("shop.ttl")) return undefined;
+      if (init?.method === "PUT")
+        return new Response(null, { status: (await s.pod.fetch(url, init)).status });
+      if (!answering) throw new TypeError("Failed to fetch");
+      return undefined;
+    });
+    const note = await s.store.create({ title: "Shop", body: "<p>Milk</p>" });
+    expect(note.etag).toBeNull();
+    await expect(s.store.save(note, { title: "Market" }, null)).rejects.toThrow();
+    answering = true;
+    expect(await s.store.save(note, { title: "Market" }, null)).toMatchObject({
+      title: "Market",
+      body: "<p>Milk</p>",
+    });
   });
 
   it("merges again when the note keeps changing, and gives up in the end", async () => {

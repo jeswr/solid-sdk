@@ -2,7 +2,7 @@
 import { Unzip, UnzipInflate } from "fflate";
 import { openArrayBuffer } from "mammoth/lib/zipfile";
 import { DocxImportError } from "./docx-inspect";
-import { descendants, readXml, WORD } from "./docx-xml";
+import { descendants, readXml, WORD, type XmlElement } from "./docx-xml";
 
 const RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
 const STRICT_WORD = "http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -74,6 +74,10 @@ export async function docxParts(archive: DocxArchive) {
     const items = archive.exists(path)
       ? descendants(readXml(await archive.read(path, "utf-8")), `${RELATIONSHIPS}:Relationship`)
       : [];
+    const target = (item: XmlElement) =>
+      String(item.attrs[":Target"])
+        .replace(/^(?!\/)/, folder)
+        .replace(/^\//, "");
     const all = (kind: string) =>
       items
         .filter(
@@ -81,14 +85,11 @@ export async function docxParts(archive: DocxArchive) {
             String(item.attrs[":Type"]).endsWith(`/${kind}`) &&
             item.attrs[":TargetMode"] !== "External",
         )
-        .map((item) =>
-          String(item.attrs[":Target"])
-            .replace(/^(?!\/)/, folder)
-            .replace(/^\//, ""),
-        )
-        .filter((target) => archive.exists(target));
+        .map(target)
+        .filter((path) => archive.exists(path));
     return {
       all,
+      part: (id: string) => items.filter((item) => item.attrs[":Id"] === id).map(target)[0],
       one: (kind: string) => all(kind)[0] ?? (conventional[kind] as string),
     };
   };
@@ -103,7 +104,9 @@ export async function docxParts(archive: DocxArchive) {
     document,
     styles: parts.one("styles"),
     numbering: parts.one("numbering"),
-    margins: [...parts.all("header"), ...parts.all("footer")],
+    headers: parts.all("header"),
+    footers: parts.all("footer"),
+    part: parts.part,
   };
 }
 

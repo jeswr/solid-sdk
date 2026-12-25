@@ -9,6 +9,7 @@ import {
   onWrite,
   type Person,
   pageErrors,
+  podTrouble,
   type SignedIn,
   settled,
   sheetCsv,
@@ -264,7 +265,7 @@ test("signing out while the provider is out of reach ends the sign-in there late
   const me = await signedIn(browser, "Wren");
   const page = await me.context.newPage();
   const revocation = /\/token\/revocation$/;
-  await me.context.route(revocation, (route) => route.abort());
+  await podTrouble(me.context, ({ url }) => (revocation.test(url) ? 0 : undefined));
   await signOut(page, me.person);
   await expect(
     page.getByText("it will try again when you're back online", { exact: false }),
@@ -273,7 +274,7 @@ test("signing out while the provider is out of reach ends the sign-in there late
   await page.goto("/home");
   await page.waitForURL(/\/(signin|welcome)/);
   await settled(page);
-  await me.context.unroute(revocation);
+  await podTrouble(me.context);
   const ended = me.context.waitForEvent("response", (response) => revocation.test(response.url()));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   expect((await ended).status()).toBe(200);

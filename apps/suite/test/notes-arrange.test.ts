@@ -80,11 +80,25 @@ describe("arranging cards", () => {
     ] as const)
       expect(moveCard(["a", "b", "c"], from, to)).toEqual(["a", "b", "c"]);
   });
-  it("keeps the other section's places and forgets deleted notes", () => {
-    expect(keepOrder(["b", "a"], ["pin", "a", "b", "gone"], new Set(["a", "b", "pin"]))).toEqual([
+  // Notes this device could not show lost their places, on every device.
+  it("keeps the other section's places, and those of notes that are not known here", () => {
+    expect(keepOrder(["b", "a"], ["pin", "a", "b", "x"], new Set(["a", "b", "pin"]))).toEqual([
       "b",
       "a",
       "pin",
+      "x",
+    ]);
+  });
+  it("forgets the stand-in address of a note that has its own by now", () => {
+    const id = "0b9e3a52-9f0c-4a5e-8a53-0123456789ab";
+    const root = "https://pod.example/notes/";
+    const [waiting, sent] = [`${root}pending-offline-${id}.ttl`, `${root}pending-${id}.ttl`];
+    // A real note may have a name that starts the same way.
+    const review = `${root}pending-review.ttl`;
+    expect(keepOrder(["a"], [waiting, sent, review], new Set(["a", waiting]))).toEqual([
+      "a",
+      waiting,
+      review,
     ]);
   });
 });
@@ -238,6 +252,15 @@ describe("checklists on cards", () => {
     expect(kept.shown[0]?.index).toBe(0);
     expect(kept.shown).toHaveLength(CARD_ITEMS);
     expect({ more: kept.more, ticked: kept.ticked }).toEqual({ more: 1, ticked: 0 });
+  });
+  it("brings an item that a search found into view", () => {
+    const items = ["a", "b", "c", "d", "e", "f", "g", "h"].map((text) => item(text));
+    const shown = (found: number[]) =>
+      cardChecklist(items, new Set(), new Set(found)).shown.map((row) => row.index);
+    // Found among the first ones: nothing moves.
+    expect(shown([1])).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(shown([7])).toEqual([7, 0, 1, 2, 3, 4]);
+    expect(cardChecklist(items, new Set(), new Set([7])).more).toBe(2);
   });
   it("shows the text around a checklist, without items or lone headings", () => {
     expect(

@@ -12,6 +12,7 @@ import {
   parseKeys,
   type ShortcutScope,
 } from "../lib/shortcuts";
+import { topLayer } from "../phone/back";
 
 export interface RegisteredShortcut {
   id: string;
@@ -73,9 +74,15 @@ export function ShortcutsProvider({
     let matcher = createSequenceMatcher([]);
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      // A plain letter belongs to whatever is being typed in, or to the dialog or menu on top.
+      const letters =
+        characterKeys &&
+        !isEditableTarget(event.target) &&
+        !isEditableTarget(document.activeElement) &&
+        !topLayer();
       const active = shortcuts.filter(
         (shortcut) =>
-          (characterKeys || hasPrimaryModifier(shortcut.keys)) &&
+          (letters || hasPrimaryModifier(shortcut.keys)) &&
           (!shortcut.when || shortcut.when()) &&
           (shortcut.allowInEditable !== false ||
             (!isEditableTarget(event.target) && !isEditableTarget(document.activeElement))),

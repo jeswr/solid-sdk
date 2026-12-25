@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
-import { Check, MessageSquareText, MoreVertical, X } from "lucide-react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Button, DropdownMenuItem, PeoplePicker, type SharingPerson } from "@jeswr/suite-ui";
+import { Check, MessageSquareText, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
+import { ActionsMenu } from "./actions-menu";
 import { ModifiedTime } from "./modified-time";
 import { VersionAction } from "./version-action";
 
@@ -200,98 +202,64 @@ function CommentMessage({
   actions: CommentActions;
 }) {
   const changes = (own || actions.owner) && actions.change !== false;
-  const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const message = useRef<HTMLDivElement>(null);
+  const reasonId = useId();
   const closeEdit = () => {
     setEditing(false);
-    trigger.current?.focus();
+    message.current?.querySelector<HTMLElement>("header button")?.focus();
   };
+  const item = (label: ReactNode, onSelect: () => void) => (
+    <DropdownMenuItem
+      disabled={!!reason}
+      title={reason}
+      aria-describedby={reason ? reasonId : undefined}
+      onSelect={onSelect}
+    >
+      {label}
+    </DropdownMenuItem>
+  );
   return (
-    <div className="docs-comment-message">
+    <div ref={message} className="docs-comment-message">
       <header>
         <span title={comment.creator} aria-description={comment.creator}>
           {authorName(comment.creator)}
         </span>
         <ModifiedTime value={comment.created} />
         {(changes || root) && (
-          <div
-            className="docs-comment-menu"
-            role="toolbar"
-            aria-label="Comment menu"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                setMenu(false);
-                trigger.current?.focus();
-              }
-            }}
-          >
-            <Button
-              ref={trigger}
-              variant="ghost"
-              aria-label="Comment options"
-              aria-expanded={menu}
-              onClick={() => setMenu(!menu)}
-            >
-              <MoreVertical aria-hidden="true" size={16} />
-            </Button>
-            {menu && (
-              <div className="docs-comment-menu-items">
+          <ActionsMenu label="Comment options">
+            {(choose) => (
+              <>
                 {root && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setMenu(false);
-                      actions.copyLink(comment);
-                      // The menu item unmounts; keep focus on its trigger, as Escape does.
-                      trigger.current?.focus();
-                    }}
-                  >
+                  <DropdownMenuItem onSelect={choose(() => actions.copyLink(comment))}>
                     Copy link
-                  </Button>
+                  </DropdownMenuItem>
                 )}
-                {changes && (
-                  <>
-                    {own && (
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          setMenu(false);
-                          setEditing(true);
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    )}
-                    <VersionAction
-                      variant="ghost"
-                      reason={reason}
-                      run={() => {
-                        setMenu(false);
-                        void actions.delete(comment);
-                      }}
-                    >
-                      Delete
-                    </VersionAction>
-                  </>
+                {changes && own && (
+                  <DropdownMenuItem onSelect={choose(() => setEditing(true))}>
+                    Edit
+                  </DropdownMenuItem>
                 )}
-                {root && comment.resolved && actions.change !== false && (
-                  <VersionAction
-                    variant="ghost"
-                    reason={reason}
-                    run={() => {
-                      setMenu(false);
-                      void actions.resolve(comment, false);
-                    }}
-                  >
-                    Reopen
-                  </VersionAction>
+                {changes &&
+                  item(
+                    "Delete",
+                    choose(() => void actions.delete(comment)),
+                  )}
+                {root &&
+                  comment.resolved &&
+                  actions.change !== false &&
+                  item(
+                    "Reopen",
+                    choose(() => void actions.resolve(comment, false)),
+                  )}
+                {reason && (
+                  <span id={reasonId} className="su-sr-only">
+                    {reason}
+                  </span>
                 )}
-              </div>
+              </>
             )}
-          </div>
+          </ActionsMenu>
         )}
       </header>
       {editing ? (
@@ -371,79 +339,105 @@ export function CommentsSidebar({
     if (focusRequest?.focus !== false) thread?.focus({ preventScroll: true });
   }, [focusRequest]);
   const unanchoredId = useId();
+  /** Threads in the order shown, from the one that was acted on. */
+  const [settled, setSettled] = useState<readonly string[]>();
+  useEffect(() => {
+    if (!settled) return;
+    setSettled(undefined);
+    // What was pressed has gone with its thread. Anyone who moved on meanwhile stays there.
+    if (document.activeElement !== document.body) return;
+    const shown = [...(panel.current as HTMLElement).querySelectorAll<HTMLElement>("article")];
+    const next = settled
+      .map((url) => shown.find((item) => item.dataset.thread === url))
+      .find(Boolean);
+    (next ?? heading.current)?.focus();
+  }, [settled]);
+  const settle = async (url: string, task: Promise<boolean>) => {
+    const order = [...anchored, ...unanchored].map(({ root }) => root.url);
+    const done = await task;
+    if (done) setSettled(order.slice(order.indexOf(url)));
+    return done;
+  };
   const anchored = threads.filter(({ root }) => !orphan(root));
   const unanchored = threads.filter(({ root }) => orphan(root));
-  const renderThread = ({ root, replies }: CommentThread) => (
-    <article
-      key={root.url}
-      data-thread={root.url}
-      onClickCapture={(event) => {
-        // The quote button provides the keyboard action; clicking a message
-        // also selects its text without intercepting the thread's controls.
-        if (!(event.target as HTMLElement).closest("button,input,textarea,label,form"))
-          select(root);
-      }}
-      tabIndex={-1}
-      className={
-        active === root.url
-          ? "docs-comment-thread docs-comment-thread-active"
-          : "docs-comment-thread"
-      }
-      aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
-    >
-      <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
-        {root.anchor?.exact}
-      </Button>
-      {root.resolved && <p>Resolved</p>}
-      <CommentMessage
-        comment={root}
-        authorName={authorName}
-        root
-        own={root.creator === webId}
-        reason={reason}
-        actions={actions}
-      />
-      {replies.map((reply) => (
+  const renderThread = ({ root, replies }: CommentThread) => {
+    const threadActions: CommentActions = {
+      ...actions,
+      delete: (comment) => settle(root.url, actions.delete(comment)),
+      resolve: (comment, resolved) => settle(root.url, actions.resolve(comment, resolved)),
+    };
+    return (
+      <article
+        key={root.url}
+        data-thread={root.url}
+        onClickCapture={(event) => {
+          // The quote button provides the keyboard action; clicking a message
+          // also selects its text without intercepting the thread's controls.
+          if (!(event.target as HTMLElement).closest("button,input,textarea,label,form"))
+            select(root);
+        }}
+        tabIndex={-1}
+        className={
+          active === root.url
+            ? "docs-comment-thread docs-comment-thread-active"
+            : "docs-comment-thread"
+        }
+        aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
+      >
+        <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
+          {root.anchor?.exact}
+        </Button>
+        {root.resolved && <p>Resolved</p>}
         <CommentMessage
-          key={reply.url}
-          comment={reply}
+          comment={root}
           authorName={authorName}
-          root={false}
-          own={reply.creator === webId}
+          root
+          own={root.creator === webId}
           reason={reason}
-          actions={actions}
+          actions={threadActions}
         />
-      ))}
-      {!root.resolved && (
-        <div className="docs-comment-actions">
-          {actions.change !== false && (
-            <VersionAction
-              variant="outline"
-              reason={reason}
-              run={() => void actions.resolve(root, true)}
-            >
-              <Check aria-hidden="true" size={16} /> Resolve
+        {replies.map((reply) => (
+          <CommentMessage
+            key={reply.url}
+            comment={reply}
+            authorName={authorName}
+            root={false}
+            own={reply.creator === webId}
+            reason={reason}
+            actions={threadActions}
+          />
+        ))}
+        {!root.resolved && (
+          <div className="docs-comment-actions">
+            {actions.change !== false && (
+              <VersionAction
+                variant="outline"
+                reason={reason}
+                run={() => void threadActions.resolve(root, true)}
+              >
+                <Check aria-hidden="true" size={16} /> Resolve
+              </VersionAction>
+            )}
+            <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
+              Reply to thread
             </VersionAction>
-          )}
-          <VersionAction variant="ghost" reason={reason} run={() => setReplying(root.url)}>
-            Reply to thread
-          </VersionAction>
-        </div>
-      )}
-      {replying === root.url && (
-        <CommentComposer
-          label="Reply"
-          reason={reason}
-          search={search}
-          submit={(text, mentions) => actions.reply(root, text, mentions)}
-          cancel={() => {
-            setReplying(undefined);
-            panel.current?.querySelector<HTMLElement>("h2")?.focus();
-          }}
-        />
-      )}
-    </article>
-  );
+          </div>
+        )}
+        {replying === root.url && (
+          <CommentComposer
+            label="Reply"
+            reason={reason}
+            search={search}
+            submit={(text, mentions) => actions.reply(root, text, mentions)}
+            cancel={() => {
+              setReplying(undefined);
+              panel.current?.querySelector<HTMLElement>("h2")?.focus();
+            }}
+          />
+        )}
+      </article>
+    );
+  };
   return (
     <aside
       ref={panel}
@@ -514,23 +508,31 @@ export function CommentsToggle({
   count,
   open,
   toggle,
+  said,
 }: {
   count: number;
   open: boolean;
   toggle: () => void;
+  /** What has just happened to a comment, for people who can't see it. */
+  said: string;
 }) {
   return (
-    <Button
-      variant="ghost"
-      className="docs-comments-toggle"
-      // A comma, not parentheses, so the name still contains the visible count (WCAG 2.5.3).
-      aria-label={`Comments, ${count} open`}
-      title="Comments"
-      aria-expanded={open}
-      onClick={toggle}
-    >
-      <MessageSquareText aria-hidden="true" size={18} />
-      {count > 0 && <span>{count}</span>}
-    </Button>
+    <>
+      <Button
+        variant="ghost"
+        className="docs-comments-toggle"
+        // A comma, not parentheses, so the name still contains the visible count (WCAG 2.5.3).
+        aria-label={`Comments, ${count} open`}
+        title="Comments"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <MessageSquareText aria-hidden="true" size={18} />
+        {count > 0 && <span>{count}</span>}
+      </Button>
+      <span className="su-sr-only" role="status">
+        {said}
+      </span>
+    </>
   );
 }

@@ -15,10 +15,12 @@ import { useRef, useState } from "react";
 import {
   isKeepArchive,
   KEEP_SKIP_REASONS,
+  KeepImportError,
   type KeepImportItem,
   type KeepImportPlan,
   type KeepNoteFile,
   keepFingerprint,
+  MAX_ARCHIVE_BYTES,
   MAX_KEEP_NOTE_BYTES,
   planKeepImport,
   readKeepArchive,
@@ -50,8 +52,9 @@ async function readSelection(list: FileList) {
   const media = new Map<string, File>();
   const chosen: { path: string; file: File }[] = [];
   // A large Takeout comes in several ZIPs, which can be chosen together.
+  const room = { bytes: MAX_ARCHIVE_BYTES };
   for (const file of Array.from(list))
-    if (isKeepArchive(file)) chosen.push(...(await readKeepArchive(file)));
+    if (isKeepArchive(file)) chosen.push(...(await readKeepArchive(file, room)));
     else chosen.push({ path: file.webkitRelativePath || file.name, file });
   for (const { path: fileName, file } of chosen) {
     if (!/\.json$/i.test(file.name)) {
@@ -107,9 +110,13 @@ export function KeepImportDialog({
           ),
         },
       });
-    } catch {
+    } catch (error) {
       setPhase({ kind: "choose" });
-      toast.error("Couldn't read those files. Try choosing them again.");
+      toast.error(
+        error instanceof KeepImportError && error.code === "BATCH_TOO_LARGE"
+          ? "There is too much in that ZIP to read at once. Unpack it on this device, then choose the Keep folder inside it."
+          : "Couldn't read those files. Try choosing them again.",
+      );
     }
   };
 
@@ -193,8 +200,8 @@ export function KeepImportDialog({
         <DialogTitle>Import from Google Keep</DialogTitle>
         <DialogDescription>
           Choose the ZIP you downloaded from Google Takeout, or the Keep folder inside it. Notes
-          keeps the text, checklists, labels, colours, pins, archive state and dates. Pictures come
-          along without a description; you can add one in the note.
+          keeps the text and its formatting, checklists, labels, colours, pins, archive state and
+          dates. Pictures come along without a description; you can add one in the note.
         </DialogDescription>
         {phase.kind === "choose" && (
           <div className="notes-keep-choose">

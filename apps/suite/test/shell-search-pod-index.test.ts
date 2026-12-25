@@ -163,12 +163,16 @@ describe("the pod index", () => {
       "wallet/credentials/a.json",
       "mail/a/messages/1.ttl",
       "photos/originals/a.jpg",
+      "music/shared/5d1f0c9a-share-list/list.ttl",
+      "music/shared/5d1f0c9a-share-list/a.mp3",
       "forms/survey-answers/1.ttl",
+      "events/launch/rsvps/reply-0.ttl",
     ])
       expect(index.skips(root + path), path).toBe(true);
     expect(index.skips("https://other.example/a.ttl")).toBe(true);
     for (const path of [
       "forms/survey.ttl",
+      "events/launch/index.ttl",
       "drive/settings/a.ttl",
       "notes/a.ttl",
       "mail/a/threads/1.ttl",

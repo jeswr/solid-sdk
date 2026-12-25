@@ -9,6 +9,9 @@ import {
   STATUSES,
 } from "@jeswr/solid-media-log";
 
+import { addedAt, localDay } from "./added";
+import { progressUnitFor, progressWords } from "./progress";
+
 /** What the shelves are divided into; single episodes stand with their series. */
 export type ShelfKind = Exclude<MediaKind, "episode">;
 export const SHELF_KINDS: readonly ShelfKind[] = ["film", "tv", "book", "game"];
@@ -80,25 +83,11 @@ export function timesLabel(kind: MediaKind, times: number): string {
 export function sourceName({ source }: MediaEntry): string | undefined {
   return source === "Manual" || source === "Demo" ? undefined : source;
 }
-/** Where someone is in an item, when that was recorded. */
-export function progressLabel({ progress, progressUnit }: MediaEntry): string | undefined {
-  if (progress === undefined) return undefined;
-  return progressUnit === "page"
-    ? `Page ${progress}`
-    : progressUnit === "episode"
-      ? `Episode ${progress}`
-      : `Progress ${progress}`;
-}
-/** Books are counted in pages and series in episodes; films and games are not counted. */
-export function progressUnitFor(kind: MediaKind): MediaEntry["progressUnit"] {
-  return kind === "book" ? "page" : shelfKind(kind) === "tv" ? "episode" : undefined;
-}
-/** How far one tap moves it on. */
-export const progressStep = (kind: MediaKind) => (kind === "book" ? 10 : 1);
-
-export type MediaSort = "recent" | "title" | "rating" | "year";
+export type MediaSort = "recent" | "added" | "title" | "rating" | "year" | "mine";
 export const SORT_LABELS: Record<MediaSort, string> = {
+  mine: "My order",
   recent: "Recent",
+  added: "Date added",
   title: "Title",
   rating: "Rating",
   year: "Year",
@@ -134,6 +123,7 @@ export function readFilters(params: Pick<URLSearchParams, "get">): MediaFilters 
     return /^\d{4}$/.test(value) ? Number(value) : undefined;
   };
   const decade = year("decade");
+  const sort = oneOf("sort", Object.keys(SORT_LABELS) as MediaSort[], "recent");
   return {
     kind: oneOf<MediaFilters["kind"]>("kind", SHELF_KINDS, "all"),
     status: oneOf<MediaFilters["status"]>("status", STATUSES, "all"),
@@ -141,7 +131,8 @@ export function readFilters(params: Pick<URLSearchParams, "get">): MediaFilters 
     rating: oneOf("rating", Object.keys(RATING_LABELS) as RatingFilter[], "any"),
     decade: decade === undefined ? undefined : decade - (decade % 10),
     finishedIn: year("finished"),
-    sort: oneOf("sort", Object.keys(SORT_LABELS) as MediaSort[], "recent"),
+    // Only what someone wants to try has an order of their own.
+    sort: sort === "mine" && params.get("status") !== "want" ? "recent" : sort,
     list: params.get("view") === "list",
   };
 }
@@ -165,14 +156,18 @@ export function shelfHref(filters: Partial<MediaFilters>): string {
   return search ? `/media?${search}` : "/media";
 }
 
-/** When something last happened to an item: its own dates first, then the pod's. */
-const lastDate = ({ data, modified }: MediaRecord) =>
-  data.finished ?? data.started ?? modified?.slice(0, 10) ?? "";
+/** When something last happened to an item: its own dates first, then when it was added. */
+const lastDate = (record: MediaRecord) =>
+  record.data.finished ?? record.data.started ?? localDay(addedAt(record));
 const byTitle = (a: MediaRecord, b: MediaRecord) =>
   a.data.title.localeCompare(b.data.title, undefined, { sensitivity: "base", numeric: true });
 const newest = (a: string, b: string) => (a === b ? 0 : a > b ? -1 : 1);
 const ORDER: Record<MediaSort, (a: MediaRecord, b: MediaRecord) => number> = {
-  recent: (a, b) => newest(lastDate(a), lastDate(b)),
+  // Of one day, what was added last comes first.
+  recent: (a, b) => newest(lastDate(a), lastDate(b)) || newest(addedAt(a), addedAt(b)),
+  added: (a, b) => newest(addedAt(a), addedAt(b)),
+  // The order itself is kept in a list, which puts it in place of this one.
+  mine: (a, b) => newest(addedAt(a), addedAt(b)),
   title: byTitle,
   rating: (a, b) => (b.data.rating ?? 0) - (a.data.rating ?? 0),
   year: (a, b) => (b.data.year ?? 0) - (a.data.year ?? 0),
@@ -238,7 +233,7 @@ function groupLabel({ sort }: MediaFilters, record: MediaRecord): string {
   if (sort === "rating")
     return rating ? `${rating} ${rating > 1 ? "stars" : "star"}` : RATING_LABELS.none;
   if (sort === "year") return year ? `${year - (year % 10)}s` : "No year";
-  return lastDate(record).slice(0, 4) || "No date";
+  return (sort === "added" ? localDay(addedAt(record)) : lastDate(record)).slice(0, 4) || "No date";
 }
 /** A long shelf in parts, by what it is sorted by. */
 export function groupShelf(found: readonly MediaRecord[], filters: MediaFilters): ShelfGroup[] {
@@ -273,6 +268,7 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
       data.creator,
       data.year,
       data.review,
+      data.privateNote,
       KIND_LABELS[data.kind],
       sourceName(data),
     ].join(" ");
@@ -286,10 +282,9 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
 }
 export interface FrontPage {
   continuing: MediaRecord[];
-  next: MediaRecord[];
   finished: MediaRecord[];
 }
-/** What someone is in the middle of, what is next, and what they finished lately. */
+/** What someone is in the middle of, and what they finished lately. */
 export function frontPage(
   records: readonly MediaRecord[],
   kind: MediaFilters["kind"] = "all",
@@ -298,7 +293,6 @@ export function frontPage(
   const having = (status: MediaStatus) => shelf.filter(({ data }) => data.status === status);
   return {
     continuing: having("in-progress"),
-    next: having("want"),
     // An undated one may be from any time, so it is not recent.
     finished: having("finished")
       .filter(({ data }) => data.finished)
@@ -324,18 +318,20 @@ export function entryPatch(before: MediaEntry, after: MediaEntry): Partial<Media
   }
   return patch;
 }
-/** What a saved change came to, for people who can't see it. A review says so where it is typed. */
+/** What a saved change came to, for people who can't see it. Reviews and notes say so where they are typed. */
 export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): string | undefined {
   const after = { ...data, ...patch };
-  if (patch.progress !== undefined)
-    return `${after.title}: ${progressLabel(after)?.toLocaleLowerCase()}`;
+  if (patch.progress !== undefined || patch.season !== undefined)
+    return `${after.title}: ${progressWords(after)}`;
   if (patch.status && patch.status !== data.status)
     return `${after.title}: ${statusLabel(patch.status, after.kind)}`;
   if ("rating" in patch && Object.keys(patch).length === 1)
     return patch.rating
       ? `${after.title}: ${patch.rating} ${patch.rating === 1 ? "star" : "stars"}`
       : `${after.title}: no rating`;
-  return Object.keys(patch).every((key) => key === "review") ? undefined : `Saved ${after.title}`;
+  return Object.keys(patch).every((key) => key === "review" || key === "privateNote")
+    ? undefined
+    : `Saved ${after.title}`;
 }
 /**
  * For telling whether two names are the same, whatever their capitals and accents. Marks are left
@@ -403,13 +399,17 @@ export function titleSuggester(records: readonly MediaRecord[], kind: ShelfKind)
 export const isOpen = ({ status }: MediaEntry) => status === "want" || status === "in-progress";
 /** What another log of the same work shares with this one. */
 export function knownWork(record: MediaRecord) {
-  const { title, kind, creator, year, cover, origin } = record.data;
+  const { title, kind, creator, year, cover, origin, progressTotal } = record.data;
   return {
     title,
     kind,
     creator,
     year,
     cover,
+    // A book is as long as it was. A series is begun again from its first season.
+    ...(kind === "book" && progressTotal
+      ? { progressTotal, progressUnit: progressUnitFor(kind) }
+      : {}),
     // The address identifies a book from Goodreads, so without it this would be another work. An
     // entry that belongs to an import keeps its address to itself, which would hide it.
     origin: record.url ? origin : undefined,

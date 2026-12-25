@@ -53,6 +53,7 @@ import { DomainNavigation } from "./domain-navigation";
 import { GetStarted } from "./get-started";
 import { useHomeSession } from "./home-app";
 import { HomeCard, HomeConnectionsContext } from "./home-card";
+import { HomeCreate } from "./home-create";
 import { HomeHeader, HomePod } from "./home-header";
 import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
@@ -223,6 +224,7 @@ export function HomePage({
             onRetry={retry}
           />
           <LazyAgentPermissions />
+          <HomeCreate />
         </>
       ) : null}
       <DomainNavigation

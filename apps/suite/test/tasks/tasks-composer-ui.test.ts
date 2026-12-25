@@ -9,6 +9,7 @@ import {
   writeDraft,
 } from "../../src/apps/tasks/state/session-draft";
 import "./en-gb-reader";
+import { BackLayerProvider } from "@jeswr/suite-ui";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ import {
 } from "../../src/apps/tasks/lib/compose/dictation";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import { openSharedLayer, watchLayers } from "../../src/shell/lib/back-layer";
 import { now, Pod, storage, webId } from "./pod";
 
 let cache: TasksCache;
@@ -966,7 +968,18 @@ describe("composer component with the real cache and model", () => {
       });
     };
     const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 40)));
-    await act(async () => root.render(createElement(Composer, { project: inbox, onClose })));
+    // As in the app: its provider, and the press that opened the sheet.
+    watchLayers();
+    document.body.click();
+    await act(async () =>
+      root.render(
+        createElement(
+          BackLayerProvider,
+          { value: openSharedLayer },
+          createElement(Composer, { project: inbox, onClose }),
+        ),
+      ),
+    );
     await settle();
     await type("Half a task");
     await back();

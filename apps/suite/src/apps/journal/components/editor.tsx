@@ -40,6 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { escapeSuggestionsFirst, TagField } from "@/apps/bookmarks/components/tag-field";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { dayName, entryPlaces, entryTags, promptFor, timeOfDay } from "../lib/entries";
 import { applyStyle, continueLine, type TextEdit, type TextStyle } from "../lib/format";
 import { preparePhoto } from "../lib/prepare-photo";
@@ -425,7 +426,7 @@ export function Editor({
                     <Icon size={18} aria-hidden="true" />
                   </IconButton>
                 ))}
-                <Button type="button" variant="ghost" onClick={() => files.current?.click()}>
+                <Button type="button" variant="ghost" onClick={() => chooseFiles(files.current)}>
                   <ImagePlus size={18} aria-hidden="true" />
                   Add photos
                 </Button>

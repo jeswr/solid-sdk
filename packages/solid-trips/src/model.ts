@@ -27,6 +27,8 @@ export function serializeTrip(trip: Trip): Promise<string> {
 }
 /** The exact projection checked before the graph can be persisted. */
 export function prepareTrip(trip: Trip) {
+  // Dates in order are asked only of what is written. As a rule of the model it would also hide
+  // stored trips that break it.
   if (
     !trip.name.trim() ||
     !/^\d{4}-\d{2}-\d{2}$/.test(trip.startDate) ||

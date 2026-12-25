@@ -3,7 +3,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { wacView } from "@/lib/wac-view";
-import { loadPermissions, type PermissionsSnapshot } from "../lib/permissions";
+import type { PermissionsSnapshot } from "../lib/permissions";
+import { loadPermissions } from "../lib/permissions/walk";
 import type { HomeSession } from "./use-domain-items";
 
 /** `partial` means a large pod wasn't checked to the end, so the counts are minimums. */

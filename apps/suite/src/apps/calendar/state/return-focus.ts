@@ -21,6 +21,10 @@ export interface SavedEvent extends ReturnPlace {
   at: number;
   /** The person asked to see it, so the keyboard goes there too. */
   asked?: boolean;
+  /** Where people can be invited to it; only for an event that was just made. */
+  invite?: string;
+  /** What of it the invitation leaves out. */
+  inviteNote?: string;
 }
 /** An event that hasn't come up by then is no longer waited for: the person has moved on. */
 const WAIT = 30_000;

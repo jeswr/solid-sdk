@@ -39,12 +39,19 @@ export async function chipCandidates(
   const unique = new Map<string, ChipRef>();
   for (const ref of all) {
     if (!chipIri(ref.iri) || unique.has(ref.iri)) continue;
-    if (needle && !`${ref.label} ${ref.iri}`.toLowerCase().includes(needle)) continue;
+    // Nearly every address has words such as "card" and "profile" in it, so it counts only when an
+    // address is typed.
+    const text = /[:/.#]/.test(needle) ? `${ref.label} ${ref.iri}` : ref.label;
+    if (needle && !text.toLowerCase().includes(needle)) continue;
     unique.set(ref.iri, ref);
   }
+  /** Somebody whose name has a word that starts like this, before anything else. */
+  const named = ({ kind, label }: ChipRef) =>
+    !!needle && kind === "person" && ` ${label.toLowerCase()}`.includes(` ${needle}`);
   return [...unique.values()]
     .sort(
       (a, b) =>
+        Number(named(b)) - Number(named(a)) ||
         Number(!a.label.toLowerCase().startsWith(needle)) -
           Number(!b.label.toLowerCase().startsWith(needle)) ||
         a.label.localeCompare(b.label) ||

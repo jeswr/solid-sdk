@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { loadedRecords, readAccounts } from "../../src/apps/agent/lib/readers";
+import { historySettled } from "../history";
 import { daemonDouble } from "./daemon-double";
 import { agentScreenshot, openAgent, setupAgentKey } from "./helpers";
 
@@ -79,6 +80,7 @@ test("archive signs one Archive control outside control/ and holds after reload"
   await expect
     .poll(async () => (await daemon.client.list(daemon.client.paths.archive)).length)
     .toBe(1);
+  await historySettled(page);
   await page.reload();
   await expect(page.getByRole("button", { name: /The flat in Lisbon/ })).toBeVisible();
   await expect(dana(page)).toHaveCount(0);

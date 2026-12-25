@@ -271,6 +271,21 @@ it("lists broken files beside the decks, and flushes hidden tabs without a teard
   visibility.mockRestore();
   await view.unmount();
 });
+it("keeps earlier versions again for someone who decided to stay on the page", async () => {
+  fixtures.connect.mockResolvedValue(repository());
+  const view = await mount(node());
+  const { versions } = current;
+  vi.useFakeTimers();
+  try {
+    window.dispatchEvent(new Event("pagehide"));
+    expect(versions.leaving).toBe(true);
+    vi.advanceTimersByTime(5000);
+    expect(versions.leaving).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+  await view.unmount();
+});
 it("saves edits before the account signs out", async () => {
   const repo = repository();
   fixtures.connect.mockResolvedValue(repo);

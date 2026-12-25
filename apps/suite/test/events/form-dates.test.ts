@@ -18,19 +18,24 @@ it("opens an address on a map", () => {
   );
 });
 it("writes who is coming as text, one line for each person", () => {
-  const reply = (displayName: string, patch = {}) =>
+  const reply = (displayName?: string, patch = {}) =>
     ({ displayName, additionalGuests: 0, response: RSVP_RESPONSE.yes, ...patch }) as never;
   const going = [reply("Cleo", { additionalGuests: 2, comment: "No nuts,\nplease" }), reply(" ")];
   const groups = [
     { response: RSVP_RESPONSE.yes, label: "Going", verified: going, unverified: [] },
-    { response: RSVP_RESPONSE.no, label: "Can't go", verified: [], unverified: [reply("Tavi")] },
+    {
+      response: RSVP_RESPONSE.no,
+      label: "Can't go",
+      verified: [],
+      unverified: [reply("Tavi"), reply()],
+    },
     { response: RSVP_RESPONSE.maybe, label: "Maybe", verified: [], unverified: [] },
   ];
   const waiting = [{ displayName: "Maya" }, { webId: "https://sam.example/me" }];
   const text = guestListText(event, { groups, waiting } as never, true);
   expect(text.split("\n\n").slice(1)).toEqual([
     "Going (4, including 2 extra guests)\n- Cleo +2: No nuts, please\n- Guest",
-    "Can't go (1)\n- Tavi",
+    "Can't go (2)\n- Tavi\n- Guest",
     expect.stringMatching(/^No answer yet \(2\)\n- Maya\n- .*sam\.example/),
   ]);
   // Whoever has the link chooses the name, and could write other people's lines in it.

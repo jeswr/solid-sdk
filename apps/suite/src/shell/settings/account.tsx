@@ -1,12 +1,29 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { lazy, Suspense } from "react";
+import { PodSessionProvider } from "@/lib/session/pod-session";
 import { AccountAvatar, AccountCard } from "../account/account-card";
 import { useSuiteEnvironment } from "../environment";
 import { useAccounts } from "../session/accounts-provider";
+import { useShareSession } from "../share/share-people";
 import { AgreedItems } from "./agreed-items";
 import { useDisplayPreferences } from "./display";
 import { NativeUnlockSetting } from "./native-unlock";
+
+const ProfileRepair = lazy(async () => ({
+  default: (await import("@/apps/home/components/permissions/profile-repair")).ProfileRepair,
+}));
+
+/** An account whose profile can't be read without signing in may be locked out of its apps. */
+function ClosedProfile() {
+  const session = useShareSession();
+  return session ? (
+    <Suspense fallback={null}>
+      <ProfileRepair session={session} />
+    </Suspense>
+  ) : null;
+}
 
 export function AccountSettings() {
   const { active, accounts } = useAccounts();
@@ -18,6 +35,9 @@ export function AccountSettings() {
       <section aria-label="Your account">
         <AccountCard account={active} />
         <p>Your name and photo are shown as provided by your account.</p>
+        <PodSessionProvider>
+          <ClosedProfile />
+        </PodSessionProvider>
       </section>
       <section aria-labelledby="settings-storage">
         <h2 id="settings-storage">Your storage</h2>

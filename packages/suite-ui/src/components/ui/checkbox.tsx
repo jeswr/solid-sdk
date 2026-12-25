@@ -2,9 +2,9 @@
 // Adapted from shadcn/ui (MIT), new-york-v4 registry. See THIRD_PARTY_NOTICES.md.
 "use client";
 
-import { CheckIcon } from "lucide-react";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import type * as React from "react";
+import { CheckboxMark } from "../../lib/checkbox-mark.js";
 import { cn } from "../../lib/utils.js";
 
 function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
@@ -20,8 +20,9 @@ function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxP
       <CheckboxPrimitive.Indicator
         data-slot="checkbox-indicator"
         className="grid place-content-center text-current transition-none"
+        asChild
       >
-        <CheckIcon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+        <CheckboxMark />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   );

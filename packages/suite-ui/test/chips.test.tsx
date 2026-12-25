@@ -56,6 +56,21 @@ describe("Chip", () => {
     expect(await screen.findByText("Private or unavailable")).toBeTruthy();
     expect(anchor.querySelector("svg.lucide-lock")).toBeTruthy();
   });
+  it("says that an item is gone, and offers to take its link out", async () => {
+    const remove = vi.fn();
+    const resolve = async () => ({ ...file, readable: false, gone: true, icon: "lock" as const });
+    const view = render(
+      <Chip resolveOnMount reference={file} resolve={resolve} onRemove={remove} />,
+    );
+    const anchor = screen.getByRole("link", { name: file.label });
+    await waitFor(() => expect(anchor.dataset.unreadable).toBe("true"));
+    fireEvent.focus(anchor);
+    expect(await screen.findByText("Deleted, or not shared with you")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove link" }));
+    expect(remove).toHaveBeenCalledOnce();
+    view.rerender(<Chip resolveOnMount reference={file} resolve={resolve} />);
+    expect(screen.queryByRole("button", { name: "Remove link" })).toBeNull();
+  });
   it("fences stale resolutions and refuses unsafe links", async () => {
     let finish!: (value: ResolvedChip) => void;
     const resolve = () =>
@@ -145,6 +160,17 @@ describe("Chip in an editor", () => {
     expect(card()).toBeNull();
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
     await waitFor(() => expect(card()).toBeTruthy());
+  });
+  it("lists what things are in words people use", async () => {
+    const kinds = { doc: "document", sheet: "spreadsheet", presentation: "presentation" } as const;
+    const refs = Object.keys(kinds).map((kind) => ({ ...file, iri: file.iri + kind, kind }));
+    render(
+      <ChipPicker search={async () => refs as ChipRef[]} onChoose={() => {}} onClose={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "File (document)" });
+    expect(screen.getAllByRole("option").map((option) => option.lastChild?.textContent)).toEqual(
+      Object.values(kinds),
+    );
   });
   it("keeps its card until focus has reached the next control, so a dialog does not take it back", async () => {
     render(
@@ -361,7 +387,11 @@ describe("chip composer controls", () => {
   });
   it("shares rich editor dismissal, insertion and focus handling through a small adapter", async () => {
     let listener = () => {};
-    let query: { from: number; to: number; query: string } | null = { from: 1, to: 2, query: "" };
+    let query: { from: number; to: number; query: string; asked?: boolean } | null = {
+      from: 1,
+      to: 2,
+      query: "",
+    };
     const unsubscribe = vi.fn();
     const editor = {
       query: () => query,
@@ -378,6 +408,12 @@ describe("chip composer controls", () => {
     expect(editor.focus).toHaveBeenCalledTimes(1);
     act(listener);
     expect(screen.queryByRole("combobox")).toBeNull();
+    // A menu that offers items opens the list even there; it used to do nothing.
+    query = { from: 1, to: 1, query: "", asked: true };
+    act(listener);
+    fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Escape" });
+    editor.focus.mockClear();
+    editor.focus();
     query = null;
     act(listener);
     query = { from: 1, to: 2, query: "" };
@@ -411,4 +447,46 @@ it("renders structured text through the default chip and optional application ad
   );
   expect(view.container.querySelector("strong")?.textContent).toBe("Bob");
   expect(view.container.querySelector("em")?.textContent).toBe("Before ");
+});
+
+describe("where the mention list opens", () => {
+  const open = (words: DOMRect | undefined) => {
+    let listener = () => {};
+    render(
+      <ChipEditorTools
+        search={async () => [bob]}
+        editor={{
+          query: () => ({ from: 4, to: 5, query: "" }),
+          subscribe: (next) => {
+            listener = next;
+            return () => {};
+          },
+          focus: () => {},
+          insert: () => {},
+          place: ({ from }) => (from === 4 ? words : undefined),
+        }}
+      />,
+    );
+    act(() => listener());
+    return document.querySelector(".suite-chip-picker-anchor") as HTMLElement;
+  };
+  it("sits under the words, or over them near the bottom, and inside the window", () => {
+    const size = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => new DOMRect(0, 0, 300, 200));
+    const words = new DOMRect(400, 100, 0, 20);
+    const list = open(words);
+    expect([list.style.left, list.style.top]).toEqual(["400px", "124px"]);
+    // Near the lower right corner: over the words, moved in from the edge.
+    Object.assign(words, { x: window.innerWidth - 20, y: window.innerHeight - 40 });
+    fireEvent(window, new Event("resize"));
+    expect([list.style.left, list.style.top]).toEqual([
+      `${window.innerWidth - 308}px`,
+      `${window.innerHeight - 244}px`,
+    ]);
+    size.mockRestore();
+  });
+  it("stays in the corner when the editor can't say where the words are", () => {
+    expect(open(undefined).style.top).toBe("");
+  });
 });

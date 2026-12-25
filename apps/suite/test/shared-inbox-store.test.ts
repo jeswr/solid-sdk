@@ -219,3 +219,19 @@ it("forgets a read, also one under way, when the inbox was turned on with nobody
   await started;
   expect((await store.current()).status).toBe("ok");
 });
+
+// On a slow device the first read gave up while the demo was still being made, and Shared with me
+// said that it couldn't reach the storage.
+it("reads the demo once it has been made, or could not be", async () => {
+  for (const settle of ["resolve", "reject"] as const) {
+    read.mockClear();
+    const making = Promise.withResolvers<void>();
+    const store = sharedInboxStore(makeSession({ made: () => making.promise }));
+    const reading = store.refresh();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).not.toHaveBeenCalled();
+    making[settle]();
+    expect(await reading).toEqual(ok);
+    expect(read).toHaveBeenCalledTimes(1);
+  }
+});

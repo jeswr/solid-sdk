@@ -97,6 +97,25 @@ function validateEntry(
 const byEmail = (emails: readonly string[] | undefined, sought: string) =>
   !!emails?.some((email) => email.toLowerCase().startsWith(sought));
 
+/** Parts of an address that nearly everybody's has. */
+const COMMON_PARTS = new Set(["www", "id", "profile", "card", "webid", "me", "this", "i"]);
+/** Whether what was typed finds this address by a part that tells it from other people's. */
+function byAddress(webId: string, sought: string) {
+  // Typed or pasted as an address.
+  if (/[:/.#]/.test(sought)) return webId.toLowerCase().includes(sought);
+  const { hostname, pathname, hash } = new URL(webId);
+  return [hostname.split(".")[0] ?? "", ...pathname.split("/"), hash.slice(1)]
+    .map((part) => part.toLowerCase().replace(/\.ttl$/, ""))
+    .some((part) => !COMMON_PARTS.has(part) && part.includes(sought));
+}
+/** How what was typed finds somebody, best first: a word of the name, inside it, or otherwise. */
+function matchOrder(names: string, person: SharingPerson, sought: string) {
+  const name = names.toLowerCase();
+  if (` ${name}`.replace(/[\s\p{P}]+/gu, " ").includes(` ${sought}`)) return 0;
+  if (name.includes(sought)) return 1;
+  return byEmail(person.emails, sought) || byAddress(person.webId, sought) ? 2 : undefined;
+}
+
 function personName(person: SharingPerson, profile: SharingProfile | undefined) {
   return profile?.displayName || person.displayName || new URL(person.webId).hostname;
 }
@@ -226,12 +245,14 @@ export function PeoplePicker({
   const sought = query.trim().toLowerCase();
   // The name and the account ID are on screen. An email isn't, so it matches only as a person
   // would type one, from its start.
-  const results = candidates.filter(
-    (person) =>
-      `${personName(person, profiles[person.webId])} ${person.displayName ?? ""} ${person.webId}`
-        .toLowerCase()
-        .includes(sought) || byEmail(person.emails, sought),
-  );
+  const results = candidates
+    .flatMap((person) => {
+      const names = `${personName(person, profiles[person.webId])} ${person.displayName ?? ""}`;
+      const order = matchOrder(names, person, sought);
+      return order === undefined ? [] : [{ person, order }];
+    })
+    .sort((a, b) => a.order - b.order)
+    .map(({ person }) => person);
   // Only once something is typed: without it the list is of people who can be added.
   const unable =
     sought && hasSharingContent(contacts.state)

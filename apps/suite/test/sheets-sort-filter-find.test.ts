@@ -1632,6 +1632,22 @@ describe("sorting without scrambling a table", () => {
     }
   });
 
+  it("says when the grid is on screen", async () => {
+    const f = await mount();
+    try {
+      const life = f.current.univer.__getInjector().get(headless.core.LifecycleService);
+      const drawn = vi.fn();
+      const wait = f.engine.drawn?.().then(drawn);
+      await Promise.resolve();
+      expect(drawn).not.toHaveBeenCalled();
+      life.stage = headless.core.LifecycleStages.Rendered;
+      await wait;
+      expect(drawn).toHaveBeenCalledOnce();
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
   it("asks instead of sorting when a sort is chosen in the engine's own menus", async () => {
     const f = await mount(costs(Table));
     try {

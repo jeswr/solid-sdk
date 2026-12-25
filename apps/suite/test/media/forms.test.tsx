@@ -41,7 +41,7 @@ import { MediaImportDialog } from "../../src/apps/media/components/media-import"
 import type { MediaFiles } from "../../src/apps/media/lib/pod-files";
 import { readFilters } from "../../src/apps/media/lib/view";
 import { letLookUpBooks, mayLookUpBooks } from "../../src/apps/media/state/lookup-choice";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 const noop = () => {};
 const ME = "https://pod.example/profile#me";
@@ -80,7 +80,7 @@ describe("a form with something in it", () => {
   it("asks before Escape discards it, and closes at once when nothing was entered", () => {
     const close = vi.fn();
     render(
-      within(context(), <AddDialog initialKind="film" onClose={close} onSave={async () => {}} />),
+      within(context(), <AddDialog initialKind="film" onClose={close} onSave={savedRecord} />),
     );
     type("Title", "Half a title");
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
@@ -94,7 +94,7 @@ describe("a form with something in it", () => {
     expect(close).toHaveBeenCalledOnce();
     cleanup();
     render(
-      within(context(), <AddDialog initialKind="film" onClose={close} onSave={async () => {}} />),
+      within(context(), <AddDialog initialKind="film" onClose={close} onSave={savedRecord} />),
     );
     press("Close");
     expect(close).toHaveBeenCalledTimes(2);
@@ -112,7 +112,7 @@ describe("a form with something in it", () => {
 
 describe("looking up a book", () => {
   const add = (value = context()) => {
-    const save = vi.fn(async (_entry: unknown) => {});
+    const save = vi.fn(savedRecord);
     const close = vi.fn();
     render(
       within(
@@ -380,8 +380,8 @@ describe("adding what is on the shelf already", () => {
   const add = (item: Parameters<typeof record>[0], title = "the copper shore") => {
     const existing = record({ creator: "Rowan Vale", ...item });
     const value = context(pod(), { records: [existing] });
-    const save = vi.fn(async (_entry: unknown) => {});
-    const added = vi.fn();
+    const save = vi.fn(savedRecord);
+    const saved = vi.fn();
     const close = vi.fn();
     render(
       within(
@@ -391,16 +391,16 @@ describe("adding what is on the shelf already", () => {
           initialTitle={title}
           onClose={close}
           onSave={save}
-          onAdded={added}
+          onSaved={saved}
         />,
       ),
     );
-    return { existing, value, save, added, close };
+    return { existing, value, save, saved, close };
   };
   const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
   // It used to leave the film on the list, beside a second entry for the evening.
   it("finishes a film that was on the list instead of adding a second one", async () => {
-    const { existing, value, save, added, close } = add({ status: "want" });
+    const { existing, value, save, saved, close } = add({ status: "want" });
     expect(screen.getByText(/want to watch\. This updates it\./)).toBeTruthy();
     choose("Finished");
     press("Add");
@@ -410,17 +410,19 @@ describe("adding what is on the shelf already", () => {
       expect.objectContaining({ status: "finished", finished: expect.any(String) }),
       "Updated The Copper Shore",
     );
-    // The message with Undo says it already.
-    expect(added).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(existing, "updated", false);
     expect(save).not.toHaveBeenCalled();
   });
   it("doesn't put something under way back on the list", async () => {
-    const { value } = add({ status: "in-progress", started: "2026-01-01" });
+    const { existing, value, saved } = add({ status: "in-progress", started: "2026-01-01" });
     press("Add");
-    await waitFor(() => expect(value.change).toHaveBeenCalledOnce());
-    expect(vi.mocked(value.change).mock.calls[0]?.[1]).toEqual({ status: "in-progress" });
+    // It said "Updated", with an Undo, although nothing was.
+    await waitFor(() =>
+      expect(saved).toHaveBeenCalledExactlyOnceWith(existing, "unchanged", false),
+    );
+    expect(value.changeWithUndo).not.toHaveBeenCalled();
   });
-  const review = () => screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+  const review = () => screen.getByLabelText<HTMLTextAreaElement>("Review");
   const patched = async (value: ReturnType<typeof mediaContext>) => {
     await waitFor(() => expect(value.change).toHaveBeenCalledOnce());
     return vi.mocked(value.change).mock.calls[0]?.[1];
@@ -431,26 +433,27 @@ describe("adding what is on the shelf already", () => {
     const { value } = add(notes);
     choose("Finished");
     expect(review().value).toBe("Slow start");
-    type("Review and notes", "Slow start, great end");
+    type("Review", "Slow start, great end");
     press("Add");
     expect(await patched(value)).toMatchObject({ review: "Slow start, great end" });
     cleanup();
     const { value: cleared } = add(notes);
-    type("Review and notes", " ");
+    type("Review", " ");
     press("Add");
     expect(await patched(cleared)).toEqual({ status: "in-progress", review: undefined });
     cleanup();
     const { value: left } = add(notes);
+    choose("Gave up");
     press("Add");
-    expect(await patched(left)).toEqual({ status: "in-progress" });
+    expect(await patched(left)).toEqual({ status: "abandoned" });
   });
   it("adds a review that was written before the title to the notes that are there", async () => {
     const { value } = add({ status: "in-progress", review: "Slow start" }, "");
     choose("Finished");
-    type("Review and notes", "Loved it");
+    type("Review", "Loved it");
     type("Title", "The Copper Shore");
     expect(review().value).toBe("Loved it");
-    expect(screen.getByText("Added after the notes that are there.")).toBeTruthy();
+    expect(screen.getByText("Added after the review that is there.")).toBeTruthy();
     press("Add");
     expect(await patched(value)).toMatchObject({ review: "Slow start\n\nLoved it" });
   });
@@ -477,6 +480,7 @@ describe("adding what is on the shelf already", () => {
   it("keeps the author as the shelf has it, however it was typed", async () => {
     const { value } = add({ title: "Emma", kind: "book", creator: "Jane Austen" }, "Emma");
     type("Author", "austen, jane");
+    choose("Reading");
     press("Add");
     expect(await patched(value)).not.toHaveProperty("creator");
   });
@@ -494,7 +498,7 @@ describe("adding what is on the shelf already", () => {
     expect(value.change).not.toHaveBeenCalled();
   });
   it("logs another time with what is known of the work, unless the year says it is another", async () => {
-    const { save, added } = add({ status: "finished", finished: "2026-01-01" });
+    const { save, saved } = add({ status: "finished", finished: "2026-01-01" });
     choose("Finished");
     press("Add another");
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -503,13 +507,58 @@ describe("adding what is on the shelf already", () => {
       year: 2025,
       creator: "Rowan Vale",
     });
-    expect(added).not.toHaveBeenCalled();
+    expect(saved).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "https://pod.example/media/new" }),
+      "added",
+      true,
+    );
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "the copper shore" } });
     fireEvent.change(screen.getByLabelText("Year"), { target: { value: "1984" } });
     press("Add");
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]?.[0]).toMatchObject({ title: "the copper shore", year: 1984 });
     expect(save.mock.calls[1]?.[0]).not.toHaveProperty("creator");
+  });
+  it("says how far a series is, and starts another season without the old count", async () => {
+    const { value } = add({
+      kind: "tv",
+      status: "in-progress",
+      season: 1,
+      progress: 5,
+      progressTotal: 8,
+      progressUnit: "episode",
+    });
+    expect(screen.getByText(/watching, season 1, episode 5 of 8\. This updates it\./)).toBeTruthy();
+    choose("Watching");
+    type("Season", "2");
+    press("Add");
+    expect(await patched(value)).toMatchObject({
+      season: 2,
+      progress: 0,
+      progressTotal: undefined,
+    });
+  });
+  it("offers what is on the shelf for a list, where it would be logged another time", () => {
+    const existing = record({ status: "finished" });
+    const use = vi.fn();
+    const close = vi.fn();
+    render(
+      within(
+        context(pod(), { records: [existing] }),
+        <AddDialog
+          initialKind="film"
+          initialTitle="the copper shore"
+          listTitle="For the flight"
+          onClose={close}
+          onSave={savedRecord}
+          onUse={use}
+        />,
+      ),
+    );
+    expect(screen.getByRole("dialog", { name: "Add to 'For the flight'" })).toBeTruthy();
+    press("Put that one on the list");
+    expect(use).toHaveBeenCalledExactlyOnceWith(existing);
+    expect(close).toHaveBeenCalledOnce();
   });
 });
 it("leaves a series that is under way alone when Netflix only suggests its end", async () => {

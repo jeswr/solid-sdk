@@ -64,8 +64,12 @@ const WORKING_DATA = [
   /^(?:pod-)?docs\/[^/]+\//u,
   // Written by whoever answers a form, who chooses every word and type in it.
   /^forms\/[^/]+-answers\//u,
+  // The same goes for replies to an invitation: each is named after its guest.
+  /^events\/[^/]+\/rsvps\//u,
   /^mail\/[^/]+\/(?:folders|messages)\//u,
   /^money\/(?:budgets|statements|transactions)\//u,
+  // Copies made for the people a playlist is shared with; the playlist itself is found.
+  /^music\/shared\//u,
   /^photos\/(?:originals|thumbs)\//u,
   /^places\/(?:journeys|visits)\//u,
   /^(?:pod-)?sheets\/[^/]+\/(?:collab|sheets|versions)\//u,

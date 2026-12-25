@@ -24,6 +24,7 @@ import {
   Plus,
   RotateCw,
   Share2,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
@@ -43,6 +44,7 @@ import { useViewing } from "./address";
 import { AlbumDialog } from "./album-dialogs";
 import { downloadPhoto } from "./download";
 import { LibraryState } from "./library-state";
+import { PhotoEditor } from "./photo-editor";
 import { photoHref } from "./photo-grid";
 import { PhotoInfo } from "./photo-info";
 import { SharePhotos } from "./share-photos";
@@ -111,7 +113,10 @@ export function LightboxScreen() {
     () => collectionPhotos(photos, albums, favourites, from, places),
     [photos, albums, favourites, from, places],
   );
-  const photo = photos.find((item) => item.ref === ref);
+  /** The photo in the editor stays there, also when it is deleted elsewhere meanwhile. */
+  const [editing, setEditing] = useState<LibraryPhoto>();
+  const photo =
+    photos.find((item) => item.ref === ref) ?? (editing?.ref === ref ? editing : undefined);
   if (deleted.current !== ref) deleted.current = undefined;
   if (photo)
     return (
@@ -121,6 +126,7 @@ export function LightboxScreen() {
         from={from}
         play={search.get("play") === "1"}
         onDelete={remove}
+        onEditing={setEditing}
       />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
@@ -160,12 +166,24 @@ export function LightboxScreen() {
     </div>
   );
 }
+/** Once the editor's place in the history has gone, so that Back from the copy leaves the viewer. */
+function afterLayer(run: () => void) {
+  const until = Date.now() + 1_000;
+  let timer: ReturnType<typeof setTimeout>;
+  const look = () => {
+    if (window.history.state?.suiteLayer && Date.now() < until) timer = setTimeout(look, 30);
+    else run();
+  };
+  timer = setTimeout(look, 30);
+  return () => clearTimeout(timer);
+}
 function OwnPhoto({
   photo,
   photos,
   from,
   play,
   onDelete,
+  onEditing,
 }: {
   photo: LibraryPhoto;
   photos: readonly LibraryPhoto[];
@@ -173,10 +191,14 @@ function OwnPhoto({
   play: boolean;
   /** Deletes the photo as soon as another one, or the page, is shown. */
   onDelete: (photo: LibraryPhoto) => void;
+  onEditing: (photo: LibraryPhoto | undefined) => void;
 }) {
   const state = usePhotos();
   const leave = useClose();
-  const [dialog, setDialog] = useState<"add" | "share">();
+  /** A saved copy that is about to be shown, unless the person leaves first. */
+  const showing = useRef<() => void>(undefined);
+  useEffect(() => () => showing.current?.(), []);
+  const [dialog, setDialog] = useState<"add" | "share" | "edit">();
   const favourite = state.favourites.includes(photo.ref);
   const album = from.startsWith("/photos/a/")
     ? state.albums.find(({ url }) => {
@@ -250,6 +272,16 @@ function OwnPhoto({
                 <Download size={16} aria-hidden="true" /> Download original
               </DropdownMenuItem>
               {!photo.readOnly && photo.kind !== "video" && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    onEditing(photo);
+                    setDialog("edit");
+                  }}
+                >
+                  <SlidersHorizontal size={16} aria-hidden="true" /> Edit
+                </DropdownMenuItem>
+              )}
+              {!photo.readOnly && photo.kind !== "video" && (
                 <DropdownMenuItem onSelect={() => void state.rotate(photo)}>
                   <RotateCw size={16} aria-hidden="true" /> Rotate
                 </DropdownMenuItem>
@@ -290,6 +322,20 @@ function OwnPhoto({
         refs={[photo.ref]}
         onClose={() => setDialog(undefined)}
       />
+      {dialog === "edit" && (
+        <PhotoEditor
+          photo={photo}
+          onClose={() => {
+            onEditing(undefined);
+            setDialog(undefined);
+          }}
+          onSaved={(copy) => {
+            onEditing(undefined);
+            setDialog(undefined);
+            if (copy) showing.current = afterLayer(() => navigate(copy));
+          }}
+        />
+      )}
       <SharePhotos
         target={dialog === "share" ? { kind: "photo", photo } : undefined}
         onClose={() => setDialog(undefined)}

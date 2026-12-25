@@ -5,6 +5,7 @@
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix vann: <http://purl.org/vocab/vann/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -14,21 +15,50 @@
 #################################################################
 
 <https://jeswr.org/ns/media-log> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/media-log/0.1.0> ;
-    owl:versionInfo "0.1.0" ;
+    owl:versionIRI <https://jeswr.org/ns/media-log/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:priorVersion <https://jeswr.org/ns/media-log/0.1.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/media-log/0.1.0> ;
     dcterms:title "Media log"@en ;
-    dcterms:description "What a person has watched, read or played, or wants to, kept in their Solid pod with their progress, rating and review."@en ;
+    dcterms:description "What a person has watched, read or played, or wants to, kept in their Solid pod with their progress, rating, review and lists."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Media log. Version 0.1.0. https://jeswr.org/ns/media-log" ;
-    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Media log. Version 0.2.0. https://jeswr.org/ns/media-log" ;
+    dcterms:issued "2026-12-24"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-23"^^xsd:date ;
+    dcterms:modified "2026-12-24"^^xsd:date ;
     vann:preferredNamespacePrefix "medialog" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/media-log#"^^xsd:anyURI .
 
 #################################################################
 ### Classes
 #################################################################
+
+sdo:ListItem a owl:Class ;
+    rdfs:label "List item"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:item ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:allValuesFrom medialog:CountFromOne ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:item ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:position ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
 
 sdo:Rating a owl:Class ;
     rdfs:label "Rating"@en ;
@@ -60,6 +90,32 @@ skos:ConceptScheme a owl:Class .
 
 <https://jeswr.org/ns/core#Record> a owl:Class ;
     rdfs:label "Record"@en .
+
+medialog:List a owl:Class ;
+    rdfs:label "List of works"@en ;
+    skos:definition "A person’s own list of works they have logged, in an order they chose."@en ;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Record> ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:itemListElement ;
+            owl:allValuesFrom sdo:ListItem ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom medialog:TitleRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty medialog:listPurpose ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
 
 medialog:LogEntry a owl:Class ;
     rdfs:label "Log entry"@en ;
@@ -129,6 +185,16 @@ medialog:LogEntry a owl:Class ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "media-log#1" .
 
+medialog:LogEntry-should a owl:Class ;
+    rdfs:label "LogEntry as advised"@en ;
+    rdfs:comment "Any LogEntry described the way this ontology advises. Data that does otherwise is still valid."@en ;
+    rdfs:subClassOf medialog:LogEntry ,
+        _:b0 ,
+        _:b1 ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    sh:severity sh:Warning ;
+    sh:targetClass medialog:LogEntry .
+
 <https://jeswr.org/ns/sectors/media#CreativeWork> a owl:Class ;
     rdfs:label "Creative work"@en ;
     rdfs:subClassOf [ a owl:Restriction ;
@@ -178,6 +244,12 @@ sdo:additionalType a owl:ObjectProperty ;
 sdo:image a owl:ObjectProperty ;
     rdfs:label "image"@en .
 
+sdo:item a owl:ObjectProperty ;
+    rdfs:label "item"@en .
+
+sdo:itemListElement a owl:ObjectProperty ;
+    rdfs:label "item list element"@en .
+
 sdo:review a owl:ObjectProperty ;
     rdfs:label "review"@en .
 
@@ -209,8 +281,17 @@ dcterms:issued a owl:DatatypeProperty ;
 dcterms:title a owl:DatatypeProperty ;
     rdfs:label "title"@en .
 
+sdo:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
 sdo:endDate a owl:DatatypeProperty ;
     rdfs:label "end date"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:position a owl:DatatypeProperty ;
+    rdfs:label "position"@en .
 
 sdo:ratingValue a owl:DatatypeProperty ;
     rdfs:label "rating value"@en .
@@ -223,6 +304,33 @@ sdo:startDate a owl:DatatypeProperty ;
 
 skos:notation a owl:DatatypeProperty .
 
+medialog:added a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "added"@en ;
+    skos:definition "When the person put the work on their shelf. It stays the same when the entry changes."@en ;
+    rdfs:domain medialog:LogEntry ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
+
+medialog:listPurpose a owl:DatatypeProperty ;
+    rdfs:label "list purpose"@en ;
+    skos:definition "What the list is for. “up-next” is the person’s own order for what they want to try next, and an app keeps one such list. “collection” is any other list."@en ;
+    rdfs:domain medialog:List ;
+    rdfs:range medialog:ListPurposeValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
+
+medialog:privateNote a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "private note"@en ;
+    skos:definition "A note the person keeps for themselves. It isn’t part of the review, so it is left out when the review is shared."@en ;
+    rdfs:domain medialog:LogEntry ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
+
 medialog:progress a owl:DatatypeProperty ;
     rdfs:label "progress"@en ;
     skos:definition "The page or episode the person has reached."@en ;
@@ -231,6 +339,15 @@ medialog:progress a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "media-log#1" .
+
+medialog:progressTotal a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "progress total"@en ;
+    skos:definition "How many pages or episodes progress counts towards: the pages of the person’s own edition, or the episodes of the season."@en ;
+    rdfs:domain medialog:LogEntry ;
+    rdfs:range medialog:CountFromOne ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
 
 medialog:progressUnit a owl:DatatypeProperty ;
     rdfs:label "progress unit"@en ;
@@ -249,6 +366,15 @@ medialog:repeatCount a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "media-log#1" .
+
+medialog:season a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "season"@en ;
+    skos:definition "The season of a series that progress counts the episodes of. 0 is for specials."@en ;
+    rdfs:domain medialog:LogEntry ;
+    rdfs:range medialog:RepeatCountRange ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
 
 medialog:sourceLabel a owl:DatatypeProperty ;
     rdfs:label "source label"@en ;
@@ -294,9 +420,27 @@ skos:definition a owl:AnnotationProperty .
 
 skos:prefLabel a owl:AnnotationProperty .
 
+sh:lessThanOrEquals a owl:AnnotationProperty .
+
+sh:message a owl:AnnotationProperty .
+
+sh:severity a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
 #################################################################
 ### Datatypes
 #################################################################
+
+medialog:CountFromOne a rdfs:Datatype ;
+    rdfs:label "count from one"@en ;
+    skos:definition "A whole number that is 1 or more."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
 
 medialog:IssuedRange a rdfs:Datatype ;
     rdfs:label "year of release"@en ;
@@ -307,6 +451,15 @@ medialog:IssuedRange a rdfs:Datatype ;
     rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "media-log#1" .
+
+medialog:ListPurposeValue a rdfs:Datatype ;
+    rdfs:label "purpose of a list"@en ;
+    skos:definition "What a list of works is for."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "collection" "up-next" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
+    dcterms:created "2026-12-24"^^xsd:date ;
+    dcterms:provenance "media-log-after-010#1" .
 
 medialog:ProgressUnitValue a rdfs:Datatype ;
     rdfs:label "unit of progress"@en ;
@@ -404,3 +557,42 @@ medialog:AdditionalTypeList a owl:NamedIndividual , skos:ConceptScheme ;
     rdfs:isDefinedBy <https://jeswr.org/ns/media-log> ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "media-log#1" .
+
+#################################################################
+### General axioms
+#################################################################
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource medialog:LogEntry-should ;
+    owl:annotatedTarget _:b0 ;
+    sh:message "An entry with a season should count its progress in episodes."@en ] .
+
+[ a owl:Axiom ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedSource medialog:LogEntry-should ;
+    owl:annotatedTarget _:b1 ;
+    sh:lessThanOrEquals medialog:progressTotal ;
+    sh:message "The page or episode reached should not be past the last one."@en ] .
+
+_:b0 a owl:Class ;
+    owl:unionOf (
+            [ a owl:Class ;
+                owl:complementOf [ a owl:Restriction ;
+                        owl:onProperty medialog:season ;
+                        owl:someValuesFrom rdfs:Literal ] ]
+            [ a owl:Class ;
+                owl:intersectionOf (
+                        [ a owl:Restriction ;
+                            owl:onProperty medialog:progressUnit ;
+                            owl:hasValue "episode" ]
+                        [ a owl:Restriction ;
+                            owl:onProperty medialog:progressUnit ;
+                            owl:allValuesFrom [ a rdfs:Datatype ;
+                                    owl:oneOf ( "episode" ) ] ]
+                    ) ]
+        ) .
+
+_:b1 a owl:Restriction ;
+    owl:onProperty medialog:progress ;
+    owl:allValuesFrom rdfs:Literal .

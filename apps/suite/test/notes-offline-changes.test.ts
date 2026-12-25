@@ -200,6 +200,7 @@ function drain(
   return drainNoteChanges({
     storage: localStorage,
     webId: WEBID,
+    here: () => true,
     read,
     apply,
     unreachable,
@@ -1072,4 +1073,29 @@ it("makes nothing more when what is left was cancelled before progress could be 
   setItem.mockRestore();
   expect(apply).toHaveBeenCalledOnce();
   expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+});
+
+it("leaves changes to notes in another storage untouched", async () => {
+  const other = { ...note(), url: "https://elsewhere.example/notes/a.ttl" };
+  queueNoteChange(localStorage, {
+    webId: WEBID,
+    note: other,
+    change: { type: "archive" },
+    now: new Date(),
+    id: "elsewhere-1",
+  });
+  const read = vi.fn();
+  expect(
+    await drainNoteChanges({
+      storage: localStorage,
+      webId: WEBID,
+      here: (url) => url.startsWith("https://here.example/"),
+      read,
+      apply: vi.fn(),
+      unreachable: () => false,
+      retryFailed: true,
+    }),
+  ).toEqual({ applied: 0, failed: 0, skipped: [], stopped: false });
+  expect(read).not.toHaveBeenCalled();
+  expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
 });

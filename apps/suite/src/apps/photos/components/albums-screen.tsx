@@ -15,6 +15,7 @@ import { usePhotos } from "../state/photos-context";
 import { AlbumDialog } from "./album-dialogs";
 import { LibraryFailure } from "./library-state";
 import { PhotoImage } from "./photo-image";
+import { SharedMark } from "./share-photos";
 import { VideoBadge } from "./video-badge";
 
 /** The picture for an album: the chosen cover, or its first photo that is still there. */
@@ -99,6 +100,7 @@ export function AlbumsScreen() {
                   <h2>{album.name}</h2>
                   <p>{countItems(photos)}</p>
                   {range && <p>{range}</p>}
+                  <SharedMark url={album.url} />
                 </Link>
               </li>
             );

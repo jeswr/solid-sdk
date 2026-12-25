@@ -8,6 +8,8 @@ import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
+import { PROFILE_PUBLIC } from "./profile-place";
+import { PROFILE_STAYS_PUBLIC } from "./public-profile";
 import { removalKey } from "./revoke";
 import { showsProfile } from "./set-up";
 import type { AgentRow, PermissionLine } from "./types";
@@ -176,8 +178,12 @@ const APP_FOLDERS: Readonly<Record<string, string>> = {
   chat: "Chat",
   contacts: "Contacts",
   docs: "Docs",
+  events: "Events",
+  forms: "Forms",
   mail: "Mail",
   notes: "Notes",
+  photos: "Photos",
+  publish: "Publish",
   sheets: "Sheets",
   slides: "Slides",
   whiteboards: "Whiteboard",
@@ -392,19 +398,27 @@ export function consequenceText(
 ): string {
   const purpose = purposeText(line, caps);
   const data = dataText([line], storage);
+  const photos = sharesPhotos(line)
+    ? ". Photos in this album that you also shared on their own are included"
+    : "";
   if (kept.length) {
     const ends = purpose
       ? `${purpose} will stop working in ${name}`
       : `This ends one way ${name} can open your ${data}`;
-    return `${ends}. ${name} still has access to your ${dataText(kept, storage)}`;
+    return `${ends}${photos}. ${name} still has access to your ${dataText(kept, storage)}`;
   }
   return purpose
-    ? `${purpose} will stop working in ${name}`
-    : `${name} will lose access to your ${data}`;
+    ? `${purpose} will stop working in ${name}${photos}`
+    : `${name} will lose access to your ${data}${photos}`;
 }
+
+/** An album's line has its photos too. A photo shared on its own has the same rule, so it goes too. */
+export const sharesPhotos = ({ item, resources }: PermissionLine): boolean =>
+  item?.kind === "album" && resources.some(({ url }) => url !== item.url);
 
 /** What the access lets someone do, as the line says it. */
 export function lineRole(line: PermissionLine): string {
+  if (line.item?.kind === "form" && line.role === "commenter") return "Can answer";
   if (line.item?.unsure) return "Can read, and may be able to send messages";
   return line.item?.kind === "room" && line.role !== "viewer" && line.role !== "manager"
     ? "Can read and send messages"
@@ -414,8 +428,6 @@ export function lineRole(line: PermissionLine): string {
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
-
-export const PROFILE_PUBLIC = "Your profile is public so people can find you.";
 
 /** Said where the only public access is what the account came with (`isSetUpOnly`). */
 export function setUpText(row: AgentRow, webId: string): string {
@@ -439,6 +451,8 @@ export function revokeCopy(
   row: AgentRow,
   storage: string,
   left?: AccessLeft,
+  /** Everyone can read the account's profile, and still can afterwards. */
+  keepsProfile = false,
 ): { title: string; description: string } {
   const name = agentName(row);
   const rest = leftText(name, left);
@@ -447,7 +461,8 @@ export function revokeCopy(
     return {
       title: "Make private?",
       description: [
-        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length || keepsProfile ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        keepsProfile ? PROFILE_STAYS_PUBLIC : "",
         groups.length ? GROUPS_STAY_PUBLIC : "",
         endsGroupSharing(row, storage) ? GROUPS_STOP : "",
         rest,

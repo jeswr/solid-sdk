@@ -70,7 +70,10 @@ export function showsGuestList(event: Pick<EventData, "visibility" | "guestListV
   return event.guestListVisible && event.visibility === "link";
 }
 
-/** Cross-field policy is separate from generated property access. */
+/**
+ * The order of the dates is checked here, not in the model: a rule in the model would refuse a whole
+ * event whose stored end or deadline can't be read, where parsing leaves that value out.
+ */
 export function validateEvent(data: EventData): void {
   const parsed = entities.Event.parse(
     "https://validation.invalid/event",

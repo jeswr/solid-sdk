@@ -274,7 +274,14 @@ export interface SeriesMutations {
     /** Replaces the version named and no other, whatever this tab has saved since. */
     exact?: boolean,
   ): Promise<void>;
-  delete(url: string, etag: string, requireConfirmation?: boolean, exact?: boolean): Promise<void>;
+  delete(
+    url: string,
+    etag: string,
+    requireConfirmation?: boolean,
+    exact?: boolean,
+    /** Where in Trash a copy goes first. */
+    keep?: string,
+  ): Promise<void>;
   /** The change that saved exactly this data at this address from here. */
   written?(url: string, data: CalendarEvent): WrittenChange | undefined;
   /** What takes back a deletion that has not been sent; undefined when none is waiting. */

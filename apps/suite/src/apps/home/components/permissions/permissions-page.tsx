@@ -28,6 +28,7 @@ import {
 import {
   type PermissionsBinding,
   readPermissionsView,
+  savesData,
   technicalDetailsEnabled,
   usePermissions,
   writePermissionsView,
@@ -36,6 +37,7 @@ import { useRequestCaps, useRequests } from "../../state/requests";
 import { useHomeSession } from "../home-app";
 import { HomeAgentPermissions } from "./home-agent-permissions";
 import { PermissionAccessRow } from "./permission-access";
+import { ProfileRepair } from "./profile-repair";
 import { SigningKeys } from "./signing-keys";
 
 export function usePermissionPreferences() {
@@ -83,8 +85,24 @@ export function PermissionViewToggle({
   );
 }
 
+/** Finish a check that stopped early, without being asked. Leaving the page stops it. */
+function useCheckRest({
+  truncated,
+  thorough,
+  checking,
+  online,
+  busy,
+  checkRest,
+}: PermissionsBinding) {
+  const due = truncated && !thorough && !checking && online && !busy;
+  useEffect(() => {
+    if (due && !savesData()) void checkRest(true);
+  }, [due, checkRest]);
+}
+
 export function PermissionNotices({ binding }: { binding: PermissionsBinding }) {
   const { storageUrl } = useHomeSession();
+  useCheckRest(binding);
   const waiting = binding.checking || !binding.online;
   return (
     <>
@@ -107,12 +125,18 @@ export function PermissionNotices({ binding }: { binding: PermissionsBinding }) 
         <div className="hm-permission-notice">
           <p role="status">
             {binding.checking
-              ? "Checking the rest of your pod…"
+              ? "Still checking the rest of your pod. There may be more to come."
               : uncheckedNotice(binding.unchecked, storageUrl)}
           </p>
-          <Button variant="outline" disabled={waiting} onClick={() => void binding.checkRest()}>
-            Check the rest
-          </Button>
+          {!binding.checking && (
+            <Button
+              variant="outline"
+              disabled={!binding.online}
+              onClick={() => void binding.checkRest()}
+            >
+              Check the rest
+            </Button>
+          )}
         </div>
       )}
       {binding.recordsUntrusted && (
@@ -216,6 +240,7 @@ export function PermissionsPage() {
         </AppHeading>
         <p className="hm-permission-muted">Who can see or change the data in your pod.</p>
       </header>
+      <ProfileRepair session={session} check={binding.busy} />
       <Tabs value={tab} onValueChange={setTab}>
         <div className="hm-permission-toolbar">
           <TabsList aria-label="Permissions" variant="line">

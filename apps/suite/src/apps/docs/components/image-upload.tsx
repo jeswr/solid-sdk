@@ -4,6 +4,7 @@
 import { Button, Input, Popover } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
+import { chooseFiles } from "@/shell/pickers/pick";
 import type { RichImageTransfer } from "../editor/image-transfer";
 import type { DocumentPersistence } from "../editor/persistence";
 import { imageCaption } from "../lib/editor/image-figure";
@@ -12,6 +13,12 @@ import { insertionAnchor } from "../lib/editor/insertion-anchor";
 import { docContainerUrls } from "../lib/model";
 import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
+
+/** Pressed or focused in a dialog that lies over this form. */
+const inDialog = (target: EventTarget | null) =>
+  target instanceof Element &&
+  !!target.closest('[data-slot="dialog-content"], [data-slot="dialog-overlay"]');
+
 export function ImageUpload({
   editor,
   runtime,
@@ -46,8 +53,8 @@ export function ImageUpload({
   const [alt, setAlt] = useState(
     transfer?.images[0]?.alt ?? (file ? "" : String(editor.getAttributes("image").alt ?? "")),
   );
-  // Docs asks for a description but doesn't hold the picture back for it.
-  const optional = figure && !transfer;
+  // A picture in a document may stay without a description.
+  const optional = captioned;
   const describe = () => (decorative ? "" : alt.trim() || null);
   const [decorative, setDecorative] = useState(false);
   const [state, setState] = useState<"idle" | "uploading" | "error">("idle");
@@ -155,9 +162,10 @@ export function ImageUpload({
         editor={editor}
         aria-label="Image alt text"
         className={className}
-        // A click elsewhere would throw away the picture that is waiting here.
+        // A click elsewhere would throw away the picture that is waiting here, and choosing one in
+        // the file picker is part of this form.
         onInteractOutside={(event) => {
-          if (file) event.preventDefault();
+          if (file || inDialog(event.target)) event.preventDefault();
         }}
       >
         <form
@@ -178,16 +186,10 @@ export function ImageUpload({
             id={`${id}-alt`}
             autoFocus
             required={!decorative && !optional}
-            aria-describedby={optional && initialFile ? `${id}-later` : undefined}
             disabled={decorative || state === "uploading"}
             value={alt}
             onChange={(event) => setAlt(event.target.value)}
           />
-          {optional && initialFile && (
-            <p id={`${id}-later`} className="docs-form-note">
-              To add it later, select the image and choose Alt text.
-            </p>
-          )}
           <label className="docs-checkbox">
             <input
               type="checkbox"
@@ -231,7 +233,7 @@ export function ImageUpload({
                 type="button"
                 variant="outline"
                 disabled={state === "uploading"}
-                onClick={() => replaceRef.current?.click()}
+                onClick={() => chooseFiles(replaceRef.current, { maxBytes: 20 * 1024 * 1024 })}
               >
                 {replacement ? `Replacing with ${replacement.name}` : "Replace image…"}
               </Button>

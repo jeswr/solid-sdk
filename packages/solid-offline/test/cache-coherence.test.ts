@@ -20,12 +20,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_TURTLE_VARY_KEY,
   deleteVariantBytes,
-  evictListingPages,
-  putCanonicalBytes,
+  dropCopies,
 } from '../src/cache-coherence.js';
 import { keyRequest } from '../src/cache-policy.js';
 import { MetadataStore } from '../src/metadata-store.js';
-import { failedBody, MockByteCache, turtleResponse } from './mocks.js';
+import { failedBody, MockByteCache } from './mocks.js';
 
 /**
  * A byte cache that records exactly which synthetic keys were deleted. It keys on
@@ -105,7 +104,7 @@ describe('deleteVariantBytes — no-leak orphan sweep', () => {
 });
 
 // AUTHORED-BY Claude Opus 5.5
-describe('evictListingPages', () => {
+describe('dropCopies', () => {
   it.each([
     true,
     false,
@@ -125,13 +124,13 @@ describe('evictListingPages', () => {
       status: 200,
       nextPages,
     });
+    await meta.put(row(container, [page2]));
     await meta.put(row(page2, []));
     await cache.put(keyRequest(page2, 'accept=text/turtle'), new Response('p2'));
     try {
       const changed: string[] = [];
-      await evictListingPages(
+      await dropCopies(
         container,
-        [row(container, [page2])],
         hooked ? { cache, meta, beforeChange: (url) => changed.push(url) } : { cache, meta },
       );
       expect(changed).toEqual(hooked ? [page2] : []);
@@ -171,25 +170,15 @@ describe('cleanup that fails', () => {
       aclStatus: 'ok' as const,
       status: 200,
     });
+    await meta.put(row(container));
     await meta.put(row(page2));
     cache.match = async () =>
       new Response(failedBody(), { headers: { link: `<${page2}>; rel="next"` } });
     try {
-      await evictListingPages(container, [row(container)], { cache, meta });
+      await dropCopies(container, { cache, meta });
       expect(await meta.getByUrl(page2)).toEqual([]);
     } finally {
       meta.close();
     }
   });
-});
-
-it('writes bytes without metadata when the caller passes none', async () => {
-  const cache = new MockByteCache();
-  await putCanonicalBytes(
-    cache,
-    { url: URL_A, method: 'GET', headers: new Headers({ accept: 'text/turtle' }) },
-    turtleResponse('bytes'),
-  );
-  const stored = await cache.match(keyRequest(URL_A, CANONICAL_TURTLE_VARY_KEY));
-  expect(await stored?.text()).toBe('bytes');
 });

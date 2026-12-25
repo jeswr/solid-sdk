@@ -104,6 +104,47 @@ describe("a person without an address book", () => {
     expect(pod.writes).toEqual([]);
   });
 
+  it("says which contacts of an import weren't added when the address book can't be made", async () => {
+    const { device, pod } = await newPerson();
+    const controller = await device();
+    pod.fail = (url, method) => (url === PEOPLE && method === "PUT" ? refused(403) : undefined);
+    const done = vi.fn();
+    const result = await controller.createMany([{ name: "Hazel" }, { name: "" }, { name: "Ivy" }], {
+      onProgress: done,
+    });
+    expect(result.created).toEqual([]);
+    expect(result.failed.map(({ index }) => index)).toEqual([0, 1, 2]);
+    expect(done).toHaveBeenLastCalledWith(3);
+  });
+
+  it.each([
+    ["can't be read", 403],
+    ["isn't there", 404],
+  ])("doesn't say a contact is saved when the address book it made %s", async (_name, status) => {
+    const { device, pod } = await newPerson();
+    const controller = await device();
+    pod.fail = (url, method) =>
+      url === BOOK && method === "GET" && pod.files.has(BOOK) ? refused(status) : undefined;
+    await expect(controller.create({ name: "Hazel" })).rejects.toThrow();
+    pod.fail = undefined;
+    await controller.refresh();
+    expect(controller.getSnapshot().data.people).toEqual([]);
+  });
+
+  it("changes nothing before the contacts were read", async () => {
+    const { pod } = await newPerson();
+    const controller = new ContactsController(
+      (...args) => pod.fetch(...args),
+      ROOT,
+      WEBID,
+      vi.fn(),
+      () => new MemoryIntentStorage(),
+    );
+    pod.fail = () => refused(503);
+    await expect(controller.createLabel("Friends")).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  });
+
   it("moves contacts kept by another app into a new address book", async () => {
     const { device, pod, names } = await newPerson();
     pod.seed(`${ROOT}old/pat.ttl`, `${VCARD_PREFIX} <#it> a vcard:Individual; vcard:fn "Pat".`);

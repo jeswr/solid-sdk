@@ -18,8 +18,11 @@ What it narrows or leaves out, compared with the sector's `CreativeWorkShape`:
 - `performedByArtist`, `hasLicense` and `durationSeconds` are left out, as are all playback, music,
   account and licence shapes. This is a tracker that shows credits, not an artist or licence graph.
 - A log entry is a `core:Record` about a work, not a consumption activity, so it uses `core:about`
-  rather than `media:consumedWork`. Progress is an absolute page or episode count, because the total
-  is not known.
+  rather than `media:consumedWork`. Progress is an absolute page or episode count. The total, where the
+  person knows it, stands beside it on the log and not on the work, because editions differ.
+- "Progress is not past the total" and "a season counts episodes" are advice (`sh:Warning`). An entry that
+  differs is read and can be edited; `validateEntry(entry, before)` refuses only a change that makes a
+  new difference. The length of a private note is checked the same way.
 - Work kinds may also be read at their `https://schema.org/` addresses. Writes use `http://`.
 - The generator doesn't admit `sh:maxLength`: `src/model.ts` caps titles, credits and source labels at
   500 characters and reviews at 20,000.
@@ -35,6 +38,8 @@ in-progress, finished, abandoned), `schema:startDate`, `schema:endDate`,
 `schema:review` → `schema:Review` (`schema:reviewBody`, `schema:reviewRating` →
 `schema:Rating` / `schema:ratingValue`, decimal half-star enum 0.5–5),
 `log:repeatCount` (additional completions), `log:progress`, `log:progressUnit` (page/episode),
+`log:season` (0 for specials), `log:progressTotal`, `log:added` (when it was put on the shelf, set
+once), `log:privateNote` (a note to oneself, to be left out wherever a review is shared),
 `log:sourceLabel` (import label), and `prov:wasDerivedFrom` (original imported subject or external work URL).
 
 All RDF accessors, field guards, subject conventions, build, parse and serialization are
@@ -87,6 +92,23 @@ When the WebID is foreign to Solid storage or LWS lacks optional type search,
 `knownSolid: true` explicitly selects the SDK Solid transport for demo pods that do not expose
 capability discovery; do not infer this option from arbitrary pod data.
 
+Lists are files of their own in `media/lists/`: a `log:List` (`#it`) with its `schema:ListItem`s in the
+same document. `load()` returns them as `lists`. A file that can't be read as a list goes in `skipped` beside
+the lists that can; `listsIncomplete` says that another try may read more, and `lists` is left out when the folder
+itself could not be read. Items
+are sorted by position; equal positions are ordered by identifier. `editList(url, edits)` takes what the person did
+(`add`, `remove`, `move`, `note`, `details`, `restore`) and does it to the latest version, again if another
+device saves first, so that both changes stay. Statements by other apps in the document are kept.
+`createList` puts the one `up-next` list at `media/lists/up-next`, and joins the one that is there.
+`removeList` returns what `restoreList` puts back. `editMediaList` does the same edits to data in
+memory, for showing them before they are saved. Lists need client-chosen addresses, so LWS storage refuses them;
+`load()` then says `listsUnsupported`.
+
+A write whose answer is lost is read back, and counts as done when the pod has it. Pass `createList` the same
+`attempt` when trying again, so that no second list is made. A `details` or `note` edit may carry `before`, the text
+that the person began with: if another device changed that text since, `MediaListChangedError` carries the list as it
+is now, and nothing is written.
+
 `remove(record)` deletes one entry of the media container at the ETag that was read, after checking
 that the document is a media log. Entries projected from a connector's documents (`url: null`) are
 refused. To undo, save the record's data with `{ restoreUrl: record.url }`: Solid storage gets the entry
@@ -117,7 +139,7 @@ tracker's view; the connector document remains untouched. Imported-only items re
 
 `parseLetterboxdCsv` accepts diary, watched, ratings, reviews and watchlist exports; pass `"want"`
 for watchlists (their headers cannot distinguish them from watched exports). `parseGoodreadsCsv`
-uses Exclusive Shelf, My Rating, Date Read, My Review, publication year and Read Count. A
+uses Exclusive Shelf, My Rating, Date Added, Number of Pages, Private Notes, Date Read, My Review, publication year and Read Count. A
 malformed Date Read drops only the date. Custom shelves map `dnf` to abandoned, `paused` to
 in progress and unknown names to want. A previous Date Read on a currently-reading/to-read shelf is not the current cycle's finish;
 repeat counts are retained. Zero means

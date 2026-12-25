@@ -9,9 +9,10 @@ import { AppearanceEffect, PreferencesProvider } from "../src/shell/settings/pre
 import { GlobalShortcuts } from "../src/shell/shortcuts/global-shortcuts";
 import { ShortcutsProvider } from "../src/shell/shortcuts/provider";
 
+const pushed = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   usePathname: () => "/home",
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: pushed }),
 }));
 vi.mock("../src/shell/session/accounts-provider", () => ({
   useAccounts: () => ({ active: { id: "first" }, status: "ready" }),
@@ -38,6 +39,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  pushed.mockReset();
 });
 
 function Page({ form = false }: { form?: boolean }) {
@@ -83,4 +86,36 @@ it("focuses search with /, but never behind an open form", () => {
   expect(document.activeElement).toBe(document.body);
   fireEvent.keyDown(document.body, { key: "/" });
   expect(document.activeElement).not.toBe(box);
+});
+
+it("plain letters do nothing while a dialog or menu is open, or in a field; Ctrl+K still works", () => {
+  // jsdom lays nothing out, and what has no box is not on the screen.
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as never);
+  Element.prototype.scrollIntoView = () => {};
+  const view = render(<Page />);
+  const press = (key: string, more = {}) => fireEvent.keyDown(document.body, { key, ...more });
+  const goHome = () => {
+    press("g");
+    press("h");
+    return pushed.mock.calls.length;
+  };
+  expect(goHome()).toBe(1);
+  view.rerender(<Page form />);
+  // Nothing has focus, as on a phone, but the dialog is there.
+  (document.activeElement as HTMLElement).blur();
+  expect(goHome()).toBe(1);
+  press("?");
+  expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+  press("k", { ctrlKey: true });
+  expect(screen.getByPlaceholderText(/type an app/i)).toBeTruthy();
+  view.unmount();
+
+  const fresh = render(<Page />);
+  // The sequence may not begin on the page and end in a field.
+  press("g");
+  const field = screen.getByLabelText("Search");
+  field.focus();
+  fireEvent.keyDown(field, { key: "h" });
+  expect(pushed).toHaveBeenCalledTimes(1);
+  fresh.unmount();
 });

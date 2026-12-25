@@ -3,20 +3,25 @@
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
 
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { PLAIN_SAMPLES } from "../../../../packages/pod-connectors/test/export-samples";
 import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
+  newContext,
   onWrite,
+  openWith,
   PHONE,
+  podTrouble,
   searchFor,
   sendMessage,
   settled,
   sheetCsv,
+  showCalendars,
   sidebar,
+  signIn,
   test,
   withinBudget,
 } from "./people";
@@ -104,6 +109,191 @@ test("Notes keeps a note", async ({ page }) => {
   await expect(main(page).getByText("Seed order").first()).toBeVisible();
 });
 
+test("Notes keeps one change after another to a note just written, and moves it", async ({
+  page,
+}) => {
+  await page.goto("/notes");
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Compost");
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill("Turn it");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await settled(page);
+  const card = page.getByRole("article", { name: "Compost", exact: true });
+  await card.getByRole("button", { name: "Compost" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit note", exact: true });
+  const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
+  // This server answers a write without a version, and then refused every later change.
+  for (const words of [" on Monday", " and Friday"]) {
+    await body.press("ControlOrMeta+End");
+    await body.pressSequentially(words);
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+  }
+  await dialog.getByRole("button", { name: "Archive note", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await reload(page, "/notes/archive");
+  await expect(card).toContainText("Turn it on Monday and Friday");
+});
+
+test("Notes shows the same pins, colours and order in the person's other browser", async ({
+  page,
+  me,
+  browser,
+}) => {
+  await page.goto("/notes");
+  const list = (on: Page) => on.getByRole("article").filter({ hasText: "To sow" });
+  const card = (on: Page, name: string) => on.getByRole("article", { name, exact: true });
+  for (const title of ["Radish", "Parsnip", "Leek"]) {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill("To sow");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
+  }
+  await expect(list(page).getByRole("heading")).toHaveText(["Leek", "Parsnip", "Radish"]);
+  const paint = async (on: Page, name: string, colour: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Note colour", exact: true }).click();
+    await on.getByTitle(colour, { exact: true }).click();
+    await on.keyboard.press("Escape");
+    await expect(card(on, name)).toHaveAttribute("data-note-colour", colour.toLowerCase());
+  };
+  const pin = async (on: Page, name: string) => {
+    await card(on, name).hover();
+    await card(on, name).getByRole("button", { name: "Pin note", exact: true }).click();
+  };
+  await pin(page, "Radish");
+  await paint(page, "Parsnip", "Teal");
+  // The colours give the keyboard back to their button as they close.
+  await expect(page.getByTitle("Teal", { exact: true })).toHaveCount(0);
+  await card(page, "Leek").locator(".notes-card-body").press("Shift+J");
+  await expect(list(page).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await settled(page);
+
+  const context = await newContext(browser);
+  const other = await context.newPage();
+  await signIn(other, me.person);
+  await other.goto("/notes");
+  await expect(list(other).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
+  await expect(card(other, "Parsnip")).toHaveAttribute("data-note-colour", "teal");
+  await expect(
+    card(other, "Radish").getByRole("button", { name: "Unpin note", exact: true }),
+  ).toBeAttached();
+
+  // Both browsers change something before either looks again; neither loses its change.
+  await paint(other, "Leek", "Pink");
+  await pin(page, "Parsnip");
+  await settled(other);
+  await settled(page);
+  for (const on of [page, other]) {
+    await reload(on);
+    await expect(card(on, "Leek")).toHaveAttribute("data-note-colour", "pink");
+    await expect(
+      card(on, "Parsnip").getByRole("button", { name: "Unpin note", exact: true }),
+    ).toBeAttached();
+  }
+  await context.close();
+});
+
+test("Notes sends a note queued offline to the storage it was written for, and no other", async ({
+  page,
+  me,
+}) => {
+  const written: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") written.push(request.url());
+  });
+  await page.goto("/notes");
+  const capture = async (title: string, text: string) => {
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+    await page.getByRole("textbox", { name: "Note text", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+  };
+  await expect(page.getByRole("textbox", { name: "Take a note", exact: true })).toBeVisible();
+  await settled(page);
+  await page.context().setOffline(true);
+  await capture("Bulbs", "Plant them in October");
+  await capture("Hedge", "Cut it in August");
+  const card = (title: string) => page.getByRole("article", { name: title, exact: true });
+  await expect(card("Hedge")).toContainText("Saved on this device");
+  // The second note is from when this account kept its data in another storage.
+  const storages = await page.evaluate(() => {
+    const found: Record<string, string> = {};
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("suite.notes.capture-queue.v1")) continue;
+      const entry = JSON.parse(localStorage.getItem(key) ?? "");
+      found[entry.input.title] = entry.podRoot;
+      if (entry.input.title === "Hedge")
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...entry, podRoot: "https://previous-storage.example/" }),
+        );
+    }
+    return found;
+  });
+  expect(storages).toEqual({ Bulbs: me.person.storage, Hedge: me.person.storage });
+  await page.context().setOffline(false);
+  await expect(card("Bulbs")).not.toContainText("Saved on this device", { timeout: 30_000 });
+  await reload(page, "/notes");
+  await expect(card("Bulbs")).toContainText("Plant them in October");
+  const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
+  await expect(waiting).toContainText("Hedge");
+  await expect(card("Hedge")).toHaveCount(0);
+  expect(written.filter((url) => /hedge/i.test(url))).toEqual([]);
+  await waiting.getByRole("button", { name: "Save here: Hedge", exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+  await reload(page, "/notes");
+  await expect(card("Hedge")).toContainText("Cut it in August");
+  expect(written.filter((url) => url.includes("previous-storage"))).toEqual([]);
+});
+
+test("Notes keeps what was imported from Google Keep", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
+  const note = (value: object) =>
+    strToU8(JSON.stringify({ isTrashed: false, isPinned: false, isArchived: false, ...value }));
+  await dialog.getByLabel("Takeout ZIP or note files", { exact: true }).setInputFiles({
+    name: "takeout.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from(
+      zipSync({
+        "Takeout/Keep/Walk.json": note({
+          title: "Walk",
+          textContent: "Read the guide first",
+          textContentHtml:
+            '<p>Read <a href="https://example.org/guide">the guide</a> <b>first</b></p>',
+        }),
+        "Takeout/Keep/Bag.json": note({
+          title: "Bag",
+          listContent: [
+            { text: "Map", isChecked: true },
+            { text: "Water", isChecked: false },
+          ],
+          labels: [{ name: "Hiking" }],
+        }),
+      }),
+    ),
+  });
+  await dialog.getByRole("button", { name: "Import 2 notes", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Imported 2 notes.");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await reload(page, "/notes");
+  const bag = page.getByRole("article", { name: "Bag", exact: true });
+  await expect(bag.getByRole("checkbox", { name: "Map", exact: true })).toBeChecked();
+  await expect(bag.getByRole("checkbox", { name: "Water", exact: true })).not.toBeChecked();
+  await expect(bag).toContainText("Hiking");
+  await page
+    .getByRole("article", { name: "Walk", exact: true })
+    .getByRole("button", { name: "Walk" })
+    .click();
+  const body = page.getByRole("textbox", { name: "Note body", exact: true });
+  await expect(body.getByRole("link", { name: "the guide" })).toBeVisible();
+  await expect(body.locator("strong")).toHaveText("first");
+});
+
 test("Docs keeps a document", async ({ page }) => {
   await page.goto("/docs/new");
   await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Trellis plan");
@@ -131,6 +321,38 @@ test("Docs keeps two documents with the same name apart", async ({ page }) => {
     // The first line is the document's heading for screen readers too.
     await expect(page.getByRole("textbox", { name: "Document body" })).toContainText(words);
   }
+});
+
+// The second time, the folder of an earlier deletion is in the way of nothing.
+test("Docs brings a deleted document back, and lets it be deleted again", async ({ page }) => {
+  // The server moves the document's folders file by file, about a minute each way.
+  test.setTimeout(600_000);
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Bulb order");
+  await page.getByRole("textbox", { name: "Document body" }).fill("Forty tulips");
+  await expect(page.getByText(/^Saved/).first()).toBeVisible();
+  await settled(page);
+  await page.goto("/docs");
+  const row = main(page).getByRole("link", { name: "Bulb order", exact: true });
+  const remove = async () => {
+    await button(page, "Actions for Bulb order").click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(row).toBeHidden();
+  };
+  await remove();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row).toBeVisible({ timeout: 240_000 });
+  await settled(page);
+  await row.click();
+  await expect(page.getByRole("textbox", { name: "Document body" })).toContainText("Forty tulips");
+  await page.goto("/docs");
+  await remove();
+  // Said once the server has moved all of it, which can take a while the first time.
+  await expect(page.getByText("Deleted “Bulb order”")).toBeVisible({ timeout: 240_000 });
+  await reload(page, "/docs");
+  await expect(button(page, "Refresh documents")).toBeEnabled();
+  await settled(page);
+  await expect(row).toBeHidden();
 });
 
 test("Sheets keeps a spreadsheet, and search finds its cells", async ({ page }) => {
@@ -176,9 +398,7 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   // The row is there before its contents are.
   await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
   const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
-  await file.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
-  await page.getByRole("menuitem", { name: /^Slides/ }).click();
+  await openWith(file, /^Slides/);
   const name = page.getByLabel("Presentation name", { exact: true });
   await expect(name).toHaveValue("Harbour map");
   await reload(page, "/slides");
@@ -307,6 +527,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(section).toContainText("kept in your pod");
 
   await page.goto("/calendar/week?d=2027-01-06");
+  await showCalendars(page);
   await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Allotment");
@@ -314,6 +535,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
   await expect(box("Allotment")).toBeVisible();
   const choose = async (name: string, item: string) => {
+    await showCalendars(page);
     await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
     await page.getByRole("menuitem", { name: item, exact: true }).click();
   };
@@ -330,12 +552,18 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(ask).toBeHidden();
   await reload(page);
   // The list has loaded: another journey may have left a calendar in this account.
+  // On a phone it is in the sidebar, so there the page's own words say that it has.
   await expect(
     page
       .getByRole("heading", { name: "Your calendar starts here", exact: true })
-      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .or(
+        PHONE
+          ? page.getByText(/events loaded/)
+          : page.getByRole("checkbox", { name: /^Show .* calendar$/ }),
+      )
       .first(),
-  ).toBeVisible();
+  ).toBeAttached();
+  await showCalendars(page);
   await expect(box("Garden")).toHaveCount(0);
 });
 
@@ -821,14 +1049,14 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
   // The app is started again and the pod doesn't answer. The suite's own address still does: that
   // its pages open without it is for e2e/wallet.spec.ts, where the worker that keeps them runs.
   const { origin } = new URL(me.person.storage);
-  const pod = (url: URL) => url.origin === origin;
+  const here = (url: string) => new URL(url).origin === origin;
   await page.addInitScript(() =>
     Object.defineProperty(Navigator.prototype, "onLine", {
       configurable: true,
       get: () => localStorage.getItem("e2e.no-signal") === null,
     }),
   );
-  await page.route(pod, (route) => route.abort("internetdisconnected"));
+  await podTrouble(page, ({ url }) => (here(url) ? 0 : undefined));
   await page.evaluate(() => localStorage.setItem("e2e.no-signal", "1"));
   await page.reload();
   const saved = page.getByText(/^You're offline\. These are the cards saved on this device/);
@@ -840,7 +1068,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
   await page.goBack();
 
   // Back in range it reads the pod by itself.
-  await page.unroute(pod);
+  await podTrouble(page);
   await page.evaluate(() => {
     localStorage.removeItem("e2e.no-signal");
     window.dispatchEvent(new Event("online"));
@@ -863,19 +1091,16 @@ test("Wallet keeps its cards on the screen when the pod stops answering", async 
 
   // The device thinks it is online: first the pod has only errors, then nothing gets through.
   const { origin } = new URL(me.person.storage);
-  const pod = (url: URL) => url.origin === origin;
+  const here = (url: string) => new URL(url).origin === origin;
   const notice = page.getByText(/^Couldn't reach your pod\. These are the cards saved/);
-  for (const fail of [
-    (route: Route) => route.fulfill({ status: 503 }),
-    (route: Route) => route.abort("connectionfailed"),
-  ]) {
-    await page.route(pod, fail);
+  for (const status of [503, 0]) {
+    await podTrouble(page, ({ url }) => (here(url) ? status : undefined));
     // Coming back to the window reads the cards again.
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(notice).toBeVisible({ timeout: 30_000 });
     await expect(button(page, "Seed library")).toBeVisible();
     await expect(button(page, "New card")).toBeDisabled();
-    await page.unroute(pod);
+    await podTrouble(page);
     await button(page, "Try again").click();
     await expect(notice).toBeHidden({ timeout: 30_000 });
     await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();

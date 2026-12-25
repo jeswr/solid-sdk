@@ -58,6 +58,54 @@ it("looks everywhere when the folder has another language's name", async () => {
   expect(files.map(({ path }) => path)).toEqual(["Takeout/Notizen/A.json"]);
 });
 
+// Each photo of a full Takeout was unpacked and held before the Keep folder was picked out.
+it("never unpacks what other products put in the ZIP", async () => {
+  const room = { bytes: 100 };
+  const files = await readKeepArchive(
+    zip({
+      "Takeout/Google Photos/a.jpg": new Uint8Array(100_000),
+      "Takeout/Google Photos/a.jpg.json": strToU8('{"title":"a.jpg"}'),
+      "Takeout/Keep/A.json": strToU8("{}"),
+      "Takeout/Google Photos/b.jpg": new Uint8Array(100_000),
+    }),
+    room,
+  );
+  expect(files.map(({ path }) => path)).toEqual(["Takeout/Keep/A.json"]);
+  expect(room.bytes).toBe(98);
+});
+
+it("takes pictures only from the folders with notes when none is called Keep", async () => {
+  const files = await readKeepArchive(
+    zip({
+      "Takeout/Google Fotos/a.jpg": new Uint8Array(100_000),
+      "Takeout/Google Fotos/a.jpg.json": strToU8('{"title":"a.jpg"}'),
+      "Takeout/Notizen/A.json": strToU8('{"title":"A","isTrashed":false}'),
+      "Takeout/Notizen/b.jpg": new Uint8Array(10),
+    }),
+    { bytes: 1000 },
+  );
+  expect(files.map(({ path }) => path)).toEqual([
+    "Takeout/Notizen/A.json",
+    "Takeout/Notizen/b.jpg",
+  ]);
+});
+
+it("stops when small files unpack to more than a tab can hold", async () => {
+  const blank = zip({
+    "Keep/A.json": strToU8("{}"),
+    "Keep/a.png": new Uint8Array(400_000),
+    "Keep/b.png": new Uint8Array(400_000),
+  });
+  expect(blank.size).toBeLessThan(5000);
+  await expect(readKeepArchive(blank, { bytes: 500_000 })).rejects.toMatchObject({
+    code: "BATCH_TOO_LARGE",
+  });
+  // The ZIPs chosen together share the room.
+  const room = { bytes: 1_000_000 };
+  await readKeepArchive(blank, room);
+  await expect(readKeepArchive(blank, room)).rejects.toMatchObject({ code: "BATCH_TOO_LARGE" });
+});
+
 it("holds no more of an oversized file than shows it is too large", async () => {
   const [note] = await readKeepArchive(zip({ "Keep/A.json": new Uint8Array(5 * 1024 * 1024) }));
   expect(note?.file.size).toBe(1024 * 1024 + 1);

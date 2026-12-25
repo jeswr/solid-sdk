@@ -2,6 +2,7 @@
 // What people do most with their photos, on a real server: several are uploaded, found again after
 // a reload in the same order, put in an album, deleted and brought back.
 import type { Page } from "@playwright/test";
+import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { markKnownGap } from "./known-gaps";
 import { expect, settled, test } from "./people";
 
@@ -87,4 +88,70 @@ test("Photos keeps several photos in order, an album of them, and a deleted one"
   await settled(page);
   await page.goto("/photos");
   await expect(photo(page, "ivy")).toBeVisible({ timeout: 45_000 });
+});
+
+test("Photos crops a photo and keeps the copy beside the original", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto("/photos");
+  await page.getByRole("button", { name: "Upload", exact: true }).first().waitFor();
+  await page
+    .getByLabel("Upload photos and videos", { exact: true })
+    .setInputFiles(await pictures(page, ["birch.png"]));
+  await photo(page, "birch.png").click({ timeout: 90_000 });
+  const viewer = page.getByRole("dialog", { name: "birch.png", exact: true });
+  await viewer.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit photo", exact: true });
+  await editor.getByRole("radio", { name: "Square", exact: true }).check();
+  await editor.getByRole("button", { name: "Save copy", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "birch (edited).png", exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await settled(page);
+  await page.goto("/photos");
+  await expect(photo(page, "birch.png")).toBeVisible({ timeout: 45_000 });
+  await photo(page, "birch \\(edited\\).png").click();
+  await page.getByRole("button", { name: "Show information", exact: true }).click();
+  await expect(page.getByText(/^64 × 64 · /)).toBeVisible();
+});
+
+test("Photos plays a long video before it is read to its end", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto("/photos");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await page.getByRole("button", { name: "Upload", exact: true }).first().click();
+  await page
+    .getByRole("menuitemcheckbox", { name: "Remove location from uploads", exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+  const size = 24 * 2 ** 20;
+  await page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles({
+    name: "Long walk.webm",
+    mimeType: "video/webm",
+    buffer: tinyVideo(size),
+  });
+  const tile = page.getByRole("link", { name: /^Open Long walk\.webm, video/ });
+  await expect(tile).toBeVisible({ timeout: 90_000 });
+  await settled(page);
+  await page.goto("/photos");
+  const parts: number[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 206 && !new URL(response.url()).pathname.startsWith("/media-part/"))
+      parts.push(Number(response.headers()["content-length"] ?? 0));
+  });
+  await tile.click({ timeout: 45_000 });
+  const video = page.getByRole("dialog", { name: "Long walk.webm", exact: true }).locator("video");
+  await expect(video).toHaveAttribute("src", /^\/media-part\//, { timeout: 30_000 });
+  await expect
+    .poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState), { timeout: 30_000 })
+    .toBeGreaterThanOrEqual(2);
+  expect(parts.length).toBeGreaterThan(0);
+  expect(parts.reduce((sum, part) => sum + part, 0)).toBeLessThan(size / 2);
+  await video.evaluate((node: HTMLVideoElement) => {
+    node.muted = true;
+    return node.play();
+  });
+  await expect
+    .poll(() => video.evaluate((node: HTMLVideoElement) => node.ended), { timeout: 60_000 })
+    .toBe(true);
 });

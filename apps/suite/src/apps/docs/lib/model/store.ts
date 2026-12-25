@@ -20,12 +20,12 @@ import {
   toSlug,
 } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
-import { wacAllowOf } from "@jeswr/storage-client";
+import { wacAllowOf, withWriteAccess } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
-import { OptionalFrom } from "@rdfjs/wrapper";
-import { Container, type Resource } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc } from "yjs";
+import { listedSize } from "../../../../lib/listed-size.js";
 import {
   OutOfScopeError,
   ResourceReadError,
@@ -43,8 +43,6 @@ import {
 } from "./rdf-io.js";
 import { discoverRegistrations, ensureTypeRegistrations } from "./type-index.js";
 import { DocumentUpdateStore } from "./update-store.js";
-
-const POSIX = "http://www.w3.org/ns/posix/stat#";
 
 export interface StoredDocument {
   readOnly?: true;
@@ -95,7 +93,7 @@ export interface CopyState {
   /** Only referenced assets, not every file left in the source container. */
   assets: readonly string[];
   /** Recovery may resolve an asset from the source incarnation's trash pair. */
-  readAsset?: ((url: string) => Promise<Response>) | undefined;
+  readAsset?: ((url: string) => Promise<Response> | undefined) | undefined;
   /** Empty mapping targets mean a missing image must become a visible placeholder. */
   allowMissingAssets?: boolean;
   snapshot: (assetUrls: ReadonlyMap<string, string>) => Snapshot | Promise<Snapshot>;
@@ -113,13 +111,6 @@ const LIST_READS = 6;
 /** A file changed again within this time may keep its date, so its title is read once more. */
 const SETTLED = 10_000;
 
-/**
- * The size of a file as the folder writes it, only to be compared. Community Solid Server writes
- * it as text, which `Resource.size` refuses.
- */
-const sizeText = (file: Resource) =>
-  OptionalFrom.subjectPredicate(file, `${POSIX}size`, (term) => term.value);
-
 /** All I/O uses the supplied account fetch; no auth globals or editor imports. */
 export class DocsStore {
   readonly container: string;
@@ -134,7 +125,14 @@ export class DocsStore {
   ) {
     // Account requests, including copy adapters and profile reads, must never
     // follow a server-selected destination with the caller's credentials.
-    this.fetchImpl = refuseRedirects(fetchImpl);
+    const own = refuseRedirects(fetchImpl);
+    // A server that doesn't say so is asked whether the reader may change someone else's document.
+    const theirs = withWriteAccess(own);
+    this.fetchImpl = (input, init) =>
+      (String(input) === this.opened() && !String(input).startsWith(podRoot) ? theirs : own)(
+        input,
+        init,
+      );
     this.container = new URL(DOCS_SLUG, podRoot).href;
     this.legacyContainer = new URL(LEGACY_DOCS_SLUG, podRoot).href;
   }
@@ -313,7 +311,7 @@ export class DocsStore {
           const { id, name, modified } = resource;
           const stamp =
             modified && now - modified.getTime() > SETTLED
-              ? `${modified.toISOString()} ${sizeText(resource) ?? ""}`
+              ? `${modified.toISOString()} ${listedSize(resource) ?? ""}`
               : undefined;
           const same = before.get(id);
           if (stamp && same?.stamp === stamp) {

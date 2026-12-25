@@ -38,7 +38,11 @@
       "http://www.w3.org/ns/prov#wasDerivedFrom": {
         "name": "wasDerivedFrom",
         "links": "http"
-      }
+      },
+      "https://jeswr.org/ns/media-log#season": "season",
+      "https://jeswr.org/ns/media-log#progressTotal": "progressTotal",
+      "https://jeswr.org/ns/media-log#added": "added",
+      "https://jeswr.org/ns/media-log#privateNote": "privateNote"
     },
     "http://schema.org/Review": {
       "http://schema.org/reviewBody": "reviewBody",
@@ -49,14 +53,32 @@
     },
     "http://schema.org/Rating": {
       "http://schema.org/ratingValue": "ratingValue"
+    },
+    "https://jeswr.org/ns/media-log#List": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://schema.org/description": "description",
+      "https://jeswr.org/ns/media-log#listPurpose": "listPurpose",
+      "http://schema.org/itemListElement": {
+        "name": "items",
+        "separate": true
+      }
+    },
+    "http://schema.org/ListItem": {
+      "http://schema.org/item": {
+        "name": "item",
+        "links": "http"
+      },
+      "http://schema.org/position": "position",
+      "http://schema.org/name": "name",
+      "http://schema.org/description": "description"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/media-log",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "sha256": {
-      "ontology.ttl": "f8e35c0c06a9e9a1e7760c6bc26860805033dc9d3fa6332e7ad11bad25858e8f",
-      "ontology.shacl.ttl": "47aa1a9b662284cce99fc4f9f923e7ae01bf3d76189dbbf4fd7c158279b6ac16"
+      "ontology.ttl": "e68483ba8921278a0f3caf916f08306153ec4d9f828d4180eadcd935fbabf1ee",
+      "ontology.shacl.ttl": "826bef361c3d5eb732ee595f3ff1473317dd869fd016c1cc1ad72fc267994470"
     }
   }
 }

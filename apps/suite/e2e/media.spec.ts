@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { seedDemoSession } from "./demo-session";
 
@@ -44,10 +46,10 @@ test("the front page carries on, finishes, sorts and searches", async ({ page })
   const reached = page.getByLabel("Page reached in Letters from the Moon");
   await expect(reached).toHaveValue("106");
   // Every save used to end in silence for people who can't see the page.
-  await expect(said(page)).toHaveText("Letters from the Moon: page 106", opened);
+  await expect(said(page)).toHaveText("Letters from the Moon: page 106 of 288", opened);
   await reached.fill("131");
   await reached.press("Enter");
-  await expect(said(page)).toHaveText("Letters from the Moon: page 131", opened);
+  await expect(said(page)).toHaveText("Letters from the Moon: page 131 of 288", opened);
   await page.getByRole("button", { name: "Finished Night Ferry" }).click();
   const dialog = page.getByRole("dialog", { name: "Finished Night Ferry" });
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
@@ -92,7 +94,7 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   if (!stars) throw new Error("No stars to tap");
   await rating.click({ position: { x: stars.width * 0.87, y: stars.height / 2 } });
   await expect(rating).toHaveAttribute("aria-valuenow", "4.5");
-  await page.getByLabel("Review and notes").fill("A beautiful fictional journey.");
+  await page.getByLabel("Review", { exact: true }).fill("A beautiful fictional journey.");
   await page
     .getByLabel("Finished", { exact: true })
     .and(page.locator("[type=date]"))
@@ -101,14 +103,14 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   await saved(page);
   await accessible(page);
   // Typed just before leaving, so it is saved on the way out.
-  await page.getByLabel("Review and notes").fill("A beautiful fictional journey, twice.");
+  await page.getByLabel("Review", { exact: true }).fill("A beautiful fictional journey, twice.");
   await page.getByRole("link", { name: "Back to your shelf" }).click();
   await saved(page);
 
   await shelf(page).getByRole("link", { name: "Lanterns over the Estuary" }).click();
-  await expect(page.getByLabel("Review and notes")).toBeVisible(opened);
+  await expect(page.getByLabel("Review", { exact: true })).toBeVisible(opened);
   await page.reload();
-  await expect(page.getByLabel("Review and notes")).toHaveValue(
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue(
     "A beautiful fictional journey, twice.",
     opened,
   );
@@ -132,7 +134,7 @@ test("a review keeps its last space, and a status can be undone with its dates",
   await open(page);
   await shelf(page).getByRole("link", { name: "Canal Street" }).click();
   // Each save used to trim the text in the box, so the next word joined the last.
-  const review = page.getByLabel("Review and notes");
+  const review = page.getByLabel("Review", { exact: true });
   await review.fill("Quiet, then loud. ");
   await expect(page.locator(".media-review [role=status]")).toHaveText("", opened);
   await saved(page);
@@ -315,6 +317,177 @@ test("what was typed is kept when a tap or Back would close the form", async ({ 
   await expect(page).toHaveURL(/\/media$/);
 });
 
+test("a form's title and buttons stay clear of the close button and of what was just said", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  // A list used to line up with the pages above it, as if it were one of them.
+  const nav = page.getByRole("navigation", { name: "Media", exact: true });
+  const icon = await nav
+    .getByRole("link", { name: /^Lists/ })
+    .locator("svg")
+    .boundingBox();
+  const range = (link: Element) => {
+    const text = document.createRange();
+    text.selectNodeContents(link);
+    return Array.from(text.getClientRects(), (part) => [
+      part.left,
+      part.top,
+      part.right,
+      part.bottom,
+    ]);
+  };
+  const named = await nav.getByRole("link", { name: "To watch with Bob" }).evaluate(range);
+  expect(Math.max(...named.map(([left]) => left as number))).toBeGreaterThan(
+    (icon?.x as number) + (icon?.width as number),
+  );
+  await page.getByRole("button", { name: "Finished Night Ferry" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden(opened);
+  const said = page.locator("[data-sonner-toast]").first();
+  await expect(said).toBeVisible();
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  // It used to lie over Add and Cancel while it was on the screen.
+  await expect(async () => {
+    const toast = await said.boundingBox();
+    const form = await page.getByRole("dialog").boundingBox();
+    expect((toast?.x as number) + (toast?.width as number)).toBeLessThanOrEqual(form?.x as number);
+  }).toPass({ timeout: 3_000 });
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize(PHONE);
+  await page.getByRole("button", { name: "Finished Lisbon on Foot" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden(opened);
+  await expect(said).toContainText("Lisbon on Foot");
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await expect(async () => {
+    const toast = await said.boundingBox();
+    const field = await page.getByRole("dialog").getByLabel("Title", { exact: true }).boundingBox();
+    expect(toast?.y).toBeGreaterThanOrEqual(0);
+    expect((toast?.y as number) + (toast?.height as number)).toBeLessThanOrEqual(
+      field?.y as number,
+    );
+  }).toPass({ timeout: 3_000 });
+  await page.keyboard.press("Escape");
+  await shelf(page).getByRole("link", { name: "The Last Lighthouse" }).click();
+  await page.getByRole("button", { name: "Watched again" }).click();
+  const dialog = page.getByRole("dialog", { name: "Watched The Last Lighthouse again" });
+  const close = await dialog.getByRole("button", { name: "Close" }).boundingBox();
+  const title = await dialog.getByRole("heading").first().evaluate(range);
+  expect(Math.max(...title.map(([, , right]) => right as number))).toBeLessThanOrEqual(
+    close?.x as number,
+  );
+});
+
+test("with the keyboard open on a phone, saving stays in view in every form", async ({ page }) => {
+  test.slow();
+  await page.setViewportSize(PHONE);
+  /** The keyboard lies over the page, as in Safari, or makes it shorter, as in some apps. */
+  const keyboard = async (way: "over" | "shorter" | "closed") => {
+    await page.setViewportSize(way === "shorter" ? { width: 390, height: 450 } : PHONE);
+    await page.evaluate(
+      (height) => {
+        const view = window.visualViewport as VisualViewport;
+        Object.defineProperty(view, "height", { configurable: true, get: () => height });
+        view.dispatchEvent(new Event("resize"));
+      },
+      way === "closed" ? PHONE.height : 450,
+    );
+  };
+  const dialog = page.getByRole("dialog");
+  /** Every field in turn, with the button that saves in view and not over the field. */
+  const reachable = async (save: string) => {
+    const button = dialog.getByRole("button", { name: save, exact: true });
+    for (const way of ["over", "shorter"] as const) {
+      const fields = dialog.locator("input:not([type=radio], [type=file]), textarea");
+      for (let index = 0; index < (await fields.count()); index++) {
+        const field = fields.nth(index);
+        if (!(await field.isVisible())) continue;
+        await field.focus();
+        await keyboard(way);
+        await expect(async () => {
+          const at = await button.boundingBox();
+          const typing = await field.boundingBox();
+          expect(at && at.y + at.height).toBeLessThanOrEqual(450);
+          expect(at?.y).toBeGreaterThanOrEqual(0);
+          expect(typing?.y).toBeGreaterThanOrEqual(0);
+          expect(typing?.y).toBeLessThan(at?.y as number);
+        }).toPass({ timeout: 5_000 });
+        await keyboard("closed");
+      }
+    }
+  };
+  const leave = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  };
+  await open(page);
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await dialog.getByRole("radio", { name: "TV series" }).check();
+  await dialog.getByRole("radio", { name: "Watching" }).check();
+  await dialog.getByText("More details").click();
+  await reachable("Add");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.getByRole("button", { name: "Finished Night Ferry" }).click();
+  await reachable("Save");
+  await leave();
+  await page.locator("#shelf").getByRole("link", { name: "Paper Moons" }).first().click();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await reachable("Save");
+  await leave();
+  await page.getByRole("button", { name: "Add to list" }).click();
+  await dialog.getByRole("button", { name: "New list" }).click();
+  await reachable("Done");
+  // The name of a list used to be lost when Back closed the form.
+  await dialog.getByLabel("Name of the new list").fill("Half a name");
+  await page.goBack();
+  await expect(dialog.getByText("Discard what you entered?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(dialog.getByLabel("Name of the new list")).toHaveValue("Half a name");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await open(page, "/media/lists");
+  await page.getByRole("button", { name: "New list" }).first().click();
+  await reachable("Create");
+  await leave();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /To watch with Bob/ })
+    .click();
+  await menu(page, "The Last Lighthouse", "Add a note");
+  await reachable("Save");
+});
+
+test("single keys add, edit, finish and list, and are named under ?", async ({ page }) => {
+  await open(page);
+  const dialog = page.getByRole("dialog");
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Title", { exact: true })).toBeFocused();
+  // In a form they are letters.
+  await page.keyboard.type("celf");
+  await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("celf");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.getByRole("article").getByRole("link", { name: "Night Ferry" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Night Ferry" })).toBeVisible();
+  for (const [key, name] of [
+    ["e", "Edit details"],
+    ["l", "Add to a list"],
+    ["f", "Finished Night Ferry"],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("dialog", { name })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+  await page.keyboard.press("?");
+  for (const label of ["Add item", "Edit details", "Add to a list", "Mark as finished"])
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+});
+
 test("a book is filled in from Open Library, only once that is allowed", async ({ page }) => {
   const asked: { url: string; headers: Record<string, string> }[] = [];
   let down = true;
@@ -355,7 +528,7 @@ test("a book is filled in from Open Library, only once that is allowed", async (
   const look = dialog.getByRole("button", { name: "Look up details" });
   await look.click();
   await expect(
-    dialog.getByText("Look up its author, year and cover on Open Library?"),
+    dialog.getByText("Look up its author, year, number of pages and cover on Open Library?"),
   ).toBeVisible();
   await accessible(page);
   expect(asked).toEqual([]);
@@ -456,7 +629,7 @@ test("the diary lists what was finished by day, and logs a film from the list as
   await page.getByRole("button", { name: "Watched After the Rain" }).click();
   const finish = page.getByRole("dialog", { name: "Finished After the Rain" });
   await finish.getByRole("slider", { name: "Rating" }).press("4");
-  await finish.getByLabel("Review and notes").fill("Worth the wait.");
+  await finish.getByLabel("Review", { exact: true }).fill("Worth the wait.");
   await finish.getByRole("button", { name: "Save", exact: true }).click();
   await expect(finish).toBeHidden(opened);
   await page.getByRole("link", { name: "Open the diary" }).click();
@@ -510,7 +683,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await dialog.getByRole("radio", { name: "Reading" }).check();
   await dialog.getByText("More details").click();
   await dialog.getByLabel("Author").fill("Mara Quill");
-  await dialog.getByLabel("Review and notes").fill("Slow start.");
+  await dialog.getByLabel("Review", { exact: true }).fill("Slow start.");
   await save();
 
   // The notes used to be replaced without having been shown.
@@ -518,7 +691,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await dialog.getByRole("radio", { name: "Book" }).check();
   await expect(dialog.getByText("reading. This updates it.")).toBeVisible();
   await dialog.getByRole("radio", { name: "Finished" }).check();
-  const notes = dialog.getByLabel("Review and notes");
+  const notes = dialog.getByLabel("Review", { exact: true });
   await expect(notes).toHaveValue("Slow start.");
   await accessible(page);
   await notes.fill("Slow start. Great end.");
@@ -535,7 +708,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await page.getByRole("button", { name: "Undo" }).first().click();
   await saved(page);
   await book.click();
-  await expect(page.getByLabel("Review and notes")).toHaveValue("Slow start.", opened);
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue("Slow start.", opened);
   await expect(page.getByRole("radio", { name: "Reading" })).toBeChecked();
 });
 
@@ -671,7 +844,13 @@ test("an empty date says that it isn't set", async ({ page }) => {
 test.describe("on the smallest screens", () => {
   test.use({ viewport: { width: 320, height: 640 } });
   test("nothing is wider than the page", async ({ page }) => {
-    for (const path of ["/media", "/media?status=want", "/media/diary", YEAR_PAGE]) {
+    for (const path of [
+      "/media",
+      "/media?status=want&sort=mine",
+      "/media/diary",
+      "/media/lists",
+      YEAR_PAGE,
+    ]) {
       await open(page, path);
       // The frame scrolls inside the window, so the window's own width says nothing.
       expect(
@@ -707,5 +886,369 @@ test.describe("on a phone", () => {
     await page.goto(YEAR_PAGE);
     await expect(page.getByRole("region", { name: "Month by month" })).toBeVisible(opened);
     await accessible(page);
+  });
+});
+
+const row = (list: Locator, name: string) => list.getByRole("listitem").filter({ hasText: name });
+/** Where something stands in a list, by the number its handle says. */
+const placeOf = (list: Locator, name: string, position: number, of: number) =>
+  expect(
+    list.getByRole("button", { name: `Move ${name}, position ${position} of ${of}`, exact: true }),
+  ).toBeVisible(opened);
+async function menu(page: Page, title: string, item: string) {
+  await page.getByRole("button", { name: `More actions for ${title}` }).click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+/** Drags something by its handle, as a mouse does, to where another one stands. */
+async function drag(page: Page, handle: Locator, to: Locator) {
+  await handle.scrollIntoViewIfNeeded();
+  const from = await handle.boundingBox();
+  const target = await to.boundingBox();
+  if (!from || !target) throw new Error("Nothing to drag");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 12, { steps: 3 });
+  await page.mouse.move(from.x + from.width / 2, target.y + target.height / 2, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("a list is made, filled by typing, put in order, noted on, and survives a reload", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/media/lists");
+  const lists = page.getByRole("main").getByRole("list", { name: "Your lists" });
+  await expect(lists.getByRole("link", { name: /To watch with Bob/ })).toContainText(
+    "3 titles · 1 finished",
+    opened,
+  );
+  await accessible(page);
+  await page.getByRole("button", { name: "New list" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("For the long flight");
+  await dialog.getByLabel("Description").fill("Nothing sad.");
+  await accessible(page);
+  await page.keyboard.press("Tab");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "For the long flight" })).toBeVisible(
+    opened,
+  );
+  await expect(page.getByText("Nothing on it yet")).toBeVisible();
+  await accessible(page);
+
+  const add = page.getByRole("combobox", { name: "Add a title to this list" });
+  for (const title of ["Paper Moons", "Canal Street", "The Salt Road"]) {
+    await add.fill(title.toLowerCase());
+    await expect(page.getByRole("option", { name: new RegExp(title) })).toBeVisible();
+    await add.press("Enter");
+    await expect(page.getByText(`Added ${title}`)).toBeVisible(opened);
+  }
+  // Something that isn't on the shelf goes on both.
+  await add.fill("Cloud Atlas of Porto");
+  await page.getByRole("option", { name: /Add “Cloud Atlas of Porto”/ }).click();
+  await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Cloud Atlas of Porto");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog).toBeHidden(opened);
+  const list = page.getByRole("list", { name: "For the long flight" });
+  await placeOf(list, "Cloud Atlas of Porto", 4, 4);
+  await expect(page.getByText("3 of 4 finished")).toBeVisible();
+  // Seen: said from the list itself.
+  await menu(page, "Cloud Atlas of Porto", "Mark as finished");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("4 of 4 finished")).toBeVisible(opened);
+
+  await list.getByRole("button", { name: "Move Paper Moons, position 1 of 4" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await placeOf(list, "Paper Moons", 2, 4);
+  await expect(page.locator("[data-media-moved]")).toHaveText(
+    "Moved Paper Moons to position 2 of 4",
+  );
+  await page.keyboard.press("End");
+  await placeOf(list, "Paper Moons", 4, 4);
+  await expect(
+    list.getByRole("button", { name: "Move Paper Moons, position 4 of 4" }),
+  ).toBeFocused();
+  await menu(page, "Paper Moons", "Move to top");
+  await placeOf(list, "Paper Moons", 1, 4);
+  await menu(page, "Paper Moons", "Add a note");
+  await dialog.getByLabel("Why is it on this list?").fill("Better the second time");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(row(list, "Paper Moons")).toContainText("Better the second time", opened);
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await placeOf(list, "Paper Moons", 1, 4);
+  await expect(row(list, "Paper Moons")).toContainText("Better the second time");
+});
+
+test("a list is dragged into order, shown as covers, renamed and deleted, with Undo", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page, "/media/lists");
+  await page
+    .getByRole("main")
+    .getByRole("list", { name: "Your lists" })
+    .getByRole("link", { name: /To watch with Bob/ })
+    .click(opened);
+  const list = page.getByRole("list", { name: "To watch with Bob" });
+  await placeOf(list, "After the Rain", 1, 3);
+  await drag(
+    page,
+    list.getByRole("button", { name: /^Move Rua das Flores/ }),
+    list.getByRole("listitem").first(),
+  );
+  await placeOf(list, "Rua das Flores", 1, 3);
+  await placeOf(list, "After the Rain", 2, 3);
+
+  await menu(page, "After the Rain", "Remove from this list");
+  await expect(list.getByRole("listitem")).toHaveCount(2, opened);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await placeOf(list, "After the Rain", 2, 3);
+  await expect(row(list, "After the Rain")).toContainText("Bob has wanted to see this");
+
+  await page.getByRole("button", { name: "Show as covers" }).click();
+  await expect(page).toHaveURL(/view=covers/);
+  await list.getByRole("button", { name: "Move Rua das Flores, position 1 of 3" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await placeOf(list, "Rua das Flores", 2, 3);
+  await accessible(page);
+
+  await page.getByRole("button", { name: "Edit name and description" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit list" });
+  await dialog.getByLabel("Name").fill("Sundays with Bob");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sundays with Bob" })).toBeVisible(
+    opened,
+  );
+  await page.getByRole("button", { name: "Delete list" }).click();
+  await expect(page).toHaveURL(/\/media\/lists$/, opened);
+  await expect(page.getByRole("heading", { name: "Make a list" })).toBeVisible();
+  await expect(page.getByText("Deleted 'Sundays with Bob'")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await page
+    .getByRole("link", { name: /Sundays with Bob/ })
+    .last()
+    .click(opened);
+  await placeOf(page.getByRole("list", { name: "Sundays with Bob" }), "After the Rain", 1, 3);
+});
+
+test("an item, or several from the shelf, are put on lists, which keep one that is deleted", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await page.getByRole("button", { name: "Add to list" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to a list" });
+  const bob = dialog.getByRole("button", { name: /To watch with Bob/ });
+  await expect(bob).toHaveAttribute("aria-pressed", "false");
+  await bob.click();
+  await expect(bob).toHaveAttribute("aria-pressed", "true", opened);
+  await expect(dialog.getByText("Added Canal Street to 'To watch with Bob'")).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("definition").getByRole("link", { name: "To watch with Bob" }).click();
+  const list = page.getByRole("list", { name: "To watch with Bob" });
+  await placeOf(list, "Canal Street", 4, 4);
+
+  await list.getByRole("link", { name: /Canal Street/ }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Deleted 'Canal Street'")).toBeVisible(opened);
+  await open(page, "/media/lists");
+  await page
+    .getByRole("main")
+    .getByRole("list", { name: "Your lists" })
+    .getByRole("link")
+    .last()
+    .click(opened);
+  await expect(row(list, "Canal Street")).toContainText("No longer on your shelf", opened);
+
+  await open(page);
+  await page.getByRole("button", { name: "Select several" }).click();
+  await shelf(page).getByRole("checkbox", { name: "Paper Moons" }).check();
+  await shelf(page).getByRole("checkbox", { name: "Tessellate" }).check();
+  const bar = page.getByRole("region", { name: "Selected items" });
+  await expect(bar.getByRole("status")).toHaveText("2 selected");
+  await accessible(page);
+  await bar.getByRole("button", { name: "Add to list" }).click();
+  await dialog.getByRole("button", { name: "New list" }).click();
+  await dialog.getByLabel("Name of the new list").fill("Favourites");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Added 2 titles to 'Favourites'")).toBeVisible(opened);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await bar.getByRole("button", { name: "Done" }).click();
+  await expect(bar).toHaveCount(0);
+});
+
+test("what is next keeps an order, and starting something takes it out until it is undone", async ({
+  page,
+}) => {
+  test.slow();
+  await open(page);
+  const next = page.getByRole("region", { name: "Up next" });
+  const mine = page.getByRole("list", { name: "Up next, in your order" });
+  await expect(next.getByRole("listitem")).toHaveCount(5, opened);
+  // On phones the row scrolls sideways under the finger, and is put in order on its own page.
+  const narrow = (page.viewportSize()?.width ?? 0) < 768;
+  if (narrow) await next.getByRole("link", { name: "Change order" }).click();
+  const first = narrow ? mine : next;
+  await placeOf(first, "After the Rain", 1, 5);
+  await placeOf(first, "The Greenhouse Year", 4, 5);
+  await first.getByRole("button", { name: /^Move The Greenhouse Year/ }).focus();
+  await page.keyboard.press("Home");
+  await placeOf(first, "The Greenhouse Year", 1, 5);
+  await saved(page);
+  if (!narrow) await next.getByRole("link", { name: "Change order" }).click();
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveText("My order");
+  await drag(
+    page,
+    mine.getByRole("button", { name: /^Move Rua das Flores/ }),
+    row(mine, "After the Rain"),
+  );
+  await placeOf(mine, "Rua das Flores", 2, 5);
+  await saved(page);
+  await accessible(page);
+
+  await page.reload();
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await placeOf(mine, "Rua das Flores", 2, 5);
+  await mine.getByRole("button", { name: "Start The Greenhouse Year" }).click();
+  await placeOf(mine, "Rua das Flores", 1, 4);
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await placeOf(mine, "The Greenhouse Year", 1, 5);
+  await placeOf(mine, "Rua das Flores", 2, 5);
+});
+
+test("a series is followed by season and episode, and goes to the next season", async ({
+  page,
+}) => {
+  await open(page);
+  const card = page.getByRole("article").filter({ hasText: "Signal Station" }).first();
+  await expect(card).toContainText("Season 2");
+  await expect(card).toContainText("of 8");
+  await expect(card.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuetext",
+    "50%, season 2, episode 4 of 8",
+  );
+  const place = page.getByLabel("Episode reached in Signal Station");
+  await place.fill("9");
+  await place.press("Enter");
+  // Nothing used to say why a number went back to what it was.
+  await expect(card.getByRole("alert")).toContainText("past the last one, 8");
+  await expect(place).toHaveValue("9");
+  await accessible(page);
+  await place.fill("8");
+  await place.press("Enter");
+  await expect(said(page)).toHaveText("Signal Station: season 2, episode 8 of 8", opened);
+  await card.getByRole("button", { name: "Start season 3 of Signal Station" }).click();
+  await expect(place).toHaveValue("0", opened);
+  await expect(card).toContainText("Season 3");
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(place).toHaveValue("8", opened);
+  await card.getByRole("link", { name: "Signal Station" }).click();
+  await expect(page.getByLabel("Episodes in the season")).toHaveValue("8", opened);
+  await page.getByRole("button", { name: "Start season 3" }).click();
+  await expect(page.getByLabel("Season", { exact: true })).toHaveValue("3", opened);
+  await accessible(page);
+});
+
+test("a book says how much of it is read, takes a percentage, and explains its length", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("link", { name: "Letters from the Moon", exact: true }).first().click();
+  const reached = page.getByLabel("Page", { exact: true });
+  await expect(reached).toHaveValue("96", opened);
+  const percent = page.getByLabel("Percentage read");
+  await expect(percent).toHaveValue("33");
+  await percent.fill("50");
+  await percent.press("Enter");
+  await expect(reached).toHaveValue("144", opened);
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+  await accessible(page);
+  await page.getByRole("button", { name: "Edit details" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit details" });
+  await dialog.getByLabel("Number of pages").fill("100");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Page 144 is past the last one, 100. Change one of the two.",
+  );
+  await dialog.getByLabel("Number of pages").fill("300");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden(opened);
+  await expect(page.getByText("Book · 2023 · 300 pages")).toBeVisible();
+});
+
+test("a private note stands apart from the review and goes along in the export", async ({
+  page,
+}) => {
+  await open(page);
+  await shelf(page).getByRole("link", { name: "Canal Street" }).click();
+  await expect(page.getByLabel("Private note")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add a private note" }).click();
+  const note = page.getByLabel("Private note");
+  await expect(note).toBeFocused();
+  await note.fill("Carol cried at the second bridge.");
+  await page.getByRole("heading", { level: 1 }).click();
+  await saved(page);
+  await accessible(page);
+  await page.reload();
+  await expect(note).toHaveValue("Carol cried at the second bridge.", opened);
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue(/Watched with Carol/);
+  await open(page, "/media?do=import");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export 26 items" }).click();
+  const text = await readFile(await (await download).path(), "utf8");
+  expect(text).toContain("Private note");
+  expect(text).toContain("Carol cried at the second bridge.");
+});
+
+test("the shelf sorts by when things were added", async ({ page }) => {
+  await open(page, "/media?sort=added&view=list");
+  // Finished three days ago and on the list for two: the list comes first by date added.
+  await expect(shelf(page).getByRole("listitem").first()).toContainText("After the Rain", opened);
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveText("Date added");
+});
+
+test.describe("with a finger", () => {
+  test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
+  test("what is next is dragged into order, and a list is made and filled", async ({ page }) => {
+    test.slow();
+    await open(page, "/media?status=want&sort=mine");
+    const mine = page.getByRole("list", { name: "Up next, in your order" });
+    await placeOf(mine, "Rua das Flores", 3, 5);
+    const handle = await mine.getByRole("button", { name: /^Move Rua das Flores/ }).boundingBox();
+    const top = await row(mine, "After the Rain").boundingBox();
+    if (!handle || !top) throw new Error("Nothing to drag");
+    const x = handle.x + handle.width / 2;
+    const from = handle.y + handle.height / 2;
+    const to = top.y + top.height / 2;
+    const touch = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      touch.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      });
+    await send("touchStart", from);
+    for (let step = 1; step <= 8; step++) await send("touchMove", from + ((to - from) * step) / 8);
+    await send("touchEnd");
+    await placeOf(mine, "Rua das Flores", 1, 5);
+    await saved(page);
+    await accessible(page);
+
+    await open(page, "/media/lists");
+    await page.getByRole("button", { name: "New list" }).tap();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Rainy days");
+    await dialog.getByRole("button", { name: "Create" }).tap();
+    await page.getByRole("combobox", { name: "Add a title to this list" }).fill("canal");
+    await page.getByRole("option", { name: /Canal Street/ }).tap();
+    await expect(
+      page.getByRole("list", { name: "Rainy days" }).getByRole("listitem"),
+    ).toContainText("Canal Street", opened);
+    await accessible(page);
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name: "Lists" })).toBeVisible(opened);
   });
 });

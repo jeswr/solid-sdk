@@ -986,6 +986,28 @@ describe("review follow-ups", () => {
       "type Extra",
       "x",
     ]);
+    // What an old contact says of every phone is no loss, whatever the kept one says of it.
+    const phoneOf = (name: string, type: string) =>
+      openDocument({
+        url: `${ROOT}contacts/people/${name}.ttl`,
+        etag: '"1"',
+        turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Sam"; vcard:hasUID "urn:uuid:${name}";
+          <http://purl.org/dc/terms/created> "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+          vcard:hasTelephone [ a vcard:${type}; vcard:value <tel:+12025550123> ] .`,
+      });
+    const [work, old] = [await phoneOf("sam", "Work"), await phoneOf("sam-old", "Cell")];
+    const same = mergeContactData(work.data, [old.data], {});
+    expect(same.phoneTypes).toEqual({ "tel:+12025550123": ["work"] });
+    expect(mergeLosses(mergedDocument(work, same), id(work), old)).toEqual([]);
+    // Labels on emails are kept without a phone to go with them.
+    const labelled = { name: "Lee", emails: ["mailto:l@example.org"] };
+    expect(
+      mergeContactData(
+        { ...labelled, emailTypes: { "mailto:l@example.org": ["work"] } },
+        [labelled],
+        {},
+      ),
+    ).not.toHaveProperty("phoneTypes");
     // A plain copy whose contact points all carry over loses nothing.
     const plain = await openDocument({
       url: `${ROOT}contacts/people/pat-plain.ttl`,

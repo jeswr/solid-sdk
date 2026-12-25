@@ -3,7 +3,7 @@
 /** Real titles for the documents in a listing, read a few at a time and kept for the session. */
 import { useEffect, useMemo, useState } from "react";
 import { createConcurrentMapper } from "@/lib/parallel";
-import type { DriveClient, DriveItem } from "../lib/client/client";
+import { type DriveClient, DriveError, type DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import {
   asDocument,
@@ -12,7 +12,7 @@ import {
   readDocumentText,
 } from "../lib/documents/documents";
 import { asPlaced, findPlaced, shortcutName } from "../lib/documents/shortcuts";
-import { isShortcut } from "../lib/files/paths";
+import { isShortcut, nameOf } from "../lib/files/paths";
 import { useDrive } from "./drive-context";
 
 const caches = new WeakMap<DriveClient, Map<string, DocumentText>>();
@@ -72,35 +72,92 @@ export function withTitles<T extends DriveItem>(client: DriveClient, items: read
   });
 }
 
-const places = new WeakMap<DriveClient, Map<string, DriveItem | "gone">>();
+/**
+ * By a shortcut's address: its document, or that the document is gone, or that it is only a file.
+ * It holds for that version of the shortcut: another can be made at the same address later.
+ */
+type Known = Map<string, { version: string; is: DriveItem | "gone" | "file" }>;
+const knownOf = (known: Known, shortcut: DriveItem) => {
+  const entry = known.get(shortcut.url);
+  return entry?.version === keyOf(shortcut) ? entry.is : undefined;
+};
+const places = new WeakMap<DriveClient, Known>();
 const placesFor = (client: DriveClient) => {
-  const known = places.get(client) ?? new Map<string, DriveItem | "gone">();
+  const known = places.get(client) ?? (new Map() as Known);
   places.set(client, known);
   return known;
 };
 
-/** Look up what the shortcuts in a listing stand for, with their titles. */
+/**
+ * Look up what the shortcuts in a listing stand for, with their titles. One that couldn't be read
+ * keeps what was last known of it.
+ */
 async function loadPlaced(
   client: DriveClient,
   shortcuts: readonly DriveItem[],
   isLive: () => boolean,
   onProgress: () => void,
-): Promise<ReadonlySet<string>> {
+): Promise<void> {
   const known = placesFor(client);
-  const { documents, gone } = await findPlaced(client, shortcuts);
+  const { documents, gone, unread } = await findPlaced(client, shortcuts);
   const settle = () => {
-    for (const { url } of shortcuts) {
+    for (const shortcut of shortcuts) {
+      const { url } = shortcut;
+      if (unread.has(url)) continue;
+      const version = keyOf(shortcut);
       const document = documents.get(url);
-      if (document) known.set(url, withTitles(client, [document])[0] as DriveItem);
-      else if (gone.has(url)) known.set(url, "gone");
-      else known.delete(url);
+      if (document) known.set(url, { version, is: withTitles(client, [document])[0] as DriveItem });
+      else known.set(url, { version, is: gone.has(url) ? "gone" : "file" });
     }
   };
   await loadTitles(client, [...documents.values()], isLive);
-  if (!isLive()) return new Set();
+  if (!isLive()) return;
   settle();
   onProgress();
-  return new Set(shortcuts.map(({ url }) => url));
+}
+
+/** A document has a new title, which the listings that show it have yet to read. */
+export function noteTitle(client: DriveClient, document: string, name: string): void {
+  const known = placesFor(client);
+  for (const [url, { version, is }] of known)
+    if (typeof is === "object" && is.url === document)
+      known.set(url, { version, is: { ...is, name } });
+}
+
+/**
+ * Whether this row is a shortcut that hasn't been looked up yet. It has a readable name until then,
+ * and one that turns out to stand for nothing is listed under its file's whole name.
+ */
+export const isUnplaced = (item: DriveItem, storageUrl: string): boolean =>
+  isShortcut(item.url) &&
+  !item.target &&
+  item.name !== nameOf(item.url) &&
+  isOwnStorage(item.url, storageUrl);
+
+/**
+ * These rows, with each shortcut among them as the document it stands for. Rejects when that can't
+ * be told: a change would then reach the file that puts the document in the folder instead.
+ */
+export async function placedRows<T extends DriveItem>(
+  client: DriveClient,
+  rows: readonly T[],
+): Promise<T[]> {
+  const known = placesFor(client);
+  const unplaced = rows.filter((row) => isUnplaced(row, client.storageUrl));
+  const missing = unplaced.filter((row) => typeof knownOf(known, row) !== "object");
+  if (missing.length > 0)
+    await loadPlaced(
+      client,
+      missing,
+      () => true,
+      () => {},
+    );
+  return rows.map((row) => {
+    if (!unplaced.includes(row)) return row;
+    const document = knownOf(known, row);
+    if (typeof document !== "object") throw new DriveError("not-found", 404, row.url);
+    return asPlaced(row, document);
+  });
 }
 
 /**
@@ -113,7 +170,6 @@ export function useTitledItems<T extends DriveItem>(
 ): readonly T[] | undefined {
   const { client, session } = useDrive();
   const [version, setVersion] = useState(0);
-  const [settled, setSettled] = useState<ReadonlySet<string>>();
   const documents = useMemo(() => {
     const mapped = items?.map((item) => asDocument(item, session.storageUrl));
     // Most listings hold none, and keep their identity.
@@ -133,11 +189,8 @@ export function useTitledItems<T extends DriveItem>(
     const announce = () => setVersion((value) => value + 1);
     if (documents?.some(isTitled)) void loadTitles(client, documents, isLive, announce);
     if (shortcuts.length > 0)
-      loadPlaced(client, shortcuts, isLive, announce).then(
-        (done) => live && setSettled(done),
-        // They stay as they were last seen, or as the files they are.
-        () => live && setSettled(new Set(shortcuts.map(({ url }) => url))),
-      );
+      // After a failure they stay as they were last seen.
+      loadPlaced(client, shortcuts, isLive, announce).catch(() => {});
     return () => {
       live = false;
     };
@@ -150,10 +203,10 @@ export function useTitledItems<T extends DriveItem>(
     const urls = new Set(shortcuts.map(({ url }) => url));
     return titled?.flatMap((item) => {
       if (!urls.has(item.url)) return [item];
-      const document = known.get(item.url);
+      const document = knownOf(known, item);
       if (document === "gone") return [];
-      if (document) return [asPlaced(item, document)];
-      return settled?.has(item.url) ? [item] : [{ ...item, name: shortcutName(item.url) }];
+      if (document === "file") return [item];
+      return [document ? asPlaced(item, document) : { ...item, name: shortcutName(item.url) }];
     });
-  }, [client, documents, shortcuts, settled, version]);
+  }, [client, documents, shortcuts, version]);
 }

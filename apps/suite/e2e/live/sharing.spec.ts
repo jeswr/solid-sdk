@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // How something shared reaches the other person: told in their own pod, found without a link.
 import { type Page, test } from "@playwright/test";
-import { expect, settled, sheetCsv } from "./people";
+import { expect, fileMenu, settled, sheetCsv } from "./people";
 import { copiedLink, twoPeople } from "./two-people";
 
 const people = twoPeople();
@@ -58,7 +58,7 @@ test("someone hears that a document was shared with them, and opens it without a
     await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Robert");
     await page.getByRole("option", { name: /Robert Fenn/ }).click();
     await dialog.getByRole("textbox", { name: "Message", exact: true }).fill("Is noon right?");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(people.bobIn(dialog).getByRole("combobox")).toContainText("Viewer");
     await settled(page);
     await expect(dialog.getByText(/couldn't be told/)).toHaveCount(0);
@@ -105,7 +105,7 @@ test("a document shared with a group reaches the people in it", async () => {
     await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Allotment");
     await dialog.getByRole("option", { name: /Allotment/ }).click();
     await dialog.getByRole("textbox", { name: "Message", exact: true }).fill("Swap if you like.");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     const groups = dialog.getByRole("region", { name: "Group sharing", exact: true });
     await expect(groups.getByRole("listitem", { name: "Allotment", exact: true })).toContainText(
       /view/i,
@@ -195,7 +195,7 @@ test("what is shared from each app opens in that app from Shared with me", async
     const row = page.getByRole("row", { name: /gate-rota\.txt/ });
     await row.waitFor();
     await settled(page);
-    await row.click({ button: "right" });
+    await fileMenu(row);
     await page.getByRole("menuitem", { name: /^Share/ }).click();
     const dialog = page.getByRole("dialog", { name: /^Share/ });
     await people.shareWithBob(page, dialog, "Viewer");

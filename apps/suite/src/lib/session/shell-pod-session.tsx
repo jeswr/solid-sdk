@@ -204,6 +204,7 @@ export function ShellPodSessionProvider({
       return {
         ...common,
         mode: "demo",
+        made: getDemoPod,
         reset: async () => {
           if (usable()) {
             await resetDemoPod();

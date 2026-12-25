@@ -55,6 +55,7 @@ import { extensionChange, isHidden, validateName } from "../lib/operations/opera
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatModified, formatSize, friendlyType } from "../lib/view/view";
 import { useAccessLabel } from "../state/access";
+import { isUnplaced } from "../state/documents";
 import { useDrive } from "../state/drive-context";
 import { useFolderFinder } from "../state/folder-finder";
 import { useDriveRules } from "../state/rules";
@@ -148,11 +149,14 @@ function NameDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
+  const { session } = useDrive();
   const actions = useDriveActions();
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
   const rename = dialog?.kind === "rename" ? dialog.item : undefined;
   const parent = dialog?.kind === "new-folder" ? dialog.parent : undefined;
+  // A document's title isn't a file's name, also before it is known which document this is.
+  const titled = Boolean(rename && (rename.app || isUnplaced(rename, session.storageUrl)));
   const typed = dialog?.kind === "rename" ? dialog.name : undefined;
   const initial = typed ?? rename?.name ?? "Untitled folder";
   const [value, setValue] = useState(initial);
@@ -165,7 +169,7 @@ function NameDialog({
     setValue(initial);
     setError(undefined);
     // A name typed in the listing only needs the question about its type.
-    const change = typed && rename && !rename.app ? extensionChange(rename.name, typed) : undefined;
+    const change = typed && rename && !titled ? extensionChange(rename.name, typed) : undefined;
     setConfirmExt(change);
     if (change) return;
     // Select the stem so typing replaces the name but keeps the extension (§2.9).
@@ -173,10 +177,10 @@ function NameDialog({
       const element = input.current;
       if (!element) return;
       element.focus();
-      const dot = rename?.kind === "file" && !rename.app ? initial.lastIndexOf(".") : -1;
+      const dot = rename?.kind === "file" && !titled ? initial.lastIndexOf(".") : -1;
       element.setSelectionRange(0, dot > 0 ? dot : initial.length);
     });
-  }, [open, initial, typed, rename]);
+  }, [open, initial, typed, rename, titled]);
 
   const commit = async (name: string) => {
     setBusy(true);
@@ -201,8 +205,7 @@ function NameDialog({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    // A document's title isn't a file's name.
-    const problem = rename?.app && value.trim() ? undefined : validateName(value);
+    const problem = titled && value.trim() ? undefined : validateName(value);
     if (problem) {
       setError(problem);
       return;
@@ -210,7 +213,7 @@ function NameDialog({
     const name = value.trim();
     if (rename && name === rename.name) return closeDialog();
     const change =
-      rename?.kind === "file" && !rename.app ? extensionChange(rename.name, name) : undefined;
+      rename?.kind === "file" && !titled ? extensionChange(rename.name, name) : undefined;
     if (change?.from) {
       setConfirmExt(change);
       return;

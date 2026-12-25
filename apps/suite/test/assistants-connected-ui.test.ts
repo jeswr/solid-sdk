@@ -132,8 +132,15 @@ it("loads, retries errors, and handles an empty listing", async () => {
   const view = await mount(h(ConnectedAssistants, { session: session() }));
   expect(view.host.textContent).toContain("Loading connected assistants");
   await act(() => pending.reject(new Error("unavailable")));
+  expect(view.host.textContent).toContain("Can't reach your storage");
   await click(button("Retry"));
   expect(view.host.textContent).toContain("No connected assistants");
+});
+it("calls a refusal a refusal, not a lost connection", async () => {
+  mocks.list.mockRejectedValueOnce(Object.assign(new Error(), { status: 403 }));
+  const view = await mount(h(ConnectedAssistants, { session: session() }));
+  expect(view.host.textContent).toContain("You don't have access to this");
+  expect(view.host.textContent).not.toContain("Can't reach");
 });
 it("clears account-bound rows and dialog, aborts old writes and ignores late replies", async () => {
   const view = await mount(h(ConnectedAssistants, { session: session() }));

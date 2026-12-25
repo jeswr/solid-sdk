@@ -5,6 +5,7 @@
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type DragEventHandler, useLayoutEffect, useRef, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { MenuContent } from "./menu.js";
 
 export interface BreadcrumbItem {
@@ -94,6 +95,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
       </a>
     );
   }
+  const layer = useBackLayerRoot({ open, onOpenChange: setOpen });
   const visible = collapsed
     ? items.filter((_, index) => index === 0 || index === items.length - 1)
     : items;
@@ -112,7 +114,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
             )}
             {collapsed && index === 1 && (
               <>
-                <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+                <DropdownMenu.Root modal={false} {...layer}>
                   <DropdownMenu.Trigger
                     ref={trigger}
                     className="suite-button suite-small"

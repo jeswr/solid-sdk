@@ -2,14 +2,37 @@
 "use client";
 import { IconButton } from "@jeswr/suite-ui";
 import { CircleArrowDown, CircleCheck, Square } from "lucide-react";
+import { useEffect } from "react";
+import { listSongs } from "../lib/collections";
 import type { MusicTrack } from "../lib/data/library";
 import { useDownloads } from "../state/downloads-context";
+import { useMusic } from "../state/music-context";
 
-const files = (tracks: readonly MusicTrack[]) => [
-  ...new Set(tracks.flatMap(({ contentUrl }) => contentUrl ?? [])),
-];
-/** Keeps every song of an album or playlist on this device, says how far it is, and undoes it. */
-export function DownloadButton({ name, tracks }: { name: string; tracks: readonly MusicTrack[] }) {
+/** Asks for the songs that have joined a downloaded playlist or album since. */
+export function useDownloadsKeepUp(): void {
+  const { snapshot, storage, saving, error } = useMusic();
+  const { keepUp } = useDownloads();
+  // Only a library that was read in full, with no change still on its way, says what is in a list.
+  const complete = snapshot && !saving && !error && !snapshot.offline && !snapshot.failures?.length;
+  useEffect(() => {
+    if (complete) keepUp((list) => listSongs(snapshot, storage, list).flatMap(fileOf));
+  }, [complete, snapshot, storage, keepUp]);
+}
+const fileOf = ({ contentUrl }: MusicTrack) => contentUrl ?? [];
+const files = (tracks: readonly MusicTrack[]) => [...new Set(tracks.flatMap(fileOf))];
+/**
+ * Keeps every song of an album or playlist on this device, says how far it is, and undoes it.
+ * Songs that join the list later follow by themselves.
+ */
+export function DownloadButton({
+  id,
+  name,
+  tracks,
+}: {
+  id: string;
+  name: string;
+  tracks: readonly MusicTrack[];
+}) {
   const { kept, waiting, download, remove } = useDownloads();
   const urls = files(tracks);
   if (!urls.length) return null;
@@ -21,7 +44,7 @@ export function DownloadButton({ name, tracks }: { name: string; tracks: readonl
         <IconButton
           label={`Stop downloading ${name}`}
           variant="ghost"
-          onClick={() => remove(coming)}
+          onClick={() => remove(coming, id)}
         >
           <Square size={16} aria-hidden="true" fill="currentColor" />
         </IconButton>
@@ -36,7 +59,7 @@ export function DownloadButton({ name, tracks }: { name: string; tracks: readonl
     <IconButton
       variant="ghost"
       label={all ? `Remove the download of ${name}` : `Download ${name}`}
-      onClick={() => (all ? remove(urls) : download(urls))}
+      onClick={() => (all ? remove(urls, id) : download(urls, id))}
     >
       {all ? (
         <CircleCheck size={20} aria-hidden="true" className="mus-downloaded" />

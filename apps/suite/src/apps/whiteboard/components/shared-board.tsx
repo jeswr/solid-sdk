@@ -94,6 +94,7 @@ export function SharedBoardView({
   const showing = useRef<Opened | null>(null);
   showing.current = opened;
   const [again, setAgain] = useState(0);
+  const [, setRescued] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `again` asks once more.
   useEffect(() => {
     let active = true;
@@ -192,7 +193,9 @@ export function SharedBoardView({
         variant="outline"
         size="sm"
         onClick={() => {
-          onCopy(`${stranded.title} — copy`, stranded.scene);
+          draft.write();
+          const { title, scene } = draft.read() ?? stranded;
+          onCopy(`${title} — copy`, scene);
           draft.drop();
         }}
       >
@@ -260,9 +263,15 @@ export function SharedBoardView({
         retain={(next, pending) => draft.keep(next, pending)}
         onCopy={(scene) => onCopy(`${board.title} — copy`, scene)}
         onFailed={(error) => {
-          // The last edit is still tried once the board has gone from the screen.
-          if (!isTakenAway(error) || (showing.current && "error" in showing.current)) return;
+          // The last edit is still tried once the board has gone from the screen, or can't be changed.
+          if (!isTakenAway(error)) return;
           draft.write();
+          const shown = showing.current;
+          if (shown && !("board" in shown && shown.access.canEdit)) {
+            // The note that offers it reads it again: it was the last of what was drawn.
+            setRescued((count) => count + 1);
+            return;
+          }
           setAgain((count) => count + 1);
         }}
         hasDraft={waiting}

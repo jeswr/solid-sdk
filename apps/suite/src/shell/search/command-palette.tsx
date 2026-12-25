@@ -37,6 +37,8 @@ export interface PaletteCreateAction {
   label: string;
   run: () => void;
   keys?: string;
+  /** Other words that find it. */
+  words?: string;
 }
 export interface PaletteRecent {
   id: string;
@@ -83,10 +85,12 @@ function preserveModifiedNavigation(event: MouseEvent<HTMLAnchorElement>) {
 const choosingKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
 const ITEM = "item:";
+/** What follows tells two rows with one name apart, and is not for finding them. */
+const ADDRESS = "address:";
 /** Every word typed begins a word of the label. Actions keep their order, ahead of items. */
 function matchScore(value: string, search: string): number {
   if (value.startsWith(ITEM)) return 0.1;
-  const words = value.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  const words = (value.split(ADDRESS)[0] as string).toLowerCase().split(/[^\p{L}\p{N}]+/u);
   const typed = search
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -243,7 +247,8 @@ export function CommandPalette({
                 {recent.map((item) => (
                   <CommandItem
                     key={item.id}
-                    value={`Recent ${item.title}`}
+                    // Two items can have the same name; their addresses differ.
+                    value={`Recent ${item.title} ${t(`apps.${item.app}`)} ${ADDRESS}${item.id}`}
                     onSelect={() => select(() => navigate(item.href))}
                     asChild
                   >
@@ -254,6 +259,7 @@ export function CommandPalette({
                     >
                       <AppGlyph app={item.app} />
                       {item.title}
+                      <span className="text-muted-foreground">{t(`apps.${item.app}`)}</span>
                       {item.keys && <Kbd className="ml-auto">{item.keys}</Kbd>}
                     </a>
                   </CommandItem>
@@ -265,7 +271,7 @@ export function CommandPalette({
                 {createActions.map((action) => (
                   <CommandItem
                     key={action.id}
-                    value={`Create ${action.label}`}
+                    value={`Create ${action.label} ${action.words ?? ""}`}
                     onSelect={() => select(action.run)}
                   >
                     {action.label}

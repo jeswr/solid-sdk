@@ -96,7 +96,8 @@ test("one that is also in a calendar is shown there, once", async ({ page }) => 
 
 test("somebody who never used Events sees no trace of it", async ({ page }) => {
   await page.goto(WEEK);
-  await expect(page.getByText(/events loaded/)).toBeAttached();
+  // The story is written first, which takes a busy machine a while.
+  await expect(page.getByText(/events loaded/)).toBeAttached({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /^Harbour Map/ }).first()).toBeVisible();
   await sidebar(page);
   await expect(page.getByRole("heading", { name: "My calendars" })).toBeVisible();

@@ -26,6 +26,7 @@ import {
 } from "@jeswr/suite-ui";
 import { FileMusic, FolderOpen, FolderUp, History, Plus, Upload } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -35,14 +36,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { type ChosenMusic, chosenMusic } from "../lib/data/chosen";
 import type { ImportProblem, MusicFile } from "../lib/data/import";
 import { type DriveAudio, drivePath } from "../lib/data/owned";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
 import { counted } from "../lib/words";
-import { type Added, useMusic } from "../state/music-context";
+import type { Added } from "../playback/adding";
+import { useMusic } from "../state/music-context";
 import { returnTo } from "./track-dialogs";
 
 type Source = "files" | "drive";
@@ -50,10 +51,12 @@ interface AddMusic {
   /** Open the dialog that adds music; closing it gives the focus back to `from`. */
   open(source: Source, from: HTMLElement | null): void;
   close(): void;
+  /** Add songs that were chosen somewhere else than in the dialog. */
+  bring(files: readonly MusicFile[]): void;
   readonly shown: boolean;
 }
 const Context = createContext<AddMusic | undefined>(undefined);
-function useAddMusic(): AddMusic {
+export function useAddMusic(): AddMusic {
   const value = useContext(Context);
   if (!value) throw new Error("AddMusicProvider is required");
   return value;
@@ -130,9 +133,18 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
   const music = useMusic();
   const [source, setSource] = useState<Source>();
   const from = useRef<HTMLElement | null>(null);
-  const shown = useRef(source);
-  shown.current = source;
-  const value = useMemo<Omit<AddMusic, "shown">>(
+  const router = useRouter();
+  /** Whether the dialog says how it goes, which it doesn't once Music has closed. */
+  const shown = useRef(false);
+  const mounted = useRef(false);
+  shown.current = source !== undefined;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const value = useMemo<Pick<AddMusic, "open" | "close">>(
     () => ({
       open(next, element) {
         from.current = element;
@@ -142,29 +154,59 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     }),
     [],
   );
-  const context = useMemo<AddMusic>(
-    () => ({ ...value, shown: source !== undefined }),
-    [value, source],
-  );
-  useBackLayer(source !== undefined, value.close);
+  const { showResult } = music;
+  useEffect(() => {
+    if (showResult) value.open("files", null);
+  }, [showResult, value]);
   async function add(chosen: ChosenMusic) {
     if (music.adding) return;
     const result = await music.addFiles(chosen.files, chosen.unsupported);
-    if (shown.current) return;
+    if (mounted.current && shown.current) return;
     // The dialog was closed meanwhile, or never opened.
-    const show = { action: { label: "Details", onClick: () => value.open("files", null) } };
+    const details = () => {
+      if (mounted.current) return value.open("files", null);
+      music.showWhenOpened();
+      router.push("/music");
+    };
+    const show = { action: { label: "Details", onClick: details } };
     if (result.failed.length || result.unsupported.length) toast.error(addedSummary(result), show);
     else toast.success(addedSummary(result));
   }
+  /** Files from elsewhere than the dialog, or why not now. */
+  const accepts = () => {
+    if (music.adding) toast.error("Wait until the songs before these have been added.");
+    else if (!music.snapshot) toast.error("Your library couldn’t be opened yet. Try again soon.");
+    else return true;
+    return false;
+  };
+  const bring = useRef((_files: readonly MusicFile[]) => {});
+  /** Songs that were chosen while the library was still opening. */
+  const early = useRef<readonly MusicFile[]>([]);
+  bring.current = (files) => {
+    if (!music.snapshot && !music.error) {
+      if (!early.current.length) toast("Your library is still opening. The songs are added next.");
+      early.current = [...early.current, ...files];
+    } else if (accepts()) void add({ files, unsupported: [] });
+  };
+  const opened = Boolean(music.snapshot || music.error);
+  useEffect(() => {
+    if (!opened || !early.current.length) return;
+    const files = early.current;
+    early.current = [];
+    bring.current(files);
+  }, [opened]);
+  const context = useMemo<AddMusic>(
+    () => ({ ...value, bring: (files) => bring.current(files), shown: source !== undefined }),
+    [value, source],
+  );
   return (
     <Context value={context}>
       {children}
       <DropMusic
         onFiles={(files) => {
           const chosen = chosenMusic(files);
-          if (music.adding) toast.error("Wait until the songs before these have been added.");
-          else if (!music.snapshot) toast.error("Your library hasn’t opened yet. Try again soon.");
-          else if (!chosen.files.length && !chosen.unsupported.length)
+          if (!accepts()) return;
+          if (!chosen.files.length && !chosen.unsupported.length)
             toast.error("There are no songs in what you dropped.");
           else {
             value.open("files", null);
@@ -172,7 +214,7 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
           }
         }}
       />
-      <Dialog open={source !== undefined} onOpenChange={(open) => !open && value.close()}>
+      <Dialog open={source !== undefined} backLayer onOpenChange={(open) => !open && value.close()}>
         {source && (
           <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(() => from.current)}>
             {source === "files" ? <FilesDialog add={add} /> : <DriveDialog add={add} />}
@@ -267,7 +309,8 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
         />
         <p className="mus-muted mus-truncate">{adding.name || "Reading song details…"}</p>
         <p className="mus-muted">
-          You can close this window and keep listening. Stay in Music until the songs are added.
+          You can close this window and use the rest of the suite. Keep this tab open until the
+          songs are added.
         </p>
         <DialogFooter>
           <Button variant="outline" disabled={adding.stopping} onClick={stopAdding}>
@@ -310,6 +353,7 @@ const REASONS: Record<ImportProblem | "unsupported", string> = {
   conflict: "This song already has another audio file, which was kept",
   offline: "The connection to your pod was lost",
   denied: "Your pod didn’t allow it. Sign in again and retry",
+  unshared: "It isn’t shared with you any more",
   full: "Your pod is full. Make some room and retry",
   failed: "Your pod couldn’t save it",
 };

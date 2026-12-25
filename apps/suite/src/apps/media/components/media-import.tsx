@@ -308,6 +308,8 @@ export function MediaImportDialog({
             <strong>Export</strong>
             <span className="media-small">
               Everything on your shelf in one CSV file, which this page can also read back.
+              {records.some(({ data }) => data.privateNote) &&
+                " It includes your private notes, so think before you pass it on."}
             </span>
           </p>
           <Button

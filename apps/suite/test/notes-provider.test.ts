@@ -5,16 +5,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { privateAcl } from "../src/apps/drive/lib/client/access";
 import { NoteMoveBlockedError, NoteMoveCleanupError } from "../src/apps/notes/lib/model/errors";
-import type { StoredNote } from "../src/apps/notes/lib/model/store";
+import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { NoteSharingAdapter } from "../src/apps/notes/lib/sharing";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { checklistItems } from "../src/apps/notes/lib/ui/checklist";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
+import { picturesShared, sharePictureOnceSaved } from "../src/apps/notes/state/share-pictures";
 import { useNoteDraft } from "../src/apps/notes/state/use-note-draft";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const navigation = vi.hoisted(() => ({
@@ -702,4 +704,53 @@ it("lists no one else's note that was changed here", async () => {
     await pending.flush(mine, async () => save(mine));
   });
   expect(s.value.notes.map(({ title }) => title)).toEqual(["Changed"]);
+});
+
+it("closes a picture taken out of a shared note, also one that an earlier page left open", async () => {
+  const s = await fixture();
+  const bob = "https://bob.example/profile/card#me";
+  const { store, session } = s.value;
+  const access = async (src: string) => {
+    const { people } = await new VerifiedWacSharingAdapter(session).load(
+      src,
+      new AbortController().signal,
+    );
+    return people.map((person) => person.webId).filter((webId) => webId !== session.webId);
+  };
+  let note!: StoredNote;
+  let src!: string;
+  await act(async () => {
+    note = await s.value.create({ title: "Patio", body: "<p>Plan</p>" }, false, "default");
+    const adapter = new NoteSharingAdapter(note, session);
+    await adapter.load(note.url, new AbortController().signal);
+    await adapter.setPerson(note.url, bob, "viewer");
+    src = await store.uploadImage(new Blob(["x"], { type: "image/png" }));
+    sharePictureOnceSaved(note.url, src, session);
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([bob]);
+  await act(async () => {
+    note = await store.save(note, { body: "<p>Plan</p>" }, note.etag);
+    await picturesShared(note.url);
+  });
+  expect(await access(src)).toEqual([]);
+  // The page went away between a save and the closing: the next one does it.
+  await act(async () => {
+    note = await store.save(note, { body: `<img src="${src}">` }, note.etag);
+    await picturesShared(note.url);
+    await s.ui.unmount();
+    note = await createNotesStore({
+      fetch: session.fetch,
+      podRoot: session.storageUrl,
+      webId: session.webId,
+    }).save(note, { body: "<p>Plan</p>" }, note.etag);
+  });
+  expect(await access(src)).toEqual([bob]);
+  localStorage.setItem(
+    `suite.notes.picture-access.v1:${session.webId}`,
+    JSON.stringify([{ note: note.url, picture: src, want: "close", at: 1 }]),
+  );
+  await mount(s.render());
+  await vi.waitFor(async () => expect(await access(src)).toEqual([]));
 });

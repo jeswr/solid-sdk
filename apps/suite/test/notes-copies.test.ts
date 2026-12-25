@@ -42,6 +42,18 @@ it("writes nothing until the account's settings allow it, and drops what they tu
   expect(await titles(copies)).toEqual([]);
 });
 
+// A list still being read when the account signed out was written after sign-out had deleted the
+// copies, and made the database again.
+it("writes nothing more once the account has gone, not even what waited its turn", async () => {
+  let wanted = true;
+  const copies = createNoteCopies(WEBID, POD, () => wanted);
+  copies.save([copy("one")], []);
+  wanted = false;
+  copies.save([copy("two")], []);
+  expect(await titles(copies)).toEqual([]);
+  expect(await indexedDB.databases()).toEqual([]);
+});
+
 it("goes with the account at sign-out", async () => {
   const copies = createNoteCopies(WEBID, POD);
   copies.save([copy("one")], []);

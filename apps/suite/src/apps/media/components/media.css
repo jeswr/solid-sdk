@@ -363,8 +363,6 @@
   margin-bottom: var(--space-4);
 }
 .media-tabs {
-  /* A fieldset is otherwise never narrower than all of its buttons. */
-  min-width: 0;
   display: flex;
   /* A fieldset is otherwise never narrower than its content, which pushed small screens sideways. */
   min-width: 0;
@@ -519,8 +517,10 @@
   column-gap: var(--space-8);
   row-gap: var(--space-5);
 }
-.media-back {
+.media-item > .media-back {
   grid-area: back;
+}
+.media-back {
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -575,6 +575,29 @@
   align-items: center;
   gap: var(--space-2);
 }
+.media-progress-area {
+  display: grid;
+  gap: var(--space-3);
+}
+.media-progress-count,
+.media-progress-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.media-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.media-progress-bar .media-meter {
+  flex: 1;
+  max-width: 420px;
+  height: 6px;
+  margin: 0;
+}
 .media-place {
   width: 60px;
   height: 32px;
@@ -582,6 +605,9 @@
   border-radius: var(--radius-md);
   background: var(--surface);
   text-align: center;
+}
+.media-place[aria-invalid] {
+  border-color: var(--destructive);
 }
 .media-progress input {
   width: 76px;
@@ -592,6 +618,16 @@
 }
 .media-item-rating .media-star-input {
   margin-left: -5px;
+}
+.media-private {
+  padding: var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+:is(.media-private, .media-form) label svg {
+  display: inline;
+  vertical-align: -1px;
 }
 .media-review textarea {
   /* The box grows with its text, from room for a few lines. */
@@ -666,6 +702,45 @@
 .media-dialog {
   max-height: 90dvh;
   overflow-y: auto;
+  /* A field that gets the keyboard is brought clear of the buttons that stay below it. */
+  scroll-padding-block: var(--space-6) 80px;
+}
+/* A long title wraps before the close button. */
+.media-dialog [data-slot="dialog-title"] {
+  padding-inline-end: var(--space-8);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+@media (max-width: 639px) {
+  .media-dialog [data-slot="dialog-title"] {
+    padding-inline: 44px;
+  }
+}
+/* What was just said stays in reach beside an open form instead of over its buttons. */
+@media (min-width: 1200px) {
+  body:has(.media-dialog) [data-sonner-toaster][data-x-position="center"] {
+    left: var(--space-6);
+    transform: none;
+  }
+}
+/* A phone has no room beside the form: its title is covered for a moment, not Save. */
+@media (max-width: 767px) {
+  body:has(.media-dialog) [data-sonner-toaster][data-y-position="bottom"] {
+    top: calc(80px + env(safe-area-inset-top, 0px));
+    /* biome-ignore lint/complexity/noImportantStyles: the shell keeps messages above its tab bar with a longer selector. */
+    bottom: auto !important;
+  }
+}
+/* With the keyboard open there is room for a few lines, so none of it goes to edges. */
+@media (max-height: 560px) {
+  .media-dialog {
+    max-height: calc(100dvh - var(--space-4));
+  }
+}
+/* The keyboard lies over the page (keyboard-room.ts): what is in view is all there is. */
+[data-media-keyboard] .media-dialog {
+  top: calc(var(--media-room-top) + var(--media-room) / 2);
+  max-height: calc(var(--media-room) - var(--space-4));
 }
 .media-form,
 .media-field {
@@ -790,6 +865,10 @@
   margin-inline: 0;
   border: 0;
   padding: 0;
+}
+.media-use {
+  display: flex;
+  margin-top: var(--space-2);
 }
 .media-dialog-actions[hidden] {
   display: none;
@@ -931,6 +1010,417 @@
 .media-export p {
   display: grid;
   flex: 1 1 240px;
+}
+
+/* ------------------------------------------------------------------ lists */
+.media-sidebar .media-sidebar-lists {
+  border: 0;
+  padding: 0;
+}
+.media-sidebar .media-sidebar-lists a {
+  min-height: 32px;
+  font-weight: 400;
+}
+/* The indent is the name's own: the shell sets the padding of every link in its sidebar. */
+.media-sidebar-lists span {
+  padding-inline-start: calc(18px + var(--space-3));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-lists,
+.media-list-page {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+.media-list-page {
+  max-width: 860px;
+}
+.media-list-page:has(.media-grid) {
+  max-width: none;
+}
+.media-page .media-list-page .media-year-head h1 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.media-page .media-list-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+.media-page .media-list-card {
+  display: grid;
+  gap: var(--space-3);
+  height: 100%;
+  align-content: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--surface);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.media-list-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.media-list-card .media-row-title svg {
+  display: inline;
+  vertical-align: -2px;
+}
+.media-list-about {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* Covers behind each other, the first in front. */
+.media-stack {
+  display: flex;
+  height: 108px;
+}
+.media-stack > span {
+  position: relative;
+  flex: none;
+  width: 72px;
+}
+.media-stack > span + span {
+  margin-inline-start: -28px;
+}
+.media-stack > :nth-child(1) {
+  z-index: 5;
+}
+.media-stack > :nth-child(2) {
+  z-index: 4;
+}
+.media-stack > :nth-child(3) {
+  z-index: 3;
+}
+.media-stack > :nth-child(4) {
+  z-index: 2;
+}
+.media-page .media-list-intro {
+  max-width: 65ch;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.media-list-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.media-list-progress .media-small {
+  white-space: nowrap;
+}
+.media-list-progress .media-meter {
+  flex: 0 1 280px;
+  margin: 0;
+}
+.media-list-add {
+  position: relative;
+  z-index: 6;
+  display: grid;
+  gap: var(--space-1);
+  max-width: 480px;
+}
+.media-list-add [data-slot="command"] {
+  overflow: visible;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+.media-list-add [data-slot="command"]:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.media-list-add [data-slot="command-input-wrapper"] {
+  border: 0;
+}
+.media-list-add [data-slot="command"] input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.media-list-add [data-slot="command-list"] {
+  position: absolute;
+  top: calc(var(--control-h) + var(--space-2));
+  inset-inline: 0;
+  max-height: min(380px, 50dvh);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+  background: var(--popover);
+  box-shadow: var(--shadow-3);
+}
+.media-list-add [data-slot="command-list"][hidden] {
+  display: none;
+}
+.media-list-add [data-slot="command-item"] {
+  gap: var(--space-3);
+  min-height: 56px;
+}
+.media-list-add .media-cover,
+.media-list-plus {
+  flex: none;
+  width: 32px;
+  border-radius: var(--radius-sm);
+}
+.media-list-plus {
+  display: grid;
+  place-content: center;
+  height: 48px;
+  background: var(--surface-3);
+}
+.media-list-add .media-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.media-list-on,
+.media-list-state,
+.media-list-done {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+}
+.media-list-state {
+  gap: 0 var(--space-3);
+}
+.media-arrange > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.media-arrange > li + li {
+  border-top: 1px solid var(--border);
+}
+.media-arrange > li:hover {
+  background: var(--surface-2);
+}
+.media-handle {
+  flex: none;
+  cursor: grab;
+  /* A finger on the handle moves the item, not the page. */
+  touch-action: none;
+  color: var(--foreground-muted);
+}
+.media-handle:active {
+  cursor: grabbing;
+}
+.media-arrange-menu {
+  flex: none;
+}
+.media-page .media-list-item {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1.6em 52px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) 0;
+  color: var(--foreground);
+  text-decoration: none;
+}
+.media-page a.media-list-item:hover .media-row-title {
+  text-decoration: underline;
+}
+.media-list-item .media-cover {
+  border-radius: var(--radius-sm);
+}
+.media-list-number {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.media-list-note {
+  margin-top: 2px;
+  border-inline-start: 2px solid var(--border-strong);
+  padding-inline-start: var(--space-2);
+  max-width: 62ch;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+:is(.media-arrange, .media-arrange-grid) > li[data-dragging] {
+  position: relative;
+  z-index: 4;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  pointer-events: none;
+}
+.media-arrange > li[data-over="before"] {
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+.media-arrange > li[data-over="after"] {
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+/* Among covers, the handle and the menu stand on the cover. */
+.media-arrange-grid > li {
+  position: relative;
+}
+.media-arrange-grid > li[data-over]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+.media-arrange-grid > li[data-over="before"]::before {
+  inset-inline-start: calc(-1 * var(--space-2) - 1px);
+}
+.media-arrange-grid > li[data-over="after"]::before {
+  inset-inline-end: calc(-1 * var(--space-2) - 1px);
+}
+.media-arrange-grid > li > :is(.media-handle, .media-arrange-menu) {
+  position: absolute;
+  top: var(--space-1);
+  z-index: 2;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--foreground);
+}
+.media-arrange-grid > li > .media-handle {
+  inset-inline-start: var(--space-1);
+}
+.media-arrange-grid > li > .media-arrange-menu {
+  inset-inline-end: var(--space-1);
+}
+.media-strip > li > :is(.media-handle, .media-arrange-menu) {
+  top: calc(var(--space-1));
+}
+/* On a phone the finger's target is 44px and what shows is smaller, so the cover can be seen. */
+@media (max-width: 767px) {
+  .media-arrange-grid > li > :is(.media-handle, .media-arrange-menu) {
+    top: -3px;
+    padding: 7px;
+    border: 0;
+    border-radius: calc(var(--radius-md) + 7px);
+    background-clip: content-box;
+  }
+  .media-arrange-grid > li > .media-handle {
+    inset-inline-start: -3px;
+  }
+  .media-arrange-grid > li > .media-arrange-menu {
+    inset-inline-end: -3px;
+  }
+}
+@media (hover: hover) {
+  .media-arrange-grid > li:not(:hover, :focus-within) > .media-handle,
+  .media-arrange-grid
+    > li:not(:hover, :focus-within)
+    > .media-arrange-menu:not([data-state="open"]) {
+    opacity: 0;
+  }
+}
+.media-page .media-order-hint {
+  margin-bottom: var(--space-3);
+}
+.media-pick {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+.media-pick > input {
+  position: absolute;
+  top: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--primary);
+}
+.media-list .media-pick > input {
+  top: calc(50% - 12px);
+  inset-inline-start: 0;
+}
+.media-list .media-pick > div {
+  padding-inline-start: 36px;
+}
+.media-grid .media-pick:has(input:checked) .media-cover {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+.media-pick:has(input:focus-visible) {
+  border-radius: var(--radius-md);
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+.media-selection {
+  position: sticky;
+  bottom: var(--space-4);
+  z-index: 31;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  margin: var(--space-4) auto 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+}
+.media-selection strong {
+  margin-inline-end: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.media-page:has(.media-selection) ~ .media-add {
+  display: none;
+}
+.media-list-choices {
+  display: grid;
+  max-height: 44dvh;
+  overflow-y: auto;
+}
+.media-list-choices button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 52px;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
+.media-list-choices button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.media-list-choices button > span:last-child {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.media-list-check {
+  display: grid;
+  place-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+[aria-pressed="true"] > .media-list-check {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.media-list-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+.media-list-new label {
+  grid-column: 1 / -1;
+}
+.media-list-begin {
+  justify-self: start;
+}
+.media-dialog .media-list-said {
+  min-height: 1.5em;
 }
 
 /* -------------------------------------------------------------- your year */
@@ -1236,6 +1726,50 @@
   .media-page {
     padding: 0;
   }
+  /* The button within thumb's reach makes a new one here. */
+  .media-new-list {
+    display: none;
+  }
+  .media-sidebar .media-sidebar-lists a {
+    min-height: 44px;
+  }
+  .media-arrange > li {
+    gap: 0;
+  }
+  .media-page .media-list-item {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .media-list-number {
+    display: none;
+  }
+  .media-arrange :is(.media-handle, .media-arrange-menu),
+  .media-arrange > li > button,
+  .media-selection button {
+    min-height: 44px;
+  }
+  .media-arrange .media-arrange-menu {
+    width: 44px;
+  }
+  .media-selection {
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + var(--space-3));
+    width: 100%;
+  }
+  /* The count and the way out stand above what can be done with them. */
+  .media-selection strong {
+    flex: 1 0 50%;
+  }
+  .media-selection button {
+    order: 2;
+    flex: 1;
+  }
+  .media-selection button:last-child {
+    order: 1;
+    flex: none;
+  }
+  /* A strip that scrolls sideways under the finger is put in order on a page of its own. */
+  .media-strip > li > :is(.media-handle, .media-arrange-menu) {
+    display: none;
+  }
   /* The last row stays clear of the add button. */
   .media-page:not([data-page="item"]) {
     padding-bottom: 88px;
@@ -1281,6 +1815,10 @@
   }
   .media-continue > div {
     height: 100%;
+  }
+  /* The season gets a line, so that "of 8" stays with its episode. */
+  .media-continue-place > span:first-child {
+    flex-basis: 100%;
   }
   .media-continue button {
     flex: 0 1 auto;
@@ -1360,7 +1898,13 @@
   .media-progress :is(button, input) {
     min-height: 44px;
   }
-  .media-progress > button {
+  .media-progress-steps {
+    flex-wrap: wrap;
+  }
+  .media-progress input {
+    width: 60px;
+  }
+  .media-progress-steps > button {
     min-width: 44px;
   }
   .media-place {

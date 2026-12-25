@@ -76,9 +76,8 @@ test("shares from both entry points, assigns without notification, and unassigns
   const people = dialog.getByRole("combobox").first();
   await people.fill(bob);
   await people.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   await expect(dialog).toContainText(bob);
   await expect(dialog.getByLabel("Notify people")).toHaveCount(0);
   await expect

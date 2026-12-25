@@ -52,7 +52,8 @@ interface Ahead {
 /** One private media element. This cut buffers the complete authenticated blob in memory. */
 export function createAudioEngine(
   fetch: typeof globalThis.fetch,
-  storage: string,
+  /** The folder that a file must be in: the person's pod, or the shared list that it is from. */
+  storage: string | ((url: string) => string),
   update: (status: AudioStatus) => void,
   ended: () => void,
 ) {
@@ -193,7 +194,8 @@ export function createAudioEngine(
     signal: AbortSignal,
     progress?: (part: number) => void,
   ): Promise<Blob> {
-    const response = await alive(createPodScopedFetch(storage, { fetch })(url, { signal }), signal);
+    const scope = typeof storage === "string" ? storage : storage(url);
+    const response = await alive(createPodScopedFetch(scope, { fetch })(url, { signal }), signal);
     if (!response.ok) throw new AnswerError(response.status);
     return readBlob(response, signal, progress);
   }

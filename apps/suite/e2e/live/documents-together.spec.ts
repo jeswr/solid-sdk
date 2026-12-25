@@ -15,6 +15,11 @@ import {
   signedIn,
 } from "./people";
 
+const PICTURE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 /** Each test makes its own item, so they need no order and one that fails leaves the others. */
 test.describe.configure({ mode: "parallel" });
 test.beforeEach(() => {
@@ -77,9 +82,8 @@ async function shareWithBob(page: Page): Promise<string> {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(bobsRow(dialog).getByRole("combobox")).toContainText("Editor");
   await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
@@ -167,6 +171,40 @@ test.describe("in one document", () => {
     const again = await openShared(link);
     await expect(body(again)).toHaveText("MEANWHILE Start. OFFLINE CLOSED", SOON);
     await expect(body(page)).toHaveText("MEANWHILE Start. OFFLINE CLOSED", SOON);
+  });
+
+  test("a picture and a page header put in by one arrive for the other", async () => {
+    const { page, theirs } = await together("Harbour walk", "Meet at the quay.");
+    await caret(body(page), "End");
+    await page.getByLabel("Upload image", { exact: true }).setInputFiles({
+      name: "quay.png",
+      mimeType: "image/png",
+      buffer: PICTURE,
+    });
+    const picture = (of: Page) => body(of).locator('img[data-docs-image-state="loaded"]');
+    await expect(picture(page)).toBeVisible();
+    await page.keyboard.type("Bring a coat.");
+    const setup = async (of: Page) => {
+      await of.getByRole("menuitem", { name: "File", exact: true }).click();
+      await of.getByRole("menuitem", { name: "Page setup…", exact: true }).click();
+      return of.getByRole("dialog", { name: "Page setup", exact: true });
+    };
+    const dialog = await setup(page);
+    await dialog.getByLabel("Header", { exact: true }).fill("Walking club");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    // Bytes the server gave out, not the ones on the first person's device.
+    await expect(picture(theirs)).toBeVisible(SOON);
+    await expect(body(theirs)).toContainText("Bring a coat.", SOON);
+    await expect(async () => {
+      const shown = await setup(theirs);
+      const header = await shown.getByLabel("Header", { exact: true }).inputValue();
+      await theirs.keyboard.press("Escape");
+      expect(header).toBe("Walking club");
+    }).toPass(SOON);
+    await Promise.all([settled(page), settled(theirs)]);
+    await page.reload();
+    await expect(picture(page)).toBeVisible();
+    await expect(body(page)).toContainText("Meet at the quay.");
   });
 
   // A reader saw the document as it was when opened.
