@@ -180,10 +180,8 @@ describe("memory tool contracts", () => {
       parseMemory(store.url(saved.id), graph(stored.dataset, stored.nanopubs[0].assertionId)),
     ).toMatchObject({ text: "A fictional note", about: OWNER, attributedTo: OWNER });
     expect(json(await run("memory_recall", recall))).toEqual({ facts: [] });
-    const denied = await run("memory_recall", { ...recall, include: ["mentioned"] });
-    expect(denied.isError).toBe(true);
-    expect(text(denied)).toBe("purpose denied: uncategorized");
-    expect(text(denied)).not.toContain("fictional note");
+    const mentioned = await run("memory_recall", { ...recall, include: ["mentioned"] });
+    expect(json(mentioned)).toEqual({ facts: [], withheld: true });
   });
 
   it("records graph-scoped owner, client, model, conversation and exact quote", async () => {
@@ -403,9 +401,7 @@ describe("memory recall", () => {
       }),
     );
     const result = await run("memory_recall", recall);
-    expect(result.isError).toBe(true);
-    expect(text(result)).toBe("purpose denied: MedicalHealth");
-    expect(text(result)).not.toContain("PRIVATE");
+    expect(json(result)).toEqual({ facts: [], withheld: true });
     expect(text(result)).not.toContain(saved.id);
     const store = new NanopubStore(pod);
     const policy = await pod.read(store.policyUrl);
@@ -422,7 +418,7 @@ describe("memory recall", () => {
     );
   });
 
-  it("returns the same denial before matching queries, subjects or assertion objects", async () => {
+  it("returns permitted memories and says the same about the rest whatever is asked", async () => {
     const pod = podFixture();
     const run = registry(pod);
     const allowed = await seed(pod);
@@ -451,9 +447,9 @@ describe("memory recall", () => {
         }),
       ),
     ];
-    const baseline = await run("memory_recall", recall);
-    expect(baseline.isError).toBe(true);
-    expect(text(baseline)).toBe("purpose denied: MedicalHealth, SocialNetwork");
+    const baseline = json(await run("memory_recall", recall));
+    expect(baseline).toMatchObject({ facts: [{ id: allowed.id }], withheld: true });
+    expect(baseline.facts).toHaveLength(1);
     for (const filter of [
       { query: "PRIVATE medical detail" },
       { query: "PRIVATE diagnosis" },
@@ -462,12 +458,17 @@ describe("memory recall", () => {
       { about: medicalSubject },
       { about: relative },
       { about: "https://example.org/people/absent" },
-      { query: "Fictional email", about: OWNER, limit: 1 },
       { query: "no matching data", about: relative, limit: 1 },
+      { categories: [`${PD}MedicalHealth`] },
+      { categories: [`${PD}SocialNetwork`], about: relative },
+      { categories: [`${PD}Preference`] },
     ])
-      expect(await run("memory_recall", { ...recall, ...filter })).toEqual(baseline);
-    expect(text(baseline)).not.toContain("PRIVATE");
-    for (const saved of denied) expect(text(baseline)).not.toContain(saved.id);
+      expect(json(await run("memory_recall", { ...recall, ...filter }))).toEqual({
+        facts: [],
+        withheld: true,
+      });
+    for (const secret of ["PRIVATE", ...denied.map((saved) => saved.id)])
+      expect(JSON.stringify(baseline)).not.toContain(secret);
     expect(
       json(
         await run("memory_recall", {
@@ -940,12 +941,11 @@ describe("additional memory boundary regressions", () => {
     expect((await registry(pod, true)("memory_recall", recall)).isError).toBe(true);
   });
 
-  it("redacts unknown category identifiers from denial diagnostics", async () => {
+  it("withholds a memory with an unknown category without naming it", async () => {
     const pod = podFixture();
     await seed(pod, { categories: ["urn:example:PRIVATE-category"] });
     const result = await registry(pod, true)("memory_recall", recall);
-    expect(result.isError).toBe(true);
-    expect(text(result)).toBe("purpose denied: unsupported category");
+    expect(json(result)).toEqual({ facts: [], withheld: true });
   });
 });
 
@@ -969,11 +969,10 @@ it("honors owner policy edits, the calling client, and the requested purpose on 
     ifMatch: policy.etag,
   });
   expect(json(await run("memory_recall", recall)).facts).toHaveLength(1);
-  expect(text(await run("memory_recall", { purpose: "Personalisation" }))).toBe(
-    "purpose denied: EmailAddress",
-  );
-  expect(text(await registry(pod, true, { clientId: OTHER })("memory_recall", recall))).toBe(
-    "purpose denied: EmailAddress",
+  const nothing = { facts: [], withheld: true };
+  expect(json(await run("memory_recall", { purpose: "Personalisation" }))).toEqual(nothing);
+  expect(json(await registry(pod, true, { clientId: OTHER })("memory_recall", recall))).toEqual(
+    nothing,
   );
   expect(new TextDecoder().decode((await pod.read(store.policyUrl)).body)).toBe(body);
 });

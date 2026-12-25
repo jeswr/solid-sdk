@@ -67,6 +67,7 @@ export type ReadingDialect = "storygraph" | "openlibrary";
 export const storygraphFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".csv,text/csv",
   fileHint:
     "The StoryGraph → Manage Account → Export StoryGraph Library, or Open Library → My Books → Export reading log. Select the downloaded CSV.",

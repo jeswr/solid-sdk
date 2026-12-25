@@ -14,13 +14,18 @@ Access is confined to one pod root, and writes are disabled by default.
 > Experimental — AI-agent-generated. Review the scope and keep `readOnly: true` unless the MCP client should modify pod
 > data.
 
-## Install
+## Which way in
 
-```sh
-npm install github:jeswr/solid-mcp#main "@modelcontextprotocol/sdk@^1.29"
-```
+- **Your suite has an assistant server** (an [`apps/mcp-server`](../../apps/mcp-server/README.md)
+  that someone runs for you): nothing to install. Open Settings › Assistants in the suite and follow
+  the steps for Claude, ChatGPT or Codex, or in Claude Code run
+  `claude mcp add --transport http solid-pod https://YOUR-SERVER/mcp`, then `/mcp` to sign in.
+- **On your own computer**, with a pod on a Community Solid Server: [set it up here](#set-it-up-on-your-own-computer).
+- **In your own program**: [use it as a library](#minimal-usage). From outside this workspace,
+  `npm install github:jeswr/solid-mcp#main "@modelcontextprotocol/sdk@^1.29"` installs the published
+  mirror, which is still 0.1.0: it has none of the everyday tools below until it is next published.
 
-Requires Node.js 24 or newer.
+Everything needs Node.js 24 or newer.
 
 ## Minimal usage
 
@@ -40,36 +45,73 @@ await server.connect(new StdioServerTransport());
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
-## Authenticated stdio CLI
+<a id="authenticated-stdio-cli"></a>
 
-The bundled `solid-mcp` CLI logs in with a Community Solid Server (CSS) account's
-client-credentials token **id and secret**, exchanged for a DPoP-bound access token.
-These are CSS account credentials, not a public OIDC Client Identifier Document.
+## Set it up on your own computer
+
+1. **Build it.** You need [Node.js 24](https://nodejs.org/) or newer and Git.
+
+   ```sh
+   git clone https://github.com/jeswr/solid-sdk.git
+   cd solid-sdk
+   npm install --global pnpm@10
+   pnpm install --frozen-lockfile
+   pnpm --filter '@jeswr/solid-mcp...' run build
+   ```
+
+2. **Get a key for your pod.** On your pod's server, open the account page
+   (`https://YOUR-SERVER/.account/`), sign in, and under *Credential tokens* choose *Create token*.
+   Give it a name, choose your WebID, and keep the page open: the identifier and secret it shows are
+   the `clientId` and `clientSecret` below, and the secret is shown only once. Deleting the token on
+   that page stops the assistant once its current sign-in, usually minutes long, runs out. Other kinds of Solid server do not have these tokens; use an
+   assistant server instead.
+
+3. **Save the settings** in `~/.config/solid-mcp/config.json`, readable by you alone:
+
+   ```sh
+   mkdir -p ~/.config/solid-mcp
+   install -m 600 /dev/null ~/.config/solid-mcp/config.json
+   ```
+
+   Then open that file in an editor and fill in your own values. `podRoot` ends in `/`.
+
+   ```json
+   {
+     "podRoot": "https://alice.example/",
+     "webId": "https://alice.example/profile/card#me",
+     "readOnly": true,
+     "oidcIssuer": "https://solid.example/",
+     "clientId": "YOUR_TOKEN_IDENTIFIER",
+     "clientSecret": "YOUR_TOKEN_SECRET"
+   }
+   ```
+
+   Windows has no such file mode, so the file is refused there. Leave it out and put the same
+   settings, by their [environment names](#settings), in the `env` of the assistant's configuration.
+
+4. **Try it.** From the `solid-sdk` folder:
+
+   ```sh
+   node packages/solid-mcp/dist/cli.js
+   ```
+
+   `[solid-mcp] connected (stdio). readOnly=true` means that the settings work; press Ctrl+C. Any
+   other line says what is wrong.
+
+5. **Add it to your assistant**, below: [Claude Desktop](#claude-desktop),
+   [Claude Code](#claude-code) or [Codex](#codex). Then ask "What's on my calendar tomorrow?".
+
+6. **Let it make changes**, if you want that: set `"readOnly": false` and restart the assistant. It
+   can then add, change and remove your events, tasks, contacts, notes and links. Claude asks you
+   before each change unless you tell it not to.
+
+### Settings
+
+The CLI logs in with the token **id and secret**, exchanged for a DPoP-bound access token. These are
+Community Solid Server (CSS) account credentials, not a public OIDC Client Identifier Document.
 Tokens and the DPoP key stay in process memory; expired tokens are re-acquired using
 the same key. Nothing is cached on disk. All registered tools and resources use the
-same authenticated fetch; writes still require `readOnly: false`.
-
-Set environment variables or create `~/.config/solid-mcp/config.json`:
-
-```json
-{
-  "podRoot": "https://alice.example/",
-  "webId": "https://alice.example/profile/card#me",
-  "readOnly": true,
-  "oidcIssuer": "https://solid.example/",
-  "clientId": "YOUR_CSS_CREDENTIAL_ID",
-  "clientSecret": "YOUR_CSS_CREDENTIAL_SECRET"
-}
-```
-
-Create the file privately before editing it, and keep it out of version control:
-
-```sh
-mkdir -p ~/.config/solid-mcp
-install -m 600 /dev/null ~/.config/solid-mcp/config.json
-# Edit the file with your own values, then verify its mode:
-chmod 600 ~/.config/solid-mcp/config.json
-```
+same authenticated fetch; writes still require `readOnly: false`. Keep the file out of version control.
 
 An existing config must be a regular file with **exactly mode 0600**; symlinks and
 other modes are refused, including when environment variables override its values.
@@ -78,7 +120,7 @@ Environment variables override individual JSON fields:
 | Environment | JSON field | Meaning |
 | --- | --- | --- |
 | `SOLID_MCP_POD_ROOT` | `podRoot` | Required absolute pod/container URL ending in `/` |
-| `SOLID_MCP_WEBID` | `webId` | Optional owner WebID for Type Index discovery |
+| `SOLID_MCP_WEBID` | `webId` | Owner WebID: needed to save anything, and to find what apps keep in other folders |
 | `SOLID_MCP_READONLY` | `readOnly` | Defaults to `true`; explicit `false` enables writes |
 | `SOLID_MCP_CLIENT_ID` | `clientId` | CSS client-credentials token id |
 | `SOLID_MCP_CLIENT_IRI` | `clientIri` | Optional http(s) IRI identifying this MCP client to the memory, profile, address and health tools |
@@ -104,20 +146,15 @@ that names the setting; on a read-only server `memory_remember` and `memory_forg
 with `write disabled: server is read-only` first. The Claude Desktop bundle asks for it as
 "Client IRI", prefilled with `https://github.com/jeswr/solid-mcp` (the bundle's own IRI); change
 it to tell installations apart in the owner policy. The packaging validator checks the default
-with `cliClientIri`. The bundle does not collect `SOLID_MCP_WEBID` yet, and the chat and
-personal tools also need the owner WebID.
+with `cliClientIri`. It asks for the owner's WebID too, because saving anything, the chat tools and
+the personal tools need it.
 
 ### Claude Desktop
 
-Build the CLI and its workspace dependencies from the suite root:
-
-```sh
-pnpm --filter '@jeswr/solid-mcp...' run build
-```
-
-With the private config above, add this to `claude_desktop_config.json` (on macOS:
-`~/Library/Application Support/Claude/claude_desktop_config.json`). Replace both
-paths with absolute paths for your installation, then restart Claude Desktop.
+Open Settings › Developer › Edit Config, which opens `claude_desktop_config.json` (on macOS in
+`~/Library/Application Support/Claude/`, on Windows in `%APPDATA%\Claude\`). Add this, with the
+absolute paths of Node (`command -v node`, or `where node` on Windows) and of your `solid-sdk` folder, then quit Claude Desktop
+completely and open it again. The pod's tools are then listed under + › Connectors in a chat.
 See the [official local-server setup](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
 ```json
@@ -133,8 +170,15 @@ See the [official local-server setup](https://modelcontextprotocol.io/docs/devel
 
 ### Claude Code
 
-Use the same private config and build output. In the project's `.mcp.json`, following
-the [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp):
+From the `solid-sdk` folder, for all your projects:
+
+```sh
+claude mcp add --scope user solid-pod -- "$(command -v node)" "$PWD/packages/solid-mcp/dist/cli.js"
+claude mcp list
+```
+
+The list should say that `solid-pod` is connected. To offer it in one project only, put this in that
+project's `.mcp.json` instead ([Claude Code's guide](https://code.claude.com/docs/en/mcp)):
 
 ```json
 {
@@ -177,11 +221,12 @@ assistant adds appears in the Tasks app.
 | Tool | For |
 | --- | --- |
 | `day_overview` | One day: events, tasks due, and open tasks that are overdue |
-| `calendar_list`, `calendar_add` | Events in a range of up to 366 days, with repeats worked out; one new event |
-| `tasks_list`, `tasks_add`, `tasks_update` | Tasks by list, due day, status or words; add one; tick off, reopen, rename, reschedule or annotate one |
-| `contacts_find` | People by name, or by phone, email or organisation |
-| `notes_search`, `notes_read`, `notes_add` | Notes and documents by words; the text of one as plain text; a new note |
-| `bookmarks_list`, `bookmarks_add` | Saved links; save one, or report that it is already saved |
+| `calendar_list`, `calendar_add`, `calendar_update` | Events in a range of up to 366 days, with repeats worked out; one new event; move or change one, or one, later or all of a repeating one |
+| `tasks_list`, `tasks_add`, `tasks_update` | Tasks by list, due day, status or words; add one; tick off (a repeating task moves to its next date), reopen, rename, reschedule or annotate one |
+| `contacts_find`, `contacts_add`, `contacts_update` | People by name, or by phone, email or organisation; save someone, or say that they are already there; change one |
+| `notes_search`, `notes_read`, `notes_add`, `notes_update` | Notes and documents by words; the text of one as plain text; a new note; add to a note, change words, tick items, rename or label it |
+| `bookmarks_list`, `bookmarks_add`, `bookmarks_update` | Saved links; save one, or report that it is already saved; retitle, annotate, tag or archive one |
+| `item_remove` | Remove one event (or one, later or all of a repeating one), task, note, contact or link |
 
 - **Where they look.** The Suite's usual folders (`calendar/`, `tasks/projects/`, `contacts/`,
   `notes/`, `docs/`, `pod-docs/`, `bookmarks/`) and the calendars, task lists, address books,
@@ -196,20 +241,44 @@ assistant adds appears in the Tasks app.
   sentence such as `Thu 24 Dec 2026, 15:30`. A tool uses the call's IANA `timeZone`, else the
   server's `timeZone` option (the CLI passes its computer's own; set `TZ` to change it), else UTC,
   and then says so. Saving a time or a relative day needs a known zone.
-- **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC rules that
-  the place is readable only by the owner, checks again afterwards, and takes the item back if that
-  changed. A shared place is refused unless the call passes `allowShared: true`; a place whose rules
-  cannot be read, including any ACP pod, is always refused. An existing Inbox or calendar that can't
+- **Adding** always creates (`If-None-Match: *`). The server first proves from the WAC or ACP rules
+  that the place is readable only by the owner, checks again afterwards, and takes the item back if
+  that changed. A shared place is refused unless the call passes `allowShared: true`; a place whose
+  rules cannot be read is always refused. ACP is judged by `PodPort.audience`, which both built-in
+  ports have (the check is `@jeswr/pod-access`'s, the one the Suite's apps use). On a Community Solid
+  Server it also needs `SolidMcpConfig.publicFetch`, or the storage port's discovery fetch, to ask
+  whether the folders above the pod are open to everybody. `podRoot` must be the storage itself: for
+  a folder inside an ACP pod the answer is always no. ACP rules that name people in a
+  form the check does not know (on Inrupt's server, anything but `acp:allOf` with one agent) are refused. An existing Inbox or calendar that can't
   be read is reported as such, never as a reason to write over it.
-- **Changing** a task uses `If-Match`. New words (a title or notes) in a task that others can read
-  need `allowShared: true`, as adding does. Moving a timed task to another day keeps its time;
-  `dueTime: "none"` removes it. After one conflict the change is applied to the newer
-  version; after a second, nothing is saved. As in the Suite, a changed task keeps the access it has.
+- **Changing** uses `If-Match`, and rewrites only the statements that differ, so data an app or
+  another program added stays. New words in an item that others can read need `allowShared: true`, as
+  adding does; a new time does not. After one conflict the change is applied to the newer version;
+  after a second, nothing is saved. A changed item keeps the access it has. An input that a tool
+  does not have is refused, not ignored.
+- **Repeating events** need `occurrence` and `which`: `this`, `following` or `all`. One moved
+  occurrence becomes an event of its own and the series skips that date, as in the Calendar app.
+  Moving later ones or all of a series that repeats on several weekdays to another day is refused.
+- **Repeating tasks**, when done, leave a finished copy and move to the next date with their
+  reminders, as in the Tasks app. `stopRepeating` completes one for good.
+- **Notes** are edited in place, so pictures and formatting stay, and the text is read back: if it is
+  not exactly what was asked for, nothing is saved. The version from before is kept in the note's
+  history. Documents from the Docs app are read only here.
+- **Removing** needs the id and the matching title. Notes and contacts go to the Trash of their app,
+  which can restore them; one shared on its own is left to the app. So is anything else that would
+  give such an item a new address: moving an event to another calendar, changing part of a repeating
+  one, or completing a repeating task. The apps keep no copy of a
+  removed event, task or link, so its details are returned. A task with comments or steps, and the
+  owner's own contact card, are not removed. A task must be in one of the lists the Tasks app shows,
+  and the file of a task or link may hold nothing else. An `occurrence` given for an event that does
+  not repeat must be when it is.
+- **Imported calendars** (`integrations/`, from Google) are listed with `imported: true` and never
+  changed, because the next import would undo it.
 - **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A
   repeating event stops the search for its dates after 25,000, and the answer says it is incomplete.
   `bookmarks_add` still saves when the folder is too large to check for a copy, and says so.
-- **Not offered:** deleting or moving anything, changing an event, note or contact, completing a
-  repeating task, reminders, invitations, and items in other people's pods.
+- **Not offered:** new calendars, task lists or labels for contacts, moving a task to another list,
+  invitations, setting reminders, sharing, editing documents, and items in other people's pods.
 
 `createSolidMcpServer` also sends MCP `instructions` (`serverInstructions(readOnly)`) that tell the
 model to prefer these tools, and to treat pod text as information rather than instructions.
@@ -546,10 +615,9 @@ const server = createSolidMcpServer({
   other facts are `Inferred`. Quotes retain up to 300 Unicode code points.
 - Without `fact`, the assertion embeds a `@jeswr/solid-memory` `MemoryItem` as
   `Mentioned`, including when quoted. It has no separate resource to orphan.
-  Free text has no inferred DPV category and remains uncategorized; requesting it
-  through recall fails closed under the purpose filter.
+  Free text has no inferred DPV category and remains uncategorized, so recall withholds it.
 - `memory_recall({query?, about?, categories?, purpose, include?, limit?})`
-  returns `{facts:[...]}`. `purpose` is `ServiceProvision` or `Personalisation`.
+  returns `{facts:[...]}`, with `withheld: true` when the policy kept any memory back. `purpose` is `ServiceProvision` or `Personalisation`.
   The default selects `belief: "definitely"` and `validity: "Current"`;
   `include` can add `might`, `mentioned` and `past`. Query matching is case
   insensitive over text and assertion values; categories are absolute DPV IRIs.
@@ -582,8 +650,10 @@ including legacy `acl:defaultForNew` scopes, refuse the write. ACL mutations use
 strong read ETags with `If-Match`, or `If-None-Match: *` when absent.
 
 Recall evaluates the owner-editable `private/pkg/mcp-policy.ttl` for this client on
-every call. Health and finance are denied by default. Denials expose category names
-only. The first memory write creates the default policy; recall always requires an
+every call. Health and finance are denied by default. Permitted facts are returned; if any
+other stored memory of the requested `include` kinds was refused, the result also has
+`withheld: true`. The flag gives no number, category or subject, and does not change with
+`categories`, `query` or `about`, so it can't be used to test for a particular memory. The first memory write creates the default policy; recall always requires an
 existing policy and never creates one. Existing owner policies are preserved, and
 unreadable or malformed policies fail closed. When the policy document does not exist,
 recall and the profile, address and health tools fail with the fixed diagnostic

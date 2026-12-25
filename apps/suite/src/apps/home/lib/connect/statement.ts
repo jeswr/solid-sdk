@@ -445,6 +445,8 @@ export interface StatementResult {
   readonly added: number;
   /** Transactions Money already had. */
   readonly already: number;
+  /** Where Money shows what is in the file. */
+  readonly page: string;
   /** What was made, in order, for `undoStatements`. */
   readonly imports: readonly FinishedImport[];
 }
@@ -464,6 +466,18 @@ export async function undoStatements(
   return { removed, kept };
 }
 
+/** Money's own list, open on the days of the file: its other pages start at this month. */
+function moneyPage(targets: readonly StatementTarget[], accounts: ReadonlySet<string>): string {
+  const days = targets.flatMap(({ part }) => [part.from, part.to]).sort();
+  const [account] = accounts;
+  return `/money/transactions?${new URLSearchParams({
+    period: "custom",
+    from: days[0] as string,
+    to: days.at(-1) as string,
+    ...(accounts.size === 1 && { account: account as string }),
+  })}`;
+}
+
 /** Add every part to its account. Money skips transactions and statements it already has. */
 export async function importStatementParts(
   client: MoneyClient,
@@ -475,6 +489,7 @@ export async function importStatementParts(
   let added = 0;
   let already = 0;
   const imports: FinishedImport[] = [];
+  const accounts = new Set<string>();
   // Several files can go into one new account, which then opens before the first of them.
   const opens = new Map<string, string>();
   for (const { part, account } of targets)
@@ -489,6 +504,7 @@ export async function importStatementParts(
       account.kind === "existing"
         ? account.id
         : `${storeOf(client).resolve(`accounts/${account.key}.ttl`)}#account`;
+    accounts.add(id);
     let { text } = part;
     const { format } = part;
     let holder = await statementHolder(client, text);
@@ -566,7 +582,7 @@ export async function importStatementParts(
     if (count) imports.push({ source, transactions });
     already += rows.filter((row) => row.duplicate).length;
   }
-  return { added, already, imports };
+  return { added, already, page: moneyPage(targets, accounts), imports };
 }
 
 /** How Money files what arrives, with the names of its categories. */
