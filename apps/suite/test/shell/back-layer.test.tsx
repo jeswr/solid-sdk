@@ -97,6 +97,7 @@ function navigationApi(paths: string[]) {
       const { pathname, search } = new URL(url, "https://suite.example");
       current.state = state;
       rewrite(`${pathname}${search}`);
+      go(current, "replace");
     },
   });
   watchLayers();
@@ -269,6 +270,28 @@ it("a choice made in the layer keeps the page's new address, however the layer c
   expect(router).not.toHaveBeenCalled();
   await move(-1);
   expect(place()).toBe("/home");
+});
+
+it("a choice whose address is written while the closed layer's entry is going stays", async () => {
+  // On a slow phone the filter was applied, but Media's address went back to the one without it.
+  const api = navigationApi(["/home", "/drive"]);
+  const { release } = layer();
+  await later();
+  const traverse = api.navigation.traverseTo.getMockImplementation() as (key: string) => {
+    committed: Promise<void>;
+    finished: Promise<void>;
+  };
+  api.navigation.traverseTo.mockImplementationOnce((key) => {
+    const move = traverse(key);
+    history.replaceState({ page: "by date" }, "", "/drive?sort=date");
+    return move;
+  });
+  release();
+  await later();
+  await later();
+  expect(api.at()).toEqual(["/drive?sort=date", 1]);
+  expect(history.state).toEqual({ page: "by date" });
+  expect(router).not.toHaveBeenCalled();
 });
 
 it("a choice made in the upper layer keeps the lower layer's entry", async () => {

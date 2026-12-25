@@ -153,6 +153,12 @@ const moved = (event: Event) => {
   const entries = event.currentTarget as HistoryEntries;
   if (removing && navigationType === "push")
     overtook = { entries, entry: entries.currentEntry as HistoryEntry };
+  // The router writes a choice made in the layer once it has rendered, which can be after the move
+  // that takes the layer's entry away has begun.
+  if (removing && navigationType === "replace") {
+    removing.href = window.location.href;
+    removing.state = window.history.state;
+  }
 };
 
 /**
@@ -168,10 +174,10 @@ function backOnPage(href: string, state: unknown): boolean {
   window.history.replaceState({ ...rest, ...(mark ? { [MARK]: mark } : {}) }, "", href);
   return true;
 }
-/** The address of the layer's entry that was left, where the browser says so, or `otherwise`. */
-function leftAddress(otherwise: string): string {
+/** The address of the layer's entry that was left, where the browser says so. */
+function leftAddress(): string {
   const url = historyEntries() && left && marks.has(left.key) ? left.url : undefined;
-  return url && new URL(url).pathname === window.location.pathname ? url : otherwise;
+  return url && new URL(url).pathname === window.location.pathname ? url : under;
 }
 
 function popped(event: PopStateEvent) {
@@ -188,8 +194,7 @@ function popped(event: PopStateEvent) {
       return;
     }
     // The router must not hear of it: it would give up a page that is still opening.
-    // The address may have changed after the move began: the router writes it when it has rendered.
-    if (backOnPage(leftAddress(href), state)) event.stopImmediatePropagation();
+    if (backOnPage(href, state)) event.stopImmediatePropagation();
     settleSoon();
     return;
   }
@@ -214,7 +219,7 @@ function popped(event: PopStateEvent) {
     settleSoon();
     return;
   }
-  if (backOnPage(leftAddress(under), window.history.state)) event.stopImmediatePropagation();
+  if (backOnPage(leftAddress(), window.history.state)) event.stopImmediatePropagation();
   for (const layer of layers.slice(here).reverse()) layer.close();
   // One that stayed open, to ask about unsaved work, gets its entry back.
   settleSoon();
