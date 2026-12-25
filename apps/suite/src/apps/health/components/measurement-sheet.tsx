@@ -16,6 +16,7 @@ import { DateTimeField } from "@jeswr/suite-ui/date-time";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
+import { useDiscardQuestion } from "@/components/discard-question";
 import { measurementTime } from "../lib/browser/measurement-time";
 import { LogConflict, manualReadings } from "../lib/browser/pending";
 import {
@@ -382,6 +383,24 @@ export function MeasurementSheet({
     if (asking || error) notice.current?.scrollIntoView?.({ block: "center" });
   }, [asking, error]);
   const { reset, setValue } = form;
+  // A second field can mean a pressure, pounds, inches or minutes. Never
+  // silently reinterpret it, or lose a pulse hidden by switching metrics.
+  const nextMetric = useRef(selected);
+  const switchMetric = useDiscardQuestion(
+    !!metric && [fields.value, fields.second, fields.pulse].some((text) => text.trim() !== ""),
+    "Discard these numbers to change the metric?",
+    () => {
+      operationId.current = crypto.randomUUID();
+      filled.current = undefined;
+      reset({
+        ...initial(nextMetric.current, undefined, shownIn.current),
+        at: fields.at,
+        note: fields.note,
+      });
+      setAsked(null);
+      setError("");
+    },
+  );
   useEffect(() => {
     generation.current++;
     if (metric) {
@@ -403,7 +422,14 @@ export function MeasurementSheet({
   const onlyDiastolic = editing?.length === 1 && editing[0]?.kind === "diastolic";
   const changeUnit = (unit: string) => {
     const amount = toConvert(fields, filled.current);
-    if (!amount) return;
+    if (!amount) {
+      // Keep invalid or incomplete two-part amounts in view for correction.
+      if (split && fields.second.trim()) {
+        setValue("unit", fields.unit);
+        void form.trigger(["value", "second"]);
+      }
+      return;
+    }
     filled.current = amount;
     const [first, rest] = shown(amount, unit);
     const shouldValidate = form.formState.isSubmitted;
@@ -512,7 +538,14 @@ export function MeasurementSheet({
             {!editing && (
               <>
                 <label htmlFor="hlt-metric">Metric</label>
-                <select id="hlt-metric" {...form.register("metric")}>
+                <select
+                  id="hlt-metric"
+                  value={selected}
+                  onChange={(event) => {
+                    nextMetric.current = event.target.value as MetricId;
+                    if (nextMetric.current !== selected) switchMetric.close();
+                  }}
+                >
                   {CATALOGUE.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.label}
@@ -659,6 +692,7 @@ export function MeasurementSheet({
           </div>
         </form>
         {question}
+        {switchMetric.question}
       </SheetContent>
     </Sheet>
   );

@@ -488,6 +488,48 @@ it.each([
   await eventually(async () => expect(await stored("sleep")).toMatchObject([{ value: seconds }]));
 });
 
+async function select(id: string, choice: string) {
+  const element = document.querySelector<HTMLSelectElement>(id);
+  if (!element) throw new Error(`Missing choice ${id}`);
+  await act(async () => {
+    element.value = choice;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+it("never reuses a blood pressure, pulse or sleep minutes for another metric", async () => {
+  await setup("weight", [{}]);
+  await addWeight();
+  await select("#hlt-metric", "blood-pressure");
+  await fill("#hlt-value", "126");
+  await fill("#hlt-second", "74");
+  await fill("#hlt-pulse", "71");
+  await fill("#hlt-note", "At home");
+  await select("#hlt-metric", "sleep");
+  expect(asked()?.textContent).toContain("Discard these numbers to change the metric?");
+  await press("Keep editing", asked());
+  expect(value("#hlt-metric")).toBe("blood-pressure");
+  expect(value("#hlt-pulse")).toBe("71");
+  expect(value("#hlt-second")).toBe("74");
+  await select("#hlt-metric", "sleep");
+  await press("Discard", asked());
+  expect(value("#hlt-metric")).toBe("sleep");
+  expect(value("#hlt-value")).toBe("");
+  expect(value("#hlt-second")).toBe("");
+  expect(value("#hlt-note")).toBe("At home");
+  await select("#hlt-metric", "blood-pressure");
+  expect(value("#hlt-pulse")).toBe("");
+});
+it("keeps both numbers if changing the unit cannot resolve two sleep durations", async () => {
+  await setup("weight", [{}]);
+  await act(async () => opener.open("sleep"));
+  await fill("#hlt-value", "7:30");
+  await fill("#hlt-second", "20");
+  await select("#hlt-unit", "min");
+  expect(value("#hlt-unit")).toBe("h");
+  expect(dialog()?.textContent).toContain("Leave Minutes blank");
+  expect(value("#hlt-value")).toBe("7:30");
+  expect(value("#hlt-second")).toBe("20");
+});
 it("keeps sleep on the sheet for bad minutes or two durations and converts to minutes only", async () => {
   const { stored } = await setup("weight", [{}]);
   await act(async () => opener.open("sleep"));
