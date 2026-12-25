@@ -172,3 +172,104 @@ it("can no longer be changed here once the reader has lost access", async () => 
   await vi.waitFor(() => expect(state.getSnapshot().saving).toBe(0));
   expect(failure).not.toHaveBeenCalled();
 });
+
+it("shows a packing item once throughout saving, also when the last read fails", async () => {
+  const { kit, id, state, settled, stored } = await shared();
+  const shown: string[] = [];
+  state.subscribe(() => shown.push(state.getSnapshot().trips[0]?.checklist ?? ""));
+  const pack = (text: string) =>
+    state.editWords(id, (now) => addItems(now, [{ text, done: false }]));
+  pack("Ear plugs");
+  await settled();
+  expect(shown.every((list) => list === "- [ ] Ear plugs")).toBe(true);
+  let wrote = false;
+  kit.wire.refuse = (method) => {
+    if (method === "PUT") wrote = true;
+    if (method === "GET" && wrote) return new Response(null, { status: 503 });
+    return undefined;
+  };
+  pack("Tickets");
+  await settled();
+  kit.wire.refuse = () => undefined;
+  expect(state.getSnapshot().trips[0]?.checklist).toBe((await stored()).checklist);
+  expect((await stored()).checklist).toBe("- [ ] Ear plugs\n- [ ] Tickets");
+});
+
+it("keeps fields changed while the form was open and refuses competing edits of one field", async () => {
+  const { kit, id, state, settled, stored } = await shared();
+  const opened = state.version(id);
+  const before = state.getSnapshot().trips[0] as Trip;
+  kit.state.edit(id, { destination: "Portugal" });
+  await kit.settle();
+  await state.refresh();
+  state.edit(id, { name: "Lisboa", destination: before.destination }, opened);
+  await settled();
+  expect(await stored()).toMatchObject({ name: "Lisboa", destination: "Portugal" });
+  const next = state.version(id);
+  await kit.state.refresh();
+  kit.state.edit(id, { name: "Weekend in Lisboa" });
+  await kit.settle();
+  const refused = vi.fn();
+  expect((await stored()).name).toBe("Weekend in Lisboa");
+  state.edit(id, { name: "Lisbon by train" }, next, refused);
+  await settled();
+  expect(refused).toHaveBeenCalledWith(expect.stringContaining("Someone else"));
+  expect((await stored()).name).toBe("Weekend in Lisboa");
+});
+
+it("leaves an inline booking changed by a second editor as they wrote it", async () => {
+  const { kit, id, url, state, failure, settled, stored } = await shared();
+  state.addBooking(id, train);
+  await settled();
+  const booking = (await stored()).inline?.[0] as { id: string };
+  const other = createSharedTripState(
+    kit.session.fetch,
+    url,
+    await readSharedTrip(kit.session.fetch, url),
+    failure,
+  );
+  other.editBooking(booking.id, { ...train, title: "IC 3" });
+  await vi.waitFor(() => expect(other.getSnapshot().saving).toBe(0));
+  state.editBooking(booking.id, { ...train, title: "IC 2" });
+  await settled();
+  expect(failure).toHaveBeenCalledWith(expect.stringContaining("Someone else"));
+  expect((await stored()).inline?.[0]?.title).toBe("IC 3");
+});
+
+it("keeps packing lines typed into notes and later changes a note around a ticked line", async () => {
+  const { kit, id, state, settled, stored } = await shared();
+  state.edit(id, { notes: "By the door\n- [ ] Passports" });
+  await settled();
+  expect((await stored()).notes).toBe("By the door\n- [ ] Passports");
+  const opened = state.version(id);
+  await kit.state.refresh();
+  kit.state.editWords(id, (now) =>
+    tickItem(now, { field: "notes", text: "Passports", nth: 0 }, true),
+  );
+  await kit.settle();
+  state.edit(id, { notes: "On the shelf\n- [ ] Passports" }, opened);
+  await settled();
+  expect((await stored()).notes).toBe("On the shelf\n- [x] Passports");
+});
+
+it("leaves the latest booking in place when someone changed it before removal or undo", async () => {
+  const { kit, id, url, state, failure, settled, stored } = await shared();
+  state.addBooking(id, train);
+  await settled();
+  const booking = (await stored()).inline?.[0] as { id: string };
+  const other = createSharedTripState(
+    kit.session.fetch,
+    url,
+    await readSharedTrip(kit.session.fetch, url),
+    failure,
+  );
+  other.editBooking(booking.id, { ...train, title: "IC 4" });
+  await vi.waitFor(() => expect(other.getSnapshot().saving).toBe(0));
+  const undo = state.removeBooking(booking.id);
+  await settled();
+  expect((await stored()).inline?.[0]?.title).toBe("IC 4");
+  undo();
+  await settled();
+  expect((await stored()).inline?.[0]?.title).toBe("IC 4");
+  expect(failure).toHaveBeenCalledWith(expect.stringContaining("Someone else"));
+});

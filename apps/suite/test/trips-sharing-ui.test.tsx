@@ -466,3 +466,53 @@ it("someone who may edit a trip changes it from their own account", async () => 
   });
   mayWrite.clear();
 });
+
+async function editor() {
+  await kit.allow(id, ANNA, "editor");
+  mayWrite.add(documentOf(id));
+  const { session } = anna();
+  await openTheirs(session);
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
+  await screen.findByText(/You can edit it and add bookings/);
+  return session;
+}
+
+it("gives back a refused trip edit when the editor becomes a viewer", async () => {
+  await editor();
+  await press("Edit trip");
+  const name = "  Lisboa with friends  ";
+  fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: name } });
+  mayWrite.clear();
+  await press("Save changes");
+  const recover = await screen.findByRole("button", { name: "Open what you typed" });
+  fireEvent.click(recover);
+  expect(((await screen.findByLabelText("Trip name")) as HTMLInputElement).value).toBe(name);
+  expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  expect(screen.getByText(/Copy what you want to keep/)).toBeDefined();
+  expect((await kit.store.load()).trips[0]?.name).toBe("Lisbon");
+});
+
+it("offers the full booking again after the trip is no longer shared", async () => {
+  await editor();
+  await press("Add booking");
+  fireEvent.change(screen.getByLabelText("Flight number"), { target: { value: "EX 123" } });
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "LHR" } });
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "LIS" } });
+  await kit.allow(id, ANNA, null);
+  mayWrite.clear();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add booking" }));
+  await screen.findByText("You don't have access to this trip");
+  expect(screen.queryByRole("heading", { name: "Lisbon" })).toBeNull();
+  await press("Open what you typed");
+  expect(((await screen.findByLabelText("Flight number")) as HTMLInputElement).value).toBe(
+    "EX 123",
+  );
+  expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("LHR");
+  expect((screen.getByLabelText("To") as HTMLInputElement).value).toBe("LIS");
+  expect((screen.getByRole("button", { name: "Add booking" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+});

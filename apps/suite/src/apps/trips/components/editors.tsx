@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -65,6 +66,7 @@ function goTo(form: HTMLFormElement | null, name: string) {
   field?.focus();
 }
 /** Why the form stays open, with what was typed still in it. */
+const viewOnly = "You can’t save changes to this trip. Copy what you want to keep before closing.";
 const refusals = (what: "trip" | "booking") => ({
   changed: `This ${what} was changed somewhere else while you had it open, so nothing was saved. Copy what you want to keep, then close this and edit the latest version.`,
   deleted: `This ${what} isn't in your pod any more, so nothing was saved. Copy what you want to keep before you close this.`,
@@ -114,6 +116,7 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 export function TripEditor({
   trip,
   copyOf,
+  blocked,
   unkept,
   close,
   created,
@@ -122,6 +125,7 @@ export function TripEditor({
   trip?: Trip | undefined;
   /** Start a new trip with what this one says, for other days and without its bookings. */
   copyOf?: Trip | undefined;
+  blocked?: boolean;
   unkept?: Unkept<TripDraft> | undefined;
   close: () => void;
   /** Told when the changes can't be saved after the form has closed. */
@@ -170,7 +174,7 @@ export function TripEditor({
             The notes and the packing list come along, with nothing ticked off. Bookings don't.
           </p>
         )}
-        {unkept && <Refusal message={unkept.message} replaces={!!trip} />}
+        {unkept && <Refusal message={unkept.message} replaces={!!trip && !blocked} />}
         <form
           ref={form}
           className="tr-form"
@@ -178,6 +182,7 @@ export function TripEditor({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (blocked) return;
             const place = destination.trim();
             const title = name.trim() || (place && `Trip to ${place}`);
             if (!title) return refuse("destination", "Give the trip a destination or a name.");
@@ -295,8 +300,15 @@ export function TripEditor({
               {problem.message}
             </p>
           )}
+          {blocked && (
+            <p role="alert" className="tr-error">
+              {viewOnly}
+            </p>
+          )}
           <div className="tr-form-actions">
-            <Button type="submit">{trip ? "Save changes" : "Create trip"}</Button>
+            <Button type="submit" disabled={blocked}>
+              {trip ? "Save changes" : "Create trip"}
+            </Button>
           </div>
         </form>
       </DialogContent>
@@ -365,6 +377,7 @@ export function BookingForm({
   typed,
   original,
   fixedKind = false,
+  blocked,
   action,
   more = false,
   seen = false,
@@ -379,6 +392,7 @@ export function BookingForm({
   original?: ReservationInput | undefined;
   /** A stored booking keeps its type. */
   fixedKind?: boolean | undefined;
+  blocked?: boolean | undefined;
   action: string;
   /** Other people can open this booking. */
   seen?: boolean | undefined;
@@ -490,6 +504,7 @@ export function BookingForm({
       className="tr-form"
       onSubmit={(event) => {
         event.preventDefault();
+        if (blocked) return;
         if (sending.current)
           return setError({ message: "Wait for your ticket to be added, then save." });
         const { submitter } = event.nativeEvent as SubmitEvent;
@@ -617,6 +632,11 @@ export function BookingForm({
           {error.message}
         </p>
       )}
+      {blocked && (
+        <p role="alert" className="tr-error">
+          {viewOnly}
+        </p>
+      )}
       <div className="tr-form-actions">
         {cancel && (
           <Button variant="ghost" onClick={cancel.run}>
@@ -624,11 +644,13 @@ export function BookingForm({
           </Button>
         )}
         {more && (
-          <Button type="submit" variant="outline" name="then" value="another">
+          <Button type="submit" disabled={blocked} variant="outline" name="then" value="another">
             Save and add another
           </Button>
         )}
-        <Button type="submit">{action}</Button>
+        <Button type="submit" disabled={blocked}>
+          {action}
+        </Button>
       </div>
     </form>
   );
@@ -638,6 +660,7 @@ export function BookingEditor({
   booking,
   day,
   idea = false,
+  blocked,
   unkept,
   close,
   onRefused,
@@ -645,6 +668,7 @@ export function BookingEditor({
   trip: Trip;
   booking?: Reservation | undefined;
   unkept?: Unkept<BookingDraft> | undefined;
+  blocked?: boolean;
   /** Told when the booking can't be saved after the form has closed. */
   onRefused?: OnRefused<BookingDraft> | undefined;
   /** The day whose "add" was pressed. */
@@ -689,7 +713,9 @@ export function BookingEditor({
         <DialogDescription>
           Use the times on your confirmation. Leave a time empty if you don't know it yet.
         </DialogDescription>
-        {unkept && !added.length && <Refusal message={unkept.message} replaces={!!booking} />}
+        {unkept && !added.length && (
+          <Refusal message={unkept.message} replaces={!!booking && !blocked} />
+        )}
         <p className="tr-added" role="status">
           {added.length > 0 && `Added ${added.at(-1)}. Here is an empty form for the next one.`}
         </p>
@@ -699,6 +725,7 @@ export function BookingEditor({
           initial={initial}
           typed={added.length ? undefined : unkept?.typed}
           more={!booking}
+          blocked={blocked}
           seen={!!readers && !includes(NOBODY, readers)}
           original={original}
           fixedKind={!!booking}

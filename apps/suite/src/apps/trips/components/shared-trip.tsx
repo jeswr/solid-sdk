@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** A trip in someone else's pod, to view, or to change if its owner lets you. Everything on the page but the frame is their text. */
@@ -13,7 +14,7 @@ import {
 import { Button, IconButton, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import { ArrowLeft, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
 import { OpenSharedLink } from "@/components/open-shared-link";
@@ -26,6 +27,7 @@ import { sharedTransport } from "@/lib/other-pods/transport";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { tripEntries } from "../lib/calendar-entries";
 import {
   bookingsNamed,
@@ -50,7 +52,14 @@ const back = (
 );
 const device = () => window.localStorage;
 const nothing = () => () => {};
-type Form = { trip: true } | { booking?: Reservation; day?: string; idea?: boolean };
+type Form =
+  | { trip: true; unkept?: ComponentProps<typeof TripEditor>["unkept"] }
+  | {
+      booking?: Reservation;
+      day?: string;
+      idea?: boolean;
+      unkept?: ComponentProps<typeof BookingEditor>["unkept"];
+    };
 const some = (count: number) => (count === 1 ? "1 booking" : `${count} bookings`);
 
 export function SharedTripPage({
@@ -69,6 +78,7 @@ export function SharedTripPage({
   const [attempt, setAttempt] = useState(0);
   const [read, setFound] = useState<SharedTrip>();
   const [form, setForm] = useState<Form>();
+  const [refused, setRefused] = useState<Form[]>([]);
   const [failure, setFailure] = useState<unknown>();
   /** What the reader has agreed to open with their account. */
   const [asked, setAsked] = useState<ReadonlySet<string>>(
@@ -102,6 +112,8 @@ export function SharedTripPage({
     () => undefined,
   );
   const found = view?.found;
+  const problem = failure ?? view?.unavailable;
+  useEffect(() => warnBeforeLeaving(() => !!view?.saving || refused.length > 0), [view, refused]);
   useEffect(() => {
     if (!state) return;
     const account = { ...session, fetch: sharedTransport(session) };
@@ -117,7 +129,7 @@ export function SharedTripPage({
   const owner = useForeignOwner(session, url, allowed);
   useEffect(() => {
     // An account that was signed out meanwhile has had its list removed.
-    if (!found || session.active?.() === false) return;
+    if (!found || problem || session.active?.() === false) return;
     const listed = rememberOpenedItem(device, sharedTripsKey(session.webId), {
       url,
       name: found.trip.name,
@@ -129,7 +141,7 @@ export function SharedTripPage({
       url,
       bookings: found.bookings.flatMap(({ id }) => (isInline(found.trip.id, id) ? [] : [id])),
     });
-  }, [session, url, found, owner]);
+  }, [session, url, found, owner, problem]);
   const addresses = useMemo(
     () => [url, ...bookingsNamed(url, [...knownBookings(device, session.webId, url), ...named])],
     [session.webId, url, named],
@@ -148,18 +160,55 @@ export function SharedTripPage({
         </div>
       }
     >
-      <div className="tr-page">{content}</div>
+      <div className="tr-page">
+        {refused.length > 0 && (
+          <div className="tr-notice" role="alert">
+            <p>{refused[0]?.unkept?.message}</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setForm(refused[0]);
+                setRefused((rest) => rest.slice(1));
+              }}
+            >
+              Open what you typed
+            </Button>
+          </div>
+        )}
+        {content}
+        {form && found && state && (
+          <SharedTripProvider state={state} session={session}>
+            {"trip" in form ? (
+              <TripEditor
+                trip={found.trip}
+                unkept={form.unkept}
+                blocked={!found.editable}
+                onRefused={(unkept) => setRefused((before) => [...before, { trip: true, unkept }])}
+                close={() => setForm(undefined)}
+              />
+            ) : (
+              <BookingEditor
+                trip={found.trip}
+                {...form}
+                blocked={!found.editable}
+                onRefused={(unkept) => setRefused((before) => [...before, { ...form, unkept }])}
+                close={() => setForm(undefined)}
+              />
+            )}
+          </SharedTripProvider>
+        )}
+      </div>
       <Toaster />
     </AppFrame>
   );
-  if (failure !== undefined)
+  if (problem !== undefined)
     return page(
       <>
         <AppHeading>Shared trip</AppHeading>
         <OtherPodFailure
           session={session}
           url={url}
-          error={failure}
+          error={problem}
           kind="trip"
           addresses={addresses}
           back={back}
@@ -307,15 +356,6 @@ export function SharedTripPage({
             ),
         })}
       />
-      {form && (
-        <SharedTripProvider state={state} session={session}>
-          {"trip" in form ? (
-            <TripEditor trip={trip} close={() => setForm(undefined)} />
-          ) : (
-            <BookingEditor trip={trip} {...form} close={() => setForm(undefined)} />
-          )}
-        </SharedTripProvider>
-      )}
     </div>,
   );
 }

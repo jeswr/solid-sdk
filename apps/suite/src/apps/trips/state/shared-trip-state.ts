@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Changes to a trip in someone else's pod by a person whom its owner lets edit it. Every change is
@@ -14,9 +15,10 @@ import {
   readSharedTrip,
   type SharedTrip,
   SharedTripChangedError,
+  sameDetails,
   type Trip,
 } from "@jeswr/solid-trips";
-import type { Written } from "../lib/packing";
+import { readNotes, type Written, writeText } from "../lib/packing";
 import type { Refused, TripsView } from "./trips-state";
 
 /** Longer text than this is shown cut off, so it can't be written back from a form. */
@@ -65,9 +67,12 @@ export function createSharedTripState(
   let found = initial;
   let pending: Change[] = [];
   let alive = true;
+  let unavailable: unknown;
+  let writing = false;
+  let openedTrip = initial.trip;
   const listeners = new Set<() => void>();
   const versions = new Map<string, string>();
-  const show = (): TripsView & { found: SharedTrip } => {
+  const show = (): TripsView & { found: SharedTrip; unavailable: unknown } => {
     const trip = pending.reduce((now, { apply }) => {
       try {
         return apply(now);
@@ -84,6 +89,7 @@ export function createSharedTripState(
       trips: [trip],
       reservations: bookings,
       saving: pending.length,
+      unavailable,
       found: { ...found, trip, bookings },
     };
   };
@@ -99,12 +105,17 @@ export function createSharedTripState(
       .then(
         (now) => {
           found = now;
-          publish();
+          unavailable = undefined;
+          if (!writing) publish();
         },
         (cause) => {
-          if ([401, 403, 404, 410].includes(statusOf(cause) as number)) {
+          if (
+            [401, 403, 404, 410].includes(statusOf(cause) as number) ||
+            cause instanceof NotATripError
+          ) {
+            unavailable = cause;
             found = { ...found, editable: false };
-            publish();
+            if (!writing) publish();
           }
         },
       )
@@ -116,18 +127,28 @@ export function createSharedTripState(
   async function drain() {
     for (let next = pending[0]; next; next = pending[0]) {
       let message: string | undefined;
+      let written: Trip | undefined;
+      let denied = false;
+      // Never overlay the same packing change on a read that already contains it.
+      writing = true;
       try {
-        await changeSharedTrip(fetch, url, next.apply);
+        if (!found.editable) throw Object.assign(new Error(), { status: 403 });
+        await changeSharedTrip(fetch, url, (now) => {
+          written = next.apply(now);
+          return written;
+        });
       } catch (cause) {
+        denied = statusOf(cause) === 401 || statusOf(cause) === 403;
         message = explain(cause);
       }
-      // One that began before the change was saved doesn't show it.
+      // An earlier read might predate our write. If the fresh read fails, keep the
+      // version the pod accepted, including other people's changes.
       await reading;
+      const before = found;
       await refresh();
-      if (message === undefined) {
-        // Shown from here on even when it couldn't be read back.
-        found = { ...found, trip: next.apply(found.trip) };
-      }
+      if (message === undefined && written && found === before) found = { ...found, trip: written };
+      if (denied) found = { ...found, editable: false };
+      writing = false;
       pending = pending.slice(1);
       publish();
       if (message !== undefined && alive) (next.onRefused ?? onFailure)(message);
@@ -145,6 +166,7 @@ export function createSharedTripState(
   /** Numbers for the forms, which compare what they opened with what is there now. */
   const numbers = new Map<string, number>();
   function version(id: string) {
+    if (id === found.trip.id) openedTrip = view.found.trip;
     const now = versionOf(id) ?? "";
     if (versions.get(id) !== now) {
       versions.set(id, now);
@@ -175,12 +197,17 @@ export function createSharedTripState(
     edit(
       _id: string,
       patch: Partial<Omit<Trip, "id" | "etag" | "reservations" | "inline">>,
-      _opened?: number,
+      opened?: number,
       onRefused?: Refused,
     ) {
-      const [shown] = view.trips as [Trip];
+      const shown = opened === undefined ? view.found.trip : openedTrip;
+      const value = (field: string, trip: Partial<Trip>) => {
+        if (field !== "notes") return trip[field as keyof Trip];
+        const { text, packing } = readNotes(trip.notes);
+        return JSON.stringify([text, packing.map((item) => item.text)]);
+      };
       const changed = Object.fromEntries(
-        Object.entries(patch).filter(([field, value]) => shown[field as keyof Trip] !== value),
+        Object.entries(patch).filter(([field]) => value(field, shown) !== value(field, patch)),
       );
       if (!Object.keys(changed).length) return;
       const cut = "notes" in changed && (shown.notes?.length ?? 0) > SHOWN;
@@ -188,6 +215,20 @@ export function createSharedTripState(
         onRefused,
         apply: (now) => {
           if (cut) throw new TooLongError();
+          for (const field of Object.keys(changed)) {
+            if (
+              value(field, now) !== value(field, shown) &&
+              value(field, now) !== value(field, patch)
+            )
+              throw new SharedTripChangedError();
+          }
+          if ("notes" in changed && shown.notes !== now.notes && patch.notes !== now.notes) {
+            // Another editor ticked a line in the old style of list while the form was open.
+            const { text, packing } = readNotes(patch.notes);
+            if (packing.length !== readNotes(now.notes).packing.length)
+              throw new SharedTripChangedError();
+            return { ...now, ...changed, notes: writeText(now.notes, text) };
+          }
           return { ...now, ...changed };
         },
       });
@@ -215,10 +256,13 @@ export function createSharedTripState(
     editable: (item: Pick<Reservation, "id">) => isInline(found.trip.id, item.id),
     editBooking(id: string, input: ReservationInput, _opened?: number, onRefused?: Refused) {
       const modified = new Date().toISOString();
+      const shown = view.found.trip.inline?.find((item) => item.id === id);
       enqueue({
         onRefused,
         apply: (now) => {
-          if (!now.inline?.some((item) => item.id === id)) throw new GoneError();
+          const current = now.inline?.find((item) => item.id === id);
+          if (!current || !shown) throw new GoneError();
+          if (!sameDetails(current, shown)) throw new SharedTripChangedError();
           return withBooking(now, { ...input, trust: "unverified", modified, id });
         },
       });
@@ -228,9 +272,15 @@ export function createSharedTripState(
       const item = view.reservations.find((entry) => entry.id === id);
       if (!item || !isInline(found.trip.id, id)) return () => {};
       enqueue({
-        apply: (now) => (now.reservations.includes(id) ? without(now, id) : now),
+        apply: (now) => {
+          const booking = now.inline?.find((entry) => entry.id === id);
+          if (!booking) return now;
+          if (!sameDetails(item, booking)) throw new SharedTripChangedError();
+          return without(now, id);
+        },
       });
-      return () => enqueue({ apply: (now) => withBooking(now, item) });
+      return () =>
+        enqueue({ apply: (now) => (now.reservations.includes(id) ? now : withBooking(now, item)) });
     },
   };
   return state;
