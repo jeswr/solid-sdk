@@ -320,6 +320,8 @@ test("a five-slide talk is made from the keyboard, put in order, and given with 
   await tool(page, "Theme").click();
   await page.getByRole("button", { name: "Warm", exact: true }).click();
   await page.keyboard.press("Escape");
+  // Closing gives the focus back a moment later, which must not land after the slide has it.
+  await expect(tool(page, "Theme")).toBeFocused();
   // The presentation took its name from its first title.
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue("Lantern walk");
   await expect(strip(page).getByRole("button")).toHaveCount(5);

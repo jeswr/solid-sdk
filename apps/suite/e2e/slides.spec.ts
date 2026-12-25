@@ -857,13 +857,25 @@ test("an editor's change is saved to the owner's copy, and never over a newer on
     pod.body = pod.body.replace("Open day in June", "Open day in May");
     pod.version++;
   };
-  const writes = pod.writes.length;
   await title(page).fill("Open day in July");
+  // What both of them wrote is kept, without a question.
+  await expect(title(page)).toHaveValue("Open day in May July");
+  await expect.poll(() => pod.body).toContain("Open day in May July");
+  await saved(page);
+  // Two names can't be joined, so that is asked, and Bea's stays until it is answered.
+  pod.meanwhile = () => {
+    pod.body = pod.body.replace('"Open day"', '"Summer day"');
+    pod.version++;
+  };
+  const writes = pod.writes.length;
+  await page.getByLabel("Presentation name", { exact: true }).fill("Winter day");
+  await page.keyboard.press("Enter");
   const conflict = page.getByRole("dialog", { name: /was changed somewhere else/ });
   await expect(conflict).toBeVisible();
   expect(pod.writes).toHaveLength(writes);
+  expect(pod.body).toContain('"Summer day"');
   await conflict.getByRole("button", { name: "Keep mine as a copy", exact: true }).click();
-  await expect(title(page)).toHaveValue("Open day in July");
+  await expect(title(page)).toHaveValue("Open day in May July");
   await expect(page.getByText(/shared this presentation/)).toHaveCount(0);
 });
 test("two people work on one presentation at once, and each sees what the other did", async ({
