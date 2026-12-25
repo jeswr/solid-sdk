@@ -297,6 +297,10 @@ function settle(statement: Statement, pairs: readonly PlainCsvPair[], files: rea
   const both = words(seen) > 1;
   const signed = signedIn(seen);
   const name = statement.doubt ?? statement.words;
+  // With a plus on every amount, flipping all the signs can never put both debits and
+  // credits right. Use the complete column and let the person check the two directions.
+  if (statement.bySign && !signedIn(pairs) && words(pairs) > 1 && pairs.every(wordIn))
+    return { reading: "words" as const, bySign: false, unclear: name };
   // Amounts that never have a sign leave it to the words, unless those are in doubt themselves.
   const unsigned = both && !signed && usual === "words" && !(words(pairs) > 1 && statement.doubt);
   if (tells && can("words") && (!can("signs") || same("words", "signs") || unsigned))
@@ -393,6 +397,8 @@ export async function readBankFile(
           now === then && now !== "mixed" && (now !== "against" || options.flip === true);
         // One word on every row can be the card's kind, which signs settled before and don't now.
         const known = tells || then === "none" || bothBefore;
+        // One repeating label on unsigned amounts didn't settle the first minus.
+        // On a card it might be a payment, even when it also says Debit.
         settled =
           saved === undefined
             ? same && now !== "none"
@@ -400,7 +406,7 @@ export async function readBankFile(
               ? known
               : now === "against"
                 ? then === "against"
-                : now === "with" && (same || !options.flip);
+                : now === "with" && (same || (!options.flip && (bothBefore || tells)));
       } else
         settled =
           unclear === undefined ||

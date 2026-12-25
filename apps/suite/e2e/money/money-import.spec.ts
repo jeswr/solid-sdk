@@ -219,3 +219,60 @@ test("selected totals update when a row is left out and money in and out are rev
   await page.goto("/money/transactions?q=Snacks");
   await expect(page.locator(".mon-tx").filter({ hasText: "Snacks" })).toContainText("+£0.15");
 });
+test("a plus on every row still shows debits and credits separately before confirmation", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(
+    page,
+    "Date,Description,Amount (GBP),Direction\n2026-11-14,Turnstile kiosk,+5.00,DR\n2026-11-16,Train pay,+100.00,CR\n",
+  );
+  await next(page).click();
+  await expect(list(page).getByText("-£5.00", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("+£100.00", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selected totals" })).toContainText(
+    "Net change+£95.00",
+  );
+  const add = page.getByRole("button", { name: "Import 2 transactions", exact: true });
+  await expect(add).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Money in and out look right" }).press("Space");
+  await add.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/transactions?q=Turnstile");
+  await expect(page.locator(".mon-tx").filter({ hasText: "Turnstile kiosk" })).toContainText(
+    "-£5.00",
+  );
+  await fits(page);
+});
+
+test("a repeated Debit label does not silently turn the first card repayment into spending", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  const header = "Date,Description,Amount,Type\n";
+  const preview = async (line: string) => {
+    await choose(page, "Import into account", "Current account · GBP");
+    await take(page, `${header}${line}\n`);
+    await next(page).click();
+    await page.getByRole("button", { name: "Preview transactions", exact: true }).click();
+    await expect(list(page)).toBeVisible();
+  };
+  const add = page.getByRole("button", { name: "Import 1 transaction", exact: true });
+  await preview("2026-09-14,Shop,15,Debit");
+  await expect(list(page).getByText("-£15.00", { exact: true })).toBeVisible();
+  await page.getByRole("checkbox", { name: "Money in and out look right" }).check();
+  await add.click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.reload();
+  await preview("2026-10-15,Payment received,(150),Debit");
+  await expect(add).toBeDisabled();
+  await page.getByRole("checkbox", { name: /wrong way round/ }).check();
+  await expect(list(page).getByText("+£150.00", { exact: true })).toBeVisible();
+  await add.click();
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/transactions?q=Payment%20received");
+  await expect(
+    page.locator(".mon-tx").filter({ hasText: "Payment received" }).filter({ hasText: "+£150.00" }),
+  ).toHaveCount(1);
+});

@@ -38,6 +38,7 @@ function layouts(): Layout[] {
         ["card", "Purchase", "Payment", "Payment"],
         ["card", "Debit", "Credit", "Autopay"],
         ["card", "D", "C", "Autopay"],
+        ["card", "Debit", "Debit", "Payment received"],
         ["card", "Credit", "Credit", "PAYMENT RECEIVED - THANK YOU"],
         ["card", "Sale", "Payment", "Payment Thank You-Mobile"],
         ["card", "Purchase", "Refund", "Shop refund"],
@@ -50,6 +51,18 @@ function layouts(): Layout[] {
             const raw = sign === "card" ? -value : sign === "signed" ? value : Math.abs(value);
             return `${date},${value < 0 ? "Shop" : payment},${raw}.00,${value < 0 ? out : into}`;
           },
+        });
+      }
+      for (const [out, into] of [
+        ["Debit", "Credit"],
+        ["DR", "CR"],
+        ["D", "C"],
+      ]) {
+        formats.push({
+          name: `${amount}, ${column}, explicit plus on every ${out}/${into}`,
+          header: `Date,Description,${amount},${column}`,
+          row: (day, value) =>
+            `${day},${value < 0 ? "Shop" : "Salary"},+${Math.abs(value)}.00,${value < 0 ? out : into}`,
         });
       }
     }

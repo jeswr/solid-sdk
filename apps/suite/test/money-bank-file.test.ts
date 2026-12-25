@@ -1011,3 +1011,33 @@ it("ignores a saved flip when the stored account choice no longer selects a row"
   expect(next.mapping.options.flip).toBeUndefined();
   expect(next.bySign).toBe(true);
 });
+describe("when a single sign or a single word cannot distinguish both directions", () => {
+  it("checks a card payment if the only earlier evidence was a repeated Debit label", async () => {
+    const header = "Date,Description,Amount,Type\n";
+    const previous = `${header}2026-09-14,Shop,15,Debit\n`;
+    await take(previous, { columns: { date: 0, description: 1, amount: 2, marker: 3 } });
+    const payment = `${header}2026-10-15,Payment received,(150),Debit\n`;
+    const found = columns(await read(payment));
+    expect(found).toMatchObject({ sure: false, mapping: { unclear: "Type" } });
+    const preview = await previewImport(client, account, "GBP", payment, "csv", {
+      ...found.mapping.options,
+      flip: true,
+    });
+    expect(preview[0]?.row.amount).toBe("150");
+  });
+  it("distinguishes both codes when the bank puts a plus on every amount", async () => {
+    const text =
+      "Date,Description,Amount (GBP),Direction\n2026-11-14,Shop,+5.00,DR\n2026-11-16,Salary,+100.00,CR\n";
+    const found = bank(await read(text));
+    expect(found.unclear).toBe("Direction");
+    const preview = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(found.statement.parts[0]),
+      found.options,
+      [],
+    );
+    expect(preview.map(({ row }) => row.amount)).toEqual(["-5", "100"]);
+  });
+});
