@@ -93,7 +93,10 @@ never fetch, write permissions, resolve email remotely or compute protocol grant
 Its optional `label` and `addLabel` props supply distinct input and action labels for group recipients.
 Pass the SDK hook from the consuming integration. Email entries resolve only against the supplied
 contacts; unresolved emails ask for an Account ID. Profile names override contact names and the
-Account ID remains visible. `RoleSelect.options` accepts a disabled flag and required reason per
+Account ID remains visible. Enter chooses a single matching name in the open list.
+For several matches, use the arrows or click. A previous highlight that disappears
+during a profile update is never replaced with a different person. The picker leaves
+the decision to share to its caller. `RoleSelect.options` accepts a disabled flag and required reason per
 role; `DurationChips` accepts the same pair for its entire group. Custom dates are ISO date strings.
 
 `sharingGrantPolicy` and its `SharingGrantRestrictions` contract are available from

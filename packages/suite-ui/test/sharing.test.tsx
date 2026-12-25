@@ -163,6 +163,43 @@ describe("people validation", () => {
       "bram.elsewhere",
     );
   });
+  it("chooses the single visible name with Enter and announces the selection", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      contact.webId,
+    );
+    expect(screen.getByRole("status").textContent).toBe("Bram Kerst chosen");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+  it("waits for an explicit choice when suggestions are closed, empty or ambiguous", () => {
+    render(
+      <Picker
+        people={[contact, { webId: "https://example.org/second#me", displayName: "Bree" }]}
+        useProfile={() => ({ loading: false })}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    fireEvent.change(input, { target: { value: "br" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    fireEvent.change(input, { target: { value: "bram" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    fireEvent.change(input, { target: { value: "bram@ex" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+  });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");
