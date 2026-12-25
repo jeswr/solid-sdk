@@ -382,17 +382,21 @@ for (const [device, viewport] of [
     const address = page.url();
     await showList(page);
 
-    // Cancel keeps it. Delete removes it, and an old link to it says so.
+    // Delete removes it at once, and an old link to it says so. Undo: chat-undo.spec.ts.
     await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
-    const question = page.getByRole("alertdialog");
-    await expect(question).toContainText("can't be brought back");
-    await question.getByRole("button", { name: "Cancel" }).click();
-    await expect(renamed.getByRole("button", { name: "Options for Lisbon ferries" })).toBeFocused();
-    await renamed.getByRole("button", { name: "Options for Lisbon ferries" }).click();
-    await page.getByRole("menuitem", { name: "Delete" }).click();
-    await question.getByRole("button", { name: "Delete" }).click();
-    await expect(page.getByText("Conversation deleted", { exact: true })).toBeVisible();
+    await expect(page.getByText("Deleted “Lisbon ferries”", { exact: true })).toBeVisible();
+    const slug = new URL(address).pathname.split("/").at(-1) as string;
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (part) =>
+            window.__suiteDemoPod?.snapshot().resources.filter(([url]) => url.includes(part))
+              .length,
+          `/conversations/${slug}/`,
+        ),
+      )
+      .toBe(0);
     await expect(renamed).toHaveCount(0);
     await expect(page.getByRole("link", { name: "New conversation" })).toBeFocused();
     await expect(conversationRow(page, "Plan my week")).toBeVisible();

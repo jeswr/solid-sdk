@@ -867,6 +867,34 @@ it("does not bring back a conversation that was deleted while it was thinking", 
   expect(h.records("proposal")).toEqual([]);
 });
 
+// An answer that had been given up, or was deleted unseen, left the question open for good.
+it("writes an answer again when an owner brings back what they had deleted", async () => {
+  const h = harness();
+  const remove = async (n: number) => {
+    const url = `${CONVERSATION}${n}.ttl`;
+    await h.pod.storage.delete(url, { ifMatch: (await h.pod.storage.head(url)).etag ?? "" });
+  };
+  await h.turn(0, "Think about it");
+  h.converse.mockImplementationOnce(async () => {
+    await remove(0);
+    return { reply: "Here you are.", proposals: [], calls: [call("one")] };
+  });
+  const daemon = h.daemon();
+  await daemon.once();
+  expect(await h.turns()).toEqual([]);
+  await h.turn(0, "Think about it");
+  await daemon.once();
+  const answered = ["Think about it", "Here you are."];
+  expect((await h.turns()).map((t) => t.text)).toEqual(answered);
+  // Deleted after it was written, and brought back without it.
+  await remove(1);
+  await daemon.once();
+  expect((await h.turns()).map((t) => t.text)).toEqual(answered);
+  await daemon.once();
+  expect(await h.turns()).toHaveLength(2);
+  expect(h.converse).toHaveBeenCalledOnce();
+});
+
 it("re-lists on a 412 race and answers the newest owner turn instead of an out-of-order reply", async () => {
   const h = harness();
   await h.turn(0, "First");

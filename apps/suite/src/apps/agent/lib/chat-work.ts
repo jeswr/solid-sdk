@@ -107,10 +107,33 @@ export function openChatWork(session: object, work: ChatWork, slug: string) {
 }
 
 /** The conversation was deleted, and what was being written in it goes too. */
-export const dropChatWork = (session: object, slug: string) => {
-  chatWork(session, slug).dropped = true;
+export const dropChatWork = (session: object, slug: string): ChatWork => {
+  const work = chatWork(session, slug);
+  work.dropped = true;
   works(session).delete(slug);
+  return work;
 };
+/**
+ * The deletion was undone, and what was being written comes back. A message that was still on its
+ * way waits for "Try again", because it may have been given up meanwhile.
+ */
+export function bringBackChatWork(session: object, slug: string, work: ChatWork) {
+  const known = works(session);
+  const { text, about, files, pending, saved } = work.get();
+  const waiting = pending.map((turn) => ({ ...turn, failed: true }));
+  work.dropped = false;
+  // Its empty screen may be open, and have been written on.
+  const opened = known.get(slug);
+  if (!opened) {
+    work.set({ pending: waiting });
+    known.set(slug, work);
+  } else if (opened !== work)
+    opened.set((current) => ({
+      ...takenBack(current, text, about, files),
+      pending: [...waiting, ...current.pending],
+      saved: [...saved, ...current.saved],
+    }));
+}
 
 /** What is searched for in the list of conversations, kept while a result is being read. */
 const searches = new WeakMap<object, string>();

@@ -254,10 +254,6 @@ test("deleting the conversation deletes its files", async ({ page }) => {
     await page.getByRole("link", { name: "All conversations" }).click();
   await page.getByRole("button", { name: /Options for .*Read this/ }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await page
-    .getByRole("button", { name: /^Delete/ })
-    .last()
-    .click();
   await expect.poll(names).toEqual([]);
 });
 

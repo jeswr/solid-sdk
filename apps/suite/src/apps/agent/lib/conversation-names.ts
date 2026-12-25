@@ -22,6 +22,7 @@ import {
 } from "./conversation";
 import { metadataNode, resourceSlug } from "./paths";
 import { loadedRecords } from "./readers";
+import { stopRepeat } from "./repeats";
 
 export const NAME_LIMIT = 80;
 const TRIES = 4;
@@ -55,10 +56,14 @@ export async function renameConversation(
 }
 
 /** A message that arrives meanwhile keeps the folder from going, and is deleted next. */
-export async function deleteConversation(client: AgentClient, conversation: string): Promise<void> {
+export async function deleteConversation(
+  client: AgentClient,
+  conversation: string,
+  look?: (urls: readonly string[]) => Promise<void>,
+): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await emptyConversation(client, conversation);
+      await emptyConversation(client, conversation, look);
       break;
     } catch (error) {
       if (attempt >= TRIES) throw error;
@@ -68,6 +73,7 @@ export async function deleteConversation(client: AgentClient, conversation: stri
   forgetFiles(client, conversation);
   // It is gone whether or not its name could be taken out of the file.
   await renameConversation(client, conversation, "").catch(() => {});
+  await stopRepeat(client, conversation).catch(() => {});
 }
 
 const folded = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();

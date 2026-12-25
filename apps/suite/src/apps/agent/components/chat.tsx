@@ -43,6 +43,7 @@ import {
 } from "../lib/attachments";
 import {
   asChange,
+  bringBackChatWork,
   chatWork,
   dropChatWork,
   focusNew,
@@ -86,6 +87,7 @@ import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { useRequestRecords } from "../lib/use-requests";
 import { createAgentVerifier } from "../lib/verify";
+import { whileSaving } from "../lib/while-saving";
 import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { useOutlook } from "./approved-note";
@@ -95,6 +97,7 @@ import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
 import { useMemoryDecisions } from "./memories";
 import { redrawPicture } from "./redraw-picture";
+import { RepeatStrip, useRepeats } from "./repeat-question";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
 import { useFileDrop } from "./use-file-drop";
@@ -152,6 +155,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const { client, session } = useAgentWorkspace();
   const now = useAgentClock();
   const params = useSearchParams();
+  const repeats = useRepeats();
   const router = useRouter();
   const device = useApprovalDevice();
   const status = useDaemonStatus();
@@ -431,8 +435,7 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     (proposal: ActionProposal, decision: "approve" | "deny") =>
       void device.requireKey(() => {
         setDeciding(true);
-        void createAgentSigner(session, client)
-          .signApproval(proposal, decision)
+        void whileSaving(createAgentSigner(session, client).signApproval(proposal, decision))
           .then(hold, () => toast.error("Your decision wasn't saved. Try again."))
           .finally(() => setDeciding(false));
       }),
@@ -621,11 +624,22 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
         markers={markers}
         now={now}
         deleted={(slug) => {
-          dropChatWork(session, slug);
+          const written = dropChatWork(session, slug);
           // Another conversation may have been opened while this one was being deleted.
-          if (slug !== id || !mounted.current) return;
-          focusNew(session);
-          router.replace("/agent/chat");
+          const open = slug === id && mounted.current;
+          if (open) {
+            focusNew(session);
+            router.replace("/agent/chat");
+          }
+          return {
+            saved: () => written.get().saved,
+            back: () => {
+              bringBackChatWork(session, slug, written);
+              // Someone who has gone on to something else stays there.
+              if (open && location.pathname === "/agent/chat" && !location.search)
+                router.push(`/agent/chat/c/${slug}`);
+            },
+          };
         }}
       />
       <div className="agent-chat-main" {...drop.area}>
@@ -715,29 +729,34 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             </Button>
           </div>
         ) : started ? (
-          <Thread
-            key={threadKey}
-            turns={turns}
-            pending={unsent}
-            requests={{ ...requests, memories, busy: deciding || remember.busy }}
-            session={session}
-            client={client}
-            now={now}
-            at={params.get("at") ?? undefined}
-            waiting={expecting !== undefined}
-            progress={doing}
-            notice={notice}
-            retry={(turn) => {
-              work.set((current) => ({
-                pending: current.pending.map((row) =>
-                  row.key === turn.key ? { ...row, failed: false } : row,
-                ),
-              }));
-              void save(turn);
-            }}
-            discard={discard}
-            again={again}
-          />
+          <>
+            {id && <RepeatStrip conversation={`${client.paths.conversations}${id}/`} />}
+            <Thread
+              key={threadKey}
+              turns={turns}
+              pending={unsent}
+              requests={{ ...requests, memories, busy: deciding || remember.busy }}
+              session={session}
+              client={client}
+              now={now}
+              at={params.get("at") ?? undefined}
+              waiting={expecting !== undefined}
+              progress={doing}
+              notice={notice}
+              retry={(turn) => {
+                work.set((current) => ({
+                  pending: current.pending.map((row) =>
+                    row.key === turn.key ? { ...row, failed: false } : row,
+                  ),
+                }));
+                void save(turn);
+              }}
+              discard={discard}
+              again={again}
+              ask={send}
+              repeats={repeats}
+            />
+          </>
         ) : (
           <div className="agent-chat-scroller agent-chat-welcome">
             <h3>What can I help with?</h3>
