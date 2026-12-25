@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
   Input,
@@ -17,6 +18,7 @@ import {
 import { Placeholder } from "@tiptap/extensions";
 import { NodeSelection } from "@tiptap/pm/state";
 import {
+  type ChainedCommands,
   type Editor,
   EditorContent,
   type NodeViewProps,
@@ -30,6 +32,7 @@ import {
   ChevronDown,
   Code,
   CodeXml,
+  Columns2,
   ImagePlus,
   Italic,
   Link2,
@@ -38,8 +41,10 @@ import {
   Minus,
   Quote,
   Redo2,
+  Rows2,
   Star,
   Strikethrough,
+  Table as TableIcon,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -55,10 +60,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { afterBlock, changeColumns, columnsHere, insertColumns } from "../lib/body/columns";
 import { insertPictures as insertInto, writeBelowPicture } from "../lib/body/insert";
 import { typedLink } from "../lib/body/links";
 import { looksLikeMarkdown, type OpenedBody, openBody } from "../lib/body/parse";
-import { bodyExtensions, Picture } from "../lib/body/schema";
+import { bodyExtensions, MAX_SIDE_BY_SIDE, Picture } from "../lib/body/schema";
 import { closeBody } from "../lib/body/serialize";
 import { isOwnPicture, ownPastedHtml, PICTURE_ACCEPT } from "../lib/pictures";
 import { usePublish } from "../state/publish-context";
@@ -71,7 +77,26 @@ interface PictureTools {
 }
 const Tools = createContext<PictureTools | null>(null);
 
-function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewProps) {
+/** The picture before this one, if that is what stands before it, and whether one follows beside. */
+function neighbours(editor: Editor, getPos: NodeViewProps["getPos"]) {
+  const at = getPos();
+  if (at === undefined || at > editor.state.doc.content.size)
+    return { after: false, before: false };
+  const place = editor.state.doc.resolve(at);
+  const next = place.parent.maybeChild(place.index() + 1);
+  return {
+    after: place.nodeBefore?.type.name === "picture",
+    before: next?.type.name === "picture" && next.attrs.beside === true,
+  };
+}
+function PictureView({
+  editor,
+  getPos,
+  node,
+  updateAttributes,
+  deleteNode,
+  selected,
+}: NodeViewProps) {
   const { session } = usePublish();
   const { siteUrl, cover, setCover } = useContext(Tools) as PictureTools;
   const id = useId();
@@ -79,8 +104,14 @@ function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewP
   const own = isOwnPicture(src, siteUrl);
   const { loaded, failed } = usePictures(session, own ? [src] : []);
   const shown = own ? loaded.get(src) : src;
+  const near = useEditorState({ editor, selector: () => neighbours(editor, getPos) });
+  const beside = near.after && node.attrs.beside === true;
   return (
-    <NodeViewWrapper className="pub-picture" data-selected={selected || undefined}>
+    <NodeViewWrapper
+      className="pub-picture"
+      data-selected={selected || undefined}
+      data-row={beside || near.before || undefined}
+    >
       <div className="pub-picture-frame" contentEditable={false} data-drag-handle="">
         {shown ? (
           // biome-ignore lint/performance/noImgElement: private bytes read as their owner
@@ -93,11 +124,29 @@ function PictureView({ node, updateAttributes, deleteNode, selected }: NodeViewP
             size="sm"
             variant="secondary"
             aria-pressed={cover === src}
+            title={cover === src ? "Cover picture" : "Use as cover"}
             onClick={() => setCover(cover === src ? "" : src)}
           >
             <Star size={14} aria-hidden="true" fill={cover === src ? "currentColor" : "none"} />
-            {cover === src ? "Cover picture" : "Use as cover"}
+            <span className="pub-cover-words">
+              {cover === src ? "Cover picture" : "Use as cover"}
+            </span>
           </Button>
+          {near.after && (
+            <IconButton
+              variant="secondary"
+              size="icon-sm"
+              label="Next to the picture before"
+              aria-pressed={beside}
+              onClick={() => updateAttributes({ beside: !beside })}
+            >
+              {beside ? (
+                <Rows2 size={14} aria-hidden="true" />
+              ) : (
+                <Columns2 size={14} aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
           <IconButton
             variant="secondary"
             size="icon-sm"
@@ -246,7 +295,7 @@ export function BodyEditor({
         if (moved || !files.length) return false;
         event.preventDefault();
         const drop = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        void insertPictures(files, drop ? view.state.doc.resolve(drop.pos).after(1) : undefined);
+        void insertPictures(files, drop ? afterBlock(view.state.doc.resolve(drop.pos)) : undefined);
         return true;
       },
     },
@@ -321,6 +370,8 @@ function EditorTools({
       quote: e.isActive("blockquote"),
       code: e.isActive("code"),
       codeBlock: e.isActive("codeBlock"),
+      table: e.isActive("table"),
+      columns: columnsHere(e.state),
       undo: e.can().undo(),
       redo: e.can().redo(),
     }),
@@ -424,6 +475,27 @@ function EditorTools({
           )}
           <span className="pub-tools-gap" />
           {tool("Add picture", <ImagePlus {...size} />, () => file.current?.click())}
+          {state.table ? (
+            <TableMenu run={run} />
+          ) : (
+            tool(
+              state.columns ? "Tables need the full width, outside columns" : "Table",
+              <TableIcon {...size} />,
+              () =>
+                // After the selected words rather than in their place.
+                run()
+                  .setTextSelection(editor.state.selection.to)
+                  .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                  .run(),
+              undefined,
+              Boolean(state.columns),
+            )
+          )}
+          {state.columns ? (
+            <ColumnsMenu editor={editor} full={state.columns === MAX_SIDE_BY_SIDE} />
+          ) : (
+            tool("Columns", <Columns2 {...size} />, () => insertColumns(editor))
+          )}
           {tool("Divider", <Minus {...size} />, () => run().setHorizontalRule().run())}
           <span className="pub-tools-gap" />
           {tool("Undo", <Undo2 {...size} />, () => run().undo().run(), undefined, !state.undo)}
@@ -447,6 +519,63 @@ function EditorTools({
         <LinkForm editor={editor} close={() => setLinking(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+/** What can be done with the table the caret is in. */
+function TableMenu({ run }: { run: () => ChainedCommands }) {
+  const item = (label: string, action: (chain: ChainedCommands) => ChainedCommands) => (
+    // After the menu has given focus back.
+    <DropdownMenuItem onSelect={() => setTimeout(() => action(run()).run())}>
+      {label}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label="Change table">
+          <TableIcon size={17} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {item("Add row above", (chain) => chain.addRowBefore())}
+        {item("Add row below", (chain) => chain.addRowAfter())}
+        {item("Add column before", (chain) => chain.addColumnBefore())}
+        {item("Add column after", (chain) => chain.addColumnAfter())}
+        <DropdownMenuSeparator />
+        {item("Delete row", (chain) => chain.deleteRow())}
+        {item("Delete column", (chain) => chain.deleteColumn())}
+        {item("Delete table", (chain) => chain.deleteTable())}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+/** What can be done with the columns the caret is in. */
+function ColumnsMenu({ editor, full }: { editor: Editor; full: boolean }) {
+  const item = (label: string, change: Parameters<typeof changeColumns>[1], disabled = false) => (
+    // After the menu has given focus back.
+    <DropdownMenuItem
+      disabled={disabled}
+      onSelect={() => setTimeout(() => changeColumns(editor, change))}
+    >
+      {label}
+    </DropdownMenuItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" aria-label="Change columns">
+          <Columns2 size={17} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {item("Add a column after this one", "add", full)}
+        {item("Put everything in one column", "apart")}
+        <DropdownMenuSeparator />
+        {item("Delete this column", "remove")}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 function LinkForm({ editor, close }: { editor: Editor; close: () => void }) {

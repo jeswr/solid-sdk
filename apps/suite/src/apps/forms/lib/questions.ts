@@ -1,9 +1,188 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
-import { compileForm, type FieldDescriptor, type FormModel } from "@jeswr/shacl-forms";
+import {
+  compileForm,
+  type FieldDescriptor as ShapeField,
+  type FormModel as ShapeForm,
+  type GroupDescriptor as ShapeGroup,
+} from "@jeswr/shacl-forms";
+import { readExtras } from "./data/extras";
+import type { FileKind } from "./files";
 
-export type { FieldDescriptor, FormModel, FormValue, FormValues } from "@jeswr/shacl-forms";
+export type { FormValue, FormValues } from "@jeswr/shacl-forms";
+
+/** One line of a grid. Its id is part of where its answers are stored, so it stays when reworded. */
+export interface Row {
+  id: string;
+  label: string;
+}
+export type Choice = NonNullable<ShapeField["options"]>[number] & {
+  /** In a quiz: a right answer. */
+  right?: true;
+};
+/** A question. What SHACL can say of it is in the shape; the rest is said beside it. */
+export interface FieldDescriptor extends Omit<ShapeField, "options"> {
+  options?: Choice[];
+  /** People can write an answer of their own beside the choices (`OTHER`). */
+  other?: true;
+  /** A grid: the choices are asked for each of these. */
+  rows?: Row[];
+  /** People answer with files of this kind. */
+  files?: FileKind;
+  /** In a quiz: what a right answer is worth. */
+  marks?: number;
+  /** In a quiz: the right answers to a question without choices. */
+  right?: string[];
+}
+/** Show a section only to people who gave one of these answers to an earlier question. */
+export interface Condition {
+  /** The question's predicate, which stays when the question is reworded. */
+  question: string;
+  answers: string[];
+  /**
+   * The place of the choice this follows, while its words are the same as another choice's: "Yes"
+   * on the way to "Yes, later". Only while the form is written; it is not stored.
+   */
+  following?: number;
+}
+export interface GroupDescriptor extends ShapeGroup {
+  when?: Condition;
+}
+export interface FormModel extends Omit<ShapeForm, "fields" | "groups"> {
+  fields: FieldDescriptor[];
+  groups: GroupDescriptor[];
+  /** What people read once their answers are sent. */
+  thanks?: string;
+  /** The last day the form takes answers, as YYYY-MM-DD. */
+  closes?: string;
+  /** When its author put it in the trash. It is closed then, and kept for a while. */
+  deleted?: string;
+  /**
+   * Answers are marked. `shown`: people see their marks once they have answered, for which the
+   * right answers have to travel with the form.
+   */
+  quiz?: {
+    shown: boolean;
+    /** The right answers are kept somewhere that couldn't be read just now. Never stored. */
+    unread?: boolean;
+  };
+}
+
+/** The choice stored when someone writes their own; their words are the answer to `otherField`. */
+export const OTHER = "Other";
+/**
+ * Where the words of someone's own answer are stored: a question of its own, right after the
+ * choices, so any SHACL tool can read and check it.
+ */
+export function otherField(field: FieldDescriptor): ShapeField {
+  return {
+    path: `${field.path}-other`,
+    key: otherKey(field),
+    label: `${field.label?.trim() || "Question"} (${OTHER})`,
+    kind: "text",
+    datatype: `${XSD}string`,
+    minCount: 0,
+    maxCount: 1,
+    severity: "violation",
+    ...(field.order === undefined ? {} : { order: field.order }),
+    ...(field.group === undefined ? {} : { group: field.group }),
+  };
+}
+export const otherKey = (field: { key: string }) => `${field.key}-other`;
+
+export const rowPath = (field: { path: string }, id: string) => `${field.path}-row-${id}`;
+export const rowKey = (field: { key: string }, id: string) => `${field.key}-row-${id}`;
+/** The questions a field stores answers to: a grid has one for each of its rows. */
+export function cellsOf(field: FieldDescriptor): FieldDescriptor[] {
+  const { rows, name: _name, ...cell } = field;
+  return rows
+    ? rows.map(({ id, label }) => ({
+        ...cell,
+        path: rowPath(field, id),
+        key: rowKey(field, id),
+        label: `${field.label?.trim() || "Question"}: ${label}`,
+      }))
+    : [field];
+}
+/** The most questions one shape can hold, counting each row of a grid and each "Other". */
+export const MAX_FIELDS = 256;
+export const literal = (value: string) => ({ value, termType: "Literal" as const });
+
+/** The form as a SHACL shape can hold it. What is left out is written by `addExtras`. */
+export function shapeOf(form: FormModel): ShapeForm {
+  const { thanks: _thanks, closes: _closes, deleted: _deleted, quiz: _quiz, ...rest } = form;
+  const fields = form.fields.flatMap(cellsOf).flatMap((cell) => {
+    const { other, files: _files, marks: _marks, right: _right, options, ...field } = cell;
+    const choices = options?.map(({ right: _is, ...option }) => option);
+    return [
+      {
+        ...field,
+        ...(other
+          ? { options: [...(choices ?? []), literal(OTHER)] }
+          : choices && { options: choices }),
+      },
+      ...(other ? [otherField(cell)] : []),
+    ];
+  });
+  return {
+    ...rest,
+    groups: form.groups.map(({ when: _when, ...group }) => group),
+    // The rows of a grid share its place, and are kept in their own order.
+    fields: form.fields.some(({ rows }) => rows)
+      ? fields.map((field, order) => ({ ...field, order }))
+      : fields,
+  };
+}
+type ShapeOptions = NonNullable<ShapeField["options"]>;
+/** The questions of a shape, with each "Other" answer put back beside the choices it belongs to. */
+function fieldsOf(shape: ShapeForm): FieldDescriptor[] {
+  const paths = new Map(shape.fields.map((field) => [field.path, field]));
+  const isOther = (field: ShapeField | undefined) => field?.kind === "text" && !field.minCount;
+  const own = (field: ShapeField) =>
+    field.kind === "choice" &&
+    field.options?.at(-1)?.value === OTHER &&
+    field.options.length > 1 &&
+    isOther(paths.get(`${field.path}-other`));
+  const written = new Set(shape.fields.filter(own).map((field) => `${field.path}-other`));
+  return shape.fields
+    .filter((field) => !written.has(field.path))
+    .map((field) =>
+      own(field)
+        ? { ...field, options: (field.options as ShapeOptions).slice(0, -1), other: true }
+        : field,
+    );
+}
+
+/** The questions with each grid put back together, from what is said of it beside the shape. */
+function withGrids(
+  fields: readonly FieldDescriptor[],
+  grids: ReadonlyMap<string, { label?: string; rows: ReadonlyMap<string, string> }>,
+): FieldDescriptor[] {
+  const made = new Map<string, FieldDescriptor>();
+  return fields.flatMap((field) => {
+    const [, path = "", id = ""] = /^(.+)-row-([\w-]+)$/.exec(field.path) ?? [];
+    const label = grids.get(path)?.rows.get(field.path);
+    const key = field.key.slice(0, -`-row-${id}`.length);
+    if (label === undefined || field.kind !== "choice" || field.key !== rowKey({ key }, id))
+      return [field];
+    const { label: _cell, name: _name, ...first } = field;
+    const grid = made.get(path);
+    const row = { id, label };
+    if (!grid) {
+      const title = grids.get(path)?.label;
+      const next = { ...first, path, key, rows: [row], ...(title ? { label: title } : {}) };
+      made.set(path, next);
+      return [next];
+    }
+    // Rows that ask for something else are questions of their own.
+    const same = (one: FieldDescriptor) =>
+      JSON.stringify([one.options, one.minCount, one.maxCount, one.group]);
+    if (same(grid) !== same(field)) return [field];
+    grid.rows?.push(row);
+    return [];
+  });
+}
 
 /** What the person building a form chooses from. Each is an existing kind of stored question. */
 export const questionTypes = {
@@ -11,6 +190,8 @@ export const questionTypes = {
   multiline: "Paragraph",
   choice: "One choice",
   choices: "Several choices",
+  grid: "Grid, one choice a row",
+  ticks: "Grid, several choices a row",
   boolean: "Yes or no",
   scale: "Scale",
   integer: "Whole number",
@@ -18,15 +199,18 @@ export const questionTypes = {
   date: "Date",
   dateTime: "Date and time",
   iri: "Link",
+  file: "File upload",
 } as const;
 export type QuestionType = keyof typeof questionTypes;
 
 const XSD = "http://www.w3.org/2001/XMLSchema#";
-const DATATYPE: Record<Exclude<QuestionType, "iri">, string> = {
+const DATATYPE: Record<Exclude<QuestionType, "iri" | "file">, string> = {
   text: "string",
   multiline: "string",
   choice: "string",
   choices: "string",
+  grid: "string",
+  ticks: "string",
   boolean: "boolean",
   scale: "integer",
   integer: "integer",
@@ -53,6 +237,8 @@ export const takesSeveral = (field: FieldDescriptor) =>
 /** Undefined for a question another tool made that this app has no control for. */
 export function questionType(field: FieldDescriptor): QuestionType | undefined {
   if (field.kind === "node" || (field.kind !== "choice" && field.minCount > 1)) return undefined;
+  if (field.rows) return takesSeveral(field) ? "ticks" : "grid";
+  if (field.files) return "file";
   if (takesSeveral(field)) return "choices";
   return scaleSteps(field) ? "scale" : field.kind;
 }
@@ -67,19 +253,32 @@ export function newForm(shape: string): FormModel {
   };
 }
 
+const KIND: Partial<Record<QuestionType, ShapeField["kind"]>> = {
+  choices: "choice",
+  grid: "choice",
+  ticks: "choice",
+  scale: "integer",
+  file: "iri",
+};
+/** Where the questions made here have their addresses. */
+export const ANSWERS = "https://jeswr.org/ns/forms/answer/";
+/** Never the id of a row that was there before: its answers would count for this one. */
+export const newRowId = () => crypto.randomUUID().slice(0, 8);
 export function newQuestion(id: string, type: QuestionType = "text"): FieldDescriptor {
+  const kind = KIND[type] ?? (type as ShapeField["kind"]);
+  const grid = type === "grid" || type === "ticks";
   return {
-    path: `https://jeswr.org/ns/forms/answer/${id}`,
+    path: `${ANSWERS}${id}`,
     key: `q_${id}`,
-    kind: type === "choices" ? "choice" : type === "scale" ? "integer" : type,
+    kind,
     minCount: 0,
-    ...(type === "choices" ? {} : { maxCount: 1 }),
+    ...(type === "choices" || type === "ticks" ? {} : { maxCount: 1 }),
     severity: "violation",
-    ...(type === "iri" ? {} : { datatype: XSD + DATATYPE[type] }),
-    ...(type === "choice" || type === "choices"
-      ? { options: [{ value: "Option 1", termType: "Literal" as const }] }
-      : {}),
+    ...(type === "iri" || type === "file" ? {} : { datatype: XSD + DATATYPE[type] }),
+    ...(kind === "choice" ? { options: [literal("Option 1")] } : {}),
+    ...(grid ? { rows: [{ id: newRowId(), label: "Row 1" }] } : {}),
     ...(type === "scale" ? { minInclusive: 1, maxInclusive: 5 } : {}),
+    ...(type === "file" ? { files: "any" as const } : {}),
   };
 }
 
@@ -88,10 +287,26 @@ export function newQuestion(id: string, type: QuestionType = "text"): FieldDescr
  * back as its label: nobody should be shown it, and the question must still count as unfinished.
  */
 export function formFrom(dataset: DatasetCore, shape: string): FormModel {
-  const form = compileForm(dataset, shape);
+  const compiled = compileForm(dataset, shape);
+  const extras = readExtras(dataset, shape, compiled);
   return {
-    ...form,
-    fields: form.fields.map((field) => {
+    ...compiled,
+    ...(extras.thanks === undefined ? {} : { thanks: extras.thanks }),
+    ...(extras.closes === undefined ? {} : { closes: extras.closes }),
+    ...(extras.deleted === undefined ? {} : { deleted: extras.deleted }),
+    ...(extras.quiz ? { quiz: extras.quiz } : {}),
+    groups: compiled.groups.map((group) => {
+      const when = extras.when.get(group.iri);
+      return when ? { ...group, when } : group;
+    }),
+    fields: withGrids(fieldsOf(compiled), extras.grids).map((stored) => {
+      const files = stored.kind === "iri" ? extras.files.get(stored.path) : undefined;
+      const marks = extras.quiz ? extras.marks.get(stored.path) : undefined;
+      const right = extras.quiz ? extras.right.get(stored.path) : undefined;
+      const field = withRight(
+        { ...stored, ...(files ? { files } : {}), ...(marks !== undefined ? { marks } : {}) },
+        right,
+      );
       const { label, ...wordless } = field;
       return label === newQuestion(field.path.slice(field.path.lastIndexOf("/") + 1)).key
         ? wordless
@@ -100,10 +315,43 @@ export function formFrom(dataset: DatasetCore, shape: string): FormModel {
   };
 }
 
+/** A question with these right answers and no others. */
+export function withRight(
+  field: FieldDescriptor,
+  answers: readonly string[] | undefined,
+): FieldDescriptor {
+  const { right: _right, options, ...rest } = field;
+  if (options)
+    return {
+      ...rest,
+      options: options.map(({ right: _is, ...option }) =>
+        answers?.includes(option.value) ? { ...option, right: true } : option,
+      ),
+    };
+  return answers?.length ? { ...rest, right: [...answers] } : rest;
+}
+/** What counts as a right answer to a question, in the order it was written. */
+export const rightAnswers = (field: FieldDescriptor): string[] =>
+  field.options
+    ? field.options.flatMap(({ value, right }) => (right && value.trim() ? [value.trim()] : []))
+    : questionType(field) === "scale"
+      ? // A scale made shorter no longer offers some of them.
+        (field.right ?? []).filter((right) =>
+          offered(field).some(({ value }) => value === right.trim()),
+        )
+      : (field.right ?? []);
+/** The kinds of question that can be marked by comparing an answer with the right one. */
+export function markable(field: FieldDescriptor): boolean {
+  const type = questionType(field);
+  return !!type && !["multiline", "grid", "ticks", "dateTime", "iri", "file"].includes(type);
+}
+
 /** Another answer type for the same question: its words, place and address stay. */
 export function changeType(field: FieldDescriptor, type: QuestionType): FieldDescriptor {
-  const { path, key, name, label, description, order, group, options } = field;
+  const { path, key, name, label, description, order, group, options, other } = field;
   const next = newQuestion("", type);
+  const { rows, marks } = field;
+  const keepsMarks = marks !== undefined && markable(next);
   return {
     ...next,
     path,
@@ -116,6 +364,9 @@ export function changeType(field: FieldDescriptor, type: QuestionType): FieldDes
     ...(group === undefined ? {} : { group }),
     // Moving between one and several choices keeps the choices.
     ...(next.options && options ? { options } : {}),
+    ...(next.options && !next.rows && other ? { other } : {}),
+    ...(next.rows && rows ? { rows } : {}),
+    ...(keepsMarks ? { marks } : {}),
   };
 }
 
@@ -125,7 +376,50 @@ const numbered = (form: FormModel, fields: FieldDescriptor[]): FormModel => ({
 });
 
 export function replaceQuestion(form: FormModel, field: FieldDescriptor): FormModel {
-  return { ...form, fields: form.fields.map((item) => (item.key === field.key ? field : item)) };
+  const old = form.fields.find((item) => item.key === field.key);
+  return {
+    ...form,
+    fields: form.fields.map((item) => (item === old ? field : item)),
+    ...(old ? { groups: reworded(form.groups, old, field) } : {}),
+  };
+}
+/**
+ * A choice that is reworded still decides the sections it decided before. It is called for every
+ * letter, so on the way a choice can read the same as another one, whose sections stay its own.
+ */
+function reworded(groups: GroupDescriptor[], old: FieldDescriptor, field: FieldDescriptor) {
+  const before = old.options?.map(({ value }) => value) ?? [];
+  const after = field.options?.map(({ value }) => value) ?? [];
+  if (field.options && before.length !== after.length) {
+    // A choice that is gone decides nothing, so that the next new one can't take over from it.
+    const gone = new Set(before.filter((value) => !after.includes(value)));
+    return groups.map((group) => {
+      if (group.when?.question !== old.path) return group;
+      const { question, answers, following } = group.when;
+      const left = answers.filter((answer) => !gone.has(answer));
+      if (left.length === answers.length && following === undefined) return group;
+      return { ...group, when: { question, answers: left } };
+    });
+  }
+  const at = before.findIndex((value, index) => value !== after[index]);
+  if (at < 0 || !field.options) return groups;
+  const [from, to] = [before[at], after[at]] as [string, string];
+  const shared = (all: string[], value: string) => all.filter((one) => one === value).length > 1;
+  return groups.map((group) => {
+    if (group.when?.question !== old.path) return group;
+    const { following, ...when } = group.when;
+    const place = when.answers.indexOf(from);
+    const mine = !shared(before, from) || following === at || shared(when.answers, from);
+    if (place < 0 || !mine) return group;
+    return {
+      ...group,
+      when: {
+        ...when,
+        answers: when.answers.with(place, to),
+        ...(shared(after, to) ? { following: at } : {}),
+      },
+    };
+  });
 }
 export function removeQuestion(form: FormModel, key: string): FormModel {
   return numbered(
@@ -234,21 +528,94 @@ export function atAddress(form: FormModel, shape: string): FormModel {
   };
 }
 
+export const isDay = (value: string | undefined): value is string =>
+  !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+
+/** The last moment a form takes answers is the end of its day, by the clock of whoever asks. */
+export function hasClosed(form: Pick<FormModel, "closes">, now = new Date()): boolean {
+  if (!isDay(form.closes)) return false;
+  const [year, month, day] = form.closes.split("-").map(Number) as [number, number, number];
+  return now >= new Date(year, month - 1, day + 1);
+}
+
+/** Whether that day has ended everywhere, so that nobody can be turned away too early. */
+export function hasClosedEverywhere(form: Pick<FormModel, "closes">, now = new Date()): boolean {
+  if (!isDay(form.closes)) return false;
+  const [year, month, day] = form.closes.split("-").map(Number) as [number, number, number];
+  // The last places to end a day are 12 hours behind UTC.
+  return now.getTime() >= Date.UTC(year, month - 1, day + 1, 12);
+}
+
+/** Every answer a question offers, for the kinds that have a fixed set of them. */
+export function offered(field: FieldDescriptor): { value: string; label: string }[] {
+  if (field.kind === "boolean")
+    return [
+      { value: "true", label: "Yes" },
+      { value: "false", label: "No" },
+    ];
+  return (
+    scaleSteps(field)?.map((step) => ({ value: String(step), label: String(step) })) ?? [
+      ...(field.options ?? [])
+        .filter((option) => option.value.trim())
+        .map((option) => ({ value: option.value, label: option.label ?? option.value })),
+      ...(field.other ? [{ value: OTHER, label: OTHER }] : []),
+    ]
+  );
+}
+/** Whether a question can decide which sections people see. */
+export const decides = (field: FieldDescriptor) =>
+  ["choice", "choices", "boolean", "scale"].includes(questionType(field) ?? "");
+/** The questions asked before a section, which are the ones that can decide whether it is shown. */
+export function questionsBefore(form: FormModel, iri: string): FieldDescriptor[] {
+  const all = sections(form);
+  return all
+    .slice(
+      0,
+      all.findIndex((section) => section.iri === iri),
+    )
+    .flatMap((section) => section.fields)
+    .filter(decides);
+}
+/** A section's condition while it still makes sense: an earlier question still has that answer. */
+export function conditionFor(form: FormModel, iri: string): Condition | undefined {
+  const when = form.groups.find((group) => group.iri === iri)?.when;
+  const question = questionsBefore(form, iri).find(({ path }) => path === when?.question);
+  if (!when || !question) return undefined;
+  const answers = offered(question)
+    .filter(({ value }) => when.answers.includes(value))
+    .map(({ value }) => value.trim());
+  return answers.length ? { question: when.question, answers } : undefined;
+}
+
+/** The most one question can be worth. */
+export const MAX_MARKS = 100;
+/** What a right answer earns: a whole number, and nothing while no answer is the right one. */
+export const worthOf = (field: FieldDescriptor): number =>
+  markable(field) && rightAnswers(field).some((answer) => answer.trim())
+    ? Math.min(MAX_MARKS, Math.max(0, Math.round(field.marks ?? 1) || 0))
+    : 0;
 const words = (value: string | undefined) => (value?.trim() ? value : undefined);
 /**
  * A form as it can be stored while it is still being written: unfinished parts (an empty title, a
  * blank choice, a lowest number above the highest) are left out rather than stopping the save.
  */
 export function storable(form: FormModel): FormModel {
-  const { label, description, ...rest } = form;
+  const { label, description, thanks, closes, quiz, ...rest } = form;
   return {
     ...rest,
+    ...(words(thanks) ? { thanks: thanks as string } : {}),
+    ...(isDay(closes) ? { closes } : {}),
+    ...(quiz ? { quiz } : {}),
     ...(words(label) ? { label: label as string } : {}),
     ...(words(description) ? { description: description as string } : {}),
-    groups: form.groups.map(({ label: name, ...group }) => ({
-      ...group,
-      ...(words(name) ? { label: name as string } : {}),
-    })),
+    groups: form.groups.map(({ label: name, when: _when, ...group }) => {
+      const when = conditionFor(form, group.iri);
+      return {
+        ...group,
+        ...(words(name) ? { label: name as string } : {}),
+        ...(when ? { when } : {}),
+      };
+    }),
     fields: form.fields.map((field) => {
       const {
         label: title,
@@ -257,14 +624,24 @@ export function storable(form: FormModel): FormModel {
         minInclusive: low,
         maxInclusive: high,
         minLength,
+        rows,
+        marks,
+        right,
         ...kept
       } = field;
-      const seen = new Set<string>();
+      const marked = quiz && markable(field);
+      const rightOnes = marked ? right?.map((one) => one.trim()).filter(Boolean) : undefined;
+      // "Other" is stored as the last choice, so it can't also be one of the author's own.
+      const seen = new Set<string>(field.other ? [OTHER] : []);
       const choices = options
         ?.map((option) =>
           option.termType === "Literal" ? { ...option, value: option.value.trim() } : option,
         )
         .filter(({ value }) => value && !seen.has(value) && seen.add(value));
+      const named = new Set<string>();
+      const lines = rows
+        ?.map((row) => ({ ...row, label: row.label.trim() }))
+        .filter((row) => row.label && !named.has(row.label) && named.add(row.label));
       const bounded = !(low !== undefined && high !== undefined && low > high);
       const number = (value: number | undefined): value is number =>
         value !== undefined && bounded && Number.isFinite(value);
@@ -273,8 +650,22 @@ export function storable(form: FormModel): FormModel {
         ...(words(title) ? { label: title as string } : {}),
         ...(words(help) ? { description: help as string } : {}),
         ...(choices
-          ? { options: choices.length ? choices : [{ value: "Option 1", termType: "Literal" }] }
+          ? {
+              options: (choices.length ? choices : [literal("Option 1")]).map((choice) => {
+                const { right: is, ...plain } = choice as Choice;
+                return is && marked ? { ...plain, right: true as const } : plain;
+              }),
+            }
           : {}),
+        ...(lines
+          ? { rows: lines.length ? lines : [{ id: rows?.[0]?.id ?? newRowId(), label: "Row 1" }] }
+          : {}),
+        ...(quiz && rightAnswers(field).length
+          ? { marks: worthOf(field) }
+          : quiz?.unread && marks !== undefined
+            ? { marks }
+            : {}),
+        ...(rightOnes?.length ? { right: rightOnes } : {}),
         ...(number(low) ? { minInclusive: low } : {}),
         ...(number(high) ? { maxInclusive: high } : {}),
         ...(minLength !== undefined && Number.isInteger(minLength) && minLength > 0
@@ -290,12 +681,24 @@ export function unfinished(form: FormModel): { key?: string; message: string }[]
   const issues: { key?: string; message: string }[] = [];
   if (!words(form.label)) issues.push({ message: "Give the form a title." });
   if (!form.fields.length) issues.push({ message: "Add a question." });
+  if (hasClosed(form))
+    issues.push({ message: "The last day for answers has passed. Change it below the questions." });
+  if (form.quiz && !form.quiz.unread && !form.fields.some(worthOf))
+    issues.push({ message: "Mark the right answer to a question, or turn the quiz off." });
+  for (const { iri, label, when } of form.groups)
+    if (when && !conditionFor(form, iri))
+      issues.push({ message: `Choose when to show the section “${label || "Untitled section"}”.` });
   for (const field of form.fields) {
     const say = (message: string) => issues.push({ key: field.key, message });
     if (!words(field.label)) say("Write the question.");
     const options = field.options?.map((option) => option.value.trim());
+    if (field.other && options?.some((option) => option === OTHER))
+      say("“Other” is there already. Remove the choice you wrote.");
     if (options?.some((option) => !option)) say("Fill in or remove the empty choice.");
     else if (options && new Set(options).size !== options.length) say("Two choices are the same.");
+    const rows = field.rows?.map((row) => row.label.trim());
+    if (rows?.some((row) => !row)) say("Fill in or remove the empty row.");
+    else if (rows && new Set(rows).size !== rows.length) say("Two rows are the same.");
     if (
       field.minInclusive !== undefined &&
       field.maxInclusive !== undefined &&

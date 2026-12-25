@@ -253,6 +253,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     shared: true,
     atSignOut: "delete",
   },
+  // When the newest answer to each form was last seen (`forms/lib/seen.ts`).
+  { prefix: "forms:seen:1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
   { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
