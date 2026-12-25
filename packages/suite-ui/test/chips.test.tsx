@@ -146,6 +146,17 @@ describe("Chip in an editor", () => {
     fireEvent.pointerEnter(chip, { pointerType: "mouse" });
     await waitFor(() => expect(card()).toBeTruthy());
   });
+  it("lists what things are in words people use", async () => {
+    const kinds = { doc: "document", sheet: "spreadsheet", presentation: "presentation" } as const;
+    const refs = Object.keys(kinds).map((kind) => ({ ...file, iri: file.iri + kind, kind }));
+    render(
+      <ChipPicker search={async () => refs as ChipRef[]} onChoose={() => {}} onClose={() => {}} />,
+    );
+    await screen.findByRole("option", { name: "File (document)" });
+    expect(screen.getAllByRole("option").map((option) => option.lastChild?.textContent)).toEqual(
+      Object.values(kinds),
+    );
+  });
   it("keeps its card until focus has reached the next control, so a dialog does not take it back", async () => {
     render(
       <>

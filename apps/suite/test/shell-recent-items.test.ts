@@ -6,6 +6,7 @@ import {
   parseRecentItems,
   RECENT_LIMIT,
   type RecentItem,
+  recentHref,
   recordRecentItem,
   savedRecentItems,
 } from "../src/shell/lib/recent-items";
@@ -55,6 +56,23 @@ describe("recent items", () => {
     ).toBe(false);
     cacheStorage.match.mockRejectedValue(new Error("blocked"));
     expect(await savedRecentItems(items, cacheStorage)).toEqual([]);
+  });
+  it("keeps only what names an item from the query", () => {
+    expect(recentHref("/slides", "?panel=notes&deck=a%20b")).toBe("/slides?deck=a+b");
+    expect(recentHref("/slides", "?deck=")).toBe("/slides");
+    expect(recentHref("/search", "?q=private")).toBe("/search");
+    expect(isRecordablePath("/slides?deck=a+b")).toBe(true);
+    for (const href of ["/search?q=private", "/slides?panel=notes", "/slides?deck=a b", "/slides?"])
+      expect(isRecordablePath(href)).toBe(false);
+  });
+  it("looks for an item's page by its path", async () => {
+    const match = vi.fn(async (href: RequestInfo | URL) =>
+      href === "/slides" ? new Response("saved") : undefined,
+    );
+    const items = [item("/slides?deck=one")];
+    expect(await savedRecentItems(items, { keys: async () => ["suite-pages-v1"], match })).toEqual(
+      items,
+    );
   });
   it("keys the index per account and keeps twenty", () => {
     expect(recentItemsKey("demo")).toBe("suite.recent.v1.demo");

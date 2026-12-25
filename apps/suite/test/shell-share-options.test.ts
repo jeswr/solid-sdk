@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it } from "vitest";
 import {
+  generalAccessNote,
   generalAccessOptions,
   grantExpires,
   shareRoleOptions,
   shareSubtitle,
+  unavailableSharing,
 } from "../src/shell/lib/share-options";
 import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
 
@@ -109,4 +111,25 @@ describe("sharing presentation", () => {
     expect(() => grantExpires("custom", "", now)).toThrow("future");
     expect(() => grantExpires("custom", "2020-01-01", now)).toThrow("future");
   });
+});
+
+it("says what a choice of general access means", () => {
+  expect(generalAccessNote({ mode: "restricted" })).toBeUndefined();
+  expect(generalAccessNote({ mode: "link" })).toBe(
+    "Anyone who has the link can see this, without signing in.",
+  );
+  expect(generalAccessNote({ mode: "link", role: "editor" })).toContain("see and change this");
+  expect(generalAccessNote({ mode: "signed-in", role: "commenter" })).toBe(
+    "Anyone who is signed in can see and comment on this.",
+  );
+});
+it("names only the ways of sharing a storage lacks", () => {
+  const all = { ...caps, publicLinks: true, authenticatedAgentGrants: true, grantExpiry: true };
+  expect(unavailableSharing(all)).toBe("");
+  expect(unavailableSharing({ ...all, authenticatedAgentGrants: false })).toBe(
+    "“Anyone signed in”",
+  );
+  expect(unavailableSharing({ ...all, publicLinks: false, grantExpiry: false })).toBe(
+    "“Anyone with the link” and end dates",
+  );
 });

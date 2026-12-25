@@ -65,7 +65,7 @@ test("a trip shared to view opens with its bookings for that person until access
   const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await people.fill(bob.person.webId);
   await people.press("Enter");
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   // Not the message that says access was removed, which names them too.
   const row = dialog
     .getByRole("region", { name: "People with access" })

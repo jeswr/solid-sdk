@@ -5,6 +5,7 @@ import { Link2 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { formatAge } from "@/lib/dates";
 import { usePodSessionState } from "@/lib/session/pod-session";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { takeHeldLink } from "../lib/held-link";
 import { type BookmarkItem, bookmarkTitle, cleanTags } from "../lib/library";
@@ -33,6 +34,12 @@ export function QuickAdd({
   const [details, setDetails] = useState<{ title: string; notes?: string }>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<{ item: BookmarkItem; raw: string; given: typeof details }>();
+  // Nothing keeps a link that is only typed.
+  const typed = !!text.trim();
+  useEffect(
+    () => (typed ? warnBeforeLeaving(undefined, { within: "/bookmarks" }) : undefined),
+    [typed],
+  );
   const pasting = useRef(false);
   const latest = useRef(text);
   latest.current = text;

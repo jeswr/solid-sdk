@@ -77,9 +77,8 @@ async function shareWithBob(page: Page): Promise<string> {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(bobsRow(dialog).getByRole("combobox")).toContainText("Editor");
   await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();

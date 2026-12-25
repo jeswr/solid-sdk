@@ -39,7 +39,6 @@ import {
 import { Bell, Flag, FolderPlus, Mic, Repeat2, Square, Tag, User, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import {
   applyControls,
   type ComposeOverrides,
@@ -411,9 +410,6 @@ export function Composer({
     else onClose();
   };
   requestCloseRef.current = requestClose;
-  // On a phone Back closes the sheet, or first the question over it.
-  useBackLayer(mobile, () => requestCloseRef.current());
-  useBackLayer(mobile && discard, () => setDiscard(false));
   // The owning Dialog sees Escape before the input. Both paths use the same discard guard.
   const remove = (chip: Chip) => {
     revision.current++;

@@ -104,7 +104,10 @@ export async function resolveChip(
   }
   const metadata = await entry.value;
   // "file" also stands for a type that no app claims; the link's own kind says more than that.
-  const known = metadata.kind === "file" ? undefined : metadata.kind;
+  // So does a link to a presentation, which is a document of its own sort.
+  const vague =
+    metadata.kind === "file" || (metadata.kind === "doc" && options.kind === "presentation");
+  const known = vague ? undefined : metadata.kind;
   const kind = known ?? options.kind ?? metadata.kind ?? "link";
   return {
     ...metadata,

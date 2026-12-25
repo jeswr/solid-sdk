@@ -90,9 +90,8 @@ test.beforeAll(async ({ browser }) => {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(bob.person.webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await hers.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
     dialog.getByRole("listitem").filter({ hasText: bob.person.name }).getByRole("combobox"),
   ).toContainText("Editor");

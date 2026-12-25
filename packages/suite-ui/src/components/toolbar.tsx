@@ -4,6 +4,7 @@
 import { ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { MenuContent } from "./menu.js";
 
 export interface ToolbarAction {
@@ -32,6 +33,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
   const [visible, setVisible] = useState(actions.length);
   const [tabStop, setTabStop] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const layer = useBackLayerRoot({ open, onOpenChange: setOpen });
 
   useLayoutEffect(() => {
     const container = root.current;
@@ -187,7 +189,7 @@ export function Toolbar({ label, actions }: ToolbarProps) {
           </button>
         ))}
         {hidden.length > 0 && (
-          <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+          <DropdownMenu.Root modal={false} {...layer}>
             <DropdownMenu.Trigger
               ref={more}
               className="suite-button"

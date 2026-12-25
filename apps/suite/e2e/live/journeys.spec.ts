@@ -144,16 +144,15 @@ test.describe("two people", () => {
 
   /** Give Bob a role in an open share dialog, where he then appears by name. */
   async function shareWithBob(
-    page: Page,
+    _page: Page,
     dialog: Locator,
     role: "Viewer" | "Commenter" | "Editor",
   ) {
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(bob.person.webId);
     await picker.press("Enter");
-    await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-    await page.getByRole("option", { name: role, exact: true }).click();
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("radio", { name: role, exact: true }).check();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     const row = personIn(dialog);
     await expect(row.getByRole("combobox")).toContainText(role);
   }
@@ -680,7 +679,7 @@ test.describe("two people", () => {
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(cara.webId);
     await picker.press("Enter");
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     const news = tray.getByRole("link", { name: /^Open .*Compost/ });
     // Within her page's check once a minute. It is not sooner on this server, which keeps its
     // notification address outside the storage: on the web the session sends no account there, so

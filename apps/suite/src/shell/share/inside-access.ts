@@ -7,6 +7,7 @@ import {
   type RemoveCopiedGrantsCursor,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
+import { holdsProfile, keepProfileReadable } from "../../apps/home/lib/permissions/public-profile";
 import { wacView } from "../../lib/wac-view";
 
 export type { AgentRef };
@@ -49,6 +50,9 @@ export async function clearInside(
   // On a pod that uses ACP the walk reads the same view of its rules that the share dialogs change.
   const http = wacView(session.fetch, session.storageUrl);
   const pending = folders.filter((url) => url.endsWith("/"));
+  // The profile's public access can be such a copy, and signing in needs it.
+  if (agent.type === "public" && pending.some((folder) => holdsProfile(folder, session.webId)))
+    await keepProfileReadable(session);
   for (const folder of from ? pending.slice(pending.indexOf(from.folder)) : pending) {
     const result = await removeCopiedGrants(folder, agent, {
       fetch: http,

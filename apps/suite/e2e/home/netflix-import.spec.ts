@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
 import { editSavedPod } from "../demo-storage";
+import { historySettled } from "../history";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -46,6 +47,7 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
       // These cards share a document: deleting either card must never delete the sibling.
       await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
       await page.keyboard.press("Escape");
+      await historySettled(page);
     }
     expect(new Set(hrefs).size).toBe(2);
   }
@@ -56,6 +58,7 @@ test("Netflix imports both CSV rows into Home Media without duplicates after re-
     await page.getByRole("button", { name: "More item actions", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
+    await historySettled(page);
     await page.goto("/home/media");
   }
   // A full navigation creates a fresh session: wait for its cache before going offline.

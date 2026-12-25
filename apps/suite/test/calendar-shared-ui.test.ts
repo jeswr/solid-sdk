@@ -646,7 +646,7 @@ it("shares one of the person's own calendars from its menu, and marks it in the 
   const picker = await until(() => dialog.querySelector<HTMLElement>('input[role="combobox"]'));
   await change(picker, "https://bob.example/card#me");
   await key(picker, "Enter");
-  await press("Add", dialog);
+  await press("Share", dialog);
   await until(() => document.querySelector(".cal-shared-mark"));
   expect(document.querySelector(".cal-shared-mark")?.textContent).toBe("Shared with 1 person");
   await press("Done", dialog);

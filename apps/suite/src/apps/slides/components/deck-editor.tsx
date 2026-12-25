@@ -62,6 +62,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { AppFrame } from "@/shell/app-frame";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import {
   type AddedPicture,
@@ -82,7 +83,7 @@ import type { Crop } from "../lib/import/crop";
 import { restyled } from "../lib/look";
 import type { Point } from "../lib/objects";
 import { type Picked, pick, slidesCalled, together } from "../lib/picking";
-import { PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-files";
+import { PICTURE_LIMIT, PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-files";
 import { shareNewPictures } from "../lib/sharing";
 import { blankDeck, UNTITLED } from "../lib/templates";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
@@ -676,7 +677,7 @@ export function DeckEditor({
   const choosePictureFile = (replace?: string) => {
     adds.current = { slide: slide?.id, replace };
     if (fileInput.current) fileInput.current.multiple = replace === undefined;
-    fileInput.current?.click();
+    chooseFiles(fileInput.current, { maxBytes: PICTURE_LIMIT });
   };
   const addTextBox = () => slide && editing.start(newTextBox(slide, deck.aspectRatio));
   const pasteOnSlide = async (data: DataTransfer) => {

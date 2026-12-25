@@ -4,8 +4,11 @@ export const chipKinds = [
   "file",
   "doc",
   "sheet",
+  "presentation",
+  "form",
   "note",
   "event",
+  "email",
   "task",
   "place",
   "link",
@@ -40,6 +43,8 @@ export function chipKind(type = ""): ChipKind {
   if (["person", "individual", "agent"].includes(local)) return "person";
   if (["document", "digitaldocument", "doc"].includes(local)) return "doc";
   if (["spreadsheet", "sheet"].includes(local)) return "sheet";
+  if (local === "presentation" || local === "form") return local;
+  if (["email", "emailmessage"].includes(local)) return "email";
   if (["note", "textdigitaldocument"].includes(local)) return "note";
   if (["event", "vevent"].includes(local)) return "event";
   if (["task", "todo", "issue"].includes(local)) return "task";

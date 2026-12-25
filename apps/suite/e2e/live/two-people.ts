@@ -51,17 +51,12 @@ export function twoPeople(): TwoPeople {
       .getByRole("region", { name: "People with access", exact: true })
       .getByRole("listitem")
       .filter({ hasText: people.bob.person.name });
-  people.shareWithBob = async (page, dialog, role) => {
+  people.shareWithBob = async (_page, dialog, role) => {
     const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
     await picker.fill(people.bob.person.webId);
     await picker.press("Enter");
-    const roles = dialog.getByRole("combobox", { name: "New person's role", exact: true });
-    // A dialog with one role to give has nothing to choose.
-    if (!(await roles.textContent())?.includes(role)) {
-      await roles.click();
-      await page.getByRole("option", { name: role, exact: true }).click();
-    }
-    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("radio", { name: role, exact: true }).check();
+    await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(people.bobIn(dialog).getByRole("combobox")).toContainText(role);
   };
   people.openAsBob = async (link, agree = "Open with your account") => {

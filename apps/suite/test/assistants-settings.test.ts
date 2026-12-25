@@ -195,6 +195,12 @@ it("renders loading, whitelisted metadata with labels and a count, empty, and er
   await click(button(view.host, "Retry"));
   expect(view.host.textContent).toContain("No sensitive data reads yet");
 });
+it("says that reading the records was refused, not that the storage is away", async () => {
+  const audit = source(vi.fn().mockRejectedValue(Object.assign(new Error(), { status: 403 })));
+  const view = await mount(h(PersonalDataReads, { session: session(), source: audit }));
+  expect(view.host.textContent).toContain("You don't have access to this");
+  expect(view.host.textContent).not.toContain("Can't reach");
+});
 it("drops previous-account rows immediately and ignores late successful or failed completions", async () => {
   const first = deferred<PersonalDataRead[]>();
   const second = deferred<PersonalDataRead[]>();

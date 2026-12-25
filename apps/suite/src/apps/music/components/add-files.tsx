@@ -35,7 +35,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { type ChosenMusic, chosenMusic } from "../lib/data/chosen";
 import type { ImportProblem, MusicFile } from "../lib/data/import";
 import { type DriveAudio, drivePath } from "../lib/data/owned";
@@ -146,7 +145,6 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     () => ({ ...value, shown: source !== undefined }),
     [value, source],
   );
-  useBackLayer(source !== undefined, value.close);
   async function add(chosen: ChosenMusic) {
     if (music.adding) return;
     const result = await music.addFiles(chosen.files, chosen.unsupported);
@@ -172,7 +170,7 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
           }
         }}
       />
-      <Dialog open={source !== undefined} onOpenChange={(open) => !open && value.close()}>
+      <Dialog open={source !== undefined} backLayer onOpenChange={(open) => !open && value.close()}>
         {source && (
           <DialogContent className="mus-dialog" onCloseAutoFocus={returnTo(() => from.current)}>
             {source === "files" ? <FilesDialog add={add} /> : <DriveDialog add={add} />}

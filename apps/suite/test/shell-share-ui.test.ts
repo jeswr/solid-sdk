@@ -93,7 +93,7 @@ async function selectRawPerson() {
   const picker = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: "https://example.org/sage#me" } });
   fireEvent.keyDown(picker, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
 }
 it("names people from their public profiles, and always shows whose account it is", async () => {
   // Access rules hold only Account IDs, so on a real server the dialog listed bare addresses.
@@ -272,15 +272,12 @@ it("keeps owner and inherited rows read-only and gates roles, expiry and general
   );
   // End dates this storage can't enforce are explained in one line, not offered.
   expect(screen.queryByRole("radio", { name: "1 day" })).toBeNull();
-  expect(screen.getByText("Not available on this storage")).toBeTruthy();
+  expect(screen.getByText(/^Not available on this storage: .* and end dates\./)).toBeTruthy();
   expect(screen.queryByText("What is this for?")).toBeNull();
   expect(screen.queryByText("Notify people")).toBeNull();
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), {
     key: "ArrowDown",
   });
@@ -466,4 +463,102 @@ it("stays on the name on a phone, where the box would bring up the keyboard", as
   render(h(ShareDialog, defaults()));
   await loaded();
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Share Project notes" }));
+});
+
+const SAGE = "https://example.org/sage#me";
+const SAGE_NAMED = { webId: SAGE, displayName: "Sage Lind" };
+async function choose(query: string) {
+  const picker = screen.getByRole("combobox", { name: "Add people" });
+  fireEvent.change(picker, { target: { value: query } });
+  fireEvent.click(await screen.findByRole("option", { name: /Sage Lind/ }));
+}
+function hosted(adapter: MemorySharingAdapter, props: Partial<ShareDialogProps> = {}) {
+  const closed = vi.fn();
+  const setPerson = vi.spyOn(adapter, "setPerson");
+  const setGeneral = vi.spyOn(adapter, "setGeneral");
+  function Host() {
+    const [open, setOpen] = useState(true);
+    return h(ShareDialog, {
+      ...defaults(adapter),
+      contacts: [SAGE_NAMED],
+      ...props,
+      open,
+      onOpenChange: (next: boolean) => {
+        if (!next) closed();
+        setOpen(next);
+      },
+    });
+  }
+  render(h(Host));
+  return { closed, setPerson, setGeneral };
+}
+
+it("shares from its main button while someone is chosen, and says so only once it is true", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const { closed, setPerson } = hosted(adapter);
+  await loaded();
+  expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  await choose("sage");
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  expect(screen.queryByText(/^(?:Added|Shared with) Sage/)).toBeNull();
+  // Role and Share: two presses after the person.
+  fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText("Shared with Sage Lind");
+  expect(setPerson).toHaveBeenCalledWith(url, SAGE, "editor", expect.anything());
+  // The second half of a double-click lands on Done, which took the button's place.
+  const done = screen.getByRole("button", { name: "Done" });
+  fireEvent.click(done, { detail: 2 });
+  expect(closed).not.toHaveBeenCalled();
+  fireEvent.click(done);
+  expect(closed).toHaveBeenCalledTimes(1);
+});
+
+it("asks before Close or Escape throws away someone who was chosen", async () => {
+  const { closed, setPerson } = hosted(new MemorySharingAdapter(initial, 0));
+  const dialog = await loaded();
+  await choose("sage");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const question = await screen.findByRole("alertdialog", {
+    name: "Close without sharing with Sage Lind?",
+  });
+  fireEvent.click(within(question).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Share" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard" }),
+  );
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect(setPerson).not.toHaveBeenCalled();
+});
+
+it("says whether the people it shares with are told", async () => {
+  hosted(new MemorySharingAdapter(initial, 0), { caps: { ...caps, notifyAgents: false } });
+  await loaded();
+  expect(screen.queryByText(/aren't told/)).toBeNull();
+  await choose("sage");
+  expect(screen.getByText("They aren't told. Send them the link.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText("Sage Lind can open this, but isn't told. Send them the link.");
+});
+
+it("names what the storage lacks, and says what link sharing did, with Undo", async () => {
+  const { setGeneral } = hosted(new MemorySharingAdapter(initial, 0), {
+    caps: { ...caps, authenticatedAgentGrants: false },
+  });
+  await loaded();
+  expect(screen.getByText(/^Not available on this storage/).textContent).toBe(
+    "Not available on this storage: “Anyone signed in”. See what works here",
+  );
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "General access" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Anyone with the link" }));
+  await screen.findByText("Anyone who has the link can see this, without signing in.");
+  await screen.findByText("Anyone with the link now has access");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(setGeneral).toHaveBeenLastCalledWith(url, { mode: "restricted" }, expect.anything()),
+  );
+  await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("Shared with 2"));
 });

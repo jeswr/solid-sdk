@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
+import { type PickRequest, setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +21,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 vi.mock("../src/apps/notes/components/note-cover", () => ({
   NoteCover: ({ src }: { src: string }) => h("img", { src, alt: "" }),
 }));
+const { Dialog, DialogContent, DialogTitle } = await import("@jeswr/suite-ui");
 const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
 
 const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, 5)));
@@ -90,6 +92,49 @@ beforeEach(() => {
     session: { fetch: vi.fn(), webId: "https://pod.example/#me" },
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   };
+});
+
+// Every press in the picker counted as one outside the box, which saved the note without its picture.
+it("stays open while its picker is, and takes the picture that is chosen there", async () => {
+  await mount(h(CaptureBar));
+  await act(() => field("Take a note").click());
+  await fill("Note text", "Two birds");
+  let asked: PickRequest | undefined;
+  const release = setPickerHost((request) => {
+    asked = request;
+  });
+  await click(button("Add image"));
+  release();
+  const picker = await mount(
+    h(
+      Dialog,
+      { open: true },
+      h(
+        DialogContent,
+        { "aria-describedby": undefined },
+        h(DialogTitle, null, "Add a picture"),
+        h("button", { type: "button" }, "bird.png"),
+      ),
+    ),
+  );
+  for (const target of [
+    button("bird.png"),
+    document.querySelector('[data-slot="dialog-overlay"]') as Element,
+  ])
+    await act(() => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  await picker.unmount();
+  expect(create()).not.toHaveBeenCalled();
+  expect(field<HTMLTextAreaElement>("Note text").value).toBe("Two birds");
+  expect(asked).toMatchObject({ give: "files", multiple: true });
+  const input = field<HTMLInputElement>("Choose images");
+  Object.defineProperty(input, "files", { value: [png()], configurable: true });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await click(button("Close"));
+  expect(create()).toHaveBeenCalledOnce();
+  expect(JSON.stringify(create().mock.calls[0]?.[0])).toContain("media/bird.png");
 });
 
 it("goes from the title to the text on Enter", async () => {
@@ -563,4 +608,25 @@ it("sets text for another storage aside, and asks about text of no known storage
   await click(button("Save anyway"));
   expect(create()).toHaveBeenCalledOnce();
   await second.unmount();
+});
+
+it("keeps the note and closes when Back is pressed", async () => {
+  const { BackLayerProvider } = await import("@jeswr/suite-ui");
+  let back: (() => void) | undefined;
+  const open = (close: () => void) => {
+    back = close;
+    return () => {
+      back = undefined;
+    };
+  };
+  const ui = await mount(h(BackLayerProvider, { value: open }, h(CaptureBar)));
+  expect(back).toBeUndefined();
+  await click(button("New list"));
+  await fill("List item 1", "Milk");
+  await act(() => back?.());
+  await frame();
+  expect(create()).toHaveBeenCalledOnce();
+  expect(document.querySelector(".notes-capture-collapsed")).not.toBeNull();
+  expect(back).toBeUndefined();
+  await ui.unmount();
 });

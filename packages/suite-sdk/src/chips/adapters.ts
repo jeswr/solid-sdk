@@ -105,6 +105,10 @@ export function createChipSearch(
                   (
                     {
                       calendar: "event",
+                      events: "event",
+                      slides: "presentation",
+                      forms: "form",
+                      mail: "email",
                       notes: "note",
                       sheets: "sheet",
                       docs: "doc",

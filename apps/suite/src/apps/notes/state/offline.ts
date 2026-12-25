@@ -173,9 +173,10 @@ export function useNotesOffline(options: {
     views.active.fromDevice || views.archived.fromDevice || views.trashed.fromDevice
       ? snapshot?.savedAt
       : undefined;
-  // Leaving the device copy as soon as the pod is reachable again. Reads can go on failing for a
-  // while after the connection is back, so they are tried until one succeeds, ever less often.
-  const waiting = fromDevice !== undefined;
+  // Leaving the device copy, or the failure when there was none, as soon as the pod is reachable
+  // again: notes waiting on this device are sent once a load answers. Reads can go on failing for
+  // a while after the connection is back, so they are tried until one succeeds, ever less often.
+  const waiting = Object.values(errors).some(isNetworkFailure);
   const latestRefresh = useRef(refresh);
   latestRefresh.current = refresh;
   useEffect(() => {

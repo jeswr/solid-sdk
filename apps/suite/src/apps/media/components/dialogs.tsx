@@ -25,12 +25,13 @@ import {
   type ComponentProps,
   type ReactNode,
   type Ref,
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { itemHref } from "../lib/links";
 import {
   againEntry,
@@ -58,6 +59,7 @@ import {
 } from "./fields";
 import { StarInput } from "./stars";
 
+const contents = (form: HTMLFormElement) => JSON.stringify([...new FormData(form)]);
 /**
  * The frame that Media's forms share. It stays open, with what was typed, until the save worked, and
  * asks before a tap outside, Escape or Back throws that away.
@@ -88,17 +90,20 @@ function FormDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [typed, setTyped] = useState(false);
+  /** What the form held before anything was entered. */
+  const opened = useRef<string>(undefined);
   const [asking, setAsking] = useState(false);
   const leave = () => {
     if (saving) return;
-    if (typed || changed) setAsking(true);
+    if (unsaved) setAsking(true);
     else onClose();
   };
-  useBackLayer(true, leave);
-  useBackLayer(asking, () => setAsking(false));
+  const unsaved = typed || changed;
+  useEffect(() => (unsaved ? warnBeforeLeaving() : undefined), [unsaved]);
   return (
     <Dialog
       open
+      backLayer
       onOpenChange={(open) => {
         if (open) return;
         if (asking) setAsking(false);
@@ -116,7 +121,7 @@ function FormDialog({
         <form
           ref={formRef}
           className="media-form"
-          onInput={() => setTyped(true)}
+          onInput={(event) => setTyped(contents(event.currentTarget) !== opened.current)}
           onSubmit={async (event) => {
             event.preventDefault();
             if (saving || offline) return;
@@ -125,6 +130,8 @@ function FormDialog({
             setSaving(true);
             try {
               await onSubmit(event.currentTarget, submitter?.getAttribute("value") ?? "");
+              // "Add another" goes on with an empty form.
+              opened.current = undefined;
               setTyped(false);
             } catch (cause) {
               setError(saveError(cause));
@@ -153,11 +160,18 @@ function FormDialog({
           )}
           <div className="media-dialog-actions" hidden={asking}>
             {/* First in the document so that Enter in any field uses it. */}
-            <Button type="submit" value="save" disabled={offline || saving || asking}>
+            <Button
+              ref={(button) => {
+                if (button?.form) opened.current ??= contents(button.form);
+              }}
+              type="submit"
+              value="save"
+              disabled={offline || saving || asking}
+            >
               {saving ? "Saving…" : save}
             </Button>
             {extra}
-            <Button variant="ghost" onClick={onClose} disabled={saving}>
+            <Button variant="ghost" onClick={leave} disabled={saving}>
               Cancel
             </Button>
           </div>

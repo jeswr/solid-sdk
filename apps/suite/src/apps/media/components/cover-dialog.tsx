@@ -15,7 +15,6 @@ import { useEffect, useRef, useState } from "react";
 import { listLibrary } from "@/apps/photos/lib/data/library";
 import { photoDataStorage } from "@/apps/photos/lib/data/storage";
 import type { PodSession } from "@/lib/session/pod-session";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { useMediaApp } from "../state/media-context";
 import { podImage, useLocalImage, useNear } from "./cover";
 import { coverPicture } from "./cover-image";
@@ -80,9 +79,6 @@ export function CoverDialog({
   const [canStore, setCanStore] = useState(true);
   const [photos, setPhotos] = useState<Choice[] | "loading" | "failed">();
   const previous = record.data.cover;
-  useBackLayer(true, () => {
-    if (!busy) onClose();
-  });
   useEffect(() => {
     void files().then(
       (opened) => setCanStore(opened.canStore),
@@ -125,7 +121,7 @@ export function CoverDialog({
     return () => document.removeEventListener("paste", listen);
   }, []);
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open backLayer onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent
         className="media-dialog"
         onDragOver={(event) => {

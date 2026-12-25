@@ -144,7 +144,7 @@ it("uses the shell dialog with a memory adapter, WebID grants and an explicit im
   await act(() =>
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
   );
-  await click(button("Add"));
+  await click(button("Share"));
   await vi.waitFor(async () =>
     expect((await adapter.load(note.url, new AbortController().signal)).people).toContainEqual({
       webId: "https://pod.example/bob/#me",
@@ -286,11 +286,13 @@ it("opens with grants disabled after an image read failure and still saves revoc
       ?.disabled,
   ).toBe(true);
   expect(
-    document.querySelector<HTMLButtonElement>(
-      'section[aria-label="Add people"] button[role="combobox"]',
-    )?.disabled,
+    [
+      ...document.querySelectorAll<HTMLInputElement>('section[aria-label="Add people"] input'),
+    ].every((input) => input.matches(":disabled")),
   ).toBe(true);
-  expect(button("Add").disabled).toBe(true);
+  expect(
+    [...document.querySelectorAll("button")].map(({ textContent }) => textContent),
+  ).not.toContain("Share");
   expect(button("Share pictures").disabled).toBe(true);
   expect(button("Copy link").disabled).toBe(false);
   expect(changes).not.toHaveBeenCalled();

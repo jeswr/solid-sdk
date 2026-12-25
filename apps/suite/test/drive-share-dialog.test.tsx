@@ -156,12 +156,9 @@ it("shows Drive access in the shared dialog with the owner locked and Commenter 
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
     `${window.location.origin}/drive/p/shared-file`,
   );
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
-    key: "ArrowDown",
-  });
-  expect(screen.getByRole("option", { name: "Editor" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Commenter" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Manager" })).toBeNull();
 });
 
 it("adds, changes and removes people through conditional full selections", async () => {
@@ -170,7 +167,7 @@ it("adds, changes and removes people through conditional full selections", async
   const input = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(input, { target: { value: "https://example.org/carol#me" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(() => expect(apply).toHaveBeenCalledOnce());
   expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
     people: [
@@ -253,7 +250,8 @@ it("shows a read-only reason with every change disabled, and folder and app note
   );
   expect(screen.getByText("You can't change who has access to this")).toBeTruthy();
   expect(general().disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Add people" }).matches(":disabled")).toBe(true);
   expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
   expect(screen.getByText("Coordinated with companions").getAttribute("role")).toBe("note");
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();

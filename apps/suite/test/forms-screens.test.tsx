@@ -30,11 +30,12 @@ import { ownUnsaved } from "../src/shell/lib/unsaved";
 import { BOB, createWacPod } from "./forms-pod";
 import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 
-const at = vi.hoisted(() => ({ query: "" }));
-const push = vi.hoisted(() => vi.fn());
+const at = vi.hoisted(() => ({ query: "", router: { push: vi.fn(), replace: vi.fn() } }));
+const { push } = at.router;
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/forms",
   useSearchParams: () => new URLSearchParams(at.query),
-  useRouter: () => ({ push }),
+  useRouter: () => at.router,
 }));
 const contacts = vi.hoisted(() => vi.fn());
 vi.mock("@/shell/share/contacts", () => ({ readContacts: contacts }));
@@ -362,6 +363,18 @@ it("says that a new form is not open yet", async () => {
   const { session } = await setup();
   show(session);
   await screen.findByText("Not open yet");
+});
+
+it("makes a form when asked to by the palette or the launcher, once", async () => {
+  const { session, store } = await setup();
+  at.query = "create=form";
+  at.router.push.mockClear();
+  show(session);
+  await waitFor(() =>
+    expect(at.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/forms\?form=/)),
+  );
+  expect(at.router.replace).toHaveBeenCalledWith("/forms");
+  expect((await store.list()).forms).toHaveLength(2);
 });
 
 it("names senders without vouching for them, and deletes several answers at once", async () => {

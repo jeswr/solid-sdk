@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { useShellNames } from "./names.js";
 
 /** Shell-only shadcn Sheet anatomy; Radix owns modality, Escape and focus trapping. */
@@ -33,8 +34,9 @@ export function ShellSheet({
 }) {
   const names = useShellNames();
   const content = useRef<HTMLDivElement>(null);
+  const layer = useBackLayerRoot({ open, onOpenChange }, true);
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root {...layer}>
       <Dialog.Portal>
         <Dialog.Overlay className="suite-sheet-overlay" />
         <Dialog.Content

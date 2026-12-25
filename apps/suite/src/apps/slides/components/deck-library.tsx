@@ -31,10 +31,12 @@ import {
 } from "@jeswr/suite-ui";
 import { FileDown, MoreHorizontal, Plus, Presentation, Trash2 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { withdrawAgreement } from "@/lib/other-pods/agreements";
 import { forgetOpenedItem, type OpenedItem, readOpenedItems } from "@/lib/other-pods/opened-items";
 import { AppHeading } from "@/shell/app-frame";
+import { CREATE_PARAM, withoutCreateParam } from "@/shell/lib/registry";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { deckHref } from "../lib/deck-link";
 import {
@@ -295,6 +297,16 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   );
   const create = (template?: DeckTemplate) =>
     onOpen(store.add(template ? deckFromTemplate(template) : blankDeck()));
+  // Asked for from the palette or the app launcher. The request leaves the address before the new
+  // presentation takes it.
+  const asked = useSearchParams().get(CREATE_PARAM);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each request.
+  useEffect(() => {
+    if (asked !== "presentation" || !window.location.search.includes(CREATE_PARAM)) return;
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", withoutCreateParam(pathname, search));
+    create();
+  }, [asked]);
   const chosen = dialog && own.find((entry) => entry.url === store.resolveUrl(dialog.url));
   const mine = (
     <>

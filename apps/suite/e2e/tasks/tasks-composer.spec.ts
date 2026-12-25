@@ -9,6 +9,7 @@ import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 import { savedPod } from "../demo-storage";
+import { historySettled } from "../history";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
@@ -131,6 +132,7 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(next?.project).toBe(`${inbox}#this`);
   expect(next?.types.has(`${inbox}#label-bills`)).toBe(false);
   await input.press("Escape");
+  await historySettled(page);
   await page.goto(`/tasks/p/${encodeRef(home)}`);
   await expect(page.getByRole("link", { name: "Pay rent", exact: true })).toBeVisible();
   await accessible(page);

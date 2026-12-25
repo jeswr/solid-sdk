@@ -47,7 +47,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import type { MusicTrack } from "../lib/data/library";
 import { formatDuration } from "../lib/library";
 import { currentLineAt } from "../lib/lyrics";
@@ -624,13 +623,13 @@ function NowPlaying({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>("artwork");
   const close = () => setOpen(false);
-  useBackLayer(open && !!current, close);
   const content = useRef<HTMLDivElement>(null);
   if (!current) return null;
   const toggle = (next: Panel) => setPanel((now) => (now === next ? "artwork" : next));
   return (
     <Sheet
       open={open}
+      backLayer
       onOpenChange={(next) => {
         setOpen(next);
         if (next) setPanel("artwork");

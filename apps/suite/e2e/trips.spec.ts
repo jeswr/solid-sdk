@@ -239,7 +239,7 @@ test("a trip is shared to view, and a booking added later is shared with one pre
   const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await people.fill("https://anna.example/profile#me");
   await people.press("Enter");
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
     dialog.getByRole("listitem").filter({ hasText: "anna.example" }).getByRole("combobox"),
   ).toContainText("Viewer");

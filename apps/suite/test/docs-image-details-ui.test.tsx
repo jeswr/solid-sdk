@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.5
 // DOC-04 (sst-9qg): the Docs image popover edits the caption and replaces the image.
+import { Dialog, DialogContent, DialogTitle } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -14,6 +15,7 @@ import {
 import { ImageUpload } from "../src/apps/docs/components/image-upload";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { type PickRequest, setPickerHost } from "../src/shell/pickers/pick";
 
 HTMLElement.prototype.scrollIntoView = vi.fn();
 Object.defineProperty(Range.prototype, "getClientRects", { value: () => [new DOMRect()] });
@@ -101,6 +103,33 @@ it("closes the details of a picture in the document when the page is clicked", a
   fireEvent.pointerDown(document.body);
   fireEvent.click(document.body);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("offers Drive and Photos for a replacement, and stays open while one is chosen", async () => {
+  const close = vi.fn();
+  const host = vi.fn<(request: PickRequest) => void>();
+  const release = setPickerHost(host);
+  render(<ImageUpload editor={editor} runtime={runtime} file={null} figure close={close} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Replace image…" }));
+  release();
+  expect(host).toHaveBeenCalledWith(expect.objectContaining({ give: "files", multiple: false }));
+  // Opening it moves the focus out of the form.
+  render(
+    <Dialog open>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>Add a picture</DialogTitle>
+        <button type="button">hills.png</button>
+      </DialogContent>
+    </Dialog>,
+  );
+  const choice = await screen.findByRole("button", { name: "hills.png" });
+  act(() => choice.focus());
+  fireEvent.pointerDown(choice);
+  fireEvent.click(choice);
+  expect(close).not.toHaveBeenCalled();
 });
 
 it("replaces the image's bytes, keeping its size and alignment", async () => {

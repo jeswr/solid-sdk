@@ -388,6 +388,7 @@ test("a picture is dropped or chosen, described, and still there after a reload"
   await expect(page.getByRole("img", { name: "Four raised beds" })).toBeVisible();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "This device", exact: true }).click();
   await (await chooser).setFiles({ name: "new.png", mimeType: "image/png", buffer: PICTURE });
   await expect(page.getByLabel("Picture description", { exact: true })).toHaveValue("");
   await page.getByLabel("Picture description", { exact: true }).fill("Five raised beds");
@@ -707,7 +708,9 @@ test("Back returns to the library, which sorts, renames and copies", async ({ pa
   await expect(rename).toBeHidden();
   await choose(page, "Options for Alder road crossing", "Make a copy");
   await expect(cards).toContainText(["Alder road crossing (copy)"]);
-  await page.goForward();
+  // A menu on a phone is a step in the history, which ends what was forward of it.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) await page.goForward();
+  else await page.getByRole("button", { name: "Alder road crossing", exact: true }).click();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
     "Alder road crossing",
   );

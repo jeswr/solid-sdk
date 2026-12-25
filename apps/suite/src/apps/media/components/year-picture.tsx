@@ -10,7 +10,6 @@ import {
 } from "@jeswr/suite-ui";
 import { useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { countLabel } from "../lib/view";
 import type { YearReview } from "../lib/year";
 import { CoverArt } from "./cover-art";
@@ -97,10 +96,9 @@ export function YearPictureDialog({
   onClose: () => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  useBackLayer(true, onClose);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open backLayer onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="media-dialog">
         <DialogHeader>
           <DialogTitle>Your {review.year} as a picture</DialogTitle>

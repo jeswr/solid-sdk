@@ -22,6 +22,7 @@ import {
   setScopedGrants,
 } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { holdsProfile, keepProfileReadable } from "../../../home/lib/permissions/public-profile";
 import { SharingError } from "./rdf";
 import type { AccessOrigin, SharingRole, SharingSelection, SharingState } from "./types";
 import {
@@ -309,6 +310,16 @@ function onlyPending(
   });
 }
 
+/** Taking everyone off a folder leaves the account's profile in it readable: signing in needs it. */
+async function keepProfile(session: SharingSession, folder: string): Promise<void> {
+  if (!holdsProfile(folder, session.webId)) return;
+  try {
+    await keepProfileReadable(session);
+  } catch (cause) {
+    throw new SharingError((cause as Error).message, { cause });
+  }
+}
+
 export interface SharingPlan {
   /** The full grant set for `setGrants`; removed principals are omitted. */
   readonly grants: RoleGrant[];
@@ -394,6 +405,8 @@ export async function applySharing(
     throw new SharingError(snapshot.readOnly ?? "Only an owner can change sharing");
   const plan = toGrants(session, snapshot, selection);
   if (!plan) return snapshot;
+  if (snapshot.state.link !== "none" && generalChoice(selection) === "none")
+    await keepProfile(session, snapshot.resource);
   let writing = false;
   const fetch: typeof globalThis.fetch = (input, init) => {
     if (init?.method === "PUT") writing = true;
@@ -651,6 +664,8 @@ export async function applyScopedSharing(
     selection.contents,
     selection.groups?.contents,
   );
+  if (snapshot.contents.link !== "none" && generalChoice(selection.contents) === "none")
+    await keepProfile(session, snapshot.resource);
   let writing = false;
   const fetch: typeof globalThis.fetch = (input, init) => {
     if (init?.method === "PUT") writing = true;

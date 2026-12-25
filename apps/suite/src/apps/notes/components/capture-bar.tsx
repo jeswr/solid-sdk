@@ -2,11 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
+import { Button, IconButton, Input, toast, useBackLayer } from "@jeswr/suite-ui";
 import { Camera, ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
 import type { NoteColour } from "../lib/model/prefs";
@@ -274,6 +275,8 @@ export function CaptureBar({ label }: { label?: string }) {
     announce();
   };
   latestClose.current = finish;
+  // Back keeps the note, as a press outside the box does.
+  useBackLayer(expanded, () => void latestClose.current());
   useEffect(() => {
     const removeExact = (key: string, text: string) => {
       if (localStorage.getItem(key) === text) localStorage.removeItem(key);
@@ -457,8 +460,9 @@ export function CaptureBar({ label }: { label?: string }) {
     (target: EventTarget | null) =>
       target instanceof Element &&
       (root.current?.contains(target) ||
+        // A dialog can only have been opened from the box, as the one for choosing a picture is.
         target.closest(
-          '[data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
+          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
         )),
     [],
   );
@@ -768,7 +772,7 @@ export function CaptureBar({ label }: { label?: string }) {
               disabled={busy}
               label="Add image"
               variant="ghost"
-              onClick={() => imageInput.current?.click()}
+              onClick={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
             >
               <ImagePlus size={18} aria-hidden="true" />
             </IconButton>

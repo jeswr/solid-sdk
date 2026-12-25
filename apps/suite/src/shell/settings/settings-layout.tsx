@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { useSuiteEnvironment } from "../environment";
 import { LegacyBanner } from "../legacy/banner";
-import { demoCapabilitiesWith } from "../lib/settings-capabilities";
+import { accountCapabilities, demoCapabilitiesWith } from "../lib/settings-capabilities";
 import { useAccounts } from "../session/accounts-provider";
 import { accessRequestsOn } from "../share/requests-on";
 import { ShellLink } from "../shell-link";
@@ -29,7 +29,7 @@ export function SettingsLayout({ children }: { children: ReactNode }) {
       capabilities={
         active?.kind === "demo"
           ? demoCapabilitiesWith({ accessRequests: accessRequestsOn({}), ...env.SUITE_TEST_CAPS })
-          : { accessRequests: accessRequestsOn({}) }
+          : { ...accountCapabilities, accessRequests: accessRequestsOn({}) }
       }
     >
       <SuiteShell

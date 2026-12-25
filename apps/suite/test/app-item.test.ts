@@ -178,3 +178,22 @@ it("opens a card in Wallet, and what belongs to one at the list", () => {
   for (const part of ["files/scan.pdf", "credentials/one.json", "files/"])
     expect(appItemPage(`${POD}wallet/${part}`, POD)?.href).toBe("/wallet");
 });
+
+it("opens forms, sites and chips of every kind where they are shown", () => {
+  expect(appItemPage(`${POD}forms/open-day.ttl#it`, POD)?.href).toBe("/forms?form=open-day.ttl");
+  expect(appItemPage(`${POD}forms/open-day-answers/1.ttl`, POD)?.href).toBe("/forms");
+  expect(appItemPage(`${POD}publish/journal/site.ttl`, POD)?.href).toBe("/publish?site=journal");
+  expect(appItemPage(`${POD}publish/journal/pages/a.ttl`, POD)?.href).toBe("/publish");
+  const chip = (kind: "event" | "form" | "file" | "presentation", path: string) =>
+    suitePageFor({ kind, iri: POD + path, label: "" }, POD);
+  expect(chip("form", "forms/open-day.ttl")).toBe("/forms?form=open-day.ttl");
+  expect(chip("presentation", "slides/launch.ttl")).toContain("/slides?deck=");
+  expect(chip("event", "events/launch/index.ttl")).toContain("/events?event=");
+  // Calendar's events and Drive's files have links of their own.
+  expect(chip("event", "calendar/work/launch.ttl")).toBeUndefined();
+  expect(chip("file", "drive/data.ttl")).toBeUndefined();
+  expect(chip("file", "slides/picture.png")).toBeUndefined();
+  expect(
+    suitePageFor({ kind: "form", iri: "https://bob.example/forms/a.ttl", label: "" }, POD),
+  ).toBeUndefined();
+});

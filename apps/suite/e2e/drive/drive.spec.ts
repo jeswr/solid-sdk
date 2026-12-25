@@ -7,6 +7,7 @@ import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { signInDemo } from "./fixtures";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
@@ -488,6 +489,7 @@ test("DRV-15 keyboard folder colour and a shortcut that leaves its target intact
   await links.getByRole("button", { name: "Remove shortcut to Work" }).press("Enter");
   await expect(links).toHaveCount(0);
   if (narrow) await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.reload();
   await expect(row(page, "Report.pdf")).toBeVisible();
 });

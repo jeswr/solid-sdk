@@ -110,7 +110,7 @@ it("shows the name on an entered account's profile, read without credentials", a
   expect(authenticated.mock.calls.map(([input]) => String(input))).not.toContainEqual(
     expect.stringContaining("people.example"),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
@@ -125,7 +125,7 @@ it("gives access only to who was entered when Add was pressed", async () => {
   const { people } = open(publicFetch);
   const picker = await screen.findByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: SAGE } });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   expect(await screen.findByText("Checking the account…")).toBeTruthy();
   fireEvent.change(picker, { target: { value: bob } });
   answer.resolve(sage());
@@ -142,10 +142,10 @@ it("asks again when an address that wasn't found is typed once more", async () =
   fireEvent.change(await screen.findByRole("combobox", { name: "Add people" }), {
     target: { value: SAGE },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await act(async () => {});
   expect(await people()).toEqual([OWNER]);
-  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share anyway" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
@@ -157,12 +157,12 @@ it.each([
   const typo = "https://people.example/sage/card#mee";
   await enter(typo);
   // Pressed before the look-up settles: it waits, then stops at the warning.
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   const warning = await screen.findByRole("alert");
   expect(warning.textContent).toContain("Couldn't find an account at:");
   expect(warning.textContent).toContain(typo);
   expect(await people()).toEqual([OWNER]);
-  fireEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share anyway" }));
   await waitFor(async () => expect(await people()).toContain(typo));
   expect(screen.queryByText("Couldn't find an account at:")).toBeNull();
 });
@@ -178,7 +178,7 @@ it("waits for the look-up, then gives access to an account that exists", async (
     ),
   );
   await enter(SAGE);
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   expect(await screen.findByText("Checking the account…")).toBeTruthy();
   expect(await people()).toEqual([OWNER]);
   await act(async () => answer(sage()));
@@ -191,7 +191,7 @@ it("does not question an account chosen from contacts", async () => {
     { contacts: [{ webId: SAGE, displayName: "Sage" }] },
   );
   await enter(SAGE);
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(async () => expect(await people()).toContain(SAGE));
 });
 
