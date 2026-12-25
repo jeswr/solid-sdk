@@ -55,6 +55,7 @@ import {
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
+import { AnimateTool } from "./animate-tool";
 import { type SlideActions, slidesLabel } from "./filmstrip";
 import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
@@ -405,6 +406,7 @@ export function EditorToolbar({
   picked,
   onTextBox,
   onShape,
+  onPointByPoint,
   editing,
   describing,
   setDescribing,
@@ -431,6 +433,8 @@ export function EditorToolbar({
   picked: ReadonlySet<string>;
   onTextBox: () => void;
   onShape: (shape: Shape) => void;
+  /** Whether the slide's text comes in one point at a time when presenting. */
+  onPointByPoint: (on: boolean) => void;
   /** What is chosen on the slide; the toolbar's tools are for that. */
   editing: ObjectEditing;
   describing: boolean;
@@ -447,8 +451,8 @@ export function EditorToolbar({
   useEffect(() => {
     if (some && bar.current) bar.current.scrollLeft = 0;
   }, [some, target]);
-  const [open, setOpen] = useState<"new" | "layout" | "theme">();
-  const toggle = (name: "new" | "layout" | "theme") => (next: boolean) =>
+  const [open, setOpen] = useState<"new" | "layout" | "theme" | "animate">();
+  const toggle = (name: NonNullable<typeof open>) => (next: boolean) =>
     setOpen(next ? name : undefined);
   const id = useId();
   // A menu gives the focus back to its button before a dialog or file picker takes it.
@@ -576,6 +580,13 @@ export function EditorToolbar({
         <span className="sld-tool-label">Text box</span>
       </Button>
       <ShapeTool disabled={!slide} onChoose={onShape} />
+      <AnimateTool
+        slide={slide}
+        editing={editing}
+        open={open === "animate"}
+        setOpen={toggle("animate")}
+        onPointByPoint={onPointByPoint}
+      />
       {!some && <TableTool editor={editor} />}
       <Separator orientation="vertical" className="sld-divide" />
       {some ? (

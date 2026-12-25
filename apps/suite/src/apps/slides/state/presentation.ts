@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
-import type { Slide } from "@jeswr/solid-slides";
+import { safeHttpIri } from "@jeswr/rdf-serialize";
+import { type Deck, decodeDeck, type Slide } from "@jeswr/solid-slides";
+import { lastClick } from "../lib/reveal";
+
+const FORWARD = ["ArrowRight", "ArrowDown", " ", "Enter", "PageDown"];
+const BACK = ["ArrowLeft", "ArrowUp", "Backspace", "PageUp"];
 /** What a key does. `#4` is slide 4, chosen from the list or typed as a number and Enter. */
 export function presentationStep(
   key: string,
@@ -14,10 +19,78 @@ export function presentationStep(
   if (key === "b" || key === "B" || key === ".") return "black";
   if (key === "Home") return 0;
   if (key === "End") return Math.max(0, length - 1);
-  if (["ArrowRight", "ArrowDown", " ", "Enter", "PageDown"].includes(key))
-    return Math.min(Math.max(0, length - 1), current + 1);
-  if (["ArrowLeft", "ArrowUp", "Backspace", "PageUp"].includes(key))
-    return Math.max(0, current - 1);
+  if (FORWARD.includes(key)) return Math.min(Math.max(0, length - 1), current + 1);
+  if (BACK.includes(key)) return Math.max(0, current - 1);
+}
+/** A place in the presentation: a slide, and how many clicks of it have been shown. */
+export interface Place {
+  index: number;
+  click: number;
+}
+/**
+ * What a key does where slides show things one click at a time. Forward shows what is next, on this
+ * slide or the one after; back hides it again, and finds an earlier slide complete. Going straight
+ * to a slide opens it at its start.
+ */
+export function revealStep(
+  key: string,
+  { index, click }: Place,
+  slides: readonly Slide[],
+): Place | "exit" | "black" | undefined {
+  const next = presentationStep(key, index, slides.length);
+  if (typeof next !== "number") return next;
+  const lastOf = (at: number) => (slides[at] ? lastClick(slides[at]) : 0);
+  if (FORWARD.includes(key)) {
+    if (click < lastOf(index)) return { index, click: click + 1 };
+    return next === index ? { index, click } : { index: next, click: 0 };
+  }
+  if (BACK.includes(key)) {
+    if (click > 0) return { index, click: click - 1 };
+    return next === index ? { index, click } : { index: next, click: lastOf(next) };
+  }
+  return { index: next, click: 0 };
+}
+/** What is on the screen, for telling whether the newest of it should play its way in. */
+export interface Showing extends Place {
+  id: string;
+  black: boolean;
+  arriving: boolean;
+}
+/** Only going forward plays anything: not going back, nor the end of a black screen. */
+export function showNext(before: Showing, now: Omit<Showing, "arriving">): Showing {
+  const { id, index, click, black } = now;
+  const arriving =
+    id !== before.id
+      ? index >= before.index && click === 0
+      : click === before.click
+        ? before.arriving && !black
+        : click > before.click;
+  return { id, index, click, black, arriving };
+}
+/** What the presenting window tells presenter view after every change. */
+export interface Shown extends Place {
+  deck: Deck;
+  url: string;
+  started: number;
+  black: boolean;
+}
+const isCount = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
+/** Undefined for anything else that other pages on this site may send. */
+export function readShown(data: string): Shown | undefined {
+  try {
+    const { deck, url, index, click, started, black } = JSON.parse(data);
+    if (!isCount(index) || !isCount(click) || !Number.isFinite(started)) return;
+    return {
+      deck: decodeDeck(JSON.stringify(deck)),
+      url: safeHttpIri(url) ?? "",
+      index,
+      click,
+      started,
+      black: black === true,
+    };
+  } catch {
+    return;
+  }
 }
 /** Where presenting starts: the slide being edited, or the next one that isn't skipped. */
 export function startingSlide(slides: readonly Slide[], selected: string | undefined): number {

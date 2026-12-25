@@ -3,7 +3,9 @@
  * What comes onto a slide one click at a time while presenting. A slide opens at click 0; each
  * press forward shows what is set for the next click, and after the last one the next slide opens.
  */
-import type { Slide, SlideObject } from "@jeswr/solid-slides";
+import { renderSlideMarkdown, type Slide, type SlideObject } from "@jeswr/solid-slides";
+import { slideRegions } from "./design";
+import { slideParts } from "./text/markdown";
 
 /** How something can come in, by the name a file keeps. */
 export const ENTRANCES = {
@@ -23,3 +25,73 @@ export const entranceOf = ({ entrance, entranceClick }: SlideObject): Entrance |
 /** The last click any object waits for; 0 when none does. */
 export const lastObjectClick = ({ objects = [] }: Pick<Slide, "objects">): number =>
   Math.max(0, ...objects.map(({ entranceClick = 0 }) => entranceClick));
+/** How far a slide has come, and whether what this click brings should play its way in. */
+export interface Reveal {
+  click: number;
+  arriving: boolean;
+}
+/** What marks something that comes at click `at`: still to come, on its way in, or just there. */
+export const revealMark = (
+  at: number,
+  effect: Entrance,
+  { click, arriving }: Reveal,
+): { "data-waiting"?: ""; "data-enter"?: Entrance } =>
+  at > click ? { "data-waiting": "" } : at === click && arriving ? { "data-enter": effect } : {};
+
+const INLINE = ["br", "strong", "em", "del", "code", "a"];
+const VOID = ["br", "hr"];
+/**
+ * Gives every point in a slide's rendered text the attributes `mark` has for it, counting from 1.
+ * A point is an item of a top-level list, or any other top-level block. Words that are in no block
+ * of their own, such as those left of an HTML element slides don't show, are one point together.
+ * `html` must be from `renderSlideMarkdown`, which closes every element and escapes < and >.
+ */
+export function markPoints(html: string, mark: (point: number) => string) {
+  let points = 0;
+  let depth = 0;
+  let list = false;
+  let loose = false;
+  const endLoose = () => {
+    const end = loose ? "</span>" : "";
+    loose = false;
+    return end;
+  };
+  const marked = html.replace(
+    /<(\/?)([a-z0-9]+)([^>]*)>|[^<]+/g,
+    (piece, close?: string, name?: string, rest?: string) => {
+      const top = depth === 0;
+      if (close) depth -= 1;
+      else if (name && !VOID.includes(name)) depth += 1;
+      if (close) return piece;
+      const point = () => `<${name}${mark(++points)}${rest}>`;
+      if (!top) return list && depth === 2 && name === "li" ? point() : piece;
+      if (name && !INLINE.includes(name)) {
+        list = name === "ul" || name === "ol";
+        return endLoose() + (list ? piece : point());
+      }
+      if (loose || !(name || piece.trim())) return piece;
+      list = false;
+      loose = true;
+      return `<span${mark(++points)}>${piece}`;
+    },
+  );
+  return { html: marked + endLoose(), points };
+}
+/** How many points some of a slide's text has, as it is drawn. */
+export const pointsOf = (markdown: string): number =>
+  slideParts(markdown).reduce(
+    (points, part) =>
+      points +
+      (typeof part === "string" ? markPoints(renderSlideMarkdown(part), () => "").points : 1),
+    0,
+  );
+/** The click after which everything on the slide is there; 0 if it all is from the start. */
+export function lastClick(slide: Slide): number {
+  const objects = lastObjectClick(slide);
+  if (!slide.pointByPoint) return objects;
+  // Text that the layout has no room for waits for nothing. The shape of the slide changes no box.
+  const { body, second } = slideRegions(slide, "16:9");
+  const points =
+    (body ? pointsOf(slide.body ?? "") : 0) + (second ? pointsOf(slide.secondBody ?? "") : 0);
+  return Math.max(objects, points);
+}

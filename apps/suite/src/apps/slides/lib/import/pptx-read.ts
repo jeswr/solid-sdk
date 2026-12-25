@@ -5,7 +5,8 @@
  *
  * What comes in: slide order, titles, text with its lists, bold, italic, strikethrough, code and
  * links, tables, the words of diagrams, two columns, speaker notes, hidden slides, the shape of the
- * slides, and pictures with their crop and description. Everything else is counted in `skipped`, to
+ * slides, pictures with their crop and description, and for what is placed freely, its groups and the
+ * entrances Slides knows. Everything else is counted in `skipped`, to
  * be told to the person.
  *
  * A slide's words and its one picture are laid out as Slides does it. With several pictures, where
@@ -26,8 +27,9 @@ import { type Box, SLIDE_WIDTH, slideHeight } from "../design";
 import { readLookName } from "../look";
 import { lineBetween, type Point, SHAPES, type Shape, type ThemeColour, whole } from "../objects";
 import { PICTURE_LIMIT } from "../picture-files";
-import { THEME_SLOTS } from "../pptx";
+import { ENTRANCE_PRESETS, THEME_SLOTS } from "../pptx";
 import { type BlockNote, blockNote, OWN_PICTURE_NOTE, readPlacedNote } from "../pptx-text";
+import type { Entrance } from "../reveal";
 import { UNTITLED } from "../templates";
 import { isSlideLink, type TextMark, type TextNode } from "../text/markdown";
 import type { Crop } from "./crop";
@@ -107,6 +109,31 @@ function groupSpace(group: Element, space: Space): Space {
   const sx = scale(box.w, number(extent, "cx"));
   const sy = scale(box.h, number(extent, "cy"));
   return { x: box.x - number(from, "x") * sx, y: box.y - number(from, "y") * sy, sx, sy };
+}
+
+/** The entrance a step of PowerPoint's animations gives, if it is one Slides knows. */
+function entranceFrom(step: Element): Entrance | undefined {
+  if (step.getAttribute("presetClass") !== "entr") return undefined;
+  const id = number(step, "presetID");
+  // Its other zoom fades as well.
+  if (id === 53) return "grow";
+  const [name] =
+    Object.entries(ENTRANCE_PRESETS).find(
+      ([, preset]) =>
+        preset.id === id &&
+        // Something can fly in from any side, and only one of them is a rise.
+        (id !== ENTRANCE_PRESETS.rise.id || preset.subtype === number(step, "presetSubtype")),
+    ) ?? [];
+  return name as Entrance | undefined;
+}
+/** Objects with no group for one that is alone in it. */
+export function withoutLoneGroups<T extends SlideObject>(objects: readonly T[]): T[] {
+  return objects.map((object) => {
+    const { group, ...alone } = object;
+    return group === undefined || objects.some((other) => other !== object && other.group === group)
+      ? object
+      : (alone as T);
+  });
 }
 
 const TITLES = ["title", "ctrTitle"];
@@ -793,8 +820,14 @@ class PresentationReader {
       // Decorations that Slides' own export draws are marked as not part of the slide's content.
       else if (!fill && !equations.length && !isOn(own?.getAttribute("userDrawn"))) note("shape");
     };
-    const walk = (parent: Element | undefined, space: Space) => {
+    /** What each shape of the file became: the orders given out while it was read. */
+    type Span = { from: number; to: number };
+    const spans = new Map<string, Span>();
+    const groups: (Span & { group: string })[] = [];
+    const within = ({ from, to }: Span, at: number) => at >= from && at < to;
+    const walk = (parent: Element | undefined, space: Space, inGroup = false) => {
       for (const child of parent?.children ?? []) {
+        const from = order;
         // Hidden by its author, so it must not turn up on the slide.
         if (isHidden(child)) {
           note("hidden");
@@ -829,7 +862,9 @@ class PresentationReader {
             break;
           }
           case "grpSp":
-            walk(child, groupSpace(child, space));
+            walk(child, groupSpace(child, space), true);
+            // Slides has groups of one level.
+            if (!inGroup) groups.push({ from, to: order, group: crypto.randomUUID() });
             break;
           case "cxnSp": {
             const transform = kid(child, "spPr", "xfrm");
@@ -848,16 +883,17 @@ class PresentationReader {
             break;
           case "AlternateContent":
             // The first choice is the real thing; the fallback is a picture of it.
-            walk(kid(child, "Choice"), space);
+            walk(kid(child, "Choice"), space, inGroup);
             break;
         }
+        const naming = [...child.children].find(({ localName }) => /^nv/.test(localName));
+        const id = kid(naming, "cNvPr")?.getAttribute("id");
+        if (id) spans.set(id, { from, to: order });
       }
     };
     walk(kid(root, "cSld", "spTree"), SLIDE);
     if (all(kid(root, "cSld", "bg"), "blip").length) note("background");
     if (all(root, "transition").some((effect) => effect.children.length)) note("transition");
-    if (all(kid(root, "timing"), "cTn").some((step) => step.hasAttribute("presetClass")))
-      note("animation");
     if ([...relations.values()].some(({ type }) => type === "comments")) note("comment");
 
     const tabled = texts.some(({ paragraphs }) => paragraphs.some(({ table }) => table));
@@ -927,6 +963,37 @@ class PresentationReader {
       alt = shape.alt;
     }
 
+    for (const object of objects) {
+      const found = groups.find((group) => within(group, object.order));
+      if (found) object.group = found.group;
+    }
+    // Entrances of what kept its own place; only steps that show something are counted as clicks.
+    let click = 0;
+    let shows = true;
+    let animated = false;
+    for (const step of all(kid(root, "timing"), "cTn")) {
+      if (!step.hasAttribute("presetClass")) continue;
+      if (step.getAttribute("nodeType") === "clickEffect") {
+        if (shows) click++;
+        shows = false;
+      }
+      const [target] = all(step, "spTgt");
+      const span = spans.get(target?.getAttribute("spid") ?? "");
+      const entrance = entranceFrom(step);
+      const main = step.closest('[nodeType="mainSeq"]');
+      // Words that come in line by line have a target inside the shape.
+      const coming =
+        entrance && main && span && !kid(target, "txEl")
+          ? objects.filter(
+              (object) => within(span, object.order) && object.entranceClick === undefined,
+            )
+          : [];
+      for (const object of coming) Object.assign(object, { entrance, entranceClick: click });
+      if (coming.length) shows = true;
+      else animated = true;
+    }
+    if (animated) note("animation");
+
     const { title, columns } = arrange(flowing, size);
     const [body = "", second = ""] = columns.map((column) =>
       paragraphsToMarkdown(column.flatMap(({ paragraphs }) => paragraphs)),
@@ -961,9 +1028,9 @@ class PresentationReader {
       hidden: /^(?:0|false)$/.test(root.getAttribute("show") ?? ""),
       ...(objects.length
         ? {
-            objects: objects
-              .sort((a, b) => a.order - b.order)
-              .map(({ order: _, ...object }) => object),
+            objects: withoutLoneGroups(
+              objects.sort((a, b) => a.order - b.order).map(({ order: _, ...object }) => object),
+            ),
           }
         : {}),
     };

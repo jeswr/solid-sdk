@@ -7,7 +7,7 @@ import { connectSlides } from "../data/connect";
 import { croppedPicture } from "./crop";
 import { ImportFileError, importProblem, type Skipped, skip } from "./files";
 import { tooLarge } from "./package";
-import { type ImportedPicture, readPptx } from "./pptx-read";
+import { type ImportedPicture, readPptx, withoutLoneGroups } from "./pptx-read";
 
 /** How many of a presentation's pictures are saved. */
 export type PictureProgress = (done: number, total: number) => void;
@@ -101,7 +101,7 @@ const withPictures = (
     const { objects, ...rest } = shown(slide);
     // One whose picture couldn't be saved would be an empty box.
     const kept = objects?.map(shown).filter(({ id, image }) => image || !pictures.has(id));
-    return kept?.length ? { ...rest, objects: kept } : rest;
+    return kept?.length ? { ...rest, objects: withoutLoneGroups(kept) } : rest;
   }),
 });
 

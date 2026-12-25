@@ -1111,6 +1111,12 @@ export function DeckEditor({
             picked={picked}
             onTextBox={addTextBox}
             onShape={(shape) => slide && editing.add([newShape(slide, deck.aspectRatio, shape)])}
+            onPointByPoint={(on) =>
+              slide &&
+              editSlide(slide.id, ({ pointByPoint: _, ...rest }) =>
+                on ? { ...rest, pointByPoint: true } : rest,
+              )
+            }
             editing={editing}
             describing={describing}
             setDescribing={setDescribing}

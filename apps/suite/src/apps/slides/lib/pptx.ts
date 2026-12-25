@@ -6,7 +6,8 @@
  *
  * What is exported: each slide's title, body text (both columns) with its headings, lists, tables,
  * bold, italic, strikethrough, code and links, its speaker notes, pictures, text boxes, shapes and
- * hidden flag, plus the deck's name, aspect ratio and colours. Positions and sizes come from `design.ts`, so a slide looks as
+ * hidden flag, which of them belong together and how they come in, plus the deck's name, aspect
+ * ratio and colours. Positions and sizes come from `design.ts`, so a slide looks as
  * it does here. Linked drawings are not exported: `pptxExportWarning` says which slides lose one.
  * Every string passes through `xmlText` before it reaches a part.
  */
@@ -74,6 +75,7 @@ import {
   rowHeights,
   TABLE_LINE,
 } from "./pptx-text";
+import { type Entrance, entranceOf } from "./reveal";
 
 export interface PptxImage {
   bytes: Uint8Array;
@@ -372,6 +374,121 @@ function objectXml(
   }</p:txBody></p:sp>`;
 }
 
+/** Something placed on the slide, as its part has it. */
+interface PlacedShape {
+  id: number;
+  object: SlideObject;
+  xml: string;
+}
+/** Shapes that belong together. The space inside the group is the slide's own. */
+function groupXml(id: number, members: readonly PlacedShape[], emu: number): string {
+  const boxes = members.map(({ object }) => object);
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  const w = Math.max(...boxes.map((box) => box.x + box.width)) - x;
+  const h = Math.max(...boxes.map((box) => box.y + box.height)) - y;
+  const outer = xfrm({ x: x * emu, y: y * emu, w: w * emu, h: h * emu });
+  const inner = outer
+    .replace(/^<a:xfrm>|<\/a:xfrm>$/g, "")
+    .replace("<a:off", "<a:chOff")
+    .replace("<a:ext", "<a:chExt");
+  return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${outer.replace("</a:xfrm>", `${inner}</a:xfrm>`)}</p:grpSpPr>${members.map(({ xml }) => xml).join("")}</p:grpSp>`;
+}
+/**
+ * Puts neighbours of one group inside a group of the file's. PowerPoint can only bring in a group
+ * as a whole, so one whose members come in differently is left as separate shapes.
+ */
+function grouped(placed: readonly PlacedShape[], emu: number): PlacedShape[] {
+  const found: PlacedShape[] = [];
+  for (let at = 0; at < placed.length; ) {
+    const first = placed[at] as PlacedShape;
+    const { group, entranceClick } = first.object;
+    let end = at + 1;
+    while (group && placed[end]?.object.group === group) end++;
+    const members = placed.slice(at, end);
+    const id = 100_000 + first.id;
+    const together = members.every(
+      ({ object }) =>
+        object.entranceClick === entranceClick && entranceOf(object) === entranceOf(first.object),
+    );
+    if (members.length > 1 && together)
+      found.push({ id, object: first.object, xml: groupXml(id, members, emu) });
+    else found.push(...members);
+    at = end;
+  }
+  return found;
+}
+
+/** What PowerPoint calls each entrance: Appear, Fade, Fly In from the bottom and Basic Zoom. */
+export const ENTRANCE_PRESETS: Record<Entrance, { id: number; subtype: number }> = {
+  appear: { id: 1, subtype: 0 },
+  fade: { id: 10, subtype: 0 },
+  rise: { id: 2, subtype: 4 },
+  grow: { id: 23, subtype: 16 },
+};
+/** The slide's animations: one step for each click something waits for, in their order. */
+function timingXml(shapes: readonly PlacedShape[]): string {
+  const clicks = new Map<number, PlacedShape[]>();
+  for (const shape of shapes) {
+    const { entranceClick } = shape.object;
+    if (entranceClick === undefined) continue;
+    const click = Math.max(0, entranceClick);
+    clicks.set(click, [...(clicks.get(click) ?? []), shape]);
+  }
+  if (!clicks.size) return "";
+  // The root and the main sequence have the first two.
+  let id = 2;
+  const start = '<p:stCondLst><p:cond delay="0"/></p:stCondLst>';
+  const effect = ({ id: shape, object, xml }: PlacedShape, trigger: string) => {
+    const entrance = entranceOf(object) as Entrance;
+    const preset = ENTRANCE_PRESETS[entrance];
+    const target = `<p:tgtEl><p:spTgt spid="${shape}"/></p:tgtEl>`;
+    const attribute = (name: string) =>
+      `<p:attrNameLst><p:attrName>${name}</p:attrName></p:attrNameLst>`;
+    const own = ++id;
+    const shown = `<p:set><p:cBhvr><p:cTn id="${++id}" dur="1" fill="hold">${start}</p:cTn>${target}${attribute("style.visibility")}</p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>`;
+    const change = (name: string, from: string, additive = "") =>
+      `<p:anim calcmode="lin" valueType="num"><p:cBhvr${additive}><p:cTn id="${++id}" dur="500" fill="hold"/>${target}${attribute(name)}</p:cBhvr><p:tavLst><p:tav tm="0"><p:val>${from}</p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="#${name}"/></p:val></p:tav></p:tavLst></p:anim>`;
+    const moves = {
+      appear: () => "",
+      fade: () =>
+        `<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="${++id}" dur="500"/>${target}</p:cBhvr></p:animEffect>`,
+      rise: () =>
+        change("ppt_x", '<p:strVal val="#ppt_x"/>', ' additive="base"') +
+        change("ppt_y", '<p:strVal val="1+#ppt_h/2"/>', ' additive="base"'),
+      grow: () => change("ppt_w", '<p:fltVal val="0"/>') + change("ppt_h", '<p:fltVal val="0"/>'),
+    };
+    // A shape's own entry in the build list goes by this; pictures, lines and groups have none.
+    const build = xml.startsWith("<p:sp>") ? ' grpId="0"' : "";
+    return `<p:par><p:cTn id="${own}" presetID="${preset.id}" presetClass="entr" presetSubtype="${preset.subtype}" fill="hold"${build} nodeType="${trigger}">${start}<p:childTnLst>${shown}${moves[entrance]()}</p:childTnLst></p:cTn></p:par>`;
+  };
+  const steps = [...clicks]
+    .sort(([a], [b]) => a - b)
+    .map(([click, arriving]) => {
+      const outer = ++id;
+      const inner = ++id;
+      // What comes in by itself also starts as the sequence does.
+      const opens = click ? "" : '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>';
+      return `<p:par><p:cTn id="${outer}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>${opens}</p:stCondLst><p:childTnLst><p:par><p:cTn id="${inner}" fill="hold">${start}<p:childTnLst>${arriving
+        .map((shape, at) =>
+          effect(shape, at ? "withEffect" : click ? "clickEffect" : "afterEffect"),
+        )
+        .join("")}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
+    });
+  const builds = [...clicks.values()]
+    .flat()
+    .filter(({ xml }) => xml.startsWith("<p:sp>"))
+    .map(({ id: shape, object }) => {
+      const ground = !isTextBox(object) || object.fill || object.stroke;
+      return `<p:bldP spid="${shape}" grpId="0"${ground ? ' animBg="1"' : ""}/>`;
+    });
+  const on = (event: "Prev" | "Next") => {
+    const list = `p:${event.toLowerCase()}CondLst`;
+    return `<${list}><p:cond evt="on${event}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></${list}>`;
+  };
+  return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${steps.join("")}</p:childTnLst></p:cTn>${on("Prev")}${on("Next")}</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>${builds.length ? `<p:bldLst>${builds.join("")}</p:bldLst>` : ""}</p:timing>`;
+}
+
 const TITLE_PLACEHOLDER = '<p:ph type="title"/>';
 const BODY_PLACEHOLDER = '<p:ph type="body" idx="1"/>';
 const TITLE_LINE_HEIGHT = 1.12;
@@ -411,20 +528,19 @@ function slideXml(
   );
   const picture = isPlaced(slide) ? undefined : own;
   const shapes: string[] = [];
-  const objects = (behind: boolean) =>
-    (slide.objects ?? []).forEach((object, at) => {
-      if (!!object.behindText === behind)
-        shapes.push(
-          objectXml(
-            100 + at,
-            object,
-            emu,
-            pictures.get(object.image ?? ""),
-            link,
-            !!own && object.image === slide.image,
-          ),
-        );
+  const arriving: PlacedShape[] = [];
+  const objects = (behind: boolean) => {
+    const placed = (slide.objects ?? []).flatMap((object, at): PlacedShape[] => {
+      if (!!object.behindText !== behind) return [];
+      const id = 100 + at;
+      const image = pictures.get(object.image ?? "");
+      const xml = objectXml(id, object, emu, image, link, !!own && object.image === slide.image);
+      return xml ? [{ id, object, xml }] : [];
     });
+    const found = grouped(placed, emu);
+    shapes.push(...found.map(({ xml }) => xml));
+    arriving.push(...found);
+  };
   if (layout === "title") shapes.push(block(6, "Accent", { x: 0, y: 0, w: 20 * emu, h: HEIGHT }));
   else if (!opening && layout !== "blank")
     shapes.push(block(6, "Accent", scaled({ x: 64, y: 0, w: 72, h: 8 })));
@@ -487,7 +603,7 @@ function slideXml(
     );
   objects(false);
   const section = layout === "section";
-  return `${DECLARATION}<p:sld ${NS}${slide.hidden ? ' show="0"' : ""}><p:cSld>${section ? BACKGROUND : ""}<p:spTree>${GROUP}${shapes.join("")}</p:spTree></p:cSld>${section ? SECTION_COLOURS : SAME_COLOURS}</p:sld>`;
+  return `${DECLARATION}<p:sld ${NS}${slide.hidden ? ' show="0"' : ""}><p:cSld>${section ? BACKGROUND : ""}<p:spTree>${GROUP}${shapes.join("")}</p:spTree></p:cSld>${section ? SECTION_COLOURS : SAME_COLOURS}${timingXml(arriving)}</p:sld>`;
 }
 function notesXml(notes: string, number: number): string {
   return `${DECLARATION}<p:notes ${NS}><p:cSld><p:spTree>${GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide image"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>${textShape(3, "Notes", '<p:ph type="body" idx="1"/>', { x: 685800, y: 4400550, w: 5486400, h: 3600450 }, plainParagraphs(notes), { size: 12 })}<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${number}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
