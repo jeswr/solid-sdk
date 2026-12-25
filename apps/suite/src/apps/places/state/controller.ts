@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -22,6 +23,7 @@ import type { Unsaved } from "@/shell/lib/unsaved";
 import { sampleWeek } from "../demo/sample";
 import { readTimeline } from "../lib/import-worker";
 import { changedLists, type ListChange } from "../lib/lists";
+import { type Addition, localPlace, type PlaceCopies } from "../lib/offline";
 
 /** What the edit form shows. A star given elsewhere does not stop its changes. */
 const FORM_FIELDS = ["name", "category", "address", "notes", "latitude", "longitude"] as const;
@@ -55,6 +57,10 @@ const empty = (): PlacesSnapshot => ({ places: [], visits: [], journeys: [] });
 export interface PlacesState {
   status: "loading" | "ready" | "error";
   snapshot: PlacesSnapshot;
+  /** Only the last starred places are available, without visits or journeys. */
+  copy: boolean;
+  pending: Addition[];
+  syncFailed: boolean;
   saving: number;
   error: string | null;
   import: {
@@ -72,14 +78,23 @@ export interface PlacesState {
  * of a change that failed after `dispose`, when `failed` has nobody to tell.
  */
 export function placesController(
-  repository: PlacesRepository,
+  source: PlacesRepository | (() => Promise<PlacesRepository>),
   demo: boolean,
   failed: (message: string) => void,
   warn: (message: string) => void = () => {},
   onBusy: (busy: boolean) => void = () => {},
   onLost: (unsaved: Unsaved) => void = () => {},
+  device?: PlaceCopies,
 ) {
+  // Discovery also needs the network. Opening a saved copy must still be possible without it.
+  let repository: PlacesRepository;
+  if (typeof source !== "function") repository = source;
+  let pending = device?.waiting() ?? [];
+  const moved = new Map<string, string>();
   let state: PlacesState = {
+    pending,
+    copy: false,
+    syncFailed: false,
     status: "loading",
     snapshot: empty(),
     saving: 0,
@@ -103,7 +118,7 @@ export function placesController(
   let nextEdit = 0;
   const publish = (next: Partial<PlacesState>) => {
     if (!alive) return;
-    state = { ...state, ...next };
+    state = { ...state, ...next, pending };
     for (const listener of listeners) listener();
   };
   /** Changes on their way. Unlike `state.saving` this is also kept once Places has closed. */
@@ -114,6 +129,7 @@ export function placesController(
   };
   const finish = () => {
     if (!--waiting) onBusy(false);
+    if (alive && !state.copy && state.status === "ready") device?.keep(confirmed.places);
     publish({ snapshot: visible(), saving: Math.max(0, state.saving - 1) });
   };
   const own = ownWrites();
@@ -153,6 +169,7 @@ export function placesController(
         const patch = edit(place);
         return patch ? { ...place, data: { ...place.data, ...patch } as PlaceData } : place;
       });
+    if (pending.length) places = [...places, ...pending.map(localPlace)];
     return { ...confirmed, places };
   };
   // Opening writes folders, and an import writes many records; each write is announced back to
@@ -160,14 +177,34 @@ export function placesController(
   // open's own result with an error. So while opening, a change is only noted.
   let opening: number | undefined;
   let changedWhileOpening = false;
-  async function open() {
+  async function open(background = false) {
     const current = ++generation;
     opening = current;
-    publish({ status: "loading", error: null });
+    if (!background) publish({ status: "loading", error: null });
     try {
+      if (device?.mode().offline) throw new TypeError("Offline");
+      if (typeof source === "function") repository = await source();
       // Type Index registration is best-effort: surface its warning, but open Places regardless.
       const opened = await repository.initialize();
       if (opened?.registrationWarning) warn(opened.registrationWarning);
+      let syncFailed = false;
+      if (device && pending.length) {
+        try {
+          await device.send(
+            repository,
+            () => alive && current === generation,
+            (before, after) => {
+              moved.set(before, after.url);
+              // A read after a successful save can itself fail.
+              const places = device.recall().filter((entry) => entry.url !== after.url);
+              device.keep([...places, after]);
+            },
+          );
+        } catch {
+          syncFailed = true;
+        }
+        pending = device.waiting();
+      }
       changedWhileOpening = false;
       let data = await repository.load();
       // The sample is relative to today, so it is only added once: to a demo without any places.
@@ -178,10 +215,27 @@ export function placesController(
       }
       if (alive && current === generation) {
         confirmed = data;
-        publish({ status: "ready", snapshot: visible() });
+        device?.keep(data.places);
+        publish({ status: "ready", snapshot: visible(), copy: false, syncFailed, error: null });
       }
-    } catch {
+    } catch (error) {
       if (current === generation) {
+        if (
+          device &&
+          (error instanceof TypeError || unreachable(error)) &&
+          (device.mode().keep || pending.length)
+        ) {
+          confirmed = { ...empty(), places: device.recall() };
+          publish({
+            status: "ready",
+            snapshot: visible(),
+            copy: true,
+            syncFailed: !device.mode().offline,
+            error: null,
+          });
+          return;
+        }
+        device?.forget();
         confirmed = empty();
         publish({
           status: "error",
@@ -200,7 +254,13 @@ export function placesController(
       }
     }
   }
+  async function reconnect() {
+    if (!alive || opening !== undefined || state.saving || device?.mode().offline) return;
+    if (state.copy || pending.length) await open(true);
+  }
   async function refresh() {
+    if (device?.mode().offline) return;
+    if (state.copy) return reconnect();
     if (opening !== undefined) {
       changedWhileOpening = true;
       return;
@@ -211,6 +271,7 @@ export function placesController(
       const data = await repository.load();
       if (alive && current === generation) {
         confirmed = data;
+        device?.keep(data.places);
         publish({ snapshot: visible(), status: "ready", error: null });
       }
     } catch (error) {
@@ -222,6 +283,7 @@ export function placesController(
         return;
       }
       // Never keep showing places whose access may have changed.
+      device?.forget();
       confirmed = empty();
       publish({
         status: "error",
@@ -349,13 +411,38 @@ export function placesController(
     const found = confirmed.places.find(({ url }) => entities.Place.subject(url) === place);
     return found ? `visit to ${found.data.name}` : "visit";
   };
-  const addPlace = (data: Omit<PlaceData, "created" | "modified">) => {
+  const addPlace = (data: Omit<PlaceData, "created" | "modified">, { canWait = false } = {}) => {
     let before = confirmed.places;
+    // A visit also creates a place, but needs its pod address at once.
+    const local = canWait &&
+      device && {
+        storage: device,
+        addition: { key: crypto.randomUUID(), created: new Date(), data },
+      };
     const work = async () => {
       before = confirmed.places;
-      const place = await repository.addPlace(data);
-      confirmed = { ...confirmed, places: [...confirmed.places, place] };
-      return place;
+      const waitingHere = (storage: PlaceCopies, addition: Addition) => {
+        const place = storage.add(addition);
+        pending = storage.waiting();
+        return place;
+      };
+      if (local && (state.copy || local.storage.mode().offline))
+        return waitingHere(local.storage, local.addition);
+      try {
+        const place = await (local
+          ? repository.addPlace(data, { key: local.addition.key, created: local.addition.created })
+          : repository.addPlace(data));
+        confirmed = { ...confirmed, places: [...confirmed.places, place] };
+        return place;
+      } catch (error) {
+        if (
+          local &&
+          local.storage.mode().keep &&
+          (error instanceof TypeError || unreachable(error))
+        )
+          return waitingHere(local.storage, local.addition);
+        throw error;
+      }
     };
     const again = async () => {
       // Its answer may have been all that was lost.
@@ -367,7 +454,9 @@ export function placesController(
     };
     return write(
       { what: `place ${data.name}`, work, again },
-      "Could not add this place. Check your connection, then try again.",
+      local && (state.copy || local.storage.mode().offline)
+        ? "This device couldn't keep the place. Check its free space or reconnect, then try again."
+        : "Could not add this place. Check your connection, then try again.",
     );
   };
   const addVisit = (placeUrl: string, data: Omit<VisitData, "place">) => {
@@ -660,6 +749,8 @@ export function placesController(
     },
     open,
     refresh,
+    reconnect,
+    resolve: (url: string) => moved.get(url) ?? url,
     save,
     relist,
     addPlace,

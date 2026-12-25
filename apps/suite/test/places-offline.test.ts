@@ -1,0 +1,342 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// @vitest-environment jsdom
+import {
+  type PlaceData,
+  PlacesPrivacyError,
+  type PlacesRepository,
+  type PlacesSnapshot,
+  type RecordValue,
+} from "@jeswr/solid-places";
+import { StorageError } from "@jeswr/storage-client";
+import { beforeEach, expect, it, vi } from "vitest";
+import { type PlaceMode, placeCopies } from "../src/apps/places/lib/offline";
+import { placesController } from "../src/apps/places/state/controller";
+import {
+  clearCopiedKeys,
+  countUnsavedKeys,
+  discardUnsavedKeys,
+  purgeDeviceKeys,
+} from "../src/lib/session/device-storage";
+import { keptChangesPhrase } from "../src/shell/lib/settings-offline";
+
+const alice = {
+  id: "a",
+  kind: "solid" as const,
+  webId: "https://alice.example/me",
+  storageUrl: "https://pod.example/",
+};
+const item = (name: string): PlaceData => ({
+  name,
+  category: "outdoors",
+  latitude: 54,
+  longitude: -2,
+  notes: "Turn by the river",
+  saved: true,
+  lists: ["Walks"],
+});
+const stored: RecordValue<PlaceData> = {
+  data: { ...item("Waterfall"), created: new Date(0), modified: new Date(42), importKey: "spring" },
+  url: alice.storageUrl + "places/places/a.ttl",
+  etag: '"a"',
+};
+const sample = (): PlacesSnapshot => ({
+  places: [
+    stored,
+    { ...stored, url: stored.url + "x", data: { ...item("Private clinic"), saved: false } },
+  ],
+  visits: [],
+  journeys: [],
+});
+const offline = () => new StorageError("network", { method: "GET", url: alice.storageUrl });
+function fixture() {
+  const mode: PlaceMode = { keep: true, offline: false, active: true };
+  const device = placeCopies(alice, () => mode);
+  const data = sample();
+  const repo = {
+    initialize: vi.fn(async () => ({})),
+    load: vi.fn(async () => structuredClone(data)),
+    addPlace: vi.fn<PlacesRepository["addPlace"]>(async (values, creation) => {
+      const url = alice.storageUrl + "places/places/" + creation?.key + ".ttl";
+      const added = {
+        url,
+        etag: '"1"',
+        data: { ...values, ...(creation && { created: creation.created }) },
+      };
+      data.places.push(added);
+      return added;
+    }),
+  } as const;
+  const open = vi.fn(async () => repo as unknown as PlacesRepository);
+  const failed = vi.fn();
+  const session = () => placesController(open, false, failed, vi.fn(), vi.fn(), vi.fn(), device);
+  return { mode, device, repo, data, open, failed, session };
+}
+beforeEach(() => localStorage.clear());
+it("keeps only starred places, with dates and import keys, for this account and storage", async () => {
+  const t = fixture();
+  const first = t.session();
+  await first.open();
+  expect(first.getSnapshot().snapshot.places).toHaveLength(2);
+  first.dispose();
+  t.mode.offline = true;
+  const away = t.session();
+  await away.open();
+  expect(t.open).toHaveBeenCalledOnce();
+  expect(away.getSnapshot()).toMatchObject({
+    status: "ready",
+    copy: true,
+    snapshot: { places: [{ data: stored.data }], visits: [], journeys: [] },
+  });
+  for (const other of [
+    { ...alice, storageUrl: "https://two.example/" },
+    { ...alice, webId: "https://bob.example/" },
+  ])
+    expect(placeCopies(other, () => t.mode).recall()).toEqual([]);
+  expect(JSON.stringify(localStorage)).not.toContain("Private clinic");
+});
+it("adds a place offline, reopens it and submits it once with a stable key", async () => {
+  const t = fixture();
+  t.mode.offline = true;
+  const away = t.session();
+  await away.open();
+  const place = await away.addPlace(item("Bridge"), { canWait: true });
+  expect(place?.data).toMatchObject(item("Bridge"));
+  expect(t.repo.addPlace).not.toHaveBeenCalled();
+  expect(away.getSnapshot().pending).toHaveLength(1);
+  away.dispose();
+  const next = t.session();
+  await next.open();
+  expect(next.getSnapshot().snapshot.places).toEqual([place]);
+  t.mode.offline = false;
+  await next.reconnect();
+  expect(t.repo.addPlace).toHaveBeenCalledTimes(1);
+  expect(t.repo.addPlace).toHaveBeenCalledWith(
+    item("Bridge"),
+    expect.objectContaining({ key: expect.any(String), created: expect.any(Date) }),
+  );
+  expect(next.getSnapshot().pending).toHaveLength(0);
+  expect(next.getSnapshot().snapshot.places).toHaveLength(3);
+  expect(next.getSnapshot().copy).toBe(false);
+  expect(next.resolve(place!.url)).toBe(t.data.places[2]?.url);
+  await next.reconnect();
+  expect(t.repo.addPlace).toHaveBeenCalledTimes(1);
+  expect(t.device.recall().map(({ data }) => data.name)).toContain("Bridge");
+});
+it("keeps pending additions through sign-out and clearing copies until the person discards them", async () => {
+  const t = fixture();
+  const page = t.session();
+  await page.open();
+  t.mode.offline = true;
+  await page.addPlace(item("Day one"), { canWait: true });
+  await page.addPlace(item("Day two"), { canWait: true });
+  expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ places: 2 });
+  expect(keptChangesPhrase({ notes: 0, noteChanges: 0, contacts: 0, places: 2 })).toBe(
+    "2 places to add",
+  );
+  clearCopiedKeys([alice.webId], localStorage);
+  expect(t.device.recall()).toEqual([]);
+  expect(t.device.waiting()).toHaveLength(2);
+  t.device.keep([stored]);
+  purgeDeviceKeys(alice, [], [localStorage]);
+  expect(t.device.recall()).toEqual([]);
+  expect(t.device.waiting()).toHaveLength(2);
+  discardUnsavedKeys(alice.webId, localStorage);
+  expect(t.device.waiting()).toHaveLength(0);
+});
+
+const newPlace = () => ({ key: crypto.randomUUID(), created: new Date(), data: item("New place") });
+it("sends one copy when two tabs open at once, with or without Web Locks", async () => {
+  for (const locks of [
+    undefined,
+    { request: vi.fn((_s: string, send: () => Promise<void>) => send()) },
+  ]) {
+    vi.stubGlobal("navigator", { locks });
+    try {
+      const t = fixture();
+      t.device.keep([stored]);
+      t.device.add(newPlace());
+      const a = t.session();
+      const b = t.session();
+      await Promise.all([a.open(), b.open()]);
+      if (locks) expect(locks.request).toHaveBeenCalledTimes(2);
+      for (const page of [a, b]) {
+        expect(page.getSnapshot().snapshot.places).toHaveLength(3);
+        expect(page.getSnapshot().pending).toHaveLength(0);
+      }
+      expect(t.repo.addPlace).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+});
+
+it("can retry a refused place, with its notes, after confirming privacy again", async () => {
+  const t = fixture();
+  const addition = newPlace();
+  t.device.add(addition);
+  t.repo.addPlace.mockRejectedValueOnce(new PlacesPrivacyError());
+  const page = t.session();
+  await page.open();
+  expect(page.getSnapshot()).toMatchObject({ syncFailed: true, pending: [addition] });
+  expect(page.getSnapshot().snapshot.places[2]?.data.notes).toEqual(addition.data.notes);
+  await page.reconnect();
+  expect(t.repo.initialize).toHaveBeenCalledTimes(2);
+  expect(page.getSnapshot()).toMatchObject({ syncFailed: false, pending: [] });
+  expect(t.repo.addPlace.mock.calls[1]).toEqual(t.repo.addPlace.mock.calls[0]);
+});
+
+it("never shows old locations after a privacy refusal, even when an addition is pending", async () => {
+  const t = fixture();
+  t.device.keep([stored]);
+  t.device.add(newPlace());
+  t.open.mockRejectedValueOnce(new PlacesPrivacyError());
+  const page = t.session();
+  await page.open();
+  expect(page.getSnapshot()).toMatchObject({ status: "error", snapshot: { places: [] } });
+  expect(t.device.recall()).toEqual([]);
+  expect(t.device.waiting()).toHaveLength(1);
+  expect(t.repo.addPlace).not.toHaveBeenCalled();
+});
+
+it("uses only the pending work when offline copies are turned off and discovery fails", async () => {
+  const t = fixture();
+  t.device.keep([stored]);
+  t.device.add(newPlace());
+  t.mode.keep = false;
+  t.device.keep([stored]);
+  expect(t.device.recall()).toEqual([]);
+  t.open.mockRejectedValueOnce(offline());
+  const page = t.session();
+  await page.open();
+  expect(page.getSnapshot()).toMatchObject({
+    status: "ready",
+    copy: true,
+    syncFailed: true,
+    snapshot: { places: [{ data: { name: "New place" } }] },
+  });
+  t.mode.offline = true;
+  await page.refresh();
+  await page.reconnect();
+  expect(t.open).toHaveBeenCalledOnce();
+  t.mode.offline = false;
+  await page.refresh();
+  expect(page.getSnapshot()).toMatchObject({ copy: false, pending: [] });
+  t.open.mockRejectedValueOnce(offline());
+  const next = t.session();
+  await next.open();
+  expect(next.getSnapshot().status).toBe("error");
+  expect(() => t.device.add(newPlace())).toThrow("Offline storage is off");
+  t.mode.keep = true;
+  expect(t.device.recall()).toEqual([]);
+});
+
+it.each([
+  new TypeError("connection interrupted"),
+  offline(),
+])("keeps a new place if the network goes during a save and uses the same key on retry", async (error) => {
+  const t = fixture();
+  const page = t.session();
+  await page.open();
+  t.repo.addPlace.mockRejectedValueOnce(error);
+  const local = await page.addPlace(item("Cove"), { canWait: true });
+  expect(local?.url).toMatch(/^urn:uuid:/);
+  expect(page.getSnapshot().pending).toHaveLength(1);
+  t.repo.load.mockRejectedValueOnce(offline());
+  await page.reconnect();
+  expect(t.repo.addPlace.mock.calls[1]).toEqual(t.repo.addPlace.mock.calls[0]);
+  expect(page.getSnapshot()).toMatchObject({ copy: true, pending: [] });
+  expect(page.getSnapshot().snapshot.places.map(({ data }) => data.name)).toEqual([
+    "Waterfall",
+    "Cove",
+  ]);
+  expect(t.failed).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true, new PlacesPrivacyError()],
+  [false, offline()],
+] as const)("reports a failed save if refused or offline storage is off", async (keep, error) => {
+  const t = fixture();
+  t.mode.keep = keep;
+  const page = t.session();
+  await page.open();
+  t.repo.addPlace.mockRejectedValueOnce(error);
+  expect(await page.addPlace(item("Pier"), { canWait: true })).toBeUndefined();
+  expect(t.device.waiting()).toEqual([]);
+  expect(t.failed).toHaveBeenCalledOnce();
+});
+
+it("cannot forget work or keep copies after sign-out, even when a request was in flight", async () => {
+  const t = fixture();
+  const addition = newPlace();
+  t.device.add(addition);
+  const sent = vi.fn();
+  const repo = await t.open();
+  await t.device.send(repo, () => false, sent);
+  t.mode.offline = true;
+  await t.device.send(repo, () => true, sent);
+  t.mode.offline = false;
+  expect(t.repo.addPlace).not.toHaveBeenCalled();
+  t.repo.addPlace.mockImplementationOnce(async () => {
+    t.mode.active = false;
+    return stored;
+  });
+  await t.device.send(repo, () => true, sent);
+  expect(t.repo.addPlace).toHaveBeenCalledOnce();
+  expect(sent).not.toHaveBeenCalled();
+  t.device.keep([stored]);
+  expect(t.device.waiting()).toEqual([]);
+  expect(t.device.recall()).toEqual([]);
+  t.mode.active = true;
+  expect(t.device.recall()).toEqual([]);
+  expect(t.device.waiting()).toEqual([addition]);
+});
+
+it("ignores damaged or imported queue entries and rejects an unreadable addition", async () => {
+  const t = fixture();
+  const one = newPlace();
+  t.device.add(one);
+  const key = Object.keys(localStorage)[0]!;
+  const broken = [
+    "{",
+    JSON.stringify({ ...one, data: {} }),
+    JSON.stringify({ ...one, created: "never" }),
+    JSON.stringify({ ...one, data: stored.data }),
+  ];
+  for (const [index, bad] of broken.entries()) localStorage.setItem(key + index, bad);
+  expect(t.device.waiting()).toEqual([one]);
+  expect(() => t.device.add({ ...newPlace(), data: stored.data })).toThrow();
+  expect(() =>
+    t.device.add({ ...newPlace(), data: { ...item("Misplaced"), latitude: 500 } }),
+  ).toThrow();
+  expect(localStorage.length).toBe(broken.length + 1);
+});
+
+it("leaves the form open if device storage is full and clears a copy it could not update", async () => {
+  const t = fixture();
+  const page = t.session();
+  await page.open();
+  expect(t.device.recall()).toHaveLength(1);
+  t.mode.offline = true;
+  const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    expect(await page.addPlace(item("School"), { canWait: true })).toBeUndefined();
+    expect(t.failed).toHaveBeenCalledWith(expect.stringMatching(/device couldn't keep/));
+    expect(t.device.waiting()).toEqual([]);
+    expect(t.device.recall()).toEqual([]);
+  } finally {
+    fail.mockRestore();
+  }
+  const unavailable = placeCopies(
+    alice,
+    () => t.mode,
+    () => {
+      throw Error("Unavailable");
+    },
+  );
+  unavailable.keep([stored]);
+  expect(unavailable.recall()).toEqual([]);
+  expect(unavailable.waiting()).toEqual([]);
+});

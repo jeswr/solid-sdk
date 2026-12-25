@@ -25,6 +25,7 @@ import {
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
@@ -50,6 +51,7 @@ export type UnsavedKind =
   | "pages"
   | "formAnswers"
   | "shopping"
+  | "places"
   | "trips";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
@@ -289,6 +291,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Starred places, without visits or journeys.
+  {
+    prefix: SAVED_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
   // Own trips and editable shared trips (extra NUL and the trip URL). No separate bookings from other pods.
   {
     prefix: SAVED_TRIPS_PREFIX,
@@ -365,6 +375,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "shopping",
     items: (rest, value) => listItems(rest, value),
+  },
+  // One entry per new place, kept until confirmed or explicitly discarded.
+  {
+    prefix: NEW_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "places",
+    items: (rest) => [rest],
   },
   // Own and shared trip changes (extra NUL and the shared trip URL), until the pod has them.
   {
