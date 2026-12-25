@@ -578,7 +578,7 @@ it("updates the page number when the viewport or zoom changes without scrolling"
       }
     },
   );
-  const panel = render(h(PageCount, { editor: { view: { dom: text } } as Editor }));
+  const panel = render(h(PageCount, { editor: { view: { dom: text } } as unknown as Editor }));
   expect(panel.container.textContent).toBe("Page 1 of 4");
   vi.stubGlobal("innerHeight", 800);
   act(() => {
