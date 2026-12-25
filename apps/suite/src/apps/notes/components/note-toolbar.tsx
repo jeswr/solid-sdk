@@ -12,6 +12,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  Brush,
   Camera,
   Heading,
   ImagePlus,
@@ -25,7 +26,6 @@ import {
   type LucideIcon,
   MoreHorizontal,
   Pencil,
-  PenLine,
   Redo2,
   Strikethrough,
   Trash2,
@@ -185,7 +185,7 @@ export function NoteToolbar({
       ...(onCamera && handheld
         ? [{ id: "camera", label: "Take a photo", icon: Camera, first: true, run: onCamera }]
         : []),
-      ...(onDraw ? [{ id: "draw", label: "Draw", icon: PenLine, first: true, run: onDraw }] : []),
+      ...(onDraw ? [{ id: "draw", label: "Draw", icon: Brush, first: true, run: onDraw }] : []),
       {
         id: "link",
         label: "Link",
@@ -215,7 +215,7 @@ export function NoteToolbar({
   const imageTools: Tool[] = editor.isActive("image")
     ? [
         ...(onChangeDrawing
-          ? [{ id: "drawing", label: "Change drawing", icon: PenLine, run: onChangeDrawing }]
+          ? [{ id: "drawing", label: "Change drawing", icon: Brush, run: onChangeDrawing }]
           : []),
         ...(onImageAlt
           ? [{ id: "image-alt", label: "Edit alt text", icon: Pencil, run: onImageAlt }]

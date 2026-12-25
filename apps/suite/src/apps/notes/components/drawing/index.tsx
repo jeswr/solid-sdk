@@ -4,7 +4,7 @@
 import { IconButton } from "@jeswr/suite-ui";
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
-import { Pencil, PenLine } from "lucide-react";
+import { Brush, Pencil } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { insertionAnchor } from "@/apps/docs/lib/editor/insertion-anchor";
 import { DRAWING_BYTES, strokesIn } from "../../lib/drawing/png";
@@ -24,7 +24,7 @@ export function DrawButton(props: { disabled: boolean; size: number; onClick: ()
   const { size, ...button } = props;
   return (
     <IconButton label="Draw" variant="ghost" {...button}>
-      <PenLine size={size} aria-hidden="true" />
+      <Brush size={size} aria-hidden="true" />
     </IconButton>
   );
 }
@@ -131,6 +131,8 @@ export function useNoteDrawing(
       setPicked((now) => (now?.src === next?.src && now?.alt === next?.alt ? now : next));
       if (!next) setPressed(undefined);
     };
+    // A note that starts with a drawing opens with it selected.
+    follow();
     const { dom } = editor.view;
     const press = (event: MouseEvent) => {
       const next = pickedIn(editor);

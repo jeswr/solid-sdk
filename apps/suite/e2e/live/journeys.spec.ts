@@ -1043,6 +1043,65 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  test("a drawing in a shared note is changed for that person too, and the old one is closed", async () => {
+    const { page, dialog } = await newNote("Shelves", "Where they go");
+    const link = await shareNote(page, "Viewer");
+    const theirs = await openShared(link);
+    const upload = () =>
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith(".png") && response.request().method() === "PUT" && response.ok(),
+      );
+    const paper = page.getByRole("img", { name: /^Paper, / });
+    const stroke = async (height: number) => {
+      const box = await paper.boundingBox();
+      if (!box) throw new Error("No paper");
+      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * height);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * height, { steps: 8 });
+      await page.mouse.up();
+    };
+    await dialog.getByRole("button", { name: "Draw", exact: true }).click();
+    await stroke(0.2);
+    await page.getByRole("textbox", { name: /^Describe it/ }).fill("The plan");
+    const first = upload();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const old = (await first).url();
+    const picture = theirs.getByRole("img", { name: "The plan", exact: true });
+    const height = () =>
+      picture.evaluate((image) => (image as HTMLImageElement).naturalHeight).catch(() => 0);
+    await expect.poll(height, { timeout: 25_000 }).toBeGreaterThan(0);
+    const before = await height();
+    // A second window of Bob's, which will not hear of the change.
+    const left = await bob.context.newPage();
+    await left.route(old, (route) => route.abort());
+    await left.goto(link);
+    await left.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(left.locator('[data-docs-image-state="error"]')).toBeAttached();
+    await left.route(/\/notes\/[^/]+\.ttl$/, (route) => route.abort());
+
+    await dialog.getByRole("img", { name: "The plan", exact: true }).click();
+    await expect(paper).toHaveAccessibleName("Paper, 1 stroke");
+    await stroke(0.9);
+    const second = upload();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    expect((await second).url()).not.toBe(old);
+    // Taller now, and Bob does not load the note again.
+    await expect.poll(height, { timeout: 25_000 }).toBeGreaterThan(before);
+    await expect(picture).toHaveCount(1);
+    await settled(page);
+    // The server no longer gives Bob the one it replaced.
+    const refused = left.waitForResponse(
+      (response) => response.url() === old && response.request().method() === "GET",
+    );
+    await left.unroute(old);
+    await left.evaluate(() => window.dispatchEvent(new Event("online")));
+    expect([401, 403]).toContain((await refused).status());
+    await left.close();
+    await theirs.close();
+    await page.close();
+  });
+
   /** Type in column A. Cells are drawn on a canvas, so a row is a distance from the top. */
   const type = async (on: Page, row: number, text: string) => {
     await on

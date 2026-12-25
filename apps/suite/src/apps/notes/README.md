@@ -240,6 +240,26 @@ further down than a card reaches; a matching list item moves up (`lib/organise/m
 Ctrl or Cmd+F, or Find in note in the More menu, searches the open note with the find bar of
 Docs. A ticked item that holds a match is shown while the match is selected.
 
+## Drawings
+
+Draw in the capture bar and in the note toolbar opens a sheet of paper (`components/drawing/`) with a
+pen, a marker and an eraser that takes out whole strokes. A drawing is saved as a PNG through the same
+path as any picture, so sharing, clean-up, waiting without a connection, Copy to Docs and export treat it
+as one. Its strokes are in a text chunk of that PNG (`lib/drawing/png.ts`), which is how a press on it
+opens it again. Only the strokes that are on the paper when it is saved are in the file, not those that
+were undone, erased or cleared. Anyone who can open the picture can read them. They come out of a file
+that somebody else may have written, so `parseDrawing` takes nothing but numbers, a colour and a tool
+within fixed limits; a PNG without valid strokes stays a picture.
+
+A changed drawing is a new file at a new address that takes the old one's place in the note, so the people
+who have the note get the new one and lose the old one, as with any picture. Saving in an open note needs a
+connection; without one the drawing stays on the screen. Strokes not saved yet are not kept on the device:
+closing the drawing or the page asks first.
+
+The paper is white in both themes. On a smaller screen it is shown smaller, never cut off. Once a pen was
+used, fingers and a resting hand don't draw until Draw with fingers is pressed. The pen strokes are
+Whiteboard's (`inkPath` of `@jeswr/excalidraw-scene`).
+
 ## Two devices, long lists and long notes
 
 Some servers (the Community Solid Server is one) answer a write without an ETag. The note is then

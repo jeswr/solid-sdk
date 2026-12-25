@@ -137,12 +137,26 @@ test("a drawing goes where the writing is, and Escape and Back ask before it is 
   await expect(note.getByRole("img", { name: "Drawing", exact: true })).toBeVisible();
   await expect(body).toContainText("Before the drawing");
   await expect(note.getByRole("status").first()).toHaveText("Saved");
-  // Selected without a pointer, the toolbar has the way in.
-  await body.press("ControlOrMeta+End");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowDown");
   await page.reload();
-  await expect(note.getByRole("img", { name: "Drawing", exact: true })).toBeVisible();
+  // Closed without a change, the drawing stays selected, and the toolbar opens it by key too.
+  await note.getByRole("img", { name: "Drawing", exact: true }).click();
+  await expect(paper(studio(page, "Change drawing"))).toHaveAccessibleName("Paper, 1 stroke");
+  await page.keyboard.press("Escape");
+  await expect(studio(page, "Change drawing")).toBeHidden();
+  const button = note.getByRole("button", { name: "Change drawing", exact: true });
+  if (await button.count()) await button.press("Enter");
+  else {
+    await note.getByRole("button", { name: "More formatting", exact: true }).press("Enter");
+    await page.getByRole("menuitem", { name: "Change drawing", exact: true }).press("Enter");
+  }
+  // A new description alone keeps the picture.
+  const change = studio(page, "Change drawing");
+  await change.getByRole("textbox").fill("The shed from above");
+  await change.getByRole("button", { name: "Done", exact: true }).press("Enter");
+  await expect(change).toBeHidden();
+  await expect(note.getByRole("status").first()).toHaveText("Saved");
+  await page.reload();
+  await expect(note.getByRole("img", { name: "The shed from above", exact: true })).toBeVisible();
 });
 
 test("a drawing that can't be saved stays open", async ({ page }) => {
