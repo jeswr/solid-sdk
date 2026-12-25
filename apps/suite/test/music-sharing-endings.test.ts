@@ -335,6 +335,7 @@ describe("a list whose last ending could not be written down", () => {
     refuse = true;
     await one.keeper.end(albumId);
     expect(await status(pod.http, folder)).toBe(404);
+    await expect(one.keeper.prepare(albumId)).rejects.toThrow();
     refuse = false;
     const next = await one.keeper.prepare(albumId);
     expect(next).not.toBe(folder);

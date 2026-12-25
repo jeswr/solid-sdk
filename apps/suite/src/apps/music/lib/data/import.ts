@@ -395,7 +395,11 @@ async function storeAgain(
 ): Promise<void> {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
   for (const { url, type, read } of found) {
-    const { status } = await scoped(url, { method: "HEAD", cache: "no-cache" });
+    // Without an answer there is no reason to think that it has gone.
+    const status = await scoped(url, { method: "HEAD", cache: "no-cache" }).then(
+      (response) => response.status,
+      () => 0,
+    );
     if (status === 404 || status === 410)
       await createMusicBinary(fetch, storage, url, await read(), type);
   }

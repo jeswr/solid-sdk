@@ -325,7 +325,10 @@ export function createSharingKeeper(
       if (ends.has(id) || state.sharing?.lists[id]?.ending) await end(id);
       // Its last folder has been deleted, but the entry could not be taken out then.
       const known = gone.size ? (await links.load()).lists[id] : undefined;
-      if (known && gone.has(known.folder)) await endSharing(id, place, { known });
+      if (known && gone.has(known.folder)) {
+        const { recorded } = await endSharing(id, place, { known });
+        if (!recorded) throw new Error("The former sharing could not be taken out");
+      }
       const folder = await prepareSharing(id, place);
       await load();
       return folder;

@@ -126,17 +126,20 @@ export function useDeleteSongs() {
     what?: string,
   ): Promise<boolean> => {
     const going = new Set(tracks.map(({ id }) => id));
-    const closed = (music.snapshot?.library.albums ?? []).flatMap((album): ShareTarget[] =>
+    const shared = (music.snapshot?.library.albums ?? []).flatMap((album): ShareTarget[] =>
       album.tracks.length > 0 &&
       album.tracks.every(({ id }) => going.has(id)) &&
       sharing.isShared(album.id)
         ? [{ id: album.id, name: album.title, kind: "album" }]
         : [],
     );
-    // First, because it doesn't wait for anything that is still being saved.
-    const ending = Promise.all(closed.map(sharing.end));
+    // Asked for, it doesn't wait for anything that is still being saved. Otherwise it only follows
+    // from the deletion: an album that stays, or gets a song on another device, stays shared.
+    const asked = what ? shared.map(sharing.end) : [];
     const deleted = await music.removeTracks([...going]);
     if (deleted) {
+      const closed = what ? shared : shared.filter(({ id }) => deleted.albums.includes(id));
+      if (!what) asked.push(...closed.map(sharing.end));
       const said = what ?? (tracks.length === 1 ? `“${tracks[0]?.title}”` : songs(tracks.length));
       const names = closed.map(({ name }) => `“${name}”`).join(", ");
       const ends = `${names} ${closed.length === 1 ? "is" : "are"} no longer shared`;
@@ -146,8 +149,8 @@ export function useDeleteSongs() {
         closed.forEach(sharing.notShared);
       });
       deleted.offered(withdraw);
-    } else closed.forEach(sharing.onlyEnded);
-    await ending;
+    } else if (what) shared.forEach(sharing.onlyEnded);
+    await Promise.all(asked);
     return Boolean(deleted);
   };
 }

@@ -90,6 +90,22 @@ it("still saves only what was changed here when it is saved again", async () => 
     },
   ]);
 });
+it("puts the former name back over another one when that is typed", async () => {
+  const value = mediaContext();
+  const theirs = { ...list.data, title: "Theirs" };
+  vi.mocked(value.listActions.edit).mockRejectedValueOnce(new MediaListChangedError(theirs));
+  const close = vi.fn();
+  render(within(value, <ListDetailsDialog list={list} onClose={close} onCreated={() => {}} />));
+  type("Name", "Mine");
+  save();
+  await screen.findByRole("alert");
+  type("Name", "Sundays");
+  save();
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(value.listActions.edit).toHaveBeenLastCalledWith(list, [
+    { kind: "details", title: "Sundays", before: { title: "Theirs", description: "Quiet ones" } },
+  ]);
+});
 it("tries again to make the same list, not a second one", async () => {
   const value = mediaContext();
   vi.mocked(value.listActions.create).mockRejectedValueOnce(new Error("Offline"));

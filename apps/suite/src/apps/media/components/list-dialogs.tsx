@@ -73,6 +73,8 @@ export function ListDetailsDialog({
   const attempt = useRef({});
   // Compared with when saving, as another device may change the same list meanwhile.
   const before = useRef(list?.data);
+  /** Changed here in an earlier try, so also typing the former text again is a choice. */
+  const touched = useRef({ title: false, description: false });
   return (
     <FormDialog
       title={list ? "Edit list" : "New list"}
@@ -86,9 +88,11 @@ export function ListDetailsDialog({
         if (list && was) {
           // Only what was changed in this form, which still shows the list as it was opened: the
           // other field keeps what another device made of it.
+          touched.current.title ||= title !== list.data.title;
+          touched.current.description ||= (description ?? "") !== (list.data.description ?? "");
           const changes = {
-            ...(title !== list.data.title ? { title } : {}),
-            ...((description ?? "") !== (list.data.description ?? "") ? { description } : {}),
+            ...(touched.current.title ? { title } : {}),
+            ...(touched.current.description ? { description } : {}),
           };
           if (Object.keys(changes).length)
             await listActions

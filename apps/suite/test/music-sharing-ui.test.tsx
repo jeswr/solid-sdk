@@ -410,7 +410,23 @@ it("says that a shared album is closed when its last songs are deleted, also aft
   const folder = await share(pod, albumId);
   await run(pod.http, albumId);
   mocks.audience = "Shared with 1 person";
-  await open(h(MusicScreen, { view: "tracks" }), pod.http);
+  let refuse = true;
+  await open(h(MusicScreen, { view: "tracks" }), async (input, init) =>
+    refuse && init?.method === "PUT" && String(input).endsWith("tracks/owned.ttl")
+      ? new Response(null, { status: 503 })
+      : pod.http(input, init),
+  );
+  await until(() => expect(sharing.keeper.getState().jobs[albumId]?.state).toBe("done"));
+  // Nothing was deleted, so nobody loses anything.
+  await choose("More actions for Song 1", "Delete");
+  await until(() => {
+    expect(music.notice).toBeTruthy();
+    expect(named("More actions for Song 1")).toBeTruthy();
+  });
+  expect(sharing.keeper.folder(albumId)).toBe(folder);
+  expect((await pod.http(folder)).status).toBe(200);
+  expect(mocks.toast).not.toHaveBeenCalled();
+  refuse = false;
   await choose("More actions for Song 1", "Delete");
   type Said = [string, { action: { label: string; onClick(): void } }];
   await until(() => expect(mocks.toast).toHaveBeenCalledOnce());

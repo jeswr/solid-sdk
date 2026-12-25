@@ -306,6 +306,8 @@ export interface RemovedTracks {
   readonly places: readonly { id: string; songs: readonly { position: number; track: string }[] }[];
   /** Files that nothing should need any more. They are still there: see `deleteUnused`. */
   readonly files: readonly string[];
+  /** Albums that went with their last song. */
+  readonly albums: readonly string[];
 }
 /**
  * Remove songs, the albums and artists left with nothing, and their places in playlists. The
@@ -371,6 +373,7 @@ export async function removeTracks(
   return {
     statements,
     places,
+    albums: [...albumIds],
     files: ownFiles(storage, [
       ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
       ...albums.map((album) => album.imageUrl),

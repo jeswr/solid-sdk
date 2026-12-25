@@ -190,6 +190,8 @@ export interface DeletedSongs {
   readonly undo: Undo;
   /** Undo is being offered. `ended` is told when it has become too late for it. */
   offered(ended: () => void): void;
+  /** Albums that went with their last song. */
+  readonly albums: readonly string[];
 }
 /** The demo's music. Without a connection it can't be asked for, and what this device keeps is read. */
 const prepared = (session: PodSession) =>
@@ -961,6 +963,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       let ended = () => {};
       const offer = () => files.whileOffered(kept, UNDO_MS, undoHovered, () => ended());
       return {
+        albums: former.albums,
         offered(listener) {
           ended = listener;
           offer();
