@@ -86,7 +86,7 @@ test("announces validation, focuses the first error, hints duplicates and confir
     page.getByRole("alert").filter({ hasText: "Enter a valid email address." }),
   ).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "whole account address" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Email 1", exact: true })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Solid account", exact: true })).toBeFocused();
   await accessible(page);
   await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("mira.quill@example.org");
   await expect(

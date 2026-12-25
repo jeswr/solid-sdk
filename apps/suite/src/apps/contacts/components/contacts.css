@@ -307,6 +307,26 @@
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
   grid-template-columns: var(--con-tick) minmax(180px, 1.4fr) minmax(150px, 1fr) 160px 120px 56px !important;
 }
+/* What people do and where shows once there is room beside the rest. */
+@media (min-width: 1200px) {
+  .con-table tr {
+    /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
+    grid-template-columns: var(--con-tick) minmax(180px, 1.3fr) minmax(150px, 1fr) 150px minmax(
+        120px,
+        1fr
+      ) 110px 56px !important;
+  }
+}
+@media (max-width: 1199px) {
+  .con-table tr > :nth-child(5) {
+    display: none;
+  }
+}
+.con-work {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .con-table table {
   /* biome-ignore lint/complexity/noImportantStyles: Overrides DataTable inline widths for the responsive Contacts layout. */
   min-width: 720px !important;
@@ -698,7 +718,16 @@
     )
     .con-table
     tr
-    > :nth-child(5) {
+    > :nth-child(5),
+  :where(
+      :is(
+        .ish-frame[data-app="contacts"][data-has-details],
+        .suite-shell[data-app="contacts"][data-details-open="true"]
+      )
+    )
+    .con-table
+    tr
+    > :nth-child(6) {
     display: none;
   }
   :where(

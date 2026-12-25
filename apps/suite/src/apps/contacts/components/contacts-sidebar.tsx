@@ -24,6 +24,7 @@ import {
   Pencil,
   Plus,
   QrCode,
+  ScanLine,
   Star,
   Tag,
   Trash2,
@@ -211,6 +212,7 @@ export function ContactsSidebar() {
           <QrCode size={18} aria-hidden="true" />
           <span>My QR code</span>
         </button>
+        {link("/contacts/scan", "Scan a code", <ScanLine size={18} aria-hidden="true" />)}
         {link(
           "/contacts/duplicates",
           "Merge duplicates",
