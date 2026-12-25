@@ -64,6 +64,7 @@ import {
   slashQuery,
   validateImage,
 } from "../lib/editor/logic";
+import { embedPageSetup, readPageSetup } from "../lib/editor/page-setup";
 import { collabHint } from "../lib/editor/poll-merge";
 import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
@@ -79,6 +80,7 @@ import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
 import { OutlinePane } from "./outline-pane";
+import { PageSetupDialog, PageSetupStyle } from "./page-setup";
 import { CollabNotice, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
 import {
@@ -254,6 +256,7 @@ function HydratedEditor({
   const [askingAccount, setAskingAccount] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [fromTemplate, setFromTemplate] = useState(false);
+  const [settingPage, setSettingPage] = useState(false);
   const conflictFocus = useDialogFocus();
   const saveErrorFocus = useDialogFocus();
   const router = useRouter();
@@ -639,6 +642,7 @@ function HydratedEditor({
     details: () => setImage({ file: null }),
     saveTemplate: () => setSavingTemplate(true),
     fromTemplate: () => setFromTemplate(true),
+    pageSetup: () => setSettingPage(true),
     download: (format: DownloadFormat) =>
       void act(async () => {
         if (!editor) return;
@@ -649,6 +653,7 @@ function HydratedEditor({
           runtime.session,
           runtime.stored?.url,
           documentImageConsent(runtime),
+          readPageSetup(runtime.doc),
         );
         toast.success(message);
       }),
@@ -788,6 +793,16 @@ function HydratedEditor({
         open={fromTemplate}
         onOpenChange={setFromTemplate}
       />
+      <PageSetupStyle doc={runtime.doc} />
+      {settingPage && (
+        <PageSetupDialog
+          doc={runtime.doc}
+          save={(next, before) => runtime.setPage(next, before)}
+          close={() => {
+            setSettingPage(false);
+          }}
+        />
+      )}
       {savingTemplate && (
         <SaveTemplateDialog
           session={runtime.session}
@@ -803,7 +818,7 @@ function HydratedEditor({
               body: await serializeTurtle(
                 buildDocument(resource, {
                   title,
-                  body: editor?.getHTML() ?? "",
+                  body: embedPageSetup(editor?.getHTML() ?? "", readPageSetup(runtime.doc)),
                   creator: runtime.session.webId,
                 }),
               ),
@@ -921,6 +936,8 @@ function HydratedEditor({
                 .setMeta("suiteChipImport", true)
                 .setContent(imported.json)
                 .run();
+              const page = readPageSetup(runtime.doc);
+              if (imported.page) runtime.setPage({ ...page, ...imported.page }, page);
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}
           />

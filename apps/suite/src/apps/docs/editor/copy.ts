@@ -15,6 +15,7 @@ import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { trashIndexFrom } from "../../drive/lib/operations/trash-index";
 import { wordCount } from "../lib/editor/logic";
+import { embeddedPageSetup, embedPageSetup, writePageSetup } from "../lib/editor/page-setup";
 import {
   type CopyState,
   DOCUMENT_BUDGET,
@@ -93,6 +94,7 @@ export async function copyDocument(
   const captured = structuredClone(
     live ?? (await loadDocumentContent(stored.url, session, stored)),
   );
+  const page = embeddedPageSetup(stored.data.body);
   const assets: string[] = [];
   function visit(node: JSONContent, mapping?: ReadonlyMap<string, string>) {
     // A copy owns a fresh comments container. Keep the text without links to old threads.
@@ -251,7 +253,7 @@ export async function copyDocument(
     snapshot: (mapping) => {
       const json = merged ?? remap(mapping);
       return {
-        body: generateHTML(json, extensions),
+        body: embedPageSetup(generateHTML(json, extensions), page),
         format: "text/html",
         wordCount: wordCount(json).words,
       };
@@ -308,6 +310,7 @@ export async function copyDocument(
           applyUpdate(doc, encodeStateAsUpdate(seed));
           seed.destroy();
         }
+        writePageSetup(doc, page);
         await provider.persistFullState();
         const target = docContainerUrls(url).versions;
         const versionStore = new DocumentVersionStore(target, fetchImpl);

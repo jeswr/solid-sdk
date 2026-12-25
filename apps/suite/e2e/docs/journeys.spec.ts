@@ -203,3 +203,49 @@ test("says in the share dialog that earlier versions are shared too", async ({ p
     .click();
   await expect(page.getByText(/can also see earlier versions of this document/)).toBeVisible();
 });
+
+test("starts from a template above the list, and folds the templates away for good", async ({
+  page,
+}, info) => {
+  await page.goto("/docs");
+  const fold = page.getByRole("button", { name: "Start from a template", exact: true });
+  const templates = page.getByRole("region", { name: "Start from a template", exact: true });
+  // On a phone the documents come first, and the templates are one press away.
+  if (info.project.name.startsWith("375")) {
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await fold.click();
+  }
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(templates.getByRole("listitem")).toHaveText([
+    "Blank document",
+    ...[
+      "Meeting notes",
+      "Project plan",
+      "Letter",
+      "CV",
+      "Report",
+      "Weekly update",
+      "Event plan",
+      "Recipe",
+    ].map((name) => new RegExp(`${name}$`)),
+  ]);
+  await expect(page.getByRole("link", { name: /Trip|Walk|Plan|Notes/i }).first()).toBeVisible();
+  await page.screenshot({ path: `e2e/screenshots/docs-templates-${info.project.name}.png` });
+  await templates.getByRole("button", { name: "Weekly update", exact: true }).click();
+  const body = bodyOf(page);
+  await expect(body.getByRole("heading", { name: "Weekly update", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(body.getByRole("table")).toContainText("This week");
+  await expect(body.getByRole("checkbox")).toHaveCount(2);
+  await expect(page.getByRole("textbox", { name: "Document title", exact: true })).toHaveValue(
+    "Weekly update",
+  );
+  await page.goto("/docs");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await fold.press("Enter");
+  await expect(templates.getByRole("listitem")).toHaveCount(0);
+  await page.reload();
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(templates.getByRole("listitem")).toHaveCount(0);
+});

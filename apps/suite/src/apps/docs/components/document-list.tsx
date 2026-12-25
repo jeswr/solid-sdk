@@ -37,7 +37,7 @@ import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
-import { downloadDocument, rowExportJson } from "../editor/export-document";
+import { downloadDocument, rowExport } from "../editor/export-document";
 import { importDocument } from "../editor/import-document";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
@@ -54,6 +54,7 @@ import { DownloadMenu } from "./download-menu";
 import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
 import { ShareDocument } from "./share-document";
+import { TemplateRow } from "./template-row";
 import { trashDocumentsWithUndo } from "./trash-actions";
 export function DocumentList({ session }: { session: PodSession }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -238,9 +239,17 @@ export function DocumentList({ session }: { session: PodSession }) {
           <DownloadMenu
             download={(format) =>
               void act(async () => {
-                const json = await rowExportJson(entry.url, session);
+                const { json, page } = await rowExport(entry.url, session);
                 toast.success(
-                  await downloadDocument(json, entry.title, format, session, entry.url),
+                  await downloadDocument(
+                    json,
+                    entry.title,
+                    format,
+                    session,
+                    entry.url,
+                    undefined,
+                    page,
+                  ),
                 );
               })
             }
@@ -316,6 +325,7 @@ export function DocumentList({ session }: { session: PodSession }) {
             </Button>
           </div>
         </div>
+        {filter === "all" && <TemplateRow session={session} />}
         {drafts.length > 0 && (
           <aside aria-label="Unsaved documents on this device">
             <h2>Unsaved documents on this device</h2>

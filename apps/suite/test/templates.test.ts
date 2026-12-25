@@ -63,9 +63,13 @@ describe("suite template creation through real app models", () => {
   });
   it.each([
     "docs-meeting-notes",
-    "docs-project-brief",
+    "docs-project-plan",
     "docs-letter",
-    "docs-resume",
+    "docs-cv",
+    "docs-report",
+    "docs-weekly-update",
+    "docs-event-plan",
+    "docs-recipe",
   ])("imports %s as a real editable document", async (id) => {
     const href = await createFromTemplate(session, builtin(id));
     expect(href).toMatch(/^\/docs\/d\//);
