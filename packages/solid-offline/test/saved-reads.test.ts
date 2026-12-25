@@ -374,6 +374,7 @@ it('works from the network alone when the device refuses its storage', async () 
     subscribe: async () => subscription,
   } as unknown as NotificationsClient);
   await cache.start();
+  await cache.start();
   expect(await (await cache.fetch(url, fresh)).text()).toBe('note');
   expect((await cache.fetch(url, { method: 'PUT', body: 'x' })).ok).toBe(true);
   expect((await cache.fetch(url, { method: 'DELETE' })).ok).toBe(true);
@@ -930,7 +931,9 @@ it('asks again before the first change when the server could not be asked on sta
   h.fetch.mockImplementation(async () => new Response(null, { status: 503 }));
   await h.away.start();
   await vi.waitFor(() =>
-    expect(h.fetch.mock.calls.map(([input]) => (input as Request).url)).toContain(h.folder),
+    expect(h.fetch.mock.calls.map(([input]) => (input as Request).url)).toContain(
+      `${h.folder}.rules`,
+    ),
   );
   await expect(h.away.compared()).rejects.toThrow(TypeError);
   h.fetch.mockImplementation(answer);
