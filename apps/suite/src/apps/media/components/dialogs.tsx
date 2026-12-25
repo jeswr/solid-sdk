@@ -31,11 +31,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
 import { itemHref } from "../lib/links";
-import { progressUnitFor } from "../lib/progress";
+import { progressUnitFor, progressWords } from "../lib/progress";
 import {
   againEntry,
+  entryPatch,
   isOpen,
   knownWork,
   localMediaDate,
@@ -59,6 +59,7 @@ import {
   saveError,
   WorkFields,
 } from "./fields";
+import { useLeaving } from "./leaving";
 import { StarInput } from "./stars";
 
 /**
@@ -91,23 +92,13 @@ export function FormDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [typed, setTyped] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const leave = () => {
-    if (saving) return;
-    if (typed || changed) setAsking(true);
-    else onClose();
-  };
-  useBackLayer(true, leave);
-  useBackLayer(asking, () => setAsking(false));
+  const { asking, onOpenChange, question } = useLeaving({
+    entered: typed || changed,
+    saving,
+    onClose,
+  });
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (open) return;
-        if (asking) setAsking(false);
-        else leave();
-      }}
-    >
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         className="media-dialog"
         {...(description ? {} : { "aria-describedby": undefined })}
@@ -143,17 +134,7 @@ export function FormDialog({
             </p>
           )}
           {offline && <p role="status">You're offline. Reconnect to save this.</p>}
-          {asking && (
-            <div role="alert" className="media-dialog-actions media-dialog-ask">
-              <p>Discard what you entered?</p>
-              <Button variant="destructive" onClick={onClose}>
-                Discard
-              </Button>
-              <Button variant="outline" autoFocus onClick={() => setAsking(false)}>
-                Keep editing
-              </Button>
-            </div>
-          )}
+          {question}
           <div className="media-dialog-actions" hidden={asking}>
             {/* First in the document so that Enter in any field uses it. */}
             <Button type="submit" value="save" disabled={offline || saving || asking}>
@@ -168,6 +149,40 @@ export function FormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+/** A text about the item, which starts from the one that is there when a title is found. */
+function useWritten(
+  field: "review" | "privateNote",
+  updating: MediaRecord | undefined,
+): {
+  /** What saving it changes; nothing where it was left alone. */
+  given: Pick<Partial<MediaEntry>, "review" | "privateNote">;
+  clear: () => void;
+  props: Pick<ComponentProps<typeof ReviewField>, "value" | "onChange" | "hint" | "note">;
+} {
+  /** What was typed, and the item whose own text that started from. */
+  const [written, setWritten] = useState<{ text: string; from: string | undefined }>();
+  const there = updating?.data[field];
+  const text = written?.text.trim() || undefined;
+  /** Written before the item was found, so its own text was never shown here. */
+  const beside = !!there && !!text && written?.from !== updating?.id;
+  // A text that was shown can be cleared; one that wasn't stays.
+  const counts = written && (text || (updating && written.from === updating.id));
+  return {
+    given: counts ? { [field]: beside ? `${there}\n\n${text}` : text } : {},
+    clear: () => setWritten(undefined),
+    props: {
+      note: field === "privateNote",
+      value: written?.text ?? there ?? "",
+      onChange: (event) => {
+        const { value } = event.target;
+        setWritten((before) => ({ text: value, from: before ? before.from : updating?.id }));
+      },
+      hint: beside
+        ? `Added after the ${field === "review" ? "review" : "note"} that is there.`
+        : undefined,
+    },
+  };
 }
 function ReviewField({
   hint,
@@ -207,26 +222,31 @@ function ReviewField({
   );
 }
 
+/** What adding came to: a new item, a change to one that was there, or nothing that was new. */
+export type AddOutcome = "added" | "updated" | "unchanged";
 /** Adding asks for a name; everything else has an answer already or can wait. */
 export function AddDialog({
   initialKind,
   initialTitle = "",
   initialStatus = "want",
+  listTitle,
   onClose,
   onSave,
-  onAdded,
-  onUpdated,
+  onSaved,
+  onUse,
 }: {
   initialKind: MediaKind;
   initialTitle?: string;
   initialStatus?: MediaStatus;
+  /** The list that it goes on as well. */
+  listTitle?: string | undefined;
   onClose: () => void;
-  /** A new item was saved and the form closes. A change to one that was there says so itself. */
-  onAdded?: (entry: MediaEntry) => void;
-  /** It was on the shelf already and got what was typed. */
-  onUpdated?: (entry: MediaEntry) => void;
+  /** After each save. `more`: the form stays open for another one. */
+  onSaved?: (record: MediaRecord, how: AddOutcome, more: boolean) => void;
+  /** For a list: takes the item that is on the shelf as it is. */
+  onUse?: ((record: MediaRecord) => void) | undefined;
   /** The same attempt is passed again when a save is retried, so nothing is added twice. */
-  onSave: (entry: MediaEntry, attempt: object) => Promise<void>;
+  onSave: (entry: MediaEntry, attempt: object) => Promise<MediaRecord>;
 }) {
   const { records, changeWithUndo } = useMediaApp();
   const id = useId();
@@ -236,8 +256,6 @@ export function AddDialog({
   const [rating, setRating] = useState<number>();
   /** The creator and year typed so far, which tell works of the same name apart. */
   const [facts, setFacts] = useState<WorkFacts>({});
-  /** What was typed as a review, and the item whose own review that started from. */
-  const [review, setReview] = useState<{ text: string; from: string | undefined }>();
   const [added, setAdded] = useState("");
   const [more, setMore] = useState(false);
   /** The page of the book that was looked up. */
@@ -262,26 +280,16 @@ export function AddDialog({
     // Not while it is still being typed.
     setFacts({ creator: text("creator"), year: year && year >= 1000 ? year : undefined });
   };
-  const notes = updating?.data.review;
-  /** Written before the item was found, so its own notes were never shown here. */
-  const beside = !!notes && !!review?.text.trim() && review.from !== updating?.id;
-  const reviewField = (saving: boolean) => (
-    <ReviewField
-      disabled={saving}
-      value={review?.text ?? notes ?? ""}
-      onChange={(event) => {
-        const text = event.target.value;
-        setReview((typed) => ({ text, from: typed ? typed.from : updating?.id }));
-      }}
-      hint={beside && !saving ? "Added after the notes that are there." : undefined}
-    />
-  );
+  const review = useWritten("review", updating);
+  const note = useWritten("privateNote", updating);
+  const reviewField = (saving: boolean) => <ReviewField disabled={saving} {...review.props} />;
   const length = unit && (
     <LengthField kind={kind} value={total} onChange={(event) => setTotal(event.target.value)} />
   );
   return (
     <FormDialog
-      title="Add to your shelf"
+      title={listTitle ? `Add to '${listTitle}'` : "Add to your shelf"}
+      {...(listTitle ? { description: "It goes on your shelf as well." } : {})}
       save="Add"
       changed={rating !== undefined || (!!title.trim() && title !== initialTitle)}
       formRef={formElement}
@@ -308,11 +316,9 @@ export function AddDialog({
           started: started ?? (status === "in-progress" ? today : undefined),
           finished,
           rating: status === "want" ? undefined : rating,
-          privateNote: text("privateNote"),
           ...counts,
           progressUnit: counted ? unit : undefined,
         };
-        const written = review?.text.trim() || undefined;
         const found = kind === "book" ? await cover.keep(title.trim()) : undefined;
         const given = Object.fromEntries(
           Object.entries({
@@ -323,48 +329,62 @@ export function AddDialog({
         ) as Partial<MediaEntry>;
         // The same people, however they were typed.
         if (already?.data.creator) delete given.creator;
-        let entry: MediaEntry;
+        let saved: MediaRecord | undefined;
+        let how: AddOutcome = "added";
         if (updating) {
           const { data } = updating;
           // What is being read isn't put back on the list by the choice that the form opens with.
           const next = status === "want" ? data.status : status;
           if (data.origin) delete given.origin;
           if (data.started && !started) delete given.started;
-          if (beside) given.review = `${notes}\n\n${written}`;
-          // Notes that were shown can be cleared; those that weren't stay.
-          else if (review && (written || review.from === updating.id)) given.review = written;
-          // What was noted before stays, with this after it.
-          if (given.privateNote && data.privateNote)
-            given.privateNote = `${data.privateNote}\n\n${given.privateNote}`;
-          const patch = { ...given, status: next };
-          entry = validateEntry({ ...data, ...patch }, data);
-          await cover.saveWith(() => changeWithUndo(updating, patch, `Updated ${data.title}`));
+          const patch: Partial<MediaEntry> = {
+            // The place reached in one season says nothing about another.
+            ...(data.season !== undefined && counts.season && counts.season !== data.season
+              ? { progress: 0, progressTotal: undefined }
+              : {}),
+            ...given,
+            ...review.given,
+            ...note.given,
+            status: next,
+          };
+          const entry = validateEntry({ ...data, ...patch }, data);
+          how = Object.keys(entryPatch(data, entry)).length ? "updated" : "unchanged";
+          if (how === "updated")
+            await cover.saveWith(() => changeWithUndo(updating, patch, `Updated ${data.title}`));
+          saved = updating;
         } else {
-          entry = validateEntry(
+          const entry = validateEntry(
             {
               title,
               kind,
               // The rest of what is known of it, so that both times stand together on the shelf.
               ...(already ? knownWork(already) : {}),
               ...given,
-              review: written,
+              ...review.given,
+              ...note.given,
               status,
               source: "Manual",
             },
             {},
           );
-          await cover.saveWith(() => onSave(entry, attempt.current));
+          await cover.saveWith(async () => {
+            saved = await onSave(entry, attempt.current);
+          });
         }
         attempt.current = {};
-        if (submitter !== "another") {
-          (updating ? onUpdated : onAdded)?.(entry);
-          return onClose();
-        }
-        setAdded(`${updating ? "Updated" : "Added"} ${title.trim()}.`);
+        const more = submitter === "another";
+        if (saved) onSaved?.(saved, how, more);
+        if (!more) return onClose();
+        setAdded(
+          how === "unchanged"
+            ? `${title.trim()} is on your shelf already.`
+            : `${how === "updated" ? "Updated" : "Added"} ${title.trim()}.`,
+        );
         setTitle("");
         setRating(undefined);
         setFacts({});
-        setReview(undefined);
+        review.clear();
+        note.clear();
         setOrigin(undefined);
         setTotal("");
         setRound((value) => value + 1);
@@ -395,15 +415,34 @@ export function AddDialog({
           </datalist>
           {/* While it is being saved, the item that is found is the one being added. */}
           {already && !saving ? (
-            <p className="media-small" role="status">
+            <div className="media-small" role="status">
               Already on your shelf:{" "}
               <Link href={itemHref(already)} onClick={onClose}>
                 {already.data.title}
               </Link>
               {updating
-                ? `, ${statusLabel(already.data.status, already.data.kind).toLocaleLowerCase()}. This updates it.`
+                ? `, ${[
+                    statusLabel(already.data.status, already.data.kind).toLocaleLowerCase(),
+                    progressWords(already.data),
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}. This updates it.`
                 : ". Adding it again logs it another time."}
-            </p>
+              {onUse && !updating && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="media-use"
+                  onClick={() => {
+                    onUse(already);
+                    onClose();
+                  }}
+                >
+                  Put that one on the list
+                </Button>
+              )}
+            </div>
           ) : (
             added && (
               <p className="media-small" role="status">
@@ -508,7 +547,7 @@ export function AddDialog({
                 />
               )}
               {status !== "finished" && reviewField(saving)}
-              <ReviewField note disabled={saving} />
+              <ReviewField disabled={saving} {...note.props} />
             </div>
           </details>
         </>

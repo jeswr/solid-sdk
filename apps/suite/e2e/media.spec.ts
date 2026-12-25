@@ -317,6 +317,112 @@ test("what was typed is kept when a tap or Back would close the form", async ({ 
   await expect(page).toHaveURL(/\/media$/);
 });
 
+test("with the keyboard open on a phone, saving stays in view in every form", async ({ page }) => {
+  test.slow();
+  await page.setViewportSize(PHONE);
+  /** The keyboard lies over the page, as in Safari, or makes it shorter, as in some apps. */
+  const keyboard = async (way: "over" | "shorter" | "closed") => {
+    await page.setViewportSize(way === "shorter" ? { width: 390, height: 450 } : PHONE);
+    await page.evaluate(
+      (height) => {
+        const view = window.visualViewport as VisualViewport;
+        Object.defineProperty(view, "height", { configurable: true, get: () => height });
+        view.dispatchEvent(new Event("resize"));
+      },
+      way === "closed" ? PHONE.height : 450,
+    );
+  };
+  const dialog = page.getByRole("dialog");
+  /** Every field in turn, with the button that saves in view and not over the field. */
+  const reachable = async (save: string) => {
+    const button = dialog.getByRole("button", { name: save, exact: true });
+    for (const way of ["over", "shorter"] as const) {
+      const fields = dialog.locator("input:not([type=radio], [type=file]), textarea");
+      for (let index = 0; index < (await fields.count()); index++) {
+        const field = fields.nth(index);
+        if (!(await field.isVisible())) continue;
+        await field.focus();
+        await keyboard(way);
+        await expect(async () => {
+          const at = await button.boundingBox();
+          const typing = await field.boundingBox();
+          expect(at && at.y + at.height).toBeLessThanOrEqual(450);
+          expect(at?.y).toBeGreaterThanOrEqual(0);
+          expect(typing?.y).toBeGreaterThanOrEqual(0);
+          expect(typing?.y).toBeLessThan(at?.y as number);
+        }).toPass({ timeout: 5_000 });
+        await keyboard("closed");
+      }
+    }
+  };
+  const leave = async () => {
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  };
+  await open(page);
+  await page.getByRole("button", { name: "Add item" }).first().click();
+  await dialog.getByRole("radio", { name: "TV series" }).check();
+  await dialog.getByRole("radio", { name: "Watching" }).check();
+  await dialog.getByText("More details").click();
+  await reachable("Add");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.getByRole("button", { name: "Finished Night Ferry" }).click();
+  await reachable("Save");
+  await leave();
+  await page.locator("#shelf").getByRole("link", { name: "Paper Moons" }).first().click();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await reachable("Save");
+  await leave();
+  await page.getByRole("button", { name: "Add to list" }).click();
+  await dialog.getByRole("button", { name: "New list" }).click();
+  await reachable("Done");
+  // The name of a list used to be lost when Back closed the form.
+  await dialog.getByLabel("Name of the new list").fill("Half a name");
+  await page.goBack();
+  await expect(dialog.getByText("Discard what you entered?")).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(dialog.getByLabel("Name of the new list")).toHaveValue("Half a name");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await open(page, "/media/lists");
+  await page.getByRole("button", { name: "New list" }).first().click();
+  await reachable("Create");
+  await leave();
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /To watch with Bob/ })
+    .click();
+  await menu(page, "The Last Lighthouse", "Add a note");
+  await reachable("Save");
+});
+
+test("single keys add, edit, finish and list, and are named under ?", async ({ page }) => {
+  await open(page);
+  const dialog = page.getByRole("dialog");
+  await page.keyboard.press("c");
+  await expect(dialog.getByLabel("Title", { exact: true })).toBeFocused();
+  // In a form they are letters.
+  await page.keyboard.type("celf");
+  await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("celf");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("article").getByRole("link", { name: "Night Ferry" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Night Ferry" })).toBeVisible();
+  for (const [key, name] of [
+    ["e", "Edit details"],
+    ["l", "Add to a list"],
+    ["f", "Finished Night Ferry"],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole("dialog", { name })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+  await page.keyboard.press("?");
+  for (const label of ["Add item", "Edit details", "Add to a list", "Mark as finished"])
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+});
+
 test("a book is filled in from Open Library, only once that is allowed", async ({ page }) => {
   const asked: { url: string; headers: Record<string, string> }[] = [];
   let down = true;
@@ -512,7 +618,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await dialog.getByRole("radio", { name: "Reading" }).check();
   await dialog.getByText("More details").click();
   await dialog.getByLabel("Author").fill("Mara Quill");
-  await dialog.getByLabel("Review and notes").fill("Slow start.");
+  await dialog.getByLabel("Review", { exact: true }).fill("Slow start.");
   await save();
 
   // The notes used to be replaced without having been shown.
@@ -520,7 +626,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await dialog.getByRole("radio", { name: "Book" }).check();
   await expect(dialog.getByText("reading. This updates it.")).toBeVisible();
   await dialog.getByRole("radio", { name: "Finished" }).check();
-  const notes = dialog.getByLabel("Review and notes");
+  const notes = dialog.getByLabel("Review", { exact: true });
   await expect(notes).toHaveValue("Slow start.");
   await accessible(page);
   await notes.fill("Slow start. Great end.");
@@ -537,7 +643,7 @@ test("adding a title that is under way shows its notes, says what it does, and c
   await page.getByRole("button", { name: "Undo" }).first().click();
   await saved(page);
   await book.click();
-  await expect(page.getByLabel("Review and notes")).toHaveValue("Slow start.", opened);
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue("Slow start.", opened);
   await expect(page.getByRole("radio", { name: "Reading" })).toBeChecked();
 });
 

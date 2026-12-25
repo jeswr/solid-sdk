@@ -400,10 +400,12 @@ export function ItemView({
           </dl>
         )}
         <div className="media-item-actions">
-          <Button variant="outline" disabled={offline} onClick={() => addToLists([record])}>
-            <ListPlus size={16} aria-hidden="true" />
-            Add to list
-          </Button>
+          {!lists.unsupported && (
+            <Button variant="outline" disabled={offline} onClick={() => addToLists([record])}>
+              <ListPlus size={16} aria-hidden="true" />
+              Add to list
+            </Button>
+          )}
           <Button variant="outline" disabled={offline} onClick={onEdit}>
             <Pencil size={16} aria-hidden="true" />
             Edit details

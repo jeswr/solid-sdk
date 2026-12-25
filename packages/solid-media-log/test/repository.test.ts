@@ -75,6 +75,7 @@ for (const protocol of ["solid", "lws"] as const)
         incomplete: false,
         skipped: [],
         lists: [],
+        ...(protocol === "lws" ? { listsUnsupported: true } : {}),
       });
       const saved = await repo.save(entry);
       expect(saved.url).toBeTruthy();

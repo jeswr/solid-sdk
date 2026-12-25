@@ -451,6 +451,8 @@ it.each([
     finished: "2026-11-09",
     rating: 4.5,
     review: "A favourite",
+    // It keeps its place by when it was last changed until now.
+    added: expect.any(String),
   });
   expect(updated.etag).not.toBe(record.etag);
   expect(
@@ -850,5 +852,50 @@ it("reads the lists with the shelf", async () => {
   const store = new MediaStore(async () => repo, { reading: () => read });
   vi.mocked(repo.load).mockResolvedValue({ records: [], incomplete: false, lists: [] });
   await store.load();
-  expect(read).toHaveBeenCalledWith([]);
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({ lists: [] }));
+});
+
+// Entries from before the day of adding was kept jumped to the front after any change.
+it("keeps when an older entry was added, as far as that is known, through a change and an undo", async () => {
+  const { repo, store } = await ready();
+  const modified = "2025-03-01T10:00:00.000Z";
+  const old: MediaRecord = { ...original, modified };
+  vi.mocked(repo.load).mockResolvedValue({ records: [old], incomplete: false });
+  await store.load();
+  await store.change(old.id, { rating: 5 });
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({ rating: 5, added: modified });
+  await store.load();
+  await store.restore(await store.remove(old));
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({ added: modified });
+});
+it("takes the private note and length from an import that finishes an item", async () => {
+  const { repo, store } = await ready();
+  const wanted: MediaRecord = {
+    ...original,
+    data: { title: "Tide", kind: "book", status: "want" },
+  };
+  vi.mocked(repo.load).mockResolvedValue({ records: [wanted], incomplete: false });
+  await store.load();
+  await store.importEntries([
+    {
+      title: "Tide",
+      kind: "book",
+      status: "finished",
+      finished: "2026-01-02",
+      privateNote: "From Sam",
+      progressTotal: 200,
+      progressUnit: "page",
+    },
+  ]);
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({
+    status: "finished",
+    privateNote: "From Sam",
+    progressTotal: 200,
+  });
+});
+
+it("answers with the item as it is when nothing about it was changed", async () => {
+  const { repo, store } = await ready();
+  expect(await store.save({ ...entry }, original)).toBe(original);
+  expect(repo.save).not.toHaveBeenCalled();
 });

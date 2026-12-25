@@ -1,6 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { MediaList, MediaListItem, MediaRecord } from "@jeswr/solid-media-log";
+import {
+  type MediaList,
+  MediaListChangedError,
+  type MediaListItem,
+  type MediaRecord,
+} from "@jeswr/solid-media-log";
 import {
   Button,
   Dialog,
@@ -13,12 +18,12 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { Check, Plus } from "lucide-react";
-import { useId, useState } from "react";
-import { useBackLayer } from "@/shell/lib/back-layer";
+import { useId, useRef, useState } from "react";
 import { collections, listsWith, missingFrom, viewList } from "../lib/lists";
 import { useMediaApp } from "../state/media-context";
 import { FormDialog } from "./dialogs";
 import { Field, formReader } from "./fields";
+import { useLeaving } from "./leaving";
 import { listError } from "./list-actions";
 
 function LongText({
@@ -65,6 +70,9 @@ export function ListDetailsDialog({
   onCreated: (list: MediaList) => void;
 }) {
   const { listActions } = useMediaApp();
+  const attempt = useRef({});
+  // Compared with when saving, as another device may change the same list meanwhile.
+  const before = useRef(list?.data);
   return (
     <FormDialog
       title={list ? "Edit list" : "New list"}
@@ -74,8 +82,29 @@ export function ListDetailsDialog({
         const { text } = formReader(form);
         const title = text("title") ?? "";
         const description = text("description");
-        if (list) await listActions.edit(list, [{ kind: "details", title, description }]);
-        else onCreated(await listActions.create({ title, description }));
+        const was = before.current;
+        if (list && was) {
+          const { title: named, description: described } = was;
+          // Only what was changed here, so that the other keeps what another device made of it.
+          const changes = {
+            ...(title !== named ? { title } : {}),
+            ...((description ?? "") !== (described ?? "") ? { description } : {}),
+          };
+          if (Object.keys(changes).length)
+            await listActions
+              .edit(list, [
+                {
+                  kind: "details",
+                  ...changes,
+                  before: { title: named, description: described },
+                },
+              ])
+              .catch((error: unknown) => {
+                // Saving again is meant to replace what is there now.
+                if (error instanceof MediaListChangedError) before.current = error.current;
+                throw error;
+              });
+        } else onCreated(await listActions.create({ title, description }, [], attempt.current));
         onClose();
       }}
     >
@@ -110,6 +139,7 @@ export function ListNoteDialog({
   onClose: () => void;
 }) {
   const { listActions } = useMediaApp();
+  const before = useRef(item.note);
   return (
     <FormDialog
       title={`Note on ${title}`}
@@ -117,7 +147,14 @@ export function ListNoteDialog({
       onClose={onClose}
       onSubmit={async (form) => {
         const note = formReader(form).text("note");
-        await listActions.edit(list, [{ kind: "note", id: item.id, note }]);
+        if ((note ?? "") !== (before.current ?? ""))
+          await listActions
+            .edit(list, [{ kind: "note", id: item.id, note, before: { note: before.current } }])
+            .catch((error: unknown) => {
+              if (error instanceof MediaListChangedError)
+                before.current = error.current.items.find(({ id }) => id === item.id)?.note;
+              throw error;
+            });
         onClose();
       }}
     >
@@ -147,7 +184,8 @@ export function AddToListDialog({
   const [said, setSaid] = useState("");
   const [error, setError] = useState("");
   const [begun, setBegun] = useState(false);
-  useBackLayer(true, onClose);
+  const attempt = useRef({});
+  const { asking, onOpenChange, question } = useLeaving({ entered: !!name.trim(), onClose });
   const one = chosen.length === 1 ? chosen[0] : undefined;
   const what = one ? one.data.title : `${chosen.length} titles`;
   const shown = collections(lists.lists);
@@ -166,14 +204,15 @@ export function AddToListDialog({
   };
   const create = () =>
     run("new", async () => {
-      const list = await listActions.create({ title: name }, chosen);
+      const list = await listActions.create({ title: name }, chosen, attempt.current);
+      attempt.current = {};
       setName("");
       setBegun(false);
       return `Added ${what} to '${list.data.title}'`;
     });
   const making = begun || !shown.length;
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="media-dialog">
         <DialogHeader>
           <DialogTitle>Add to a list</DialogTitle>
@@ -263,8 +302,9 @@ export function AddToListDialog({
         <p role="status" className="media-small media-list-said">
           {busy ? "Saving…" : said}
         </p>
-        <div className="media-dialog-actions">
-          <Button onClick={onClose}>Done</Button>
+        {question}
+        <div className="media-dialog-actions" hidden={asking}>
+          <Button onClick={() => onOpenChange(false)}>Done</Button>
         </div>
       </DialogContent>
     </Dialog>

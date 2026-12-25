@@ -228,11 +228,27 @@ function mergeDuplicates(
     if (!target) continue;
     target.rating ??= entry.rating;
     target.review ??= entry.review;
+    Object.assign(target, missingDetails(target, entry));
     target.added ??= entry.added;
   }
   return kept;
 }
 
+/** What another record of the same time through a work says that this one doesn't. */
+export function missingDetails(target: MediaEntry, entry: MediaEntry): Partial<MediaEntry> {
+  const { privateNote, season, progressTotal, progressUnit } = entry;
+  return {
+    ...(privateNote && !target.privateNote ? { privateNote } : {}),
+    ...(season !== undefined && target.season === undefined ? { season } : {}),
+    // A length below the place that was reached is of another edition.
+    ...(progressTotal !== undefined &&
+    target.progressTotal === undefined &&
+    (target.progressUnit === undefined || target.progressUnit === progressUnit) &&
+    (target.progress ?? 0) <= progressTotal
+      ? { progressTotal, progressUnit }
+      : {}),
+  };
+}
 function date(raw: string | undefined): string | undefined {
   if (!raw?.trim()) return undefined;
   const parts = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(raw.trim());

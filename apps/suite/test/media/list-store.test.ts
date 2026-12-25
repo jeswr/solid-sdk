@@ -2,6 +2,7 @@
 import {
   editMediaList,
   type MediaList,
+  MediaListChangedError,
   type MediaListData,
   type MediaListEdit,
   MediaListGoneError,
@@ -50,7 +51,7 @@ function pod(...lists: MediaList[]) {
     }),
   };
   const store = new ListStore(async () => repository);
-  store.reading()([...held.values()]);
+  store.reading()({ lists: [...held.values()] });
   const names = (url = `${root}a`) =>
     store
       .getSnapshot()
@@ -93,12 +94,29 @@ describe("the lists that are open", () => {
     await expect(unnamed).rejects.toThrow("Enter a name");
     expect(repository.editList).not.toHaveBeenCalled();
   });
+  // Renaming on a phone threw away the description that was written on a laptop.
+  it("shows what another device made of a list before that is replaced", async () => {
+    const { store, held } = pod(list());
+    held.set(`${root}a`, list("a", { description: "Theirs" }));
+    const edit = (was: string | undefined) =>
+      store.edit(`${root}a`, [
+        { kind: "details", description: "Mine", before: { title: "Sundays", description: was } },
+      ]);
+    await expect(edit(undefined)).rejects.toThrow(MediaListChangedError);
+    expect(store.getSnapshot().lists[0]?.data.description).toBe("Theirs");
+    await edit("Theirs");
+    expect(store.getSnapshot().lists[0]?.data.description).toBe("Mine");
+  });
   it("lets go of a list that another device deleted", async () => {
     const { store, held } = pod(list());
     held.clear();
     await expect(store.edit(`${root}a`, [])).rejects.toThrow(MediaListGoneError);
     expect(store.getSnapshot().lists).toEqual([]);
     await expect(store.edit(`${root}a`, [])).rejects.toThrow(MediaListGoneError);
+    const again = pod(list());
+    again.repository.removeList.mockRejectedValueOnce(new MediaListGoneError());
+    await expect(again.store.remove(`${root}a`)).rejects.toThrow(MediaListGoneError);
+    expect(again.store.getSnapshot().lists).toEqual([]);
   });
   it("makes, deletes and puts back a list", async () => {
     const { store } = pod();
@@ -114,15 +132,21 @@ describe("the lists that are open", () => {
     const { store, names } = pod(list());
     const before = store.reading();
     const saving = store.edit(`${root}a`, [add("z")]);
-    before([list()]);
+    before({ lists: [list()] });
     expect(names()).toEqual(["x", "y", "z"]);
     const during = store.reading();
     await saving;
-    during([list()]);
+    during({ lists: [list()] });
     expect(names()).toEqual(["x", "y", "z"]);
-    store.reading()(undefined);
+    store.reading()({});
     expect(store.getSnapshot()).toMatchObject({ unavailable: true, lists: [{ url: `${root}a` }] });
-    store.reading()([]);
+    // One that couldn't be read just now stays as it was, beside those that were.
+    store.reading()({ lists: [list("b")], listsIncomplete: true });
+    expect(store.getSnapshot()).toMatchObject({
+      unavailable: true,
+      lists: [{ url: `${root}a` }, { url: `${root}b` }],
+    });
+    store.reading()({ lists: [] });
     expect(store.getSnapshot()).toMatchObject({ unavailable: false, lists: [] });
   });
 });
@@ -145,6 +169,26 @@ describe("the order for what is next", () => {
     expect(order(store)).toEqual([`${root}up-next#x`, `${root}up-next#y`]);
     expect(repository.createList).toHaveBeenCalledTimes(1);
     expect(repository.editList).toHaveBeenCalledTimes(1);
+  });
+  // One such change stayed among those being saved, and nothing about lists worked any more.
+  it("refuses what can't be kept without holding up anything else", async () => {
+    const { store, repository, names } = pod(list(), list("up-next", { purpose: "up-next" }));
+    const unsaved = () => [
+      { kind: "add" as const, items: [{ id: "new:1#item", item: "new:1", name: "New" }] },
+    ];
+    await expect(store.editUpNext(unsaved)).rejects.toThrow("can't be put on a list yet");
+    expect(store.getSnapshot().saving).toBe(0);
+    await store.edit(`${root}a`, [add("z")]);
+    expect(names()).toEqual(["x", "y", "z"]);
+    // A change that no longer fits, because the list it was for has changed, isn't shown.
+    const [first, second] = [
+      store.edit(`${root}a`, [{ kind: "details", title: "New" }]),
+      store.edit(`${root}a`, [{ kind: "details", title: "Mine", before: { title: "New" } }]),
+    ];
+    repository.editList.mockRejectedValueOnce(new Error("Offline"));
+    await expect(first).rejects.toThrow("Offline");
+    await expect(second).rejects.toThrow(MediaListChangedError);
+    expect(store.getSnapshot().lists[0]?.data.title).toBe("Sundays");
   });
   it("is begun again when another device deleted it, and otherwise says what went wrong", async () => {
     const { store, held, repository } = pod(list("up-next", { purpose: "up-next" }));

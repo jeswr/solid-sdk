@@ -6,6 +6,7 @@ import {
   type MediaListItem,
   type MediaRecord,
   mediaImportKey,
+  mediaUrl,
   mediaWorkIri,
   newListItem,
 } from "@jeswr/solid-media-log";
@@ -153,6 +154,8 @@ export function upNext(
     });
   return [...placed, ...later];
 }
+/** Whether it has an address yet: what is still being saved for the first time can't be on a list. */
+export const canBeListed = (record: MediaRecord) => !!mediaUrl(mediaWorkIri(record));
 /**
  * Moves something in the order for what is next. `shown` is the part of the order that the person
  * sees, such as only books; it is put after the one that comes before it there. What stands above
@@ -167,7 +170,7 @@ export function moveUpNext(
 ): ((url: string) => MediaListEdit[]) | undefined {
   const moved = shown[from];
   const rest = shown.filter((record) => record !== moved);
-  if (!moved || from === to) return undefined;
+  if (!moved || from === to || !canBeListed(moved)) return undefined;
   const next = order.filter((record) => record !== moved);
   const before = rest[to - 1];
   const place = before
@@ -177,8 +180,10 @@ export function moveUpNext(
   const works = workIndex(order);
   const listed = new Set(list?.items.flatMap(({ item }) => works.get(item) ?? []));
   const last = Math.max(place, listed.size - 1);
-  const added = next.slice(0, last + 1).filter((record) => !listed.has(record));
-  const previous = next[place - 1];
+  const added = next
+    .slice(0, last + 1)
+    .filter((record) => !listed.has(record) && canBeListed(record));
+  const previous = next.slice(0, place).findLast(canBeListed);
   const name = (record: MediaRecord) => {
     const names = workIndex([record]);
     return list?.items.find(({ item }) => names.has(item))?.item ?? mediaWorkIri(record);

@@ -31,7 +31,7 @@ import { StarInput } from "../../src/apps/media/components/stars";
 import { YearView } from "../../src/apps/media/components/year-view";
 import { readFilters } from "../../src/apps/media/lib/view";
 import { useMediaApp } from "../../src/apps/media/state/media-context";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(() => {
   cleanup();
@@ -291,7 +291,7 @@ describe("rating", () => {
 
 describe("adding and finishing", () => {
   it("adds from a title alone, then another, and reuses an attempt only for a retry", async () => {
-    const save = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Offline"));
+    const save = vi.fn(savedRecord).mockRejectedValueOnce(new Error("Offline"));
     const close = vi.fn();
     render(within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={save} />));
     const title = screen.getByLabelText<HTMLInputElement>("Title");
@@ -324,7 +324,7 @@ describe("adding and finishing", () => {
           initialKind="film"
           initialTitle="the copper shore"
           onClose={noop}
-          onSave={async () => {}}
+          onSave={savedRecord}
         />,
       ),
     );

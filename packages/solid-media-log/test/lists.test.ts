@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   editMediaList,
   MAX_LIST_ITEMS,
+  MediaListChangedError,
   type MediaListData,
   type MediaListEdit,
   type MediaListItem,
@@ -95,6 +96,25 @@ describe("changes to a list", () => {
     ]);
     expect(plain).toMatchObject({ title: "Sundays", description: undefined });
     expect(plain.items[0]?.note).toBeUndefined();
+  });
+  // Renaming on one device threw away the description that another had written.
+  it("refuses to replace a text that another device changed since, and only then", () => {
+    const now = { ...list("a"), title: "Sundays", description: "Theirs" };
+    const before = { title: "Sundays", description: undefined };
+    const details = (edit: { title?: string; description?: string }) => () =>
+      editMediaList(now, [{ kind: "details", before, ...edit }]);
+    expect(details({ title: "Rainy Sundays" })()).toMatchObject({
+      title: "Rainy Sundays",
+      description: "Theirs",
+    });
+    expect(details({ description: "Mine" })).toThrow(MediaListChangedError);
+    expect(details({ description: "Theirs" })().description).toBe("Theirs");
+    const id = now.items[0]?.id as string;
+    const noted = editMediaList(now, [{ kind: "note", id, note: "Theirs" }]);
+    const note = (text: string, was: string | undefined) => () =>
+      editMediaList(noted, [{ kind: "note", id, note: text, before: { note: was } }]);
+    expect(note("Mine", undefined)).toThrow("Save again");
+    expect(note("Mine", "Theirs")().items[0]?.note).toBe("Mine");
   });
   it("refuses what could not be kept", () => {
     expect(() => validateList({ ...list(), title: " " })).toThrow("Enter a name");
@@ -263,7 +283,117 @@ describe("lists in the pod", () => {
     });
     const without = await repo.load();
     expect(without.records).toHaveLength(1);
-    expect(without.lists).toBeUndefined();
+    expect(without).toMatchObject({ lists: [], listsIncomplete: true });
+    const listAll = storage.listAll.bind(storage);
+    vi.spyOn(storage, "listAll").mockImplementation((at, options) => {
+      if (at.endsWith("/lists/")) throw new StorageError("network", { url: at, method: "GET" });
+      return listAll(at, options);
+    });
+    expect(await repo.load()).not.toHaveProperty("lists");
+  });
+  // One bad file used to hide every list, for good.
+  it("reads the other lists beside a file that can't be read", async () => {
+    const { repo, storage } = repository();
+    const made = await repo.createList(make("collection", "a"));
+    const put = (name: string, body: string, contentType = "text/turtle") =>
+      storage.create(`${root}media/lists/`, body, { contentType, name });
+    await put("broken", "<#it> a ");
+    await put("stray", "Milk, eggs", "text/plain");
+    await put("long", `<#x> <#y> "${"a".repeat(2 * 1024 * 1024)}".`);
+    await put("gone", "<#x> <#y> <#z>.");
+    const readRdf = storage.readRdf.bind(storage);
+    vi.spyOn(storage, "readRdf").mockImplementation(async (at, options) => {
+      if (at.endsWith("/gone"))
+        await storage.delete(at, { ifMatch: (await storage.head(at)).etag as string });
+      return readRdf(at, options);
+    });
+    const listing = await repo.load();
+    expect(listing.lists).toEqual([made]);
+    expect(listing).not.toHaveProperty("listsIncomplete");
+    expect(listing.skipped?.map(({ url: at }) => at.split("/").at(-1)).sort()).toEqual([
+      "broken",
+      "long",
+      "stray",
+    ]);
+  });
+  // It was saved, and could then never be opened again.
+  it("refuses a list that would be too long to read", async () => {
+    const { repo } = repository();
+    const names = Array.from({ length: 110 }, (_, index) => `n${index}`);
+    const { url: at, data } = await repo.createList(make("collection", ...names));
+    const notes = data.items.map(({ id }) => ({
+      kind: "note" as const,
+      id,
+      note: "a".repeat(20_000),
+    }));
+    await expect(repo.editList(at, notes)).rejects.toThrow("too long to save");
+    expect((await repo.load()).lists).toHaveLength(1);
+  });
+  describe("when the answer is lost", () => {
+    const lost = (method: string) => new StorageError("network", { url: root, method });
+    it("makes one list, whether the pod says so then or at the next try", async () => {
+      const { repo, storage } = repository();
+      const create = storage.create.bind(storage);
+      const readRdf = storage.readRdf.bind(storage);
+      const losing = vi.spyOn(storage, "create").mockImplementation(async (...args) => {
+        const made = await create(...args);
+        if (!args[2]?.exactUrl) return made;
+        throw lost("PUT");
+      });
+      expect((await repo.createList(make("collection", "a"))).data.items).toHaveLength(1);
+      expect((await repo.load()).lists).toHaveLength(1);
+      // Not even readable then: trying again finds it, with the name it has by now.
+      vi.spyOn(storage, "readRdf").mockRejectedValue(lost("GET"));
+      const attempt = {};
+      await expect(repo.createList(make("collection", "b"), { attempt })).rejects.toThrow();
+      vi.mocked(storage.readRdf).mockImplementation(readRdf);
+      losing.mockImplementation(create);
+      const again = (at: string) => ({ ...make("collection", "b")(at), title: "Renamed" });
+      const made = await repo.createList(again, { attempt });
+      expect(made.data).toMatchObject({ title: "Renamed", items: [{ name: "b" }] });
+      expect((await repo.load()).lists).toHaveLength(2);
+    });
+    it("takes a list that was made for made when it can't be read back", async () => {
+      const { repo, storage } = repository();
+      vi.spyOn(storage, "readRdf").mockRejectedValue(lost("GET"));
+      const made = await repo.createList(make("collection", "a"));
+      expect(made).toMatchObject({ etag: null, data: { items: [{ name: "a" }] } });
+    });
+    it("counts a change and a deletion that went through, and no other", async () => {
+      const { repo, storage } = repository();
+      const { url: at } = await repo.createList(make("collection", "a"));
+      const write = storage.write.bind(storage);
+      const rename = [{ kind: "details" as const, title: "New" }];
+      vi.spyOn(storage, "write").mockRejectedValueOnce(lost("PUT"));
+      await expect(repo.editList(at, rename)).rejects.toThrow();
+      vi.mocked(storage.write).mockImplementationOnce(async (...args) => {
+        await write(...args);
+        throw lost("PUT");
+      });
+      expect((await repo.editList(at, rename)).data.title).toBe("New");
+      const remove = storage.delete.bind(storage);
+      vi.spyOn(storage, "delete").mockRejectedValueOnce(lost("DELETE"));
+      await expect(repo.removeList(at)).rejects.toThrow();
+      vi.mocked(storage.delete).mockImplementationOnce(async (...args) => {
+        await remove(...args);
+        throw lost("DELETE");
+      });
+      const deleted = await repo.removeList(at);
+      expect((await repo.restoreList(deleted)).data.title).toBe("New");
+    });
+  });
+  it("moves within the order that another device made first", async () => {
+    const { repo } = repository();
+    await repo.createList(make("up-next", "a", "b"));
+    const moved = await repo.createList(make("up-next", "b"), {
+      edits: () => [{ kind: "move", id: item("b").item, after: null, to: 0 }],
+    });
+    expect(names(moved.data)).toEqual(["b", "a"]);
+  });
+  it("says where lists can't be kept", async () => {
+    const storage = createMemoryStorage({ root, protocol: "lws" });
+    const repo = mediaRepository(storage, index as unknown as TypeIndex, async () => true);
+    expect(await repo.load()).toMatchObject({ listsUnsupported: true });
   });
   it("writes lists only to a folder of their own that is private", async () => {
     const { repo } = repository(async () => false);

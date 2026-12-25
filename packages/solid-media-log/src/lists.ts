@@ -36,16 +36,33 @@ export interface MediaList {
  * to a list that another device changed meanwhile and both changes stay.
  */
 export type MediaListEdit =
-  | { kind: "details"; title?: string; description?: string | undefined }
+  | {
+      kind: "details";
+      title?: string;
+      description?: string | undefined;
+      /** What these were when the person began to change them, where that is to be compared. */
+      before?: Pick<MediaListData, "title" | "description">;
+    }
   /** Works that are on the list already are left where they are. */
   | { kind: "add"; items: readonly MediaListItem[]; at?: number }
   | { kind: "remove"; ids: readonly string[] }
   /** Puts it after another item, or first. `to` is its place if that item is gone. */
   | { kind: "move"; id: string; after: string | null; to: number }
-  | { kind: "note"; id: string; note: string | undefined }
+  | {
+      kind: "note";
+      id: string;
+      note: string | undefined;
+      before?: { note: string | undefined };
+    }
   /** Undoes a removal: each item goes back to the place it had. */
   | { kind: "restore"; items: readonly { at: number; item: MediaListItem }[] };
 
+/** Another device changed the same text since the person began to. `current` is how it is now. */
+export class MediaListChangedError extends TypeError {
+  constructor(readonly current: MediaListData) {
+    super("This was changed somewhere else. Your changes are still here. Save again to keep them.");
+  }
+}
 const MAX_NAME = 500;
 const MAX_TEXT = 20_000;
 /** Far more than anyone reads, and still quick to save as one file. */
@@ -87,8 +104,18 @@ export function editMediaList(data: MediaListData, edits: readonly MediaListEdit
     else items.splice(position, 0, item);
     return !same;
   };
+  /** Whether a text is neither what the person began with nor what they made of it. */
+  const other = (now?: string, before?: string, after?: string) =>
+    ![before?.trim(), after?.trim()].some((known) => (known || undefined) === (now || undefined));
   for (const edit of edits) {
     if (edit.kind === "details") {
+      const { before } = edit;
+      if (
+        before &&
+        ((edit.title !== undefined && other(next.title, before.title, edit.title)) ||
+          ("description" in edit && other(next.description, before.description, edit.description)))
+      )
+        throw new MediaListChangedError(data);
       if (edit.title !== undefined) next.title = edit.title;
       if ("description" in edit) next.description = edit.description;
     } else if (edit.kind === "add") {
@@ -107,6 +134,8 @@ export function editMediaList(data: MediaListData, edits: readonly MediaListEdit
       const item = items[position];
       if (!item) continue;
       if (edit.kind === "note") {
+        if (edit.before && other(item.note, edit.before.note, edit.note))
+          throw new MediaListChangedError(data);
         items[position] = { ...item, note: edit.note?.trim() || undefined };
         continue;
       }

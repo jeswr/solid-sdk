@@ -25,6 +25,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { changeTouches, foldersOf, groupReloads } from "@/lib/pod-reloads";
 import { privateContainerCheck } from "@/lib/private-container";
@@ -41,6 +42,7 @@ import { collections, LISTS_HREF, listHref } from "../lib/lists";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
 import {
   againEntry,
+  isOpen,
   onePerWork,
   oneSitting,
   readFilters,
@@ -50,16 +52,17 @@ import {
   shelfHref,
   shelfKind,
 } from "../lib/view";
-import { ListStore } from "../state/list-store";
+import { type ListSnapshot, ListStore } from "../state/list-store";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
 import { useMediaSearchItems } from "../state/use-search-items";
-import { AddDialog, DetailsDialog, FinishDialog } from "./dialogs";
+import { AddDialog, type AddOutcome, DetailsDialog, FinishDialog } from "./dialogs";
 import { DiaryView } from "./diary-view";
 import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
+import { useKeyboardRoom } from "./keyboard-room";
 import { listActions } from "./list-actions";
 import { AddToListDialog, ListDetailsDialog } from "./list-dialogs";
 import { ListPage, ListsView } from "./lists-view";
@@ -113,12 +116,12 @@ function useCompact() {
 const LISTS_NAMED = 8;
 function Sidebar({
   records,
-  lists,
+  lists: { lists, unsupported },
   shelf,
   create,
 }: {
   records: readonly MediaRecord[];
-  lists: readonly MediaList[];
+  lists: ListSnapshot;
   shelf: string | null;
   create: ReactNode;
 }) {
@@ -168,7 +171,7 @@ function Sidebar({
               Your year
             </Link>
           </li>
-          <li>
+          <li hidden={unsupported}>
             <Link href={LISTS_HREF} aria-current={pathname === LISTS_HREF ? "page" : undefined}>
               <List size={18} aria-hidden="true" />
               Lists
@@ -243,6 +246,7 @@ function Tracker({ session }: { session: PodSession }) {
   const router = useRouter();
   const undo = useOptionalUndo();
   const compact = useCompact();
+  useKeyboardRoom();
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
   const page = PAGES.find((name) => pathname.endsWith(`/${name}`)) ?? "shelf";
@@ -411,26 +415,25 @@ function Tracker({ session }: { session: PodSession }) {
     );
   };
   /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
-  const added = ({ title, kind: of }: MediaEntry) => {
-    const id = `media-added-${crypto.randomUUID()}`;
-    toast.success(`Added ${title}`, {
-      id,
-      action: {
-        label: "Open",
-        onClick: () => {
-          const { records } = store.getSnapshot();
-          const item = records.findLast(({ data }) => data.title === title && data.kind === of);
-          if (item) router.push(itemHref(item));
-        },
-      },
+  const added = (record: MediaRecord, how: AddOutcome) => {
+    const { title } = record.data;
+    toast.success(how === "added" ? `Added ${title}` : `${title} is on your shelf already`, {
+      id: `media-added-${crypto.randomUUID()}`,
+      action: { label: "Open", onClick: () => router.push(itemHref(latest(record))) },
     });
   };
-  const addedTo = (list: MediaList, { title, kind: of }: MediaEntry) => {
-    const { records } = store.getSnapshot();
-    const item = records.findLast(({ data }) => data.title === title && data.kind === of);
-    if (!item) return;
-    void onLists.add(list, [item]).then(
-      () => toast.success(`Added ${title} to '${list.data.title}'`),
+  /** The same entry as it is now: a change can give one from an import an address of its own. */
+  const latest = (record: MediaRecord) =>
+    store.getSnapshot().records.find(({ id }) => id === record.id) ?? record;
+  const addedTo = (list: MediaList, record: MediaRecord) => {
+    const { title } = record.data;
+    void onLists.add(list, [latest(record)]).then(
+      (count) =>
+        toast.success(
+          count
+            ? `Added ${title} to '${list.data.title}'`
+            : `${title} is on '${list.data.title}' already`,
+        ),
       () => toast.error(`${title} is on your shelf, but couldn't be put on '${list.data.title}'.`),
     );
   };
@@ -524,6 +527,23 @@ function Tracker({ session }: { session: PodSession }) {
     addForList: (list, title) => setDialog({ name: "add", title, list }),
     shelfAddress: shelfAddress.current,
   };
+  /** They are listed under "?". One letter does what the page's own button does. */
+  const shortcuts: AppShortcut[] = [
+    page === "lists" && !lists.unsupported
+      ? ["c", "New list", () => setDialog({ name: "list" }), canAdd]
+      : ["c", "Add item", add, canAdd],
+  ];
+  if (shown)
+    shortcuts.push([
+      "e",
+      "Edit details",
+      () => setDialog({ name: "details", id: shown.id }),
+      canAdd,
+    ]);
+  if (shown && !lists.unsupported)
+    shortcuts.push(["l", "Add to a list", () => context.addToLists([shown]), canAdd]);
+  if (shown && isOpen(shown.data))
+    shortcuts.push(["f", "Mark as finished", () => context.finish(shown), canAdd]);
   const job = state.importJob;
   const addButton = (className?: string) =>
     // Small screens have a round button within thumb's reach instead.
@@ -540,7 +560,7 @@ function Tracker({ session }: { session: PodSession }) {
         sidebar={
           <Sidebar
             records={state.records}
-            lists={lists.lists}
+            lists={lists}
             shelf={page === "shelf" && !importing && !filters.query ? filters.kind : null}
             create={addButton()}
           />
@@ -561,6 +581,7 @@ function Tracker({ session }: { session: PodSession }) {
         // Shown only while the sidebar, which has the same button, is closed.
         actions={addButton("suite-in-sidebar")}
       >
+        <AppShortcuts group="Media" shortcuts={shortcuts} />
         <div className="media-page" data-page={page}>
           {offline && (
             <p className="media-notice" role="status">
@@ -707,7 +728,7 @@ function Tracker({ session }: { session: PodSession }) {
           {state.skipped.length > 0 && (
             <p className="media-small" role="status">
               {state.skipped.length} {state.skipped.length === 1 ? "file" : "files"} in your media
-              folder couldn't be read as an item.
+              folder couldn't be read as an item or a list.
             </p>
           )}
           <p className="media-save-status" role="status">
@@ -717,7 +738,7 @@ function Tracker({ session }: { session: PodSession }) {
             {state.saving ? "" : said}
           </p>
         </div>
-        {compact && page === "lists" && (
+        {compact && page === "lists" && !lists.unsupported && (
           <button
             type="button"
             className="media-add"
@@ -745,14 +766,14 @@ function Tracker({ session }: { session: PodSession }) {
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
-          onAdded={(entry) => {
-            if (dialog.list) addedTo(dialog.list, entry);
-            else added(entry);
+          listTitle={dialog.list?.data.title}
+          onSaved={(record, how, more) => {
+            // What was on the shelf already goes on the list as well.
+            if (dialog.list) addedTo(dialog.list, record);
+            // A change says so itself, with its Undo, and the open form says the rest.
+            else if (how !== "updated" && !more) added(record, how);
           }}
-          // What was on the shelf already goes on the list as well.
-          onUpdated={(entry) => {
-            if (dialog.list) addedTo(dialog.list, entry);
-          }}
+          onUse={dialog.list && ((record) => addedTo(dialog.list as MediaList, record))}
         />
       )}
       {dialog?.name === "list" && (

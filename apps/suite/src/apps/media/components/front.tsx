@@ -61,6 +61,7 @@ import {
   statusPatch,
   timesFinished,
 } from "../lib/view";
+import type { ListSnapshot } from "../state/list-store";
 import { useMediaApp } from "../state/media-context";
 import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
@@ -214,17 +215,26 @@ function Choose<T extends string>({
     </div>
   );
 }
+/** Whether the order for what is next can't be read or kept, so that moving something would be lost. */
+const orderUnknown = ({ lists, unavailable, unsupported }: ListSnapshot) =>
+  unsupported || (unavailable && !upNextList(lists));
 /** What someone wants to try, in the order they give it. */
 function MyOrder({ records }: { records: readonly MediaRecord[] }) {
-  const { offline, listActions } = useMediaApp();
+  const { offline, listActions, lists } = useMediaApp();
+  const unknown = orderUnknown(lists);
   return (
     <>
       <p className="media-small media-order-hint">
-        Drag to put these in your order. What you haven't placed follows, latest addition first.
+        {lists.unsupported
+          ? "Your storage can't keep an order of your own yet. The latest addition comes first."
+          : unknown
+            ? "Couldn't read your order just now, so the latest addition comes first. Refresh to try again."
+            : "Drag to put these in your order. What you haven't placed follows, latest addition first."}
       </p>
       <Arrange
         label="Up next, in your order"
         disabled={offline}
+        fixed={unknown}
         move={(from, to) => listActions.moveNext(records, from, to)}
         items={records.map((record, index) => ({
           id: record.id,
@@ -595,7 +605,9 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
                     href={shelfHref({ kind: filters.kind, status: "want", sort: "mine" })}
                     className="media-more"
                   >
-                    {next.length > NEXT_SHOWN ? `See all ${next.length}` : "Change order"}
+                    {next.length > NEXT_SHOWN || orderUnknown(lists)
+                      ? `See all ${next.length}`
+                      : "Change order"}
                   </Link>
                 )
               }
@@ -605,6 +617,7 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
                 className="media-strip media-arrange-grid"
                 direction="across"
                 disabled={offline}
+                fixed={orderUnknown(lists)}
                 move={(from, to) => listActions.moveNext(next, from, to)}
                 items={next.slice(0, NEXT_SHOWN).map((record) => ({
                   id: record.id,

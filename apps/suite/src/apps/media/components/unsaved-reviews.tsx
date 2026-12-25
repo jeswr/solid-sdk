@@ -8,7 +8,7 @@ import { itemHref } from "../lib/links";
 import { isUnsaved, type ReviewDraft, type ReviewDrafts } from "../state/review-drafts";
 
 /** Copies the text, or shows it for copying where the browser doesn't allow that. */
-function KeepText({ text }: { text: string }) {
+function KeepText({ text, what }: { text: string; what: string }) {
   const [state, setState] = useState<"idle" | "copied" | "refused">("idle");
   return (
     <>
@@ -22,7 +22,7 @@ function KeepText({ text }: { text: string }) {
           )
         }
       >
-        {state === "copied" ? "Copied" : "Copy review"}
+        {state === "copied" ? "Copied" : `Copy ${what}`}
       </Button>
       {state === "refused" && <p className="media-other-review">{text}</p>}
     </>
@@ -50,7 +50,7 @@ function Unsaved({
         <p>
           {name} is no longer on your shelf, so your {written} it wasn't saved.
         </p>
-        <KeepText text={draft.text} />
+        <KeepText text={draft.text} what={drafts.field === "review" ? "review" : "note"} />
         <Button size="sm" variant="ghost" onClick={() => drafts.take(draft)}>
           Discard
         </Button>

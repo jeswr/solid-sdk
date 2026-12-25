@@ -12,6 +12,7 @@ import {
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {}, push: () => {} }) }));
+vi.mock("@/shell/lib/back-layer", () => ({ useBackLayer: () => {} }));
 vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
 }));
@@ -21,7 +22,7 @@ import { ItemView } from "../../src/apps/media/components/item-view";
 import { UnsavedReviews } from "../../src/apps/media/components/unsaved-reviews";
 import { listItemOf, listText, viewList } from "../../src/apps/media/lib/lists";
 import { filterMedia, readFilters } from "../../src/apps/media/lib/view";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(cleanup);
 const noop = () => {};
@@ -85,21 +86,23 @@ it("is found by its owner's search on the shelf and kept by the export, and show
   expect(listText(data, viewList(data, [item]))).toContain("Tide");
   expect(listText(data, viewList(data, [item]))).not.toContain("zebra");
 });
-it("is added after what is there when a title is added again", async () => {
+it("is shown to be changed when a title is added again", async () => {
   const item = record({ title: "Tide", status: "want", privateNote: "From Sam", review: "One" });
   const context = mediaContext({ records: [item] });
-  const save = vi.fn(async (_entry: MediaEntry) => {});
+  const save = vi.fn(savedRecord);
   render(
     within(
       context,
       <AddDialog initialKind="film" initialTitle="Tide" onClose={noop} onSave={save} />,
     ),
   );
-  fireEvent.input(screen.getByLabelText("Private note"), { target: { value: "Ask for it back" } });
+  const note = screen.getByLabelText<HTMLTextAreaElement>("Private note");
+  expect(note.value).toBe("From Sam");
+  fireEvent.change(note, { target: { value: "From Sam. Ask for it back" } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(context.change).toHaveBeenCalledOnce());
   expect(vi.mocked(context.change).mock.calls[0]?.[1]).toEqual({
     status: "want",
-    privateNote: "From Sam\n\nAsk for it back",
+    privateNote: "From Sam. Ask for it back",
   });
 });

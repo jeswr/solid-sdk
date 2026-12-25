@@ -2,9 +2,11 @@
 import {
   editMediaList,
   type MediaList,
+  MediaListChangedError,
   type MediaListData,
   type MediaListEdit,
   MediaListGoneError,
+  type MediaListing,
   type MediaRepository,
 } from "@jeswr/solid-media-log";
 import { upNextList } from "../lib/lists";
@@ -17,6 +19,8 @@ export interface ListSnapshot {
   lists: MediaList[];
   /** The lists could not all be read, so those shown may be old. */
   unavailable: boolean;
+  /** The storage can't keep lists, so nothing offers them. */
+  unsupported: boolean;
   /** Read at least once, so that a missing list is really missing. */
   loaded: boolean;
   saving: number;
@@ -38,7 +42,13 @@ export class ListStore {
   private queue = Promise.resolve();
   /** Counts changes, so that a reading that began before one is not taken for the latest. */
   private changes = 0;
-  private snapshot: ListSnapshot = { lists: [], unavailable: false, loaded: false, saving: 0 };
+  private snapshot: ListSnapshot = {
+    lists: [],
+    unavailable: false,
+    unsupported: false,
+    loaded: false,
+    saving: 0,
+  };
   constructor(private readonly open: () => Promise<ListRepository>) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -48,34 +58,59 @@ export class ListStore {
   };
   getSnapshot = () => this.snapshot;
   /** Called when a reading of the pod begins, and what it returns when it has ended. */
-  reading = (): ((lists: MediaList[] | undefined) => void) => {
+  reading = (): ((
+    read: Pick<MediaListing, "lists" | "listsIncomplete" | "listsUnsupported">,
+  ) => void) => {
     const begun = this.changes;
-    return (lists) => {
+    return ({ lists, listsIncomplete = false, listsUnsupported = false }) => {
       if (this.changes !== begun || this.pending.length) return;
-      if (lists) this.baseline = new Map(lists.map((list) => [list.url, list]));
-      this.publish({ unavailable: !lists, loaded: true });
+      if (lists)
+        this.baseline = new Map([
+          // One that couldn't be read just now is shown as it was.
+          ...(listsIncomplete ? this.baseline : []),
+          ...lists.map((list) => [list.url, list] as const),
+        ]);
+      this.publish({
+        unavailable: !lists || listsIncomplete,
+        unsupported: listsUnsupported,
+        loaded: true,
+      });
     };
   };
+  /** What can't be saved, such as a list without a name, is refused before it is shown. */
+  private refused(list: MediaListData | undefined, edits: () => MediaListEdit[]) {
+    try {
+      if (list) editMediaList(list, edits());
+      return undefined;
+    } catch (error) {
+      return Promise.reject<void>(error);
+    }
+  }
+  /** After another device was first: what it made of the list is what is shown and compared. */
+  private learn(url: string, error: unknown): never {
+    if (error instanceof MediaListGoneError) this.baseline.delete(url);
+    if (error instanceof MediaListChangedError)
+      this.baseline.set(url, { url, etag: null, data: error.current });
+    throw error;
+  }
   /** Do these to a list. Rejects, and shows it as it was, when they could not be saved. */
   edit(url: string, edits: MediaListEdit[]): Promise<void> {
-    try {
-      const shown = this.snapshot.lists.find((list) => list.url === url);
-      // What could not be saved, such as a list without a name, isn't shown for a moment either.
-      if (shown) editMediaList(shown.data, edits);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    return this.enqueue({ url, edits: () => edits }, async (repository) => {
-      try {
-        this.baseline.set(url, await repository.editList(url, edits));
-      } catch (error) {
-        if (error instanceof MediaListGoneError) this.baseline.delete(url);
-        throw error;
-      }
-    });
+    const shown = this.snapshot.lists.find((list) => list.url === url);
+    return (
+      this.refused(shown?.data, () => edits) ??
+      this.enqueue({ url, edits: () => edits }, async (repository) => {
+        this.baseline.set(
+          url,
+          await repository.editList(url, edits).catch((error) => this.learn(url, error)),
+        );
+      })
+    );
   }
   /** Change the order for what is next, and begin it when there is none. */
   editUpNext(edits: (url: string) => MediaListEdit[]): Promise<void> {
+    const shown = upNextList(this.snapshot.lists);
+    const refused = this.refused(shown?.data ?? empty, () => edits(shown?.url ?? NEW_UP_NEXT));
+    if (refused) return refused;
     return this.enqueue({ edits }, async (repository) => {
       const known = upNextList([...this.baseline.values()]);
       let saved: MediaList | undefined;
@@ -85,14 +120,16 @@ export class ListStore {
           this.baseline.delete(known.url);
           return undefined;
         });
-      saved ??= await repository.createList((url) => editMediaList(empty, edits(url)));
+      // There may be one that couldn't be read: then this is done to that one.
+      saved ??= await repository.createList((url) => editMediaList(empty, edits(url)), { edits });
       this.baseline.set(saved.url, saved);
     });
   }
-  async create(make: (url: string) => MediaListData): Promise<MediaList> {
+  /** `attempt` is the same when trying again, so that no second list is made. */
+  async create(make: (url: string) => MediaListData, attempt?: object): Promise<MediaList> {
     let created: MediaList | undefined;
     await this.enqueue({}, async (repository) => {
-      created = await repository.createList(make);
+      created = await repository.createList(make, { attempt });
       this.baseline.set(created.url, created);
     });
     return created as unknown as MediaList;
@@ -101,7 +138,7 @@ export class ListStore {
   async remove(url: string): Promise<() => Promise<void>> {
     let restore: (() => Promise<void>) | undefined;
     await this.enqueue({ url, removed: true }, async (repository) => {
-      const deleted = await repository.removeList(url);
+      const deleted = await repository.removeList(url).catch((error) => this.learn(url, error));
       this.baseline.delete(url);
       restore = () =>
         this.enqueue({}, async (again) => {
@@ -117,8 +154,12 @@ export class ListStore {
       if (removed) lists.delete(url as string);
       else if (edits && (list || !url)) {
         const at = list?.url ?? NEW_UP_NEXT;
-        const data = editMediaList(list?.data ?? empty, edits(at));
-        lists.set(at, { url: at, etag: list?.etag ?? null, data });
+        try {
+          const data = editMediaList(list?.data ?? empty, edits(at));
+          lists.set(at, { url: at, etag: list?.etag ?? null, data });
+        } catch {
+          // The list changed under it. Its own save says so, and the others are shown.
+        }
       }
     }
     this.snapshot = {

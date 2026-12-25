@@ -8,6 +8,7 @@ import {
   type MediaRepository,
   type MediaSkip,
   mediaImportIndex,
+  missingDetails,
   validateEntry,
 } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
@@ -44,6 +45,12 @@ export interface MediaSnapshot {
 }
 /** Covers of items deleted since the page loaded: undo may still bring those items back. */
 const deletedCovers = new Set<string>();
+/**
+ * An entry from before `added` was kept has only its last change to go by, which a save is about
+ * to replace. So the save keeps it, and the entry stays where it was among the others.
+ */
+const keepAdded = (entry: MediaEntry, before: MediaRecord | undefined): MediaEntry =>
+  entry.added || !before?.modified ? entry : { ...entry, added: before.modified };
 /** Something new on the shelf says when it was put there, unless an import knows better. */
 const dated = (entry: MediaEntry): MediaEntry => ({
   ...entry,
@@ -111,7 +118,7 @@ export class MediaStore {
     const listsRead = this.lists?.reading();
     try {
       const result = await (await this.repository).load();
-      if (this.active) listsRead?.(result.lists);
+      if (this.active) listsRead?.(result);
       if (
         !this.active ||
         generation !== this.readGeneration ||
@@ -158,12 +165,12 @@ export class MediaStore {
       }
     }
   }
-  save(input: MediaEntry, existing?: MediaRecord, attempt?: object): Promise<void> {
+  save(input: MediaEntry, existing?: MediaRecord, attempt?: object): Promise<MediaRecord> {
     // Only what is being changed here has to follow the model's advice.
     const checked = validateEntry(input, existing?.data ?? {});
     const data = existing ? checked : dated(checked);
     const patch = existing ? entryPatch(existing.data, data) : data;
-    if (!Object.keys(patch).length) return Promise.resolve();
+    if (existing && !Object.keys(patch).length) return Promise.resolve(existing);
     const id = existing?.id ?? `new:${crypto.randomUUID()}`;
     const edit: PendingEdit = {
       id,
@@ -174,17 +181,16 @@ export class MediaStore {
     return this.enqueue(edit, async () => {
       const current = this.baseline.get(id);
       if (!current && !edit.initial) throw new Error("The original item could not be saved");
-      const next = validateEntry({
-        ...current?.data,
-        ...edit.initial,
-        ...edit.patch,
-      } as MediaEntry);
+      const next = validateEntry(
+        keepAdded({ ...current?.data, ...edit.initial, ...edit.patch } as MediaEntry, current),
+      );
       const repository = await this.repository;
       const saved = attempt
         ? await repository.save(next, current, { attempt })
         : await repository.save(next, current);
-      if (!this.active) return;
-      this.baseline.set(id, { ...saved, id });
+      const record = { ...saved, id };
+      if (this.active) this.baseline.set(id, record);
+      return record;
     });
   }
   /**
@@ -256,7 +262,8 @@ export class MediaStore {
   }
   /** Undo a deletion: the same content, at the same address where the pod allows it. */
   restore(record: MediaRecord): Promise<void> {
-    const { id, url, data } = record;
+    const { id, url } = record;
+    const data = keepAdded(record.data, record);
     return this.enqueue(
       { id, generation: ++this.generation, patch: {}, initial: data },
       async () => {
@@ -269,7 +276,7 @@ export class MediaStore {
       },
     );
   }
-  private enqueue(edit: PendingEdit, write: () => Promise<void>): Promise<void> {
+  private enqueue<T>(edit: PendingEdit, write: () => Promise<T>): Promise<T> {
     this.pending.push(edit);
     ++this.readGeneration;
     this.publish();
@@ -277,7 +284,10 @@ export class MediaStore {
       this.pending = this.pending.filter((item) => item.generation !== edit.generation);
       this.publish();
     });
-    this.queue = settled.catch(() => {});
+    this.queue = settled.then(
+      () => {},
+      () => {},
+    );
     return settled;
   }
   /**
@@ -351,6 +361,7 @@ export class MediaStore {
                 finished: data.finished,
                 rating: data.rating ?? target.data.rating,
                 review: data.review ?? target.data.review,
+                ...missingDetails(target.data, data),
               })
             : dated(data);
           known.add(data, isOwn);
@@ -385,7 +396,7 @@ export class MediaStore {
             try {
               const target = targets.get(edit.id);
               const saved = await repository.save(
-                validateEntry({ ...target?.data, ...edit.patch } as MediaEntry),
+                validateEntry(keepAdded({ ...target?.data, ...edit.patch } as MediaEntry, target)),
                 target,
                 // A claim allows one log of a work and date; Media's own file may hold several.
                 edit.initial && !ownEdits.has(edit) ? { importEntry: edit.initial } : undefined,

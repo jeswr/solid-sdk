@@ -176,6 +176,15 @@ describe("what is next", () => {
     expect(moveUpNext([a], [a, b], 0, 0, undefined)).toBeUndefined();
     expect(move(next(film("gone"), a), 0, 1, [a])).toEqual(["ADCB", "AGONE"]);
   });
+  it("leaves out what is still being saved, and doesn't move it", () => {
+    const saving: MediaRecord = { ...film("s", { added: "2027-01-01" }), id: "new:1", url: null };
+    // Saving, D, C, B, A: C goes to the top, below what has no address yet.
+    const order = upNext([...wanted, saving], undefined);
+    expect(moveUpNext(order, order, 0, 2, undefined)).toBeUndefined();
+    const edits = moveUpNext(order, order, 2, 1, undefined)?.(url) ?? [];
+    const after = editMediaList(next(), edits);
+    expect(after.items.map(({ name }) => name)).toEqual(["C"]);
+  });
   it("lets go of what was started, and undoes that in place", () => {
     const list = next(a, b, c);
     const leaving = leaveUpNext(list, b);

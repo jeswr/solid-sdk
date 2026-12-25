@@ -11,6 +11,7 @@ import {
   mediaImportIndex,
   mediaImportKey,
   mediaImportRevisions,
+  missingDetails,
   parseGoodreadsCsv,
   parseLetterboxdCsv,
   parseMediaCsv,
@@ -677,4 +678,25 @@ it("takes an entry of its own export for the same one, whenever it was put on a 
   const shelf = mediaImportIndex([{ ...entry, added: "2026-12-01T00:00:00.000Z" }]);
   expect(shelf.has(entry, true)).toBe(true);
   expect(shelf.has({ ...entry, privateNote: "From Maya" }, true)).toBe(false);
+});
+
+it("takes the details that a target lacks, and no length below the page it is on", () => {
+  const target = { title: "Low Tide", kind: "book", status: "want" } as const;
+  const entry = {
+    ...target,
+    privateNote: "From Sam",
+    progressTotal: 200,
+    progressUnit: "page",
+  } as const;
+  expect(missingDetails(target, entry)).toEqual({
+    privateNote: "From Sam",
+    progressTotal: 200,
+    progressUnit: "page",
+  });
+  expect(
+    missingDetails({ ...target, privateNote: "Mine", progress: 250, progressUnit: "page" }, entry),
+  ).toEqual({});
+  expect(missingDetails({ ...target, kind: "tv" }, { ...target, season: 2 })).toEqual({
+    season: 2,
+  });
 });

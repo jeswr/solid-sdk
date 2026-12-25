@@ -17,9 +17,7 @@
   "entities": [
     {
       "name": "MediaListItem",
-      "typeIris": [
-        "http://schema.org/ListItem"
-      ],
+      "typeIris": ["http://schema.org/ListItem"],
       "subject": {
         "convention": "self"
       },
@@ -68,9 +66,7 @@
     },
     {
       "name": "MediaList",
-      "typeIris": [
-        "https://jeswr.org/ns/media-log#List"
-      ],
+      "typeIris": ["https://jeswr.org/ns/media-log#List"],
       "subject": {
         "convention": "self"
       },
@@ -110,10 +106,7 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": [
-            "collection",
-            "up-next"
-          ],
+          "in": ["collection", "up-next"],
           "guards": {
             "requiredFailClosed": true
           }
@@ -127,9 +120,7 @@
       "nodes": [
         {
           "name": "entry",
-          "typeIris": [
-            "https://jeswr.org/ns/media-log#LogEntry"
-          ],
+          "typeIris": ["https://jeswr.org/ns/media-log#LogEntry"],
           "fragment": "it",
           "invariants": [
             {
@@ -260,10 +251,7 @@
               "kind": "literal",
               "datatype": "http://www.w3.org/2001/XMLSchema#string",
               "maxCount": 1,
-              "in": [
-                "page",
-                "episode"
-              ],
+              "in": ["page", "episode"],
               "guards": {}
             },
             {
@@ -301,12 +289,7 @@
               "datatype": "http://www.w3.org/2001/XMLSchema#string",
               "minCount": 1,
               "maxCount": 1,
-              "in": [
-                "want",
-                "in-progress",
-                "finished",
-                "abandoned"
-              ],
+              "in": ["want", "in-progress", "finished", "abandoned"],
               "guards": {
                 "requiredFailClosed": true
               }
@@ -315,9 +298,7 @@
         },
         {
           "name": "work",
-          "typeIris": [
-            "https://jeswr.org/ns/sectors/media#CreativeWork"
-          ],
+          "typeIris": ["https://jeswr.org/ns/sectors/media#CreativeWork"],
           "fragment": "work",
           "fields": [
             {
@@ -388,9 +369,7 @@
         },
         {
           "name": "review",
-          "typeIris": [
-            "http://schema.org/Review"
-          ],
+          "typeIris": ["http://schema.org/Review"],
           "fragment": "review",
           "fields": [
             {
@@ -411,9 +390,7 @@
         },
         {
           "name": "rating",
-          "typeIris": [
-            "http://schema.org/Rating"
-          ],
+          "typeIris": ["http://schema.org/Rating"],
           "fragment": "rating",
           "fields": [
             {
@@ -422,18 +399,7 @@
               "kind": "literal",
               "datatype": "http://www.w3.org/2001/XMLSchema#decimal",
               "maxCount": 1,
-              "in": [
-                0.5,
-                1,
-                1.5,
-                2,
-                2.5,
-                3,
-                3.5,
-                4,
-                4.5,
-                5
-              ],
+              "in": [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
               "guards": {}
             }
           ]

@@ -4,366 +4,348 @@
 import { defineModel, subjectIri } from "@jeswr/model-runtime";
 
 const manifest = {
-  "manifestVersion": 1,
-  "runtime": {
-    "name": "@jeswr/model-runtime",
-    "major": 0
+  manifestVersion: 1,
+  runtime: {
+    name: "@jeswr/model-runtime",
+    major: 0,
   },
-  "prefixes": {
-    "log": "https://jeswr.org/ns/media-log#",
-    "media": "https://jeswr.org/ns/sectors/media#",
-    "core": "https://jeswr.org/ns/core#",
-    "schema": "http://schema.org/",
-    "dct": "http://purl.org/dc/terms/",
-    "xsd": "http://www.w3.org/2001/XMLSchema#",
-    "prov": "http://www.w3.org/ns/prov#",
-    "dc": "http://purl.org/dc/elements/1.1/"
+  prefixes: {
+    log: "https://jeswr.org/ns/media-log#",
+    media: "https://jeswr.org/ns/sectors/media#",
+    core: "https://jeswr.org/ns/core#",
+    schema: "http://schema.org/",
+    dct: "http://purl.org/dc/terms/",
+    xsd: "http://www.w3.org/2001/XMLSchema#",
+    prov: "http://www.w3.org/ns/prov#",
+    dc: "http://purl.org/dc/elements/1.1/",
   },
-  "entities": [
+  entities: [
     {
-      "name": "MediaListItem",
-      "typeIris": [
-        "http://schema.org/ListItem"
-      ],
-      "subject": {
-        "convention": "self"
+      name: "MediaListItem",
+      typeIris: ["http://schema.org/ListItem"],
+      subject: {
+        convention: "self",
       },
-      "fields": [
+      fields: [
         {
-          "name": "description",
-          "predicate": "http://schema.org/description",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "description",
+          predicate: "http://schema.org/description",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "item",
-          "predicate": "http://schema.org/item",
-          "kind": "iri",
-          "minCount": 1,
-          "maxCount": 1,
-          "guards": {
-            "iriScheme": "http-https",
-            "iriPattern": "http-https",
-            "requiredFailClosed": true
-          }
+          name: "item",
+          predicate: "http://schema.org/item",
+          kind: "iri",
+          minCount: 1,
+          maxCount: 1,
+          guards: {
+            iriScheme: "http-https",
+            iriPattern: "http-https",
+            requiredFailClosed: true,
+          },
         },
         {
-          "name": "name",
-          "predicate": "http://schema.org/name",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "name",
+          predicate: "http://schema.org/name",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "position",
-          "predicate": "http://schema.org/position",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "minCount": 1,
-          "maxCount": 1,
-          "guards": {
-            "requiredFailClosed": true,
-            "minInclusive": 1
-          }
-        }
-      ]
+          name: "position",
+          predicate: "http://schema.org/position",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          minCount: 1,
+          maxCount: 1,
+          guards: {
+            requiredFailClosed: true,
+            minInclusive: 1,
+          },
+        },
+      ],
     },
     {
-      "name": "MediaList",
-      "typeIris": [
-        "https://jeswr.org/ns/media-log#List"
-      ],
-      "subject": {
-        "convention": "self"
+      name: "MediaList",
+      typeIris: ["https://jeswr.org/ns/media-log#List"],
+      subject: {
+        convention: "self",
       },
-      "fields": [
+      fields: [
         {
-          "name": "title",
-          "predicate": "http://purl.org/dc/terms/title",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "minCount": 1,
-          "maxCount": 1,
-          "guards": {
-            "requiredFailClosed": true,
-            "minLength": 1,
-            "nonBlank": true
-          }
+          name: "title",
+          predicate: "http://purl.org/dc/terms/title",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          minCount: 1,
+          maxCount: 1,
+          guards: {
+            requiredFailClosed: true,
+            minLength: 1,
+            nonBlank: true,
+          },
         },
         {
-          "name": "description",
-          "predicate": "http://schema.org/description",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "description",
+          predicate: "http://schema.org/description",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "items",
-          "predicate": "http://schema.org/itemListElement",
-          "kind": "iri",
-          "collection": "set",
-          "guards": {}
+          name: "items",
+          predicate: "http://schema.org/itemListElement",
+          kind: "iri",
+          collection: "set",
+          guards: {},
         },
         {
-          "name": "listPurpose",
-          "predicate": "https://jeswr.org/ns/media-log#listPurpose",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "minCount": 1,
-          "maxCount": 1,
-          "in": [
-            "collection",
-            "up-next"
-          ],
-          "guards": {
-            "requiredFailClosed": true
-          }
-        }
-      ]
+          name: "listPurpose",
+          predicate: "https://jeswr.org/ns/media-log#listPurpose",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          minCount: 1,
+          maxCount: 1,
+          in: ["collection", "up-next"],
+          guards: {
+            requiredFailClosed: true,
+          },
+        },
+      ],
     },
     {
-      "name": "MediaLog",
-      "kind": "composite",
-      "root": "entry",
-      "nodes": [
+      name: "MediaLog",
+      kind: "composite",
+      root: "entry",
+      nodes: [
         {
-          "name": "entry",
-          "typeIris": [
-            "https://jeswr.org/ns/media-log#LogEntry"
-          ],
-          "fragment": "it",
-          "invariants": [
+          name: "entry",
+          typeIris: ["https://jeswr.org/ns/media-log#LogEntry"],
+          fragment: "it",
+          invariants: [
             {
-              "shape": "https://jeswr.org/ns/media-log/shapes#b4a18f32d8873251b23002201b74810455669e8b4930f445b820d82a79ef70c9-LogEntry-progress-rule",
-              "severity": "Warning",
-              "expression": {
-                "op": "compare",
-                "path": "https://jeswr.org/ns/media-log#progress",
-                "relation": "lessThanOrEquals",
-                "other": "https://jeswr.org/ns/media-log#progressTotal"
+              shape:
+                "https://jeswr.org/ns/media-log/shapes#b4a18f32d8873251b23002201b74810455669e8b4930f445b820d82a79ef70c9-LogEntry-progress-rule",
+              severity: "Warning",
+              expression: {
+                op: "compare",
+                path: "https://jeswr.org/ns/media-log#progress",
+                relation: "lessThanOrEquals",
+                other: "https://jeswr.org/ns/media-log#progressTotal",
               },
-              "message": "The page or episode reached should not be past the last one."
+              message: "The page or episode reached should not be past the last one.",
             },
             {
-              "shape": "https://jeswr.org/ns/media-log/shapes#LogEntryShape-when-season-progressUnit",
-              "severity": "Warning",
-              "expression": {
-                "op": "or",
-                "expressions": [
+              shape: "https://jeswr.org/ns/media-log/shapes#LogEntryShape-when-season-progressUnit",
+              severity: "Warning",
+              expression: {
+                op: "or",
+                expressions: [
                   {
-                    "op": "values",
-                    "path": "https://jeswr.org/ns/media-log#season",
-                    "max": 0
+                    op: "values",
+                    path: "https://jeswr.org/ns/media-log#season",
+                    max: 0,
                   },
                   {
-                    "op": "values",
-                    "path": "https://jeswr.org/ns/media-log#progressUnit",
-                    "where": {
-                      "terms": [
+                    op: "values",
+                    path: "https://jeswr.org/ns/media-log#progressUnit",
+                    where: {
+                      terms: [
                         {
-                          "kind": "literal",
-                          "value": "episode",
-                          "datatype": "http://www.w3.org/2001/XMLSchema#string"
-                        }
-                      ]
+                          kind: "literal",
+                          value: "episode",
+                          datatype: "http://www.w3.org/2001/XMLSchema#string",
+                        },
+                      ],
                     },
-                    "every": true,
-                    "min": 1
-                  }
-                ]
+                    every: true,
+                    min: 1,
+                  },
+                ],
               },
-              "message": "An entry with a season should count its progress in episodes."
-            }
+              message: "An entry with a season should count its progress in episodes.",
+            },
           ],
-          "fields": [
+          fields: [
             {
-              "name": "finished",
-              "predicate": "http://schema.org/endDate",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#date",
-              "maxCount": 1,
-              "guards": {}
+              name: "finished",
+              predicate: "http://schema.org/endDate",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#date",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "review",
-              "predicate": "http://schema.org/review",
-              "kind": "nested",
-              "node": "review"
+              name: "review",
+              predicate: "http://schema.org/review",
+              kind: "nested",
+              node: "review",
             },
             {
-              "name": "started",
-              "predicate": "http://schema.org/startDate",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#date",
-              "maxCount": 1,
-              "guards": {}
+              name: "started",
+              predicate: "http://schema.org/startDate",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#date",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "origin",
-              "predicate": "http://www.w3.org/ns/prov#wasDerivedFrom",
-              "kind": "iri",
-              "maxCount": 1,
-              "guards": {
-                "iriScheme": "http-https",
-                "iriPattern": "http-https"
-              }
+              name: "origin",
+              predicate: "http://www.w3.org/ns/prov#wasDerivedFrom",
+              kind: "iri",
+              maxCount: 1,
+              guards: {
+                iriScheme: "http-https",
+                iriPattern: "http-https",
+              },
             },
             {
-              "name": "about",
-              "predicate": "https://jeswr.org/ns/core#about",
-              "kind": "nested",
-              "node": "work",
-              "minCount": 1,
-              "hasClass": "https://jeswr.org/ns/sectors/media#CreativeWork",
-              "guards": {
-                "requiredFailClosed": true
-              }
+              name: "about",
+              predicate: "https://jeswr.org/ns/core#about",
+              kind: "nested",
+              node: "work",
+              minCount: 1,
+              hasClass: "https://jeswr.org/ns/sectors/media#CreativeWork",
+              guards: {
+                requiredFailClosed: true,
+              },
             },
             {
-              "name": "added",
-              "predicate": "https://jeswr.org/ns/media-log#added",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
-              "maxCount": 1,
-              "guards": {}
+              name: "added",
+              predicate: "https://jeswr.org/ns/media-log#added",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "privateNote",
-              "predicate": "https://jeswr.org/ns/media-log#privateNote",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "maxCount": 1,
-              "guards": {}
+              name: "privateNote",
+              predicate: "https://jeswr.org/ns/media-log#privateNote",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "progress",
-              "predicate": "https://jeswr.org/ns/media-log#progress",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-              "maxCount": 1,
-              "guards": {
-                "minInclusive": 0
-              }
+              name: "progress",
+              predicate: "https://jeswr.org/ns/media-log#progress",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#integer",
+              maxCount: 1,
+              guards: {
+                minInclusive: 0,
+              },
             },
             {
-              "name": "progressTotal",
-              "predicate": "https://jeswr.org/ns/media-log#progressTotal",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-              "maxCount": 1,
-              "guards": {
-                "minInclusive": 1
-              }
+              name: "progressTotal",
+              predicate: "https://jeswr.org/ns/media-log#progressTotal",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#integer",
+              maxCount: 1,
+              guards: {
+                minInclusive: 1,
+              },
             },
             {
-              "name": "progressUnit",
-              "predicate": "https://jeswr.org/ns/media-log#progressUnit",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "maxCount": 1,
-              "in": [
-                "page",
-                "episode"
-              ],
-              "guards": {}
+              name: "progressUnit",
+              predicate: "https://jeswr.org/ns/media-log#progressUnit",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              maxCount: 1,
+              in: ["page", "episode"],
+              guards: {},
             },
             {
-              "name": "repeatCount",
-              "predicate": "https://jeswr.org/ns/media-log#repeatCount",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-              "maxCount": 1,
-              "guards": {
-                "minInclusive": 0
-              }
+              name: "repeatCount",
+              predicate: "https://jeswr.org/ns/media-log#repeatCount",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#integer",
+              maxCount: 1,
+              guards: {
+                minInclusive: 0,
+              },
             },
             {
-              "name": "season",
-              "predicate": "https://jeswr.org/ns/media-log#season",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-              "maxCount": 1,
-              "guards": {
-                "minInclusive": 0
-              }
+              name: "season",
+              predicate: "https://jeswr.org/ns/media-log#season",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#integer",
+              maxCount: 1,
+              guards: {
+                minInclusive: 0,
+              },
             },
             {
-              "name": "source",
-              "predicate": "https://jeswr.org/ns/media-log#sourceLabel",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "maxCount": 1,
-              "guards": {}
+              name: "source",
+              predicate: "https://jeswr.org/ns/media-log#sourceLabel",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "status",
-              "predicate": "https://jeswr.org/ns/media-log#status",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "minCount": 1,
-              "maxCount": 1,
-              "in": [
-                "want",
-                "in-progress",
-                "finished",
-                "abandoned"
-              ],
-              "guards": {
-                "requiredFailClosed": true
-              }
-            }
-          ]
+              name: "status",
+              predicate: "https://jeswr.org/ns/media-log#status",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              minCount: 1,
+              maxCount: 1,
+              in: ["want", "in-progress", "finished", "abandoned"],
+              guards: {
+                requiredFailClosed: true,
+              },
+            },
+          ],
         },
         {
-          "name": "work",
-          "typeIris": [
-            "https://jeswr.org/ns/sectors/media#CreativeWork"
-          ],
-          "fragment": "work",
-          "fields": [
+          name: "work",
+          typeIris: ["https://jeswr.org/ns/sectors/media#CreativeWork"],
+          fragment: "work",
+          fields: [
             {
-              "name": "creator",
-              "predicate": "http://purl.org/dc/elements/1.1/creator",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "maxCount": 1,
-              "guards": {}
+              name: "creator",
+              predicate: "http://purl.org/dc/elements/1.1/creator",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "year",
-              "predicate": "http://purl.org/dc/terms/issued",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-              "maxCount": 1,
-              "guards": {
-                "minInclusive": 1000,
-                "maxInclusive": 9999
-              }
+              name: "year",
+              predicate: "http://purl.org/dc/terms/issued",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#integer",
+              maxCount: 1,
+              guards: {
+                minInclusive: 1000,
+                maxInclusive: 9999,
+              },
             },
             {
-              "name": "title",
-              "predicate": "http://purl.org/dc/terms/title",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "minCount": 1,
-              "maxCount": 1,
-              "guards": {
-                "requiredFailClosed": true,
-                "minLength": 1,
-                "nonBlank": true
-              }
+              name: "title",
+              predicate: "http://purl.org/dc/terms/title",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              minCount: 1,
+              maxCount: 1,
+              guards: {
+                requiredFailClosed: true,
+                minLength: 1,
+                nonBlank: true,
+              },
             },
             {
-              "name": "workType",
-              "predicate": "http://schema.org/additionalType",
-              "kind": "iri",
-              "minCount": 1,
-              "maxCount": 1,
-              "in": [
+              name: "workType",
+              predicate: "http://schema.org/additionalType",
+              kind: "iri",
+              minCount: 1,
+              maxCount: 1,
+              in: [
                 "http://schema.org/Book",
                 "http://schema.org/Movie",
                 "http://schema.org/TVEpisode",
@@ -373,79 +355,64 @@ const manifest = {
                 "https://schema.org/TVSeries",
                 "https://schema.org/TVEpisode",
                 "https://schema.org/Book",
-                "https://schema.org/VideoGame"
+                "https://schema.org/VideoGame",
               ],
-              "guards": {
-                "requiredFailClosed": true
-              }
+              guards: {
+                requiredFailClosed: true,
+              },
             },
             {
-              "name": "cover",
-              "predicate": "http://schema.org/image",
-              "kind": "iri",
-              "maxCount": 1,
-              "guards": {
-                "iriScheme": "http-https",
-                "iriPattern": "http-https"
-              }
-            }
-          ]
+              name: "cover",
+              predicate: "http://schema.org/image",
+              kind: "iri",
+              maxCount: 1,
+              guards: {
+                iriScheme: "http-https",
+                iriPattern: "http-https",
+              },
+            },
+          ],
         },
         {
-          "name": "review",
-          "typeIris": [
-            "http://schema.org/Review"
-          ],
-          "fragment": "review",
-          "fields": [
+          name: "review",
+          typeIris: ["http://schema.org/Review"],
+          fragment: "review",
+          fields: [
             {
-              "name": "reviewText",
-              "predicate": "http://schema.org/reviewBody",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#string",
-              "maxCount": 1,
-              "guards": {}
+              name: "reviewText",
+              predicate: "http://schema.org/reviewBody",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#string",
+              maxCount: 1,
+              guards: {},
             },
             {
-              "name": "reviewRating",
-              "predicate": "http://schema.org/reviewRating",
-              "kind": "nested",
-              "node": "rating"
-            }
-          ]
+              name: "reviewRating",
+              predicate: "http://schema.org/reviewRating",
+              kind: "nested",
+              node: "rating",
+            },
+          ],
         },
         {
-          "name": "rating",
-          "typeIris": [
-            "http://schema.org/Rating"
-          ],
-          "fragment": "rating",
-          "fields": [
+          name: "rating",
+          typeIris: ["http://schema.org/Rating"],
+          fragment: "rating",
+          fields: [
             {
-              "name": "rating",
-              "predicate": "http://schema.org/ratingValue",
-              "kind": "literal",
-              "datatype": "http://www.w3.org/2001/XMLSchema#decimal",
-              "maxCount": 1,
-              "in": [
-                0.5,
-                1,
-                1.5,
-                2,
-                2.5,
-                3,
-                3.5,
-                4,
-                4.5,
-                5
-              ],
-              "guards": {}
-            }
-          ]
-        }
-      ]
-    }
-  ]
+              name: "rating",
+              predicate: "http://schema.org/ratingValue",
+              kind: "literal",
+              datatype: "http://www.w3.org/2001/XMLSchema#decimal",
+              maxCount: 1,
+              in: [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
+              guards: {},
+            },
+          ],
+        },
+      ],
+    },
+  ],
 };
 
 const model = defineModel(manifest);
@@ -458,215 +425,203 @@ export const { entities } = model;
 // a plain IRI field); only the view Wrappers are surfaced — a handle's subject() is
 // the fragment-correct node IRI. Fixed template; only the JSON varies.
 const nodeViewsManifest = {
-  "manifestVersion": 1,
-  "runtime": {
-    "name": "@jeswr/model-runtime",
-    "major": 0
+  manifestVersion: 1,
+  runtime: {
+    name: "@jeswr/model-runtime",
+    major: 0,
   },
-  "prefixes": {
-    "log": "https://jeswr.org/ns/media-log#",
-    "media": "https://jeswr.org/ns/sectors/media#",
-    "core": "https://jeswr.org/ns/core#",
-    "schema": "http://schema.org/",
-    "dct": "http://purl.org/dc/terms/",
-    "xsd": "http://www.w3.org/2001/XMLSchema#",
-    "prov": "http://www.w3.org/ns/prov#",
-    "dc": "http://purl.org/dc/elements/1.1/"
+  prefixes: {
+    log: "https://jeswr.org/ns/media-log#",
+    media: "https://jeswr.org/ns/sectors/media#",
+    core: "https://jeswr.org/ns/core#",
+    schema: "http://schema.org/",
+    dct: "http://purl.org/dc/terms/",
+    xsd: "http://www.w3.org/2001/XMLSchema#",
+    prov: "http://www.w3.org/ns/prov#",
+    dc: "http://purl.org/dc/elements/1.1/",
   },
-  "entities": [
+  entities: [
     {
-      "name": "MediaLogEntryNode",
-      "typeIris": [
-        "https://jeswr.org/ns/media-log#LogEntry"
-      ],
-      "subject": {
-        "convention": "hash-it"
+      name: "MediaLogEntryNode",
+      typeIris: ["https://jeswr.org/ns/media-log#LogEntry"],
+      subject: {
+        convention: "hash-it",
       },
-      "fields": [
+      fields: [
         {
-          "name": "finished",
-          "predicate": "http://schema.org/endDate",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#date",
-          "maxCount": 1,
-          "guards": {}
+          name: "finished",
+          predicate: "http://schema.org/endDate",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#date",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "review",
-          "predicate": "http://schema.org/review",
-          "kind": "iri",
-          "guards": {}
+          name: "review",
+          predicate: "http://schema.org/review",
+          kind: "iri",
+          guards: {},
         },
         {
-          "name": "started",
-          "predicate": "http://schema.org/startDate",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#date",
-          "maxCount": 1,
-          "guards": {}
+          name: "started",
+          predicate: "http://schema.org/startDate",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#date",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "origin",
-          "predicate": "http://www.w3.org/ns/prov#wasDerivedFrom",
-          "kind": "iri",
-          "maxCount": 1,
-          "guards": {
-            "iriScheme": "http-https",
-            "iriPattern": "http-https"
-          }
+          name: "origin",
+          predicate: "http://www.w3.org/ns/prov#wasDerivedFrom",
+          kind: "iri",
+          maxCount: 1,
+          guards: {
+            iriScheme: "http-https",
+            iriPattern: "http-https",
+          },
         },
         {
-          "name": "about",
-          "predicate": "https://jeswr.org/ns/core#about",
-          "kind": "iri",
-          "minCount": 1,
-          "guards": {
-            "requiredFailClosed": true
-          }
+          name: "about",
+          predicate: "https://jeswr.org/ns/core#about",
+          kind: "iri",
+          minCount: 1,
+          guards: {
+            requiredFailClosed: true,
+          },
         },
         {
-          "name": "added",
-          "predicate": "https://jeswr.org/ns/media-log#added",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
-          "maxCount": 1,
-          "guards": {}
+          name: "added",
+          predicate: "https://jeswr.org/ns/media-log#added",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "privateNote",
-          "predicate": "https://jeswr.org/ns/media-log#privateNote",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "privateNote",
+          predicate: "https://jeswr.org/ns/media-log#privateNote",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "progress",
-          "predicate": "https://jeswr.org/ns/media-log#progress",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "maxCount": 1,
-          "guards": {
-            "minInclusive": 0
-          }
+          name: "progress",
+          predicate: "https://jeswr.org/ns/media-log#progress",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          maxCount: 1,
+          guards: {
+            minInclusive: 0,
+          },
         },
         {
-          "name": "progressTotal",
-          "predicate": "https://jeswr.org/ns/media-log#progressTotal",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "maxCount": 1,
-          "guards": {
-            "minInclusive": 1
-          }
+          name: "progressTotal",
+          predicate: "https://jeswr.org/ns/media-log#progressTotal",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          maxCount: 1,
+          guards: {
+            minInclusive: 1,
+          },
         },
         {
-          "name": "progressUnit",
-          "predicate": "https://jeswr.org/ns/media-log#progressUnit",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "in": [
-            "page",
-            "episode"
-          ],
-          "guards": {}
+          name: "progressUnit",
+          predicate: "https://jeswr.org/ns/media-log#progressUnit",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          in: ["page", "episode"],
+          guards: {},
         },
         {
-          "name": "repeatCount",
-          "predicate": "https://jeswr.org/ns/media-log#repeatCount",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "maxCount": 1,
-          "guards": {
-            "minInclusive": 0
-          }
+          name: "repeatCount",
+          predicate: "https://jeswr.org/ns/media-log#repeatCount",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          maxCount: 1,
+          guards: {
+            minInclusive: 0,
+          },
         },
         {
-          "name": "season",
-          "predicate": "https://jeswr.org/ns/media-log#season",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "maxCount": 1,
-          "guards": {
-            "minInclusive": 0
-          }
+          name: "season",
+          predicate: "https://jeswr.org/ns/media-log#season",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          maxCount: 1,
+          guards: {
+            minInclusive: 0,
+          },
         },
         {
-          "name": "source",
-          "predicate": "https://jeswr.org/ns/media-log#sourceLabel",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "source",
+          predicate: "https://jeswr.org/ns/media-log#sourceLabel",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "status",
-          "predicate": "https://jeswr.org/ns/media-log#status",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "minCount": 1,
-          "maxCount": 1,
-          "in": [
-            "want",
-            "in-progress",
-            "finished",
-            "abandoned"
-          ],
-          "guards": {
-            "requiredFailClosed": true
-          }
-        }
-      ]
+          name: "status",
+          predicate: "https://jeswr.org/ns/media-log#status",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          minCount: 1,
+          maxCount: 1,
+          in: ["want", "in-progress", "finished", "abandoned"],
+          guards: {
+            requiredFailClosed: true,
+          },
+        },
+      ],
     },
     {
-      "name": "MediaLogWorkNode",
-      "typeIris": [
-        "https://jeswr.org/ns/sectors/media#CreativeWork"
-      ],
-      "subject": {
-        "convention": "hash-it"
+      name: "MediaLogWorkNode",
+      typeIris: ["https://jeswr.org/ns/sectors/media#CreativeWork"],
+      subject: {
+        convention: "hash-it",
       },
-      "fields": [
+      fields: [
         {
-          "name": "creator",
-          "predicate": "http://purl.org/dc/elements/1.1/creator",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "creator",
+          predicate: "http://purl.org/dc/elements/1.1/creator",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "year",
-          "predicate": "http://purl.org/dc/terms/issued",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-          "maxCount": 1,
-          "guards": {
-            "minInclusive": 1000,
-            "maxInclusive": 9999
-          }
+          name: "year",
+          predicate: "http://purl.org/dc/terms/issued",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#integer",
+          maxCount: 1,
+          guards: {
+            minInclusive: 1000,
+            maxInclusive: 9999,
+          },
         },
         {
-          "name": "title",
-          "predicate": "http://purl.org/dc/terms/title",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "minCount": 1,
-          "maxCount": 1,
-          "guards": {
-            "requiredFailClosed": true,
-            "minLength": 1,
-            "nonBlank": true
-          }
+          name: "title",
+          predicate: "http://purl.org/dc/terms/title",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          minCount: 1,
+          maxCount: 1,
+          guards: {
+            requiredFailClosed: true,
+            minLength: 1,
+            nonBlank: true,
+          },
         },
         {
-          "name": "workType",
-          "predicate": "http://schema.org/additionalType",
-          "kind": "iri",
-          "minCount": 1,
-          "maxCount": 1,
-          "in": [
+          name: "workType",
+          predicate: "http://schema.org/additionalType",
+          kind: "iri",
+          minCount: 1,
+          maxCount: 1,
+          in: [
             "http://schema.org/Book",
             "http://schema.org/Movie",
             "http://schema.org/TVEpisode",
@@ -676,106 +631,91 @@ const nodeViewsManifest = {
             "https://schema.org/TVSeries",
             "https://schema.org/TVEpisode",
             "https://schema.org/Book",
-            "https://schema.org/VideoGame"
+            "https://schema.org/VideoGame",
           ],
-          "guards": {
-            "requiredFailClosed": true
-          }
+          guards: {
+            requiredFailClosed: true,
+          },
         },
         {
-          "name": "cover",
-          "predicate": "http://schema.org/image",
-          "kind": "iri",
-          "maxCount": 1,
-          "guards": {
-            "iriScheme": "http-https",
-            "iriPattern": "http-https"
-          }
-        }
-      ]
+          name: "cover",
+          predicate: "http://schema.org/image",
+          kind: "iri",
+          maxCount: 1,
+          guards: {
+            iriScheme: "http-https",
+            iriPattern: "http-https",
+          },
+        },
+      ],
     },
     {
-      "name": "MediaLogReviewNode",
-      "typeIris": [
-        "http://schema.org/Review"
-      ],
-      "subject": {
-        "convention": "hash-it"
+      name: "MediaLogReviewNode",
+      typeIris: ["http://schema.org/Review"],
+      subject: {
+        convention: "hash-it",
       },
-      "fields": [
+      fields: [
         {
-          "name": "reviewText",
-          "predicate": "http://schema.org/reviewBody",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#string",
-          "maxCount": 1,
-          "guards": {}
+          name: "reviewText",
+          predicate: "http://schema.org/reviewBody",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#string",
+          maxCount: 1,
+          guards: {},
         },
         {
-          "name": "reviewRating",
-          "predicate": "http://schema.org/reviewRating",
-          "kind": "iri",
-          "guards": {}
-        }
-      ]
+          name: "reviewRating",
+          predicate: "http://schema.org/reviewRating",
+          kind: "iri",
+          guards: {},
+        },
+      ],
     },
     {
-      "name": "MediaLogRatingNode",
-      "typeIris": [
-        "http://schema.org/Rating"
-      ],
-      "subject": {
-        "convention": "hash-it"
+      name: "MediaLogRatingNode",
+      typeIris: ["http://schema.org/Rating"],
+      subject: {
+        convention: "hash-it",
       },
-      "fields": [
+      fields: [
         {
-          "name": "rating",
-          "predicate": "http://schema.org/ratingValue",
-          "kind": "literal",
-          "datatype": "http://www.w3.org/2001/XMLSchema#decimal",
-          "maxCount": 1,
-          "in": [
-            0.5,
-            1,
-            1.5,
-            2,
-            2.5,
-            3,
-            3.5,
-            4,
-            4.5,
-            5
-          ],
-          "guards": {}
-        }
-      ]
-    }
-  ]
+          name: "rating",
+          predicate: "http://schema.org/ratingValue",
+          kind: "literal",
+          datatype: "http://www.w3.org/2001/XMLSchema#decimal",
+          maxCount: 1,
+          in: [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
+          guards: {},
+        },
+      ],
+    },
+  ],
 };
 
 const nodeViewIndex = {
-  "MediaLog": {
-    "entry": {
-      "entity": "MediaLogEntryNode",
-      "fragment": "it",
-      "typeIri": "https://jeswr.org/ns/media-log#LogEntry"
+  MediaLog: {
+    entry: {
+      entity: "MediaLogEntryNode",
+      fragment: "it",
+      typeIri: "https://jeswr.org/ns/media-log#LogEntry",
     },
-    "work": {
-      "entity": "MediaLogWorkNode",
-      "fragment": "work",
-      "typeIri": "https://jeswr.org/ns/sectors/media#CreativeWork"
+    work: {
+      entity: "MediaLogWorkNode",
+      fragment: "work",
+      typeIri: "https://jeswr.org/ns/sectors/media#CreativeWork",
     },
-    "review": {
-      "entity": "MediaLogReviewNode",
-      "fragment": "review",
-      "typeIri": "http://schema.org/Review"
+    review: {
+      entity: "MediaLogReviewNode",
+      fragment: "review",
+      typeIri: "http://schema.org/Review",
     },
-    "rating": {
-      "entity": "MediaLogRatingNode",
-      "fragment": "rating",
-      "typeIri": "http://schema.org/Rating"
-    }
-  }
+    rating: {
+      entity: "MediaLogRatingNode",
+      fragment: "rating",
+      typeIri: "http://schema.org/Rating",
+    },
+  },
 };
 
 const nodeViews = defineModel(nodeViewsManifest, { migrationManifest: manifest });

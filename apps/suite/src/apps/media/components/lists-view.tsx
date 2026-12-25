@@ -90,10 +90,14 @@ function ListCard({
   );
 }
 /** Said instead of an empty page when the lists could not be read. */
-function ListsError({ onRetry }: { onRetry: () => void }) {
+function ListsError({ some = false, onRetry }: { some?: boolean; onRetry: () => void }) {
   return (
     <ErrorState error="unreachable" actions={{ retry: onRetry }}>
-      <p>Couldn't load your lists. They are still in your pod.</p>
+      <p>
+        {some
+          ? "Some of your lists couldn't be read. They are still in your pod."
+          : "Couldn't load your lists. They are still in your pod."}
+      </p>
     </ErrorState>
   );
 }
@@ -107,6 +111,23 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
     () => upNext(records, upNextList(lists.lists)?.data),
     [records, lists.lists],
   );
+  if (lists.unsupported)
+    return (
+      <div className="media-lists">
+        <AppHeading>Lists</AppHeading>
+        <EmptyState
+          icon={<LayoutList aria-hidden="true" />}
+          headingLevel={2}
+          title="Your storage can't keep lists yet"
+          body="Everything on your shelf works as usual."
+          primaryAction={
+            <Button asChild>
+              <Link href="/media">Go to your shelf</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
   return (
     <div className="media-lists">
       <div className="media-year-head">
@@ -116,7 +137,7 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
           New list
         </Button>
       </div>
-      {lists.unavailable && <ListsError onRetry={onRetry} />}
+      {lists.unavailable && <ListsError some={shown.length > 0} onRetry={onRetry} />}
       <ul className="media-list-cards" aria-label="Your lists">
         {next.length > 0 && (
           <li>

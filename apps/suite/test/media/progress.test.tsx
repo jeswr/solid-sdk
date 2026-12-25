@@ -32,7 +32,7 @@ import {
   typedCount,
 } from "../../src/apps/media/lib/progress";
 import { againEntry, readFilters } from "../../src/apps/media/lib/view";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(cleanup);
 const noop = () => {};
@@ -241,7 +241,7 @@ describe("in the forms", () => {
   const type = (label: string, value: string) =>
     fireEvent.input(screen.getByLabelText(label), { target: { value } });
   it("adds a series with its season, episode and how many there are", async () => {
-    const save = vi.fn(async (_entry: MediaEntry) => {});
+    const save = vi.fn(savedRecord);
     render(
       within(
         mediaContext(),
@@ -269,10 +269,7 @@ describe("in the forms", () => {
   });
   it("forgets a length in pages when the book turns out to be a series", () => {
     render(
-      within(
-        mediaContext(),
-        <AddDialog initialKind="book" onClose={noop} onSave={async () => {}} />,
-      ),
+      within(mediaContext(), <AddDialog initialKind="book" onClose={noop} onSave={savedRecord} />),
     );
     type("Number of pages", "312");
     fireEvent.click(screen.getByRole("radio", { name: "TV series" }));

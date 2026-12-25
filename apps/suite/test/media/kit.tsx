@@ -20,6 +20,8 @@ export const record = (data: Partial<MediaEntry> = {}, id = "1"): MediaRecord =>
   etag: '"1"',
   data: { title: "The Copper Shore", year: 2025, kind: "film", status: "want", ...data },
 });
+/** What saving a new entry resolves to. */
+export const savedRecord = async (data: MediaEntry) => record(data, "new");
 export function mediaContext(value: Partial<MediaContextValue> = {}): MediaContextValue {
   const drafts = new ReviewDrafts();
   const noteDrafts = new ReviewDrafts("privateNote");
@@ -41,7 +43,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     update: vi.fn(),
     changeWithUndo: vi.fn((item, patch) => context.change(item, patch)),
     updateWithUndo: vi.fn(),
-    lists: { lists: [], unavailable: false, loaded: true, saving: 0 },
+    lists: { lists: [], unavailable: false, unsupported: false, loaded: true, saving: 0 },
     listActions: {
       create: vi.fn(),
       edit: vi.fn(async () => {}),
@@ -49,7 +51,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
       add: vi.fn(async () => 1),
       takeOff: vi.fn(),
       remove: vi.fn(async () => true),
-      moveNext: vi.fn(),
+      moveNext: vi.fn(() => true),
       leaveNext: vi.fn(),
     },
     addToLists: vi.fn(),

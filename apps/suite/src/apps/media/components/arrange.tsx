@@ -24,6 +24,7 @@ export function Arrange({
   label,
   items,
   disabled,
+  fixed = false,
   move,
   direction = "down",
   className = "media-arrange",
@@ -31,7 +32,10 @@ export function Arrange({
   label: string;
   items: readonly Arranged[];
   disabled: boolean;
-  move: (from: number, to: number) => void;
+  /** Shown in order, without the means to change it. */
+  fixed?: boolean;
+  /** `false` when it stays where it is. */
+  move: (from: number, to: number) => unknown;
   direction?: "down" | "across";
   className?: string;
 }) {
@@ -43,9 +47,9 @@ export function Arrange({
   const place = (from: number, to: number, on?: "handle" | "menu") => {
     const item = items[from];
     if (disabled || !item || from === to || to < 0 || to >= items.length) return;
+    if (move(from, to) === false) return;
     if (on) focus.current = { index: to, on };
     setSaid(`Moved ${item.title} to position ${to + 1} of ${items.length}`);
-    move(from, to);
   };
   const { landing, start } = useReorder(list, (from, to) => place(from, to, "handle"), direction);
   useLayoutEffect(() => {
@@ -68,7 +72,7 @@ export function Arrange({
             data-row={index}
             data-over={landing?.index === index ? landing.side : undefined}
           >
-            {items.length > 1 && (
+            {items.length > 1 && !fixed && (
               <IconButton
                 className="media-handle"
                 variant="ghost"
@@ -98,7 +102,7 @@ export function Arrange({
               </IconButton>
             )}
             {children}
-            {(actions || items.length > 1) && (
+            {(actions || items.length > 1) && !fixed && (
               <DropdownMenu
                 onOpenChange={(open) => {
                   if (open) moving.current = false;

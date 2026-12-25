@@ -702,6 +702,19 @@
 .media-dialog {
   max-height: 90dvh;
   overflow-y: auto;
+  /* A field that gets the keyboard is brought clear of the buttons that stay below it. */
+  scroll-padding-block: var(--space-6) 80px;
+}
+/* With the keyboard open there is room for a few lines, so none of it goes to edges. */
+@media (max-height: 560px) {
+  .media-dialog {
+    max-height: calc(100dvh - var(--space-4));
+  }
+}
+/* The keyboard lies over the page (keyboard-room.ts): what is in view is all there is. */
+[data-media-keyboard] .media-dialog {
+  top: calc(var(--media-room-top) + var(--media-room) / 2);
+  max-height: calc(var(--media-room) - var(--space-4));
 }
 .media-form,
 .media-field {
@@ -826,6 +839,10 @@
   margin-inline: 0;
   border: 0;
   padding: 0;
+}
+.media-use {
+  display: flex;
+  margin-top: var(--space-2);
 }
 .media-dialog-actions[hidden] {
   display: none;
