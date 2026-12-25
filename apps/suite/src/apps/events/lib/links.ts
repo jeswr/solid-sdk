@@ -2,8 +2,9 @@
 import type { Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { period, zone } from "./format";
-import type { EventFilter } from "./forms";
+import { defaultTimes, type EventFilter } from "./forms";
 import { planChange, planOf } from "./invitations";
+import type { KeptForm } from "./kept-form";
 
 export type EventsView = EventFilter | "invited";
 export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
@@ -42,6 +43,42 @@ export function readPlace(query: Pick<URLSearchParams, "get">): Place {
     view: VIEWS.find(({ view }) => view === show)?.view ?? "upcoming",
     event: ref("event"),
     invitation: ref("invitation"),
+  };
+}
+
+/** What a link to a new event can fill in. Times are ISO dates. */
+export interface NewEventDetails {
+  name?: string | undefined;
+  start?: string | undefined;
+  end?: string | undefined;
+  place?: string | undefined;
+  description?: string | undefined;
+}
+/** The longest that the form takes of each. */
+const LONGEST = { name: 200, place: 500, description: 20_000 };
+/**
+ * The details of a new event that a link such as /events?new=1&name=…&start=… asks for. They only
+ * fill in the form: nothing is saved, and nobody is invited, until the person says so.
+ */
+export function readNewEvent(
+  query: Pick<URLSearchParams, "get">,
+): KeptForm["template"] | undefined {
+  if (!query.get("new")) return undefined;
+  const text = (key: keyof typeof LONGEST) =>
+    query.get(key)?.trim().slice(0, LONGEST[key]) || undefined;
+  const date = (key: "start" | "end") => {
+    const value = new Date(query.get(key) ?? "");
+    return Number.isNaN(+value) ? undefined : value;
+  };
+  const usual = defaultTimes(new Date());
+  const startDate = date("start");
+  const end = date("end");
+  return {
+    name: text("name"),
+    location: text("place"),
+    description: text("description"),
+    startDate: startDate ?? usual.start,
+    endDate: startDate ? (end && end > startDate ? end : undefined) : usual.end,
   };
 }
 

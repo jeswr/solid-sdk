@@ -32,6 +32,12 @@ vi.mock("@jeswr/solid-recipe", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-recipe")>()),
   openRecipeStore: vi.fn(),
 }));
+vi.mock("@/shell/app-frame", () => ({
+  AppFrame: ({ app, children }: { app: string; children: ReactNode }) => (
+    <main data-frame={app}>{children}</main>
+  ),
+  AppHeading: () => null,
+}));
 vi.mock("../src/apps/recipes/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("@jeswr/suite-ui", () => ({
   toast: { error: vi.fn(), warning: vi.fn() },
@@ -113,6 +119,7 @@ it("offers retry after an opening error", async () => {
   );
   await act(async () => {
     await vi.waitFor(() => expect(view.host.textContent).toContain("Retry"));
+    expect(view.host.querySelector("[data-frame=recipes]")).not.toBeNull();
   });
   await act(async () => {
     view.host.querySelector("button")?.click();

@@ -19,6 +19,7 @@ import { ImportDialog } from "./import-dialog";
 import { ImportStrip } from "./import-progress";
 import { DownloadAll, useFileDrop, useImports } from "./import-tools";
 import { MealPlan } from "./meal-plan";
+import { Opening } from "./opening";
 import { RecipeBox } from "./recipe-box";
 import { RecipeDetail } from "./recipe-detail";
 import { RecipeForm } from "./recipe-form";
@@ -38,8 +39,16 @@ export function RecipesApp() {
 }
 function Session() {
   const session = usePodSessionState();
-  if (session.status === "error") return <ErrorState error="unreachable" />;
-  if (session.status !== "ready") return <LoadingSkeleton label="Opening Recipes" preset="grid" />;
+  if (session.status !== "ready")
+    return (
+      <Opening>
+        {session.status === "error" ? (
+          <ErrorState error="unreachable" />
+        ) : (
+          <LoadingSkeleton label="Opening Recipes" preset="grid" />
+        )}
+      </Opening>
+    );
   return (
     <RecipesProvider
       key={`${session.session.webId}:${session.session.storageUrl}`}

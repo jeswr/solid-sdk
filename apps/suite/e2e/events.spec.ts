@@ -61,6 +61,40 @@ test.describe("organising and being invited", () => {
   test.beforeEach(({ page }) => seedDemoSession(page));
   test.setTimeout(180_000);
 
+  // Calendar links here to invite people to one of its events.
+  test("a link fills in a new event, and saves nothing until the person does", async ({ page }) => {
+    const times = await page.evaluate(() =>
+      ["2027-12-10T18:30", "2027-12-10T20:00"].map((time) => new Date(time).toISOString()),
+    );
+    const query = new URLSearchParams({
+      new: "1",
+      name: "Choir practice",
+      start: times[0] as string,
+      end: times[1] as string,
+      place: "The Glasshouse",
+      description: "Bring the green book.",
+    });
+    await page.goto(`/events?${query}`);
+    const form = page.getByRole("dialog", { name: "New event" });
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Choir practice", {
+      timeout: 60_000,
+    });
+    await expect(form.getByLabel("Start date", { exact: true })).toHaveValue("2027-12-10");
+    await expect(form.getByLabel("Start time", { exact: true })).toHaveValue("18:30");
+    await expect(form.getByLabel("End time", { exact: true })).toHaveValue("20:00");
+    await expect(form.getByLabel("Place", { exact: true })).toHaveValue("The Glasshouse");
+    await expect(form.getByLabel(/^Description/)).toHaveValue("Bring the green book.");
+    // Neither a reload nor Back starts it again.
+    await expect(page).toHaveURL(/\/events$/);
+    await form.getByRole("button", { name: "Save draft", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Choir practice" })).toBeVisible();
+    await saved(page);
+    await page.goto("/events");
+    await expect(card(page, OPEN_DAY)).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await expect(card(page, "Choir practice")).toHaveCount(0);
+  });
+
   test("an event is written, published, answered, edited, cancelled and deleted", async ({
     page,
   }) => {

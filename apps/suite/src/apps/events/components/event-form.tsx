@@ -127,6 +127,7 @@ export function EventForm({
   onClose,
   existing,
   template,
+  copy = false,
   invitees,
   kept,
   onEdit,
@@ -139,6 +140,8 @@ export function EventForm({
   existing?: Invitation | undefined;
   /** Details to start a new event from, such as an event being duplicated. */
   template?: KeptForm["template"] | undefined;
+  /** Whether it copies another event. */
+  copy?: boolean | undefined;
   /** The details and guests are what the person had written before, and this starts afresh. */
   kept?: ({ onRestart(): void } & KeptChoices) | undefined;
   /** Told of everything in the form after each change to it, to keep it through a reload. */
@@ -330,7 +333,7 @@ export function EventForm({
       <DialogContent className="ev-dialog ev-form-dialog">
         <DialogHeader>
           <DialogTitle>
-            {existing ? "Edit event" : template && !kept ? "Duplicate event" : "New event"}
+            {existing ? "Edit event" : copy ? "Duplicate event" : "New event"}
           </DialogTitle>
           <DialogDescription>
             {existing

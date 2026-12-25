@@ -30,6 +30,9 @@ const button = (page: Page | Locator, name: string) =>
   page.getByRole("button", { name, exact: true });
 const coming = (page: Page) => page.getByRole("region", { name: "Who's coming" });
 
+/** On ACP, sharing reads the rules of every folder above, for each of an event's documents. */
+const SHARING = { timeout: 45_000 };
+
 test("guests with the link see the picture, who's coming and a new time, until sharing stops", async ({
   browser,
 }) => {
@@ -44,7 +47,7 @@ test("guests with the link see the picture, who's coming and a new time, until s
   await form.getByLabel(/^Anyone with the link/).check();
   await form.getByLabel(/^Guests can see who's coming/).check();
   await button(form, "Publish").click();
-  await expect(form).toBeHidden();
+  await expect(form).toBeHidden(SHARING);
   await settled(page);
   const replies = page.getByRole("region", { name: "Replies" });
   await expect(replies).toContainText("Guests can see who's coming");
@@ -121,9 +124,6 @@ test("guests with the link see the picture, who's coming and a new time, until s
   await context.close();
   await page.close();
 });
-
-/** On ACP, sharing reads the rules of every folder above, for each of an event's documents. */
-const SHARING = { timeout: 45_000 };
 
 test("an event with a picture reaches its one guest, tells them of a change, and closes again", async ({
   browser,
