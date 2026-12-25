@@ -43,6 +43,10 @@ const ROLES: readonly [ColumnRole, string][] = [
   ["weight", "Weight"],
   ["steps", "Steps"],
   ["sleep", "Sleep"],
+  ["glucose", "Blood glucose"],
+  ["temperature", "Body temperature"],
+  ["oxygen", "Blood oxygen"],
+  ["height", "Height"],
 ];
 const UNIT_NAMES: Record<CsvUnit, string> = {
   kg: "kg",
@@ -51,6 +55,14 @@ const UNIT_NAMES: Record<CsvUnit, string> = {
   h: "hours",
   min: "minutes",
   s: "seconds",
+  "mmol/L": "mmol/L",
+  "mg/dL": "mg/dL",
+  Cel: "°C",
+  "[degF]": "°F",
+  cm: "cm",
+  m: "metres",
+  ft: "feet",
+  in: "inches",
 };
 const plural = (count: number, one: string, more = `${one}s`) =>
   `${count.toLocaleString()} ${count === 1 ? one : more}`;

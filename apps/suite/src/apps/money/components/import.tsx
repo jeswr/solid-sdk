@@ -10,9 +10,8 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
-import { resolveCategory } from "../lib/data/categories";
+import { isOpen } from "../lib/data/accounts";
 import { accountNames } from "../lib/data/download";
-import { isTransfer } from "../lib/data/figures";
 import {
   commitImport,
   detectFormat,
@@ -21,6 +20,7 @@ import {
   recoveryPreview,
   suggestMapping,
 } from "../lib/data/import";
+import { matchesFilters } from "../lib/data/ledger";
 import { importRules } from "../lib/data/rules";
 import { type FinishedImport, type UndoneImport, undoImport } from "../lib/data/undo-import";
 import {
@@ -49,8 +49,12 @@ export function ImportScreen() {
   const money = useMoney();
   const { balances } = useIncompleteFigures();
   const params = useSearchParams();
-  const [accountId, setAccountId] = useState(params.get("account") ?? money.accounts[0]?.id ?? "");
-  const account = money.accounts.find((a) => a.id === accountId);
+  const [accountId, setAccountId] = useState(
+    params.get("account") ?? money.accounts.find(isOpen)?.id ?? "",
+  );
+  // A closed account takes nothing new.
+  const accounts = money.accounts.filter(isOpen);
+  const account = accounts.find((a) => a.id === accountId);
   const names = accountNames(money.accounts);
   const [step, setStep] = useState<Step>("choose");
   const [add, setAdd] = useState(false);
@@ -208,8 +212,7 @@ export function ImportScreen() {
     : money.transactions.filter(
         (row) =>
           imported.has(row.id) &&
-          !isTransfer(row) &&
-          !resolveCategory(row.category, money.categories),
+          matchesFilters(row, { category: "uncategorised" }, money.categories),
       ).length;
   const active = ["choose", "map", "preview", "import", "done"].indexOf(step);
   const columnOptions = (optional: boolean) => [
@@ -272,7 +275,7 @@ export function ImportScreen() {
             </Button>
           </div>
         )}
-        {step === "choose" && !money.accounts.length ? (
+        {step === "choose" && !accounts.length ? (
           <EmptyState
             title="No account to import into yet"
             body="Create an account to bring its transactions into Money from a statement."
@@ -286,7 +289,7 @@ export function ImportScreen() {
                   label="Import into account"
                   value={accountId}
                   onChange={chooseAccount}
-                  options={money.accounts.map((a) => ({
+                  options={accounts.map((a) => ({
                     value: a.id,
                     // As in a file downloaded from here, so that two of one name can be told apart.
                     label: `${names.get(a.id)} · ${a.currency}`,

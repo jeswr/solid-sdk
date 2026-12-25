@@ -17,7 +17,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
-import { ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Plus, ScanBarcode, Star, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { AppHeading } from "@/shell/app-frame";
@@ -32,12 +32,14 @@ import {
   groupCounts,
   issuerText,
   numberTail,
+  orderCards,
   searchCards,
 } from "../lib/card-types";
 import { expiryAlert, expiryText } from "../lib/dates";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 import type { UndoableDelete } from "../state/wallet-state";
+import { ArrangeCards } from "./arrange-cards";
 import { CardFace, CardIcon, cardColour } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
 import { ItemDetail } from "./item-detail";
@@ -211,6 +213,7 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     document.addEventListener("keydown", handleUndo, true);
     return () => document.removeEventListener("keydown", handleUndo, true);
   });
+  const arrangeButton = useRef<HTMLButtonElement>(null);
   const newCard = () => selection.open({ view: "new" });
   const openPass = (file: File) => {
     handed.current = file;
@@ -246,7 +249,15 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
               aria-describedby={online ? undefined : noticeId}
               onClick={() => {
                 void state
-                  .save({ ...item, favourite: !item.favourite, modified: new Date() }, item)
+                  .save(
+                    {
+                      ...item,
+                      favourite: !item.favourite,
+                      position: undefined,
+                      modified: new Date(),
+                    },
+                    item,
+                  )
                   .catch(() => {});
               }}
             >
@@ -306,6 +317,17 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
     <>
       <header className="wallet-header">
         <AppHeading>Wallet</AppHeading>
+        {cards.length > 1 && active === "all" && !query && (
+          <OnlineGate online={online} reason={reason}>
+            <Button
+              ref={arrangeButton}
+              variant="ghost"
+              onClick={() => selection.open({ view: "arrange" })}
+            >
+              <ArrowUpDown aria-hidden="true" /> Arrange
+            </Button>
+          </OnlineGate>
+        )}
         <OnlineGate online={online} reason={reason}>
           <Button data-new-card className="wallet-new suite-in-sidebar" onClick={newCard}>
             <Plus aria-hidden="true" /> New card
@@ -514,6 +536,13 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
           added={added}
           close={selection.close}
           closed={formClosed}
+        />
+      ) : view === "arrange" && ready ? (
+        <ArrangeCards
+          items={orderCards(arrangeCards(items, now).cards)}
+          save={(places) => void state.arrange(places)}
+          close={selection.close}
+          closed={() => arrangeButton.current?.focus()}
         />
       ) : view === "show" && detail ? (
         <ShowMode

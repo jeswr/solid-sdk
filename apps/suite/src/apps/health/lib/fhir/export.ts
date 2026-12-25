@@ -36,7 +36,7 @@ function observation(input: unknown, patientUrl: string | undefined): Observatio
   const described = Object.hasOwn(value, "detail");
   requireValid(
     id(value.id) &&
-      date(value.effective, false) &&
+      date(value.effective) &&
       markdown(value.source, "Source: ".length) &&
       (!described || markdown(value.detail, `Source: ${value.source}\n`.length)),
     "INVALID_INPUT",

@@ -741,7 +741,7 @@ test("Wallet opens with its cards and codes where there is no signal", async ({ 
     window.dispatchEvent(new Event("online"));
   });
   await expect(saved).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
+  await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();
   await expect(button(page, "Seed merchant")).toBeVisible();
 });
 
@@ -773,7 +773,7 @@ test("Wallet keeps its cards on the screen when the pod stops answering", async 
     await page.unroute(pod);
     await button(page, "Try again").click();
     await expect(notice).toBeHidden({ timeout: 30_000 });
-    await expect(page.getByRole("link", { name: "New card" })).toBeVisible();
+    await expect(page.getByRole(PHONE ? "button" : "link", { name: "New card" })).toBeEnabled();
   }
 });
 
@@ -938,14 +938,14 @@ test("Health keeps a diary entry, a goal, a dose and a corrected reading, and In
   await sheet.getByLabel("Value", { exact: true }).fill("71");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
-  await button(page, /^Actions for 71 kg/).click();
+  await button(page, /^Actions for 71 (?:kg|lb)/).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await sheet.getByLabel("Value", { exact: true }).fill("72.5");
   await sheet.getByRole("button", { name: "Save measurement" }).click();
   await expect(sheet).toBeHidden();
   await reload(page);
-  await expect(button(page, /^Actions for 72.5 kg/)).toBeVisible();
-  await expect(button(page, /^Actions for 71 kg/)).toHaveCount(0);
+  await expect(button(page, /^Actions for 72.5 (?:kg|lb)/)).toBeVisible();
+  await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toHaveCount(0);
 
   const writes: string[] = [];
   page.on("request", (request) => {

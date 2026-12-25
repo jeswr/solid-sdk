@@ -46,6 +46,7 @@ export type ObservationInput = ObservationBase &
           | "height"
           | "heartRate"
           | "steps"
+          | "bloodGlucose"
           | "bodyTemperature"
           | "oxygenSaturation"
           | "sleepDuration"

@@ -107,7 +107,9 @@ test("a document shared with a group reaches the people in it", async () => {
     await dialog.getByRole("textbox", { name: "Message", exact: true }).fill("Swap if you like.");
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
     const groups = dialog.getByRole("region", { name: "Group sharing", exact: true });
-    await expect(groups.getByText("Allotment · viewer", { exact: true })).toBeVisible();
+    await expect(groups.getByRole("listitem", { name: "Allotment", exact: true })).toContainText(
+      /view/i,
+    );
     await settled(page);
     await expect(groups.getByText(/couldn't be told/)).toHaveCount(0);
   });

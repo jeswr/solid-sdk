@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
 });
 const reminders = (page: Page) => page.getByRole("region", { name: "Medication reminders" });
-const toast = (page: Page, text: string) =>
+const toast = (page: Page, text: string | RegExp) =>
   page.locator("[data-sonner-toast]").filter({ hasText: text });
 const saved = (page: Page) => expect(page.getByText("Saving to your pod…")).toHaveCount(0);
 const noSidewaysScroll = async (page: Page) =>
@@ -294,6 +294,145 @@ test("a workout is imported, deleted with its route, and brought back", async ({
   await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
 });
 
+test("earlier weeks of a measure can be looked back at", async ({ page }) => {
+  await ready(page, "/health/m/weight", "Weight");
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  const period = page.getByRole("region", { name: "Period", exact: true });
+  await expect(period.getByRole("status")).toHaveText(/26 Oct – 1 Nov/);
+  await expect(period.getByRole("button", { name: "Later", exact: true })).toBeDisabled();
+  await period.getByRole("button", { name: "Earlier", exact: true }).click();
+  await expect(period.getByRole("status")).toHaveText(/19 Oct – 25 Oct/);
+  await expect(page.getByText(/^Last in this period:/)).toBeVisible();
+  await accessible(page);
+  await noSidewaysScroll(page);
+});
+
+test("a workout is added by hand, counted this week, changed, deleted and brought back", async ({
+  page,
+}) => {
+  await ready(page, "/health/workouts", "Workouts");
+  const week = page.getByRole("region", { name: "This week", exact: true });
+  const count = async () => Number(/(\d+) workouts?\b/.exec(await week.innerText())?.[1] ?? 0);
+  const before = await count();
+  await page.getByRole("button", { name: "Add workout", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add.getByText("Enter how long it took, up to 24 hours.")).toBeVisible();
+  await add.getByLabel("Kind", { exact: true }).selectOption("Swimming");
+  await add.getByRole("textbox", { name: "Minutes", exact: true }).fill("40");
+  await add.getByLabel("Distance (optional)", { exact: true }).fill("1,500");
+  await add.getByLabel("Note (optional)", { exact: true }).fill("Outdoor pool");
+  await accessible(page);
+  await noSidewaysScroll(page);
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add).toBeHidden();
+  const row = page
+    .getByRole("list", { name: "Workouts", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: "Swimming" });
+  await expect(row).toContainText("1.5 km");
+  await expect(row).toContainText("/100 m");
+  await expect.poll(count).toBe(before + 1);
+  await row.getByRole("link", { name: "Swimming", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Swimming" })).toBeVisible();
+  await expect(page.getByText("Outdoor pool", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not recorded")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit workout", exact: true });
+  await edit.getByLabel("Note (optional)", { exact: true }).fill("Indoor pool");
+  await edit.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(page.getByText("Indoor pool", { exact: true })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Workouts" })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await toast(page, "Deleted “Swimming”")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(row).toHaveCount(1);
+  await saved(page);
+  await page.reload();
+  await expect(row).toHaveCount(1, { timeout: 30000 });
+  await accessible(page);
+});
+
+// It counted twice in the week, and nothing said that it was there twice.
+test("a workout typed in and imported is pointed out, and either one can be deleted", async ({
+  page,
+}) => {
+  await ready(page, "/health/import", "Import");
+  await page
+    .getByLabel("Choose or drop GPX files")
+    .setInputFiles(fileURLToPath(new URL("fixtures/route.gpx", import.meta.url)));
+  await page.getByRole("button", { name: "Import 1 workout", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open route.gpx", exact: true })).toBeVisible();
+  await ready(page, "/health/workouts", "Workouts");
+  await page.getByRole("button", { name: "Add workout", exact: true }).click();
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByRole("textbox", { name: "Minutes", exact: true }).fill("15");
+  await add.getByLabel("Started", { exact: true }).fill("today 8:02am");
+  await add.getByLabel("Name (optional)", { exact: true }).fill("Typed run");
+  await add.getByRole("button", { name: "Save workout", exact: true }).click();
+  await expect(add).toBeHidden();
+  await page.getByRole("link", { name: "Typed run", exact: true }).click();
+  const note = page.getByRole("region", { name: "Recorded twice", exact: true });
+  await expect(note).toContainText("Also imported from a file at the same time.");
+  await accessible(page);
+  await noSidewaysScroll(page);
+  await note.getByRole("button", { name: "Delete the imported one", exact: true }).click();
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Typed run" })).toBeVisible();
+  await expect(toast(page, /^Deleted/).getByRole("button", { name: "Undo" })).toBeVisible();
+});
+
+test("a workout is logged from the summary by keyboard, and Escape keeps what was typed", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  const log = page.getByRole("region", { name: "Log something" });
+  await log.getByRole("button", { name: "Workout", exact: true }).press("Enter");
+  const add = page.getByRole("dialog", { name: "Add workout", exact: true });
+  await add.getByLabel("Kind", { exact: true }).selectOption("Yoga");
+  await expect(add.getByLabel("Distance (optional)")).toHaveCount(0);
+  const hours = add.getByRole("textbox", { name: "Hours", exact: true });
+  await hours.fill("1");
+  await hours.press("Escape");
+  await expect(page.getByText("Discard this workout?")).toBeVisible();
+  await page.getByRole("button", { name: /^Keep/ }).click();
+  await expect(hours).toHaveValue("1");
+  await hours.press("Enter");
+  await expect(add).toBeHidden();
+  await expect(toast(page, "“Yoga” saved")).toBeVisible();
+  await expect(log.getByRole("button", { name: "Workout", exact: true })).toBeFocused();
+  await noSidewaysScroll(page);
+});
+
+test("what is typed in the search box is suggested, and opens itself", async ({ page }) => {
+  await ready(page, "/health/conditions", "Conditions");
+  const box = page.getByRole("searchbox", { name: "Search in Health", exact: true });
+  const suggest = async (text: string, name: RegExp) => {
+    if (!(await box.isVisible()))
+      await page.getByRole("button", { name: "Search in Health", exact: true }).click();
+    await box.fill(text);
+    await page
+      .getByRole("list", { name: "Matches in Health", exact: true })
+      .getByRole("link", { name })
+      .first()
+      .click({ timeout: 30000 });
+  };
+  // On the page that is open already, and on another.
+  await suggest("hay", /^Hay fever/);
+  await expect(page.getByRole("dialog", { name: "Hay fever", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await suggest("vitamin d", /^Vitamin D/);
+  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Vitamin D", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await suggest("harbour", /^Harbour loop/);
+  await expect(page.getByRole("heading", { level: 1, name: "Harbour loop" })).toBeVisible();
+});
+
 test("somebody with coeliac disease isn't told to keep eating gluten", async ({ page }) => {
   const warning = page.getByText(/Don't cut out gluten yet/);
   await ready(page, "/health/diary?mode=coeliac", "Diary");
@@ -369,4 +508,76 @@ test("nothing scrolls sideways at 320 px", async ({ page }) => {
     for (const days of await page.locator(".hlt-bars-days").all())
       expect(await days.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   }
+});
+
+test("a blood glucose reading gets a card, a page and a line in the appointment summary", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  // Not everybody measures it, so there is no empty card asking for it.
+  await expect(page.getByTestId("health-card-weight")).toBeVisible();
+  await expect(page.getByTestId("health-card-glucose")).toHaveCount(0);
+  await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  await sheet.getByLabel("Metric", { exact: true }).selectOption({ label: "Blood glucose" });
+  await sheet.getByLabel("Unit", { exact: true }).selectOption({ label: "mg/dL" });
+  await sheet.getByLabel("Value", { exact: true }).fill("110");
+  await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("health-card-glucose")).toContainText("6.1 mmol/L");
+  await accessible(page);
+  await page.getByRole("link", { name: "Blood glucose", exact: true }).last().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Blood glucose" })).toBeVisible();
+  await expect(page.locator(".hlt-latest")).toContainText("6.1 mmol/L");
+  await accessible(page);
+  await ready(page, "/health/export", "Export");
+  await expect(page.getByRole("heading", { name: "Other readings", exact: true })).toBeVisible();
+  await noSidewaysScroll(page);
+});
+test("a height is typed in feet and inches", async ({ page }) => {
+  await ready(page, "/health/m/height", "Height");
+  await page.getByRole("button", { name: "Add height", exact: true }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Add measurement", exact: true });
+  await sheet.getByLabel("Unit", { exact: true }).selectOption({ label: "feet and inches" });
+  await sheet.getByLabel("Feet", { exact: true }).fill("5");
+  await sheet.getByLabel("Inches", { exact: true }).fill("11");
+  await accessible(page);
+  await sheet.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".hlt-latest")).toContainText("180.3 cm");
+});
+
+test("weights are shown in stones and runs in miles once somebody chooses them", async ({
+  page,
+}) => {
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.locator(".hlt-latest")).toContainText(/[\d.]+ kg/);
+  await page.getByRole("button", { name: "Units", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Units", exact: true });
+  await sheet
+    .getByLabel("Weight", { exact: true })
+    .selectOption({ label: "Stones and pounds (st)" });
+  await sheet.getByLabel("Distance", { exact: true }).selectOption({ label: "Miles (mi)" });
+  await accessible(page);
+  await sheet.getByRole("button", { name: "Save units", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".hlt-latest")).toContainText(/\d+ st [\d.]+ lb/);
+  await accessible(page);
+  await saved(page);
+  await page.reload();
+  await expect(page.locator(".hlt-latest")).toContainText(/\d+ st [\d.]+ lb/, { timeout: 30000 });
+  await ready(page, "/health/workouts", "Workouts");
+  const first = page.getByRole("list", { name: "Workouts" }).getByRole("listitem").first();
+  await expect(first).toContainText(/\d mi/);
+  await expect(first).toContainText(/\d:\d\d \/mi/);
+  await accessible(page);
+});
+test.describe("in the United States", () => {
+  test.use({ locale: "en-US" });
+  test("Health starts out in pounds and miles", async ({ page }) => {
+    await ready(page, "/health/m/weight", "Weight");
+    await expect(page.locator(".hlt-latest")).toContainText(/[\d.]+ lb/);
+    await page.getByRole("button", { name: "Units", exact: true }).click();
+    await expect(page.getByRole("dialog").getByLabel("Weight", { exact: true })).toHaveValue("");
+  });
 });

@@ -15,6 +15,7 @@ import {
   parseMoney as parseMoneyDocument,
   putTransaction,
   type Range,
+  refileParts,
   runningBalance,
   serialiseMoney,
   type Transaction,
@@ -33,11 +34,12 @@ import {
 } from "../model";
 import { minorUnits, parseMoney } from "../reports";
 import type { AccountSummary } from "./accounts";
-import { loadCategories, resolveCategory } from "./categories";
+import { loadCategories, usesCategory, withCategoryLinks } from "./categories";
 import { type MoneyClient, storeOf } from "./container";
 import { titleOf } from "./figures";
 import { assertImportDeletionAllowed } from "./import";
 import { outcomeOf, reconcileMutation } from "./mutations";
+import { isIn, isSplit, portionsOf, sameParts } from "./splits";
 
 /** Shown when a stored record holds links Money could not read; saving would erase them. */
 export const READ_ONLY_TRANSACTION =
@@ -113,35 +115,34 @@ function amountsIn(filters: LedgerFilters, query: string, currency: string): rea
   }
   return found;
 }
-/** "12" finds 12.00 to 12.99, and "12.50" just that, whichever way the money went. */
+/**
+ * "12" finds 12.00 to 12.99, and "12.50" just that, whichever way the money went, also as one of
+ * the parts of a payment.
+ */
 function hasAmount(row: Transaction, filters: LedgerFilters, query: string) {
-  const size = parseAmount(row.amount.replace("-", ""));
+  const sizes = [row, ...(row.parts ?? [])].map(({ amount }) =>
+    parseAmount(amount.replace("-", "")),
+  );
   return amountsIn(filters, query, row.currency).some((typed) => {
     const sought = typed.replace("-", "");
-    return sought.includes(".")
-      ? compareAmounts(sought, size) === 0
-      : size.split(".")[0] === sought;
+    return sizes.some((size) =>
+      sought.includes(".") ? compareAmounts(sought, size) === 0 : size.split(".")[0] === sought,
+    );
   });
 }
-/** Whether a row passes the filters; a category includes the ones under it. */
+/**
+ * Whether a row passes the filters; a category includes the ones under it. One of its parts in
+ * the category is enough.
+ */
 export function matchesFilters(
   row: Transaction,
   filters: LedgerFilters,
   categories: readonly Category[] = [],
 ) {
   if (filters.category) {
-    let current = resolveCategory(row.category, categories);
-    if (filters.category === "uncategorised") {
-      if (current || row.debitAccount || row.creditAccount) return false;
-    } else {
-      const seen = new Set<string>();
-      while (current && current !== filters.category && !seen.has(current)) {
-        seen.add(current);
-        const id: string = current;
-        current = categories.find((category) => category.id === id)?.parent;
-      }
-      if (current !== filters.category) return false;
-    }
+    const { category } = filters;
+    if (category === "uncategorised" && (row.debitAccount || row.creditAccount)) return false;
+    if (!portionsOf(row).some((part) => isIn(part.category, category, categories))) return false;
   }
   const names = [row.debitAccount, row.creditAccount].flatMap(
     (id) => filters.accountNames?.get(id ?? "") ?? [],
@@ -187,6 +188,18 @@ export async function loadLedger(
   const { categories } = await loadCategories(client);
   return ledgerRows(account, transactions, range, filters, categories);
 }
+/** Shown when something new would go into an account that this device still had as open. */
+export const CLOSED_ELSEWHERE =
+  "This account was closed on another device. Choose another account, or reopen it first.";
+/** Reads the accounts again before something goes into them: a closed one is in no current total. */
+export async function assertAccountsOpen(client: MoneyClient, ids: readonly string[]) {
+  const store = storeOf(client);
+  for (const id of new Set(ids)) {
+    const { document } = await store.read(documentOf(id));
+    if (document.accounts().some((row) => row.id === id && row.closed))
+      throw new Error(CLOSED_ELSEWHERE);
+  }
+}
 export async function addTransaction(
   client: MoneyClient,
   key: string,
@@ -203,6 +216,7 @@ export async function addTransaction(
     if (!sameTransaction(persisted, row)) throw new MoneyIoError(412);
     return persisted;
   }
+  await assertAccountsOpen(client, [value.account]);
   const shard = await store.read(`transactions/${monthKey(value.postingTime)}.ttl`);
   if (shard.document.transactions().some((existing) => existing.id === row.id))
     throw new Error("This transaction already exists");
@@ -261,6 +275,8 @@ export async function updateTransaction(
   // Check the stored source before any write: a move copies the listed snapshot to another
   // shard, where nothing would refuse it, and then deletes every quad of the source.
   if (current) assertStoredWritable(source.document, current.id);
+  if (current && current.account !== value.account)
+    await assertAccountsOpen(client, [value.account]);
   const moving = monthKey(original.postingTime) !== monthKey(value.postingTime);
   const moved = {
     ...value,
@@ -341,20 +357,22 @@ export async function updateTransaction(
 export function sameTransaction(left: Transaction, right: Transaction) {
   // Ledger rows also carry presentation fields such as runningBalance. Compare persisted fields only.
   return (
-    [
-      "id",
-      "account",
-      "postingTime",
-      "amount",
-      "currency",
-      "description",
-      "category",
-      "payee",
-      "derivedFrom",
-      "debitAccount",
-      "creditAccount",
-    ] as const
-  ).every((key) => left[key] === right[key]);
+    (
+      [
+        "id",
+        "account",
+        "postingTime",
+        "amount",
+        "currency",
+        "description",
+        "category",
+        "payee",
+        "derivedFrom",
+        "debitAccount",
+        "creditAccount",
+      ] as const
+    ).every((key) => left[key] === right[key]) && sameParts(left, right)
+  );
 }
 /**
  * Deletes the transaction from the document version whose record we checked. A 412 whose second
@@ -381,20 +399,26 @@ async function deleteAtVersion(
 }
 const TRANSFERS_IN_SELECTION =
   "Transfer legs must be changed together. Exclude transfers from your selection.";
+export const SPLITS_IN_SELECTION =
+  "A split payment is filed by its parts. Exclude it from your selection, or open it to change them.";
 /**
- * `transfers` takes transfers along too: a category says nothing about one, but one that is kept
- * for it, by another app say, would hold on to a category that is going away.
+ * Files whole payments under a category; a split one is refused, as its parts would be lost.
+ *
+ * With `from`, moves all that is under that category instead: also the parts of split payments,
+ * and transfers. A category says nothing about a transfer, but one that is kept for it, by another
+ * app say, would hold on to a category that is going away.
  */
 export async function bulkCategorise(
   client: MoneyClient,
   ids: readonly string[],
   category?: string,
-  transfers = false,
+  from?: string,
 ) {
   const rows = (await allTransactions(client)).filter((row) => ids.includes(row.id));
   if (rows.length !== new Set(ids).size) throw new Error("A selected transaction no longer exists");
   const refused = (row: Transaction) =>
-    !transfers && Boolean(row.debitAccount || row.creditAccount);
+    from === undefined && (Boolean(row.debitAccount || row.creditAccount) || isSplit(row));
+  if (rows.some((row) => refused(row) && isSplit(row))) throw new Error(SPLITS_IN_SELECTION);
   if (rows.some(refused)) throw new Error(TRANSFERS_IN_SELECTION);
   // Refuse before any shard is written, so a selection never half-applies.
   if (!rows.every(isTransactionWritable))
@@ -409,7 +433,7 @@ export async function bulkCategorise(
   for (const key of new Set(rows.map((row) => monthKey(row.postingTime)))) {
     const loaded = await store.read(`transactions/${key}.ttl`);
     const group = rows.filter((row) => monthKey(row.postingTime) === key);
-    if (!transfers && group.some((row) => isStoredTransfer(loaded.document, row.id)))
+    if (from === undefined && group.some((row) => isStoredTransfer(loaded.document, row.id)))
       throw new Error(TRANSFERS_IN_SELECTION);
     months.push({ loaded, group });
   }
@@ -421,7 +445,12 @@ export async function bulkCategorise(
         const current = value.document.transactions();
         return group.every((row) =>
           current.some(
-            (latest) => latest.id === row.id && !refused(latest) && latest.category === category,
+            (latest) =>
+              latest.id === row.id &&
+              !refused(latest) &&
+              (isSplit(latest)
+                ? !usesCategory(withCategoryLinks(value.document, latest), from as string)
+                : latest.category === category),
           ),
         );
       },
@@ -431,6 +460,8 @@ export async function bulkCategorise(
           const latest = current.find((value) => value.id === row.id);
           if (!latest || refused(latest) || !isTransactionWritable(latest))
             throw new MoneyIoError(412);
+          if (from !== undefined) refileParts(loaded.document, row.id, from, category);
+          if (isSplit(latest) && latest.category !== from) continue;
           const { types } = loaded.document.node(row.id);
           // The model writes no single side of a transfer, but only the category changes here.
           const transfer = types.has(V.transferClass);
@@ -718,6 +749,7 @@ export async function createTransfer(
       throw new MoneyIoError(412);
     return persisted;
   }
+  await assertAccountsOpen(client, [from.id, to.id]);
   return store.transfer(
     key,
     from.id,

@@ -92,7 +92,7 @@ function observation(input: Record<string, unknown>, resourceId: string): Observ
     ["resourceType", "id", "status", "category", "code", "effectiveDateTime", "note"],
     ["subject", "valueQuantity", "component"],
   );
-  valid(value.status === "final" && date(value.effectiveDateTime, false));
+  valid(value.status === "final" && date(value.effectiveDateTime));
   const code = coding(value.code, LOINC_SYSTEM);
   const mapping = Object.values(METRIC_CODES).find((entry) => entry.code === code.coding[0].code);
   valid(mapping !== undefined);

@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { average } from "./dashboard";
+import { average, FEWEST_DAYS } from "./dashboard";
 import type { MetricId } from "./metrics";
 
 export interface PeriodChange {
@@ -14,14 +14,6 @@ const DAY = 86_400_000;
 const keyOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 /** Days at each end that are compared: a week of a month, four weeks of a year. */
 const stretch = (weekly: boolean) => (weekly ? 28 : 7);
-/** A few days of a daily measure say little about a week; one weighing a week does. */
-const FEWEST: Record<MetricId, number> = {
-  steps: 3,
-  heartRate: 3,
-  sleep: 3,
-  weight: 1,
-  "blood-pressure": 1,
-};
 /**
  * How a measure went from its first readings in a period to its last, with the days each average
  * is about: readings may begin late in the period, or have stopped long before `today`. Null when there is too little at
@@ -40,7 +32,7 @@ export function periodChange(
   const values = (group: typeof days) => group.map(({ value }) => value);
   const first = values(days.filter(({ at }) => at < start + span));
   const last = values(days.filter(({ at }) => at > end - span));
-  const fewest = weekly ? 1 : FEWEST[id];
+  const fewest = weekly ? 1 : FEWEST_DAYS[id];
   if (first.length < fewest || last.length < fewest) return null;
   // A bucket of a year is a week that begins on its key.
   const until = weekly ? end + 6 * DAY : end;

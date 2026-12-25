@@ -25,6 +25,7 @@ import {
   loadMetric,
   metricRange,
   summarizeMetric,
+  withinDays,
 } from "../lib/data/metrics";
 import {
   type ClinicalKind,
@@ -42,6 +43,7 @@ import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryProvider } from "./diary-context";
 import { type ReadingActions, showEdits, useReadingEdits } from "./readings";
+import { useStoredUnits, useUnitRefresh } from "./units";
 
 export type AsyncState<T> =
   | { status: "loading" }
@@ -166,6 +168,7 @@ export function HealthProvider({
       clearTimeout(timer);
     };
   }, [session, store, invalidate, enabled]);
+  useStoredUnits(store, boot.status === "ready", revision);
   const mutate = useCallback(
     async <T,>(write: () => Promise<T>, message?: string): Promise<T> => {
       setSaving((value) => value + 1);
@@ -329,6 +332,7 @@ export function HealthProvider({
 }
 export function useHealth() {
   useDateRefresh();
+  useUnitRefresh();
   const context = useContext(Context);
   if (!context) throw new Error("Health provider is required");
   return context;
@@ -360,17 +364,20 @@ export function useHealthResource<T>(
 }
 const EMPTY_MEASUREMENTS: Measurement[] = [];
 const noEntries = (data: { entries: Measurement[] }) => data.entries.length === 0;
-export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
+export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", back = 0) {
   const { store, pending, clock, acknowledge, readingEdits, readingReadGeneration } = useHealth();
   const day = diaryDay(clock);
-  const bounds = useMemo(() => metricRange(range, new Date(`${day}T12:00:00`)), [range, day]);
-  const signature = `${kind}:${range}:${day}`;
+  const bounds = useMemo(
+    () => metricRange(range, new Date(`${day}T12:00:00`), back),
+    [range, day, back],
+  );
+  const signature = `${kind}:${range}:${day}:${back}`;
   const loader = useCallback(async () => {
     const generation = readingReadGeneration();
     return {
       ...(kind
         ? await loadMetric(store, kind, bounds, range === "1y" ? "week" : "day")
-        : summarizeMetric([], "weight", "day")),
+        : { ...summarizeMetric([], "weight", "day"), leftOut: [] }),
       signature,
       generation,
     };
@@ -382,19 +389,21 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y") {
   if (state.status === "loading" || state.status === "error") return state;
   if (state.data.signature !== signature) return { status: "loading" as const };
   const entries = new Map(state.data.entries.map((entry) => [entry.iri, entry]));
-  for (const entry of pending)
-    if (entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end)
-      entries.set(entry.iri, entry);
+  for (const entry of pending) if (entry.kind === kind) entries.set(entry.iri, entry);
   showEdits(
     entries,
     readingEdits.filter(({ generation }) => generation > state.data.generation),
-    (entry) => entry.kind === kind && entry.at >= bounds.start && entry.at < bounds.end,
+    (entry) => entry.kind === kind,
   );
-  const data = summarizeMetric(
-    [...entries.values()],
-    kind ?? "weight",
-    range === "1y" ? "week" : "day",
-  );
+  const measured = kind ?? "weight";
+  const data = {
+    ...summarizeMetric(
+      withinDays([...entries.values()], measured, bounds),
+      measured,
+      range === "1y" ? "week" : "day",
+    ),
+    leftOut: state.data.leftOut,
+  };
   return { status: data.entries.length ? ("ready" as const) : ("empty" as const), data };
 }
 const noRecords = (data: { records: ClinicalRecord[] }) => data.records.length === 0;

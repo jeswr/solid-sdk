@@ -23,7 +23,7 @@ suite-vocab canonical classes and the generated entities in `src/generated/model
 Do not overwrite an unreadable document or grant permissions implicitly. The caller's access layer
 must provision owner-only private destinations. A pod whose server reports
 nobody's access (Community Solid Server with ACP) gets its first index only when `ownerOnlyInside`
-answers `true` from the access documents (see the README). Preserve profile readability and unrelated RDF. Before mutations, reject known auxiliary URLs and
+answers `true`; by default it reads the access documents (see the README). Preserve profile readability and unrelated RDF. Before mutations, reject known auxiliary URLs and
 targets advertised by HTTP metadata on the inspected documents and parents. Every existing
 index needs `solid:TypeIndex` on its document URL. Discovery still reads legacy untyped indexes.
 A Solid profile outside storage throws `StorageError('scope')` at construction. Construct the

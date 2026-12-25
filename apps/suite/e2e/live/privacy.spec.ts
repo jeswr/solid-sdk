@@ -74,7 +74,7 @@ const SAVE: Record<string, (page: Page) => Promise<void>> = {
     await sheet.getByLabel("Value", { exact: true }).fill("71");
     await sheet.getByRole("button", { name: "Save measurement" }).click();
     await expect(sheet).toBeHidden();
-    await expect(button(page, /^Actions for 71 kg/)).toBeVisible();
+    await expect(button(page, /^Actions for 71 (?:kg|lb)/)).toBeVisible();
   },
   "money/": async (page) => {
     await page.goto("/money/import");

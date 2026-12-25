@@ -4,6 +4,7 @@ description: Use when reading or writing finance RDF through @jeswr/solid-money,
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # Solid money model
 
@@ -25,6 +26,11 @@ unreadable; the frozen oracle pins that. To show the valid records of a month th
 foreign or incomplete subject, use `document.listTransactions()` (`{ items, skipped }`) and
 surface `skipped` to the person, since sums over `items` omit those records. Pinned in
 `test/listing.test.ts`.
+
+A split payment is one transaction with `parts`. Sum `amount` for totals and `parts` for
+categories, never both, and never `brokenParts`. An account with `closed` keeps its records;
+leave it out of pickers and current totals only. `category.income` overrides any guess from a
+name. Pinned in `test/split-close-income.test.ts`.
 
 The package is browser-safe and pure. App fetch, storage preconditions, statement import
 orchestration and React stay in the app. Shared arithmetic/date parsers live in `values.ts`;

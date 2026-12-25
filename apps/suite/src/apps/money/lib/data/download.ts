@@ -41,7 +41,11 @@ function amountOf(currency: string, amount: string) {
   }
 }
 
-/** One line for each row given, in the same order. A transfer is told from its own account's side. */
+/**
+ * One line for each row given, in the same order. A transfer is told from its own account's side.
+ * A split payment is one line with its full amount too, so that the amounts add up and an import
+ * knows it for the one it has; a column at the end says how it is split, when any is.
+ */
 export function transactionsCsv(
   rows: readonly (Transaction & { readonly runningBalance?: string })[],
   accounts: readonly { readonly id: string; readonly label: string }[],
@@ -55,6 +59,16 @@ export function transactionsCsv(
     const other = row.account === row.debitAccount ? row.creditAccount : row.debitAccount;
     return names.get(other as string) ?? "Another account";
   };
+  const labelOf = (category: string | undefined) =>
+    labels.get(resolveCategory(category, categories) ?? "") ?? "";
+  const split = rows.some((row) => row.parts);
+  const partsOf = (row: Transaction) =>
+    (row.parts ?? [])
+      .map(
+        ({ amount, category }) =>
+          `${labelOf(category) || "Uncategorised"} ${amountOf(row.currency, amount)}`,
+      )
+      .join("; ");
   return file([
     [
       "Date",
@@ -66,12 +80,13 @@ export function transactionsCsv(
       ...(balances ? ["Balance"] : []),
       "Transfer partner",
       "Notes",
+      ...(split ? ["Split"] : []),
     ],
     ...rows.map((row) => [
       row.postingTime.slice(0, 10),
       csvPlainText(names.get(row.account) ?? "Another account"),
       csvPlainText(titleOf(row)),
-      csvPlainText(labels.get(resolveCategory(row.category, categories) ?? "") ?? ""),
+      csvPlainText(row.parts ? "Split" : labelOf(row.category)),
       amountOf(row.currency, row.amount),
       row.currency,
       ...(balances
@@ -79,6 +94,7 @@ export function transactionsCsv(
         : []),
       isTransfer(row) ? csvPlainText(partner(row)) : "",
       csvPlainText(noteOf(row)),
+      ...(split ? [csvPlainText(partsOf(row))] : []),
     ]),
   ]);
 }

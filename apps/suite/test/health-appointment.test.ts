@@ -427,6 +427,7 @@ describe("the whole summary", () => {
       pressure: null,
       weight: null,
       daily: [],
+      occasional: [],
       foreign: 0,
     });
   });

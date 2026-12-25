@@ -33,6 +33,23 @@ export type {
   TypeSource,
 } from "./types.js";
 
+/** The answer from the access documents, for a pod that reports nobody's access. */
+function ownerOnlyCheck(
+  storage: TypeIndexOptions["storage"],
+  ownerWebId: string,
+): NonNullable<TypeIndexOptions["ownerOnlyInside"]> {
+  return async (container, signal, document) => {
+    // Few pods need it, so it is loaded only for them.
+    const { checkOwnerOnlyAuto, checkPresetAccess } = await import("@jeswr/pod-access");
+    const check = { storage, ownerWebId, signal };
+    const folder = await checkOwnerOnlyAuto({ ...check, url: container, forNewMember: true });
+    if (!folder.private) return false;
+    return (
+      document === undefined || checkPresetAccess({ ...check, url: document, acpDialect: "detect" })
+    );
+  };
+}
+
 /**
  * Create a storage-scoped Solid Type Index or LWS service client without I/O.
  * On Solid, a profile outside the selected storage throws StorageError with code "scope".
@@ -41,7 +58,13 @@ export function createTypeIndex(options: TypeIndexOptions): TypeIndex {
   const { storage, features, profile } = options;
   if (storage.protocol !== features.protocol)
     throw new TypeError("Storage and features protocols differ");
-  const solid = storage.protocol === "solid" ? solidIndex(storage, profile, options) : undefined;
+  const solid =
+    storage.protocol === "solid"
+      ? solidIndex(storage, profile, {
+          ...options,
+          ownerOnlyInside: options.ownerOnlyInside ?? ownerOnlyCheck(storage, profile),
+        })
+      : undefined;
   const lws = lwsIndex(options);
 
   const findAllRegistrations: TypeIndex["findAllRegistrations"] = async (classes, opts) => {
