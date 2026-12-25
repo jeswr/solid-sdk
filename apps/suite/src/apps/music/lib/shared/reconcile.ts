@@ -43,6 +43,8 @@ export interface ReconcileOptions {
 export type SharingOwner = MusicOwner;
 
 const AT_ONCE = 3;
+/** So many copies that leave a folder are written down; `sweep` finds others if this page closes. */
+const ANNOUNCED = 1_000;
 /** The description is written after this many songs, or this long, so that people can start. */
 const SONGS_AT_LEAST = 9;
 const AT_MOST_MS = 12_000;
@@ -178,7 +180,8 @@ export async function reconcile(
     /** Written down first, so that whoever comes next deletes these if this page closes. */
     const announce = (names: readonly string[]) =>
       links.change(id, (now) => {
-        const leaving = new Set([...(now?.leaving ?? []), ...names]);
+        const all = new Set([...(now?.leaving ?? []), ...names]);
+        const leaving = new Set([...all].slice(0, ANNOUNCED));
         return now?.folder === link.folder && leaving.size > (now.leaving?.length ?? 0)
           ? { ...now, leaving: [...leaving] }
           : undefined;

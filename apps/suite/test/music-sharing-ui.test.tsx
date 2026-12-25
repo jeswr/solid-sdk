@@ -26,6 +26,7 @@ import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { sampleWav } from "./music-wav";
 import {
+  albumId,
   found,
   type Fixture,
   library,
@@ -401,6 +402,26 @@ it("deletes a shared playlist only after asking, and its shared copies with it",
   expect(listPlaylists(await loadLibrary(pod.http, storage))).toHaveLength(1);
   await act(async () => shareAgain.onClick());
   await until(() => expect(mocks.dialog?.name).toBe("Evening"));
+});
+
+// The album left the library with its last song, and its sharing ended without a word.
+it("says that a shared album is closed when its last songs are deleted, also after Undo", async () => {
+  const pod = await library(1);
+  const folder = await share(pod, albumId);
+  await run(pod.http, albumId);
+  mocks.audience = "Shared with 1 person";
+  await open(h(MusicScreen, { view: "tracks" }), pod.http);
+  await choose("More actions for Song 1", "Delete");
+  type Said = [string, { action: { label: string; onClick(): void } }];
+  await until(() => expect(mocks.toast).toHaveBeenCalledOnce());
+  const [label, { action: undo }] = mocks.toast.mock.calls[0] as Said;
+  expect(label).toBe("Deleted “Song 1”. “Fictional Skies” is no longer shared");
+  await until(async () => expect((await pod.http(folder)).status).toBe(404));
+  await act(async () => undo.onClick());
+  await until(() => expect(mocks.toast).toHaveBeenCalledTimes(2));
+  expect(mocks.toast.mock.calls[1]?.[0]).toBe(
+    "“Fictional Skies” is back, but it’s no longer shared",
+  );
 });
 
 const friendsList = `${FRIENDS_ROOT}music/shared/songs-for-the-road/`;

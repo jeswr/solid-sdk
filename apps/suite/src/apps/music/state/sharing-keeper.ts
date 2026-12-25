@@ -323,6 +323,9 @@ export function createSharingKeeper(
     /** The folder to give people access to; nothing is in it yet. */
     async prepare(id: string): Promise<string> {
       if (ends.has(id) || state.sharing?.lists[id]?.ending) await end(id);
+      // Its last folder has been deleted, but the entry could not be taken out then.
+      const known = gone.size ? (await links.load()).lists[id] : undefined;
+      if (known && gone.has(known.folder)) await endSharing(id, place, { known });
       const folder = await prepareSharing(id, place);
       await load();
       return folder;

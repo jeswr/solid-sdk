@@ -994,21 +994,25 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     added,
     showResult,
     showWhenOpened: work.showWhenOpened,
-    async addFiles(files, unsupported = []) {
+    async addFiles(chosen, unsupported = []) {
       const { storageUrl: storage } = session;
-      const result = await work.start(files, unsupported, (options) =>
-        importMusic(files, { ...options, fetch: lastingFetch, storage, owner: session }).catch(
-          (error: unknown): ImportOutcome => {
-            // Without the library itself there is no telling which songs are new.
-            const problem = importProblem(error);
-            return {
-              added: [],
-              existing: [],
-              failed: files.map((file) => ({ file, problem, error })),
-              left: [],
-            };
-          },
-        ),
+      const result = await work.start(chosen, unsupported, (options) =>
+        importMusic(chosen, {
+          ...options,
+          fetch: lastingFetch,
+          storage,
+          owner: session,
+          needed: files.needed,
+        }).catch((error: unknown): ImportOutcome => {
+          // Without the library itself there is no telling which songs are new.
+          const problem = importProblem(error);
+          return {
+            added: [],
+            existing: [],
+            failed: chosen.map((file) => ({ file, problem, error })),
+            left: [],
+          };
+        }),
       );
       return result;
     },

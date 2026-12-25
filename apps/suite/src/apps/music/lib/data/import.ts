@@ -79,6 +79,8 @@ export interface ImportOptions {
   onProgress?(done: number, name: string): void;
   /** Runs a write to the library in turn with the person's other changes. */
   commit?(save: () => Promise<void>): Promise<void>;
+  /** Told of each file before it is stored: it may be among the files of a deleted song. */
+  needed?(urls: readonly string[]): Promise<void>;
 }
 
 const UPLOADS_AT_ONCE = 3;
@@ -126,19 +128,34 @@ async function readTags(file: MusicFile) {
   return { ...metadata, ...file.tags };
 }
 
+interface FoundFile {
+  readonly url: string;
+  readonly type: string;
+  readonly read: () => Promise<ArrayBuffer>;
+}
 /** A song whose files are in the pod, waiting for its place in the library. */
 interface Uploaded {
   readonly file: MusicFile;
   readonly song: OwnedSong;
   /** Files that this import wrote, to take back if the library can't be changed. */
   readonly written: readonly string[];
+  /** Files that were there already, and what to store if they have gone meanwhile. */
+  readonly found: readonly FoundFile[];
   /** Tells its doubles how it ended: with the song's identity, or the reason that it failed. */
   readonly claim: PromiseWithResolvers<string>;
 }
 
 export async function importMusic(
   files: readonly MusicFile[],
-  { fetch, storage, owner, signal, onProgress, commit = (save) => save() }: ImportOptions,
+  {
+    fetch,
+    storage,
+    owner,
+    signal,
+    onProgress,
+    commit = (save) => save(),
+    needed = async () => {},
+  }: ImportOptions,
 ): Promise<ImportOutcome> {
   const index = new SongIndex(await loadLibrary(fetch, storage));
   const now = new Date();
@@ -201,6 +218,8 @@ export async function importMusic(
           const song = songs[place] as Uploaded;
           if (typeof result === "string") {
             added.push(result);
+            // Until now nothing in the library named these, so another device may have deleted them.
+            await storeAgain(fetch, storage, song.found).catch((error) => fail(song.file, error));
             song.claim.resolve(result);
           } else {
             refused.push(song);
@@ -271,8 +290,16 @@ export async function importMusic(
       provisioned ??= provision(fetch, storage, owner);
       await provisioned;
       const written: string[] = [];
-      const write = async (url: string, body: ArrayBuffer, type: string) => {
+      const found: FoundFile[] = [];
+      const write = async (
+        url: string,
+        body: ArrayBuffer,
+        type: string,
+        read: FoundFile["read"] = async () => body,
+      ) => {
+        await needed([url]);
         if (await createMusicBinary(fetch, storage, url, body, type)) written.push(url);
+        else found.push({ url, type, read });
       };
       const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
       const wanted =
@@ -283,7 +310,7 @@ export async function importMusic(
       let lyricsUrl: string | undefined;
       if (wanted) covered.add(album);
       try {
-        if (bytes) await write(contentUrl, bytes, file.type);
+        if (bytes) await write(contentUrl, bytes, file.type, () => file.read());
         const cover = wanted
           ? ((await extractAudioCover(bytes)) ?? (await file.cover?.()))
           : undefined;
@@ -304,7 +331,11 @@ export async function importMusic(
         await removeUnused(fetch, storage, written);
         throw error;
       }
-      return { song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now }, written };
+      return {
+        song: { contentUrl, details, coverUrl, lyricsUrl, targetId, added: now },
+        written,
+        found,
+      };
     }
   }
 
@@ -354,6 +385,20 @@ export async function importMusic(
 /** The folder of an album, whose discs can have folders of their own. */
 function albumFolder(path: string): string {
   return folderOf(path).replace(/(^|\/)(?:disc|disk|cd)\s*\d+[^/]*\/$/iu, "$1");
+}
+
+/** Stores those of these files that are no longer there. */
+async function storeAgain(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  found: readonly FoundFile[],
+): Promise<void> {
+  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  for (const { url, type, read } of found) {
+    const { status } = await scoped(url, { method: "HEAD", cache: "no-cache" });
+    if (status === 404 || status === 410)
+      await createMusicBinary(fetch, storage, url, await read(), type);
+  }
 }
 
 /** Delete files that nothing in the library uses. Any doubt keeps them: they only take space. */

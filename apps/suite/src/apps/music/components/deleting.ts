@@ -3,7 +3,6 @@
 import { toast } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useOptionalUndo } from "@/shell/undo/provider";
-import type { MusicTrack } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
 import type { LibraryAlbum } from "../lib/library";
 import type { SavedSmartPlaylist } from "../lib/smart/saved";
@@ -113,38 +112,51 @@ export function useDeletePlaylist() {
   };
 }
 
-/** Deletes songs at once and offers to undo it. The answer is whether they were deleted. */
+/**
+ * Deletes songs at once and offers to undo it. An album that is left with no song goes too, and if
+ * it was shared, others can't open it any more. The answer is whether they were deleted.
+ */
 export function useDeleteSongs() {
   const music = useMusic();
+  const sharing = useEndSharing();
   const offer = useOfferUndo();
   return async (
     tracks: readonly { id: string; title: string }[],
-    what = tracks.length === 1 ? `“${tracks[0]?.title}”` : songs(tracks.length),
-    undone = () => {},
+    /** What is deleted, when the person already knows that its sharing ends. */
+    what?: string,
   ): Promise<boolean> => {
-    const deleted = await music.removeTracks(tracks.map(({ id }) => id));
-    if (!deleted) return false;
-    const withdraw = offer(`Deleted ${what}`, async () => {
-      await deleted.undo();
-      undone();
-    });
-    deleted.offered(withdraw);
-    return true;
+    const going = new Set(tracks.map(({ id }) => id));
+    const closed = (music.snapshot?.library.albums ?? []).flatMap((album): ShareTarget[] =>
+      album.tracks.length > 0 &&
+      album.tracks.every(({ id }) => going.has(id)) &&
+      sharing.isShared(album.id)
+        ? [{ id: album.id, name: album.title, kind: "album" }]
+        : [],
+    );
+    // First, because it doesn't wait for anything that is still being saved.
+    const ending = Promise.all(closed.map(sharing.end));
+    const deleted = await music.removeTracks([...going]);
+    if (deleted) {
+      const said = what ?? (tracks.length === 1 ? `“${tracks[0]?.title}”` : songs(tracks.length));
+      const names = closed.map(({ name }) => `“${name}”`).join(", ");
+      const ends = `${names} ${closed.length === 1 ? "is" : "are"} no longer shared`;
+      const label = `Deleted ${said}${closed.length && !what ? `. ${ends}` : ""}`;
+      const withdraw = offer(label, async () => {
+        await deleted.undo();
+        closed.forEach(sharing.notShared);
+      });
+      deleted.offered(withdraw);
+    } else closed.forEach(sharing.onlyEnded);
+    await ending;
+    return Boolean(deleted);
   };
 }
 /** Deletes an album with its songs, and what others could open of it. */
 export function useDeleteAlbum() {
   const remove = useDeleteSongs();
-  const sharing = useEndSharing();
   const router = useRouter();
-  return async ({ id, title, tracks }: LibraryAlbum) => {
-    const target: ShareTarget = { id, name: title, kind: "album" };
-    const shared = sharing.isShared(id);
-    const ending = shared ? sharing.end(target) : undefined;
+  return async ({ title, tracks }: LibraryAlbum) => {
     router.push("/music/albums");
-    const undone = shared ? () => void sharing.notShared(target) : undefined;
-    const deleted = await remove(tracks as readonly MusicTrack[], `“${title}”`, undone);
-    if (shared && !deleted) sharing.onlyEnded(target);
-    await ending;
+    await remove(tracks, `“${title}”`);
   };
 }

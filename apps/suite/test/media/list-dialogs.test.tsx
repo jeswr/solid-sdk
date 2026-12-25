@@ -70,6 +70,26 @@ it("says that a text was changed elsewhere, and replaces it when saved again", a
     { kind: "note", id: item.id, note: "Ours", before: { note: "Theirs" } },
   ]);
 });
+// The text that was never touched here went out as well, over what the other device had written.
+it("still saves only what was changed here when it is saved again", async () => {
+  const value = mediaContext();
+  const theirs = { ...list.data, title: "Theirs", description: "Written on the laptop" };
+  vi.mocked(value.listActions.edit).mockRejectedValueOnce(new MediaListChangedError(theirs));
+  const close = vi.fn();
+  render(within(value, <ListDetailsDialog list={list} onClose={close} onCreated={() => {}} />));
+  type("Name", "Mine");
+  save();
+  await screen.findByRole("alert");
+  save();
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(value.listActions.edit).toHaveBeenLastCalledWith(list, [
+    {
+      kind: "details",
+      title: "Mine",
+      before: { title: "Theirs", description: "Written on the laptop" },
+    },
+  ]);
+});
 it("tries again to make the same list, not a second one", async () => {
   const value = mediaContext();
   vi.mocked(value.listActions.create).mockRejectedValueOnce(new Error("Offline"));

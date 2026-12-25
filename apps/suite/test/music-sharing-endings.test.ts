@@ -303,6 +303,44 @@ describe("a pod that takes nothing down", () => {
     expect(await status(pod.http, folder)).toBe(404);
   });
 });
+describe("sharing settings that grow", () => {
+  // They were saved larger than they can be read, and then no sharing could be ended any more.
+  it("stay readable, whatever leaves the folders", async () => {
+    const pod = await library(1);
+    await share(pod, albumId);
+    const names = Array.from({ length: 9_000 }, (_, n) => `${String(n).padStart(57, "a")}.mp3`);
+    await pod.links.change(albumId, (link) => link && { ...link, leaving: names });
+    const link = (await pod.links.load()).lists[albumId];
+    expect(link).toMatchObject({ active: true });
+    expect(link).not.toHaveProperty("leaving");
+    await expect(
+      pod.links.change(albumId, (now) => now && { ...now, key: "k".repeat(600_000) }),
+    ).rejects.toThrow("too many shared lists");
+    expect((await pod.links.load()).lists[albumId]).toEqual(link);
+  });
+});
+describe("a list whose last ending could not be written down", () => {
+  // The answer was the folder that had just been deleted.
+  it("gets a new folder when it is shared again on the same page", async () => {
+    const pod = await library(1);
+    const folder = await share(pod, albumId);
+    let refuse = false;
+    const one = tab(async (input, init) =>
+      refuse && String(input).endsWith("music/sharing.json") && method(init) === "PUT"
+        ? new Response(null, { status: 503 })
+        : pod.http(input, init),
+    );
+    await one.keeper.follow(await libraryOf(pod.http));
+    await until(() => expect(jobs(one)[albumId]?.state).toBe("done"));
+    refuse = true;
+    await one.keeper.end(albumId);
+    expect(await status(pod.http, folder)).toBe(404);
+    refuse = false;
+    const next = await one.keeper.prepare(albumId);
+    expect(next).not.toBe(folder);
+    expect(await status(pod.http, next)).toBe(200);
+  });
+});
 describe("copying", () => {
   it("stops when it is stopped in another tab, and only starts again when asked", async () => {
     const pod = await library(40);

@@ -11,7 +11,10 @@ const keyOf = (prefix: string, { webId, storageUrl }: Account) =>
 export function kept<T>(prefix: string, account: Account, valid: (value: unknown) => value is T) {
   const key = keyOf(prefix, account);
   let here: readonly T[] = [];
+  /** The browser didn't take the last change, so what it holds is out of date. */
+  let refused = false;
   const load = (): readonly T[] => {
+    if (refused) return here;
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
       return Array.isArray(stored) ? stored.filter(valid) : [];
@@ -26,7 +29,9 @@ export function kept<T>(prefix: string, account: Account, valid: (value: unknown
       try {
         if (here.length) localStorage.setItem(key, JSON.stringify(here));
         else localStorage.removeItem(key);
+        refused = false;
       } catch {
+        refused = true;
         // Private browsing, or a full disk.
       }
     },
@@ -87,7 +92,12 @@ export function deletedFiles(
     inTurn(async () => {
       for (const entry of store.load().filter(due)) {
         store.change((now) => now.map((one) => (one.id === entry.id ? { ...one, at: 0 } : one)));
-        const files = await remove(entry.files).catch(() => entry.files);
+        // A file that another deletion needs for its Undo is deleted with that one.
+        const offered = new Set(
+          store.load().flatMap((one) => (one.id !== entry.id && one.at > 0 ? one.files : [])),
+        );
+        const unneeded = entry.files.filter((file) => !offered.has(file));
+        const files = await remove(unneeded).catch(() => unneeded);
         store.change((now) => [
           ...now.filter(others(entry.id)),
           ...(files.length ? [{ ...entry, at: 0, files }] : []),
@@ -122,6 +132,18 @@ export function deletedFiles(
         const entry = find(id);
         if (entry) store.change((now) => now.filter(others(id)));
         return entry?.files;
+      }),
+    /** These are about to be used again, so no deletion that is still to come takes them. */
+    needed: (urls: readonly string[]): Promise<void> =>
+      inTurn(async () => {
+        const again = new Set(urls);
+        if (!store.load().some(({ files }) => files.some((file) => again.has(file)))) return;
+        store.change((now) =>
+          now
+            .map((one) => ({ ...one, files: one.files.filter((file) => !again.has(file)) }))
+            // Undo asks for its entry, also when that has no file left to delete.
+            .filter(({ at, files }) => at > 0 || files.length > 0),
+        );
       }),
     /** Finishes what a page that closed has left. */
     async takeUp(): Promise<void> {

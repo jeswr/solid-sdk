@@ -84,11 +84,11 @@ export function ListDetailsDialog({
         const description = text("description");
         const was = before.current;
         if (list && was) {
-          const { title: named, description: described } = was;
-          // Only what was changed here, so that the other keeps what another device made of it.
+          // Only what was changed in this form, which still shows the list as it was opened: the
+          // other field keeps what another device made of it.
           const changes = {
-            ...(title !== named ? { title } : {}),
-            ...((description ?? "") !== (described ?? "") ? { description } : {}),
+            ...(title !== list.data.title ? { title } : {}),
+            ...((description ?? "") !== (list.data.description ?? "") ? { description } : {}),
           };
           if (Object.keys(changes).length)
             await listActions
@@ -96,7 +96,7 @@ export function ListDetailsDialog({
                 {
                   kind: "details",
                   ...changes,
-                  before: { title: named, description: described },
+                  before: { title: was.title, description: was.description },
                 },
               ])
               .catch((error: unknown) => {

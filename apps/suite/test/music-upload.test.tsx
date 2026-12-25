@@ -293,6 +293,42 @@ it("writes the library in groups, not once for every song", async () => {
   expect(new Set(tracks.map(({ added }) => added)).size).toBe(1);
 });
 
+// Another device can delete a file that was found here before the song has its place.
+it("stores a file again that went while its song was being added", async () => {
+  const pod = createDemoPod({ root });
+  const file = {
+    path: "One.wav",
+    type: "audio/wav",
+    read: async () => wav(1),
+    lyrics: async () => "[00:00.00]Paper moon",
+  };
+  const options = { fetch: pod.fetch, storage: root, owner };
+  await importMusic([file], options);
+  const [song] = (await loadLibrary(pod.fetch, root)).tracks;
+  const urls = [song?.contentUrl, song?.lyricsUrl] as string[];
+  const { removeTracks } = await import("../src/apps/music/lib/data/catalog");
+  const again = async (refuse = false) => {
+    await removeTracks(pod.fetch, root, new Set([song?.id as string]));
+    let linked = false;
+    return importMusic([file], {
+      ...options,
+      fetch: async (input, init) =>
+        refuse && linked && init?.method === "PUT"
+          ? new Response(null, { status: 503 })
+          : pod.fetch(input, init),
+      async commit(save) {
+        for (const url of urls) await pod.fetch(url, { method: "DELETE" });
+        await save();
+        linked = true;
+      },
+    });
+  };
+  expect(await again()).toMatchObject({ added: { length: 1 }, failed: [] });
+  for (const url of urls) expect((await pod.fetch(url)).status).toBe(200);
+  // Without its file the song can't be played, so that isn't a success.
+  expect((await again(true)).failed).toMatchObject([{ problem: "failed" }]);
+});
+
 it("stops when asked, and says which files are left", async () => {
   const pod = createDemoPod({ root });
   const stop = new AbortController();

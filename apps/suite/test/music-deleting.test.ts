@@ -249,6 +249,63 @@ describe("the files of deleted songs", () => {
     expect(await files.take(id)).toEqual(["https://deleting.test/music/files/a.mp3"]);
     expect(await files.take(id)).toBeUndefined();
   });
+  // The entry was kept in memory only when reading failed as well, so Undo came too late at once.
+  it("can be undone when the browser has no room to remember them", async () => {
+    const refuse = vi
+      .spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Full", "QuotaExceededError");
+      });
+    const files = deletedFiles(account, async () => []);
+    const id = files.keep(["https://deleting.test/music/files/a.mp3"]);
+    refuse.mockRestore();
+    const later = files.keep(["https://deleting.test/music/files/b.mp3"]);
+    expect(localStorage.length).toBe(1);
+    expect(await files.take(id)).toEqual(["https://deleting.test/music/files/a.mp3"]);
+    expect(await files.take(later)).toEqual(["https://deleting.test/music/files/b.mp3"]);
+  });
+  // The end of the first offer deleted a file that Undo of the second still brought back.
+  it("stay while another deletion that needs them can be undone", async () => {
+    vi.useFakeTimers();
+    const gone: string[] = [];
+    const files = deletedFiles(account, async (urls) => {
+      gone.push(...urls);
+      return [];
+    });
+    const offer = (urls: string[]) => {
+      const id = files.keep(urls);
+      files.whileOffered(
+        id,
+        8000,
+        () => false,
+        () => {},
+      );
+      return id;
+    };
+    offer(["a", "both"]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    const second = offer(["b", "both"]);
+    await vi.advanceTimersByTimeAsync(4_001);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(gone).toEqual(["a"]));
+    expect(await files.take(second)).toEqual(["b", "both"]);
+    expect(localStorage.length).toBe(0);
+  });
+  it("stay when they are needed again, and Undo is still offered", async () => {
+    const remove = vi.fn(async (urls: readonly string[]) => urls);
+    const files = deletedFiles(account, remove);
+    await files.needed(["a"]);
+    const id = files.keep(["a"]);
+    const other = files.keep(["b", "c"]);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + WEEK);
+    await files.needed(["a", "b"]);
+    expect(await files.take(id)).toEqual([]);
+    await files.takeUp();
+    expect(remove).toHaveBeenCalledExactlyOnceWith(["c"]);
+    await files.needed(["c"]);
+    expect(await files.take(other)).toBeUndefined();
+    expect(localStorage.length).toBe(0);
+  });
   it("are named again when the pod can't delete them now", async () => {
     const { pod, load } = await pods();
     const [song] = await songsOn(load, "Soft Horizons");
@@ -360,6 +417,31 @@ describe("in Music", () => {
     expect(mocks.toast.dismiss).toHaveBeenCalled();
     await until(async () => expect((await pod.fetch(file, { method: "HEAD" })).status).toBe(404));
     expect(localStorage.length).toBe(0);
+  });
+  // The same bytes get the same address, so the end of the deletion took the file of the new song.
+  it("keeps the file of a song that is added again before its deletion is final", async () => {
+    const { pod, load } = await pods();
+    await open(null, pod.fetch);
+    const [song] = await songsOn(load, "Soft Horizons");
+    const url = song?.contentUrl as string;
+    const bytes = await (await pod.fetch(url)).arrayBuffer();
+    const type = (await pod.fetch(url)).headers.get("content-type") as string;
+    const file = { path: "Again.mp3", type, read: async () => bytes };
+    // Its own address comes from its bytes.
+    await act(async () => void (await music.addFiles([file])));
+    const own = (await load()).tracks.find(({ title }) => title === "Again") ?? song;
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await act(async () => {
+      const deleted = await music.removeTracks([own?.id as string]);
+      deleted?.offered(() => {});
+    });
+    await act(async () => void (await music.addFiles([file])));
+    const end = timers.mock.calls.find(([, ms]) => ms === 8000)?.[0] as () => void;
+    await act(async () => end());
+    await until(() => expect(localStorage.length).toBe(0));
+    const now = (await load()).tracks.find(({ contentUrl }) => contentUrl === own?.contentUrl);
+    expect(now).toBeTruthy();
+    expect((await pod.fetch(own?.contentUrl as string, { method: "HEAD" })).status).toBe(200);
   });
   it("keeps the files when putting the songs back fails, for another try", async () => {
     const { pod, load } = await pods();

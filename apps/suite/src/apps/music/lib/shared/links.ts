@@ -54,6 +54,7 @@ const isLink = (value: unknown): value is SharedLink =>
   /^[A-Za-z0-9-]{16,64}$/u.test(value.folder) &&
   typeof value.key === "string" &&
   value.key.length >= 16;
+const sizeOf = (body: string) => new TextEncoder().encode(body).byteLength;
 /** Undefined when nothing has to leave the folder, whatever else was written there. */
 const leavingOf = ({ leaving }: SharedLink): readonly string[] | undefined => {
   const names = Array.isArray(leaving) ? leaving.filter((name) => typeof name === "string") : [];
@@ -104,13 +105,21 @@ export function sharingStore(fetch: typeof globalThis.fetch, storage: string) {
       const now = read(file);
       const next = change(now);
       if (!next) return now;
+      let body = JSON.stringify({ ...file, version: VERSION, ...next });
+      // The names of leaving copies only help to find them sooner. The folders matter more.
+      if (sizeOf(body) > MAX_BYTES)
+        body = JSON.stringify({ ...file, version: VERSION, ...next }, (key, value) =>
+          key === "leaving" ? undefined : value,
+        );
+      if (sizeOf(body) > MAX_BYTES)
+        throw new ShownError("There are too many shared lists. Stop sharing one of them first.");
       const response = await scoped(url, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
           ...(etag === null ? { "If-None-Match": "*" } : { "If-Match": etag }),
         },
-        body: JSON.stringify({ ...file, version: VERSION, ...next }),
+        body,
       });
       if (response.ok) return { ...now, ...next };
       if (response.status !== 412 || attempt === ATTEMPTS)
