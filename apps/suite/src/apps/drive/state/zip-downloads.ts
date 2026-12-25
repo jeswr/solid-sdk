@@ -121,6 +121,12 @@ export async function startZipDownload(
     });
     if (native && entries.some((entry) => entry.url !== undefined && !own(entry.url)))
       throw new ZipRefusedError(FOREIGN);
+    if (entries.length === 0 && documents > 0)
+      throw new ZipRefusedError(
+        documents === 1
+          ? "There's only a document in here. Download it from its own app."
+          : "There are only documents in here. Download them from their own apps.",
+      );
     const total = entries.filter((entry) => entry.url !== undefined).length;
     patch(id, { status: "zipping", total });
     const { blob, failed } = await buildZip(client, entries, {

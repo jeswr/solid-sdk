@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Who waits, and who is refused, when two changes in Drive want the same item. */
 import { expect, it } from "vitest";
-import { sourceOperation } from "../src/apps/drive/lib/client/source-operations";
+import { sourceOperation, whenMade } from "../src/apps/drive/lib/client/source-operations";
 import { deferred } from "./drive-ui-dom";
 
 const none = new Set<string>();
@@ -95,4 +95,28 @@ it("new contents for a copy that is still being made are refused, not kept waiti
   copy.finish();
   await copy.done;
   expect(await sourceOperation(["write/b"], async () => 1)).toBe(1);
+});
+
+it("whoever wants the contents of an item waits until it is complete, also inside a folder", async () => {
+  // A file moved into a folder was listed there, and could be downloaded, while it was still empty.
+  const finish = Promise.withResolvers<void>();
+  const work = sourceOperation(["w/a.txt", "w/new/"], () => finish.promise, none, {
+    made: ["w/new/"],
+    waits: true,
+  });
+  const seen: string[] = [];
+  const all = ["w/new/", "w/new/deep/b.txt"].map((url) => whenMade(url).then(() => seen.push(url)));
+  // The source is whole, and so is everything else.
+  await whenMade("w/a.txt");
+  await whenMade("w/new.txt");
+  await Promise.resolve();
+  expect(seen).toEqual([]);
+  const closed = new AbortController();
+  const left = whenMade("w/new/", closed.signal);
+  closed.abort(new Error("closed"));
+  await expect(left).rejects.toThrow("closed");
+  finish.resolve();
+  await work;
+  await Promise.all(all);
+  expect(seen).toHaveLength(2);
 });

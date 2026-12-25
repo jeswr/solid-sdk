@@ -48,7 +48,7 @@ import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isCheckedTag } from "../lib/client/server-gaps";
-import { DriveOperationInProgressError, until } from "../lib/client/source-operations";
+import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
 import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
 import { type ManagedApp, managedBy } from "../lib/documents/rules";
 import { appOfDocument, placeDocument, readShortcut, subjectOf } from "../lib/documents/shortcuts";
@@ -86,7 +86,7 @@ import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
 import { useDrive } from "./drive-context";
-import { leavingOf } from "./leaving";
+import { hold, leavingOf } from "./leaving";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useOfferUndo } from "./offer-undo";
 import { useDriveOutbox } from "./outbox";
@@ -773,6 +773,7 @@ export function useDriveActions() {
   const download = useCallback(
     async (item: DriveItem) => {
       try {
+        await whenMade(item.url);
         if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {
           // No blob: download in the shells: stage the file and open the share sheet instead.
           // One save at a time: a second staging could evict the file the open sheet points at.
@@ -1217,7 +1218,7 @@ export function useDriveActions() {
           .then(({ state, contentsDiffer }) => {
             if (contentsDiffer || !isPrivate(state, session.webId))
               toast(`${label} is shared`, {
-                description: `People who can open the folder see ${items.length === 1 ? "this title" : "these titles"}, but can't open ${items.length === 1 ? "the document" : "the documents"} until you share ${items.length === 1 ? "it" : "them"}.`,
+                description: `People who can open the folder see ${placed.length === 1 ? "the title" : "the titles"}. Adding ${placed.length === 1 ? "a document" : "documents"} here doesn't share ${placed.length === 1 ? "the document itself" : "the documents themselves"}.`,
                 duration: 8000,
               });
           })
@@ -1297,7 +1298,7 @@ export function useDriveActions() {
   );
 
   const copyManaged = useCallback(
-    async (item: DriveItem, app: ManagedApp, into?: string) => {
+    async (item: DriveItem, app: ManagedApp, into?: string, quiet = false) => {
       const transfer = showTransfer(`Copying ${item.name}`, 0, { stoppable: false });
       try {
         const work = await import("./document-work");
@@ -1309,11 +1310,15 @@ export function useDriveActions() {
         );
         invalidate(url);
         const folder = into ?? (item.target ? parentOf(item.url) : undefined);
-        if (folder)
-          await place([{ url, name: title, kind: "file", app }], folder, {
-            quiet: true,
-          });
-        toast.success(`Copied ${item.name}`, {
+        const row = folder
+          ? (await place([{ url, name: title, kind: "file", app }], folder, { quiet: true }))?.[0]
+          : undefined;
+        const lost = folder !== undefined && row === undefined;
+        const said = lost
+          ? `Copied ${item.name}, but the copy isn't in ${folderLabel(folder, driveRoot)}`
+          : `Copied ${item.name}`;
+        if (quiet && !lost && !missing) return row ?? url;
+        toast.success(said, {
           action: { label: "Open", onClick: () => router.push(documentHref(app, url)) },
           ...(missing
             ? {
@@ -1321,7 +1326,7 @@ export function useDriveActions() {
               }
             : {}),
         });
-        return url;
+        return row ?? url;
       } catch (error) {
         toast.error(errorMessage(error, "Couldn't make a copy"));
         return undefined;
@@ -1329,7 +1334,7 @@ export function useDriveActions() {
         transfer.end();
       }
     },
-    [session, invalidate, place, router],
+    [session, driveRoot, invalidate, place, router],
   );
 
   const makeCopy = useCallback(
@@ -1337,9 +1342,9 @@ export function useDriveActions() {
       const app = managedBy(item, session.storageUrl);
       if (folder && !rules.canAddTo(folder))
         return void toast.error("Items can't be pasted here from Drive");
-      if (app) return copyManaged(item, app, folder);
+      if (app) return copyManaged(item, app, folder, quiet);
       // A note is copied in Notes. Here the other folder shows it too.
-      if (item.target && folder) return (await place([item], folder))?.[0];
+      if (item.target && folder) return (await place([item], folder, { quiet }))?.[0];
       if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
       // A folder is copied file by file, which can take a while.
       const transfer = showTransfer(`Copying ${item.name}`, item.kind === "folder" ? 0 : QUIET_MS);
@@ -1386,7 +1391,7 @@ export function useDriveActions() {
       }
       if (copyable.length > 1 && created.length > 0)
         toast.success(created.length === 1 ? "Pasted 1 item" : `Pasted ${created.length} items`);
-      if (copyable.length > 1) void noteSharedCopies(created);
+      if (copyable.length > 1) void noteSharedCopies(created.filter((url) => !isShortcut(url)));
       const skipped = items.length - copyable.length;
       if (skipped > 0)
         toast(skipped === 1 ? "1 item wasn't pasted" : `${skipped} items weren't pasted`, {
@@ -1435,13 +1440,13 @@ export function useDriveActions() {
     [client, invalidate, rules, storage],
   );
 
-  /** By a deleted document's address, the shortcuts that showed it where it was deleted. */
-  const standIns = useRef(new Map<string, Set<string>>());
   const restore = useCallback(
     async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
       // What shows a document in the folders comes back with it.
-      const shown = entries.flatMap(({ original }) => [...(standIns.current.get(original) ?? [])]);
+      const shown = entries.flatMap(({ original }) => [
+        ...(leavingOf(client).standIns.get(original) ?? []),
+      ]);
       leavingOf(client).back([...entries.map((entry) => entry.original), ...shown]);
       const transfer = showTransfer(
         wholesIn(entries).length === 1
@@ -1450,7 +1455,11 @@ export function useDriveActions() {
         QUIET_MS,
         { stoppable: false },
       );
+      const isDeck = ({ original }: TrashEntry) =>
+        managedBy({ url: original }, session.storageUrl) === "slides";
       try {
+        // Otherwise it could still be closing what is shared again as soon as it is back.
+        if (entries.some(isDeck)) await leavingOf(client).closing;
         const result = await refreshAfter(
           client,
           invalidate,
@@ -1486,6 +1495,17 @@ export function useDriveActions() {
           reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
         // Quiet: who asked says so itself, except that something has another name now.
         const said = quiet && !result.done.some(({ renamed }) => renamed);
+        const decks = back.filter(({ entry }) => isDeck(entry)).length;
+        // A presentation's pictures were made private with it, so it doesn't come back shared.
+        if (decks > 0 && (said || back.length > 1))
+          toast(
+            decks === 1
+              ? "The presentation is only yours now"
+              : "The presentations are only yours now",
+            {
+              description: `Share ${decks === 1 ? "it" : "them"} again to let others in.`,
+            },
+          );
         if (said) return result;
         if (first && back.length === 1) {
           const name = entries.find(({ url }) => url === first.entry.url)?.name ?? first.entry.name;
@@ -1493,8 +1513,7 @@ export function useDriveActions() {
             first.renamed && !documentApp({ url: first.url, kind: "file" }, session.storageUrl)
               ? `Restored as ${nameOf(first.url)}`
               : `Restored ${name}`;
-          // A presentation's pictures were made private with it, so it doesn't come back shared.
-          if (first.entry.original.startsWith(new URL("slides/", session.storageUrl).href))
+          if (isDeck(first.entry))
             toast.success(message, {
               description: "Only you can open it. Share it again to let others in.",
             });
@@ -1509,6 +1528,30 @@ export function useDriveActions() {
       }
     },
     [client, driveRoot, invalidate, retargetDetails, followHistory, session],
+  );
+
+  /** Lets nobody else open what belongs to deleted presentations. The page asks before it closes. */
+  const closeDecks = useCallback(
+    (decks: readonly { url: string; name: string }[]) => {
+      if (decks.length === 0) return;
+      const leaving = leavingOf(client);
+      hold(1);
+      leaving.closing = Promise.all([
+        import("./document-work").then(({ closeDeleted }) => closeDeleted(session, decks)),
+        leaving.closing,
+      ])
+        .then(() => undefined)
+        .catch((error) =>
+          reportFailure(
+            error,
+            "People you shared the presentation with may still be able to open its pictures and comments",
+            client,
+            invalidate,
+          ),
+        )
+        .finally(() => hold(-1));
+    },
+    [client, session, invalidate],
   );
 
   /** Answers with the addresses that are gone. */
@@ -1569,22 +1612,7 @@ export function useDriveActions() {
         const decks = done.filter(
           ({ original }) => managedBy({ url: original }, session.storageUrl) === "slides",
         );
-        if (decks.length > 0)
-          void import("./document-work")
-            .then(({ closeDeleted }) =>
-              closeDeleted(
-                session,
-                decks.map(({ original, name }) => ({ url: original, name })),
-              ),
-            )
-            .catch((error) =>
-              reportFailure(
-                error,
-                "People you shared the presentation with may still be able to open its pictures and comments",
-                client,
-                invalidate,
-              ),
-            );
+        closeDecks(decks.map(({ original, name }) => ({ url: original, name })));
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         tellWarnings(result);
@@ -1636,7 +1664,17 @@ export function useDriveActions() {
       }
       return gone;
     },
-    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, offerUndo],
+    [
+      client,
+      driveRoot,
+      invalidate,
+      restore,
+      session,
+      openDialog,
+      followHistory,
+      offerUndo,
+      closeDecks,
+    ],
   );
 
   const trash = useCallback(
@@ -1653,9 +1691,9 @@ export function useDriveActions() {
         ).values(),
       ];
       const shortcuts = rows.filter((row) => !items.some(({ url }) => url === row.url));
+      const { standIns } = leavingOf(client);
       for (const { url, target } of shortcuts)
-        if (target)
-          standIns.current.set(target, (standIns.current.get(target) ?? new Set()).add(url));
+        if (target) standIns.set(target, (standIns.get(target) ?? new Set()).add(url));
       await leavingOf(client).run(
         [...items, ...shortcuts],
         (filed) => trashListed(items, filed),
@@ -1775,6 +1813,7 @@ export function useDriveActions() {
           invalidate(item.url);
         }
       }
+      closeDecks(done.filter((item) => managedBy(item, session.storageUrl) === "slides"));
       await forgetHistory(done.map(({ url }) => url));
       if (done.length) {
         const absent = await confirmedAbsent(
@@ -1786,7 +1825,7 @@ export function useDriveActions() {
       }
       return { done };
     },
-    [client, invalidate, rules, updatePrefs, forgetHistory],
+    [client, session.storageUrl, invalidate, rules, updatePrefs, forgetHistory, closeDecks],
   );
 
   return {

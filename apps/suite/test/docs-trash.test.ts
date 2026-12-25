@@ -401,7 +401,12 @@ describe("Docs uses Drive trash records", () => {
     expect(result).toMatchObject({ done: [{ original: DOC }, { original: TREE }], failed: [] });
     const entries = await listTrash(client, DRIVE);
     expect(entries).toEqual(
-      result.done.map((entry) => ({ ...entry, verifyHeaders: expect.any(Function) })),
+      result.done.map((entry, at) => ({
+        ...entry,
+        // Each half names the other, so that Trash can show them as one document.
+        pairedWith: result.done[1 - at]?.url,
+        verifyHeaders: expect.any(Function),
+      })),
     );
     expect(entries).toHaveLength(2);
     expect((await pod.fetch(DOC)).status).toBe(404);
@@ -523,8 +528,9 @@ describe("Docs uses Drive trash records", () => {
     expect(result.warnings).toMatchObject([{ kind: "trash-index-persistence" }]);
     const reconciled = await listTrash(client, DRIVE);
     expect(reconciled).toEqual(
-      result.done.map((entry) => ({
+      result.done.map((entry, at) => ({
         ...entry,
+        pairedWith: result.done[1 - at]?.url,
         verifyHeaders: expect.any(Function),
         status: "partial",
         remaining:

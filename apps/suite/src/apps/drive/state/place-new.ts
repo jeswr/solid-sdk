@@ -22,7 +22,7 @@ export async function placeNewDocument(
       !folder.endsWith("/") ||
       !mayAddTo(folder, { storageUrl, driveRoot }) ||
       // Drive's own working folders, such as Trash.
-      new URL(folder).pathname.includes("/.")
+      new URL(folder).pathname.split("/").some((part) => decodeURIComponent(part).startsWith("."))
     )
       throw new TypeError("Not a folder of this Drive");
     const client = createSolidDriveClient({

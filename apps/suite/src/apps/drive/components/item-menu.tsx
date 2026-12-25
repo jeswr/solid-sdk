@@ -260,7 +260,7 @@ export function useItemMenu(
       });
   }
   // A workbook is a container of Sheets' internal files: as for one, never zipped.
-  if (!single && !hasWorkbook)
+  if (!single && !hasWorkbook && !allPlaced)
     entries.push({
       id: "download",
       label: "Download",
