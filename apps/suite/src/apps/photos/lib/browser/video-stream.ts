@@ -16,7 +16,7 @@ const AT_ONCE = 3;
 export interface VideoStream {
   readonly url: string;
   readonly size: number;
-  /** A part couldn't be read, or none was ever asked for: the video itself may be fine. */
+  /** The last part couldn't be read, or none was ever asked for: the video itself may be fine. */
   readonly broken: () => boolean;
 }
 interface Part {
@@ -112,7 +112,8 @@ export async function openVideo(
     clearTimeout(late);
     asking.delete(one);
     if (part) answered = true;
-    else if (one.signal.reason !== "left") failed = true;
+    // The last answer counts: a player that got its part after all has nothing to complain of.
+    if (one.signal.reason !== "left") failed = !part;
     if (!part || signal.aborted) return port.postMessage(null);
     port.postMessage(part, [part.body]);
   };

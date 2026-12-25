@@ -108,7 +108,11 @@ export function VideoPlayer({
               retry: () => {
                 setFailed(undefined);
                 setLoaded(false);
-                if (streamed && stuck.current !== undefined && resume.current <= stuck.current + 1)
+                if (
+                  streamed &&
+                  stuck.current !== undefined &&
+                  Math.abs(resume.current - stuck.current) <= 1
+                )
                   media.readWhole();
                 else if (streamed || !media.url) media.retry();
                 if (streamed) stuck.current = resume.current;

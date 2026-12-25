@@ -362,6 +362,28 @@ describe("a video that plays while it loads", () => {
     expect(player().currentTime).toBe(41);
     await view.unmount();
   });
+  it("tries part by part again after an outage in which the whole file failed too", async () => {
+    const { fetch, player, view } = await streaming();
+    const plain = fetch.getMockImplementation() as typeof globalThis.fetch;
+    fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    await fail(player(), 4);
+    expect(player()).toBeNull();
+    fetch.mockImplementation(plain);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    expect(player().src).toContain("/media-part/");
+    await view.unmount();
+  });
+  it("keeps playing part by part when it stopped at two different places", async () => {
+    const { player, view } = await streaming();
+    for (const place of [500, 100]) {
+      await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+      player().currentTime = place;
+      await fail(player(), 2);
+      await click(getByRole(view.host, "button", { name: "Retry" }));
+      expect(player().src).toContain("/media-part/");
+    }
+    await view.unmount();
+  });
   it("reads the file whole when the server refuses the question for a part", async () => {
     const context = await setup();
     Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });

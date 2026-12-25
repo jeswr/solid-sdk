@@ -150,7 +150,11 @@ export function useVideoUrl(url: string | undefined) {
   }, [url, source, key, unlimited, whole]);
   return {
     ...(state?.key === key ? state : {}),
-    retry: () => setAttempt((value) => value + 1),
+    /** From the start, part by part again where that is possible. */
+    retry: () => {
+      setWhole(false);
+      setAttempt((value) => value + 1);
+    },
     /** Read the file whole after all: playing it part by part didn't work. */
     readWhole: () => setWhole(true),
     /** Load a video over the playback limit anyway, at the person's request. */
