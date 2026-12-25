@@ -9,12 +9,13 @@ import {
   type UnknownReason,
   type UnreadFile,
 } from "@jeswr/pod-connectors";
-import { type Ref, useId, useState } from "react";
+import { type Ref, useEffect, useId, useRef, useState } from "react";
 import { ShellLink } from "@/shell/shell-link";
 import { appLinkFor } from "../../lib/connect/app-links";
 import { type ConnectorEntry, destinationsFor } from "../../lib/connect/catalogue";
 import { listCopy, sizeCopy } from "../../lib/connect/copy";
 import { entries } from "./config";
+import { useContents } from "./use-contents";
 import type { FileCheck } from "./use-file-check";
 
 const fileServices = entries.filter(({ acceptsFile }) => acceptsFile);
@@ -80,12 +81,12 @@ const UNREAD: Readonly<Record<UnreadFile["reason"], (one: boolean) => string>> =
     `${one ? "It is" : "They are"} damaged. To add ${one ? "it" : "them"}, download the ZIP again.`,
 };
 
-/** Where a service's data goes, for one sentence. */
-export function placesFor(id: string): string {
+/** Where a service's data goes, or only the classes that a file holds, for one sentence. */
+export function placesFor(id: string, only?: readonly string[]): string {
   const app = appLinkFor(id);
   if (app) return app.label;
   return listCopy([
-    ...new Set(destinationsFor(id).map(({ label }) => label.split(" › ", 1)[0] as string)),
+    ...new Set(destinationsFor(id, only).map(({ label }) => label.split(" › ", 1)[0] as string)),
   ]);
 }
 
@@ -150,6 +151,14 @@ function Checked({
   const entry = match && entryOf(match.adapterId);
   const guide = entry && exportGuideFor(entry.id);
   const other = detection.kind === "elsewhere" ? ELSEWHERE[detection.app] : undefined;
+  const contents = useContents(file, match);
+  const nothing = contents.state === "nothing";
+  const box = useRef<HTMLDivElement>(null);
+  // Add goes when there turns out to be nothing to add. Whoever was on it is not left nowhere.
+  useEffect(() => {
+    if (nothing && document.activeElement === document.body)
+      box.current?.querySelector("h2")?.focus();
+  }, [nothing]);
   const chosenByHand = !!match && !matches.includes(match);
   const guess = match?.guess && GUESSES[match.guess];
   const heading = other
@@ -168,9 +177,10 @@ function Checked({
   const canChoose =
     detection.kind !== "elsewhere" &&
     (detection.kind !== "unknown" || CAN_STILL_CHOOSE.includes(detection.reason));
-  const choosing = canChoose && (correcting || (!match && detection.kind === "unknown"));
+  // The list stays once something is picked in it: arrow keys pick each service on the way.
+  const choosing = canChoose && (correcting || detection.kind === "unknown");
   return (
-    <div className="hm-connect-result hm-connect-recognised">
+    <div ref={box} className="hm-connect-result hm-connect-recognised">
       <h2 ref={headingRef} tabIndex={-1}>
         {heading}
       </h2>
@@ -201,10 +211,28 @@ function Checked({
         />
       )}
       {guess && <p>{guess.body}</p>}
-      {entry && (
+      <div className="hm-connect-contents" role="status">
+        {contents.state === "looking" && <p>Counting what is in it…</p>}
+        {contents.state === "known" && (
+          <>
+            <h3>In this file</h3>
+            <ul>
+              {contents.lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {contents.state === "nothing" && <p>{contents.reason}</p>}
+      </div>
+      {entry && !nothing && (
         <dl className="hm-connect-facts">
-          <dt>What is added</dt>
-          <dd>{entry.whatYouGet}</dd>
+          {contents.state !== "known" && (
+            <>
+              <dt>What is added</dt>
+              <dd>{entry.whatYouGet}</dd>
+            </>
+          )}
           {match.members && (
             <>
               <dt>Files that are added</dt>
@@ -244,7 +272,7 @@ function Checked({
             </>
           )}
           <dt>Where you will find it</dt>
-          <dd>{placesFor(entry.id)}</dd>
+          <dd>{placesFor(entry.id, contents.state === "known" ? contents.classes : undefined)}</dd>
           {guide?.note && (
             <>
               <dt>Good to know</dt>
@@ -253,7 +281,7 @@ function Checked({
           )}
         </dl>
       )}
-      {chosenByHand && (
+      {chosenByHand && !nothing && (
         <p>
           Choose this only if you're sure. A file from another service won't be added correctly.
         </p>
@@ -263,7 +291,7 @@ function Checked({
           <ShellLink className="hm-connect-button" href={other.href}>
             Open {other.label}
           </ShellLink>
-        ) : match ? (
+        ) : match && !nothing ? (
           <button
             type="button"
             className="hm-connect-button"

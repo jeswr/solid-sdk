@@ -10,6 +10,7 @@ import {
   openArchiveMember,
   type PodWriter,
   PrivateDestinationError,
+  type RecordCounts,
   type TokenSet,
 } from "@jeswr/pod-connectors";
 import { MAX_APPLE_HEALTH_BYTES } from "@jeswr/pod-connectors/adapters/apple-health";
@@ -48,16 +49,17 @@ export interface SavedImportHooks<Auth> {
   readonly usable?: (auth: Auth) => boolean;
 }
 
-/** What a run reports. Runs that write through another app's importer supply `added`. */
+/** What a run reports. Runs that write through another app's importer count for themselves. */
 export type SavedImportReport = Pick<ImportReport, "cursor" | "skipped"> &
   (
-    | (Pick<ImportReport, "written" | "state"> & { readonly added?: number })
-    | { readonly added: number }
+    | Pick<ImportReport, "written" | "records">
+    | { readonly added: number; readonly already?: number }
   );
-export const addedCount = (report: SavedImportReport): number =>
+/** What a run did with the films, trips or messages in it, whoever wrote them. */
+export const recordsOf = (report: SavedImportReport): RecordCounts =>
   "written" in report
-    ? (report.added ?? report.state?.counts.items ?? report.written.length)
-    : report.added;
+    ? (report.records ?? { added: report.written.length, updated: 0, unchanged: 0 })
+    : { added: report.added, updated: 0, unchanged: report.already ?? 0 };
 
 /** Read the current checkpoint only after acquiring the reservation, and persist
  * every outcome before releasing it. update must read durable state, not React state.
@@ -92,7 +94,7 @@ export async function runSavedImport<Report extends SavedImportReport, Auth = un
         update({
           type: "success",
           at: new Date().toISOString(),
-          added: addedCount(result),
+          added: recordsOf(result).added,
           skipped: result.skipped ?? 0,
           cursor: result.cursor,
         });

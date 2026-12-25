@@ -106,7 +106,12 @@ function Abilities() {
           from services such as Fitbit, Garmin or Apple Health. It can read rides and journeys
           imported from Strava, and anything about your health in notes, events or other files.
         </li>
-        <li>It can't delete your files, change who can see them, or invite anyone.</li>
+        <li>
+          If you allow changes, it can remove events, tasks, contacts, notes and saved links. Notes
+          and contacts go to the Trash, where you can get them back. Events, tasks and links are
+          deleted for good. Assistants can make mistakes, so check before you approve a removal. It
+          can't delete any other files, change who can see your files, or invite anyone.
+        </li>
       </ul>
     </div>
   );

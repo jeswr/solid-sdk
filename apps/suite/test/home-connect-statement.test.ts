@@ -477,12 +477,13 @@ describe("a statement from a bank whose columns are not known", () => {
 describe("transactions Money already has", () => {
   const generic = (...rows: string[]) => `Date,Description,Amount\n${rows.join("\n")}\n`;
   const ids = (...rows: string[]) => `Date,Description,Amount,Transaction ID\n${rows.join("\n")}\n`;
-  const ofxRows = (...rows: [string, string, string][]) =>
+  const ofxRows = (...rows: [string, string, string][]) => ofxFrom("1", ...rows);
+  const ofxFrom = (bankAccount: string, ...rows: [string, string, string, string?][]) =>
     ofx(
-      `<STMTRS><CURDEF>GBP<BANKACCTFROM><BANKID>1<ACCTID>1<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>${rows
+      `<STMTRS><CURDEF>GBP<BANKACCTFROM><BANKID>1<ACCTID>${bankAccount}<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>${rows
         .map(
-          ([date, id, name]) =>
-            `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${date}<TRNAMT>-2.50<FITID>${id}<NAME>${name}</STMTTRN>`,
+          ([date, id, name, amount = "-2.50"]) =>
+            `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${date}<TRNAMT>${amount}<FITID>${id}<NAME>${name}</STMTTRN>`,
         )
         .join("")}</BANKTRANLIST></STMTRS>`,
     );
@@ -572,6 +573,135 @@ describe("transactions Money already has", () => {
       // Another name, so it may be another payment: adding it twice is easier to put right.
       [1, 0],
     ]);
+  });
+
+  it.each([
+    [
+      "CSV",
+      ids("2026-03-04,Coffee,-2.50,a", "2026-03-05,Tea,-3.00,"),
+      ids("2026-03-04,Coffee Ltd,-2.50,a", "2026-03-05,Tea,-3.00,"),
+    ],
+    [
+      "OFX",
+      ofxRows(["20260304", "a", "Coffee"], ["20260305", "", "Tea"]),
+      ofxRows(["20260304", "a", "Coffee Ltd"], ["20260305", "", "Tea"]),
+    ],
+  ])("are found again when a stored %s leaves some of them without an id", async (_, first, then) => {
+    const { counts } = await adding(first, then);
+    expect(counts).toEqual([
+      [2, 0],
+      [0, 2],
+    ]);
+  });
+
+  // A bank tidies "CARD 1234 COFFEE" into "Coffee" between two downloads: it used to count twice.
+  it("include an OFX payment that the bank has renamed since", async () => {
+    const { money, counts } = await adding(
+      ofxRows(["20260304", "a1", "CARD 1234 COFFEE"], ["20260305", "a2", "Bakery"]),
+      ofxRows(["20260304", "a1", "Coffee"], ["20260305", "a2", "Bakery"]),
+      // Again under a third name and settled a day later, beside a new payment at the same price.
+      ofxRows(["20260304", "a3", "Florist"], ["20260305", "a1", "Coffee Ltd"]),
+    );
+    expect(counts).toEqual([
+      [2, 0],
+      [0, 2],
+      [1, 1],
+    ]);
+    expect((await allTransactions(money)).map(({ description }) => description).sort()).toEqual([
+      "Bakery",
+      "CARD 1234 COFFEE",
+      "Florist",
+    ]);
+  });
+
+  it.each<[string, string, string]>([
+    [
+      "the file lists the stored payment as well",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "Bakery"], ["20260304", "2", "Coffee"]),
+    ],
+    [
+      "the new name has no word in it, and another payment could be the stored one",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "--"], ["20260304", "2", "Florist"]),
+    ],
+    [
+      "the file starts after the stored payment",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260305", "1", "Bakery"]),
+    ],
+    [
+      "the file ends before the stored payment",
+      ofxRows(["20260305", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "Bakery"]),
+    ],
+    [
+      "the bank numbers its rows afresh",
+      ofxRows(["20260303", "1", "Tea"], ["20260304", "2", "Coffee"]),
+      ofxRows(["20260303", "7", "Tea"], ["20260304", "2", "Rolls"]),
+    ],
+    [
+      // It took the bakery for the coffee, and left it out.
+      "the file has the stored payment under another name and id",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "Bakery"], ["20260304", "2", "COFFEE LTD"]),
+    ],
+    [
+      "two new names both look like the stored one",
+      ofxRows(["20260304", "1", "CARD 1234 COFFEE"]),
+      ofxRows(["20260304", "1", "CARD 1234 BAKERY"], ["20260305", "2", "Coffee"]),
+    ],
+    [
+      "only a number is the same",
+      ofxRows(["20260304", "1", "1234 COFFEE"]),
+      ofxRows(["20260304", "1", "1234 BAKERY"], ["20260305", "2", "KIOSK"]),
+    ],
+    [
+      "the statements are of two bank accounts",
+      ofxFrom("1", ["20260304", "1", "Coffee"]),
+      ofxFrom("2", ["20260304", "1", "Bakery"]),
+    ],
+    [
+      "the bank does not say which account it is",
+      ofxFrom("", ["20260304", "1", "Coffee"]),
+      ofxFrom("", ["20260304", "1", "Bakery"]),
+    ],
+    [
+      "the amount is another one",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxFrom("1", ["20260304", "1", "Bakery", "-2.60"]),
+    ],
+    [
+      "the days are far apart",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260303", "8", "Tea"], ["20260308", "1", "Bakery"]),
+    ],
+    [
+      "the id is used twice in the file",
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260304", "1", "Bakery"], ["20260304", "1", "Florist"]),
+    ],
+    [
+      "one of them came from a CSV",
+      ids("2026-03-04,Coffee,-2.50,1"),
+      ofxRows(["20260304", "1", "Bakery"]),
+    ],
+  ])("never include another OFX payment with the same id: %s", async (_why, first, second) => {
+    const { money, counts } = await adding(first, second);
+    const rows = await allTransactions(money);
+    // Every payment of the second file is in Money, whatever its id.
+    for (const [, name] of second.matchAll(/<NAME>([^<]+)/g))
+      expect(rows.map(({ description }) => description)).toContain(name);
+    expect(rows).toHaveLength((counts[0]?.[0] ?? 0) + (counts[1]?.[0] ?? 0));
+  });
+
+  it("never include one of two stored OFX payments with one id", async () => {
+    const { counts } = await adding(
+      ofxRows(["20260304", "1", "Coffee"]),
+      ofxRows(["20260305", "1", "Tea"]),
+      ofxRows(["20260304", "1", "Bakery"], ["20260305", "9", "Rolls"]),
+    );
+    expect(counts.at(-1)).toEqual([2, 0]);
   });
 
   it("include ones that the person typed in", async () => {
