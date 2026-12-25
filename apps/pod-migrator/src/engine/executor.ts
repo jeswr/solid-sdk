@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { extractMediaType } from "@jeswr/fetch-rdf";
 import { Group } from "@solid/object";
@@ -5,7 +6,7 @@ import { DataFactory } from "n3";
 import { readAccess, writeAccess } from "./access.js";
 import { movedContent } from "./content.js";
 import { RUN_RECORD, reasons } from "./places.js";
-import { executions, getsSharing, proveExecutionPhases } from "./planner.js";
+import { executions, getsSharing, proveExecutionPhases, runInSlices } from "./planner.js";
 import {
   assertNotWider,
   effectivePolicy,
@@ -24,7 +25,7 @@ import {
   requireStored,
 } from "./rdf.js";
 import { ResourceReadError, readResourceBytes } from "./resource-body.js";
-import { assertSpecificAccess, targetAccessLinks } from "./target-access.js";
+import { AccessInventory, assertSpecificAccess, targetAccessLinks } from "./target-access.js";
 import type {
   AccessDocument,
   EffectivePolicy,
@@ -113,7 +114,7 @@ export async function executeMigration(
     groups: state.groups,
   };
   const aclUrls = new Map<string, string>();
-  let targetInventory = new Map<string, string>();
+  let targetInventory = new AccessInventory();
   const aclEtags = new Map<string, string>();
   const bytesCopied = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const written = new Map<string, EffectivePolicy>();
@@ -356,7 +357,7 @@ export async function executeMigration(
           context,
         );
     }
-    proveExecutionPhases(state, resources, targetDocs);
+    await runInSlices(proveExecutionPhases(state, resources, targetDocs), opts);
     const files = active.filter((e) => e.state.resource.kind === "resource" && !e.shareOnly);
     const places = new Map(
       resources.map(({ state: { resource } }) => [resource.sourceUrl, resource.targetUrl]),

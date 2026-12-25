@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
@@ -9,6 +10,7 @@ import {
   createPodHttp,
   executeMigration,
   finalizePlan,
+  finalizePlanInSteps,
   planMigration,
 } from "../../src/engine/index.js";
 import {
@@ -24,6 +26,7 @@ import {
 vi.mock("../../src/engine/index.js", () => ({
   createPodHttp: vi.fn(({ root }) => ({ root })),
   planMigration: vi.fn(),
+  finalizePlanInSteps: vi.fn(),
   finalizePlan: vi.fn((plan, resolutions) => ({ plan, resolutions })),
   executeMigration: vi.fn(),
 }));
@@ -395,6 +398,34 @@ describe("running and results", () => {
       status: "finished",
       result: { verified: true, copied: [`${targetRoot}notes.txt`] },
     });
+  });
+
+  it("shows the large plan proof and stops it before any write", async () => {
+    const large = structuredClone(samplePlan);
+    large.resources = Array.from({ length: 3000 }, (_, i) => ({
+      kind: "resource" as const,
+      sourceUrl: sourceRoot + i,
+      targetUrl: targetRoot + i,
+    }));
+    vi.mocked(planMigration).mockResolvedValueOnce(large);
+    vi.mocked(finalizePlanInSteps).mockImplementationOnce(
+      async (_plan, _resolutions, _leftOut, { signal, onProgress }) => {
+        onProgress?.({ phase: "prove", done: 103, total: 3000 });
+        return new Promise((_, reject) =>
+          signal?.addEventListener("abort", () => reject(signal.reason)),
+        );
+      },
+    );
+    await review();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    expect(
+      await screen.findByRole("progressbar", { name: "Checking who can open each copy" }),
+    ).toHaveValue(103);
+    fireEvent.click(screen.getByRole("button", { name: "Stop the move" }));
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeVisible();
+    expect(executeMigration).not.toHaveBeenCalled();
   });
 
   it("does not execute when the engine refuses finalization", async () => {

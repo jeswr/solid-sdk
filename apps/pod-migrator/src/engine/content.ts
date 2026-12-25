@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What a file of the old pod holds once it is ready for its place in the new one.
 import { requireRepresentation } from "./rdf.js";
@@ -11,7 +12,7 @@ export interface MovedContent {
   rewriteIris: boolean;
   rewriteWebId: boolean;
   /** The new address of every planned item, by its old one. */
-  places: ReadonlyMap<string, string>;
+  places: Pick<ReadonlyMap<string, string>, "get">;
   signal?: AbortSignal;
   onGraphProofOnly: (reason: string) => void;
 }

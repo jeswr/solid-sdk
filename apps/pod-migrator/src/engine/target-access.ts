@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope } from "@jeswr/guarded-fetch";
@@ -6,12 +7,42 @@ import { DataFactory } from "n3";
 import { ACL, ACP, aclLink, parent, parse, requireOk } from "./rdf.js";
 import type { AccessDocument, PodSide } from "./types.js";
 
+/** Index both directions. A conflicting advertisement remains unsafe for this whole sweep. */
+export class AccessInventory {
+  readonly resources = new Set<string>();
+  private readonly links = new Map<string, string>();
+  private readonly advertisers = new Map<string, Set<string>>();
+
+  set(url: string, acl: string): void {
+    this.resources.add(url);
+    this.links.set(url, acl);
+    const owners = this.advertisers.get(acl);
+    if (owners) owners.add(url);
+    else this.advertisers.set(acl, new Set([url]));
+  }
+
+  get(url: string) {
+    return this.links.get(url);
+  }
+  values() {
+    return this.links.values();
+  }
+
+  shared(resource: string, acl: string): boolean {
+    const owners = this.advertisers.get(acl);
+    return (
+      this.resources.has(acl) ||
+      (owners !== undefined && (owners.size > 1 || !owners.has(resource)))
+    );
+  }
+}
+
 /** Include existing siblings and the profile, even when review skips their content. */
 export async function targetAccessLinks(
   side: PodSide,
   signal?: AbortSignal,
-): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
+): Promise<AccessInventory> {
+  const found = new AccessInventory();
   const seen = new Set<string>();
   const profile = side.ownerWebId.split("#")[0] as string;
   const queue = [side.root];
@@ -25,6 +56,7 @@ export async function targetAccessLinks(
     const head = await side.http.head(url, { signal });
     if (head.status !== 404) requireOk(head, url);
     const acl = aclLink(head, url, side.root);
+    if (head.ok) found.resources.add(url);
     if (acl) found.set(url, acl);
     if (!head.ok || !url.endsWith("/")) continue;
     const dataset = await parse(
@@ -48,12 +80,11 @@ export async function targetAccessLinks(
 export async function assertSpecificAccess(
   resource: string,
   acl: string,
-  inventory: ReadonlyMap<string, string>,
+  inventory?: AccessInventory,
   document?: AccessDocument,
 ): Promise<void> {
-  for (const [other, otherAcl] of inventory)
-    if ((other !== resource && otherAcl === acl) || other === acl)
-      throw new TypeError("Target access document is shared with another resource");
+  if (inventory?.shared(resource, acl))
+    throw new TypeError("Target access document is shared with another resource");
   if (!document) return;
   // readAccess already proved the network graph; this is its complete local serialization.
   const dataset = await parseRdf(document.turtle, "text/turtle", { baseIRI: acl });

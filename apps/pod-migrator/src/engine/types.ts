@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import type {
@@ -63,7 +64,16 @@ export interface MigrationPlan {
   stats: { containers: number; resources: number; bytes: number; aclDocuments: number };
 }
 export interface Progress {
-  phase: "crawl" | "read-access" | "plan" | "lock" | "copy" | "grant" | "verify";
+  phase:
+    | "crawl"
+    | "read-access"
+    | "plan"
+    | "review"
+    | "prove"
+    | "lock"
+    | "copy"
+    | "grant"
+    | "verify";
   done: number;
   total: number;
   current?: string;

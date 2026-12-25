@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -19,6 +20,7 @@ import {
   createPodHttp,
   executeMigration,
   finalizePlan,
+  finalizePlanInSteps,
   type MigrationPlan,
   type MigrationResult,
   type PodSide,
@@ -51,6 +53,8 @@ const phaseLabels: Record<Progress["phase"], string> = {
   crawl: "Finding your files",
   "read-access": "Reading who can open what",
   plan: "Preparing your plan",
+  review: "Checking your choices",
+  prove: "Checking who can open each copy",
   lock: "Making your new folders, private at first",
   copy: "Copying your files",
   grant: "Setting who can open what",
@@ -835,24 +839,42 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
 
   async function start(): Promise<void> {
     if (!ready || !plan || !source || !target || operation.current) return;
-    let executable: ReturnType<typeof finalizePlan>;
-    try {
-      executable = finalizePlan(plan, resolutions, leftOut);
-    } catch {
-      setError(
-        "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
-      );
-      return;
-    }
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
     running.current = true;
     setBusy("running");
     setStep(4);
-    setProgress(null);
+    setProgress({ phase: "review", done: 0, total: plan.resources.length });
     setError(null);
     setCancelling(false);
+    let executable: ReturnType<typeof finalizePlan>;
+    try {
+      executable =
+        plan.resources.length < 32 && plan.report.length < 32
+          ? finalizePlan(plan, resolutions, leftOut)
+          : await finalizePlanInSteps(plan, resolutions, leftOut, {
+              signal: controller.signal,
+              onProgress: (value) => {
+                if (generation.current === current) setProgress(value);
+              },
+            });
+      controller.signal.throwIfAborted();
+    } catch {
+      running.current = false;
+      setStopping(false);
+      if (generation.current === current) {
+        operation.current = null;
+        setBusy(null);
+        setStep(3);
+        setCancelling(false);
+        if (!controller.signal.aborted)
+          setError(
+            "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
+          );
+      }
+      return;
+    }
     setPrevious(null);
     let journal: RunReport = {
       version: 1,

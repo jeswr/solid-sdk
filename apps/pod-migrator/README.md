@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 <!-- AUTHORED-BY GPT-6.1 Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 # Pod Migrator
@@ -83,6 +84,11 @@ A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, 
 - a name that ends in `.acl`, `.acr` or `.meta`: PodSpaces keeps rules at `?ext=acr`, so there it is the person’s own file. Other servers keep these endings for themselves, so `backup.meta` becomes `backup.meta.txt`, and a folder gets `-from-old-pod`.
 
 The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+For large plans the app checks choices and sharing in small steps. Each change to a folder's
+rules rechecks the files and folders below it. The same checks run on fresh rules before any
+write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw
+body limit.
 
 The plan shows the size and lets the person leave out folders or files, whose questions then need no answer. A file that is refused for its size (413 or 507) is left out and smaller ones are still tried; a second refusal, or one for a folder or its rules, stops the run with a page on what arrived and what to do. Cloudflare, in front of solidcommunity.net, refuses requests over 100 MB with an answer that a page can’t read, so a lost connection during a larger file counts as such a refusal. When files stayed behind, the result says how many before anything else and is not called finished.
 

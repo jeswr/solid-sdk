@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 <!-- AUTHORED-BY GPT-6.1 Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
@@ -89,7 +90,9 @@ Data crosses from source to target only as bytes plus a content type. No header,
      content.
    - *Copy.* Create each new resource's empty placeholder with its content type and
      `If-None-Match: *`, lock it, then PUT its bytes with the placeholder's ETag in `If-Match` (never
-     overwrite unless the user chose "overwrite" for that path). RDF documents may optionally have
+     overwrite unless the user chose "overwrite" for that path). Pass file bytes to the
+     authenticated fetch as a Blob so a sign-in challenge can replay even a large upload.
+     RDF documents may optionally have
      source-pod IRIs rewritten to target-pod IRIs (parse with `@jeswr/fetch-rdf`, rewrite terms,
      serialise with `n3.Writer`); off by default the bytes are copied verbatim.
      All network RDF reads use one validated reader: file bodies, containers, anonymous groups,
@@ -390,7 +393,12 @@ granting in executor order. It recomputes effective permissions from the access 
 after **each** mutation, for every affected resource. Replacing a document removes its old grants,
 denials and exclusions from all descendant proofs. Repeat this proof against freshly read target
 documents before the first write; semantically equal initial permissions can conceal changed
-ancestor policies behind a denial that will be replaced. Existing paths kept by skip/overwrite and
+ancestor policies behind a denial that will be replaced. Both passes use the same incremental
+replay. Adding an item checks that item. Replacing a document checks its resource and every
+present descendant, including children with their own ACR. Other resources cannot consult that
+document. The browser runs review and replay in short slices with progress and cancellation.
+The tests compare this traversal with a full replay over generated policy trees.
+Existing paths kept by skip/overwrite and
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.
 

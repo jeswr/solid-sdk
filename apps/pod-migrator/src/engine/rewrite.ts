@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Points links in copied data at the new pod. Only RDF terms that are links change; a file that
 // needs no change, that is signed, or that cannot be read as RDF here keeps its exact bytes.
@@ -30,7 +31,7 @@ export interface LinkRewrite {
   /** Point links into the source pod at the target. */
   links: boolean;
   /** Where each planned item goes, when that is not simply the same path. */
-  places?: ReadonlyMap<string, string>;
+  places?: Pick<ReadonlyMap<string, string>, "get">;
   /** Replace the person's own old WebID with the new one. */
   webId?: { from: string; to: string };
   /** The person's old WebID: it stays as it is where `webId` does not replace it. */

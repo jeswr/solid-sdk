@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { inventoryPod } from "@jeswr/pod-export";
@@ -139,17 +140,37 @@ function changesOnly(policy: EffectivePolicy): EffectivePolicy {
   }));
   return { ...policy, grants };
 }
-function decisionFor(
-  plan: MigrationPlan,
-  resolutions: Resolutions,
-  url: string,
-  kind: string,
-): OptionId | undefined {
-  const item = plan.report.find(
-    (item) => item.resourceUrl === url && item.kind === kind && item.severity === "needs-decision",
-  );
-  return item && resolutions[item.id];
+/** A task boundary lets the browser paint and deliver Stop, including with cached responses. */
+const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+interface WorkOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: Progress) => void;
 }
+
+export async function runInSlices<T>(
+  steps: Generator<Progress, T>,
+  options: WorkOptions,
+): Promise<T> {
+  let deadline = performance.now() + 8;
+  let count = 0;
+  let progress: Progress | undefined;
+  for (;;) {
+    options.signal?.throwIfAborted();
+    const step = steps.next();
+    if (step.done) {
+      if (progress) options.onProgress?.(progress);
+      return step.value;
+    }
+    progress = step.value;
+    if (++count % 128 === 0 || performance.now() >= deadline) {
+      options.onProgress?.(progress);
+      await yieldToPage();
+      deadline = performance.now() + 8;
+    }
+  }
+}
+
 async function buildPlan(opts: {
   source: PodSide;
   target: PodSide;
@@ -296,6 +317,7 @@ async function buildPlan(opts: {
   const accessGrants: string[] = [];
   const inherited: string[] = [];
   for (const [index, item] of resources.entries()) {
+    if (index % 128 === 127) await yieldToPage();
     if (sourceSystem !== "unknown")
       try {
         const doc = await readAccess(
@@ -371,7 +393,7 @@ async function buildPlan(opts: {
         }
       }
   const targetInventory = await targetAccessLinks(target, opts.signal);
-  const present = new Set(targetInventory.keys());
+  const present = new Set(targetInventory.resources);
   const hasError = (url: string, root: string, errors: Set<string>) => {
     let current: string | undefined = url;
     while (current !== undefined) {
@@ -390,9 +412,10 @@ async function buildPlan(opts: {
         targetHeads.set(url, head);
         if (targetSystem !== "unknown")
           try {
+            const acl = aclLink(head, url, target.root);
             targetDocs.set(
               url,
-              await readAccess(target, url, targetSystem, opts.signal, undefined, true),
+              acl ? await readAccess(target, url, targetSystem, opts.signal, acl, true) : undefined,
             );
           } catch {
             opts.signal?.throwIfAborted();
@@ -405,24 +428,37 @@ async function buildPlan(opts: {
   };
   const dropSourceOwner = opts.leaving === true && source.ownerWebId !== target.ownerWebId;
   const proof = { sourceOwner: source.ownerWebId, targetOwner: target.ownerWebId, groups };
-  const sourceAccess = (url: string): EffectivePolicy =>
-    hasError(url, source.root, sourceErrors)
+  // This inventory is immutable for this plan. Execution always builds a fresh one.
+  const policies = new Map<string, EffectivePolicy>();
+  const sourceAccess = (url: string): EffectivePolicy => {
+    const cached = policies.get(url);
+    if (cached) return cached;
+    const policy = hasError(url, source.root, sourceErrors)
       ? emptyPolicy()
       : effectivePolicy(sourceSystem, url, source.root, sourceDocs, source.implementation);
+    policies.set(url, policy);
+    return policy;
+  };
   const planned = resources.map((item) => item.resource);
   const held = Map.groupBy(planned, (resource) => parent(resource.sourceUrl, source.root));
   const placeOf = new Map<string, PlannedResource>();
   const bare = (url: string) => (url.endsWith("/") ? url.slice(0, -1) : url);
   const otherForm = (url: string) => (url.endsWith("/") ? bare(url) : `${url}/`);
+  const originalNames = new Map<string, Set<string>>();
+  const reserved = new Map<string, Set<string>>();
   /** Where an item goes in its folder. No server but Inrupt's can hold a name with such an ending. */
   const placeIn = (url: string, holder: string, place: string): string => {
     const wanted = targetUrlFor(url, holder, place);
     if (target.implementation === "ess" || !isReservedName(wanted)) return wanted;
-    const taken = new Set(
-      (held.get(holder) as PlannedResource[]).map((sibling) =>
-        bare(targetUrlFor(sibling.sourceUrl, holder, place)),
-      ),
-    );
+    let taken = originalNames.get(holder);
+    if (!taken) {
+      taken = new Set(
+        (held.get(holder) as PlannedResource[]).map((sibling) =>
+          bare(targetUrlFor(sibling.sourceUrl, holder, place)),
+        ),
+      );
+      originalNames.set(holder, taken);
+    }
     let free = withoutReservedEnding(wanted);
     for (let attempt = 1; taken.has(bare(free)); attempt++)
       free = nameBeside(withoutReservedEnding(wanted), attempt);
@@ -433,19 +469,21 @@ async function buildPlan(opts: {
     const wanted = resource.targetUrl;
     const holder = parent(resource.sourceUrl, source.root) as string;
     const place = placeOf.get(holder)?.targetUrl as string;
-    const used = new Set(
-      (held.get(holder) as PlannedResource[])
-        .filter((sibling) => sibling !== resource)
-        .flatMap((sibling) => [
-          placeIn(sibling.sourceUrl, holder, place),
-          sibling.targetUrl,
-          sibling.besideUrl ?? "",
-        ])
-        .map(bare),
-    );
+    let used = reserved.get(holder);
+    if (!used) {
+      used = new Set(
+        (held.get(holder) as PlannedResource[]).map((sibling) =>
+          bare(placeIn(sibling.sourceUrl, holder, place)),
+        ),
+      );
+      reserved.set(holder, used);
+    }
     for (let attempt = 1; ; attempt++) {
       const url = nameBeside(wanted, attempt);
-      if (!used.has(bare(url)) && !present.has(otherForm(url))) yield url;
+      if (!used.has(bare(url)) && !present.has(otherForm(url))) {
+        used.add(bare(url));
+        yield url;
+      }
     }
   }
   /**
@@ -461,17 +499,20 @@ async function buildPlan(opts: {
     const replaced = targetSystem === "wac";
     const members = effectiveMembers(targetSystem, url, target.root, targetDocs);
     const passedOn = replaced ? changesOnly(members) : members;
-    const contents = replaced
-      ? (held.get(folder) ?? [])
-      : planned.filter((item) => item.sourceUrl.startsWith(folder) && item.sourceUrl !== folder);
     const own = effectivePolicy(targetSystem, url, target.root, targetDocs);
-    return (
-      admits(sourceAccess(folder), changesOnly(own), proof) &&
-      contents.every((item) => admits(sourceAccess(item.sourceUrl), passedOn, proof))
-    );
+    if (!admits(sourceAccess(folder), changesOnly(own), proof)) return false;
+    const folders = [folder];
+    for (const current of folders) {
+      for (const item of held.get(current) ?? []) {
+        if (!admits(sourceAccess(item.sourceUrl), passedOn, proof)) return false;
+        if (!replaced && item.kind === "container") folders.push(item.sourceUrl);
+      }
+    }
+    return true;
   };
   // Folders first: what is in them follows.
-  for (const resource of planned) {
+  for (const [index, resource] of planned.entries()) {
+    if (index % 128 === 127) await yieldToPage();
     const holder = parent(resource.sourceUrl, source.root);
     if (holder !== undefined) {
       const place = (placeOf.get(holder) as PlannedResource).targetUrl;
@@ -511,7 +552,7 @@ async function buildPlan(opts: {
     !(targetHeads.get(parent(destination, target.root) as string) as Response).ok
   )
     throw new TypeError("Target container parent must already exist");
-  const content: MovedContent = {
+  const content: MovedContent & { places: Map<string, string> } = {
     source,
     target,
     rewriteIris: opts.rewriteIris ?? false,
@@ -530,7 +571,8 @@ async function buildPlan(opts: {
       );
     try {
       // What a file says about itself is about the place it is in.
-      const places = new Map([...content.places, [from, to]]);
+      const changes = new Map([[from, to]]);
+      const places = { get: (url: string) => changes.get(url) ?? content.places.get(url) };
       const { bytes, contentType } = await movedContent(from, to, { ...content, places });
       const length = (targetHeads.get(to) as Response).headers.get("content-length");
       if (length === "0" && bytes.length) return "empty";
@@ -540,7 +582,7 @@ async function buildPlan(opts: {
       // An earlier run may have put what it links to under a name beside another file.
       for (const address of await linkedDocuments(there, to)) {
         const item = planAt.get(nameBefore(address) ?? "");
-        if (item !== undefined && item !== from && !planAt.has(address)) places.set(item, address);
+        if (item !== undefined && item !== from && !planAt.has(address)) changes.set(item, address);
       }
       const again = await movedContent(from, to, { ...content, places });
       const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
@@ -619,7 +661,19 @@ async function buildPlan(opts: {
   const recorded = new Set(opts.unshared);
   const unshared: string[] = [];
   const owned = ownerPolicy(target.ownerWebId);
-  for (const { resource } of resources) {
+  const sourceRules = new Map<string, string>();
+  for (const doc of sourceDocs.values()) if (doc) sourceRules.set(doc.url, doc.turtle);
+  for (const [index, { resource }] of resources.entries()) {
+    if (index % 128 === 127) {
+      opts.onProgress?.({
+        phase: "plan",
+        done: index,
+        total: resources.length,
+        current: resource.sourceUrl,
+      });
+      await yieldToPage();
+      opts.signal?.throwIfAborted();
+    }
     const unreadable = hasError(resource.sourceUrl, source.root, sourceErrors);
     if (unreadable && !sourceErrors.has(resource.sourceUrl))
       report.push(
@@ -745,11 +799,7 @@ async function buildPlan(opts: {
       groups,
       targetImplementation: target.implementation,
       sourceRuleTurtle: sourceDocument?.turtle,
-      sourceRules: new Map(
-        [...sourceDocs.values()]
-          .filter((doc): doc is AccessDocument => !!doc)
-          .map((doc) => [doc.url, doc.turtle]),
-      ),
+      sourceRules,
     };
     if (!kept && !unreadable && sourceSystem !== "unknown" && targetSystem !== "unknown") {
       report.push(...translatePolicy(sourceEffective, targetSystem, context).report);
@@ -804,7 +854,7 @@ async function buildPlan(opts: {
       }
     }
     states.push({
-      resource,
+      resource: { ...resource },
       sourceEffective,
       sourceMembers,
       sourceDocument,
@@ -930,11 +980,11 @@ function atNewAddress(state: PlanState, url: string): Partial<ResourceState> {
   };
 }
 /** `leaveOut` names source files, or folders with all they hold; their questions need no answer. */
-export function finalizePlan(
+function* review(
   plan: MigrationPlan,
   answers: Resolutions,
   leaveOut: readonly string[] = [],
-): ExecutablePlan {
+): Generator<Progress, ExecutablePlan> {
   const report = plan.report.filter((item) => !isLeftOut(item, leaveOut));
   const unasked = new Set(
     plan.report.filter((item) => isLeftOut(item, leaveOut)).map((item) => item.id),
@@ -956,21 +1006,26 @@ export function finalizePlan(
       throw new TypeError(`Resolve report item: ${item.id}`);
   }
   const unknown = plan.sourceSystem === "unknown";
-  const placed = withPlaces(plan, resolutions);
+  // Take a private snapshot before yielding to the browser. Neither the caller's
+  // report nor the downloadable plan can mutate the records the executor uses.
+  const placed = withPlaces(JSON.parse(state.snapshot), resolutions);
+  const decisions = new Map<string, OptionId>();
+  for (const item of report)
+    if (item.severity === "needs-decision")
+      decisions.set(`${item.kind}:${item.resourceUrl}`, resolutions[item.id] as OptionId);
   const out = notCopied(plan, resolutions, leaveOut, state.target.root);
-  const selected = state.resources.map((planned, index): ExecutionState["resources"][number] => {
+  const selected: ExecutionState["resources"] = [];
+  for (const [index, planned] of state.resources.entries()) {
     const resource = placed.resources[index] as PlannedResource;
-    const resourceState: ResourceState =
-      resource.targetUrl === planned.resource.targetUrl
-        ? planned
-        : { ...planned, resource, ...atNewAddress(state, resource.targetUrl) };
-    const protectedDecision = decisionFor(
-      plan,
-      resolutions,
-      resource.sourceUrl,
-      "protected-target",
-    );
-    const existingDecision = decisionFor(plan, resolutions, resource.sourceUrl, "target-exists");
+    const resourceState: ResourceState = {
+      ...planned,
+      resource: { ...resource },
+      ...(resource.targetUrl === planned.resource.targetUrl
+        ? {}
+        : atNewAddress(state, resource.targetUrl)),
+    };
+    const protectedDecision = decisions.get(`protected-target:${resource.sourceUrl}`);
+    const existingDecision = decisions.get(`target-exists:${resource.sourceUrl}`);
     // An existing container is never written, like the skipped root: only its contents are active.
     // Unlike "skip" this does not cascade; every descendant is still proven against its policies.
     const kept = existingDecision === "per-resource" && resource.kind === "container";
@@ -985,7 +1040,7 @@ export function finalizePlan(
     };
     const translated = translatePolicy(
       resourceState.sourceEffective,
-      plan.targetSystem,
+      state.targetSystem,
       translationContext,
       resolutions,
     ).policy;
@@ -993,7 +1048,7 @@ export function finalizePlan(
       resource.kind === "container" && !state.materializeMembers
         ? translatePolicy(
             resourceState.sourceMembers,
-            plan.targetSystem,
+            state.targetSystem,
             { ...translationContext, scopeId: "members:" },
             resolutions,
           ).policy
@@ -1029,12 +1084,13 @@ export function finalizePlan(
       });
     // Whoever moves knows their own old account: for them that is not sharing.
     const shared = opens([state.source.ownerWebId]);
+    const open = shared || opens();
     const lacksSharing = !isOut && resourceState.targetPrivate;
     // An earlier run may have ended between copying a file and sharing it. Only this app's record
     // of that run tells it from a file that the person made private later.
     const shareOnly =
       lacksSharing &&
-      opens() &&
+      open &&
       (resourceState.sharing === "again" ||
         (resourceState.sharing === "ask" &&
           resolutions[shareAgainId(state.source.root)] === "per-resource"));
@@ -1047,7 +1103,7 @@ export function finalizePlan(
       if (existingDecision === "overwrite" && !resourceState.targetEtag)
         throw new TypeError("Overwrite requires a content ETag");
     }
-    return {
+    selected.push({
       state: resourceState,
       policy,
       skipped: skip,
@@ -1055,7 +1111,7 @@ export function finalizePlan(
       kept,
       shareOnly,
       finishes,
-      opens: opens(),
+      opens: open,
       shared,
       staysPrivate:
         lacksSharing &&
@@ -1064,73 +1120,127 @@ export function finalizePlan(
         !finishes &&
         (kept || replaces || resource.already === true),
       decision: protectedDecision ?? existingDecision,
+    });
+    yield {
+      phase: "review",
+      done: index + 1,
+      total: state.resources.length,
+      current: resource.sourceUrl,
     };
-  });
-  proveExecutionPhases(state, selected, state.targetDocuments);
+  }
+  yield* proveExecutionPhases(state, selected, state.targetDocuments);
   const executable: ExecutablePlan = Object.freeze({
-    plan: structuredClone(placed),
+    plan: placed,
     resolutions: Object.freeze({ ...resolutions }),
   });
-  executions.set(executable, { state, resources: structuredClone(selected) });
+  executions.set(executable, { state, resources: selected });
   return executable;
 }
 
-export function proveExecutionPhases(
+/** Synchronous entry point for non-interactive callers. The app uses the same review in slices. */
+export function finalizePlan(...args: Parameters<typeof review>): ExecutablePlan {
+  const work = review(...args);
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+}
+export function finalizePlanInSteps(
+  plan: MigrationPlan,
+  answers: Resolutions,
+  leaveOut: readonly string[],
+  options: WorkOptions,
+): Promise<ExecutablePlan> {
+  return runInSlices(review(plan, answers, [...leaveOut]), options);
+}
+
+type Entry = ExecutionState["resources"][number];
+
+/**
+ * Replay in executor order. Only the resource and its descendants consult a changed
+ * document. Keep all present descendants, including those with their own policies:
+ * an ACP member rule still reaches them and replacing an ACR can remove a denial.
+ */
+export function* proveExecutionPhases(
   state: PlanState,
   selected: ExecutionState["resources"],
   targetDocuments: ReadonlyMap<string, AccessDocument | undefined>,
-): void {
-  // Replay the executor's access-document mutations. Replacing a document removes
-  // ALL its old grants, denials and exclusions from every descendant's proof.
+): Generator<Progress, void> {
   const active = selected.filter((entry) => !entry.skipped);
   const documents = new Map<string, Pick<AccessDocument, "policy"> | undefined>(targetDocuments);
-  const present = new Set(active.filter((entry) => entry.state.exists));
   const context = {
     sourceOwner: state.source.ownerWebId,
     targetOwner: state.target.ownerWebId,
     groups: state.groups,
   };
-  const prove = (created?: ExecutionState["resources"][number]) => {
-    for (const entry of present) {
-      const actual = effectivePolicy(
-        state.targetSystem,
-        entry.state.resource.targetUrl,
-        state.target.root,
-        documents,
-      );
-      // A new, still empty item under a folder that shows its contents gives away only its name.
-      const own = documents.get(entry.state.resource.targetUrl);
-      const shown = state.targetSystem === "wac" && entry === created && !own;
-      assertNotWider(entry.state.sourceEffective, shown ? changesOnly(actual) : actual, context);
-      assertNotWider(actual, ownerPolicy(state.target.ownerWebId));
+  const owner = ownerPolicy(state.target.ownerWebId);
+  const folderLock = ownerPolicy(state.target.ownerWebId, true);
+  const affected = new Map<string, Entry[]>();
+  function add(entry: Entry) {
+    let url: string | undefined = entry.state.resource.targetUrl;
+    while (url !== undefined) {
+      const entries = affected.get(url);
+      if (entries) entries.push(entry);
+      else affected.set(url, [entry]);
+      url = parent(url, state.target.root);
     }
+  }
+  const prove = (entry: Entry, created = false) => {
+    const url = entry.state.resource.targetUrl;
+    const actual = effectivePolicy(state.targetSystem, url, state.target.root, documents);
+    // WAC inherited Read on a new, still empty item gives away only its name.
+    const shown = state.targetSystem === "wac" && created && !documents.get(url);
+    assertNotWider(entry.state.sourceEffective, shown ? changesOnly(actual) : actual, context);
+    assertNotWider(actual, owner);
   };
-  prove();
   const containers = active
     .filter((entry) => entry.state.resource.kind === "container")
     .sort((a, b) => a.state.resource.targetUrl.length - b.state.resource.targetUrl.length);
   const files = active.filter((entry) => entry.state.resource.kind === "resource");
+  const grants = active
+    .filter(getsSharing)
+    .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length);
+  const total = active.length + grants.length + active.filter((e) => !e.state.exists).length;
+  let done = 0;
+  const progress = (entry: Entry): Progress => ({
+    phase: "prove",
+    done,
+    total,
+    current: entry.state.resource.targetUrl,
+  });
+  function* replace(entry: Entry, policy: EffectivePolicy) {
+    const url = entry.state.resource.targetUrl;
+    documents.set(url, { policy });
+    for (const other of affected.get(url) as Entry[]) {
+      prove(other);
+      yield progress(other);
+    }
+    done++;
+    yield progress(entry);
+  }
+  for (const entry of active) {
+    if (!entry.state.exists) continue;
+    add(entry);
+    prove(entry);
+    done++;
+    yield progress(entry);
+  }
   for (const entry of [...containers, ...files]) {
     if (entry.state.exists) continue;
-    present.add(entry);
-    prove(entry); // Empty creation, including any pre-existing orphan access document.
-    documents.set(entry.state.resource.targetUrl, {
-      policy: ownerPolicy(state.target.ownerWebId, entry.state.resource.kind === "container"),
-    });
-    prove(); // Lock, before any descendant creation or content copy.
+    add(entry);
+    prove(entry, true);
+    done++;
+    yield progress(entry);
+    yield* replace(entry, entry.state.resource.kind === "container" ? folderLock : owner);
   }
-  for (const entry of active
-    .filter(getsSharing)
-    .sort((a, b) => b.state.resource.targetUrl.length - a.state.resource.targetUrl.length)) {
-    documents.set(entry.state.resource.targetUrl, {
-      policy:
-        entry.decision === "merge"
-          ? unionPolicies(
-              (entry.state.targetDocument as AccessDocument).policy,
-              scopePolicy(entry.policy, "resource"),
-            )
-          : entry.policy,
-    });
-    prove(); // Grant bottom up; validate all resources, not only the changed node.
+  for (const entry of grants) {
+    yield* replace(
+      entry,
+      entry.decision === "merge"
+        ? unionPolicies(
+            (entry.state.targetDocument as AccessDocument).policy,
+            scopePolicy(entry.policy, "resource"),
+          )
+        : entry.policy,
+    );
   }
 }

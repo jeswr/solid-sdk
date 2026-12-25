@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
@@ -121,7 +122,7 @@ export async function readAccess(
     etag: response.headers.get("etag"),
     inactiveGrants,
   };
-  if (requireSpecific) await assertSpecificAccess(resource, url, new Map(), document);
+  if (requireSpecific) await assertSpecificAccess(resource, url, undefined, document);
   return document;
 }
 /**
