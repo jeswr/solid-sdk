@@ -1511,7 +1511,9 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
+              {columns.includes("shared") ? (
+                <SharedCell url={item.target ?? item.url} shortcut={!!item.target} />
+              ) : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}
@@ -1740,7 +1742,7 @@ export function FileBrowser(props: FileBrowserProps) {
 }
 
 /** The "Shared" cell: read once the row is on screen (04-drive §5.5). */
-function SharedCell({ url }: { url: string }) {
+function SharedCell({ url, shortcut }: { url: string; shortcut: boolean }) {
   const { session } = useDrive();
   const cell = useRef<HTMLTableCellElement>(null);
   const [seen, setSeen] = useState(false);
@@ -1761,7 +1763,7 @@ function SharedCell({ url }: { url: string }) {
   const label = useSharedLabel(url, seen && own);
   return (
     <td ref={cell} className="drv-col-shared" aria-busy={own && seen && label === undefined}>
-      {own ? (label ?? "") : "—"}
+      {own ? (shortcut && label === "—" ? "Not shared" : (label ?? "")) : "—"}
     </td>
   );
 }

@@ -95,6 +95,28 @@ test("Back during the first save still puts the document in the folder it came f
   await expect(row(page, "The Lisbon diary")).toBeVisible();
 });
 
+test("a new document in a shared folder offers a choice and does not grant access", async ({
+  page,
+}) => {
+  await openFolder(page, "Harbour Map");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await expect(body).toBeVisible({ timeout: 60_000 });
+  await body.fill("The secret route");
+  const notice = said(page, "2 other people can open Harbour Map");
+  await expect(notice).toContainText("doesn't share the document");
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeEnabled();
+  await openFolder(page, "Harbour Map");
+  const document = row(page, "The secret route");
+  await expect(document).toBeVisible();
+  if (!phone(page)) await expect(document).toContainText("Not shared");
+  await choose(page, "The secret route", /^Share/);
+  const share = page.getByRole("dialog", { name: /Share The secret route/ });
+  await expect(share).toBeVisible();
+  await expect(share.getByText("Bob Meadow")).toHaveCount(0);
+});
+
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
   await addTo(page, "Harbour Map brief", "Lisbon");
   await openFolder(page, "Lisbon");
