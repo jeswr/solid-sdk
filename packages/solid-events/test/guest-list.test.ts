@@ -874,6 +874,7 @@ describe("when something fails", () => {
     const clear = vi.fn();
     await pod.repository.updateGuestList(shown, () => [], clear);
     expect(clear).toHaveBeenCalledOnce();
+    expect(clear).toHaveBeenCalledWith(new Set());
     await expect(update()).rejects.toThrow("Cleo's reply is gone");
     vi.mocked(readContainerMembers).mockResolvedValueOnce(null);
     await expect(update()).rejects.toThrow("Cleo's reply is gone");

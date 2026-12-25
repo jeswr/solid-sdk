@@ -1211,10 +1211,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const list = { ...there.list, guests: [...guests(there.list)] };
     if (sameGuests(list.guests, there.list.guests)) return there.list;
     const body = await serializeGuestList(event.url, list, listFactory());
-    // A different device may have removed a reply before this tab even read the public
-    // list. Its ETag alone can't catch that. Only check when about to publish names.
+    // Another device may have received or removed a reply before this tab read the
+    // public list. Its ETag alone can't catch either change, even when clearing it.
     let present: Set<string> | undefined;
-    if (ensureCurrent && list.guests.length) {
+    if (ensureCurrent) {
       const container = new URL("rsvps/", event.url).href;
       present = new Set((await replyMembers(fresh, container)).filter(replyFile));
     }
@@ -1554,7 +1554,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
      * and returns what it should say. Never makes a list: one that was taken away stays away, and one
      * that is being hidden is left to go. `ensureCurrent` can throw to stop an obsolete write
      * immediately before it goes out, including one that follows a slow earlier write.
-     * For a nonempty list it receives the URLs still in the replies folder. */
+     * It receives the URLs still in the replies folder. */
     async updateGuestList(
       event: Invitation,
       guests: (list: GuestList) => readonly ListedGuest[],

@@ -68,20 +68,25 @@ export async function bringUpToDate(
     const read: typeof fetch = stale
       ? (input, init) => fetch(input, { ...init, cache: "no-store" })
       : fetch;
-    const replies = await everyReply(
-      read,
-      event.url,
-      stale ? await readReplies(read, event.url) : state,
-    );
+    const snapshot = stale ? await readReplies(read, event.url) : state;
+    const replies = await everyReply(read, event.url, snapshot);
+    // Keep non-reply files in the snapshot too. An invalid file isn't a new reply
+    // on every check. A reply we just sent may not yet be in the original listing.
+    const known = new Set(snapshot.members);
+    for (const reply of replies) known.add(reply.url);
     let earlier = 0;
     let kept: Reply[] = [];
     const ensureCurrent = (present?: ReadonlySet<string>) => {
       if (overtaken()) throw new Error("A later update has started");
       if (kept.some((reply) => state.deleted?.has(reply.url)))
         throw new Error("A reply was deleted");
-      if (present && kept.some((reply) => !present.has(reply.url))) {
+      if (
+        present &&
+        (kept.some((reply) => !present.has(reply.url)) ||
+          [...present].some((url) => !known.has(url)))
+      ) {
         stale = true;
-        throw new Error("A reply was deleted elsewhere");
+        throw new Error("The replies changed elsewhere");
       }
     };
     const list = await repository.updateGuestList(

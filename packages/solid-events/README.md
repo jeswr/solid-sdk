@@ -255,7 +255,7 @@ without one there are no such lists, and a requested one is stored hidden.
 - `updateGuestList(event, guests, ensureCurrent)` checks the version when writing. The optional
   `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
   or begun a newer update. Before publishing changed names it receives an uncached listing of the
-  reply URLs. If a reply has gone, the app reads the replies again before retrying the update.
+  reply URLs. If a reply has arrived or gone, the app reads the replies again before retrying the update.
   Hiding the list retries a deletion that meets a newer version up to five times.
   If a server creates the document despite the version condition, Events checks whether the list
   is still meant to be public and removes it if it was hidden.

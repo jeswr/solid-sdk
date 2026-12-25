@@ -429,6 +429,11 @@ it("works from the host's switch to the guest's page on one pod", async () => {
     demo: true,
     factory: DataFactory,
   });
+  // A tab last read before Cleo answered. Its empty snapshot must not clear the name.
+  await bringUpToDate({ repository: other } as never, pod.fetch, listed, loaded());
+  expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([
+    { name: "Cleo", response: yes },
+  ]);
   await other.removeReply(listed, (replies[0] as Reply).url);
   await bringUpToDate({ repository: other } as never, pod.fetch, listed, loaded());
   expect((await real.readGuestList(pod.fetch, listed.url, DataFactory))?.guests).toEqual([]);
