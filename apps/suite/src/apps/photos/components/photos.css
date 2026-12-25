@@ -1172,7 +1172,7 @@
   opacity: 0.6;
 }
 /* A very small window, or one that is zoomed in a lot: everything scrolls. */
-@media (max-width: 559px) and (max-height: 500px) {
+@media (max-width: 559px) and (max-height: 600px) {
   .pho-editor {
     display: block;
     overflow-y: auto;

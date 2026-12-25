@@ -169,7 +169,16 @@ export function PhotoEditor({
     if (made.current) forgetCopy(made.current.copy);
     made.current = undefined;
   }, [forgetCopy]);
-  useEffect(() => forget, [forget]);
+  /** Whether the person is still here: a save that ends later must not call them back. */
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      // A save under way still needs it, and looks after it itself.
+      if (!inUse.current) forget();
+    };
+  }, [forget]);
   const { original, failed } = useOriginal(photo, attempt, inUse);
   const [edit, setEdit] = useState<Edit>(UNEDITED);
   const [shape, setShape] = useState<Shape>("Free");
@@ -277,9 +286,13 @@ export function PhotoEditor({
         };
       }
       const saved = await saveCopy(made.current.copy);
-      if (!saved) return;
+      if (!saved) {
+        if (!here.current) forget();
+        return;
+      }
       made.current = undefined;
-      onSaved(saved.photo);
+      toast("Saved as a copy. The original is unchanged.");
+      if (here.current) onSaved(saved.photo);
     } catch {
       toast.error("This photo couldn't be made here. It may be too large for this device.");
     } finally {
@@ -288,6 +301,7 @@ export function PhotoEditor({
     }
   }
   useBackLayer(true, leave);
+  useBackLayer(asking, () => setAsking(false));
   const { left, top, right, bottom } = edit.crop;
   const percent = (part: number) => `${part * 100}%`;
   const place = {
@@ -296,6 +310,7 @@ export function PhotoEditor({
     width: percent(right - left),
     height: percent(bottom - top),
   };
+  const from = `${Math.round(left * 100)}% from the left and ${Math.round(top * 100)}% from the top`;
   const kept = `${Math.round((right - left) * 100)}% of the width and ${Math.round((bottom - top) * 100)}% of the height`;
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
@@ -378,7 +393,7 @@ export function PhotoEditor({
           </div>
         </div>
         <p role="status" className="sr-only">
-          {edit.crop !== WHOLE && kept}
+          {edit.crop !== WHOLE && `${kept}, ${from}`}
         </p>
         <fieldset className="pho-edit-tools" disabled={!original || busy}>
           <legend className="sr-only">Changes</legend>

@@ -141,8 +141,11 @@ test("a photo turned before, mirrored and straightened is saved the way it is se
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-// Each try used to make a new photo, also when only the answer to the first one was lost.
-test("saving again after the connection went makes one copy", async ({ page }) => {
+/**
+ * The demo's pod answers in the page. "gone" in the session's storage says what becomes of its
+ * answers: "yes" loses them all, "soon" from the next new photo on, "held" keeps a new photo waiting.
+ */
+async function unreliable(page: Page) {
   await page.addInitScript(() => {
     type Pod = { fetch: typeof fetch };
     let pod: Pod | undefined;
@@ -155,14 +158,13 @@ test("saving again after the connection went makes one copy", async ({ page }) =
         const answer = value.fetch.bind(value);
         value.fetch = async (input, init) => {
           if (sessionStorage.getItem("gone") === "yes") throw new TypeError("Failed to fetch");
-          const response = await answer(input, init);
           const url = input instanceof Request ? input.url : String(input);
           const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-          if (
-            sessionStorage.getItem("gone") === "soon" &&
-            method === "PUT" &&
-            url.includes("/photos/items/")
-          ) {
+          const item = method === "PUT" && url.includes("/photos/items/");
+          while (item && sessionStorage.getItem("gone") === "held")
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          const response = await answer(input, init);
+          if (item && sessionStorage.getItem("gone") === "soon") {
             sessionStorage.setItem("gone", "yes");
             throw new TypeError("Failed to fetch");
           }
@@ -171,6 +173,10 @@ test("saving again after the connection went makes one copy", async ({ page }) =
       },
     });
   });
+}
+// Each try used to make a new photo, also when only the answer to the first one was lost.
+test("saving again after the connection went makes one copy", async ({ page }) => {
+  await unreliable(page);
   await open(page);
   const dialog = editor(page);
   const save = dialog.getByRole("button", { name: "Save copy", exact: true });
@@ -190,6 +196,22 @@ test("saving again after the connection went makes one copy", async ({ page }) =
   });
 });
 
+test("a copy that is saved after the person left doesn't call them back", async ({ page }) => {
+  await unreliable(page);
+  await open(page);
+  await editor(page).getByRole("radio", { name: "Square", exact: true }).check();
+  await page.evaluate(() => sessionStorage.setItem("gone", "held"));
+  await editor(page).getByRole("button", { name: "Save copy", exact: true }).click();
+  await expect(editor(page).getByRole("button", { name: "Saving…", exact: true })).toBeVisible();
+  await page.evaluate(() => window.history.go(-2));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.removeItem("gone"));
+  await expect(page.getByText("Saved as a copy. The original is unchanged.")).toBeVisible();
+  await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "31");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/photos$/);
+});
+
 test("Back asks before it leaves a changed photo, and arrow keys change a square", async ({
   page,
 }) => {
@@ -206,6 +228,11 @@ test("Back asks before it leaves a changed photo, and arrow keys change a square
   await page.goBack();
   const question = page.getByRole("dialog", { name: "Leave without saving?", exact: true });
   await expect(question).toBeVisible();
+  // Back again takes the question away, not the photo.
+  await page.goBack();
+  await expect(question).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await question.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(viewer(page, "Cat on the bed")).toBeVisible();

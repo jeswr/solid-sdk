@@ -15,7 +15,6 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
-  toast,
 } from "@jeswr/suite-ui";
 import {
   Download,
@@ -30,7 +29,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { matchRouteParams } from "@/lib/route-params";
 import { openedFrom, photoShown } from "../lib/browser/last-viewed";
@@ -115,10 +114,9 @@ export function LightboxScreen() {
     [photos, albums, favourites, from, places],
   );
   /** The photo in the editor stays there, also when it is deleted elsewhere meanwhile. */
-  const editing = useRef<LibraryPhoto>(undefined);
+  const [editing, setEditing] = useState<LibraryPhoto>();
   const photo =
-    photos.find((item) => item.ref === ref) ??
-    (editing.current?.ref === ref ? editing.current : undefined);
+    photos.find((item) => item.ref === ref) ?? (editing?.ref === ref ? editing : undefined);
   if (deleted.current !== ref) deleted.current = undefined;
   if (photo)
     return (
@@ -128,7 +126,7 @@ export function LightboxScreen() {
         from={from}
         play={search.get("play") === "1"}
         onDelete={remove}
-        editing={editing}
+        onEditing={setEditing}
       />
     );
   if (ref && isSharedLink(ref, "items", state.session.storageUrl))
@@ -171,11 +169,13 @@ export function LightboxScreen() {
 /** Once the editor's place in the history has gone, so that Back from the copy leaves the viewer. */
 function afterLayer(run: () => void) {
   const until = Date.now() + 1_000;
+  let timer: ReturnType<typeof setTimeout>;
   const look = () => {
-    if (window.history.state?.suiteLayer && Date.now() < until) setTimeout(look, 30);
+    if (window.history.state?.suiteLayer && Date.now() < until) timer = setTimeout(look, 30);
     else run();
   };
-  setTimeout(look, 30);
+  timer = setTimeout(look, 30);
+  return () => clearTimeout(timer);
 }
 function OwnPhoto({
   photo,
@@ -183,7 +183,7 @@ function OwnPhoto({
   from,
   play,
   onDelete,
-  editing,
+  onEditing,
 }: {
   photo: LibraryPhoto;
   photos: readonly LibraryPhoto[];
@@ -191,10 +191,13 @@ function OwnPhoto({
   play: boolean;
   /** Deletes the photo as soon as another one, or the page, is shown. */
   onDelete: (photo: LibraryPhoto) => void;
-  editing: RefObject<LibraryPhoto | undefined>;
+  onEditing: (photo: LibraryPhoto | undefined) => void;
 }) {
   const state = usePhotos();
   const leave = useClose();
+  /** A saved copy that is about to be shown, unless the person leaves first. */
+  const showing = useRef<() => void>(undefined);
+  useEffect(() => () => showing.current?.(), []);
   const [dialog, setDialog] = useState<"add" | "share" | "edit">();
   const favourite = state.favourites.includes(photo.ref);
   const album = from.startsWith("/photos/a/")
@@ -271,7 +274,7 @@ function OwnPhoto({
               {!photo.readOnly && photo.kind !== "video" && (
                 <DropdownMenuItem
                   onSelect={() => {
-                    editing.current = photo;
+                    onEditing(photo);
                     setDialog("edit");
                   }}
                 >
@@ -323,13 +326,13 @@ function OwnPhoto({
         <PhotoEditor
           photo={photo}
           onClose={() => {
-            editing.current = undefined;
+            onEditing(undefined);
             setDialog(undefined);
           }}
           onSaved={(copy) => {
+            onEditing(undefined);
             setDialog(undefined);
-            toast("Saved as a copy. The original is unchanged.");
-            if (copy) afterLayer(() => navigate(copy));
+            if (copy) showing.current = afterLayer(() => navigate(copy));
           }}
         />
       )}

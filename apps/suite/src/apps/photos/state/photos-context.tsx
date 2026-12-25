@@ -1033,7 +1033,9 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
           return (s) => ({ ...s, photos: withArrived(s.photos, landed) });
         },
       );
-      return saved ? { photo } : undefined;
+      if (!saved) return undefined;
+      const ref = `${io.root}items/${id}.ttl#it`;
+      return { photo: photo ?? baseline.current.photos.find((item) => item.ref === ref) };
     },
     [io, run, verifyDestination, confirmWrite],
   );
