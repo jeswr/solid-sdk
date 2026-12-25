@@ -118,7 +118,17 @@ export function savePicture(
       failed = quiet;
       changed();
     }
-    void save(signal).then(
+    // The preview can appear immediately. The network request must wait
+    // for the durable copy, including on Redo. If storage is full, keep
+    // the close warning and try the upload with the original file.
+    const upload = owner
+      ? writing.then(() => {
+          signal.throwIfAborted();
+          requested = false;
+          return save(signal);
+        })
+      : save(signal);
+    void upload.then(
       async () => {
         if (!signal.aborted) await finish();
       },

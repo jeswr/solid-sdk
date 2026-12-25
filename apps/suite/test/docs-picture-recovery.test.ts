@@ -17,7 +17,7 @@ import {
   pictureOwner,
   readPicture,
 } from "../src/apps/docs/editor/picture-queue";
-import { pictureUpload } from "../src/apps/docs/editor/picture-uploads";
+import { pictureUpload, savePicture } from "../src/apps/docs/editor/picture-uploads";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { settleCopies } from "../src/lib/session/device-databases";
@@ -331,4 +331,33 @@ it("gives a new picture a home during continuous typing from the first letter", 
     editor.destroy();
     await runtime.destroy();
   }
+});
+
+it("keeps the local bytes before an upload can be interrupted", async () => {
+  const f = await fixture();
+  const picture = file();
+  const src = f.url.replace(/\.ttl$/, "/assets/00000000-0000-4000-8000-000000000001.png");
+  const bytes = await picture.arrayBuffer();
+  let release!: () => void;
+  const ready = new Promise<ArrayBuffer>((resolve) => {
+    release = () => resolve(bytes);
+  });
+  vi.spyOn(picture, "arrayBuffer").mockReturnValue(ready);
+  const recorded: boolean[] = [];
+  const send = vi.fn(async () => {
+    recorded.push(pictureUpload(src, f.owner)?.kept ?? false);
+    throw new Error("Closed during upload");
+  });
+  savePicture(src, picture, send, f.owner);
+  expect(pictureUpload(src, f.owner)?.file).toBe(picture);
+  expect(beforeUnload()).toBe(true);
+  window.dispatchEvent(new Event("online"));
+  const early = send.mock.calls.length;
+  release();
+  await vi.waitFor(() => expect(pictureUpload(src, f.owner)?.failed).toBe(true));
+  expect(early).toBe(0);
+  expect(recorded.length).toBeGreaterThan(0);
+  expect(recorded.every(Boolean)).toBe(true);
+  await f.close();
+  expect(await (await readPicture(f.owner, src))?.file.text()).toBe("pixels");
 });
