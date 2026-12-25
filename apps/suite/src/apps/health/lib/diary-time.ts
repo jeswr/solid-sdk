@@ -1,13 +1,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import type { Range } from "./model";
-import { bucketKey } from "./stats/buckets";
+import { createBucketer } from "./stats/buckets";
 
+/** Making a formatter costs far more than using it, so the last time zone's is kept. */
+let kept: { zone: string; dayOf: (at: number) => string } | undefined;
 export function diaryDay(at: Date): string {
-  return bucketKey(at.getTime(), {
-    period: "day",
-    timeZone: localZone(),
-  });
+  const zone = localZone();
+  if (kept?.zone !== zone)
+    kept = { zone, dayOf: createBucketer({ period: "day", timeZone: zone }) };
+  return kept.dayOf(at.getTime());
 }
 /** The browser's own time zone. */
 export function localZone(): string {
