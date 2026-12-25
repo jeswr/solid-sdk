@@ -239,7 +239,7 @@ export function plan(files, root = process.cwd()) {
     changed.has("@jeswr/app-notification-relay") && "relay-",
     changed.has("@jeswr/app-pod-migrator") && "migrator-live$",
     under(...VISUAL_INPUTS) && "suite-visual$",
-    under("apps/suite/e2e/live/", "apps/suite/playwright.live.") && "suite-live$",
+    under("apps/suite/e2e/live/", "apps/suite/playwright.live.") && "suite-live-[12]$",
     under("apps/suite/e2e/shell-css/", "apps/suite/playwright.css.") && "shell-css-1280-light$",
     under("scripts/test-tasks-css.mjs") && "tasks-css$",
     under(

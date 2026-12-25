@@ -87,7 +87,12 @@ describe("delivery plan", () => {
     const live = { name: "suite-live", config: "playwright.live.config.ts" };
     expect(half).toEqual({ ...live, name: "suite-live-1", shard: "1/2" });
     expect(otherHalf).toEqual({ ...live, name: "suite-live-2", shard: "2/2", second: acp });
-    expect(plan({ full: true })).toContainEqual(live);
+    for (const shard of ["1/2", "2/2"])
+      expect(plan({ full: true })).toContainEqual({
+        ...live,
+        name: `suite-live-${shard[0]}`,
+        shard,
+      });
     // On a phone's screen they run nightly: another full set of 15 minutes for each pull request.
     expect(plan({ full: true })).toContainEqual({ ...live, name: "suite-live-phone", phone: "1" });
     // The other access-control system runs the account set-ups only.
@@ -177,7 +182,9 @@ describe("delivery plan", () => {
   });
 
   it("runs every live journey nightly on each kind of server and in each browser", () => {
-    const rows = plan({ full: true }).filter(({ name }) => name.startsWith("suite-live"));
+    const rows = plan({ full: true }).filter(
+      ({ name, shard }) => name.startsWith("suite-live") && shard !== "2/2",
+    );
     expect(
       rows
         .filter(({ phone }) => !phone)
