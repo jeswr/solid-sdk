@@ -427,7 +427,9 @@ async function saveRecipe(
   };
   const solid = (await client(pod)).protocol === 'solid';
   const folders = ['recipes/', 'meal-plans/'].map((name) => new URL(name, pod.storageUrl).href);
-  if (solid) for (const folder of folders) pod.ahead?.(folder, true);
+  // The store doesn't take back an empty file it made in a folder others can read, so unlike for
+  // a bookmark nothing is made until the folder has been read again.
+  if (solid) for (const folder of folders) pod.ahead?.(folder);
   const profile = pod.webId.split('#')[0];
   const store = await openRecipeStore({
     // The Type Index is found through the profile; `registerSaved` does that after the save.

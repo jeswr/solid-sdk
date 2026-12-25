@@ -175,21 +175,23 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
     await prepareSave(open(), kind);
     await settle();
     expect(pod.requests.every(({ method }) => /^(?:GET|HEAD|OPTIONS)$/.test(method))).toBe(true);
-    pod.requests.length = 0;
-    await saveItem(open(), ITEMS[kind], settings);
-    expect(pod.requests[0]).toMatchObject({ method: 'PUT' });
+    expect(sent()).toContain(`GET ${folder}.acl`);
   });
 
-  it('reads nothing twice in one save, and starts with the write', async () => {
+  it('reads little once Save is pressed, and nothing twice before it writes', async () => {
     await saveItem(open(), ITEMS[kind], settings);
     await prepareSave(open(), kind);
     await settle();
     pod.requests.length = 0;
     await saveItem(open(), ITEMS[kind], settings);
-    expect(written()).toBe(0);
+    const made = written();
+    // A recipe's folders are read again first; a bookmark's empty file can be taken back.
+    expect(made).toBe(kind === 'bookmark' ? 0 : 6);
+    expect(new Set(sent().slice(0, made)).size).toBe(made);
     const until = sent().findIndex((request) => request.startsWith('PUT'));
-    expect(new Set(sent().slice(0, until)).size).toBe(until);
-    expect(until).toBeLessThan(10);
+    expect(new Set(sent().slice(made, until)).size).toBe(until - made);
+    // The write, the new file twice, and the headers and rules of it and both folders.
+    expect(until - made).toBeLessThan(9);
   });
 
   // The folder was private when the form opened. Only what is read after Save counts.
@@ -201,8 +203,7 @@ describe.each(['bookmark', 'recipe'] as const)('a %s', (kind) => {
     const before = pod.documents().length;
     await expect(saveItem(open(), ITEMS[kind], settings)).rejects.toThrow();
     expect(text()).not.toContain('Mine');
-    // The recipe store leaves the empty file for a later try, so only the text matters there.
-    if (kind === 'bookmark') expect(pod.documents()).toHaveLength(before);
+    expect(pod.documents()).toHaveLength(before);
   });
 
   it('is not sent when the rules can no longer be read', async () => {

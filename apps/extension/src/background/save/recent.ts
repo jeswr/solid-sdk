@@ -4,7 +4,7 @@
  * a save needs, so that pressing Save does not wait for them. An answer is used again for
  * {@link MAX_AGE_MS} at most, and a write forgets what it may have changed. The last check of who
  * can see a save, before anything the person wrote is sent, rests on what was read after they
- * pressed Save: an older answer only decides whether the empty file for it may be made.
+ * pressed Save: an older answer only decides whether the empty file for a bookmark may be made.
  */
 
 /** How old an answer may be, counted from when it was asked for. */
