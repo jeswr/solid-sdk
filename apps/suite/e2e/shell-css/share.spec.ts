@@ -321,9 +321,7 @@ for (const keyboardOnly of [false, true]) {
       const publicBobRead = await bob.fetch(fileUrl);
       expect(publicBobRead.status).toBe(200);
       expect(await publicBobRead.text()).toBe(edited);
-      await expect(
-        dialog.getByText("Not available on this storage", { exact: true }),
-      ).toBeVisible();
+      await expect(dialog.getByText(/^Not available on this storage: .*end dates/)).toBeVisible();
       info.annotations.push({
         type: "blocker",
         description:
