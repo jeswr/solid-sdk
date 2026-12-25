@@ -26,8 +26,14 @@ avoids schema:itinerary's Place/ItemList range. Reservation fields use reservati
 reservationStatus (string or IRI), provider (literal or Organization/name), underName → Person/name,
 reservationFor → the class-specific generated node, dateModified, prov:wasDerivedFrom,
 description (notes), totalPrice (decimal) with priceCurrency (a three-letter code: a write refuses
-one without the other, a read drops both),
+one without the other, a read drops both), reservedTicket (up to ten schema:Ticket nodes in the same
+document, each a name and a ticketToken: the address of its file),
 and https://jeswr.org/fedcon#emailMarkupTrust (only an explicit "verified" renders as verified).
+`addTicket(file)` keeps a PDF, PNG, JPEG or WebP file of at most 20 MB, told by its first bytes, in
+`trips/tickets/`: a folder of its own that is made owner-only when it is created and only verified
+afterwards. `readTicket` and `removeUnusedTickets` ask for nothing but direct children of that
+folder, and the second deletes a file only when every booking could be read and none names it.
+Sharing a trip never shares its tickets, and `readSharedTrip` leaves them out.
 Manual bookings write no email trust. The store marks records read from a direct child of its
 own `trips/reservations/` container `origin: "manual"` (never read from RDF); `isTrusted(item)`
 is true for "verified", or for a manual record that claims no trust. Connector records without a

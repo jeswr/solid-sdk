@@ -121,6 +121,15 @@ const manifest = {
           "guards": {}
         },
         {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
+        },
+        {
           "name": "price",
           "predicate": "http://schema.org/totalPrice",
           "kind": "literal",
@@ -344,6 +353,15 @@ const manifest = {
           "guards": {}
         },
         {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
+        },
+        {
           "name": "price",
           "predicate": "http://schema.org/totalPrice",
           "kind": "literal",
@@ -512,6 +530,15 @@ const manifest = {
           "guards": {}
         },
         {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
+        },
+        {
           "name": "price",
           "predicate": "http://schema.org/totalPrice",
           "kind": "literal",
@@ -660,6 +687,15 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
         },
         {
           "name": "start",
@@ -826,6 +862,15 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
         },
         {
           "name": "price",
@@ -1042,6 +1087,15 @@ const manifest = {
           "guards": {}
         },
         {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
+        },
+        {
           "name": "price",
           "predicate": "http://schema.org/totalPrice",
           "kind": "literal",
@@ -1078,6 +1132,34 @@ const manifest = {
             "unverified"
           ],
           "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "Ticket",
+      "typeIris": [
+        "http://schema.org/Ticket"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "name",
+          "predicate": "http://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "file",
+          "predicate": "http://schema.org/ticketToken",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https"
+          }
         }
       ]
     },
@@ -1155,6 +1237,15 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "tickets",
+          "predicate": "http://schema.org/reservedTicket",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https"
+          }
         },
         {
           "name": "price",

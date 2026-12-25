@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/trips 1.0.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/trips 2.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -58,6 +58,10 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "price";
   sh:maxCount 1;
@@ -177,6 +181,10 @@
   sh:maxCount 1;
   sh:path schema:reservationStatus
 ], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
   sh:name "price";
   sh:maxCount 1;
   sh:path schema:totalPrice;
@@ -269,6 +277,10 @@
   sh:maxCount 1;
   sh:path schema:reservationStatus
 ], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
   sh:name "price";
   sh:maxCount 1;
   sh:path schema:totalPrice;
@@ -350,6 +362,10 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "start";
   sh:datatype xsd:string;
@@ -442,6 +458,10 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "price";
   sh:maxCount 1;
@@ -556,6 +576,10 @@
   sh:maxCount 1;
   sh:path schema:reservationStatus
 ], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
+], [
   sh:name "price";
   sh:maxCount 1;
   sh:path schema:totalPrice;
@@ -576,6 +600,19 @@
   sh:maxCount 1;
   sh:path <https://jeswr.org/fedcon#emailMarkupTrust>;
   sh:in ("verified" "unverified")
+].
+<https://jeswr.org/ns/trips/shapes#TicketShape> a sh:NodeShape;
+    sh:targetClass schema:Ticket;
+    sh:property [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:name
+], [
+  sh:name "file";
+  sh:maxCount 1;
+  sh:path schema:ticketToken;
+  sh:nodeKind sh:IRI
 ].
 <https://jeswr.org/ns/trips/shapes#TrainReservationShape> a sh:NodeShape;
     sh:targetClass schema:TrainReservation;
@@ -619,6 +656,10 @@
   sh:datatype xsd:string;
   sh:maxCount 1;
   sh:path schema:reservationStatus
+], [
+  sh:name "tickets";
+  sh:path schema:reservedTicket;
+  sh:nodeKind sh:IRI
 ], [
   sh:name "price";
   sh:maxCount 1;
