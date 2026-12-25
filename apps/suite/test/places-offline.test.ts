@@ -427,3 +427,35 @@ it("finds the one place the pod accepted even when its reply was lost before a r
   expect(failed).not.toHaveBeenCalled();
   second.dispose();
 });
+
+it("still takes a manual place after losing the connection while opening an import", async () => {
+  const t = fixture();
+  const page = t.session();
+  await page.open();
+  const attempted = vi.fn();
+  vi.stubGlobal(
+    "Worker",
+    class BrowserWorker {
+      constructor(url: URL) {
+        attempted(url.href);
+        throw new DOMException("Offline", "NetworkError");
+      }
+    },
+  );
+  try {
+    t.mode.offline = true;
+    await page.readFile(new File(["{}"], "Timeline.json"));
+    expect(attempted).toHaveBeenCalledWith(expect.stringContaining("timeline.worker.ts"));
+    expect(page.getSnapshot().import).toMatchObject({
+      stage: "idle",
+      filename: "Timeline.json",
+      error: "Your browser could not open the import worker.",
+    });
+    await page.addPlace(item("Stone bridge"), { canWait: true });
+    expect(t.device.waiting()).toMatchObject([{ data: item("Stone bridge") }]);
+    expect(t.repo.addPlace).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    page.dispose();
+  }
+});
