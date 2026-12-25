@@ -123,14 +123,17 @@ test("an event is gone from Trash after 30 days", async ({ page }) => {
 });
 
 test("people can be invited to an event of one's own, in Events", async ({ page }, info) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/events?new=1")) asked.push(request.url());
+  });
   await create(page, "Tea & cake", { allDay: true });
-  // Offered as it is made, and from then on in its details.
-  await expect(page.getByRole("button", { name: "Invite people in Events" })).toBeVisible();
   await event(page, "Tea & cake").click();
   const invite = details(page).getByRole("link", { name: "Invite people in Events", exact: true });
   await expect(invite).toBeVisible();
   await accessible(page);
   await page.screenshot({ path: info.outputPath("invite.png") });
+  expect(asked).toEqual([]);
   await invite.click();
   await expect(page).toHaveURL(/\/events\?new=1/);
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Tea & cake");
@@ -150,4 +153,20 @@ test("people can be invited to an event of one's own, in Events", async ({ page 
           ).length,
     ),
   ).toBe(0);
+});
+
+test("an event saved on another day offers its invitations in the message", async ({
+  page,
+}, info) => {
+  const back = encodeURIComponent("/calendar/day?d=2026-11-01");
+  await page.goto(`/calendar/e/new?start=2026-11-18&return=${back}`);
+  const form = eventEditor(page);
+  await form.getByLabel("Title", { exact: true }).fill("Book fair");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  const message = page.locator("[data-sonner-toast]").filter({ hasText: "Event saved" });
+  await expect(message.getByRole("button", { name: "View", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("saved.png") });
+  await message.getByRole("button", { name: "Invite", exact: true }).click();
+  await expect(page).toHaveURL(/\/events\?new=1/);
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Book fair");
 });

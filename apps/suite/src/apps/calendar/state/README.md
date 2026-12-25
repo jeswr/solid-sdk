@@ -128,7 +128,8 @@ and the events of a calendar that is deleted whole are not kept.
 ## Inviting people
 
 `invite.ts` opens the form of the Events app with an event's details in the address. Nothing is saved
-there until the person does, and the event in the calendar stays.
+there until the person does, and the event in the calendar stays. It is offered in the details, and in
+the message about a new event saved out of sight.
 
 ## Settings
 

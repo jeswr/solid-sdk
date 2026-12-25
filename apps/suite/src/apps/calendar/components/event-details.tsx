@@ -201,7 +201,8 @@ export function EventDetails() {
       {invite && (
         <div className="cal-invite">
           <Button variant="outline" size="sm" className="cal-tall" asChild>
-            <Link href={invite}>
+            {/* What the event says is in the address: it is asked for only when chosen. */}
+            <Link href={invite} prefetch={false}>
               <UserPlus size={16} aria-hidden="true" />
               {INVITE}
             </Link>
