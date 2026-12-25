@@ -17,7 +17,7 @@ import {
   withAssignments,
 } from "../lib/data/budget";
 import type { Category } from "../lib/model";
-import { type Snapshot, useMoney } from "../state/money-context";
+import { type Snapshot, useIncompleteFigures, useMoney } from "../state/money-context";
 import { categoryLook } from "./category-look";
 import { amountText, FormActions, Modal, MoneySelect, typedAmount } from "./money-forms";
 
@@ -41,6 +41,7 @@ export function MoveMoney({
   onClose: () => void;
 }) {
   const money = useMoney();
+  const unavailable = useIncompleteFigures().budgets;
   const id = useId();
   const { currency } = budget;
   const say = (minor: number) => amountText(formatMoney(amountOf(currency, minor)), currency);
@@ -75,6 +76,7 @@ export function MoveMoney({
   const [typed, setTyped] = useState(start);
   const [error, setError] = useState("");
   const save = async () => {
+    if (pending || money.saving || unavailable) return;
     const read = typed.trim()
       ? typedAmount(currency, typed, { known: start })
       : { message: "Enter an amount, such as 12.50" };
@@ -131,7 +133,7 @@ export function MoveMoney({
   const stays = still();
   const option = (categoryId: string) => ({
     value: categoryId,
-    label: `${nameOf(categoryId)} · ${say(leftIn(categoryId))}`,
+    label: unavailable ? nameOf(categoryId) : `${nameOf(categoryId)} · ${say(leftIn(categoryId))}`,
     ...(categoryId === READY ? {} : { look: categoryLook(categoryId, money.categories) }),
   });
   return (
@@ -143,7 +145,7 @@ export function MoveMoney({
       unsaved={typed !== initial.start || from !== initial.from || to !== initial.to}
       title={startTo ? `Cover ${nameOf(startTo)}` : "Move money"}
       description={
-        startTo
+        startTo && !unavailable
           ? `It is ${say(over)} over. Take that from somewhere with money left.`
           : "Change where this month's money is set aside. Nothing leaves your accounts."
       }
@@ -174,9 +176,11 @@ export function MoveMoney({
               }}
             />
           </label>
+          {/* Refresh the native option labels too when the balances must be hidden. */}
           <MoneySelect
+            key={unavailable ? "from-paused" : "from"}
             label="From"
-            disabled={pending}
+            disabled={pending || unavailable}
             value={from}
             onChange={(value) => {
               setFrom(value);
@@ -187,8 +191,9 @@ export function MoveMoney({
             options={sources.map(option)}
           />
           <MoneySelect
+            key={unavailable ? "to-paused" : "to"}
             label="To"
-            disabled={pending}
+            disabled={pending || unavailable}
             placeholder="Choose a category"
             value={to}
             onChange={(value) => {
@@ -197,16 +202,32 @@ export function MoveMoney({
             }}
             options={categories.filter((row) => row.id !== from).map((row) => option(row.id))}
           />
-          {stays > 0 && (
+          {!unavailable && stays > 0 && (
             <p className="mon-hint" role="status">
               {nameOf(to)} will still be {say(stays)} over.
             </p>
           )}
+          {unavailable && (
+            <p role="status" className="mon-rules-warning">
+              Refresh your budget before moving money.{" "}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  await money.refresh();
+                  document.getElementById(`${id}-amount`)?.focus();
+                }}
+              >
+                Retry budget
+              </Button>
+            </p>
+          )}
           <p id={`${id}-error`} role="alert" className="mon-rules-error">
-            {error}
+            {!unavailable && error}
           </p>
           <FormActions>
-            <Button type="submit" disabled={money.saving}>
+            <Button type="submit" disabled={money.saving || unavailable || pending}>
               Move money
             </Button>
           </FormActions>

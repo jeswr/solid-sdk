@@ -141,7 +141,7 @@ export function RulesScreen() {
             File imported transactions automatically. The first rule that matches wins.
           </p>
         </div>
-        <Button disabled={!money.categories.length} onClick={newDraft}>
+        <Button disabled={!money.categories.length || !!money.rulesProblem} onClick={newDraft}>
           <Plus size={16} aria-hidden="true" />
           Add rule
         </Button>
@@ -287,7 +287,7 @@ export function RulesScreen() {
             className="mon-form"
             onSubmit={async (event) => {
               event.preventDefault();
-              if (drafts.editing) return;
+              if (drafts.editing || money.saving || money.rulesProblem) return;
               setError(undefined);
               let rule: SavedRule;
               try {
@@ -347,8 +347,27 @@ export function RulesScreen() {
                 {error.text}
               </p>
             )}
+            {money.rulesProblem && (
+              <p role="status" className="mon-rules-warning">
+                Couldn't read your rules. Your changes are still here.{" "}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await money.refresh();
+                    document.getElementById(valueId)?.focus();
+                  }}
+                >
+                  Retry rules
+                </Button>
+              </p>
+            )}
             <FormActions>
-              <Button type="submit" disabled={drafts.editing || money.saving}>
+              <Button
+                type="submit"
+                disabled={drafts.editing || money.saving || !!money.rulesProblem}
+              >
                 Save rule
               </Button>
             </FormActions>

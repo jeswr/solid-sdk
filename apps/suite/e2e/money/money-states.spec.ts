@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "../axe-results";
@@ -190,6 +191,36 @@ test("a required categories document fails clearly and Retry re-reads the repair
   await expect(page.getByRole("tree", { name: "Categories", exact: true })).toBeVisible();
   await expect(page.locator('[role="alert"]:not(#__next-route-announcer__)')).toHaveCount(0);
   await accessible(page);
+});
+
+test("a budget move keeps the typed amount and waits for a missing month to return", async ({
+  page,
+}) => {
+  await seed(page);
+  await page.goto("/money/budget");
+  const fun = page.getByRole("textbox", { name: "Assigned to Fun (GBP)", exact: true });
+  await fun.fill("-900");
+  await fun.press("Enter");
+  await expect(page.getByRole("button", { name: "Cover Fun" })).toBeVisible();
+  await expect(page.locator(".mon-save")).toBeEmpty();
+  await page.getByRole("button", { name: "Cover Fun" }).press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Cover Fun" });
+  const amount = dialog.getByLabel("Amount (GBP)");
+  const move = dialog.getByRole("button", { name: "Move money" });
+  await amount.fill("9.78");
+  const month = await breakDocument(page, "budgets/2026-11.ttl");
+  await expect(move).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Retry budget" })).toBeVisible();
+  await expect(amount).toHaveValue("9.78");
+  await expect(dialog.getByRole("combobox", { name: "From" })).not.toContainText("£");
+  await accessible(page);
+  await repair(page, month);
+  await expect(move).toBeEnabled();
+  await expect(amount).toHaveValue("9.78");
+  await move.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(fun).toHaveValue("-890.22");
+  await expect(page.locator(".mon-save")).toBeEmpty();
 });
 
 test("one unreadable month keeps other transactions visible, warns until it is read and retries", async ({

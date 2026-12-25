@@ -35,7 +35,7 @@ import { progressFor, TargetControl, TargetDialog, type TargetEdit } from "./bud
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
 import { Amount, amountText } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
+import { focusMoneyHeading, IncompleteNotice, useWasOpen, WithheldBalance } from "./money-states";
 import { MoveMoney } from "./move-money";
 import { useNewCategories } from "./new-categories";
 
@@ -48,9 +48,10 @@ function adjacent(month: string, offset: number) {
 const decimal = (currency: string, minor: number) => formatMoney(amountOf(currency, minor));
 function useBudget(month: string) {
   const state = useMoney();
+  const opened = useWasOpen(month, !state.budgetProblem);
   return useMemo(() => {
     try {
-      if (state.budgetProblem && !state.budgets.length) throw state.budgetProblem;
+      if (state.budgetProblem && !state.budgets.length && !opened) throw state.budgetProblem;
       return {
         data: budgetView(
           state.budgets,
@@ -72,6 +73,7 @@ function useBudget(month: string) {
     state.accounts,
     state.budgetProblem,
     state.today,
+    opened,
     month,
   ]);
 }
@@ -360,7 +362,7 @@ export function BudgetScreen() {
       : (
           state.budgets.find((file) => file.month === adjacent(month, -1))?.assignments ?? []
         ).filter((row) => row.amount.minor !== 0 && active.has(row.categoryId));
-  const empty = !assigned.some((row) => row.amount.minor !== 0);
+  const empty = !state.budgetProblem && !assigned.some((row) => row.amount.minor !== 0);
   const firstIncome =
     !withheld && !state.budgets.length && !state.transactions.length && state.accounts.some(isOpen);
   const usual = useMemo(() => {

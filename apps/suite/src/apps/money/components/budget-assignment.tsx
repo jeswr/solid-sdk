@@ -58,7 +58,7 @@ export function AssignmentInput({
   month: string;
   assigned: number;
 }) {
-  const { budgets, saving } = useMoney();
+  const { budgets, budgetProblem, saving } = useMoney();
   const write = useSaveAssignments(month);
   const id = assignedId(currency, category);
   const label = `${category.label} (${currency})`;
@@ -97,7 +97,7 @@ export function AssignmentInput({
     setFailed(undefined);
   };
   const save = async () => {
-    if (!draft || cancel.current) return;
+    if (!draft || cancel.current || budgetProblem) return;
     const { typed, expected } = draft;
     let amount: Allocation["amount"];
     try {
@@ -129,6 +129,7 @@ export function AssignmentInput({
         id={id}
         aria-label={`Assigned to ${label}`}
         inputMode="decimal"
+        readOnly={!!budgetProblem}
         value={draft?.typed ?? current}
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : undefined}
@@ -179,7 +180,7 @@ export function AssignmentInput({
         <Button
           variant="ghost"
           size="sm"
-          disabled={saving}
+          disabled={saving || !!budgetProblem}
           aria-label={`Undo assignment for ${label}`}
           title={`Restore ${amountText(formatMoney(last.before.amount), currency)}`}
           onClick={() => {

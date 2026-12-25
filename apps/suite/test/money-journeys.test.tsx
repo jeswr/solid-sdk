@@ -6,10 +6,15 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-const navigation = vi.hoisted(() => ({ query: "", push: vi.fn(), replace: vi.fn() }));
+const navigation = vi.hoisted(() => ({
+  path: "/money",
+  query: "",
+  push: vi.fn(),
+  replace: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => navigation,
-  usePathname: () => "/money",
+  usePathname: () => navigation.path,
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
@@ -20,6 +25,7 @@ import { CategoriesScreen } from "../src/apps/money/components/categories";
 import { dateText } from "../src/apps/money/components/format";
 import { ImportScreen } from "../src/apps/money/components/import";
 import { LedgerScreen, TransactionsScreen } from "../src/apps/money/components/ledger";
+import { MoneyContent } from "../src/apps/money/components/money-states";
 import { AccountsScreen, OverviewScreen } from "../src/apps/money/components/overview";
 import { RecurringScreen } from "../src/apps/money/components/recurring";
 import { ReportsScreen } from "../src/apps/money/components/reports";
@@ -73,6 +79,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+  navigation.path = "/money";
   navigation.query = "";
   navigation.push.mockClear();
   window.history.replaceState(null, "", "/money/transactions");
@@ -2207,4 +2214,109 @@ it("a slow transfer save cannot swallow a new amount or note", async () => {
   await settled();
   expect(state.transactions).toHaveLength(2);
   expect(state.transactions.every((row) => row.description.includes("Tickets"))).toBe(true);
+});
+/** A failed directory refresh can remove the whole route, even with a healthy ledger. */
+async function interruptedRead(path: string, content: ReactNode, file: string) {
+  navigation.path = path;
+  const { session } = await open(() => <MoneyContent>{content}</MoneyContent>, {
+    paid: [["Pay", "100"]],
+  });
+  const { fetch } = session;
+  const deny: typeof fetch = (input, init) =>
+    String(input).endsWith(file)
+      ? Promise.resolve(new Response(null, { status: 403 }))
+      : fetch(input, init);
+  return {
+    fail: async () => {
+      Object.assign(session, { fetch: deny });
+      await act(() => state.refresh());
+    },
+    repair: () => Object.assign(session, { fetch }),
+  };
+}
+
+it("keeps the first target draft if the budget folder disappears during editing", async () => {
+  const read = await interruptedRead("/money/budget", <BudgetScreen />, "budgets/");
+  press("Set target for Food (GBP)");
+  const amount = screen.getByLabelText<HTMLInputElement>("Target amount (GBP)");
+  fireEvent.change(amount, { target: { value: "13.50" } });
+  await read.fail();
+  expect(state.budgetProblem).toBeTruthy();
+  expect(amount.isConnected).toBe(true);
+  expect(screen.getByRole("button", { name: "Save target" }).matches(":disabled")).toBe(true);
+  read.repair();
+  press("Retry targets", screen.getByRole("dialog"));
+  await waitFor(() => expect(state.budgetProblem).toBeUndefined());
+  expect(amount.value).toBe("13.50");
+  press("Save target");
+  await waitFor(() => expect(state.targets?.[0]?.amount.minor).toBe(1350));
+});
+
+it("keeps the first assignment draft if the budget folder disappears during editing", async () => {
+  const read = await interruptedRead("/money/budget", <BudgetScreen />, "budgets/");
+  const field = assign("Food", "12.34.");
+  await read.fail();
+  expect(field.isConnected).toBe(true);
+  expect(field.readOnly).toBe(true);
+  expect(document.querySelector(".mon-budget-ready")?.textContent).toContain("Unavailable");
+  expect(screen.queryByRole("button", { name: "Set target for Food (GBP)" })).toBeNull();
+  read.repair();
+  press("Retry");
+  await waitFor(() => expect(state.budgetProblem).toBeUndefined());
+  expect(field.value).toBe("12.34.");
+  expect(field.readOnly).toBe(false);
+  assign("Food", "12.34");
+  await settled();
+  expect(state.budgets[0]?.assignments[0]?.amount.minor).toBe(1234);
+});
+
+it("keeps a rule draft if the rules file disappears during editing", async () => {
+  const read = await interruptedRead("/money/rules", <RulesScreen />, "rules.json");
+  fireEvent.click(screen.getAllByRole("button", { name: "Add rule" })[0] as HTMLElement);
+  const field = screen.getByLabelText<HTMLInputElement>("Text");
+  fireEvent.change(field, { target: { value: "Baker Street" } });
+  await pick("File under", "Food");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "File under" })),
+  );
+  await read.fail();
+  expect(state.rulesProblem).toBe("unavailable");
+  expect(field.isConnected).toBe(true);
+  expect(screen.getByRole("button", { name: "Save rule" }).matches(":disabled")).toBe(true);
+  read.repair();
+  press("Retry rules", screen.getByRole("dialog"));
+  await waitFor(() => expect(state.rulesProblem).toBeUndefined());
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Baker Street");
+  press("Save rule");
+  await waitFor(() => expect(state.rules[0]?.value).toBe("Baker Street"));
+});
+it("pauses a budget move if the budget folder disappears during editing", async () => {
+  const read = await interruptedRead("/money/budget", <BudgetScreen />, "budgets/");
+  assign("Food", "40");
+  await settled();
+  press("Move money");
+  const dialog = screen.getByRole("dialog", { name: "Move money" });
+  const amount = within(dialog).getByLabelText<HTMLInputElement>("Amount (GBP)");
+  fireEvent.change(amount, { target: { value: "3.91" } });
+  await pick("To", /^Fun/);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(dialog).getByRole("combobox", { name: "To" })),
+  );
+  await read.fail();
+  expect(state.budgetProblem).toBeTruthy();
+  expect(dialog.textContent).not.toContain("£60.00");
+  expect(within(dialog).getByRole("button", { name: "Move money" }).matches(":disabled")).toBe(
+    true,
+  );
+  fireEvent.submit(amount.form as HTMLFormElement);
+  expect(state.saving).toBe(false);
+  read.repair();
+  press("Retry budget", dialog);
+  await waitFor(() => expect(state.budgetProblem).toBeUndefined());
+  expect(document.activeElement).toBe(amount);
+  expect(amount.value).toBe("3.91");
+  press("Move money", dialog);
+  await screen.findByText("Moved £3.91 from Ready to assign to Fun");
+  await settled();
 });
