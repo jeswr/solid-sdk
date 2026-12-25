@@ -647,3 +647,29 @@ describe("recipes and what goes in them", () => {
       expect(answerQuestion(question, items, options).text).not.toMatch(/The recipe .* needs/u);
   });
 });
+
+describe("a plan with more than dinners", () => {
+  const dish = (title: string, date: string, group: string) =>
+    make("other", title, { date, group, facts: [fact("type", "planned meal")] });
+  holds(
+    [
+      ["What's for dinner tonight?", "has “Red lentil dal”.", "!Soup", "!Bean stew"],
+      ["What's for tea tonight?", "“Red lentil dal”", "!Soup"],
+      ["What's for lunch today?", "“Soup”", "!dal"],
+      ["What's for brunch today?", "“Soup” for lunch", "!dal"],
+      ["What's for breakfast today?", "Your meal plan has nothing for breakfast"],
+      ["What am I eating today?", "“Soup” for lunch and “Red lentil dal” for dinner"],
+      [
+        "What's on the meal plan this week?",
+        "“Soup” for lunch",
+        "“Oat pancakes” for breakfast on Saturday",
+      ],
+    ],
+    [
+      dish("Red lentil dal", "2026-12-23", "Dinner"),
+      dish("Soup", "2026-12-23", "Lunch"),
+      dish("Oat pancakes", "2026-12-26", "Breakfast"),
+      dish("Bean stew", "2026-12-24", "Dinner"),
+    ],
+  );
+});

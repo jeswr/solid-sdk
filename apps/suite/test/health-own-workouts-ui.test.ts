@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { importGpx } from "../src/apps/health/lib/data/workouts";
 import type { WorkoutSummary } from "../src/apps/health/lib/model";
 import { encodeRef } from "../src/lib/refs";
-import { click, h } from "./drive-ui-dom";
+import { act, click, h } from "./drive-ui-dom";
 import { control, eventually, field, fill, healthUi, says } from "./health-ui-harness";
 
 const replace = vi.fn();
@@ -44,7 +44,7 @@ const save = () => click(control("Save workout"));
 it("adds a workout, counts it this week, and opens, changes, deletes and restores it", async () => {
   const { store, show } = await healthUi("https://own-ui.test/");
   const list = await show(h(WorkoutsView));
-  await says(list.host, "Add one yourself, or import a GPX file");
+  await says(list.host, "Add one yourself, or import an Apple Health export");
   await click(control("Add workout"));
   // It says what is missing, and keeps the form.
   await save();
@@ -216,15 +216,98 @@ it("keeps what was typed when saving fails, and says when the workout changed el
   await page.unmount();
 });
 
-it("offers no form for a workout imported from a file", async () => {
+// Only a workout typed in could be corrected: an imported ride stayed a run for good.
+it("renames an imported workout, corrects its kind and adds a note, and keeps them", async () => {
   const { store, show } = await healthUi("https://own-gpx.test/");
   const { sampleGpx } = await import("../src/apps/health/demo/sample");
   await importGpx(store, "run", sampleGpx(new Date("2026-10-28T09:00:00Z")));
   const [run] = (await store.loadWorkouts()) as [WorkoutSummary];
   const page = await show(h(WorkoutView, { reference: encodeRef(run.iri) }));
-  await eventually(() => control("Delete"));
-  expect(() => control("Edit")).toThrow();
+  await eventually(() => control("Edit"));
+  await click(control("Edit"));
+  await says(dialog(), "Its time and distance stay as they were recorded.");
+  expect(field("Name (optional)").value).toBe("Riverside run");
+  // What was measured isn't there to change.
+  for (const text of ["How long", "Started", "Distance (optional)"])
+    expect(dialog().textContent).not.toContain(text);
+  await choose("Kind", "Something else");
+  await fill(field("What did you do?"), "");
+  await fill(field("Note (optional)"), "x".repeat(2001));
+  await save();
+  await says(dialog(), "Say what you did.");
+  await says(dialog(), "Keep notes under 2,000 characters.");
+  await choose("Kind", "Ride");
+  await fill(field("Name (optional)"), "To work");
+  await fill(field("Note (optional)"), "Headwind");
+  await save();
+  await closed();
+  await said("“To work” saved");
+  await says(page.host, "Headwind");
+  await says(page.host, "Average speed");
   await says(page.host, "Climb");
+  const named = { ...run, name: "To work", activity: "Ride", note: "Headwind" };
+  expect(await store.loadWorkouts()).toEqual([named]);
+  await click(control("Delete"));
+  await said("Deleted “To work”");
+  toasts.find(({ undo }) => undo)?.undo?.();
+  await said("“To work” is back");
+  expect(await store.loadWorkouts()).toEqual([named]);
+  await page.unmount();
+});
+
+it("leaves the words of an imported workout alone when its file is imported again", async () => {
+  const { store, show } = await healthUi("https://own-gpx-again.test/");
+  const { sampleGpx } = await import("../src/apps/health/demo/sample");
+  const { labelImportedWorkout, WORKOUT_KINDS } = await import(
+    "../src/apps/health/lib/data/own-workouts"
+  );
+  const { ImportView } = await import("../src/apps/health/components/import-view");
+  const file = new File([sampleGpx(new Date("2026-10-28T09:00:00Z"))], "run.gpx");
+  const importFile = async (outcome: string) => {
+    const page = await show(h(ImportView));
+    await eventually(() => field("Choose or drop GPX files"));
+    const picker = field("Choose or drop GPX files");
+    Object.defineProperty(picker, "files", { value: [file] });
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    await eventually(() => control("Import 1 workout"));
+    await click(control("Import 1 workout"));
+    await says(page.host, outcome);
+    await page.unmount();
+  };
+  await importFile("1 workouts imported.");
+  const [run] = (await store.loadWorkouts()) as [WorkoutSummary];
+  await labelImportedWorkout(store, run, {
+    kind: WORKOUT_KINDS[1] as (typeof WORKOUT_KINDS)[number],
+    name: "With Sam",
+    note: "Slow",
+  });
+  await importFile("1 was already in Health.");
+  expect(await store.loadWorkouts()).toEqual([
+    { ...run, activity: "Walk", name: "With Sam", note: "Slow" },
+  ]);
+});
+
+it("keeps what was typed about an imported workout that changed elsewhere", async () => {
+  const { store, show } = await healthUi("https://own-gpx-conflict.test/");
+  const { sampleGpx } = await import("../src/apps/health/demo/sample");
+  const { labelImportedWorkout, WORKOUT_KINDS } = await import(
+    "../src/apps/health/lib/data/own-workouts"
+  );
+  await importGpx(store, "run", sampleGpx(new Date("2026-10-28T09:00:00Z")));
+  const [run] = (await store.loadWorkouts()) as [WorkoutSummary];
+  const page = await show(h(WorkoutView, { reference: encodeRef(run.iri) }));
+  await eventually(() => control("Edit"));
+  await click(control("Edit"));
+  await fill(field("Note (optional)"), "Mine");
+  await labelImportedWorkout(store, run, {
+    kind: WORKOUT_KINDS[0] as (typeof WORKOUT_KINDS)[number],
+    name: "Theirs",
+    note: "",
+  });
+  await save();
+  await says(dialog(), "This workout changed somewhere else.");
+  expect(field<HTMLTextAreaElement>("Note (optional)").value).toBe("Mine");
+  expect(await store.loadWorkouts()).toMatchObject([{ name: "Theirs", note: undefined }]);
   await page.unmount();
 });
 

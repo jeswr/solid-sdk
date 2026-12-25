@@ -270,12 +270,6 @@ test.describe("two people", () => {
     await page.close();
   });
 
-  /** Enter starts a new line on a phone, as people expect there; the button sends. */
-  const send = (on: Page) =>
-    PHONE
-      ? on.getByRole("button", { name: "Send message", exact: true }).click()
-      : on.keyboard.press("Enter");
-
   test("a room in Alice's pod takes messages from both, once Bob agrees to open it", async () => {
     const page = await alice.context.newPage();
     await page.goto("/chat/new");
@@ -487,7 +481,9 @@ test.describe("two people", () => {
     await add(theirs, "n");
     await theirs.keyboard.type("Compost here");
     await theirs.keyboard.press("Escape");
+    await expect(shape(theirs, /sticky note “Compost here”/)).toHaveCount(1);
     await theirs.getByRole("button", { name: "All boards", exact: true }).click();
+    await expect(theirs.getByRole("heading", { level: 1, name: "Whiteboards" })).toBeVisible();
     await expect(theirs.getByText(/last changes to “Plot plan” aren't saved yet/)).toBeVisible();
     await theirs.unroute("**/*.excalidraw");
     await theirs.goto(link);

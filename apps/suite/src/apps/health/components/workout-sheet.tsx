@@ -10,8 +10,10 @@ import {
   isTooFast,
   kindOf,
   LONGEST,
+  labelImportedWorkout,
   NAME_LENGTH,
   NOTE_LENGTH,
+  ownWorkoutId,
   SOMETHING_ELSE,
   WORKOUT_KINDS,
   WorkoutChangedError,
@@ -82,6 +84,8 @@ export function WorkoutSheet({
 }) {
   const { store, session, mutate } = useHealth();
   const [seen] = useState(editing);
+  // A watch or an app measured it, so only what somebody calls it is theirs to change.
+  const imported = seen !== undefined && ownWorkoutId(store, seen) === undefined;
   const [opened] = useState(() => ({ fields: fieldsOf(editing), at: thisMinute() }));
   const [id] = useState(() => crypto.randomUUID());
   const [fields, setFields] = useState(opened.fields);
@@ -125,7 +129,7 @@ export function WorkoutSheet({
     const whole = unit === "m" ? wholeNumber(distance) : Number.NaN;
     const amount = Number.isNaN(whole) ? measuredNumber(distance) : whole;
     const metres =
-      !kind.distance || !distance.trim()
+      imported || !kind.distance || !distance.trim()
         ? null
         : // An exact distance that was only shown rounded stays as it was.
           seen && distance === before.distance && unit === before.unit
@@ -135,13 +139,15 @@ export function WorkoutSheet({
     if (other && !name.trim()) problems.name = "Say what you did.";
     else if (ownName && name.trim().length > NAME_LENGTH)
       problems.name = `Keep the name under ${NAME_LENGTH} characters.`;
-    if (!(seconds > 0 && seconds <= LONGEST))
-      problems.length = "Enter how long it took, up to 24 hours.";
-    if (!Number.isFinite(start.getTime())) problems.start = "Choose when you started.";
-    else if (!problems.length && isToCome(new Date(start.getTime() + seconds * 1000)))
-      problems.start = isToCome(start)
-        ? "Choose a time that has passed."
-        : `${durationText(seconds)} from then hasn't passed yet. Choose an earlier start or a shorter time.`;
+    if (!imported) {
+      if (!(seconds > 0 && seconds <= LONGEST))
+        problems.length = "Enter how long it took, up to 24 hours.";
+      if (!Number.isFinite(start.getTime())) problems.start = "Choose when you started.";
+      else if (!problems.length && isToCome(new Date(start.getTime() + seconds * 1000)))
+        problems.start = isToCome(start)
+          ? "Choose a time that has passed."
+          : `${durationText(seconds)} from then hasn't passed yet. Choose an earlier start or a shorter time.`;
+    }
     if (metres !== null && !(metres > 0)) problems.distance = "Enter a positive number.";
     if (note.trim().length > NOTE_LENGTH) problems.note = "Keep notes under 2,000 characters.";
     setErrors(problems);
@@ -155,7 +161,7 @@ export function WorkoutSheet({
       metres,
       note,
     };
-    if (!asking && isTooFast(draft)) {
+    if (!imported && !asking && isTooFast(draft)) {
       setAsked(speed);
       return;
     }
@@ -163,7 +169,11 @@ export function WorkoutSheet({
     try {
       await mutate(
         () =>
-          seen ? editWorkout(store, seen, draft) : addWorkout(store, session.webId, id, draft),
+          !seen
+            ? addWorkout(store, session.webId, id, draft)
+            : imported
+              ? labelImportedWorkout(store, seen, draft)
+              : editWorkout(store, seen, draft),
         `“${(ownName && name.trim()) || kind.label}” saved`,
       );
       finish();
@@ -182,9 +192,11 @@ export function WorkoutSheet({
     <HealthSheet
       title={seen ? "Edit workout" : "Add workout"}
       description={
-        seen
-          ? `Change what is recorded about “${workoutName(seen)}”.`
-          : "Add one you did without a watch or an app."
+        !seen
+          ? "Add one you did without a watch or an app."
+          : imported
+            ? `Change what “${workoutName(seen)}” is called, its kind or your note. Its time and distance stay as they were recorded.`
+            : `Change what is recorded about “${workoutName(seen)}”.`
       }
       onClose={onClose}
       unsaved={JSON.stringify(fields) !== JSON.stringify(opened.fields)}
@@ -226,42 +238,46 @@ export function WorkoutSheet({
               </p>
             </>
           )}
-          <fieldset className="hlt-goal-sleep">
-            <legend>How long</legend>
-            {(["hours", "minutes"] as const).map((part) => (
-              <label key={part} htmlFor={`hlt-workout-${part}`}>
-                <Input
-                  id={`hlt-workout-${part}`}
-                  inputMode="numeric"
-                  value={fields[part]}
-                  onChange={(event) => set({ [part]: event.target.value })}
-                  aria-label={part === "hours" ? "Hours" : "Minutes"}
-                  aria-invalid={!!errors.length}
-                  aria-describedby="hlt-workout-length-error"
-                />
-                <span>{part}</span>
-              </label>
-            ))}
-          </fieldset>
-          <p id="hlt-workout-length-error" role="alert">
-            {errors.length}
-          </p>
-          <DateTimeField
-            label="Started"
-            value={
-              Number.isFinite(start.getTime())
-                ? { kind: "dateTime", dateTime: start.toISOString() }
-                : null
-            }
-            onChange={chooseStart}
-            hint={
-              fields.start === null
-                ? "Set as if you have just finished. Type another start, such as “yesterday 6pm”."
-                : "Try yesterday 6pm or Mon 9am."
-            }
-          />
-          <p role="alert">{errors.start}</p>
-          {kind.distance && (
+          {!imported && (
+            <>
+              <fieldset className="hlt-goal-sleep">
+                <legend>How long</legend>
+                {(["hours", "minutes"] as const).map((part) => (
+                  <label key={part} htmlFor={`hlt-workout-${part}`}>
+                    <Input
+                      id={`hlt-workout-${part}`}
+                      inputMode="numeric"
+                      value={fields[part]}
+                      onChange={(event) => set({ [part]: event.target.value })}
+                      aria-label={part === "hours" ? "Hours" : "Minutes"}
+                      aria-invalid={!!errors.length}
+                      aria-describedby="hlt-workout-length-error"
+                    />
+                    <span>{part}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <p id="hlt-workout-length-error" role="alert">
+                {errors.length}
+              </p>
+              <DateTimeField
+                label="Started"
+                value={
+                  Number.isFinite(start.getTime())
+                    ? { kind: "dateTime", dateTime: start.toISOString() }
+                    : null
+                }
+                onChange={chooseStart}
+                hint={
+                  fields.start === null
+                    ? "Set as if you have just finished. Type another start, such as “yesterday 6pm”."
+                    : "Try yesterday 6pm or Mon 9am."
+                }
+              />
+              <p role="alert">{errors.start}</p>
+            </>
+          )}
+          {!imported && kind.distance && (
             <>
               <label htmlFor="hlt-workout-distance">Distance (optional)</label>
               <div className="hlt-time-row">

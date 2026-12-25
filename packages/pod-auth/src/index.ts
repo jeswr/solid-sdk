@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
 import { storageDiscoveryOf } from "./boundary.js";
+import { abortable } from "./documents.js";
 import { ResourceGrantError } from "./grants.js";
 import {
   InjectedFetchError,
@@ -39,6 +41,7 @@ export {
 export type { ResourceGrant, ResourceGrantRefusal } from "./grants.js";
 export { ResourceGrantError, withinResourceGrants } from "./grants.js";
 export type {
+  AboveStorage,
   AuthEvent,
   AuthEventType,
   AuthorizationRequestContext,
@@ -68,6 +71,9 @@ export {
   RevocationPendingError,
   UnlockRefusedError,
 };
+
+/** How long {@link PodAuth.accessAboveStorage} waits for its answer. */
+const ABOVE_STORAGE_TIMEOUT_MS = 10_000;
 
 /** Snapshots and validates a login's observed ownership before any await. */
 function loginOwnership(options: LoginOptions | undefined, selected: LoginHint): LoginOwnership {
@@ -614,6 +620,42 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       providers.boundary.revoke(typeof grant === "string" ? grant : grant.root),
     grants: () => providers.boundary.grants(),
     isWithinGrantedScope: (url) => providers.boundary.withinGrants(url),
+    accessAboveStorage: async (storage, aboveOptions) => {
+      const abort = aboveOptions?.signal;
+      const signal = AbortSignal.any([
+        lifetime.signal,
+        AbortSignal.timeout(ABOVE_STORAGE_TIMEOUT_MS),
+        ...(abort === undefined ? [] : [abort]),
+      ]);
+      try {
+        return await abortable(signal, async () => {
+          const started = epoch;
+          // Durable reads detect a sign-out in another realm before its broadcast arrives.
+          await checkExpiry(started);
+          const account = await readIdentity();
+          if (account === null) return "unknown";
+          const generation = providers.fence.signal;
+          const assertSession = () => {
+            if (started !== epoch || !accountMatches(account, current))
+              throw new Error("Account session is unavailable");
+            generation.throwIfAborted();
+          };
+          assertSession();
+          const answer = await providers.accessAbove(
+            storage,
+            account,
+            assertSession,
+            AbortSignal.any([signal, generation]),
+          );
+          assertSession();
+          return answer;
+        });
+      } catch {
+        // No reason leaves this call: "unknown" is the only failure besides the caller's own abort.
+        abort?.throwIfAborted();
+        return "unknown";
+      }
+    },
     on: (event, handler) => {
       let handlers = listeners.get(event);
       if (!handlers) {

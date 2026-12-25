@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Workouts somebody added by hand. They are the same kind of document as an imported one, without
-// a route, so everything that reads workouts counts them.
-import type { Term } from "@rdfjs/types";
+// a route, so everything that reads workouts counts them. Also what they can change about an
+// imported one: what it is called, its kind and its note.
 import { DataFactory } from "n3";
 import { isToCome } from "../diary-time";
 import {
@@ -14,6 +14,10 @@ import {
   workouts,
 } from "../model";
 import { type HealthStore, MANUAL, readShard } from "./metrics";
+import { UnansweredDeleteError } from "./unanswered-delete";
+import { importedId } from "./workouts";
+
+export { UnansweredDeleteError };
 
 /** What to choose from. A kind the model has no word for is stored as "Other", with its name. */
 export interface WorkoutKind {
@@ -58,6 +62,8 @@ export interface WorkoutDraft {
   metres: number | null;
   note: string;
 }
+/** What a person says about a workout, whoever measured it. */
+export type WorkoutLabel = Pick<WorkoutDraft, "kind" | "name" | "note">;
 /** The kind and name that a stored workout was given. */
 export function kindOf({ activity, name }: Pick<WorkoutSummary, "activity" | "name">): {
   kind: WorkoutKind;
@@ -91,29 +97,31 @@ export function ownWorkoutId(
   if (gpx !== undefined || source !== MANUAL || !iri.startsWith(folder)) return undefined;
   return /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.ttl#it$/.exec(iri.slice(folder.length))?.[1];
 }
+function label(document: HealthDocument, iri: string, { kind, ...text }: WorkoutLabel): void {
+  const [name, note] = [text.name.trim(), text.note.trim()];
+  if ((kind === SOMETHING_ELSE && !name) || name.length > NAME_LENGTH || note.length > NOTE_LENGTH)
+    throw new TypeError("Invalid workout");
+  document.workout(iri).activityType = kind.activity;
+  const details = new Details(iri, document, DataFactory);
+  const named = kind.activity === "Other" && kind !== SOMETHING_ELSE;
+  details.name = (named ? kind.label : name) || undefined;
+  details.note = note || undefined;
+}
 function describe(document: HealthDocument, iri: string, draft: WorkoutDraft): void {
-  const { kind, start, seconds, metres } = draft;
-  const [name, note] = [draft.name.trim(), draft.note.trim()];
+  const { start, seconds, metres } = draft;
   if (
     !Number.isFinite(start.getTime()) ||
     !(seconds > 0 && seconds <= LONGEST) ||
     isToCome(new Date(start.getTime() + seconds * 1000)) ||
-    !(metres === null || (Number.isFinite(metres) && metres > 0)) ||
-    (kind === SOMETHING_ELSE && !name) ||
-    name.length > NAME_LENGTH ||
-    note.length > NOTE_LENGTH
+    !(metres === null || (Number.isFinite(metres) && metres > 0))
   )
     throw new TypeError("Invalid workout");
   const workout = document.mintWorkout(iri);
-  workout.activityType = kind.activity;
   workout.startTime = start;
   workout.endTime = new Date(start.getTime() + seconds * 1000);
   workout.distance = metres ?? undefined;
-  const details = new Details(workout as Term, document, DataFactory);
-  const named = kind.activity === "Other" && kind !== SOMETHING_ELSE;
-  details.name = (named ? kind.label : name) || undefined;
-  details.note = note || undefined;
-  details.source = MANUAL;
+  new Details(iri, document, DataFactory).source = MANUAL;
+  label(document, iri, draft);
 }
 const isConflict = (error: unknown) => error instanceof HealthIoError && error.status === 412;
 function versionOf({ etag }: { etag: string | null }): string {
@@ -145,10 +153,9 @@ export async function addWorkout(
 }
 const sameMoment = (a: Date | undefined, b: Date | undefined) => a?.getTime() === b?.getTime();
 /** The stored document, when the workout in it is still as it was last seen. */
-async function opened(store: HealthStore, seen: WorkoutSummary) {
-  const id = ownWorkoutId(store, seen);
-  if (!id) throw new TypeError("This workout can't be changed here");
-  const found = await readShard(store, pathOf(id));
+async function opened(store: HealthStore, seen: WorkoutSummary, path: string | undefined) {
+  if (!path) throw new TypeError("This workout can't be changed here");
+  const found = await readShard(store, path);
   const now = found && workouts(found.document).find(({ iri }) => iri === seen.iri);
   const same =
     now &&
@@ -156,49 +163,61 @@ async function opened(store: HealthStore, seen: WorkoutSummary) {
     sameMoment(now.end, seen.end) &&
     (["activity", "name", "distance", "note"] as const).every((key) => now[key] === seen[key]);
   if (!found || !same) throw new WorkoutChangedError();
-  return { id, document: found.document, etag: versionOf(found) };
+  return { path, document: found.document, etag: versionOf(found) };
 }
+const ownPath = (store: HealthStore, seen: WorkoutSummary) => {
+  const id = ownWorkoutId(store, seen);
+  return id && pathOf(id);
+};
 /** Changes a workout, keeping whatever else is said about it. */
 export async function editWorkout(
   store: HealthStore,
   seen: WorkoutSummary,
   draft: WorkoutDraft,
 ): Promise<void> {
-  const { id, document, etag } = await opened(store, seen);
+  const { path, document, etag } = await opened(store, seen, ownPath(store, seen));
   describe(document, seen.iri, draft);
-  await store.write(pathOf(id), document, { etag });
+  await store.write(path, document, { etag });
 }
-/** Nobody can tell whether a workout was deleted: its answer was lost, and so was the check. */
-export class UnansweredDeleteError extends Error {
-  constructor(
-    /** Puts the workout back if it did go. */
-    readonly restore: () => Promise<void>,
-    readonly cause: unknown,
-  ) {
-    super("Couldn't tell whether the workout was deleted.");
-  }
+/**
+ * Changes what an imported workout is called, its kind and its note. What was measured stays, and
+ * importing the same file again leaves these alone, since a workout that is there is not replaced.
+ */
+export async function labelImportedWorkout(
+  store: HealthStore,
+  seen: WorkoutSummary,
+  words: WorkoutLabel,
+): Promise<void> {
+  const { path, document, etag } = await opened(
+    store,
+    seen,
+    // A file's own document, or the one that a year of an Apple Health export shares.
+    importedId(store, seen) && seen.iri.slice(store.base.length).split("#")[0],
+  );
+  label(document, seen.iri, words);
+  await store.write(path, document, { etag });
 }
 /** Deletes a workout, and returns what puts it back exactly as it was. */
 export async function deleteOwnWorkout(
   store: HealthStore,
   seen: WorkoutSummary,
 ): Promise<() => Promise<void>> {
-  const { id, document, etag } = await opened(store, seen);
+  const { path, document, etag } = await opened(store, seen, ownPath(store, seen));
   const restore = async () => {
     try {
-      await store.write(pathOf(id), document, { create: true });
+      await store.write(path, document, { create: true });
     } catch (error) {
       // Put back already, and changed since: that stands.
       if (!isConflict(error)) throw error;
     }
   };
   try {
-    await store.remove(pathOf(id), etag);
+    await store.remove(path, etag);
   } catch (error) {
     // Refused, so it is still there.
     if (error instanceof HealthIoError && error.status < 500) throw error;
     // Otherwise the answer may be all that was lost.
-    const left = await readShard(store, pathOf(id)).catch(() => undefined);
+    const left = await readShard(store, path).catch(() => undefined);
     if (left === undefined) throw new UnansweredDeleteError(restore, error);
     if (left) throw error;
   }

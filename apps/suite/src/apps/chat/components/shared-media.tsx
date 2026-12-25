@@ -25,9 +25,17 @@ interface Shared {
   url: string;
   author: string | undefined;
   at: string | undefined;
+  /** When the pod says a file was last changed. */
+  modified?: string | undefined;
 }
+/**
+ * Newest first. Files of one message go by when each was uploaded, as they do before the message
+ * is read: the pictures then keep their places as someone reaches for one.
+ */
 const newest = (a: Shared, b: Shared) =>
-  (b.at ?? "").localeCompare(a.at ?? "") || a.url.localeCompare(b.url);
+  (b.at ?? "").localeCompare(a.at ?? "") ||
+  (b.modified ?? "").localeCompare(a.modified ?? "") ||
+  a.url.localeCompare(b.url);
 
 /** The messages the conversation has on screen, as it last read them. */
 function useLoadedMessages(url: string): readonly Message[] | undefined {
@@ -87,7 +95,7 @@ export function SharedMedia({
         unsure++;
         return [];
       }
-      return [{ url: file, author, at: message?.published ?? modified }];
+      return [{ url: file, author, at: message?.published ?? modified, modified }];
     });
     shared.sort(newest);
     const seen = (file: Shared) => ["picture", "video"].includes(attachmentKind(file.url));

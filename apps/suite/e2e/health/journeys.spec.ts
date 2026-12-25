@@ -426,9 +426,10 @@ test("what is typed in the search box is suggested, and opens itself", async ({ 
   await expect(page.getByRole("dialog", { name: "Hay fever", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await suggest("vitamin d", /^Vitamin D/);
-  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
+  // The page's own heading is hidden from assistive technology while the dialog is open.
   await expect(page.getByRole("dialog", { name: "Vitamin D", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1, name: "Medications" })).toBeVisible();
   await suggest("harbour", /^Harbour loop/);
   await expect(page.getByRole("heading", { level: 1, name: "Harbour loop" })).toBeVisible();
 });

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type ChatClient, classifyChatError } from "../lib/client";
 import type { AsyncResult } from "./chat-context";
@@ -44,9 +44,14 @@ export function useRemembered<T>(
   const offline = useConnectionState() !== "online";
   const { status, data } = result;
   const away = offline || unreachable(result);
+  const seen = useRef<unknown>(undefined);
   useEffect(() => {
     const known = answersOf(client);
-    if (status === "ready") {
+    // The next read can start in the render that brings an answer, which is then never "ready"
+    // here. It is kept all the same: Chat lets go of a message it sent once an answer has it.
+    const fresh = data !== undefined && data !== seen.current;
+    seen.current = data;
+    if (status === "ready" || fresh) {
       known.delete(key);
       known.set(key, data);
       for (const listener of listeners) listener();

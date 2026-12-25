@@ -66,6 +66,9 @@ test("a reaction says who chose it, and the list has everyone", async ({ page })
   await page.keyboard.press("Tab");
   // Scrolling closes an explanation, so the message is in view before the focus goes there.
   await chip.scrollIntoViewIfNeeded();
+  // That was far enough up to ask for the earlier messages, whose arrival scrolls once more.
+  await expect(page.getByRole("button", { name: /^Load(ing)? earlier messages/ })).toHaveCount(0);
+  await chip.scrollIntoViewIfNeeded();
   await expect(chip).toBeInViewport({ ratio: 1 });
   await page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),

@@ -231,6 +231,8 @@ test("merges the cells picked with the mouse and splits them again", async ({ pa
   await page.keyboard.press("Enter");
   const cells = body.locator("td");
   await expect(cells).toHaveCount(6);
+  // The first heading is selected, to be typed over, and on a phone its buttons are just below it.
+  await cells.last().click();
   await cells.first().click();
   await page.keyboard.type("Ferry");
   const [from, to] = [await cells.nth(0).boundingBox(), await cells.nth(1).boundingBox()];

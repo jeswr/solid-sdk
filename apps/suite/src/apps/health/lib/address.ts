@@ -27,6 +27,9 @@ export function healthHref(iri: string, folder: string): string {
   const [section, item, file] = url.slice(folder.length).split("/") as [string, string?, string?];
   // A link to only the document means what the document is about.
   const about = fragment === undefined ? `${url}#it` : iri;
+  // A year of workouts from Apple Health is about all of them.
+  if (section === "workouts" && /^apple-\d{4}\.ttl$/.test(item ?? "") && fragment === undefined)
+    return "/health/workouts";
   if (section === "workouts" && item)
     return workoutHref(
       // An imported workout is a folder, which holds its route as well.
