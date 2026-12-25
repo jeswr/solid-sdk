@@ -107,7 +107,7 @@ it("gives a PDF a way to a tab of its own", async () => {
   tickets.open.mockResolvedValue(new Blob(["x"], { type: "application/pdf" }));
   render(<TicketButton item={booking(at("Seat"))} />);
   fireEvent.click(screen.getByRole("button", { name: "Ticket for To Lisbon" }));
-  const link = await screen.findByRole("link", { name: "Open PDF in a new tab" });
+  const link = await screen.findByRole("link", { name: /^Open PDF\s*in a new tab$/ });
   expect(link.getAttribute("href")).toBe("blob:ticket");
 });
 it("offers several in a menu, and none that Trips doesn't keep", () => {
