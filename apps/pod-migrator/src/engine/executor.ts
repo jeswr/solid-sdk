@@ -109,12 +109,7 @@ export async function executeMigration(
     if (entry.state.match && !entry.leftOut) continue;
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
-      reason:
-        entry.kept || entry.state.resource.already
-          ? reasons.already
-          : entry.leftOut
-            ? reasons.leftOut
-            : reasons.notChosen,
+      reason: entry.leftOut ? reasons.leftOut : entry.kept ? reasons.already : reasons.notChosen,
     });
   }
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });

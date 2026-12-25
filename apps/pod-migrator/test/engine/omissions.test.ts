@@ -4,6 +4,29 @@ import { executeMigration, finalizePlan, planMigration } from "../../src/engine/
 import { reasons } from "../../src/engine/places.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
+it("does not count an excluded earlier match as a checked copy", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "same");
+  target.store(to, "same");
+  const options = { source: source.side(), target: target.side() };
+  const plan = await planMigration(options);
+  expect(plan.resources.find((item) => item.sourceUrl === from)?.already).toBe(true);
+  const reviewed = finalizePlan(plan, resolve(plan), [from]);
+  target.store(to, "my own version");
+  const before = target.requests.length;
+  const result = await executeMigration(reviewed, options);
+  expect(result.skipped.filter(({ url }) => url === from)).toEqual([
+    { url: from, reason: reasons.leftOut },
+  ]);
+  expect(result.log.some(({ message }) => message === "No copies to check")).toBe(true);
+  expect(target.requests.slice(before).some((r) => r.url === to && r.method !== "HEAD")).toBe(
+    false,
+  );
+  expect(result.stillPrivate).toBeUndefined();
+});
+
 it.each([
   "pending",
   "matched",
