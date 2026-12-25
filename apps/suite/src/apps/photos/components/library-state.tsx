@@ -34,7 +34,7 @@ export function LibraryState({
   if (state.status === "error")
     return (
       <ErrorState
-        error="unreachable"
+        error={state.failure}
         actions={{
           retry: () => {
             void state.refresh();

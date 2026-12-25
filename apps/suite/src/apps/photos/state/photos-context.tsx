@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -164,6 +165,12 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   const [reading, setReading] = useState<{ read: number; total: number }>();
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
+  useEffect(() => {
+    if (!announcement) return;
+    const timer = setTimeout(announce, 6_000, "");
+    return () => clearTimeout(timer);
+  }, [announcement]);
+  const [failure, setFailure] = useState<ErrorCategory>("unreachable");
   /** "Deleting 12 of 80", while many photos are changed one by one. */
   const [counted, setCounted] = useState("");
   const counting = useCallback((verb: string, total: number) => {
@@ -279,7 +286,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       setReading(undefined);
       setStatus(baseline.current.photos.length ? "ready" : "empty");
       keepCopy();
-    } catch {
+    } catch (error) {
       if (!alive.current || request !== generation.current) return;
       // What was read before is still worth showing, and a photo may be open.
       if (loaded.current)
@@ -291,6 +298,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         baseline.current = empty;
         redraw();
         setReading(undefined);
+        setFailure(classifyError(error));
         setStatus("error");
       }
     } finally {
@@ -463,7 +471,6 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         async () => {
           const created = await createAlbum(io, name, new Date().toISOString(), refs);
           url = created.url;
-          announce(`${name} created`);
           return (s) => ({ ...s, albums: [...s.albums, { ...created, members: refs }] });
         },
       );
@@ -979,6 +986,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   return {
     ...snapshot,
     status,
+    failure,
     reading,
     saving,
     counted,
