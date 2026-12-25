@@ -64,6 +64,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
 import { useHorizontalStep } from "@/lib/horizontal-step";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
@@ -292,8 +293,8 @@ function useFilters() {
         if (next.app) search.set("app", next.app);
         else search.delete("app");
       }
-      const query = search.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const href = search.size ? `${pathname}?${search}` : pathname;
+      if (!changeQuery(href, "push", params)) router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { MailCheck, MailOpen, Paperclip, RefreshCw, Star } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { changeQuery } from "@/lib/change-query";
 import { dateLocale, formatDateTime } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
 import { fileChunks, leavesFolder, mailErrorMessage, type ThreadRow } from "../lib/client";
@@ -346,7 +348,8 @@ export function ThreadList({
       event?.preventDefault();
       const query = new URLSearchParams(params);
       query.set("t", encodeRef(row.iri));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      const reading = `${pathname}?${query}`;
+      if (!changeQuery(reading, "push")) router.push(reading, { scroll: false });
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));
