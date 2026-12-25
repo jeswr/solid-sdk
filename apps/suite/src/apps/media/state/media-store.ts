@@ -12,6 +12,7 @@ import {
 } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
 import { entryPatch } from "../lib/view";
+import type { ListStore } from "./list-store";
 
 interface PendingEdit {
   generation: number;
@@ -43,6 +44,11 @@ export interface MediaSnapshot {
 }
 /** Covers of items deleted since the page loaded: undo may still bring those items back. */
 const deletedCovers = new Set<string>();
+/** Something new on the shelf says when it was put there, unless an import knows better. */
+const dated = (entry: MediaEntry): MediaEntry => ({
+  ...entry,
+  added: entry.added ?? new Date().toISOString(),
+});
 /** Media intent queue: writes run in order against the last confirmed version. */
 export class MediaStore {
   private baseline = new Map<string, MediaRecord>();
@@ -65,7 +71,11 @@ export class MediaStore {
   private importController: AbortController | undefined;
   private opening: Promise<MediaRepository> | undefined;
   /** Nothing is opened until the first load or save, so making a store asks the pod nothing. */
-  constructor(private readonly open: () => Promise<MediaRepository>) {}
+  constructor(
+    private readonly open: () => Promise<MediaRepository>,
+    /** The lists are read with the shelf, and kept by a store of their own. */
+    private readonly lists?: Pick<ListStore, "reading">,
+  ) {}
   private get repository(): Promise<MediaRepository> {
     this.opening ??= this.open();
     return this.opening;
@@ -98,8 +108,10 @@ export class MediaStore {
   async load() {
     const generation = ++this.readGeneration;
     if (this.pending.length || this.importController) return;
+    const listsRead = this.lists?.reading();
     try {
       const result = await (await this.repository).load();
+      if (this.active) listsRead?.(result.lists);
       if (
         !this.active ||
         generation !== this.readGeneration ||
@@ -147,7 +159,9 @@ export class MediaStore {
     }
   }
   save(input: MediaEntry, existing?: MediaRecord, attempt?: object): Promise<void> {
-    const data = validateEntry(input);
+    // Only what is being changed here has to follow the model's advice.
+    const checked = validateEntry(input, existing?.data ?? {});
+    const data = existing ? checked : dated(checked);
     const patch = existing ? entryPatch(existing.data, data) : data;
     if (!Object.keys(patch).length) return Promise.resolve();
     const id = existing?.id ?? `new:${crypto.randomUUID()}`;
@@ -338,7 +352,7 @@ export class MediaStore {
                 rating: data.rating ?? target.data.rating,
                 review: data.review ?? target.data.review,
               })
-            : data;
+            : dated(data);
           known.add(data, isOwn);
           if (target) {
             targets.set(target.id, target);

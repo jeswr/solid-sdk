@@ -52,7 +52,7 @@ import { StarInput } from "./stars";
  * The frame that Media's forms share. It stays open, with what was typed, until the save worked, and
  * asks before a tap outside, Escape or Back throws that away.
  */
-function FormDialog({
+export function FormDialog({
   title,
   description,
   save,
@@ -431,7 +431,7 @@ export function FinishDialog({
   onClose: () => void;
   onAgain?: ((entry: MediaEntry, attempt: object) => Promise<void>) | undefined;
 }) {
-  const { change } = useMediaApp();
+  const { changeWithUndo } = useMediaApp();
   const data = onAgain ? againEntry(record) : record.data;
   const attempt = useRef({});
   const [rating, setRating] = useState(data.rating);
@@ -451,7 +451,7 @@ export function FinishDialog({
         const next = { ...patch, finished: text("finished"), rating, review: text("review") };
         const entry = validateEntry({ ...data, ...next });
         if (onAgain) await onAgain(entry, attempt.current);
-        else await change(record, next);
+        else await changeWithUndo(record, next, `Finished ${data.title}`);
         onClose();
       }}
     >

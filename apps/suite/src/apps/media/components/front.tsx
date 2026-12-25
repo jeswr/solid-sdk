@@ -11,13 +11,33 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { Check, LayoutGrid, List, Play, Plus, SlidersHorizontal } from "lucide-react";
+import {
+  Check,
+  LayoutGrid,
+  List,
+  ListChecks,
+  ListPlus,
+  Play,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { formatDay } from "@/lib/dates";
+import { useBackLayer } from "@/shell/lib/back-layer";
 import { yearHref } from "../lib/diary";
 import { itemHref } from "../lib/links";
+import { upNext, upNextList } from "../lib/lists";
 import {
   extraFilters,
   filterMedia,
@@ -25,8 +45,10 @@ import {
   frontPage,
   groupShelf,
   isNarrowed,
+  KIND_LABELS,
   localMediaDate,
   type MediaFilters,
+  ofKind,
   oneSitting,
   progressStep,
   progressUnitFor,
@@ -41,6 +63,7 @@ import {
   timesFinished,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
+import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
 import { MediaRow, Poster, PosterFact } from "./poster";
 import { ProgressPlace } from "./progress";
@@ -181,27 +204,117 @@ function Choose<T extends string>({
     </div>
   );
 }
+/** What someone wants to try, in the order they give it. */
+function MyOrder({ records }: { records: readonly MediaRecord[] }) {
+  const { offline, listActions } = useMediaApp();
+  return (
+    <>
+      <p className="media-small media-order-hint">
+        Drag to put these in your order. What you haven't placed follows, latest addition first.
+      </p>
+      <Arrange
+        label="Up next, in your order"
+        disabled={offline}
+        move={(from, to) => listActions.moveNext(records, from, to)}
+        items={records.map((record, index) => ({
+          id: record.id,
+          title: record.data.title,
+          children: (
+            <>
+              <Link href={itemHref(record)} className="media-list-item">
+                <span className="media-list-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <MediaCover data={record.data} />
+                <span className="media-row-main">
+                  <span className="media-row-title">{record.data.title}</span>
+                  <span className="media-small">
+                    {[KIND_LABELS[record.data.kind], record.data.creator, record.data.year]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </span>
+              </Link>
+              <NextStep record={record} />
+            </>
+          ),
+        }))}
+      />
+    </>
+  );
+}
+/** What is being done with several items at once. */
+function SelectionBar({
+  chosen,
+  total,
+  onAll,
+  onDone,
+}: {
+  chosen: readonly MediaRecord[];
+  total: number;
+  onAll: () => void;
+  onDone: () => void;
+}) {
+  const { addToLists, offline } = useMediaApp();
+  useBackLayer(true, onDone);
+  useEffect(() => {
+    const leave = (event: KeyboardEvent) => {
+      // A dialog over the shelf closes first.
+      if (event.key === "Escape" && !document.querySelector("[role=dialog]")) onDone();
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [onDone]);
+  return (
+    <section className="media-selection" aria-label="Selected items">
+      <strong role="status">{chosen.length} selected</strong>
+      {chosen.length < total && (
+        <Button variant="ghost" size="sm" onClick={onAll}>
+          Select all {total}
+        </Button>
+      )}
+      <Button size="sm" disabled={offline || !chosen.length} onClick={() => addToLists(chosen)}>
+        <ListPlus size={16} aria-hidden="true" />
+        Add to list
+      </Button>
+      <Button size="sm" variant="outline" onClick={onDone}>
+        Done
+      </Button>
+    </section>
+  );
+}
 const ANY = "any";
 /** A long shelf is shown in parts, with a way to jump to each. */
 const GROUPED_FROM = 40;
 
 function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
-  const { records } = useMediaApp();
+  const { records, lists } = useMediaApp();
   const router = useRouter();
   const id = useId();
+  /** The items chosen, while several are being chosen. */
+  const [selected, setSelected] = useState<ReadonlySet<string>>();
   const extra = extraFilters(filters);
   const [filtering, setFiltering] = useState(extra > 0);
-  const found = useMemo(() => filterMedia(records, filters), [records, filters]);
+  const mine = filters.sort === "mine";
+  const found = useMemo(() => {
+    const some = filterMedia(records, filters);
+    if (!mine) return some;
+    const shown = new Set(some);
+    return upNext(records, upNextList(lists.lists)?.data).filter((record) => shown.has(record));
+  }, [records, filters, mine, lists.lists]);
   const times = useMemo(() => timesFinished(records), [records]);
   const years = useMemo(() => filterYears(records), [records]);
   const groups = useMemo(
     () =>
-      found.length >= GROUPED_FROM ? groupShelf(found, filters) : [{ label: "", records: found }],
-    [found, filters],
+      found.length >= GROUPED_FROM && !mine
+        ? groupShelf(found, filters)
+        : [{ label: "", records: found }],
+    [found, filters, mine],
   );
   const grouped = groups.length > 1;
   const show = (change: Partial<MediaFilters>) => {
     const next = { ...filters, ...change };
+    if (next.sort === "mine" && next.status !== "want") next.sort = "recent";
     // What stands above the shelf comes and goes with the filters, so it is brought back in view.
     followShelf.current = isNarrowed(next) !== isNarrowed(filters);
     router.replace(shelfHref(next), { scroll: false });
@@ -222,19 +335,42 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
       : `All ${filters.kind === "tv" ? "TV" : SHELF_LABELS[filters.kind].toLowerCase()}`;
   const items = (list: readonly MediaRecord[], label: string) => (
     <ul className={filters.list ? "media-list" : "media-grid"} aria-label={label}>
-      {list.map((record) => (
-        <li key={record.id}>
-          {filters.list ? (
-            <MediaRow record={record} times={times(record)} />
-          ) : (
-            <Poster record={record}>
-              <PosterFact record={record} times={times(record)} />
-            </Poster>
-          )}
-        </li>
-      ))}
+      {list.map((record) => {
+        const item = filters.list ? (
+          <MediaRow record={record} times={times(record)} />
+        ) : (
+          <Poster record={record}>
+            <PosterFact record={record} times={times(record)} />
+          </Poster>
+        );
+        return (
+          <li key={record.id}>
+            {selected ? (
+              <label className="media-pick">
+                <input
+                  type="checkbox"
+                  aria-label={record.data.title}
+                  checked={selected.has(record.id)}
+                  onChange={({ target }) => {
+                    const next = new Set(selected);
+                    if (target.checked) next.add(record.id);
+                    else next.delete(record.id);
+                    setSelected(next);
+                  }}
+                />
+                {/* Its links rest while it is being chosen. */}
+                <div inert>{item}</div>
+              </label>
+            ) : (
+              item
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
+  const chosen = selected && found.filter((record) => selected.has(record.id));
+  const doneSelecting = useCallback(() => setSelected(undefined), []);
   return (
     <Section
       title={title}
@@ -262,7 +398,9 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
           <Choose
             label="Sort by"
             value={filters.sort}
-            options={Object.entries(SORT_LABELS) as [MediaFilters["sort"], string][]}
+            options={(Object.entries(SORT_LABELS) as [MediaFilters["sort"], string][]).filter(
+              ([sort]) => sort !== "mine" || filters.status === "want",
+            )}
             onChange={(sort) => show({ sort })}
           />
           <Button
@@ -274,17 +412,29 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
             <SlidersHorizontal size={18} aria-hidden="true" />
             {extra ? `Filters (${extra})` : "Filters"}
           </Button>
-          <IconButton
-            variant="ghost"
-            label={filters.list ? "Show as covers" : "Show as a list"}
-            onClick={() => show({ list: !filters.list })}
-          >
-            {filters.list ? (
-              <LayoutGrid size={20} aria-hidden="true" />
-            ) : (
-              <List size={20} aria-hidden="true" />
-            )}
-          </IconButton>
+          {!mine && found.length > 0 && (
+            <IconButton
+              variant="ghost"
+              label="Select several"
+              aria-pressed={!!selected}
+              onClick={() => setSelected(selected ? undefined : new Set())}
+            >
+              <ListChecks size={20} aria-hidden="true" />
+            </IconButton>
+          )}
+          {!mine && (
+            <IconButton
+              variant="ghost"
+              label={filters.list ? "Show as covers" : "Show as a list"}
+              onClick={() => show({ list: !filters.list })}
+            >
+              {filters.list ? (
+                <LayoutGrid size={20} aria-hidden="true" />
+              ) : (
+                <List size={20} aria-hidden="true" />
+              )}
+            </IconButton>
+          )}
         </div>
       </div>
       <div id={`${id}-filters`} className="media-filters" hidden={!filtering}>
@@ -343,7 +493,9 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
         </nav>
       )}
       {found.length ? (
-        grouped ? (
+        mine ? (
+          <MyOrder records={found} />
+        ) : grouped ? (
           groups.map((group, index) => (
             <div key={group.label} className="media-group">
               <h3 id={`${id}-${index}`} tabIndex={-1}>
@@ -374,6 +526,14 @@ function Shelf({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void })
           }
         />
       )}
+      {chosen && (
+        <SelectionBar
+          chosen={chosen}
+          total={found.length}
+          onAll={() => setSelected(new Set(found.map((record) => record.id)))}
+          onDone={doneSelecting}
+        />
+      )}
     </Section>
   );
 }
@@ -386,8 +546,9 @@ const withChosen = (years: readonly number[], chosen: number | undefined) =>
  * for part of the shelf shows that part alone.
  */
 export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => void }) {
-  const { records } = useMediaApp();
-  const { continuing, next, finished } = frontPage(records, filters.kind);
+  const { records, lists, listActions, offline } = useMediaApp();
+  const { continuing, finished } = frontPage(records, filters.kind);
+  const next = ofKind(upNext(records, upNextList(lists.lists)?.data), filters.kind);
   return (
     <>
       {/* The sidebar holds these where there is room for one. */}
@@ -419,25 +580,32 @@ export function Front({ filters, onAdd }: { filters: MediaFilters; onAdd: () => 
             <Section
               title="Up next"
               more={
-                next.length > NEXT_SHOWN && (
+                next.length > 1 && (
                   <Link
-                    href={shelfHref({ kind: filters.kind, status: "want" })}
+                    href={shelfHref({ kind: filters.kind, status: "want", sort: "mine" })}
                     className="media-more"
                   >
-                    See all {next.length}
+                    {next.length > NEXT_SHOWN ? `See all ${next.length}` : "Change order"}
                   </Link>
                 )
               }
             >
-              <ul className="media-strip">
-                {next.slice(0, NEXT_SHOWN).map((record) => (
-                  <li key={record.id}>
+              <Arrange
+                label="Up next"
+                className="media-strip media-arrange-grid"
+                direction="across"
+                disabled={offline}
+                move={(from, to) => listActions.moveNext(next, from, to)}
+                items={next.slice(0, NEXT_SHOWN).map((record) => ({
+                  id: record.id,
+                  title: record.data.title,
+                  children: (
                     <Poster record={record}>
                       <NextStep record={record} />
                     </Poster>
-                  </li>
-                ))}
-              </ul>
+                  ),
+                }))}
+              />
             </Section>
           )}
           {finished.length > 0 && (

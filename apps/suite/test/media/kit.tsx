@@ -7,6 +7,13 @@ import { MediaContext, type MediaContextValue } from "../../src/apps/media/state
 
 import { ReviewDrafts } from "../../src/apps/media/state/review-drafts";
 
+/** The parts of a repository that a test about entries doesn't use. */
+export const noLists = {
+  createList: vi.fn(),
+  editList: vi.fn(),
+  removeList: vi.fn(),
+  restoreList: vi.fn(),
+};
 export const record = (data: Partial<MediaEntry> = {}, id = "1"): MediaRecord => ({
   id: `https://pod.example/media/${id}`,
   url: `https://pod.example/media/${id}`,
@@ -31,7 +38,21 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
       );
     }),
     update: vi.fn(),
+    changeWithUndo: vi.fn((item, patch) => context.change(item, patch)),
     updateWithUndo: vi.fn(),
+    lists: { lists: [], unavailable: false, loaded: true, saving: 0 },
+    listActions: {
+      create: vi.fn(),
+      edit: vi.fn(async () => {}),
+      change: vi.fn(),
+      add: vi.fn(async () => 1),
+      takeOff: vi.fn(),
+      remove: vi.fn(async () => true),
+      moveNext: vi.fn(),
+      leaveNext: vi.fn(),
+    },
+    addToLists: vi.fn(),
+    addForList: vi.fn(),
     drafts,
     coverNeeded: () => false,
     finish: vi.fn(),

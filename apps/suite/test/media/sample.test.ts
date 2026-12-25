@@ -7,12 +7,14 @@ import { ensureMediaSample, sampleMedia } from "../../src/apps/media/demo/sample
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed } from "../../src/lib/demo-pod/seed";
+import { noLists } from "./kit";
 
 const NOW = new Date(2026, 11, 23, 12);
 const emptyRepository = (): MediaRepository => ({
   load: vi.fn(async () => ({ records: [], incomplete: false })),
   save: vi.fn(async (data) => ({ id: data.title, url: null, etag: null, data })),
   remove: vi.fn(async () => {}),
+  ...noLists,
 });
 
 describe("demo samples", () => {

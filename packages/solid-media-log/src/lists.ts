@@ -31,7 +31,8 @@ export interface MediaList {
   data: MediaListData;
 }
 /**
- * One change to a list, told as what was done and not as the outcome, so that it can be done again
+ * One change to a list. Where it names an item, that is by its identifier, or by its work in a list
+ * that holds each work once. It is told as what was done and not as the outcome, so that it can be done again
  * to a list that another device changed meanwhile and both changes stay.
  */
 export type MediaListEdit =
@@ -78,7 +79,7 @@ export function editMediaList(data: MediaListData, edits: readonly MediaListEdit
   const known = new Map<string, string>();
   const at = (id: string) => {
     const actual = known.get(id) ?? id;
-    return items.findIndex((item) => item.id === actual);
+    return items.findIndex((item) => item.id === actual || item.item === actual);
   };
   const insert = (item: MediaListItem, position: number) => {
     const same = items.find((other) => other.item === item.item || other.id === item.id);

@@ -2,12 +2,21 @@
 "use client";
 import { type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
 import { Button, Label, Textarea } from "@jeswr/suite-ui";
-import { ChevronLeft, ExternalLink, ImageIcon, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ExternalLink,
+  ImageIcon,
+  ListPlus,
+  Pencil,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
 import { itemHref, originLink } from "../lib/links";
+import { listHref, listsWith } from "../lib/lists";
 import {
   againLabel,
   type FinishedDates,
@@ -184,7 +193,18 @@ export function ItemView({
   onAgain: () => void;
   onRemove: () => void;
 }) {
-  const { records, update, offline, storageUrl, allowed, allowCover, shelfAddress } = useMediaApp();
+  const {
+    records,
+    update,
+    offline,
+    storageUrl,
+    allowed,
+    allowCover,
+    shelfAddress,
+    lists,
+    addToLists,
+  } = useMediaApp();
+  const on = listsWith(lists.lists, record, records);
   const { data } = record;
   const history = historyOf(records, record);
   const link = originLink(data.origin, storageUrl);
@@ -245,8 +265,20 @@ export function ItemView({
             )}
           </div>
         )}
-        {(history.length > 1 || !!data.repeatCount || source || link) && (
+        {(history.length > 1 || !!data.repeatCount || source || link || on.length > 0) && (
           <dl className="media-facts">
+            {on.length > 0 && (
+              <Fact name="On your lists">
+                <ul>
+                  {on.map(({ list, item }) => (
+                    <li key={list.url}>
+                      <Link href={listHref(list)}>{list.data.title}</Link>
+                      {item.note && <span className="media-small">{item.note}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </Fact>
+            )}
             {!!data.repeatCount && (
               <Fact name="Before this">
                 Finished {data.repeatCount === 1 ? "once" : `${data.repeatCount} times`} already
@@ -291,6 +323,10 @@ export function ItemView({
           </dl>
         )}
         <div className="media-item-actions">
+          <Button variant="outline" disabled={offline} onClick={() => addToLists([record])}>
+            <ListPlus size={16} aria-hidden="true" />
+            Add to list
+          </Button>
           <Button variant="outline" disabled={offline} onClick={onEdit}>
             <Pencil size={16} aria-hidden="true" />
             Edit details

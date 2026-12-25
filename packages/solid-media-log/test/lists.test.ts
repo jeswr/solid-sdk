@@ -66,6 +66,10 @@ describe("changes to a list", () => {
     expect(edited({ kind: "move", id: item("c").id, after: null, to: 0 })).toEqual(["c", "a", "b"]);
     expect(edited({ kind: "move", id, after: "gone", to: 2 })).toEqual(["b", "c", "a"]);
     expect(edited({ kind: "move", id: "gone", after: null, to: 0 })).toEqual(["a", "b", "c"]);
+    // By their works, for a list whose own identifiers aren't known yet.
+    expect(
+      edited({ kind: "move", id: item("a").item, after: item("b").item, to: 1 }),
+    ).toEqual(["b", "a", "c"]);
   });
   it("finds an item that another device added first, under its own identifier", () => {
     const theirs = { ...item("d"), id: `${url}#theirs` };

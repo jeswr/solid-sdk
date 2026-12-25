@@ -117,9 +117,40 @@ describe("the shelf", () => {
   it("splits the front page into what goes on, what is next and what was finished lately", () => {
     const undated = record("u", { title: "Some time ago", kind: "film", status: "finished" });
     const page = frontPage([...records, undated]);
-    expect([page.continuing, page.next, page.finished].map(ids)).toEqual(["c", "a", "b"]);
+    expect([page.continuing, page.finished].map(ids)).toEqual(["c", "b"]);
     const books = frontPage(records, "book");
-    expect([books.continuing, books.next, books.finished].map(ids)).toEqual(["c", "", ""]);
+    expect([books.continuing, books.finished].map(ids)).toEqual(["c", ""]);
+  });
+  it("sorts by the date added, which an entry from before has only its last change for", () => {
+    const want = (id: string, added?: string, modified?: string) =>
+      record(
+        id,
+        { title: id, kind: "film", status: "want", ...(added ? { added } : {}) },
+        modified,
+      );
+    const shelf = [
+      want("a", "2026-01-01T09:00:00.000Z", "2026-09-09T09:00:00.000Z"),
+      want("b", undefined, "2026-02-01T09:00:00.000Z"),
+      want("c", "2026-02-01T18:00:00.000Z"),
+      want("d"),
+    ];
+    expect(ids(sortMedia(shelf, "added"))).toBe("cbad");
+    // Writing a note changed the file of the first, which used to bring it to the front.
+    expect(ids(sortMedia(shelf, "recent"))).toBe("cbad");
+    const seen = record("e", {
+      title: "e",
+      kind: "film",
+      status: "finished",
+      finished: "2026-01-15",
+    });
+    expect(ids(sortMedia([...shelf, seen], "recent"))).toBe("cbead");
+    expect(ids(sortMedia([...shelf, seen], "mine"))).toBe("cbade");
+    const groups = groupShelf(sortMedia(shelf, "added"), { ...all, sort: "added" });
+    expect(groups.map(({ label }) => label)).toEqual(["2026", "No date"]);
+  });
+  it("offers an order of one's own only for what is wanted", () => {
+    expect(readFilters(new URLSearchParams("sort=mine&status=want")).sort).toBe("mine");
+    expect(readFilters(new URLSearchParams("sort=mine")).sort).toBe("recent");
   });
   it("keeps the shelf's settings in its address and ignores ones it does not know", () => {
     const filters: MediaFilters = {

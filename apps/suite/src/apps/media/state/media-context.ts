@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
+import type { MediaEntry, MediaList, MediaRecord } from "@jeswr/solid-media-log";
 import { createContext, useContext } from "react";
+import type { ListActions } from "../components/list-actions";
 import type { MediaFiles } from "../lib/pod-files";
+import type { ListSnapshot } from "./list-store";
 import type { ReviewDrafts } from "./review-drafts";
 
 export interface MediaContextValue {
@@ -20,6 +22,8 @@ export interface MediaContextValue {
   change: (record: MediaRecord, patch: Partial<MediaEntry>) => Promise<void>;
   /** The same, telling the person when it fails instead of rejecting. */
   update: (record: MediaRecord, patch: Partial<MediaEntry>) => void;
+  /** Save a change and offer to undo it. Rejects when it could not be saved. */
+  changeWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => Promise<void>;
   /** Save a change that is easy to make by mistake, and offer to undo it. */
   updateWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => void;
   /** Reviews being written, which outlive the page they are written on. */
@@ -28,6 +32,12 @@ export interface MediaContextValue {
   coverNeeded: (cover: string, exceptId: string) => boolean;
   /** Ask for the date and rating, then finish it. */
   finish: (record: MediaRecord) => void;
+  lists: ListSnapshot;
+  listActions: ListActions;
+  /** Ask which lists these should be on. */
+  addToLists: (records: readonly MediaRecord[]) => void;
+  /** Add something new to the shelf, and then to this list. */
+  addForList: (list: MediaList, title: string) => void;
   /** Where the shelf was left, for the way back from an item. */
   shelfAddress: string;
 }

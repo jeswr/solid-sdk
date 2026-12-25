@@ -12,6 +12,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { MediaStore } from "../../src/apps/media/state/media-store";
+import { noLists } from "./kit";
 
 const entry: MediaEntry = { title: "Paper Moons", kind: "film", status: "want", rating: 1 };
 const original: MediaRecord = {
@@ -34,6 +35,7 @@ function repository(): MediaRepository {
     load: vi.fn(async () => ({ records: [original], incomplete: false })),
     save: vi.fn(async (data, record) => ({ ...(record ?? original), etag: '"next"', data })),
     remove: vi.fn(async () => {}),
+    ...noLists,
   };
 }
 async function ready() {
@@ -589,7 +591,7 @@ it("refreshes connector records that are identified by their projected ID", asyn
 
 it("reports an invalid row while importing the rest of the batch", async () => {
   const { repo, store } = await ready();
-  const valid = { ...entry, title: "Another film" };
+  const valid = { ...entry, title: "Another film", added: "2026-01-01T12:00:00.000Z" };
   expect(await store.importEntries([{ ...entry, rating: 3.2 }, valid])).toMatchObject({
     processed: 2,
     imported: 1,
@@ -797,7 +799,35 @@ it("adds each log of Media's own export that isn't there already, without a clai
     skipped: 1,
   });
   expect(vi.mocked(repo.save).mock.calls).toEqual([
-    [again, undefined, undefined],
-    [done, undefined, undefined],
+    [{ ...again, added: expect.any(String) }, undefined, undefined],
+    [{ ...done, added: expect.any(String) }, undefined, undefined],
   ]);
+});
+it("dates what is new on the shelf, and leaves the date of the rest alone", async () => {
+  const { repo, store } = await ready();
+  await store.save({ ...entry, title: "New" });
+  const [added] = vi.mocked(repo.save).mock.lastCall ?? [];
+  expect(Math.abs(Date.now() - Date.parse(added?.added ?? ""))).toBeLessThan(60_000);
+  await store.change(original.id, { rating: 4 });
+  expect(vi.mocked(repo.save).mock.lastCall?.[0].added).toBeUndefined();
+});
+it("refuses progress past the total only when that is what is changed", async () => {
+  const { repo, store } = await ready();
+  const past: MediaRecord = {
+    ...original,
+    data: { ...entry, kind: "book", progress: 90, progressTotal: 80, progressUnit: "page" },
+  };
+  vi.mocked(repo.load).mockResolvedValue({ records: [past], incomplete: false });
+  await store.load();
+  await expect(store.change(past.id, { progress: 100 })).rejects.toThrow("past the last one");
+  await store.change(past.id, { rating: 5 });
+  expect(repo.save).toHaveBeenCalledTimes(1);
+});
+it("reads the lists with the shelf", async () => {
+  const repo = repository();
+  const read = vi.fn();
+  const store = new MediaStore(async () => repo, { reading: () => read });
+  vi.mocked(repo.load).mockResolvedValue({ records: [], incomplete: false, lists: [] });
+  await store.load();
+  expect(read).toHaveBeenCalledWith([]);
 });

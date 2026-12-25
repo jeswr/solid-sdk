@@ -5,6 +5,7 @@
 import {
   createMediaRepository,
   type MediaEntry,
+  type MediaList,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
@@ -12,7 +13,7 @@ import {
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
-import { BarChart3, CalendarDays, FileUp, Library, Plus } from "lucide-react";
+import { BarChart3, CalendarDays, FileUp, Library, List, ListPlus, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -37,6 +38,7 @@ import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
 import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
+import { collections, LISTS_HREF, listHref } from "../lib/lists";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
 import {
   againEntry,
@@ -49,6 +51,7 @@ import {
   shelfHref,
   shelfKind,
 } from "../lib/view";
+import { ListStore } from "../state/list-store";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
@@ -58,6 +61,9 @@ import { DiaryView } from "./diary-view";
 import { KIND_ICONS } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
+import { listActions } from "./list-actions";
+import { AddToListDialog, ListDetailsDialog } from "./list-dialogs";
+import { ListPage, ListsView } from "./lists-view";
 import { MediaImportDialog } from "./media-import";
 import { usePagePosition } from "./page-position";
 import { UnsavedReviews } from "./unsaved-reviews";
@@ -83,8 +89,7 @@ async function openRepository(session: PodSession): Promise<MediaRepository> {
     waiting = false;
   }, 0);
   return {
-    save: opened.save,
-    remove: opened.remove,
+    ...opened,
     load: (options) => (waiting && !options ? take() : opened.load(options)),
   };
 }
@@ -108,12 +113,16 @@ function usePhone() {
     () => false,
   );
 }
+/** How many lists the sidebar names; the rest are a press away. */
+const LISTS_NAMED = 8;
 function Sidebar({
   records,
+  lists,
   shelf,
   create,
 }: {
   records: readonly MediaRecord[];
+  lists: readonly MediaList[];
   shelf: string | null;
   create: ReactNode;
 }) {
@@ -121,6 +130,8 @@ function Sidebar({
   const params = useSearchParams();
   const importing = params.get("do") === "import";
   const works = useMemo(() => onePerWork(records), [records]);
+  const named = useMemo(() => collections(lists), [lists]);
+  const open = pathname === "/media/list" ? params.get("ref") : null;
   const kinds = [
     { kind: "all" as const, label: "All", Icon: Library },
     ...SHELF_KINDS.map((kind) => ({ kind, label: SHELF_LABELS[kind], Icon: KIND_ICONS[kind] })),
@@ -162,6 +173,28 @@ function Sidebar({
             </Link>
           </li>
           <li>
+            <Link href={LISTS_HREF} aria-current={pathname === LISTS_HREF ? "page" : undefined}>
+              <List size={18} aria-hidden="true" />
+              Lists
+              {named.length > 0 && <span className="media-count">{named.length}</span>}
+            </Link>
+            {named.length > 0 && (
+              <ul className="media-sidebar-lists" aria-label="Your lists">
+                {named.slice(0, LISTS_NAMED).map((list) => (
+                  <li key={list.url}>
+                    <Link
+                      href={listHref(list)}
+                      title={list.data.title}
+                      aria-current={open === list.url ? "page" : undefined}
+                    >
+                      <span>{list.data.title}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+          <li>
             <Link href="/media?do=import" aria-current={importing ? "page" : undefined}>
               <FileUp size={18} aria-hidden="true" />
               Import and export
@@ -178,11 +211,13 @@ function plainError(error: unknown, fallback: string): string {
     : fallback;
 }
 type OpenDialog =
-  | { name: "add"; title?: string }
+  | { name: "add"; title?: string; list?: MediaList }
+  | { name: "list"; list?: MediaList }
+  | { name: "lists"; records: readonly MediaRecord[] }
   | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
 
-const PAGES = ["item", "year", "diary"] as const;
+const PAGES = ["item", "year", "diary", "lists", "list"] as const;
 
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
@@ -190,7 +225,20 @@ function Tracker({ session }: { session: PodSession }) {
   // own, so nothing is asked of the pod here: the store opens its repository on its first load,
   // which an effect starts.
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt recreates failed initialisation
-  const store = useMemo(() => new MediaStore(() => openRepository(session)), [session, attempt]);
+  const [store, listStore] = useMemo(() => {
+    let opening: Promise<MediaRepository> | undefined;
+    const open = () => {
+      opening ??= openRepository(session);
+      return opening;
+    };
+    const lists = new ListStore(open);
+    return [new MediaStore(open, lists), lists] as const;
+  }, [session, attempt]);
+  const lists = useSyncExternalStore(
+    listStore.subscribe,
+    listStore.getSnapshot,
+    listStore.getSnapshot,
+  );
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connection = useConnectionState();
   const offline = connection !== "online" && session.mode !== "demo";
@@ -319,14 +367,36 @@ function Tracker({ session }: { session: PodSession }) {
         },
       });
   };
-  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+  const offer = useRef(offerUndo);
+  offer.current = offerUndo;
+  const onLists = useMemo(
+    () =>
+      listActions(
+        listStore,
+        () => store.getSnapshot().records,
+        (label, restore) => offer.current(label, restore),
+      ),
+    [listStore, store],
+  );
+  /** Started or finished, it is no longer next. Returns what puts it back in its place. */
+  const leaveNext = (record: MediaRecord, { status }: Partial<MediaEntry>) =>
+    record.data.status === "want" && status && status !== "want"
+      ? onLists.leaveNext(record)
+      : undefined;
+  const changeWithUndo: MediaContextValue["changeWithUndo"] = async (record, patch, label) => {
     const before = Object.fromEntries(
       Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
     ) as Partial<MediaEntry>;
-    void change(record, patch).then(
-      () => offerUndo(label, () => store.change(record.id, before)),
-      (error: unknown) =>
-        toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
+    await change(record, patch);
+    const putBack = leaveNext(record, patch);
+    offerUndo(label, async () => {
+      await store.change(record.id, before);
+      await putBack?.();
+    });
+  };
+  const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
+    void changeWithUndo(record, patch, label).catch((error: unknown) =>
+      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
     );
   };
   /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
@@ -343,6 +413,15 @@ function Tracker({ session }: { session: PodSession }) {
         },
       },
     });
+  };
+  const addedTo = (list: MediaList, { title, kind: of }: MediaEntry) => {
+    const { records } = store.getSnapshot();
+    const item = records.findLast(({ data }) => data.title === title && data.kind === of);
+    if (!item) return;
+    void onLists.add(list, [item]).then(
+      () => toast.success(`Added ${title} to '${list.data.title}'`),
+      () => toast.error(`${title} is on your shelf, but couldn't be put on '${list.data.title}'.`),
+    );
   };
   const shown = page === "item" ? itemFor(state.records, ref) : undefined;
   const chosen =
@@ -406,12 +485,20 @@ function Tracker({ session }: { session: PodSession }) {
     storageUrl: session.storageUrl,
     allowed,
     allowCover: (url) => setAllowed((current) => new Set(current).add(url)),
-    change,
+    change: async (record, patch) => {
+      await change(record, patch);
+      leaveNext(record, patch);
+    },
+    changeWithUndo,
     update,
     updateWithUndo,
     drafts,
     coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),
     finish: (record) => setDialog({ name: "finish", id: record.id }),
+    lists,
+    listActions: onLists,
+    addToLists: (records) => setDialog({ name: "lists", records }),
+    addForList: (list, title) => setDialog({ name: "add", title, list }),
     shelfAddress: shelfAddress.current,
   };
   const job = state.importJob;
@@ -430,6 +517,7 @@ function Tracker({ session }: { session: PodSession }) {
         sidebar={
           <Sidebar
             records={state.records}
+            lists={lists.lists}
             shelf={page === "shelf" && !importing && !filters.query ? filters.kind : null}
             create={addButton()}
           />
@@ -542,6 +630,18 @@ function Tracker({ session }: { session: PodSession }) {
                   onAdd={add}
                 />
               )}
+              {page === "lists" && (state.records.length > 0 || !state.error) && (
+                <ListsView onNew={() => setDialog({ name: "list" })} onRetry={retry} />
+              )}
+              {page === "list" && (state.records.length > 0 || !state.error) && (
+                <ListPage
+                  key={ref}
+                  list={lists.lists.find(({ url }) => url === ref)}
+                  covers={params.get("view") === "covers"}
+                  onEdit={(list) => setDialog({ name: "list", list })}
+                  onRetry={retry}
+                />
+              )}
               {page === "shelf" &&
                 (state.records.length > 0 ? (
                   <>
@@ -587,13 +687,24 @@ function Tracker({ session }: { session: PodSession }) {
             </p>
           )}
           <p className="media-save-status" role="status">
-            {state.saving ? "Saving…" : ""}
+            {state.saving || lists.saving ? "Saving…" : ""}
           </p>
           <p className="sr-only" role="status" data-media-said>
             {state.saving ? "" : said}
           </p>
         </div>
-        {phone && page !== "item" && (
+        {phone && page === "lists" && (
+          <button
+            type="button"
+            className="media-add"
+            onClick={() => setDialog({ name: "list" })}
+            disabled={!canAdd}
+          >
+            <ListPlus size={24} aria-hidden="true" />
+            <span className="sr-only">New list</span>
+          </button>
+        )}
+        {phone && !["item", "lists", "list"].includes(page) && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
             <Plus size={24} aria-hidden="true" />
             <span className="sr-only">Add item</span>
@@ -610,8 +721,21 @@ function Tracker({ session }: { session: PodSession }) {
           initialTitle={dialog.title ?? ""}
           onClose={() => setDialog(null)}
           onSave={(entry, token) => store.save(entry, undefined, token)}
-          onAdded={added}
+          onAdded={(entry, updated) => {
+            if (dialog.list) addedTo(dialog.list, entry);
+            else added(entry, updated);
+          }}
         />
+      )}
+      {dialog?.name === "list" && (
+        <ListDetailsDialog
+          list={dialog.list}
+          onClose={() => setDialog(null)}
+          onCreated={(list) => router.push(listHref(list))}
+        />
+      )}
+      {dialog?.name === "lists" && (
+        <AddToListDialog chosen={dialog.records} onClose={() => setDialog(null)} />
       )}
       {dialog?.name === "finish" && chosen && (
         <FinishDialog record={chosen} onClose={() => setDialog(null)} />
