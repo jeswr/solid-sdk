@@ -82,6 +82,8 @@ Try again, and a change whose outcome is unknown, read everything. Shared-index 
 visible state applies every pending intention over the confirmed baseline.
 
 Contact creation, deletion, Undo, migration and merge use the same intent journal.
+Finishing or taking back a recorded change reads the pod itself (`live`), never the copy saved for
+offline reading: an old copy can show links that the change has already removed.
 Before writing, it stores an operation in localStorage under the WebID, normalized book document
 URL and operation ID. Each record retains its destinations, confirmed steps and any attempted
 step, full serialized person RDF and delete memberships, or original migration source and ETag.

@@ -338,13 +338,32 @@ describe("undoing an import", () => {
     expect(pending?.length).toBeGreaterThan(0);
     const all = [...created, ...(pending ?? [])];
     // Still offline: the ones that may be added are kept for another try.
-    expect((await controller.undoImport(all)).left).toEqual(pending);
+    expect((await controller.undoImport(all)).left).toEqual(expect.arrayContaining(pending ?? []));
     link.offline = false;
     await controller.refresh();
     await controller.undoImport(all);
     await controller.refresh();
     expect(names().sort()).toEqual(["Alice", "Bob"]);
     expect(storage.length).toBe(0);
+  });
+
+  // Offline, the list is the copy saved before the import. What it lacked was taken for gone.
+  it("doesn't call an import undone from a copy that never had it", async () => {
+    const { controller, link, names } = await harness();
+    const { created, pending } = await controller.createMany(people(40), {
+      onProgress: (done) => {
+        link.offline = done >= 8;
+      },
+    });
+    const all = [...created, ...(pending ?? [])];
+    const first = await controller.undoImport(all);
+    expect(first.moved + first.left.length).toBe(40);
+    link.offline = false;
+    await controller.refresh();
+    const second = await controller.undoImport(first.left);
+    expect(second.left).toEqual([]);
+    await controller.refresh();
+    expect(names().sort()).toEqual(["Alice", "Bob"]);
   });
 
   it("goes on offline when one of them is already gone", async () => {
@@ -355,5 +374,29 @@ describe("undoing an import", () => {
     await controller.refresh();
     expect(await controller.undoImport(created)).toEqual({ moved: 2, left: [] });
     expect(names().sort()).toEqual(["Alice", "Bob"]);
+  });
+});
+
+describe("a delete that loses its connection at the last step", () => {
+  // Recovery read the saved copy, which still listed the contact, and removed the Trash copy.
+  it("keeps the contact in the list or in Trash", async () => {
+    const { controller, link, pod, names } = await harness();
+    const original = pod.fetch.bind(pod);
+    pod.fetch = async (input, init) => {
+      const response =
+        init?.method === "DELETE" && String(input) === ALICE
+          ? undefined
+          : await original(input, init);
+      if (response) return response;
+      link.offline = true;
+      throw new TypeError("Failed to fetch");
+    };
+    await controller.delete(IDS[0] as string).catch(() => {});
+    pod.fetch = original;
+    link.offline = false;
+    await controller.refresh();
+    await controller.refresh();
+    const trashed = controller.getSnapshot().data.trash.map(({ data }) => data.original);
+    expect([...names(), ...trashed.map(() => "Alice")].sort()).toEqual(["Alice", "Bob"]);
   });
 });

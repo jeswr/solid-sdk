@@ -420,6 +420,12 @@ type Reload = "written" | "all" | "none";
 /** Shared index writes are serial. Visible state is the confirmed baseline plus queued intentions. */
 export class ContactsController {
   readonly model: ContactsModel;
+  /**
+   * The same pod without the copy saved for offline reading. What a recorded change decides from
+   * must be the pod's own answer: the copy once "showed" a contact that had just been unlinked,
+   * so its Trash copy was deleted and it was in neither place.
+   */
+  private readonly live: ContactsModel;
   /** The photos that contacts keep in this storage, to show. */
   readonly photos: ContactPhotos;
   /** Photos don't go through the copy kept for offline use, which holds only text. */
@@ -473,6 +479,7 @@ export class ContactsController {
       undefined,
   ) {
     this.model = new ContactsModel(this.watch(cache ? cache.wrap(fetch) : fetch), storage);
+    this.live = cache ? new ContactsModel(this.watch(fetch), storage) : this.model;
     this.photoFetch = new ContactsTransport(storage, fetch).fetch;
     this.photos = new ContactPhotos(
       (url, signal) => readPicture(this.photoFetch, url, signal),
@@ -480,7 +487,7 @@ export class ContactsController {
     );
     this.indexUrl = new URL("settings/privateTypeIndex.ttl", storage).href;
     this.bookUrl = this.model.bookUrl;
-    this.runner = new IntentRunner(this.model, webId, (token) => {
+    this.runner = new IntentRunner(this.live, webId, (token) => {
       if (!this.batching) onDeleted(token);
     });
   }
@@ -623,7 +630,7 @@ export class ContactsController {
             if (this.networkFailures === failures) {
               tried = true;
               try {
-                if (intent.kind === "import") await resumePeople(this.model, journal, intent);
+                if (intent.kind === "import") await resumePeople(this.live, journal, intent);
                 else await this.runner.run(journal, intent);
                 continue;
               } catch (error) {
@@ -1967,13 +1974,23 @@ export class ContactsController {
       const shown = new Set(this.current.data.people.map(({ url }) => `${url}#this`));
       return ids.filter((id) => shown.has(id));
     };
+    // The copy saved on this device may be older than the import: one it lacks isn't gone.
+    const unknown = () => {
+      if (!this.current.offline && this.loadError === undefined) return [];
+      const known = new Set([
+        ...listed(),
+        ...this.current.data.trash.map(({ data }) => `${data.original}#this`),
+      ]);
+      return ids.filter((id) => !known.has(id));
+    };
     const present = listed();
     const tokens = present.length ? await this.deleteMany(present) : [];
     const gone = new Set(
       tokens.map((token) => `${"queued" in token ? token.url : token.person.url}#this`),
     );
-    const left = new Set([...listed(), ...waiting()].filter((id) => !gone.has(id)));
-    return { moved: tokens.length, left: [...left] };
+    const left = new Set([...listed(), ...waiting(), ...unknown()].filter((id) => !gone.has(id)));
+    // One whose delete was cut short may have been finished by the reload, without a token.
+    return { moved: present.filter((id) => !left.has(id)).length, left: [...left] };
   }
   /** Undo a bulk delete: contacts already in the trash come back together. */
   async undoMany(tokens: readonly ContactDeleteToken[]): Promise<void> {
