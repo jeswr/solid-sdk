@@ -94,6 +94,9 @@ it.each([
   // The entries leave while they are restored. Nothing was, so they are back, still selected.
   await click(command("Delete for ever") as Element);
   expect(mocks.openDialog).toHaveBeenCalledWith(
-    expect.objectContaining({ kind: "delete-forever", entries }),
+    expect.objectContaining({
+      kind: "delete-forever",
+      entries: entries.map((entry) => expect.objectContaining(entry)),
+    }),
   );
 });

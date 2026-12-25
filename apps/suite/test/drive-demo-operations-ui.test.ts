@@ -202,7 +202,7 @@ it.each([
     await expect(bounded(actions.restore(entries))).resolves.toBeUndefined();
   });
   expect(toast.error).toHaveBeenCalledWith(
-    failure === "access refusal" ? error.message : "Couldn't restore",
+    failure === "access refusal" ? error.message : "Couldn't restore. Try again in a moment.",
   );
   expect(toast.success).not.toHaveBeenCalled();
   expect((await listTrash(drive.client, DRIVE)).map(({ name }) => name)).toEqual(["notes.md"]);

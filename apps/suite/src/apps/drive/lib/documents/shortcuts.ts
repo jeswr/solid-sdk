@@ -53,7 +53,7 @@ export async function readShortcut(client: DriveClient, url: string): Promise<st
       .filter(({ predicate }) => predicate.value === `${NS.RDF}type`)
       .map(({ subject }) => subject)
       .filter(({ termType }) => termType === "NamedNode")
-      .map(({ value }) => value.replace(/#[^]*$/, "")),
+      .map(({ value }) => value.split("#", 1)[0] as string),
   );
   return parseBookmark(others.length === 0 && named ? named : url, read.dataset)?.url;
 }

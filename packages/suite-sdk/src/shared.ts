@@ -474,13 +474,17 @@ export function latestSharedEntries<T extends { url: string }>(
   return [...latest.values()].sort((a, b) => Date.parse(date(b) ?? "") - Date.parse(date(a) ?? ""));
 }
 
+/** What the apps call something whose title they couldn't find. */
+const UNTITLED = /^Untitled(?: |$)/;
+
 /** A title an app gave outranks an unverified one from the inbox, and any title a file's name. */
 function mergedName(previous: SharedItem, item: SharedItem): string {
   const [first, second] =
     previous.source === "inbox" && item.source !== "inbox" ? [item, previous] : [previous, item];
-  return first.name.trim() && first.name !== sharedItemName(first.url)
-    ? first.name
-    : second.name || first.name;
+  const { name } = first;
+  return name.trim() && name !== sharedItemName(first.url) && !UNTITLED.test(name)
+    ? name
+    : second.name || name;
 }
 
 /** Opening an item is not sharing it again: the day it was shared stays, where that is known. */

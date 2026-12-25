@@ -13,7 +13,7 @@ const footnote = (page: Page) => page.locator(".drv-footnote");
 async function searchBox(page: Page): Promise<Locator> {
   // A phone keeps the search box behind a button.
   if (phone(page)) await page.getByRole("button", { name: "Search in Drive", exact: true }).click();
-  return page.getByRole("searchbox", { name: "Search in Drive", exact: true });
+  return page.getByRole("combobox", { name: "Search in Drive", exact: true });
 }
 async function accessible(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();

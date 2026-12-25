@@ -82,7 +82,7 @@ test("Drive finds a file by the words inside it, and a folder by its name", asyn
   await page.keyboard.press("Enter");
   await expect(row(page, "House letters")).toBeVisible({ timeout: 30_000 });
 
-  const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
+  const search = page.getByRole("combobox", { name: "Search in Drive", exact: true });
   await search.fill("glass greenhouse");
   await search.press("Enter");
   await expect(row(page, "letter.txt")).toBeVisible({ timeout: 30_000 });

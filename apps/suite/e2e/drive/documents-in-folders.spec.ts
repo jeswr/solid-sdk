@@ -3,6 +3,7 @@
 // the everyday actions, and as one thing in Trash.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { searchBox } from "../header-search";
 
 test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
 
@@ -97,13 +98,12 @@ test("a copy of a document stands beside it, and a new spreadsheet in the open f
 
 test("the search box suggests documents by title, once each", async ({ page }) => {
   await addTo(page, "Harbour Map brief", "Lisbon");
-  if (phone(page)) await page.getByRole("button", { name: "Search in Drive" }).click();
-  const box = page.getByRole("searchbox", { name: "Search in Drive" });
+  const box = await searchBox(page, "Search in Drive");
   await box.click();
   await box.pressSequentially("harbour map br");
-  const matches = page.getByRole("list", { name: "Matches in Drive" });
-  await expect(matches.getByRole("link", { name: /Harbour Map brief/ })).toHaveCount(1);
-  await expect(matches.getByRole("link", { name: /Harbour Map brief/ })).toContainText("Docs");
+  const matches = page.getByRole("group", { name: "Matches in Drive" });
+  await expect(matches.getByRole("option", { name: /Harbour Map brief/ })).toHaveCount(1);
+  await expect(matches.getByRole("option", { name: /Harbour Map brief/ })).toContainText("Docs");
 });
 
 test("a link to something that is gone stays in Drive and leads back", async ({ page }) => {
