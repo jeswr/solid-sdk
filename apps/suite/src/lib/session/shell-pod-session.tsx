@@ -22,6 +22,7 @@ import { useDateRefresh } from "../use-date-format";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
+import { revalidated } from "./revalidate";
 import type { PodSession, SessionState } from "./types";
 
 export const SessionContext = createContext<SessionState>({
@@ -34,7 +35,7 @@ export const SessionContext = createContext<SessionState>({
 export const CLOSING_GRACE_MS = 30_000;
 
 const publicFetch: typeof fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, credentials: "omit" });
+  globalThis.fetch(input, { ...revalidated(input, init), credentials: "omit" });
 
 /**
  * Send as exactly this account: its own account-bound fetch, never the provider's active-account

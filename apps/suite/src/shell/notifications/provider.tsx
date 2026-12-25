@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { revalidated } from "@/lib/session/revalidate";
 import { onBlockedListChange } from "../../lib/chat-blocked";
 import type { AccessDecider, NotificationSource } from "../lib/notifications-model";
 import { startNotificationUpdates } from "../lib/notifications-scheduler";
@@ -52,7 +53,7 @@ type AccountPodSource = {
 
 /** AUTHORED-BY Claude Opus 5.5: never sends the session's cookies or credentials. */
 const credentialFreeFetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, credentials: "omit" });
+  globalThis.fetch(input, { ...revalidated(input, init), credentials: "omit" });
 
 /** Only this producer remounts on session changes; editors below the provider keep their state. */
 function PodNotificationSource({

@@ -25,6 +25,8 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
   await expect(page.getByText("Moved to Trash", { exact: true })).toBeVisible();
   await button(page, "Undo").click();
   await expect(dinner).toHaveCount(1);
+  // The list is drawn again once that is saved, which would take the focus from a row.
+  await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
 
   await openThread(page, "Dinner on Friday?");
   await button(page, "Delete").click();

@@ -83,3 +83,14 @@ test("configured traversal limits and timeouts leave busy state with recovery fe
     vi.useRealTimers();
   }
 });
+
+// A "dragenter" that React repeats after hydration can come after the drop. The overlay then
+// covered the folder until the window lost focus.
+test("the overlay goes once the pointer moves again, however the drag ended", () => {
+  render(<DropZoneOverlay folderName="Projects" onFiles={vi.fn()} />);
+  const overlay = document.querySelector<HTMLElement>(".su-drop-overlay");
+  fireEvent.dragEnter(screen.getByRole("region"), { dataTransfer: { types: ["Files"] } });
+  expect(overlay?.hidden).toBe(false);
+  fireEvent.pointerMove(window);
+  expect(overlay?.hidden).toBe(true);
+});

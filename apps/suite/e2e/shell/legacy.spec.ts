@@ -8,7 +8,7 @@ test("demo recovery checklist, and a saved plan that stays readable and applies 
   await page.goto("/welcome?next=%2Fsettings%2Faccount");
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await expect(page).toHaveURL(/\/settings\/account$/);
-  if ((page.viewportSize()?.width ?? 1280) < 768)
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   await page
     .getByRole("navigation", { name: "Settings sections", exact: true })
