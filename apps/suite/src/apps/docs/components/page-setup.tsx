@@ -57,10 +57,13 @@ export function PageSetupDialog({
   doc,
   save,
   close,
+  done,
 }: {
   doc: Doc;
   save: (next: PageSetup, before: PageSetup) => void;
   close: () => void;
+  /** Hands the keyboard back once the dialog has gone. */
+  done: () => void;
 }) {
   const id = useId();
   const [before] = useState(() => readPageSetup(doc));
@@ -70,7 +73,12 @@ export function PageSetupDialog({
   const numberAt = (place: NumberPlace) => shown.numbers === place && number;
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          done();
+        }}
+      >
         <DialogTitle>Page setup</DialogTitle>
         <DialogDescription>
           Printed on every page, for everyone who has this document.

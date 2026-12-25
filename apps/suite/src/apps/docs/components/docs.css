@@ -175,10 +175,15 @@
   scroll-snap-align: start;
   scroll-margin-left: 4px;
 }
-.docs-templates li > :is(a, button) {
+.docs-templates li > :is(a, button):is(a, button) {
   display: grid;
+  align-content: start;
   gap: 6px;
   width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
   border-radius: var(--radius-md);
   color: var(--foreground);
   font-size: 13px;

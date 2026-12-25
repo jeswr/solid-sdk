@@ -48,7 +48,7 @@ test("prints page numbers, a header and a footer, and takes them to Word and bac
   await page.screenshot({ path: `e2e/screenshots/docs-page-setup-${info.project.name}.png` });
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeFocused();
+  await expect(body).toBeFocused();
   await expect(page.getByRole("status").filter({ hasText: /^Saved to your pod/ })).toBeVisible({
     timeout: 15_000,
   });

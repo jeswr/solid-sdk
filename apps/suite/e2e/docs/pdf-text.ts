@@ -16,30 +16,24 @@ export function pdfPages(pdf: Buffer): string[] {
     const bytes = Buffer.from(data, "latin1");
     return (head.includes("FlateDecode") ? inflateSync(bytes) : bytes).toString("latin1");
   };
+  /** By the code's own spelling: a font has codes of one length, two digits or four. */
   const letters = (font: string | undefined) => {
-    const table = new Map<number, string>();
+    const table = new Map<string, string>();
     const text = stream(/\/ToUnicode (\d+) 0 R/.exec(object(font))?.[1]);
-    const char = (hex: string) => String.fromCodePoint(Number.parseInt(hex, 16));
+    const add = (from: string, to: string, first: string) => {
+      const start = Number.parseInt(from, 16);
+      for (let code = start; code <= Number.parseInt(to, 16); code++)
+        table.set(
+          code.toString(16).toUpperCase().padStart(from.length, "0"),
+          String.fromCodePoint(Number.parseInt(first, 16) + code - start),
+        );
+    };
     for (const [, block] of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
-      for (const [, from, to] of (block as string).matchAll(/<(\w+)> <(\w+)>/g))
-        table.set(Number.parseInt(from as string, 16), char(to as string));
+      for (const [, from, to] of (block as string).matchAll(/<(\w+)> <(\w{4})>/g))
+        add(from as string, from as string, to as string);
     for (const [, block] of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
-      for (const [, from, to, first] of (block as string).matchAll(/<(\w+)> <(\w+)> <(\w+)>/g))
-        for (
-          let i = Number.parseInt(from as string, 16);
-          i <= Number.parseInt(to as string, 16);
-          i++
-        )
-          table.set(
-            i,
-            char(
-              (
-                Number.parseInt(first as string, 16) +
-                i -
-                Number.parseInt(from as string, 16)
-              ).toString(16),
-            ),
-          );
+      for (const [, from, to, first] of (block as string).matchAll(/<(\w+)> <(\w+)> <(\w{4})>/g))
+        add(from as string, to as string, first as string);
     return table;
   };
   return [...objects.values()]
@@ -49,7 +43,7 @@ export function pdfPages(pdf: Buffer): string[] {
         [...page.matchAll(/\/(F\d+) (\d+) 0 R/g)].map(([, name, id]) => [name, letters(id)]),
       );
       const content = stream(/\/Contents (\d+) 0 R/.exec(page)?.[1]);
-      let table = new Map<number, string>();
+      let table = new Map<string, string>();
       let words = "";
       for (const [, font, drawn] of content.matchAll(
         /\/(F\d+) [\d.]+ Tf|(\[[^\]]*\] TJ|<\w+> Tj|ET)/g,
@@ -58,8 +52,10 @@ export function pdfPages(pdf: Buffer): string[] {
         else if (drawn === "ET") words += " ";
         else
           for (const [, hex] of (drawn as string).matchAll(/<(\w+)>/g))
-            for (const code of (hex as string).match(/.{4}/g) ?? [])
-              words += table.get(Number.parseInt(code, 16)) ?? "";
+            for (const code of (hex as string).match(
+              [...table.keys()][0]?.length === 2 ? /../g : /.{4}/g,
+            ) ?? [])
+              words += table.get(code.toUpperCase()) ?? "";
       }
       return words.replace(/\s+/g, " ").trim();
     });

@@ -798,8 +798,9 @@ function HydratedEditor({
         <PageSetupDialog
           doc={runtime.doc}
           save={(next, before) => runtime.setPage(next, before)}
-          close={() => {
-            setSettingPage(false);
+          close={() => setSettingPage(false)}
+          done={() => {
+            if (editor) focusDocument(editor, { scrollIntoView: false });
           }}
         />
       )}

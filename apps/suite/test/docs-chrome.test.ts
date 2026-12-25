@@ -406,6 +406,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   const options = props(editor, {
     rename: () => input.focus(),
     fromTemplate: vi.fn(),
+    pageSetup: vi.fn(),
     saveTemplate: vi.fn(),
   });
   render(h(EditorMenubar, options));
@@ -416,6 +417,7 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   expect(document.activeElement).toBe(input);
   for (const [label, callback] of [
     ["From template…", options.fromTemplate],
+    ["Page setup…", options.pageSetup],
     ["Make a copy", options.copy],
     ["Save as template", options.saveTemplate],
     ["Delete", options.remove],
