@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { ReplyMode } from "../lib/client";
+import { useContactPage } from "../state/people";
 
 /** Where a reply, reply-all or forward of a message is composed. */
 export function replyHref(iri: string, mode: ReplyMode): string {
@@ -41,6 +42,8 @@ export function ReplyActions({
   const [shown, setShown] = useState(false);
   const email = sender?.address ?? sender?.name;
   const known = email?.includes("@") ? email : undefined;
+  const [open, setOpen] = useState(false);
+  const contact = useContactPage(known, open);
   return (
     <>
       {shown && details}
@@ -67,7 +70,7 @@ export function ReplyActions({
             </Link>
           </Button>
         </nav>
-        <DropdownMenu>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
             <IconButton label="More about this message" variant="ghost">
               <Ellipsis size={18} aria-hidden="true" />
@@ -79,18 +82,24 @@ export function ReplyActions({
             </DropdownMenuItem>
             {known && (
               <>
-                <DropdownMenuItem
-                  onSelect={() =>
-                    router.push(
-                      `/contacts/new?${new URLSearchParams({
-                        ...(sender?.address ? { name: sender.name } : {}),
-                        email: known,
-                      })}`,
-                    )
-                  }
-                >
-                  Add sender to Contacts
-                </DropdownMenuItem>
+                {contact ? (
+                  <DropdownMenuItem onSelect={() => router.push(contact)}>
+                    Open sender in Contacts
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      router.push(
+                        `/contacts/new?${new URLSearchParams({
+                          ...(sender?.address ? { name: sender.name } : {}),
+                          email: known,
+                        })}`,
+                      )
+                    }
+                  >
+                    Add sender to Contacts
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   onSelect={() =>
                     router.push(`/mail/search?q=${encodeURIComponent(`from:"${known}"`)}`)

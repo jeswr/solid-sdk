@@ -42,6 +42,9 @@ function mbox(messages: readonly Message[], now: number): string {
         ...(message.from === ALICE ? [] : [`Delivered-To: ${ALICE.email}`]),
         `Subject: ${message.subject}`,
         `X-Gmail-Labels: ${message.labels.join(",")}`,
+        ...(message.from === ALICE
+          ? []
+          : [`Received: by mx.example; ${date.toUTCString().replace("GMT", "+0000")}`]),
         ...(ancestors.length
           ? [`In-Reply-To: ${ancestors.at(-1)}`, `References: ${ancestors.join(" ")}`]
           : []),
