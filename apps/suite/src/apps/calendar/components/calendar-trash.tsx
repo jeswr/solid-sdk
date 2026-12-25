@@ -97,19 +97,19 @@ export function CalendarTrash() {
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  /** The row whose event is on its way out: the keyboard goes on from there. */
-  const left = useRef<number | undefined>(undefined);
+  /** Where the keyboard goes on: the button that asked, or the row an event has just left. */
+  const next = useRef<HTMLElement | number | undefined>(undefined);
   const latest = useRef(0);
   const load = useCallback(async () => {
     latest.current += 1;
     const turn = latest.current;
-    let next: State;
+    let found: State;
     try {
-      next = { status: "ready", ...(await loadTrash(session)) };
+      found = { status: "ready", ...(await loadTrash(session)) };
     } catch (error) {
-      next = { status: "error", error };
+      found = { status: "error", error };
     }
-    if (turn === latest.current) setState(next);
+    if (turn === latest.current) setState(found);
   }, [session]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a revision asks for another reading
   useEffect(() => {
@@ -118,27 +118,34 @@ export function CalendarTrash() {
       latest.current += 1;
     };
   }, [load, revision]);
-  const land = useCallback(() => {
-    if (left.current === undefined) return;
-    const rows = list.current?.children ?? [];
-    const row = rows[Math.min(left.current, rows.length - 1)];
-    left.current = undefined;
-    (row?.querySelector<HTMLElement>("button") ?? heading.current)?.focus();
-  }, []);
   const items = state.status === "ready" ? state.items : NONE;
   const own = calendars.status === "ready" ? calendars.calendars : [];
+
+  // Once nothing is under way or in front: a button that is held back takes no focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are read from the page as it now is
+  useEffect(() => {
+    if (busy || asking || homeless || next.current === undefined) return;
+    const to = next.current;
+    next.current = undefined;
+    if (typeof to !== "number") {
+      to.focus();
+      return;
+    }
+    const rows = list.current?.children ?? [];
+    const row = rows[Math.min(to, rows.length - 1)];
+    (row?.querySelector<HTMLElement>("button") ?? heading.current)?.focus();
+  }, [busy, asking, homeless, items]);
 
   /** Runs one change with everything else held back, then shows what is left. */
   async function change(index: number, run: () => Promise<void>) {
     setBusy(true);
     try {
       await run();
-      left.current = index;
     } finally {
       await load();
+      next.current = index;
       setBusy(false);
     }
-    requestAnimationFrame(land);
   }
   const putBack = (item: DeletedEvent, calendar: CalendarInfo) => {
     const { name, start } = item.event;
@@ -160,7 +167,7 @@ export function CalendarTrash() {
       );
     });
   };
-  const restore = (item: DeletedEvent) => {
+  const restore = (item: DeletedEvent, button: HTMLElement) => {
     if (calendars.status !== "ready") {
       toast.error("Your calendars couldn't be loaded. Please try again.");
       return;
@@ -173,7 +180,14 @@ export function CalendarTrash() {
       )
     )
       toast.error("The calendar it was in couldn't be read. Please try again.");
-    else setHomeless(item);
+    else {
+      next.current = button;
+      setHomeless(item);
+    }
+  };
+  const ask = (all: boolean, items: DeletedEvent[], button: HTMLElement) => {
+    next.current = button;
+    setAsking({ all, items });
   };
   const remove = (chosen: DeletedEvent[]) => {
     const index = items.indexOf(chosen[0] as DeletedEvent);
@@ -197,7 +211,7 @@ export function CalendarTrash() {
             size="sm"
             className="cal-tall"
             disabled={busy}
-            onClick={() => setAsking({ all: true, items })}
+            onClick={({ currentTarget }) => ask(true, items, currentTarget)}
           >
             Empty trash
           </Button>
@@ -259,7 +273,7 @@ export function CalendarTrash() {
                       size="sm"
                       className="cal-tall"
                       disabled={busy}
-                      onClick={() => restore(item)}
+                      onClick={({ currentTarget }) => restore(item, currentTarget)}
                     >
                       <RotateCcw size={16} aria-hidden="true" />
                       Restore<span className="sr-only"> {event.name}</span>
@@ -269,7 +283,7 @@ export function CalendarTrash() {
                       size="sm"
                       className="cal-delete cal-tall"
                       disabled={busy}
-                      onClick={() => setAsking({ all: false, items: [item] })}
+                      onClick={({ currentTarget }) => ask(false, [item], currentTarget)}
                     >
                       Delete forever<span className="sr-only"> {event.name}</span>
                     </Button>
@@ -300,7 +314,7 @@ export function CalendarTrash() {
                 : "This can't be undone."}
             </AlertDialogDescription>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => remove(asking.items)}>
+            <AlertDialogAction variant="destructive" onClick={() => remove(asking.items)}>
               {asking.all ? "Empty trash" : "Delete forever"}
             </AlertDialogAction>
           </AlertDialogContent>

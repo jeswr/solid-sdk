@@ -1426,7 +1426,11 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+.cal-trash li p {
+  margin: 0;
+}
 .cal-trash li h2 {
+  margin: 0 0 2px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -1435,7 +1439,8 @@
   gap: 8px;
 }
 @media (max-width: 639px) {
-  .cal-tall {
+  .cal-trash .cal-tall,
+  .cal-invite .cal-tall {
     min-height: 44px;
   }
 }

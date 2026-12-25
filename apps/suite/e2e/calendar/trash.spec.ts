@@ -56,6 +56,10 @@ test("a deleted event is in Trash, and goes back where it was", async ({ page },
   await expect(choir).toContainText("Wednesday, 6 January 2027");
   await expect(choir).toContainText("Deleted 1 Nov");
   await accessible(page);
+  if ((page.viewportSize()?.width ?? 1280) < 640)
+    expect((await choir.getByRole("button").first().boundingBox())?.height).toBeGreaterThanOrEqual(
+      44,
+    );
   await page.screenshot({ path: info.outputPath("trash.png"), fullPage: true });
   await choir.getByRole("button", { name: "Restore Choir", exact: true }).click();
   await expect(rows).toHaveCount(1);
@@ -67,7 +71,7 @@ test("a deleted event is in Trash, and goes back where it was", async ({ page },
   await expect(details(page)).toContainText("Village hall");
   await page.reload();
   await expect(event(page, "Quiz night")).toHaveCount(0);
-  expect(await inPod(page)).toBe(1);
+  await expect.poll(() => inPod(page)).toBe(1);
 });
 
 test("undoing a deletion leaves nothing in Trash", async ({ page }) => {
