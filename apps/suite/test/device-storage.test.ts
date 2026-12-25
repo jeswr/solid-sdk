@@ -10,6 +10,7 @@ import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
 import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { CACHE_PREFIX as TASKS_CACHE_PREFIX } from "../src/apps/tasks/state/offline-cache-key";
+import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { walletArchiveKey, walletCacheKey } from "../src/apps/wallet/state/offline-cache-key";
 import {
   DEVICE_DATABASES,
@@ -381,6 +382,12 @@ describe("purging and counting", () => {
     expect(countUnsavedKeys([alice.webId], localStorage).formAnswers).toBe(1);
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(answers(alice.webId))).not.toBeNull();
+    // Changes to trips made offline wait too, and go only when they are discarded.
+    const trips = tripChangesKey(alice.webId, alice.storageUrl);
+    localStorage.setItem(trips, JSON.stringify({ waiting: ["a", "b"] }));
+    expect(countUnsavedKeys([alice.webId], localStorage).trips).toBe(2);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(trips)).not.toBeNull();
     // The names of other people's spreadsheets go with the unsent edits they were kept for.
     localStorage.setItem(`suite.sheets.opened.v1:${alice.webId}`, "[]");
     discardUnsavedKeys(alice.webId, localStorage);
@@ -561,4 +568,26 @@ it("closes an account's open documents, waiting for a slow one only so long", as
   stop();
   await closeOpenCopies(alice.webId, 10);
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("can count Trips and Places changes without loading either app's model", async () => {
+  vi.resetModules();
+  const model = vi.fn(() => ({}));
+  vi.doMock("@jeswr/solid-trips", model);
+  vi.doMock("@jeswr/solid-places", model);
+  try {
+    const { countUnsavedKeys } = await import("../src/lib/session/device-storage");
+    await import("../src/lib/session/device-databases");
+    const account = "https://example.com/profile#me";
+    const root = "https://example.com/";
+    localStorage.setItem(tripChangesKey(account, root), JSON.stringify({ waiting: ["a"] }));
+    localStorage.setItem(`places:changes:${account}\u0000${root}\u0000short-walk`, "{}");
+    expect(countUnsavedKeys([account], localStorage)).toMatchObject({ trips: 1, places: 1 });
+    expect(model).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock("@jeswr/solid-places");
+    vi.doUnmock("@jeswr/solid-trips");
+    vi.resetModules();
+    localStorage.clear();
+  }
 });

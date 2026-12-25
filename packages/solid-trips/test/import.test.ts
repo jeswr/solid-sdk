@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
@@ -471,4 +472,50 @@ describe("a booking reference that looks like a flight number", () => {
       reservationNumber: "TB9912",
     });
   });
+});
+
+it("keeps explicit offsets and station names even when a title is empty", () => {
+  const found = bookingsFromMarkup([
+    node("FlightReservation", {
+      reservationFor: node("Flight", {
+        departureAirport: named("Airport", "Lisbon", { iataCode: "LIS" }),
+        departureTime: "2027-01-02T06:40+0300",
+        name: "    ",
+      }),
+    }),
+    node("TrainReservation", {
+      reservationFor: node("TrainTrip", {
+        departureStation: "King's Cross",
+        arrivalStation: "York",
+        trainName: "  ",
+        trainNumber: "73",
+      }),
+    }),
+    node("BusReservation", {
+      reservationNumber: "BT5",
+      reservationFor: node("BusTrip", {
+        departureBusStop: "Centre",
+        arrivalBusStop: "Beach",
+        busNumber: "  ",
+      }),
+    }),
+  ]);
+  expect(found).toMatchObject([
+    { start: "2027-01-02T06:40:00+03:00" },
+    { from: "King's Cross" },
+    { from: "Centre" },
+  ]);
+});
+it("leaves out impossible dates, clocks and non-references, and assigns the two times in order", () => {
+  expect(read("Booking: WORD 2027-02-31 31 February at 27:01 and 14pm")).toBeUndefined();
+  expect(read("Train 8 January 10 departs and arrives 09:00 10:00")).toMatchObject({
+    start: "2027-01-08T09:00:00",
+    end: "2027-01-08T10:00:00",
+  });
+  expect(read("Bus arrival 17:30 " + "word ".repeat(25) + "depart 2027-03-01 15:30")).toMatchObject(
+    { start: "2027-03-01T15:30:00", end: "2027-03-01T17:30:00" },
+  );
+  expect(
+    bookingFromEvent({ name: "Lunch", start: "" }, { today, zone: "Europe/London" }).kind,
+  ).toBe("EventReservation");
 });

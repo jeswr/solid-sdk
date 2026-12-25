@@ -27,11 +27,16 @@ import {
   NOTES_SNAPSHOT_PREFIX,
 } from "@/apps/notes/lib/offline/keys";
 import { forgetSavedPeople, PHOTO_ACCESS_PREFIX } from "@/apps/photos/state/access-saved";
+import { NEW_PLACES_PREFIX, SAVED_PLACES_PREFIX } from "@/apps/places/lib/offline-key";
 import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
-import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
+import {
+  SAVED_TRIPS_PREFIX,
+  SPARE_TICKETS_PREFIX,
+  TRIP_CHANGES_PREFIX,
+} from "@/apps/trips/lib/data/offline-key";
 import {
   removeWalletCopy,
   WALLET_ARCHIVE_PREFIX,
@@ -54,7 +59,9 @@ export type UnsavedKind =
   | "presentations"
   | "pages"
   | "formAnswers"
-  | "shopping";
+  | "shopping"
+  | "places"
+  | "trips";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -315,6 +322,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Starred places, without visits or journeys.
+  {
+    prefix: SAVED_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Own trips and editable shared trips (extra NUL and the trip URL). No separate bookings from other pods.
   {
     prefix: SAVED_TRIPS_PREFIX,
     owns: byWebId,
@@ -322,6 +338,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "delete",
     copy: true,
   },
+  // Files of tickets that may be on no booking any more (`trips/lib/data/tickets.ts`).
+  { prefix: SPARE_TICKETS_PREFIX, owns: byWebId, shared: "storage", atSignOut: "delete" },
   // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
@@ -397,6 +415,24 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "shopping",
     items: (rest, value) => listItems(rest, value),
+  },
+  // One entry per new place, kept until confirmed or explicitly discarded.
+  {
+    prefix: NEW_PLACES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "places",
+    items: (rest) => [rest],
+  },
+  // Own and shared trip changes (extra NUL and the shared trip URL), until the pod has them.
+  {
+    prefix: TRIP_CHANGES_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "unsaved",
+    counts: "trips",
+    items: (rest, value) => listItems(rest, value, "waiting"),
   },
   // A note typed on a recipe, until Recipes has saved it. Removed when it is.
   {

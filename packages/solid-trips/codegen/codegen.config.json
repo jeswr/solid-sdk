@@ -39,6 +39,18 @@
       }
     },
     {
+      "name": "Ticket",
+      "targetClass": "http://schema.org/Ticket",
+      "subject": {
+        "convention": "self"
+      },
+      "fields": {
+        "file": {
+          "iriScheme": "http-https"
+        }
+      }
+    },
+    {
       "name": "Airport",
       "targetClass": "http://schema.org/Airport",
       "subject": {
@@ -148,6 +160,9 @@
         },
         "booking": {
           "iriScheme": "http-https"
+        },
+        "tickets": {
+          "iriScheme": "http-https"
         }
       }
     },
@@ -168,6 +183,9 @@
           "iriScheme": "http-https"
         },
         "booking": {
+          "iriScheme": "http-https"
+        },
+        "tickets": {
           "iriScheme": "http-https"
         }
       }
@@ -190,6 +208,9 @@
         },
         "booking": {
           "iriScheme": "http-https"
+        },
+        "tickets": {
+          "iriScheme": "http-https"
         }
       }
     },
@@ -210,6 +231,9 @@
           "iriScheme": "http-https"
         },
         "booking": {
+          "iriScheme": "http-https"
+        },
+        "tickets": {
           "iriScheme": "http-https"
         }
       }
@@ -232,6 +256,9 @@
         },
         "booking": {
           "iriScheme": "http-https"
+        },
+        "tickets": {
+          "iriScheme": "http-https"
         }
       }
     },
@@ -252,6 +279,9 @@
           "iriScheme": "http-https"
         },
         "booking": {
+          "iriScheme": "http-https"
+        },
+        "tickets": {
           "iriScheme": "http-https"
         }
       }
@@ -279,6 +309,9 @@
           "iriScheme": "http-https"
         },
         "to": {
+          "iriScheme": "http-https"
+        },
+        "tickets": {
           "iriScheme": "http-https"
         }
       }

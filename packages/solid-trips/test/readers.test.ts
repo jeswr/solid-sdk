@@ -13,6 +13,7 @@ import {
   type Trip,
   TripsPrivacyError,
   verifiedReaders,
+  viewing,
   without,
 } from "../src/index.js";
 
@@ -20,8 +21,8 @@ const root = "https://pod.example/";
 const OWNER = `${root}profile/card#me`;
 const BOB = "https://bob.example/card#me";
 const CARA = "https://cara.example/card#me";
-const only = (...people: string[]): Readers => ({ people, link: false });
-const anyone: Readers = { people: [], link: true };
+const only = (...people: string[]): Readers => ({ people, editors: [], link: false });
+const anyone: Readers = { people: [], editors: [], link: true };
 const doc = (id: string) => id.split("#")[0] as string;
 
 it("compares who can read two documents", () => {
@@ -30,12 +31,16 @@ it("compares who can read two documents", () => {
   expect(includes(only(BOB), anyone)).toBe(false);
   expect(includes(anyone, only(BOB))).toBe(true);
   expect(without(only(BOB, CARA), only(BOB))).toEqual(only(CARA));
-  expect(without({ people: [BOB], link: true }, only(BOB))).toEqual(anyone);
-  expect(without({ people: [BOB], link: true }, anyone)).toEqual(NOBODY);
+  expect(without({ people: [BOB], editors: [], link: true }, only(BOB))).toEqual(anyone);
+  expect(without({ people: [BOB], editors: [], link: true }, anyone)).toEqual(NOBODY);
   expect(both(only(BOB, CARA), only(CARA))).toEqual(only(CARA));
   expect(both(only(BOB), anyone)).toEqual(only(BOB));
   expect(both(anyone, only(BOB))).toEqual(only(BOB));
-  expect(both({ people: [BOB], link: true }, anyone)).toEqual({ people: [BOB], link: true });
+  expect(both({ people: [BOB], editors: [], link: true }, anyone)).toEqual({
+    people: [BOB],
+    editors: [],
+    link: true,
+  });
 });
 
 const trip: Trip = {
@@ -239,7 +244,7 @@ describe("bookings that have left a trip", () => {
 });
 
 /** Answers with the rules given for one document, below an owner-only storage. */
-async function served(rules: string) {
+async function served(rules: string, editable = false) {
   const url = `${root}trips/a.ttl`;
   const document = (body: string) =>
     `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. ${body}`;
@@ -275,10 +280,64 @@ async function served(rules: string) {
     });
   };
   const storage = createSolidBackend({ fetch, root });
-  return verifiedReaders(storage, OWNER, fetch, { accessModel: "wac" })(url);
+  return verifiedReaders(storage, OWNER, fetch, {
+    accessModel: "wac",
+    ...(editable && { editable: (at: string) => at === url }),
+  })(url);
 }
 const grant = (who: string, modes = "acl:Read") =>
   `[] a acl:Authorization; ${who}; acl:accessTo <${root}trips/a.ttl>; acl:mode ${modes}.`;
+const editor = (...people: string[]): Readers => ({ people, editors: people, link: false });
+describe("people who may edit a trip", () => {
+  it("are compared by what they can do, not only by whether they can read", () => {
+    expect(includes(editor(BOB), only(BOB))).toBe(true);
+    expect(includes(only(BOB), editor(BOB))).toBe(false);
+    expect(includes(anyone, editor(BOB))).toBe(false);
+    expect(without(editor(BOB, CARA), editor(BOB))).toEqual(editor(CARA));
+    expect(without(editor(BOB), only(BOB))).toEqual(editor(BOB));
+    expect(without(editor(BOB), anyone)).toEqual(editor(BOB));
+    expect(both(editor(BOB, CARA), editor(BOB))).toEqual(editor(BOB));
+    expect(both(editor(BOB), only(BOB))).toEqual(only(BOB));
+    expect(viewing(editor(BOB))).toEqual(only(BOB));
+  });
+  it("don't stop its owner from saving it, once the owner was shown that they can edit", async () => {
+    const { access, store, trip } = await setup();
+    access.set(doc(trip.id), only(BOB));
+    await store.look([trip.id]);
+    access.set(doc(trip.id), editor(BOB));
+    await expect(store.saveTrip(trip)).rejects.toEqual(reason("readers"));
+    expect(store.readers(trip.id)).toEqual(editor(BOB));
+    expect(await store.saveTrip(trip)).toMatchObject({ name: "Lisbon" });
+  });
+  it("may never write to a booking's own document", async () => {
+    const { access, open, store, booking } = await setup();
+    access.set(doc(booking.id), editor(BOB));
+    await expect(store.removeReservation(booking)).rejects.toEqual(reason("shared"));
+    const again = await open();
+    expect((await again.load()).reservations.map(isTrusted)).toEqual([false]);
+    expect(again.readers(booking.id)).toBeUndefined();
+  });
+  it("are told from the rules of a document that may have them", async () => {
+    const may = (modes: string) => served(grant(`acl:agent <${BOB}>`, modes), true);
+    expect(await may("acl:Read, acl:Write")).toEqual(editor(BOB));
+    expect(await may("acl:Read, acl:Append, acl:Write")).toEqual(editor(BOB));
+    expect(
+      await served(
+        grant(`acl:agent <${BOB}>`, "acl:Read, acl:Write") + grant(`acl:agent <${CARA}>`),
+        true,
+      ),
+    ).toEqual({ people: [BOB, CARA], editors: [BOB], link: false });
+    for (const rules of [
+      grant(`acl:agent <${BOB}>`, "acl:Read, acl:Write, acl:Control"),
+      grant(`acl:agent <${BOB}>`, "acl:Write"),
+      grant("acl:agentClass foaf:Agent", "acl:Read, acl:Write"),
+      grant("acl:agentClass acl:AuthenticatedAgent", "acl:Read, acl:Write"),
+      grant("acl:agentGroup <https://pod.example/groups/a#it>", "acl:Read, acl:Write"),
+      `${grant(`acl:agent <${BOB}>`, "acl:Read, acl:Write")} [] a acl:Authorization; acl:origin <https://app.example>; acl:accessTo <${root}trips/a.ttl>; acl:mode acl:Read, acl:Write.`,
+    ])
+      await expect(served(rules, true)).rejects.toBeInstanceOf(TripsPrivacyError);
+  });
+});
 describe("who can read a document, by its access rules", () => {
   it.each([
     ["nobody, by inheritance", "", NOBODY],
@@ -287,7 +346,7 @@ describe("who can read a document, by its access rules", () => {
     [
       "both",
       grant("acl:agentClass foaf:Agent") + grant(`acl:agent <${BOB}>`),
-      { people: [BOB], link: true },
+      { people: [BOB], editors: [], link: true },
     ],
   ])("says %s", async (_name, rules, expected) => {
     expect(await served(rules)).toEqual(expected);

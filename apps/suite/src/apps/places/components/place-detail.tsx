@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -28,6 +29,7 @@ export function PlaceDetail({
   snapshot,
   lists,
   offline,
+  historyMissing = false,
   editing,
   edit,
   save,
@@ -45,6 +47,7 @@ export function PlaceDetail({
   /** Every list there is, to choose from. */
   lists: readonly PlaceList[];
   offline: boolean;
+  historyMissing?: boolean;
   /** Set while the form is open; `place` is then the version it was opened with. */
   editing?:
     | {
@@ -196,7 +199,11 @@ export function PlaceDetail({
       >
         Open in OpenStreetMap <ArrowUpRight size={14} aria-hidden="true" />
       </a>
-      <h3>{visits.length ? plural(visits.length, "visit") : "No visits yet"}</h3>
+      {historyMissing ? (
+        <p className="pl-muted">Visit history needs a connection.</p>
+      ) : (
+        <h3>{visits.length ? plural(visits.length, "visit") : "No visits yet"}</h3>
+      )}
       {last && (
         <p className="pl-muted">
           Last on {shortDate(last)}

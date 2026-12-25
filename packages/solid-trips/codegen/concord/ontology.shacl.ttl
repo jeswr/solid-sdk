@@ -14,7 +14,7 @@
 
 <https://jeswr.org/ns/trips/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Trips"@en ;
-    dcterms:source <https://jeswr.org/ns/trips/1.0.0> .
+    dcterms:source <https://jeswr.org/ns/trips/2.0.0> .
 
 #################################################################
 ### Shapes
@@ -73,6 +73,9 @@ tripssh:BusReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (
@@ -176,6 +179,9 @@ tripssh:EventReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (
@@ -262,6 +268,9 @@ tripssh:FlightReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (
@@ -360,6 +369,9 @@ tripssh:FoodEstablishmentReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "startTime" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
@@ -467,6 +479,9 @@ tripssh:LodgingReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (
@@ -583,6 +598,9 @@ tripssh:RentalCarReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (
@@ -611,6 +629,19 @@ tripssh:RentalCarReservationShape a sh:NodeShape ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path prov:wasDerivedFrom ] ;
     sh:targetClass sdo:RentalCarReservation .
+
+tripssh:TicketShape a sh:NodeShape ;
+    sh:codeIdentifier "Ticket" ;
+    sh:name "Ticket"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path sdo:name ] ,
+        [ sh:codeIdentifier "ticketToken" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:ticketToken ] ;
+    sh:targetClass sdo:Ticket .
 
 tripssh:TrainReservationShape a sh:NodeShape ;
     sh:codeIdentifier "TrainReservation" ;
@@ -652,6 +683,9 @@ tripssh:TrainReservationShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:reservationStatus ] ,
+        [ sh:codeIdentifier "reservedTicket" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path sdo:reservedTicket ] ,
         [ sh:codeIdentifier "totalPrice" ;
             sh:maxCount 1 ;
             sh:or (

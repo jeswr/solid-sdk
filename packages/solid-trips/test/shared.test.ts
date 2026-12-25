@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Reading a trip in someone else's pod: what is asked for, and what is taken from the answers.
 import { expect, it } from "vitest";
@@ -144,4 +145,21 @@ it("names a booking by its file name only", () => {
   expect(bookingBeside(url, "a.ttl")).toBe(beside("a.ttl"));
   for (const name of ["", "..", ".", "a/b", "a?b", "a#b", "a\\b", "a b"])
     expect(bookingBeside(url, name)).toBeUndefined();
+});
+it("leaves out the tickets of a booking, which only its owner can open", async () => {
+  const tickets = [{ name: "Seat 1", url: "https://alice.example/trips/tickets/one.pdf" }];
+  const { fetch, asked } = await pod(
+    { reservations: [`${beside("a")}#it`] },
+    { [beside("a")]: await serializeReservation(beside("a"), { ...stay, tickets }) },
+  );
+  expect((await readSharedTrip(fetch, url)).bookings[0]).not.toHaveProperty("tickets");
+  expect(asked).toEqual([url, beside("a")]);
+});
+
+it("treats metadata and addresses beyond the direct booking folder as elsewhere", async () => {
+  const names = ["bad%", "x.acl", "x.meta", "x.acr", "%2eacl", "x%5cy", "x%2fz", "x%252fz"];
+  const { fetch, asked } = await pod({ reservations: names.map((name) => `${beside(name)}#it`) });
+  const shared = await readSharedTrip(fetch, url);
+  expect(asked).toEqual([url]);
+  expect(shared.elsewhere).toBe(names.length);
 });

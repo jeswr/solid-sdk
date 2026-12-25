@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import {
@@ -358,4 +359,27 @@ it("marks a pending manual booking as manual so it is trusted while it saves", a
   expect(claimed && isTrusted(claimed)).toBe(false);
   await tick();
   await tick();
+});
+
+it("serialises a save behind the current refresh and never overwrites a newer form field", async () => {
+  const { store, state, saveTrip, failure } = setup();
+  const reading = Promise.withResolvers<{ trips: Trip[]; reservations: [] }>();
+  store.load = vi.fn(() => reading.promise);
+  const first = state.refresh();
+  expect(state.refresh()).toBe(first);
+  const before = state.version(a.id);
+  state.edit(a.id, { name: "My city" }, before);
+  await state.refresh();
+  expect(store.load).toHaveBeenCalledOnce();
+  expect(saveTrip).not.toHaveBeenCalled();
+  reading.resolve({ trips: [{ ...a, name: "Other city" }, b], reservations: [] });
+  await state.finished();
+  expect(state.getSnapshot().trips[0]?.name).toBe("Other city");
+  expect(saveTrip).not.toHaveBeenCalled();
+  expect(failure).toHaveBeenCalledOnce();
+  store.load = vi.fn(async () => {
+    throw new Error("No connection");
+  });
+  await state.refresh();
+  expect(state.getSnapshot().trips[0]?.name).toBe("Other city");
 });

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
@@ -74,6 +75,8 @@ Places serialises records against server-assigned URLs. On WAC a renamed file ne
 Import keys are hashed with Web Crypto SHA-256 before becoming file names. Writes use create-only exact names; existing typed records are kept, preserving manual names, notes, saved status and categories across re-imports; a place that is there already only joins the lists the file has it in, up to 20 in all. Imports are serial, yield every twenty records, report progress and accept cancellation. A cancelled/failed import can leave a partial batch; retrying the same input skips committed records. Place edits apply a generated field delta to the existing dataset, preserving unmodelled triples and unedited RDF terms. They require one observed strong or weak ETag (kept verbatim in If-Match), reject concurrent edits and reconcile follow-up validators against their matching body.
 
 ### Adding and deleting by hand
+
+To retry a manual place after a lost reply, use `addPlace(data, { key, created })` with the same random key and creation date on every attempt. The key determines the requested file name and stays out of the RDF. A retry checks the creation date and the submitted fields, including notes and lists. On servers that rename files it looks for that combination among the server-named places. Manual additions never use an imported place’s `importKey`.
 
 `addPlace(data)` and `addVisit(placeUrl, data)` create a record under a new random name through the same checks as an import, and return it as stored. `savePlace` and `saveVisit` apply a field delta; a field given as `undefined` is cleared. `removeVisit`, `removeJourney` and `removePlace(place, visits)` re-read the record, require it to be owner-only and unchanged, and delete with `If-Match`. `removePlace` deletes the given visits first, so an interruption never leaves a visit to a missing place. Each deletion hands back a `DeletedRecord`, and `restore(records)` puts them back under the same names with everything their documents held, including other apps' statements. Importing the same export again brings deleted records back.
 

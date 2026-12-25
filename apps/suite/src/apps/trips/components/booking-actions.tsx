@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** What the owner of a trip can do with a booking on it. */
-import { bookingName, type Reservation, type Trip } from "@jeswr/solid-trips";
+import { bookingName, isInline, type Reservation, type Trip } from "@jeswr/solid-trips";
 import {
   Button,
   Dialog,
@@ -32,7 +32,7 @@ import { bookingInput } from "../state/trips-state";
 import { offerUndo } from "./offer-undo";
 
 /** Why a booking is marked, and the way for its owner to say it is right. */
-export function Unverified({ item }: { item: Reservation }) {
+export function Unverified({ item, trip }: { item: Reservation; trip: Trip }) {
   const { state, store } = useTrips();
   const { disabled } = useReadOnly();
   const [open, setOpen] = useState(false);
@@ -52,7 +52,9 @@ export function Unverified({ item }: { item: Reservation }) {
         <p>
           {own
             ? "Its details came from an email or file, and Trips can't tell who wrote that."
-            : "Its details came from an email whose sender couldn't be confirmed, or from a folder other people can write to."}{" "}
+            : isInline(trip.id, item.id)
+              ? "It was added by someone who can edit this trip."
+              : "Its details came from an email whose sender couldn't be confirmed, or from a folder other people can write to."}{" "}
           Compare them with your account at {item.provider ?? "the company you booked with"}.
         </p>
         {own && (
@@ -138,7 +140,7 @@ export function BookingActions({
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           )}
-          {others.length > 0 && (
+          {others.length > 0 && !isInline(trip.id, item.id) && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger disabled={disabled}>
                 Move to another trip

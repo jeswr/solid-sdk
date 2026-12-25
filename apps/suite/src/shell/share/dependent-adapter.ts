@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { shareRoleRank } from "@jeswr/suite-ui/sharing";
@@ -34,6 +35,15 @@ export interface DependentSharingOptions {
    * A dependent it rejects, or that it throws on, is dropped.
    */
   dependentAllowed?: (url: string) => boolean;
+  /**
+   * Whether a change to who can open the target may give anyone access to this dependent.
+   * `target` is who can open the target now, `next` who will, and `dependent` who can open the
+   * dependent now. One it refuses keeps the access it has. Removing access always covers them all.
+   */
+  mayWiden?: (
+    url: string,
+    access: { target: SharingState; next: SharingState; dependent: SharingState },
+  ) => boolean | Promise<boolean>;
   /** Capitalised name of the dependents in messages, e.g. "Image". Defaults to "Linked file". */
   noun?: string;
   /** The error thrown when a dependent's policy cannot be read before a grant. */
@@ -166,13 +176,20 @@ export class DependentSharingAdapter implements SharingAdapter {
 
   /** Give every current reader of the target view access to every dependent. */
   async shareDependents(signal: AbortSignal) {
-    await this.widenDependents(await this.loadTarget(this.options.target, signal), signal);
+    const target = await this.loadTarget(this.options.target, signal);
+    await this.widenDependents(target, target, signal);
   }
 
-  private async widenDependents(target: SharingState, signal: AbortSignal) {
+  private async widenDependents(now: SharingState, target: SharingState, signal: AbortSignal) {
     // All policies are read before the first write, so a dependent that cannot be managed
     // blocks the whole grant instead of leaving it half done.
-    const states = await this.dependentStates(signal);
+    const { mayWiden } = this.options;
+    const states: [string, SharingState][] = [];
+    for (const [url, dependent] of await this.dependentStates(signal)) {
+      if (!mayWiden || (await mayWiden(url, { target: now, next: target, dependent })))
+        states.push([url, dependent]);
+      signal.throwIfAborted();
+    }
     const readers = target.people.filter((person) => listedRole(person.role as ShareRole));
     for (const [url, current] of states) {
       for (const reader of readers)
@@ -263,7 +280,7 @@ export class DependentSharingAdapter implements SharingAdapter {
     if (widens) {
       if (opts?.narrowOnly) throw new ShareError("would-grant");
       const people = state.people.filter((person) => person.webId !== webId);
-      await this.widenDependents({ ...state, people: [...people, { webId, role }] }, signal);
+      await this.widenDependents(state, { ...state, people: [...people, { webId, role }] }, signal);
       await this.access.setPerson(url, webId, role, { signal });
       return;
     }
@@ -291,7 +308,7 @@ export class DependentSharingAdapter implements SharingAdapter {
       (state.general.mode !== "link" || rank(general) > rank(state.general));
     if (widens) {
       if (opts?.narrowOnly) throw new ShareError("would-grant");
-      await this.widenDependents({ ...state, general }, signal);
+      await this.widenDependents(state, { ...state, general }, signal);
       await this.access.setGeneral(url, general, { signal });
       return;
     }
