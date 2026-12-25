@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex
-import type { ResourceAssertion, ResourceIdentity } from "./commit";
+import { type ResourceAssertion, type ResourceIdentity, settleTogether } from "./commit";
 import { folderReceipt } from "./server-gaps";
 
 /** Only a mutation response can advance an approved parent validator. Standard
@@ -24,15 +24,15 @@ export function containerVersions(
     },
   });
   const prepare = async (target: string): Promise<ResourceAssertion[]> => {
-    const parents: ResourceAssertion[] = [];
-    for (const url of transitions.keys()) {
-      if (url === target || !target.startsWith(url)) continue;
+    const above = [...transitions.keys()].filter((url) => url !== target && target.startsWith(url));
+    const parents = await settleTogether(above, async (url): Promise<ResourceAssertion[]> => {
       const response = await http(url, { method: "HEAD", cache: "no-store" });
       const etag = response.headers.get("etag");
-      if (response.ok && etag && !etag.startsWith("W/"))
-        parents.push({ url, etag, verifyHeaders: captureEndpoint(url, response.headers) });
-    }
-    return parents;
+      return response.ok && etag && !etag.startsWith("W/")
+        ? [{ url, etag, verifyHeaders: captureEndpoint(url, response.headers) }]
+        : [];
+    });
+    return parents.flat();
   };
   const committed = (parents: readonly ResourceIdentity[], response: Response): void => {
     // An optional server extension: receipts must be captured atomically by

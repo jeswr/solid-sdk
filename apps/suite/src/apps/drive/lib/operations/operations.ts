@@ -35,6 +35,7 @@ import {
   discoveryOptions,
   type ResourceAssertion,
   type ResourceIdentity,
+  settleTogether,
 } from "../client/commit";
 import { DriveDeletePendingError, rethrowPendingDeletion } from "../client/deletion";
 import { containerData, containsGraph, relocate, sameGraph } from "../client/rdf";
@@ -915,8 +916,13 @@ async function runTrash(
               index.record(entry.url).containerAcls = archive;
             }),
           beforeDelete: async () => {
-            await requireTrashEntry(client, driveRoot, entry, true, owner);
-            await client.stat(entry.url);
+            await settleTogether(
+              [
+                () => requireTrashEntry(client, driveRoot, entry, true, owner),
+                () => client.stat(entry.url),
+              ],
+              (check): Promise<unknown> => check(),
+            );
           },
         },
       );
