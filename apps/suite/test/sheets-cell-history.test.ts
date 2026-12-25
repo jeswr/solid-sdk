@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -147,4 +148,94 @@ it("says when there are no versions, when they can't be loaded, and ignores a la
     await act(() => (how === "resolve" ? late.resolve([]) : late.reject(new Error("Late"))));
   }
   expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("describes a filled formula by its source and ignores recalculations", async () => {
+  const filled = (f: string, v: number) =>
+    ({
+      sheets: {
+        s1: {
+          cellData: {
+            0: { 1: { si: "group", f } },
+            3: { 1: { si: "group", v } },
+          },
+        },
+      },
+    }) as unknown as Snapshot;
+  const versions = [filled("=A1", 2), filled("=A1", 4), filled("=A1+1", 4), book("4"), book(4)];
+  const found: CellSaying[] = [];
+  await readCell(
+    { load: async () => versions.shift() as Snapshot },
+    Array.from({ length: 5 }, (_, i) => saved(i)),
+    place,
+    (value) => found.push(value),
+    new AbortController().signal,
+  );
+  expect(found[0]).toMatchObject({ said: "Filled from B1 (=A1)" });
+  expect(found.map((_, index) => changedHere(found, index))).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  expect(cellIn(filled("=A1", 1), { ...place, sheetId: "constructor" })).toBeUndefined();
+});
+
+it("compares the entered numbers even when rounded or reformatted", async () => {
+  const rounded = (v: number, pattern: string) =>
+    ({
+      sheets: { s1: { cellData: { 3: { 1: { v, s: { n: { pattern } } } } } } },
+    }) as unknown as Snapshot;
+  const versions = [rounded(4.1, "0"), rounded(4.2, "0"), rounded(4.2, "0.00"), book(4.2)];
+  const sayings: CellSaying[] = [];
+  await readCell(
+    { load: async () => versions.shift() as Snapshot },
+    Array.from({ length: 4 }, (_, i) => saved(i)),
+    place,
+    (value) => sayings.push(value),
+    new AbortController().signal,
+  );
+  expect(sayings.map((_, i) => changedHere(sayings, i))).toEqual([true, false, false, false]);
+});
+
+it("uses the remaining value for a filled cell without a readable source", () => {
+  const missing = {
+    sheets: {
+      s1: {
+        cellData: {
+          0: null,
+          1: { 0: null, 1: { f: "=A2", si: "other" } },
+          3: { 1: { si: "lost", v: 2 } },
+        },
+      },
+    },
+  } as unknown as Snapshot;
+  expect(cellIn(missing, place)).toBe("2");
+});
+
+it("includes the entered value in the current reading when its format rounds it", () => {
+  const rounded = {
+    sheets: { s1: { cellData: { 3: { 1: { v: 4.2, s: { n: { pattern: "0" } } } } } } },
+  };
+  expect(cellIn(rounded, place)).toBe("4 (4.2)");
+});
+
+it("reads only the selected cell and the current workbook after a switch", async () => {
+  const load = vi.fn(async () => book("Text in B4"));
+  const first = { list: async () => [saved(0)], load };
+  const props = { place, sheetName: "Sheet 1", now: "Current", close: vi.fn() };
+  const ui = await mount(h(CellHistory, { ...props, history: first }));
+  expect(items()[1]?.textContent).toContain("Text in B4");
+  const next = { ...props, place: { ...place, cell: "A1" } };
+  await ui.render(h(CellHistory, { ...next, history: first }));
+  expect(items()[1]?.textContent).toContain("Empty");
+  const other = {
+    list: async () => [saved(2)],
+    load: vi.fn(async (_url: string) => book("Other")),
+  };
+  await ui.render(h(CellHistory, { ...props, history: other }));
+  expect(other.load.mock.calls).toEqual([[saved(2).url]]);
+  expect(items()[1]?.textContent).toContain("Other");
+  await ui.unmount();
 });

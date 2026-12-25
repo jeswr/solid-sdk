@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
 import { expect, it, vi } from "vitest";
@@ -456,6 +457,15 @@ it("says why a chart has nothing to draw", async () => {
   expect(o.box().querySelector('[role="status"]')?.textContent).toContain("Data range deleted");
   await choose(o, "Download as picture");
   expect(mocks.save).not.toHaveBeenCalled();
+  vi.stubGlobal("navigator", { clipboard: { write: vi.fn(async () => {}) } });
+  vi.stubGlobal("ClipboardItem", class {});
+  await choose(o, "Copy as picture");
+  await vi.waitFor(() =>
+    expect(mocks.toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("didn't let Sheets copy"),
+    ),
+  );
+  expect(mocks.toast.success).not.toHaveBeenCalled();
 });
 
 it("downloads a chart as a picture, and says when it can't", async () => {
@@ -487,6 +497,16 @@ it("downloads a chart as a picture, and says when it can't", async () => {
   await vi.waitFor(() =>
     expect(mocks.save).toHaveBeenLastCalledWith(blob, "Chart.png", "image/png"),
   );
+  await o.change([{ ...spec, title: "NUL.pdf" }]);
+  await choose(o, "Download as picture");
+  expect(mocks.save).toHaveBeenLastCalledWith(blob, "_NUL.pdf.png", "image/png");
+  const wide = "週".repeat(150);
+  await o.change([{ ...spec, title: `..\u202eCosts:\\${wide}` }]);
+  await choose(o, "Download as picture");
+  const file = mocks.save.mock.lastCall?.[1] as string;
+  expect(file).toMatch(/^[-\s]*Costs-+週+\.png$/);
+  expect(new TextEncoder().encode(file).length).toBeLessThanOrEqual(255);
+  await o.change([{ ...spec, title: "" }]);
   // The browser is given the drawing to wait for, or says no.
   const copied: Promise<Blob>[] = [];
   const write = vi.fn(async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
@@ -509,8 +529,12 @@ it("downloads a chart as a picture, and says when it can't", async () => {
       expect.stringContaining("didn't let Sheets copy"),
     ),
   );
-  context.mockReturnValue(null);
   blob = null;
+  await expect(
+    chartPicture(o.box().querySelector("svg") as SVGSVGElement, { title: "", legend: [] }),
+  ).rejects.toThrow("No picture");
+  context.mockReturnValue(null);
+  blob = new Blob(["blank canvas"]);
   const chart = o.box().querySelector("svg") as SVGSVGElement;
   // The label under the pointer is not a part of the picture.
   const tip = document.createElementNS("http://www.w3.org/2000/svg", "text");
@@ -527,6 +551,61 @@ it("downloads a chart as a picture, and says when it can't", async () => {
   await vi.waitFor(() =>
     expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't download this chart. Try again."),
   );
+});
+
+it("keeps wide labels on the picture and encodes cell text as plain XML", () => {
+  const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const point = document.createElementNS(chart.namespaceURI, "text");
+  point.textContent = "A\u0000&B\ud800";
+  chart.append(point);
+  const title = "Total cost ".repeat(11).trim();
+  const name = "銘".repeat(110);
+  const { markup, height } = pictureDrawing(chart, { title, legend: [{ name, colour: "red" }] });
+  expect(height).toBeGreaterThan(352);
+  expect(() => encodeURIComponent(markup)).not.toThrow();
+  const xml = new window.DOMParser().parseFromString(markup, "image/svg+xml");
+  expect(xml.querySelector("parsererror")).toBeNull();
+  expect(xml.documentElement.textContent?.replaceAll(" ", "")).toContain(title.replaceAll(" ", ""));
+  expect(xml.documentElement.textContent).toContain(name);
+  expect(xml.documentElement.textContent).toContain("A�&B�");
+});
+
+it("measures the actual font when available and limits each key to a readable length", () => {
+  const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const context = { font: "", measureText: (text: string) => ({ width: text.length * 11 }) };
+  vi.stubGlobal("CanvasRenderingContext2D", class {});
+  const measure = vi
+    .spyOn(window.HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(context as never);
+  try {
+    const { markup } = pictureDrawing(chart, {
+      title: "Title",
+      legend: Array.from({ length: 120 }, (_, i) => ({
+        name: i % 2 === 0 ? "X".repeat(250) : "Key",
+        colour: "blue",
+      })),
+    });
+    expect(markup).toContain("…");
+    expect(markup).toContain("more");
+    expect(context.font).toContain("14px");
+  } finally {
+    vi.stubGlobal("CanvasRenderingContext2D", undefined);
+    measure.mockRestore();
+  }
+});
+
+it("bounds the output size for a large legend and counts the entries left out", () => {
+  const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const { markup, height } = pictureDrawing(chart, {
+    title: "",
+    legend: Array.from({ length: 9000 }, () => ({
+      name: "A long name for one series of numbers",
+      colour: "red",
+    })),
+  });
+  expect(height).toBeLessThan(4096);
+  const count = markup.match(/A long name/g)?.length ?? 0;
+  expect(markup).toContain(`and ${9000 - count} more`);
 });
 
 it("writes a picture's colours out, and wraps a long legend", () => {
@@ -585,4 +664,115 @@ it("brings a deleted chart back with its own cells after rows were added above",
   const [, later] = mocks.toast.mock.lastCall as unknown as [string, { onAutoClose(): void }];
   later.onAutoClose();
   expect(o.structures.size).toBe(1);
+});
+
+const lastUndo = () =>
+  (mocks.toast.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action
+    .onClick;
+
+it("restores the full saved chart including extra options on Undo", async () => {
+  const whole = {
+    ...spec,
+    labels: { format: "number" },
+    place: { ...(spec.place as NonNullable<ChartSpec["place"]>), radius: 5 },
+  };
+  const o = await open([whole]);
+  await press(o.box(), "Delete");
+  await act(lastUndo());
+  expect(o.engine.snapshot().charts).toEqual({ version: 1, entries: [whole] });
+});
+
+it("keeps all the charts that arrived before Undo when no space remains", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  const latest = Array.from({ length: 100 }, (_, i) => ({
+    ...spec,
+    id: String(i),
+    sheetId: "other",
+  }));
+  await o.change(latest);
+  await act(undo);
+  expect(o.charts()).toEqual(latest);
+});
+
+it("ends Undo when the workbook closes", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  await o.ui.unmount();
+  await act(undo);
+  expect(o.engine.setCharts).toHaveBeenCalledTimes(1);
+  expect(o.structures.size).toBe(0);
+});
+
+it("leaves a chart restored by another editor in place when the undo notice closes", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  const [, notice] = mocks.toast.mock.lastCall as unknown as [string, { onDismiss(): void }];
+  const restored = { ...spec, title: "Updated" };
+  await o.change([restored]);
+  await act(undo);
+  notice.onDismiss();
+  expect(o.charts()).toEqual([restored]);
+  expect(o.structures.size).toBe(1);
+});
+
+it("brings the revised chart into view before a keyboard deletion", async () => {
+  const o = await open([spec]);
+  const latest = book([{ ...spec, title: "Updated" }]);
+  vi.spyOn(o.engine, "peek").mockReturnValue(latest);
+  await press(o.box(), "Delete");
+  expect(o.engine.setCharts).not.toHaveBeenCalled();
+  expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("chart changed"));
+  expect(o.box().textContent).toContain("Updated");
+});
+
+it.each(["drag", "undo"] as const)("keeps a newer chart position during %s", async (task) => {
+  const o = await open([spec]);
+  if (task === "drag") {
+    await pointer(o.box(), "down", 100, 100);
+    await pointer(o.box(), "move", 150, 100);
+  } else await press(o.box(), "ArrowRight");
+  const elsewhere = { ...spec, place: { row: 9, column: 2, ...at } };
+  await o.change([elsewhere]);
+  o.engine.setCharts.mockClear();
+  if (task === "drag") await pointer(o.box(), "up", 150, 100);
+  else await press(o.box(), "z", { ctrlKey: true });
+  expect(o.charts()).toEqual([elsewhere]);
+  expect(o.engine.setCharts).not.toHaveBeenCalled();
+  expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("position"));
+});
+
+it("clears earlier move history only for the chart that moved elsewhere", async () => {
+  const other = { ...spec, id: "second", title: "Balance", place: { row: 17, column: 2, ...at } };
+  const o = await open([spec, other]);
+  const second = () => o.box("second");
+  await press(o.box(), "ArrowRight");
+  await press(second(), "ArrowDown");
+  await press(o.box(), "ArrowRight");
+  const elsewhere = { ...spec, place: { row: 9, column: 2, ...at } };
+  await o.change([elsewhere, o.charts()[1] as ChartSpec]);
+  await press(o.box(), "z", { ctrlKey: true });
+  expect(o.charts()[0]).toEqual(elsewhere);
+  mocks.toast.error.mockClear();
+  await press(o.box(), "z", { ctrlKey: true });
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  await press(second(), "z", { ctrlKey: true });
+  expect(o.charts()).toEqual([elsewhere, other]);
+});
+
+it("leaves a restored chart of a newer kind in place on Undo", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  const arrived = { version: 1, entries: [{ ...spec, type: "radar", markers: ["cross"] }] };
+  await act(() => {
+    o.engine.setCharts(arrived);
+  });
+  o.engine.setCharts.mockClear();
+  await act(undo);
+  expect(o.engine.snapshot().charts).toEqual(arrived);
+  expect(o.engine.setCharts).not.toHaveBeenCalled();
 });

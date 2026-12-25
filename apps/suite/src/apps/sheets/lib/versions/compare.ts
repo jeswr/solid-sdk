@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { numfmt } from "@univerjs/core";
 import type { Snapshot } from "../contract";
@@ -19,6 +20,8 @@ interface Sheet {
   hidden?: number;
   rowCount?: number;
   columnCount?: number;
+  rowData?: Record<string, { hd?: number }>;
+  columnData?: Record<string, { hd?: number }>;
   cellData?: Record<string, Record<string, VersionCell | null>>;
 }
 interface Style {
@@ -41,19 +44,41 @@ export interface ChangedCell {
 
 export const sheetsOf = (book: Snapshot) => (book.sheets ?? {}) as Record<string, Sheet>;
 
-const sayingOf = (cell: VersionCell | null | undefined): string =>
-  String(cell?.f || cell?.p?.body?.dataStream?.replace(/\r?\n?$/, "") || (cell?.v ?? ""));
+const formulaOf = (cell: VersionCell) => typeof cell.f === "string" && cell.f;
+const sayingOf = (cell: VersionCell): string => {
+  const text = cell.p?.body?.dataStream;
+  if (typeof text === "string") return text.replace(/\r?\n?$/, "");
+  const v = cell.v;
+  if (typeof v === "boolean" || (cell.t === 3 && typeof v === "number"))
+    return v ? "TRUE" : "FALSE";
+  return typeof v === "string" || typeof v === "number" ? String(v) : "";
+};
+
+function keyOf(cell: VersionCell) {
+  const formula = formulaOf(cell);
+  if (formula) return `formula:${formula}`;
+  const value = sayingOf(cell);
+  if (!value) return "";
+  if (typeof cell.v === "boolean" || cell.t === 3) return `boolean:${value}`;
+  return (typeof cell.v === "number" ? "number:" : "text:") + value;
+}
 
 /** A cell as a person would say it: its formula, or its value in the cell's own number format. */
 export function cellText(cell: VersionCell | null | undefined, book: Snapshot): string {
+  if (!cell) return "";
+  const formula = formulaOf(cell);
+  if (formula) return formula;
   const said = sayingOf(cell);
-  if (!cell || cell.f || cell.p) return said;
-  if (cell.t === 3 && said) return Number(cell.v) ? "TRUE" : "FALSE";
-  if (typeof cell.v !== "number") return said;
+  if (
+    (typeof cell.v === "string" || typeof cell.p?.body?.dataStream === "string") &&
+    (/^(?:=|TRUE$|FALSE$)/.test(said) || (said && Number.isFinite(Number(said))))
+  )
+    return `${said} (text)`;
+  if (cell.t === 3 || typeof cell.v !== "number") return said;
   const styles = (book.styles ?? {}) as Record<string, Style>;
   const style = (typeof cell.s === "string" ? styles[cell.s] : cell.s) as Style | null | undefined;
   const pattern = style?.n?.pattern;
-  if (!pattern) return said;
+  if (typeof pattern !== "string" || !pattern) return said;
   try {
     return numfmt.format(pattern, cell.v);
   } catch {
@@ -61,25 +86,46 @@ export function cellText(cell: VersionCell | null | undefined, book: Snapshot): 
   }
 }
 
+const index = (key: string) =>
+  /^(?:0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key) + 1);
+const sourceText = (f: string, row: number, column: number) =>
+  `Filled from ${indexToColumn(column + 1)}${row + 1} (${f})`;
+
+/** A filled formula has no text of its own. Never present a cached result as a new edit. */
+export function entryAt(sheet: Sheet, row: number, column: number) {
+  const cell = sheet.cellData?.[row]?.[column];
+  if (cell?.si && !formulaOf(cell))
+    for (const [r, cells] of Object.entries(sheet.cellData as NonNullable<Sheet["cellData"]>))
+      for (const [c, source] of Object.entries(cells ?? {})) {
+        const f = source && source.si === cell.si && formulaOf(source);
+        if (f && index(r) && index(c)) return { f: sourceText(f, Number(r), Number(c)) };
+      }
+  return cell;
+}
+
 /** Each filled cell, with what to compare it by. A format alone says nothing. */
 function filled(sheet: Sheet | undefined): Map<string, { cell: VersionCell; key: string }> {
   const cells = new Map<string, { cell: VersionCell; key: string }>();
   const sources = new Map<string, { f: string; row: number; column: number }>();
-  const shared: { at: string; cell: VersionCell; row: number; column: number }[] = [];
+  const shared: { at: string; cell: VersionCell }[] = [];
   for (const [row, columns] of Object.entries(sheet?.cellData ?? {}))
-    for (const [column, cell] of Object.entries(columns)) {
-      if (!cell) continue;
+    for (const [column, cell] of Object.entries(columns ?? {})) {
+      if (!cell || !index(row) || !index(column)) continue;
       const at = `${row},${column}`;
       const place = { row: Number(row), column: Number(column) };
-      if (cell.si && cell.f) sources.set(cell.si, { f: cell.f, ...place });
-      else if (cell.si) shared.push({ at, cell, ...place });
-      const key = sayingOf(cell);
+      const f = formulaOf(cell);
+      if (cell.si && f) sources.set(cell.si, { f, ...place });
+      else if (cell.si) shared.push({ at, cell });
+      const key = keyOf(cell);
       if (key !== "") cells.set(at, { cell, key });
     }
   // The formula and how far it was dragged: its result may differ without anyone changing it.
-  for (const { at, cell, row, column } of shared) {
+  for (const { at, cell } of shared) {
     const from = sources.get(cell.si as string);
-    if (from) cells.set(at, { cell, key: `${from.f} ${row - from.row} ${column - from.column}` });
+    if (from) {
+      const f = sourceText(from.f, from.row, from.column);
+      cells.set(at, { cell: { f }, key: `filled:${f}` });
+    }
   }
   return cells;
 }
@@ -89,26 +135,34 @@ export function changedCells(version: Snapshot, now: Snapshot): ChangedCell[] {
   const [before, after] = [sheetsOf(version), sheetsOf(now)];
   const changes: ChangedCell[] = [];
   const order = [now.sheetOrder, version.sheetOrder].flatMap((ids) =>
-    Array.isArray(ids) ? (ids as string[]) : [],
+    Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
   );
   for (const id of new Set([...order, ...Object.keys(after), ...Object.keys(before)])) {
-    const old = before[id];
-    const [was, is] = [filled(old), filled(after[id])];
+    const old = Object.hasOwn(before, id) ? before[id] : undefined;
+    const latest = Object.hasOwn(after, id) ? after[id] : undefined;
+    const [was, is] = [filled(old), filled(latest)];
     const found: ChangedCell[] = [];
     for (const at of new Set([...was.keys(), ...is.keys()])) {
       if (was.get(at)?.key === is.get(at)?.key) continue;
       const [row, column] = at.split(",").map(Number) as [number, number];
+      const prior = was.get(at)?.cell;
+      const current = is.get(at)?.cell;
+      const a = cellText(prior, version);
+      const b = cellText(current, now);
+      const name = (latest ?? old)?.name;
       found.push({
         sheetId: id,
-        sheet: (after[id] ?? old)?.name ?? "Sheet",
+        sheet: typeof name === "string" ? name : "Sheet",
         row,
         column,
         cell: `${indexToColumn(column + 1)}${row + 1}`,
-        before: cellText(was.get(at)?.cell, version),
-        after: cellText(is.get(at)?.cell, now),
+        before: a === b && prior ? sayingOf(prior) : a,
+        after: a === b && current ? sayingOf(current) : b,
         visible:
           !!old &&
           !old.hidden &&
+          old.rowData?.[row]?.hd !== 1 &&
+          old.columnData?.[column]?.hd !== 1 &&
           row < (old.rowCount ?? Number.POSITIVE_INFINITY) &&
           column < (old.columnCount ?? Number.POSITIVE_INFINITY),
       });

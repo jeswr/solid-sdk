@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { ICellData, IWorkbookData, IWorksheetData } from "@univerjs/core";
 import { strFromU8, unzipSync } from "fflate";
@@ -1014,6 +1015,21 @@ describe("charts", () => {
       },
     ]);
     expect(leftOut).toEqual(["Pictures and shapes (1)"]);
+  });
+
+  it("plots only values in the original series, including the line in a combined chart", () => {
+    const column = series("Data!$B$2:$B$3");
+    const top = series("Data!$C$2");
+    const bottom = series("Data!$C$3");
+    const { book, leftOut } = drawn([
+      chart(`<c:barChart>${column}</c:barChart><c:lineChart>${top}</c:lineChart>`),
+      chart(`<c:areaChart>${column}${bottom}</c:areaChart>`),
+      chart(`<c:lineChart>${series("Data!$B$2:$C$2")}${series("Data!$B$3")}</c:lineChart>`),
+      // The second row is a series name in Excel, not another point.
+      chart(`<c:areaChart>${series("Data!$B$3", "Data!$B$2")}</c:areaChart>`),
+    ]);
+    expect(book.charts).toBeUndefined();
+    expect(leftOut).toEqual(["Charts of a kind Sheets can't draw (4)"]);
   });
 
   it("leaves out a chart it would draw wrongly, and says so", () => {

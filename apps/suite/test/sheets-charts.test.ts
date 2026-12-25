@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -17,7 +18,9 @@ import {
 } from "../src/apps/sheets/lib/charts/range";
 import {
   type ChartSpec,
+  chartRoom,
   chartSpecSchema,
+  chartStored,
   chartTypeName,
   chartTypes,
   readCharts,
@@ -734,4 +737,77 @@ it("ignores and reports invalid entries without losing valid charts or the sheet
   } finally {
     warn.mockRestore();
   }
+});
+
+it("plots finite stacked values and labels even when their totals need a larger exponent", () => {
+  for (const type of ["column", "area", "bar"] as const) {
+    const huge = Number.MAX_VALUE;
+    const model = chartModel({ ...spec, type, stacked: true }, [
+      [huge, huge],
+      [-huge, -huge],
+    ]);
+    expectFiniteGeometry(model);
+    expect(model.labels.every(({ text }) => !/∞|NaN|Infinity/.test(text))).toBe(true);
+    expect(model.labels.map(({ text }) => text)).toContain("4E308");
+    expectFiniteGeometry(
+      chartModel({ ...spec, type, stacked: true }, [
+        [huge, null],
+        [huge, huge],
+      ]),
+    );
+  }
+});
+
+it("keeps newer chart options and chart kinds through a cell save and an edit to a known chart", () => {
+  const newer = { ...spec, id: "new", type: "future", format: { colours: ["blue"] } };
+  const old = {
+    ...spec,
+    palette: "cool",
+    place: { row: 0, column: 0, width: 200, height: 200, dx: 1, dy: 2, align: "right" },
+  };
+  const saved = { ...source(), charts: { version: 1, style: "theme", entries: [old, newer] } };
+  const opened = validateChartSnapshot(saved);
+  expect(opened).toEqual(saved);
+  const next = withCharts(
+    opened,
+    readCharts(opened).charts.map((chart) => ({ ...chart, title: "Updated" })),
+  );
+  expect(next.charts).toEqual({ ...saved.charts, entries: [{ ...old, title: "Updated" }, newer] });
+  expect(withCharts(next, []).charts).toEqual({ ...saved.charts, entries: [newer] });
+  const future = { ...saved, charts: { version: 2, data: [newer] } };
+  expect(validateChartSnapshot(future)).toEqual(future);
+  expect(withCharts(future, [])).toEqual(future);
+});
+
+it("preserves chart data above the drawing limit without adding entries", () => {
+  const entries = Array.from({ length: 101 }, (_, i) => ({ ...spec, id: String(i) }));
+  const full = { ...source(), charts: { version: 1, entries } };
+  expect(readCharts(full).charts).toEqual([]);
+  expect(chartRoom(full)).toBe(0);
+  expect(withCharts(full, [])).toEqual(full);
+});
+
+it("keeps unfamiliar trend and series options until the person changes them", () => {
+  const old = { ...spec, type: "line", trend: "curve" };
+  const newer = { ...spec, id: "next", series: "pivot" };
+  const book = { ...source(), charts: { version: 1, entries: [old, newer] } };
+  const { charts } = readCharts(book, true);
+  expect(charts).toEqual([{ ...spec, type: "line" }]);
+  expect(withCharts(book, charts)).toEqual(book);
+  expect(
+    withCharts(
+      book,
+      charts.map((chart) => ({ ...chart, trend: true })),
+    ).charts,
+  ).toEqual({
+    version: 1,
+    entries: [{ ...old, trend: true }, newer],
+  });
+});
+
+it("recognises a chart identity separately from the options it can draw", () => {
+  const book = { charts: { version: 1, entries: [null, { id: "x", type: "new" }] } };
+  expect(chartStored(book, "x")).toBe(true);
+  expect(chartStored(book, "other")).toBeFalsy();
+  expect(chartStored({}, "x")).toBeFalsy();
 });

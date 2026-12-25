@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -25,6 +26,7 @@ import { ChevronLeft, ChevronRight, Download, RefreshCw, Sheet, Trash2 } from "l
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { saveBlob } from "@/lib/native/save-file";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { watchLive } from "@/lib/session/watch-live";
 import {
   type Answer,
@@ -392,8 +394,12 @@ function OpenInSheets({ form, answers }: { form: FormModel; answers: readonly An
         setMaking(true);
         try {
           router.push(await answersWorkbook(session, form, answers));
-        } catch {
-          toast.error("Couldn't make the spreadsheet. Check your connection and try again.");
+        } catch (error) {
+          toast.error(
+            error instanceof PrivateContainerError
+              ? error.message
+              : "Couldn't make the spreadsheet. Check your connection and try again.",
+          );
           setMaking(false);
         }
       }}

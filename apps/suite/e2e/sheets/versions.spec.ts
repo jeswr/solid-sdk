@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import { accessible, chooseFrom, test, waitForEngine } from "./fixtures";
@@ -45,4 +46,34 @@ test("shows which cells changed after a version, and goes from one to the next",
   // Nothing sticks out sideways on a phone.
   expect(await history.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThan(2);
   await accessible(page, info, "version-changes");
+});
+
+test("shows the selected cell in a named version and the current workbook", async ({
+  page,
+}, info) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  expect(await fill(page, "Rent,900\r\nFood,300\r\n")).toBe("imported");
+  await chooseFrom(page, "File", "Name current version");
+  const versions = page.getByRole("dialog", { name: "Version history" });
+  await versions.getByLabel("Version name", { exact: true }).fill("First estimate");
+  await versions.getByRole("button", { name: "Save name", exact: true }).click();
+  await expect(versions).toBeHidden();
+  expect(await fill(page, "Rent,950\r\nFood,300\r\n")).toBe("imported");
+  await page.evaluate(() =>
+    window.__sheetsEngine?.selectCell?.({
+      sheetId: window.__sheetsEngine.activeSheet().id,
+      cell: "B1",
+      deleted: false,
+    }),
+  );
+  await chooseFrom(page, "View", "Show edit history");
+  const history = page.getByRole("dialog", { name: /Edit history of .* B1/ });
+  await expect(history.getByRole("listitem").filter({ hasText: "Now" })).toContainText("950");
+  await expect(history.getByRole("listitem").filter({ hasText: "First estimate" })).toContainText(
+    "900",
+  );
+  await accessible(page, info, "cell-history");
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
 });

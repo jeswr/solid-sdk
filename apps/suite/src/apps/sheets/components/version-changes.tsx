@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton } from "@jeswr/suite-ui";
@@ -111,9 +112,8 @@ function Marks({
   }, [view]);
   if (!view || !layout) return null;
   const { cells: area, scale } = layout;
-  const marks = [];
-  for (const change of changes) {
-    if (change.sheetId !== layout.sheetId || !change.visible) continue;
+  const outline = (change: ChangedCell) => {
+    if (change.sheetId !== layout.sheetId || !change.visible) return;
     const { row, column } = change;
     const rect = cellsRect(
       { startRow: row, endRow: row, startColumn: column, endColumn: column },
@@ -125,8 +125,8 @@ function Marks({
     const width = (rect.width - hidden.left) * scale;
     const height = (rect.height - hidden.top) * scale;
     if (width <= 0 || height <= 0 || x >= area.left + area.width || y >= area.top + area.height)
-      continue;
-    marks.push(
+      return;
+    return (
       <div
         key={change.cell}
         className="sht-changed"
@@ -138,9 +138,24 @@ function Marks({
         style={{ left: x, top: y, width, height }}
       >
         {change === current && <span>Now {change.after || "empty"}</span>}
-      </div>,
+      </div>
     );
-    if (marks.length === MOST_MARKED) break;
+  };
+  const marks = [];
+  let included = false;
+  for (const change of changes) {
+    const mark = outline(change);
+    if (!mark) continue;
+    if (change === current) included = true;
+    marks.push(mark);
+    if (marks.length === MOST_MARKED) {
+      // The next or previous change is always marked, even when zoomed out.
+      if (current && !included) {
+        const selected = outline(current);
+        if (selected) marks[MOST_MARKED - 1] = selected;
+      }
+      break;
+    }
   }
   return createPortal(marks, view.host);
 }

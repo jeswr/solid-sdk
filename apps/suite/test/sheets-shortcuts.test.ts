@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -89,6 +90,18 @@ it("leaves a character written with AltGr alone", () => {
   expect(pressed("Mod+Alt+-", press("–", option), true)).toBe(true);
 });
 
+it("recognises shortcut keys on non-Latin layouts without intercepting AltGr", () => {
+  const ctrl = { ctrlKey: true };
+  expect(pressed(HELP_KEYS, press("ю", { ...ctrl, code: "Slash" }), false)).toBe(true);
+  expect(pressed("Mod+Shift+V", press("М", { ...ctrl, shiftKey: true, code: "KeyV" }), false)).toBe(
+    true,
+  );
+  expect(pressed("Mod+;", press("ж", { ...ctrl, code: "Semicolon" }), false)).toBe(true);
+  expect(pressed("Mod+;", press("ж", { ...ctrl, code: "KeyZ" }), false)).toBe(false);
+  expect(pressed("Mod+Alt+-", press("ч", { ...ctrl, altKey: true, code: "Minus" }), false)).toBe(
+    false,
+  );
+});
 it("writes keys as the person's keyboard does", () => {
   expect(keyText("Mod+Shift+V", false)).toBe("Ctrl+Shift+V");
   expect(keyText("Mod+Shift+V", true)).toBe("⇧⌘V");

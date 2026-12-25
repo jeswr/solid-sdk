@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What a sort may move, worked out from the cells: which rows stay at the bottom because they add
 // up the others, and which formulas a new order would leave pointing at the wrong row.
@@ -30,8 +31,8 @@ function numberIn(cell: Nullable<ICellData>): number | undefined {
   // 3 is a tick box's true or false, kept as 1 or 0.
   if (!cell || cell.p || cell.t === 3 || cell.v === null || cell.v === undefined) return undefined;
   const words = typeof cell.v !== "number" && cell.t !== 2 && cell.t !== 4;
-  const value = words ? Number.NaN : Number.parseFloat(`${cell.v}`);
-  return Number.isNaN(value) ? undefined : value;
+  const value = words || !String(cell.v).trim() ? Number.NaN : Number(cell.v);
+  return Number.isFinite(value) ? value : undefined;
 }
 /**
  * Orders a number against another number or words, numbers first from A to Z. The engine reads a

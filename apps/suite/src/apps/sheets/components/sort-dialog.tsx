@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 
@@ -8,6 +9,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  IconButton,
 } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -69,6 +71,8 @@ function Order({
 /** It is on the page only while the dialog is open, so it starts afresh each time. */
 function SortForm({ engine, locked, ascending, onSorted }: SortProps & { onSorted: () => void }) {
   const [choices] = useState<SortChoice[]>(() => engine?.sortChoices?.() ?? []);
+  const [sheet] = useState(() => engine?.activeSheet().id);
+  const [stale, setStale] = useState(false);
   const [choice, setChoice] = useState(choices[0]);
   const [first, setFirst] = useState<SortKey>({ column: choice?.column ?? 0, ascending });
   const [thenBy, setThenBy] = useState<SortKey[]>([]);
@@ -121,7 +125,20 @@ function SortForm({ engine, locked, ascending, onSorted }: SortProps & { onSorte
         className="sht-data-options"
         onSubmit={(event) => {
           event.preventDefault();
-          if (locked) return;
+          if (locked || stale) return;
+          // A remote row or column change can move the headings or extend the table while
+          // someone is choosing the order. Sort only the range and columns they reviewed.
+          const current = engine?.sortChoices?.().find((item) => item.scope === choice?.scope);
+          if (
+            sheet !== engine?.activeSheet().id ||
+            JSON.stringify(current) !== JSON.stringify(choice)
+          ) {
+            setStale(true);
+            setError(
+              "The range has changed. Close and open Sort range again to check the columns.",
+            );
+            return;
+          }
           const result = engine?.sortRange?.({
             scope: choice?.scope ?? "table",
             ...first,
@@ -197,18 +214,18 @@ function SortForm({ engine, locked, ascending, onSorted }: SortProps & { onSorte
             >
               {options(key.column)}
             </select>
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon"
-              aria-label={`Remove column ${at + 2}`}
+              label={`Remove column ${at + 2}`}
               onClick={() => {
                 focusNext.current = "sht-sort-add";
                 setThenBy(thenBy.filter((each) => each !== key));
               }}
             >
               <X size={16} aria-hidden="true" />
-            </Button>
+            </IconButton>
             <Order
               id={`sht-sort-direction-${at + 2}`}
               name={`Direction for column ${at + 2}`}
@@ -246,7 +263,7 @@ function SortForm({ engine, locked, ascending, onSorted }: SortProps & { onSorte
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <Button type="submit" disabled={locked}>
+        <Button type="submit" disabled={locked || stale}>
           Sort
         </Button>
       </form>

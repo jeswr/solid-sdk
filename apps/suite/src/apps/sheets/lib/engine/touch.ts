@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * A finger scrolls the cells. The engine takes every drag for a selection, so on a phone the only
  * way down a sheet was its thin scroll bar. A tap still selects a cell, and a drag that starts on
  * the selected cells still selects more of them or fills from their corner. Two taps open the cell
- * with its text: the engine counts them for a mouse only, and what was typed next replaced it.
+ * with its text: the caret goes at the end so the next word keeps the existing value.
  */
 import type { GridView } from "../contract";
 
@@ -33,7 +34,7 @@ interface Finger {
 
 export function scrollByTouch(
   container: HTMLElement,
-  { wheel, open }: Pick<GridView, "wheel"> & { open(at: Point, first: Point): void },
+  { wheel, tap }: Pick<GridView, "wheel"> & { tap(at: Point, first?: Point): void },
   /** Whether a drag from here is the engine's: on the headings or the selected cells. */
   engines: (at: Point) => boolean,
 ): () => void {
@@ -44,6 +45,7 @@ export function scrollByTouch(
   /** Where a finger went down, and the last tap that could be the first of two. */
   let pressed: PointerEvent | undefined;
   let tapped: PointerEvent | undefined;
+  let cancelRelease: (() => void) | undefined;
   const onCells = ({ target }: Event) =>
     (target as HTMLElement).id.startsWith("univer-sheet-main-canvas");
   const within = ({ target, clientX, clientY }: PointerEvent) => {
@@ -53,25 +55,50 @@ export function scrollByTouch(
   const far = (a: PointerEvent, b: PointerEvent, distance: number) =>
     Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) >= distance;
   const touched = (event: PointerEvent) => {
-    if (sent.has(event) || event.pointerType !== "touch") return;
-    const first = tapped;
-    tapped = undefined;
+    if (sent.has(event)) return;
+    if (event.pointerType !== "touch") {
+      tapped = pressed = undefined;
+      return;
+    }
+    if (event.type === "pointermove") {
+      if (pressed && far(event, pressed, SLACK)) tapped = pressed = undefined;
+      return;
+    }
     if (event.type === "pointerdown") {
-      tapped = first;
+      cancelRelease?.();
       pressed = event.isPrimary && onCells(event) ? event : undefined;
+      if (!pressed) tapped = undefined;
       return;
     }
-    if (event.type !== "pointerup" || !pressed || far(event, pressed, SLACK)) return;
+    const first = tapped;
+    const start = pressed;
+    tapped = pressed = undefined;
     if (
-      !first ||
-      event.timeStamp - first.timeStamp > DOUBLE.time ||
-      far(event, first, DOUBLE.distance)
-    ) {
-      tapped = event;
+      event.type !== "pointerup" ||
+      !start ||
+      event.pointerId !== start.pointerId ||
+      far(event, start, SLACK)
+    )
       return;
-    }
-    // The engine has to hear first that the finger was lifted.
-    setTimeout(open, 0, within(event), within(first));
+    // The press is what selects a cell. A finger may lift a few pixels away.
+    const previous =
+      first &&
+      first.target === start.target &&
+      start.timeStamp - first.timeStamp <= DOUBLE.time &&
+      !far(start, first, DOUBLE.distance)
+        ? within(first)
+        : undefined;
+    // Let the canvas hear the release first, including a tap relayed below.
+    // Stay inside the gesture so the keyboard can open on a phone.
+    const canvas = event.target as HTMLElement;
+    const at = within(start);
+    const released = () => {
+      cancelRelease = undefined;
+      if (!previous) tapped = start;
+      tap(at, previous);
+    };
+    canvas.addEventListener("pointerup", released, { once: true });
+    cancelRelease = () => canvas.removeEventListener("pointerup", released);
   };
   const by = (x: number, y: number, { clientX, clientY }: PointerEvent) =>
     wheel({ deltaX: x, deltaY: y, clientX, clientY });
@@ -138,7 +165,11 @@ export function scrollByTouch(
       return;
     }
     // A finger that stopped before it was lifted leaves the sheet where it is.
-    if (event.timeStamp - time > 5 * FRAME) return;
+    if (
+      event.timeStamp - time > 5 * FRAME ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
     const glide = () => {
       if (Math.hypot(speed.x, speed.y) < STOPPED) return;
       by(speed.x, speed.y, event);
@@ -149,7 +180,7 @@ export function scrollByTouch(
     frame = requestAnimationFrame(glide);
   };
   const on = { capture: true };
-  for (const type of ["pointerdown", "pointerup", "pointercancel"] as const)
+  for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const)
     container.addEventListener(type, touched, on);
   container.addEventListener("pointerdown", down, on);
   container.addEventListener("pointermove", move, on);
@@ -157,7 +188,8 @@ export function scrollByTouch(
   container.addEventListener("pointercancel", up, on);
   return () => {
     cancelAnimationFrame(frame);
-    for (const type of ["pointerdown", "pointerup", "pointercancel"] as const)
+    cancelRelease?.();
+    for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const)
       container.removeEventListener(type, touched, on);
     container.removeEventListener("pointerdown", down, on);
     container.removeEventListener("pointermove", move, on);

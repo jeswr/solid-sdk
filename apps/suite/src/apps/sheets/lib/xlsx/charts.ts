@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Charts, between a workbook's DrawingML and this app's chart settings. */
 import type { IWorksheetData } from "@univerjs/core";
@@ -105,10 +106,10 @@ const KINDS: Record<string, ChartSpec["type"]> = {
 function chartRange(series: Element[]) {
   let sheet: string | undefined;
   let box: Omit<ReturnType<typeof parseChartRange>, "sheet" | "a1"> | undefined;
-  let covered = 0;
-  const seen = new Set<string>();
-  let values: ReturnType<typeof parseChartRange> | undefined;
-  for (const item of series)
+  type Source = ReturnType<typeof parseChartRange>;
+  const parts: { index: number; part: string; range: Source }[] = [];
+  const values = new Map<number, Source>();
+  for (const [index, item] of series.entries())
     for (const part of ["tx", "cat", "xVal", "val", "yVal"]) {
       const formula = [...(kid(item, part)?.children ?? [])]
         .map((source) => kid(source, "f")?.textContent)
@@ -116,11 +117,9 @@ function chartRange(series: Element[]) {
       if (!formula) continue;
       const range = parseChartRange(formula);
       sheet ??= range.sheet;
-      if (range.sheet !== sheet) return undefined;
-      if (part === "val" || part === "yVal") values ??= range;
-      if (seen.has(range.a1)) continue;
-      seen.add(range.a1);
-      covered += (range.endRow - range.startRow + 1) * (range.endColumn - range.startColumn + 1);
+      if (!range.sheet || range.sheet !== sheet) return undefined;
+      parts.push({ index, part, range });
+      if (part === "val" || part === "yVal") values.set(index, range);
       box = {
         startRow: Math.min(box?.startRow ?? range.startRow, range.startRow),
         endRow: Math.max(box?.endRow ?? range.endRow, range.endRow),
@@ -128,26 +127,33 @@ function chartRange(series: Element[]) {
         endColumn: Math.max(box?.endColumn ?? range.endColumn, range.endColumn),
       };
     }
-  if (!box || !values || sheet === undefined) return undefined;
-  const area = (box.endRow - box.startRow + 1) * (box.endColumn - box.startColumn + 1);
-  // Only the corner between the names and the labels may be left over.
-  if (area - covered > 1) return undefined;
-  const byRows = values.startRow === values.endRow && values.startColumn !== values.endColumn;
+  const first = values.get(0);
+  if (!box || !first || values.size !== series.length) return undefined;
+  const byRows = first.startRow === first.endRow && first.startColumn !== first.endColumn;
+  const lastSeries = byRows ? box.endRow : box.endColumn;
+  const lastPoint = byRows ? box.endColumn : box.endRow;
+  // The rectangle can contain values outside the original series. Check the actual
+  // coordinates after detecting headers, including the names and the shared labels.
+  const matches = (points: number) =>
+    parts.every(({ index, part, range }) => {
+      const shared = part === "cat" || part === "xVal";
+      const at = lastSeries - series.length + (shared ? 0 : index + 1);
+      const start = lastPoint - points + (part === "tx" ? 0 : 1);
+      const end = part === "tx" ? start : lastPoint;
+      const [r1, c1, r2, c2] = byRows ? [at, start, at, end] : [start, at, end, at];
+      return (
+        range.startRow === r1 &&
+        range.startColumn === c1 &&
+        range.endRow === r2 &&
+        range.endColumn === c2
+      );
+    });
   return {
     sheet,
     a1: `${cellRef(box.startRow, box.startColumn)}:${cellRef(box.endRow, box.endColumn)}`,
     series: byRows ? ("rows" as const) : ("columns" as const),
+    matches,
   };
-}
-
-/** Whether one line follows the columns in the cells too, which is how this app tells them apart. */
-function lastIsLine(series: Element[], lines: number): boolean {
-  const starts = series.map((item) => {
-    const range = parseChartRange(kid(item, "val", "numRef", "f")?.textContent ?? "");
-    return range.startRow + range.startColumn;
-  });
-  const last = starts.pop() as number;
-  return lines === 1 && starts.length > 0 && starts.every((start) => start < last);
 }
 
 /** Whether a series has one straight trend line, with nothing else asked of it. */
@@ -189,8 +195,7 @@ export function readChart(
     if (type === "column" && val(kid(plot, "barDir")) === "bar") type = "bar";
     const series = plots.flatMap((each) => kids(each, "ser"));
     const source = chartRange(series);
-    if (type === "combo" && !lastIsLine(series, kids(line as Element, "ser").length))
-      return undefined;
+    if (line && (kids(line, "ser").length !== 1 || series.length < 2)) return undefined;
     const sheetId = sheetIds.get(source?.sheet?.toLowerCase() ?? "");
     if (!source || !sheetId) return undefined;
     const title = [...(kid(chart, "title")?.getElementsByTagNameNS(DRAWING, "t") ?? [])]
@@ -207,8 +212,12 @@ export function readChart(
     };
     const grouping = val(kid(plot, "grouping"));
     if (/stacked/i.test(grouping) && canStack(type)) spec.stacked = true;
-    const drawn = chartData(spec, specValues(snapshot, spec)).series.length;
-    if (drawn !== series.length + (type === "scatter" ? 1 : 0)) return undefined;
+    const drawn = chartData(spec, specValues(snapshot, spec));
+    if (
+      drawn.series.length !== series.length + (type === "scatter" ? 1 : 0) ||
+      !source.matches(drawn.labels.length)
+    )
+      return undefined;
     const trends = series.flatMap((item) => kids(item, "trendline"));
     if (canTrend(type) && trends.length && series.every(plainTrend)) spec.trend = true;
     else if (trends.length) changed("Some charts lost their trend lines");

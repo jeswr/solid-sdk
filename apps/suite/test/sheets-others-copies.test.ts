@@ -1,10 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { openLocalMirror } from "@jeswr/y-solid/local";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { Doc } from "yjs";
+import { Doc, encodeStateAsUpdate } from "yjs";
 import {
+  clearCopiedEdits,
+  clearSentCopy,
   forgetOthersWorkbooks,
   showUnsentEdits,
 } from "../src/apps/sheets/lib/collaboration/device-copies";
@@ -427,4 +430,238 @@ it("opens the grid on the edit log once someone else's spreadsheet has its first
   const stored = await here.alice.service.open(here.book.container);
   expect(JSON.stringify(stored.snapshot)).toContain("Bob was here");
   await editor.unmount();
+});
+
+it("keeping one copy retains a later pending edit from a second tab", async () => {
+  const here = await shared();
+  await strand(here);
+  const { service, opened } = await here.visit();
+  const first = await here.collaborate(service, opened.snapshot, true);
+  expect(first.unsent).toBe(true);
+  const id = opened.snapshot.id as string;
+  const tab = new Doc();
+  const second = await openLocalMirror(workbookMirrorName(BOB.webId, here.book.container, id), tab);
+  write({ doc: tab } as WorkbookCollaboration, "Later edit on this device");
+  await second.destroy();
+  tab.destroy();
+  await service.dropUnsent?.(here.book.container);
+  const again = await here.collaborate(service, opened.snapshot, true);
+  try {
+    expect(again.unsent).toBe(true);
+    expect(shown(again)).toContain("Later edit on this device");
+  } finally {
+    await again.destroy();
+  }
+});
+
+it("defers clearing a sent copy while another editor can append to it", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const active = await here.collaborate(service, opened.snapshot);
+  try {
+    await active.flush();
+    expect(await clearSentCopy(BOB.webId, here.book.container)).toBe(false);
+    expect(active.localMirrorUnavailable).toBe(false);
+  } finally {
+    await active.destroy();
+  }
+  expect(await clearSentCopy(BOB.webId, here.book.container)).toBe(true);
+});
+
+it("retains pending edits if a copy fails or access changes before the reply", async () => {
+  const here = await shared();
+  await strand(here);
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  const id = here.book.container;
+  await expect(service.dropUnsent?.(id, Promise.reject(new Error("Failed")))).rejects.toThrow(
+    "Failed",
+  );
+  await viewer.destroy();
+  await service.dropUnsent?.(id);
+  const still = await here.collaborate(service, opened.snapshot, true);
+  expect(still.unsent).toBe(true);
+  const pending = service.dropUnsent?.(id, Promise.resolve(opened));
+  still.readOnly = false;
+  await pending;
+  still.readOnly = true;
+  await still.destroy();
+  const again = await here.collaborate(service, opened.snapshot, true);
+  expect(again.unsent).toBe(true);
+  await again.destroy();
+});
+
+it("keeps a refused save pending even when its listener locks the editor straight away", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const log = await here.collaborate(service, opened.snapshot);
+  here.access.writes = false;
+  log.onRefused(() => {
+    log.readOnly = true;
+  });
+  write(log, "Save in a separate copy");
+  await expect(log.flush()).rejects.toMatchObject({ status: 403 });
+  expect(log.readOnly).toBe(true);
+  // The owner can make the workbook writable before the editor has rechecked it.
+  here.access.writes = true;
+  here.writes.length = 0;
+  await expect(
+    service.save(opened.container, opened.snapshot, opened.version),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(here.writes).toEqual([]);
+  await service.dropUnsent?.(opened.container, Promise.resolve(opened));
+  await expect(
+    service.save(opened.container, opened.snapshot, opened.version),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(here.writes).toEqual([]);
+  const again = await here.collaborate(service, opened.snapshot, true);
+  expect(again.unsent).toBe(false);
+  await again.destroy();
+});
+
+it.each([
+  "abort",
+  "newer key",
+] as const)("retains edits and metadata when acknowledgement encounters %s", async (event) => {
+  const account = BOB.webId;
+  const workbook = "https://pod.example/workbook/";
+  const id = "instance";
+  const name = workbookMirrorName(account, workbook, id);
+  const doc = new Doc();
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const mirror = await openLocalMirror(name, doc);
+  doc.getText("text").insert(0, "My notes");
+  await mirror.set("pending", 1);
+  const state = encodeStateAsUpdate(doc);
+  const database = mirror.db as IDBDatabase;
+  const prototype = Object.getPrototypeOf(database) as IDBDatabase;
+  const transaction = prototype.transaction;
+  const spy = vi.spyOn(prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args
+  ) {
+    if (
+      this.name === name &&
+      Array.isArray(args[0]) &&
+      args[0].includes("custom") &&
+      args[1] === "readwrite"
+    ) {
+      if (event === "abort") {
+        const tx = transaction.apply(this, args);
+        queueMicrotask(() => tx.abort());
+        return tx;
+      }
+      transaction.apply(this, args).objectStore("updates").put(state, "next");
+    }
+    return transaction.apply(this, args);
+  });
+  try {
+    const result = clearCopiedEdits(account, workbook, id, state);
+    if (event === "abort") await expect(result).rejects.toBeNull();
+    else expect(await result).toBe(false);
+    expect(await mirror.get("pending")).toBe(1);
+    expect(
+      await new Promise<number>((resolve) => {
+        const request = database.transaction("updates").objectStore("updates").count();
+        request.onsuccess = () => resolve(request.result);
+      }),
+    ).toBeGreaterThan(0);
+  } finally {
+    spy.mockRestore();
+    await mirror.destroy();
+    doc.destroy();
+  }
+});
+
+it("keeps the original edits when the folder for a new copy has other readers", async () => {
+  const { PrivateContainerError } = await import("../src/lib/private-container-error");
+  const { toast } = await import("@jeswr/suite-ui");
+  const here = await shared();
+  await strand(here);
+  const editor = await openEditor(here);
+  const access = new PrivateContainerError("Sheets");
+  const message = vi.spyOn(toast, "error");
+  const create = vi.spyOn(mocks.service as WorkbookService, "create").mockRejectedValueOnce(access);
+  try {
+    await act(() =>
+      vi.waitFor(() => expect(labelled("Keep my changes as a copy")?.disabled).toBe(false)),
+    );
+    await click(labelled("Keep my changes as a copy") as HTMLButtonElement);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ copy: true }));
+    expect(message).toHaveBeenCalledWith(access.message);
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(labelled("Keep my changes as a copy")).toBeTruthy();
+  } finally {
+    message.mockRestore();
+    await editor.unmount();
+  }
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  try {
+    expect(viewer.unsent).toBe(true);
+    expect(shown(viewer)).toContain("Bob's last words");
+  } finally {
+    await viewer.destroy();
+  }
+});
+
+it("keeps a registered copy belonging to a different account during sign-out", async () => {
+  const here = await shared();
+  const root = workbookMirrorName(BOB.webId, here.book.container);
+  const other = workbookMirrorName("another", here.book.container, "next");
+  const doc = new Doc();
+  const registry = await openLocalMirror(root, doc);
+  await registry.set("activeMirror", other);
+  await registry.destroy();
+  doc.destroy();
+  const next = new Doc();
+  const copy = await openLocalMirror(other, next);
+  await copy.destroy();
+  next.destroy();
+  rememberWorkbook(BOB.webId, here.book.container, "Table");
+  await forgetOthersWorkbooks(BOB);
+  expect(await names()).toContain(other);
+  expect(await names()).toContain(root);
+  expect(openedWorkbooks(BOB.webId)).toHaveLength(1);
+});
+
+it.each([
+  true,
+  false,
+])("preserves unfamiliar device metadata at sign-out (registry %s)", async (registry) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  await writer.destroy();
+  const name = workbookMirrorName(
+    BOB.webId,
+    here.book.container,
+    registry ? undefined : (opened.snapshot.id as string),
+  );
+  const doc = new Doc();
+  const mirror = await openLocalMirror(name, doc);
+  await mirror.set("newer-note", "Still here");
+  await mirror.destroy();
+  doc.destroy();
+  expect(await clearSentCopy(BOB.webId, here.book.container)).toBe(false);
+  const again = new Doc();
+  const reader = await openLocalMirror(name, again);
+  expect(await reader.get("newer-note")).toBe("Still here");
+  await reader.destroy();
+  again.destroy();
+});
+
+it("waits for the pending flag before clearing another person's workbook", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  await writer.destroy();
+  const name = workbookMirrorName(BOB.webId, here.book.container, opened.snapshot.id as string);
+  const doc = new Doc();
+  const mirror = await openLocalMirror(name, doc);
+  await mirror.set("pending", 1);
+  await mirror.destroy();
+  doc.destroy();
+  expect(await clearSentCopy(BOB.webId, here.book.container)).toBe(false);
+  expect(await names()).toContain(name);
 });

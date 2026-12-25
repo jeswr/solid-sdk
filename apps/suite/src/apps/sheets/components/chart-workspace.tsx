@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -23,7 +24,9 @@ import {
   type ChartSpec,
   canStack,
   canTrend,
+  chartRoom,
   chartSpecSchema,
+  chartStored,
   chartTypeName,
   chartTypes,
   readCharts,
@@ -132,6 +135,7 @@ export function ChartWorkspace({
   const [current, setCurrent] = useState(snapshot);
   const [draft, setDraft] = useState<ChartSpec>();
   const openedSource = useRef<ChartSpec | undefined>(undefined);
+  const sourceWhenTyping = useRef<ChartSpec | undefined>(undefined);
   const [inserting, setInserting] = useState(false);
   const [error, setError] = useState("");
   const insert = useRef<HTMLButtonElement>(null);
@@ -156,6 +160,7 @@ export function ChartWorkspace({
   }, [draftId, open]);
   const { charts } = useMemo(() => readCharts(current), [current]);
   const count = charts.length;
+  const room = chartRoom(current);
   const view = useMemo(() => engine?.view?.(), [engine]);
   /** The chart to bring on screen next. */
   const [wanted, setWanted] = useState<string>();
@@ -166,10 +171,18 @@ export function ChartWorkspace({
     insert.current?.focus();
   };
   /** The charts as they are now: somebody else may have changed them a moment ago. */
-  const live = () => readCharts(engine?.peek?.() ?? engine?.snapshot() ?? current).charts;
-  const store = (next: ChartSpec[]) => {
+  const latestBook = () => engine?.peek?.() ?? engine?.snapshot() ?? current;
+  const undo = useRef(new Set<() => void>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: undo belongs to one writable grid
+  useEffect(() => {
+    const pending = undo.current;
+    return () => {
+      for (const stop of pending) stop();
+    };
+  }, [engine, readOnly]);
+  const store = (next: ChartSpec[], previous?: Snapshot["charts"]) => {
     if (readOnly || !engine?.setCharts) return false;
-    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next);
+    const updated = withCharts(engine.peek?.() ?? engine.snapshot(), next, previous);
     engine.setCharts(updated.charts);
     setCurrent(updated);
     return true;
@@ -180,16 +193,28 @@ export function ChartWorkspace({
     return stored;
   };
   const remove = (spec: ChartSpec) => {
-    const all = live();
-    const kept = all.filter((chart) => chart.id !== spec.id);
-    if (kept.length === all.length || !persist(kept)) return;
+    const latest = latestBook();
+    const previous = latest.charts;
+    const all = readCharts(latest).charts;
+    const original = all.find(({ id }) => id === spec.id);
+    if (JSON.stringify(original) !== JSON.stringify(spec)) {
+      setCurrent(latest);
+      const message = "This chart changed. Check it again before deleting it.";
+      if (open) setError(message);
+      else toast.error(message);
+      return;
+    }
+    if (!persist(all.filter((chart) => chart.id !== spec.id))) return;
     if (!open) engine?.focus?.();
     // Undo puts it back beside its cells, wherever rows and columns have taken them.
-    let chart = all.find(({ id: old }) => old === spec.id) as ChartSpec;
+    let chart = spec;
     const unsubscribe = engine?.onStructure?.((edit) => {
       chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
     });
-    const stop = () => unsubscribe?.();
+    const stop = () => {
+      if (undo.current.delete(stop)) unsubscribe?.();
+    };
+    undo.current.add(stop);
     toast(`Deleted ${spec.title ? `“${spec.title}”` : "the chart"}`, {
       duration: 8000,
       onAutoClose: stop,
@@ -197,9 +222,16 @@ export function ChartWorkspace({
       action: {
         label: "Undo",
         onClick: () => {
-          const now = live();
-          if (!now.some(({ id: other }) => other === spec.id)) store([...now, chart]);
+          if (!undo.current.has(stop)) return;
           stop();
+          const latest = latestBook();
+          const now = readCharts(latest).charts;
+          if (chartStored(latest, spec.id)) return;
+          if (!chartRoom(latest)) {
+            toast.error("There’s no room to put the chart back.");
+            return;
+          }
+          store([...now, chart], previous);
         },
       },
     });
@@ -259,9 +291,22 @@ export function ChartWorkspace({
       readOnly={readOnly}
       wanted={wanted}
       onFound={found}
-      onPlace={(id, place) =>
-        store(live().map((chart) => (chart.id === id ? { ...chart, place } : chart)))
-      }
+      onPlace={(expected, place) => {
+        const book = latestBook();
+        const all = readCharts(book).charts;
+        const current = all.find((chart) => chart.id === expected.id);
+        // A drag or Undo can span another person's move or resize. Unrelated
+        // changes to the title, data or appearance stay on the live chart.
+        if (
+          current?.sheetId !== expected.sheetId ||
+          JSON.stringify(current.place) !== JSON.stringify(expected.place)
+        ) {
+          setCurrent(book);
+          toast.error("The chart changed. Check its position and try again.");
+          return false;
+        }
+        return store(all.map((chart) => (chart === current ? { ...chart, place } : chart)));
+      }}
       onEdit={(spec) => {
         edit(spec);
         onOpen?.();
@@ -278,7 +323,7 @@ export function ChartWorkspace({
           ref={insert}
           variant="outline"
           size="sm"
-          disabled={readOnly || !engine?.setCharts || charts.length >= 100}
+          disabled={readOnly || !engine?.setCharts || room === 0}
           onClick={start}
         >
           Insert chart
@@ -299,9 +344,11 @@ export function ChartWorkspace({
           <div className="sht-panel-empty">
             <BarChart3 aria-hidden="true" />
             <p>
-              {readOnly
-                ? "This spreadsheet has no charts."
-                : "Select the cells to plot, then insert a chart. It updates as the cells change."}
+              {!room
+                ? "These charts need a newer version of Sheets."
+                : readOnly
+                  ? "This spreadsheet has no charts."
+                  : "Select the cells to plot, then insert a chart. It updates as the cells change."}
             </p>
           </div>
         )}
@@ -313,6 +360,32 @@ export function ChartWorkspace({
                 const latest = engine?.snapshot() ?? current;
                 const latestCharts = readCharts(latest).charts;
                 const live = latestCharts.find((chart) => chart.id === draft.id);
+                if (inserting && !chartRoom(latest)) {
+                  setError("There's no room for another chart. A spreadsheet holds up to 100.");
+                  return;
+                }
+                const initial = openedSource.current;
+                if (!inserting && !live) {
+                  setCurrent(latest);
+                  setError("This chart was removed. You can still copy your title or range.");
+                  return;
+                }
+                if (
+                  !inserting &&
+                  live &&
+                  initial &&
+                  ((draft.range !== initial.range &&
+                    (live.sheetId !== initial.sheetId ||
+                      live.range !== sourceWhenTyping.current?.range)) ||
+                    ["title", "legend", "type", "series", "stacked", "trend"].some(
+                      (key) => initial[key as keyof ChartSpec] !== live[key as keyof ChartSpec],
+                    ))
+                ) {
+                  setError(
+                    "This chart changed while you were editing. Copy your changes, then reopen the chart.",
+                  );
+                  return;
+                }
                 // Untouched sources follow structural edits made while this editor is open.
                 const source =
                   !inserting && draft.range === openedSource.current?.range && live ? live : draft;
@@ -384,6 +457,10 @@ export function ChartWorkspace({
                 aria-invalid={!!error}
                 aria-describedby={error ? `${id}-error` : undefined}
                 onChange={(event) => {
+                  // A change before the person starts typing can be intentional.
+                  // A source that moves while they type must not be overwritten.
+                  if (!inserting && draft.range === openedSource.current?.range)
+                    sourceWhenTyping.current = charts.find((chart) => chart.id === draft.id);
                   setDraft({ ...draft, range: event.target.value });
                   setError("");
                 }}
@@ -445,7 +522,11 @@ export function ChartWorkspace({
                   Cancel
                 </Button>
                 {!inserting && (
-                  <Button type="button" variant="destructive" onClick={() => remove(draft)}>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => remove(openedSource.current as ChartSpec)}
+                  >
                     Delete chart
                   </Button>
                 )}

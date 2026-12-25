@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -8,7 +9,10 @@ The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/
 projections on the active pod.
 The demo session uses the same service against the browser's persistent demo pod.
 
-The editor has one header (back, name, save state, comments, charts, Share), one row of menus
+The editor header has the app icon, name, star, save state, comments, charts and Share.
+The star for your own workbook uses the same preference as Drive. On a phone it is in File.
+The time beside the saved message on a wide screen comes from the last acknowledged save.
+Below the title are the menus
 (File, Edit, View, Insert, Format, Data, Help) and the suite's own toolbar
 (`components/sheet-toolbar.tsx`; Univer's is off). Below 1024 px the menus fold into one Menu
 button. On a computer, tools that don't fit move into "More tools"; on a phone the bar scrolls
@@ -50,7 +54,9 @@ offset into that cell, and its size; inserted and deleted rows and columns move 
 without a place (older workbooks) gets a free one beside its cells, which is saved only when
 somebody moves or sizes it: opening a workbook never writes. Charts scroll under frozen rows and
 columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
-download as a PNG. Someone who can only view a workbook can download charts and no more. Deleting
+export as a PNG. The chart menu offers “Copy as picture” and “Download as picture” to viewers
+and editors alike. Both draw the same title, plot and wrapped legend in the current theme.
+Browsers that block clipboard access can still download the file. Deleting
 a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
 from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
 the selected cells, where it extends the selection.
@@ -62,8 +68,9 @@ edit the file may edit all of it. The currency button uses the money of the read
 Typing a formula suggests the commonest functions first. Tab and Enter take the suggestion at once,
 also before the engine has drawn its list (`lib/engine/complete.ts`).
 
-Phones have Undo and Redo in the header row and the totals of the selected cells under the sheet,
-as wide screens do.
+On phones Undo and Redo are within reach beside the other tools. Double-tap a cell to
+edit its contents, or use the formula bar. A single tap selects the cell. The totals of
+selected cells appear under the sheet as on a wide screen.
 
 Univer holds what is typed in a cell until Enter or a press on another cell.
 `hooks/use-keep-typing.ts` puts it in the workbook, and starts saving it, as soon as a press or
@@ -105,7 +112,8 @@ the whole table around the selection; "Only these cells" says that the cells bes
 where they are. Rows at the bottom whose formulas add up the rows above stay there. Moved
 formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the
 dialog counts formulas elsewhere that read rows which move. Numbers saved without a cell type
-sort as numbers. Univer's own sort commands open
+sort as numbers. A value such as “12 boxes” stays text. A changed selection or table asks
+you to check the range before sorting. Univer's own sort commands open
 the same dialog. A sort is one undo step, and closing the dialog returns focus to the cells.
 The menu also creates/removes a range filter and clears its criteria. A filter has no key of its
 own: Ctrl+Shift+L aligns left, as in Google Sheets.
@@ -114,10 +122,23 @@ in `workbook.json`; CSV exports and JSON-LD column inference always include ever
 Sorting changes cell contents, so comment anchors, drafts and chart source addresses stay
 fixed. Filtered rows remain present and never enter the row-deletion pipeline.
 
+Data → Filter views creates a personal filter over a range on this sheet. Up to eight
+conditions must all hold. The first row can be headings. Only this grid asks Univer to
+hide rows, alongside any ordinary filter. Applying or closing a view leaves every cell,
+shared filter, saved file, CSV and undo history alone. Calculations such as `SUBTOTAL`
+still use the workbook filter and manually hidden rows. Values are checked again as edits
+arrive. A structural change closes the view so the range can be checked again. Temporary
+views work offline and without device storage. A named view is saved only on request in a
+separate local storage entry for this account, workbook instance and sheet. It lasts until sign-out.
+A second tab can use the saved view without changing what the first tab shows.
+
 File → Print and Ctrl/Cmd+P open a window with the pages as they will print
 (`components/print-workbook.tsx`); its `actions` ref lets a toolbar button open it too. It prints
 this sheet, every visible sheet or the selected cells, on A4, Letter, A3 or Legal, and the choices
-last until the page is closed. Printing is the browser's own, whose "Save as PDF" keeps text as
+last until the page is closed. Choose Custom under Margins for individual top, bottom,
+left and right distances in millimetres. Either decimal separator works. Preview and
+printing use the same distances and check the space left on the chosen paper, including
+when the orientation changes. Printing is the browser's own, whose "Save as PDF" keeps text as
 text. `engine.shown()` (`lib/engine/shown.ts`) gives each cell as the engine shows it, with number
 formats, conditional formats and validation worked out, and `lib/print/` splits the sheet into
 pages and says what goes where on each, with no DOM. `components/print-page.tsx` draws a page:
@@ -232,10 +253,18 @@ Unknown permission hints allow editing until a save supplies a definitive respon
 Existing local edits remain available to download or copy after write access is lost.
 Reopening view-only preserves their pending queue and unload warning across repeated navigation.
 Reopening after Write is restored unlocks those edits and resumes saves when online.
+A refused list drops cached titles for this account. A refusal from the edit log or the
+check for a replacement workbook stops background writes, including on reconnect. A new
+Write grant resumes the pending queue through the session that obtained that grant.
+“Keep my changes as a copy” waits for the new workbook to save and checks that this
+writer still has the same edits. It clears only the copied instance's updates, in a
+transaction that verifies every one is covered. A later edit, including one from a
+different tab, stays on the device. Browsers with Web Locks coordinate this cleanup
+and sign-out with all open editors of this account's copy.
 
 At phone widths there is the Menu button, a toolbar that scrolls sideways, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
-keeps the menu, Comments and Share, and truncates long titles and save messages beside them.
+keeps the menu and Share in reach. The save state has its own line below the title.
 
 The list and editor chrome use native links, labelled controls and suite dialogs. The grid
 is engine-rendered: canvas cell contents and cell navigation are not fully exposed to screen
@@ -375,7 +404,8 @@ View-only users get Column stats and Named ranges, which write nothing for them.
 A formula that fills several cells saves only its own cell. `forgetSpillResults` has the engine work
 such formulas out again on opening, without a save, and `withSpills` fills the cells in for
 downloads and charts. The list has no engine, so it asks the person to open such a workbook to
-download it (`lacksFilled`).
+download it (`lacksFilled`). This check includes formulas that refer to named ranges.
+Add any new function that can return multiple cells to `mayFill` in `lib/data/spills.ts`.
 
 ## Collaboration
 
@@ -506,6 +536,9 @@ from undo history, after write access is lost.
 entries: [...] }`. Zod validates the collection and each entry on save/load; invalid entries
 (including unknown versions, duplicate IDs, and missing/out-of-bounds sources) are ignored
 and reported as content-free console warnings. Legacy snapshots need no migration.
+Saving known charts retains extra fields and unrecognised chart kinds in the same
+collection. A newer collection version is preserved as a whole. Its charts cannot be
+edited here. The editor checks for changes made elsewhere before it accepts a draft.
 Row/column mutations shift chart sources during forward edits, undo and redo, including charts
 created after a command. Deletions record the current source and its revision before each replay,
 including redo. Undo restores that range, and the chart's place if nobody has moved it since, only while the revision is unchanged; manual sheet or
@@ -517,7 +550,9 @@ independent of the rendering budget: ranges above 10,000 cells remain saved and 
 Chart controls and the adapter also block chart changes while comments load.
 Charts follow the existing guarded autosave and conflict flow. Excel downloads
 include charts, and an uploaded Excel file's charts are kept when this app can draw them the same
-way (`lib/xlsx/README.md`).
+way (`lib/xlsx/README.md`). Sheets checks the cells used for each series, name and
+label after detecting headers. If, for example, a line stops a row before the columns,
+the import lists that chart among those left out.
 
 
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
@@ -563,7 +598,11 @@ seven days old, deleted only against its strong ETag. A pod that reports no `Las
 keeps them.
 
 File > Version history opens a side panel (a dialog on phones) with independent read-only engine
-previews, charts included.
+previews, charts included. Changed cells are marked against the current sheet. View →
+Show edit history reads earlier versions in batches for the selected address on the same
+sheet. It shows entered formulas, distinguishes filled formulas from their results and
+keeps the entered number when display rounding would obscure it. This history covers
+saved versions at that address. Moving rows can change which data occupies it.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
 versions, restore after confirmation, and delete a version (named ones are never cleaned
 up) after confirmation: its sidecar first against the listed ETag, so a rename elsewhere
@@ -599,6 +638,27 @@ hidden element that takes the typing. The engine also takes focus back from its 
 Ctrl+Alt+Shift+R read the heading of the active cell's column and row. `names.ts` names the
 controls that Univer leaves without a name.
 
+## Answers from Forms
+
+“Open in Sheets” in Forms creates a separate spreadsheet from the page of answers on
+screen. Sheets checks that the destination folder is private and uses a random workbook
+address. The same check runs before making a copy from the editor, the list or version history.
+It leaves access rules alone. If the check fails, the original and pending changes stay in place.
+
+In any of your own editable spreadsheets, Data → Form answers lets you choose one of
+your own forms. Data → Refresh form answers opens its preview again. The local
+file name under your Forms folder is the only link stored on the sheet. A sheet cannot
+supply a host or a path. Opening a spreadsheet alone never requests answers.
+
+The preview reads all pages, checks for a changing list and reports unreadable answers
+and unavailable marks. Review answers in Forms opens the source in a new browser tab
+before you decide whether to add them. Anyone with access to the
+spreadsheet can read the resulting cells. Text, including leading zeroes and formula-like
+answers, stays text. Times are UTC, senders are unverified and files are names only.
+Refresh compares the actual cells. Unchanged answers open the existing sheet. Changed
+answers go in a new tab so that the previous sheet, notes and collaborators’ edits stay
+intact. Earlier copies remain even after an answer is removed from Forms.
+
 ## Import, export and offline copies
 
 CSV import (the editor's File → Import CSV, the sidebar's Import file and
@@ -609,10 +669,11 @@ file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict re
 with the delimiter used most in the first record, and are padded to a rectangle. When that
 record has semicolons and every comma sits between two digits (`1,5;2,5`, a headerless export
 with decimal commas), semicolon is the delimiter. Where most
-values of a column are numbers they become number cells that look as they are written (`4.50`,
-`1,200`), and other words between them, such as N/A, stay text. A column stays text as a whole
-when it holds a number that would lose something or can't be read for sure: leading zeros, more
-than 15 digits, `1,5`, `£5`, `(5.00)`, or versions such as `1.9` and `1.10`. Dates written year
+values in a column are numbers they become number cells that look as they are written
+(`4.50`, for example). Words such as N/A stay text. A value like `1,200` stays text unless the
+column also contains clear thousands groups such as `1,200.50` or `1,200,000`. A column stays
+text if it contains ambiguous numbers or numbers that would lose information. Examples include
+leading zeroes, more than 15 digits, `1,5`, `£5`, `(5.00)`, or versions such as `1.9` and `1.10`. Dates written year
 first become dates; `05/01/2026` stays text, as the file doesn't say which number is the month.
 Columns of `true`/`false` or `TRUE`/`FALSE` become booleans. A heading above the values and
 formula-looking fields stay text. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
@@ -658,3 +719,9 @@ copies, and the collaborative mirror (`suite.sheets.workbook:`) unless it holds 
 not have reached the pod: that one stays for the account and the sign-out notice counts it. For
 other people's workbooks, sign-out also removes them from the list of those opened
 (`forgetOthersWorkbooks`), except for one that holds edits never sent.
+A stored pointer must name an instance of the same account and workbook before Sheets
+will use it to retire or delete a copy. Automatic cleanup keeps workbooks with unfamiliar
+stores, keys or a pending flag. It checks again after counting and waits for open copies
+on this device to close before removing saved data. Signing out also stops workbooks
+still opening. An interrupted open leaves recovered edits unconfirmed until an upload
+succeeds, including edits that depend on changes yet to arrive.

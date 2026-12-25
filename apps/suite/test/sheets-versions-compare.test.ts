@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -101,5 +102,79 @@ it("does not count the results of a dragged formula as changes of their own", ()
     "A1",
     "A2",
     "B2",
+  ]);
+});
+
+it("distinguishes values that look alike, including literal formula text", () => {
+  const row = (...values: unknown[]) => book({ A: { 0: { ...values } } });
+  const decimal = (v: number) => ({ v, s: { n: { pattern: "0" } } });
+  const before = row({ v: 1 }, { v: 1 }, { v: "=A1" }, decimal(1.1), { v: "1" });
+  const after = row({ t: 3, v: 1 }, { v: "1" }, { f: "=A1" }, decimal(1.2), { v: "1", t: 1 });
+  expect(changedCells(before, after).map(describeChange)).toEqual([
+    "1, now TRUE",
+    "1, now 1 (text)",
+    "=A1 (text), now =A1",
+    "1.1, now 1.2",
+  ]);
+});
+
+it("keeps readable cells beside malformed row and column entries", () => {
+  const broken = {
+    sheets: {
+      A: {
+        cellData: {
+          bad: { 0: { v: 8 } },
+          1: null,
+          2: {
+            "-1": { v: 3 },
+            0: { p: { body: { dataStream: 7 } }, v: "kept" },
+            1: { v: { toString: true } },
+            2: { f: 5, v: 4 },
+          },
+        },
+      },
+    },
+  } as unknown as Snapshot;
+  expect(changedCells(broken, {}).map(({ cell, before }) => [cell, before])).toEqual([
+    ["A3", "kept"],
+    ["C3", "4"],
+  ]);
+});
+
+it("offers navigation only to visible rows and columns of the earlier version", () => {
+  const version = {
+    sheets: {
+      s: {
+        name: "Sheet",
+        rowData: { 0: { hd: 1 } },
+        columnData: { 1: { hd: 1 } },
+        cellData: { 0: { 0: { v: 1 } }, 1: { 0: { v: 2 }, 1: { v: 3 } } },
+      },
+    },
+  };
+  expect(changedCells(version, {}).map(({ cell, visible }) => [cell, visible])).toEqual([
+    ["A1", false],
+    ["A2", true],
+    ["B2", false],
+  ]);
+});
+
+it("reads only the workbook’s own sheets and well-formed entries in their order", () => {
+  const now = {
+    sheetOrder: [{ toString: 0 }, 4, "constructor"],
+    sheets: { constructor: { cellData: { 0: { 0: { v: 1 } } } } },
+  };
+  expect(changedCells({}, now)).toMatchObject([{ sheetId: "constructor", visible: false }]);
+});
+
+it("labels rich text that has the same letters as a formula, number or tick", () => {
+  const rich = (s: string) => ({ p: { body: { dataStream: `${s}\r\n` } } });
+  const row = (...values: unknown[]) => book({ A: { 0: { ...values } } });
+  const before = row(rich("1"), rich("=A2"), rich("TRUE"), rich("1"));
+  const after = row({ v: 1 }, { f: "=A2" }, { v: 1, t: 3 }, { v: "1" });
+  expect(changedCells(before, after).map(describeChange)).toEqual([
+    "1 (text), now 1",
+    "=A2 (text), now =A2",
+    "TRUE (text), now TRUE",
   ]);
 });

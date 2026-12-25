@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { Snapshot } from "../contract";
 import { columnToIndex } from "../refs/notation";
-import { cellText, sheetsOf } from "./compare";
+import { cellText, entryAt, sheetsOf } from "./compare";
 import type { SheetVersion, VersionHistory } from "./index";
 
 export interface CellPlace {
@@ -10,19 +11,34 @@ export interface CellPlace {
   cell: string;
 }
 /** What the cell said in one version: undefined where that version had no such sheet. */
+interface Reading {
+  said: string | undefined;
+  /** The unrounded number when a format would hide an edit. */
+  entered?: string;
+}
 export type CellSaying =
-  | { version: SheetVersion; said: string | undefined }
+  | (Reading & { version: SheetVersion })
   | { version: SheetVersion; failed: true };
 
 export const firstCell = (range: string): string => range.replace(/:.*$/, "").replaceAll("$", "");
 
 /** What a cell says in a workbook; undefined when the workbook has no such sheet. */
-export function cellIn(book: Snapshot, { sheetId, cell }: CellPlace): string | undefined {
-  const sheet = sheetsOf(book)[sheetId];
-  if (!sheet) return undefined;
+function reading(book: Snapshot, { sheetId, cell }: CellPlace): Reading {
+  const sheets = sheetsOf(book);
+  const sheet = Object.hasOwn(sheets, sheetId) ? sheets[sheetId] : undefined;
+  if (!sheet) return { said: undefined };
   const [, letters, row] = /^([A-Za-z]+)([1-9]\d*)$/.exec(firstCell(cell)) ?? [];
-  if (!letters) return "";
-  return cellText(sheet.cellData?.[String(Number(row) - 1)]?.[columnToIndex(letters) - 1], book);
+  if (!letters) return { said: "" };
+  const entry = entryAt(sheet, Number(row) - 1, columnToIndex(letters) - 1);
+  const said = cellText(entry, book);
+  if (typeof entry?.v === "number" && !entry.f && entry.t !== 3 && said !== String(entry.v))
+    return { said, entered: String(entry.v) };
+  return { said };
+}
+
+export function cellIn(book: Snapshot, place: CellPlace): string | undefined {
+  const { said, entered } = reading(book, place);
+  return entered ? `${said} (${entered})`.trim() : said;
 }
 
 /**
@@ -39,7 +55,7 @@ export async function readCell(
   for (const version of versions) {
     let saying: CellSaying;
     try {
-      saying = { version, said: cellIn(await history.load(version.url), place) };
+      saying = { version, ...reading(await history.load(version.url), place) };
     } catch {
       saying = { version, failed: true };
     }
@@ -53,5 +69,5 @@ export function changedHere(sayings: readonly CellSaying[], index: number): bool
   const here = sayings[index];
   const older = sayings.slice(index + 1).find((saying) => !("failed" in saying));
   if (!here || !older || "failed" in here || "failed" in older) return false;
-  return here.said !== older.said;
+  return (here.entered ?? here.said) !== (older.entered ?? older.said);
 }

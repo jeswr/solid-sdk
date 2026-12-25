@@ -203,3 +203,16 @@ it("shows what changed since the version that is previewed", async () => {
   expect(status()?.textContent).toBe("1 of 1: Budget B2, 4, now 5.");
   expect(marks().map((mark) => mark.dataset.cell)).toEqual(["B2"]);
 });
+
+it("outlines the selected change even when a thousand others are visible", async () => {
+  const changes = Array.from({ length: 1200 }, (_, row) => change(`A${row + 1}`, row, 0));
+  layout = { ...(layout as GridLayout), rows: ends(0.1, 2000) };
+  await mount(h(VersionChanges, { engine, changes }));
+  await click(named("Previous change"));
+  expect(marks()).toHaveLength(1000);
+  expect(
+    marks()
+      .filter((mark) => mark.dataset.current)
+      .map((mark) => mark.dataset.cell),
+  ).toEqual(["A1200"]);
+});

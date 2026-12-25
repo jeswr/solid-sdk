@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
@@ -35,29 +36,40 @@ export function CellHistory({
   now: string | undefined;
   close: () => void;
 }) {
-  const [versions, setVersions] = useState<SheetVersion[]>();
+  const { sheetId, cell } = place;
+  const [list, setList] = useState<{
+    history: typeof history;
+    sheetId: string;
+    cell: string;
+    versions: SheetVersion[];
+  }>();
+  const versions =
+    list?.history === history && list.sheetId === sheetId && list.cell === cell
+      ? list.versions
+      : undefined;
   const [sayings, setSayings] = useState<CellSaying[]>([]);
   const [wanted, setWanted] = useState(VERSIONS_AT_ONCE);
   const [error, setError] = useState(false);
   const read = useRef(0);
-  const nameOf = useDisplayNames((versions ?? []).flatMap(({ author }) => author ?? []));
+  const nameOf = useDisplayNames(
+    (versions ?? []).slice(0, wanted).flatMap(({ author }) => author ?? []),
+  );
   const { formatDay, formatTime } = useDateFormat();
-  const { sheetId, cell } = place;
   useEffect(() => {
     let live = true;
     read.current = 0;
-    setVersions(undefined);
+    setList(undefined);
     setSayings([]);
     setError(false);
     setWanted(VERSIONS_AT_ONCE);
     history.list().then(
-      (entries) => live && setVersions(entries),
+      (versions) => live && setList({ history, sheetId, cell, versions }),
       () => live && setError(true),
     );
     return () => {
       live = false;
     };
-  }, [history]);
+  }, [history, sheetId, cell]);
   useEffect(() => {
     if (!versions) return;
     const stop = new AbortController();
@@ -93,27 +105,31 @@ export function CellHistory({
             <strong>{words(now)}</strong>
             <small>Now</small>
           </li>
-          {sayings.map((saying, index) => {
-            const { version } = saying;
-            const at = new Date(version.created);
-            return (
-              <li key={version.url}>
-                {"failed" in saying ? (
-                  <em>Couldn't read this version</em>
-                ) : (
-                  <strong>{words(saying.said)}</strong>
-                )}
-                <small>
-                  {version.name && `${version.name}, `}
-                  <time dateTime={version.created}>
-                    {formatDay(at)}, {formatTime(at)}
-                  </time>
-                  {version.author && `, ${nameOf(version.author)}`}
-                </small>
-                {changedHere(sayings, index) && <span>Changed</span>}
-              </li>
-            );
-          })}
+          {versions &&
+            sayings.map((saying, index) => {
+              const { version } = saying;
+              const at = new Date(version.created);
+              return (
+                <li key={version.url}>
+                  {"failed" in saying ? (
+                    <em>Couldn't read this version</em>
+                  ) : (
+                    <strong>
+                      {words(saying.said)}
+                      {saying.entered && ` (${saying.entered})`}
+                    </strong>
+                  )}
+                  <small>
+                    {version.name && `${version.name}, `}
+                    <time dateTime={version.created}>
+                      {formatDay(at)}, {formatTime(at)}
+                    </time>
+                    {version.author && `, ${nameOf(version.author)}`}
+                  </small>
+                  {changedHere(sayings, index) && <span>Changed</span>}
+                </li>
+              );
+            })}
         </ol>
         {loading && <p role="status">Loading versions…</p>}
         {!loading && versions && versions.length > wanted && (

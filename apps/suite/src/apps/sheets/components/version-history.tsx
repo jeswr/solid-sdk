@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -11,6 +12,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { useDateFormat } from "@/lib/use-date-format";
 import type { SheetEngine, Snapshot } from "../lib/contract";
@@ -195,7 +197,8 @@ export function SheetVersionHistory({
       // Version history wider than the workbook (pr564 F4) explains itself; matched by name so
       // this dialog does not load the access checker.
       setError(
-        error instanceof Error && error.name === "VersionAccessError"
+        error instanceof PrivateContainerError ||
+          (error instanceof Error && error.name === "VersionAccessError")
           ? error.message
           : "Couldn't complete this action. Your version is still available.",
       );

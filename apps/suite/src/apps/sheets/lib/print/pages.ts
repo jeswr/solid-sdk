@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Which rows and columns go on which page. Sizes are in pixels, 96 to the inch. */
 import { indexAt, type Rect } from "../charts/place";
-import { MARGINS, PAPERS, type PrintOptions } from "./options";
+import { MARGINS, type MarginSide, PAPERS, type PrintOptions, readMargin } from "./options";
 import type { CellRange, ShownSheet } from "./source";
 
 const INCH = 96;
@@ -38,6 +39,9 @@ export interface PrintPlan {
   /** Where the cells go on the paper. */
   body: Rect;
   pages: PrintPage[];
+  marginError: string;
+  tooNarrow: boolean;
+  tooShort: boolean;
   /** Frozen rows or columns were too big to repeat. */
   tooBigToRepeat: boolean;
 }
@@ -93,20 +97,47 @@ export interface SheetToPrint {
   area: CellRange | undefined;
 }
 
-export function planPages(sheets: readonly SheetToPrint[], options: PrintOptions): PrintPlan {
+/** Use the same measurements in the controls, preview and printed pages. */
+export function pageLayout(options: PrintOptions) {
   const size = PAPERS[options.paper];
   const [across, along] = options.landscape ? [size.height, size.width] : [size.width, size.height];
   // Rounded down: a page a hair longer than the paper is followed by an empty one.
   const paper = { width: Math.floor(across * INCH), height: Math.floor(along * INCH) };
-  const margin = MARGINS[options.margins].size * INCH;
-  const top = options.workbookName || options.sheetName ? Math.max(margin, LINE) : margin;
-  const bottom = options.date || options.pageNumbers ? Math.max(margin, LINE) : margin;
+  const margin = (side: MarginSide) =>
+    options.margins === "custom"
+      ? (readMargin(options.customMargins[side]) / 25.4) * INCH
+      : MARGINS[options.margins].size * INCH;
+  const top = Math.max(margin("top"), options.workbookName || options.sheetName ? LINE : 0);
+  const bottom = Math.max(margin("bottom"), options.date || options.pageNumbers ? LINE : 0);
+  const left = margin("left");
+  const right = margin("right");
   const body = {
-    left: margin,
+    left,
     top,
-    width: paper.width - 2 * margin,
+    width: paper.width - left - right,
     height: paper.height - top - bottom,
   };
+  // Validate the physical measurements before rounding paper to CSS pixels.
+  // Leave room for floating-point error when exactly 25.4 mm remains.
+  const tooNarrow = across * INCH - left - right < INCH - 1e-9;
+  const tooShort = along * INCH - top - bottom < INCH - 1e-9;
+  const marginError =
+    !Number.isFinite(body.width) || !Number.isFinite(body.height)
+      ? "Enter a number of millimetres, 0 or more, for each margin."
+      : tooNarrow && tooShort
+        ? "Reduce the margins to leave at least 25.4 mm each way for cells."
+        : tooNarrow
+          ? "Reduce the left and right margins to leave at least 25.4 mm for cells."
+          : tooShort
+            ? "Reduce the top and bottom margins to leave at least 25.4 mm for cells."
+            : "";
+  return { paper, body, marginError, tooNarrow, tooShort };
+}
+
+export function planPages(sheets: readonly SheetToPrint[], options: PrintOptions): PrintPlan {
+  const layout = pageLayout(options);
+  if (layout.marginError) return { ...layout, pages: [], tooBigToRepeat: false };
+  const { body } = layout;
   const pages: PrintPage[] = [];
   let tooBigToRepeat = false;
   for (const { sheet, area } of sheets) {
@@ -141,5 +172,5 @@ export function planPages(sheets: readonly SheetToPrint[], options: PrintOptions
     for (const right of columns.pages)
       for (const down of rows.pages) pages.push({ sheet: printed, rows: down, columns: right });
   }
-  return { paper, body, pages, tooBigToRepeat };
+  return { ...layout, pages, tooBigToRepeat };
 }

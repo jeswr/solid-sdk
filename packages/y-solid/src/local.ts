@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { type IndexeddbPersistence, storeState } from "y-indexeddb";
 import { applyUpdate, type Doc, encodeStateAsUpdate } from "yjs";
@@ -80,6 +81,7 @@ export {
   clearLocalMirrors,
   LocalMirrorError,
   openLocalMirror,
+  openLocalMirrorWithState,
   prepareLocalMirror,
   retireLocalMirror,
   waitForLocalMirror,

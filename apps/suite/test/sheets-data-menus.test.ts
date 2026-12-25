@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
@@ -899,5 +900,19 @@ it("treats whole columns as one row, so nobody inserts or deletes them all again
   await key(item("Delete"), "ArrowRight");
   expect(item("Row").getAttribute("aria-disabled")).toBe("true");
   expect(item("Column").getAttribute("aria-disabled")).toBeNull();
+  await ui.unmount();
+});
+
+it("asks for a fresh sort choice when a table grows or moves while the dialog is open", async () => {
+  const { engine } = fixture();
+  const ui = await mount(h(DataMenus, { engine, locked: false }));
+  await open();
+  await click(item("Sort range"));
+  await click(button("Add another column"));
+  engine.sortChoices = () => [sortChoice("table", "A1:C9")];
+  await submit();
+  expect(engine.sortRange).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("range has changed");
+  expect(button("Sort").disabled).toBe(true);
   await ui.unmount();
 });

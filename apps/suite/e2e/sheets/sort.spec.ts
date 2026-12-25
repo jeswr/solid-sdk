@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page } from "@playwright/test";
 import { accessible, chooseFrom, test, waitForEngine } from "./fixtures";
@@ -147,4 +148,70 @@ test("sorts by several columns, and Ctrl+Z puts them all back at once", async ({
   await dialog.getByRole("button", { name: "Remove column 2" }).click();
   await expect(second).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Add another column" })).toBeFocused();
+});
+
+test("a named filter view changes just one grid and reopens on this device", async ({
+  page,
+  context,
+}, info) => {
+  await costs(page);
+  await select(page, "A1");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await waitForEngine(other);
+  const hiddenRows = (page: Page) =>
+    page.evaluate(() => {
+      const ends = window.__sheetsEngine?.view?.().layout()?.rows;
+      if (!ends) return [];
+      return [1, 2, 3, 4].filter((row) => ends[row] === ends[row - 1]);
+    });
+  await page.bringToFront();
+  await chooseFrom(page, "Data", "Filter views…");
+  const dialog = page.getByRole("dialog", { name: "Filter views" });
+  await expect(dialog.getByLabel("Range", { exact: true })).toHaveValue("A1:C5");
+  await dialog.getByLabel("Column 1", { exact: true }).selectOption("0");
+  await dialog.getByLabel("Condition 1", { exact: true }).selectOption("contains");
+  await dialog.getByLabel("Value 1", { exact: true }).fill("Fl");
+  await dialog.getByRole("button", { name: "Add condition" }).click();
+  await expect(dialog.getByLabel("Column 2", { exact: true })).toBeFocused();
+  await dialog.getByLabel("Column 2", { exact: true }).selectOption("2");
+  await dialog.getByLabel("Condition 2", { exact: true }).selectOption("greater");
+  await dialog.getByLabel("Value 2", { exact: true }).fill("400");
+  await expect(dialog.getByRole("status")).toHaveText("1 of 4 rows match");
+  await dialog.getByLabel("Save as a new view on this device").check();
+  await dialog.getByLabel("View name").fill("Travel over 400");
+  await accessible(page, info, "filter-views");
+  await dialog.getByRole("button", { name: "Save and apply" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => hiddenRows(page)).toEqual([2, 3, 4]);
+  await expect(page.locator(".sht-view-bar")).toContainText("Travel over 400");
+  await expect(other.locator(".sht-view-bar")).toHaveCount(0);
+  expect(await hiddenRows(other)).toEqual([]);
+  expect(await rows(page)).toBe(BEFORE);
+  expect(await rows(other)).toBe(BEFORE);
+  expect(
+    await page.evaluate(() => JSON.stringify(window.__sheetsEngine?.snapshot())),
+  ).not.toContain("Travel over 400");
+  await accessible(page, info, "filter-view-active");
+  await page.getByRole("button", { name: "Close filter view" }).click();
+  await expect.poll(() => hiddenRows(page)).toEqual([]);
+  await other.close();
+  await page.reload();
+  await waitForEngine(page);
+  await chooseFrom(page, "Data", "Filter views…");
+  await dialog.getByLabel("Saved views").selectOption({ label: "Travel over 400" });
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => hiddenRows(page)).toEqual([2, 3, 4]);
+  await page.getByRole("button", { name: "Edit view", exact: true }).click();
+  await expect(dialog.getByLabel("Value 2", { exact: true })).toHaveValue("400");
+  await dialog.getByLabel("Saved views").selectOption({ label: "Travel over 400" });
+  await dialog.getByRole("button", { name: "Delete saved view" }).click();
+  await accessible(page, info, "filter-view-delete");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog.getByLabel("Range", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Saved views")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Close filter view" }).click();
+  await expect.poll(() => hiddenRows(page)).toEqual([]);
+  expect(await rows(page)).toBe(BEFORE);
 });

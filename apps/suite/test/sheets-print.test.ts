@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import type { IStyleData } from "@univerjs/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +203,53 @@ describe("page breaks", () => {
       width: 1122,
       height: 793,
     });
+  });
+
+  it("places all four margins in millimetres and reserves space for page labels", () => {
+    const optionsFor = (pageNumbers: boolean) =>
+      options({
+        margins: "custom",
+        customMargins: { top: "25.4", right: "12,7", bottom: "0", left: " 50.8 " },
+        pageNumbers,
+      });
+    const sheets = [{ sheet: sheetOf(), area: range(0, 0, 7, 5) }];
+    const plan = planPages(sheets, optionsFor(true));
+    expect(plan.pages).toHaveLength(1);
+    expect(plan.body).toEqual({ left: 192, top: 96, width: 553, height: 986 });
+    expect(planPages(sheets, optionsFor(false)).body.height).toBe(1026);
+  });
+
+  it("needs valid measurements and enough space on the chosen paper", () => {
+    const sheets = [{ sheet: sheetOf(), area: range(0, 0, 7, 5) }];
+    const custom = (top: string, left = "0", landscape = false) =>
+      planPages(
+        sheets,
+        options({
+          margins: "custom",
+          customMargins: { top, right: "0", bottom: "0", left },
+          landscape,
+        }),
+      );
+    for (const value of [
+      "",
+      ".",
+      "-1",
+      "0x10",
+      "2mm",
+      "1.1.1",
+      "1e5",
+      "Infinity",
+      "9".repeat(400),
+    ]) {
+      expect(custom(value).pages).toHaveLength(0);
+    }
+    expect(custom("200").pages).toHaveLength(1);
+    expect(custom("200", "0", true).pages).toHaveLength(0);
+    expect(custom(".5", "185").pages).toHaveLength(0);
+    expect(custom(".5", "184.6").pages.length).toBeGreaterThan(0);
+    expect(custom(".5", "184.61").pages).toHaveLength(0);
+    expect(custom("300", "3").pages).toHaveLength(0);
+    expect(custom("0", ",5").pages).toHaveLength(1);
   });
 
   it("prints nothing of cells that are all hidden", () => {

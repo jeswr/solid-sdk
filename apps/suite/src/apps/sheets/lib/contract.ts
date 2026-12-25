@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -143,6 +144,8 @@ export class PrivateWorkbookError extends WorkbookLinkError {
 
 export interface CreateWorkbookInput {
   readonly title: string;
+  /** Check the destination and use a fresh address for a copy of existing content. */
+  readonly copy?: boolean;
   /** Engine snapshot; omitted means one empty sheet named "Sheet1". */
   readonly snapshot?: Snapshot;
 }
@@ -178,8 +181,8 @@ export interface WorkbookService {
     snapshot: Snapshot,
     readOnly: boolean,
   ): Promise<WorkbookCollaboration | undefined>;
-  /** Drop the edits this device held for a workbook that refuses them, once they are in a copy. */
-  dropUnsent?(container: string): Promise<void>;
+  /** Only the edits present at the start of a copy, once the copy has succeeded. */
+  dropUnsent?(container: string, copied?: Promise<OpenedWorkbook>): Promise<void>;
   /** `<storage>/sheets/` */
   readonly root: string;
   /** The signed-in account, which scopes this browser's offline copies. */
@@ -202,6 +205,8 @@ export interface WorkbookService {
     leftOut?: string[];
   }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
+  /** A fresh Write grant authorises the paused log to send retained edits again. */
+  resumeWriting?(container: string): void;
   /**
    * Same-origin shared links, with no redirects. Anonymous by default and then view-only; with
    * `account` (the default once `grantShared` was agreed to) the session reads it, and the
@@ -274,6 +279,8 @@ export interface WorkbookServiceOptions {
   readonly webId: string;
   /** Lets `fetch` use the account for one address on another pod (see `grantShared`). */
   readonly grantResource?: (url: string) => Promise<SessionResourceGrant>;
+  /** The session checks that a new copy will be readable only by the owner. */
+  readonly checkCopy?: () => Promise<void>;
   /** Injectable clock for workbook creation and modification dates. */
   readonly now?: () => Date;
 }
@@ -394,6 +401,9 @@ export interface SheetEngine {
   onLook?(listener: () => void): () => void;
   /** This person's own zoom, from 0.1 to 4. */
   setZoom?(ratio: number): Promise<boolean>;
+  /** Only the display changes. These rows never enter a workbook, export or edit log. */
+  filterCells?(sheetId: string): import("./data/filter-views").ViewGrid | undefined;
+  filterView?(sheetId: string, hidden: ReadonlySet<number>): void;
   hasFilter?(): boolean;
   toggleFilter?(): Promise<boolean>;
   clearFilter?(): Promise<boolean>;

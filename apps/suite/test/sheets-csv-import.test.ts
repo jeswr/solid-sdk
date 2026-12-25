@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
@@ -141,6 +142,23 @@ describe("delimited import", () => {
     // A code in the first row says the same of the rows below it.
     const codes = tableCells(readDelimited("007\n12\n15\n"));
     expect([0, 1, 2].map((row) => codes[row]?.[0])).toEqual(["007", "12", "15"].map(words));
+  });
+  it("keeps ambiguous decimal commas as text in quoted cells and uses evidence from the whole column", () => {
+    expect(sum(["1,250", "2,500"])).toEqual([words("1,250"), words("2,500")]);
+    expect(sum(["1,250", "2,500", "No, thanks."], { delimiter: "\t" })).toEqual([
+      words("1,250"),
+      words("2,500"),
+      words("No, thanks."),
+    ]);
+    for (const values of [
+      ["1,250", "1,234,567"],
+      ["1,234,567", "1,250"],
+    ]) {
+      const table = tableCells(readDelimited(values.map((value) => `"${value}"`).join("\n")));
+      expect([table[0]?.[0]?.v, table[1]?.[0]?.v]).toEqual(
+        values.map((value) => Number(value.replaceAll(",", ""))),
+      );
+    }
   });
   it("reads a comma beside semicolons as thousands only where it can't be a decimal comma", () => {
     const semicolons = { delimiter: ";" } as const;

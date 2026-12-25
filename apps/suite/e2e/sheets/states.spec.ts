@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect } from "@playwright/test";
 import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
@@ -111,4 +112,63 @@ test("offline edits explain their status and save on reconnection", async ({ pag
   await expect
     .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
     .toBe("Offline draft\r\n");
+});
+
+test("a refused edit stops writing and can be kept in a separate copy", async ({ page }, info) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const original = page.url();
+  const container = decodeRef(new URL(original).pathname.split("/").at(-1) as string);
+  await page.evaluate(
+    (url) => sessionStorage.setItem("sheets-refused-log", `${url}collab/`),
+    container,
+  );
+  const canvas = page
+    .getByTestId("univer-container")
+    .locator('canvas[data-u-comp="render-canvas"][id^="univer-sheet-main-canvas"]')
+    .first();
+  await canvas.click({ position: { x: 80, y: 32 } });
+  await page.keyboard.type("Keep this draft");
+  await page.keyboard.press("Enter");
+  const copy = page.getByRole("button", { name: "Keep my changes as a copy" });
+  await expect(copy).toBeVisible({ timeout: 15000 });
+  await waitForEngine(page, false);
+  await expect(page.getByRole("alert").filter({ hasText: "latest changes" })).toBeVisible();
+  await accessible(page, info, "edit-access-changed");
+  await page.evaluate(() => {
+    dispatchEvent(new Event("online"));
+    dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await copy.click();
+  await expect(page).not.toHaveURL(original);
+  await waitForEngine(page);
+  await page.reload();
+  await waitForEngine(page);
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv().trim()))
+    .toBe("Keep this draft");
+  expect(await page.evaluate(() => sessionStorage.getItem("sheets-refusals"))).toBe("1");
+});
+
+test("a refused list only reads again on request and shows no old titles", async ({
+  page,
+}, info) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  await page.goto("/sheets");
+  const title = page.getByRole("link", { name: /^Untitled spreadsheet/ });
+  await expect(title).toBeVisible();
+  await page.evaluate(
+    (root) => sessionStorage.setItem("sheets-refused-list", `${root}sheets/`),
+    DEMO_ROOT,
+  );
+  await page.reload();
+  await expect(page.locator('[role="alert"][data-category="forbidden"]')).toBeVisible();
+  await expect(title).toHaveCount(0);
+  await accessible(page, info, "list-access-changed");
+  expect(await page.evaluate(() => sessionStorage.getItem("sheets-refusals"))).toBe("1");
+  await page.evaluate(() => sessionStorage.removeItem("sheets-refused-list"));
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(title).toBeVisible();
 });

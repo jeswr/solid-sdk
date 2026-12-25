@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
@@ -43,6 +44,7 @@ describe("numbers in order", () => {
     ["one with a type and one without", { v: 1500 }, { v: "200", t: 2 }, 1],
     ["equal numbers", { v: 5 }, { v: "5", t: 4 }, 0],
     ["a number before words", { v: 5 }, { v: "10 apples" }, -1],
+    ["a number before text with a numeric prefix", { v: 5 }, { v: "2 places", t: 4 }, -1],
     ["words after a number", { v: "10 apples", t: 1 }, { v: 5 }, 1],
     ["words with formatting after a number", rich, { v: 5 }, 1],
     ["a tick after a number", { v: 1, t: 3 }, { v: 5 }, 1],

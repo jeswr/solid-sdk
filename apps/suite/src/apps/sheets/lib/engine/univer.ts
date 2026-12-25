@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -21,12 +22,15 @@ import {
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
 import UniverPresetSheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
 import {
+  type FormulaDataModel,
   IDescriptionService,
   IEditorBridgeService,
   ILayoutService,
+  IRenderManagerService,
   ISheetClipboardService,
   IShortcutService,
   KeyCode,
+  SheetSkeletonManagerService,
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
@@ -325,6 +329,9 @@ export const mountUniver: MountEngine = async (container, options) => {
   );
   const listeners = new Set<(origin: "here" | "elsewhere") => void>();
   const valueListeners = new Set<() => void>();
+  const valuesChanged = () => {
+    for (const listener of valueListeners) listener();
+  };
   const anchors = new WorkbookCommentAnchors(options.snapshot);
   type Identity = { sheetId: string; rowId: string; colId: string };
   const identities = { anchors: new Map<string, Identity>(), drafts: new Map<string, Identity>() };
@@ -382,7 +389,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       charts === undefined
         ? charts
         : withCharts(
-            {},
+            { charts },
             current.map((chart) => {
               let identity = chartIdentities.get(chart.id);
               const revision = chartRevisions.get(chart.id) ?? 0;
@@ -459,7 +466,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (origin === "here") speaker?.changed();
     else speaker?.elsewhere();
     for (const listener of listeners) listener(origin);
-    for (const listener of valueListeners) listener();
+    valuesChanged();
   };
   const notify = (here = true) => {
     changedHere ||= here;
@@ -503,7 +510,6 @@ export const mountUniver: MountEngine = async (container, options) => {
     announce();
     return pending;
   };
-  injector.get(SheetsSortService).registerCompareFn(compareNumbers);
   const sortListeners = new Set<(request: SortRequest) => void>();
   const positionOf = (sheetId: string): Axes | undefined => {
     const state = options.collaboration && sheetStates(options.collaboration.doc).get(sheetId);
@@ -525,10 +531,33 @@ export const mountUniver: MountEngine = async (container, options) => {
     return stable ? restoreAnchorIdentities(deleted, stable, positionOf) : deleted;
   };
   let collaboration: CollaborationBridge | undefined;
+  let personal: { sheetId: string; hidden: ReadonlySet<number> } | undefined;
   // setEditable does not guard native history replay. Cancel user commands before
   // they can mutate the workbook or consume undo/redo history while anchors load.
   // Navigation operations/commands and background calculation mutations can still run.
   const loadingGuard = commands.beforeCommandExecuted((command) => {
+    // Univer passes the grid's hidden rows to SUBTOTAL and similar functions.
+    // The result is saved for everyone. Keep manual hiding and the workbook's
+    // own filter in the calculation, leaving the personal view on the grid.
+    if (
+      personal?.hidden.size &&
+      (command.id === "formula.mutation.set-formula-calculation-start" ||
+        command.id === "formula.mutation.set-formula-string-batch-calculation")
+    ) {
+      type Rows = ReturnType<FormulaDataModel["getHiddenRowsFiltered"]>;
+      const { rowData } = command.params as { rowData: Rows };
+      const sheet = workbook.getSheetBySheetId(personal.sheetId);
+      const rows = rowData[workbook.getId()]?.[personal.sheetId];
+      if (sheet && rows) {
+        const filtered = new Set(sheet.getFilter()?.getFilteredOutRows());
+        const raw = sheet.getSheet();
+        for (const index of personal.hidden) {
+          if (filtered.has(index)) continue;
+          if (raw.getRowRawVisible(index)) delete rows[index];
+          else rows[index] = { hd: 1 };
+        }
+      }
+    }
     // Native toolbar/context-menu operations bypass the app menu. Guard these
     // too, including a permission change while the link panel is already open.
     if (
@@ -778,6 +807,13 @@ export const mountUniver: MountEngine = async (container, options) => {
       };
     });
   };
+  // The ordinary filter owns its criteria, history and stored resource. A personal
+  // view only contributes more hidden rows when the grid asks about visibility.
+  const viewRows = interceptors.intercept(INTERCEPTOR_POINT.ROW_FILTERED, {
+    priority: 100,
+    handler: (filtered, { subUnitId, row }, next) =>
+      next(filtered || (personal?.sheetId === subUnitId && personal.hidden.has(row))),
+  });
   const commentMarks = interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     effect: InterceptorEffectEnum.Style,
     handler: (cell, { subUnitId, row, col }, next) =>
@@ -873,7 +909,7 @@ export const mountUniver: MountEngine = async (container, options) => {
           // Inverse mutations shift both features first. Restore lost chart boundaries
           // only if the user has not manually replaced that source since capture.
           charts = withCharts(
-            {},
+            { charts },
             readCharts({ charts }).charts.map((chart) => {
               const source = sources.get(chart.id);
               return source?.sheetId === chart.sheetId &&
@@ -943,7 +979,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     if (disposed || loading) return;
     if (editedHere) speaker?.changed();
     else speaker?.elsewhere();
-    for (const listener of valueListeners) listener();
+    valuesChanged();
   });
   const subscription = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
     if (event.id === SHOW_EDITOR) {
@@ -960,7 +996,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       FILTER_MUTATIONS.has(event.id) &&
       event.params?.unitId === workbook.getId()
     ) {
-      for (const listener of valueListeners) listener();
+      valuesChanged();
     }
     if (
       event.type !== CommandType.MUTATION ||
@@ -1005,7 +1041,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       }
       if (charts !== undefined) {
         charts = withCharts(
-          {},
+          { charts },
           shiftChartRanges(readCharts({ charts }).charts, edit.sheet, edit),
         ).charts;
       }
@@ -1084,6 +1120,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     assertSnapshot(data);
     loading = true;
     charts = data.charts;
+    personal = undefined;
     filterBaseline = data.resources;
     editedSinceLoad = false;
     ++generation;
@@ -1187,6 +1224,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       const { column, ascending, thenBy = [] } = config;
       const keys = [{ column, ascending }, ...thenBy];
       if (
+        new Set(keys.map((key) => key.column)).size !== keys.length ||
         !keys.every((key) => isSortColumn(key.column, range)) ||
         range.endRow < range.startRow + Number(config.header)
       )
@@ -1203,6 +1241,8 @@ export const mountUniver: MountEngine = async (container, options) => {
       };
       // Match the four checks performed by Univer's native sort UI.
       const sort = injector.get(SheetsSortService);
+      // The sort plugin is needed only here. It keeps the order across sorts and sheet changes.
+      if (!sort.getAllCompareFns().includes(compareNumbers)) sort.registerCompareFn(compareNumbers);
       if (!sort.singleCheck(location))
         return { status: "blocked", reason: "Select at least two data rows to sort." };
       // Native mergeCheck ignores partially overlapping merges, including merges
@@ -1243,7 +1283,10 @@ export const mountUniver: MountEngine = async (container, options) => {
       sortListeners.add(listener);
       return () => sortListeners.delete(listener);
     },
-    focus: () => keep.allow(() => injector.get(ILayoutService).focus()),
+    focus() {
+      // A dialog can finish closing after the grid was replaced.
+      if (!disposed) keep.allow(() => injector.get(ILayoutService).focus());
+    },
     drawn: () => injector.get(LifecycleService).onStage(LifecycleStages.Rendered),
     async run(action) {
       if ((readOnly || commentsLoading) && !READING.has(action)) return false;
@@ -1270,6 +1313,30 @@ export const mountUniver: MountEngine = async (container, options) => {
         subUnitId: workbook.getActiveSheet().getSheetId(),
         zoomRatio: Math.min(4, Math.max(0.1, ratio)),
       });
+    },
+    filterCells(sheetId) {
+      if (disposed) return undefined;
+      const raw = workbook.getSheetBySheetId(sheetId)?.getSheet();
+      if (!raw) return undefined;
+      return {
+        rows: raw.getMaxRows(),
+        columns: raw.getMaxColumns(),
+        cell(row, column) {
+          const cell = raw.getCellValueOnly(row, column);
+          if (cell?.t === 3) return cell.v ? "TRUE" : "FALSE";
+          const value = cell?.p?.body?.dataStream ?? cell?.v;
+          return typeof value === "number" || typeof value === "string" ? value : "";
+        },
+      };
+    },
+    filterView(sheetId, hidden) {
+      if (disposed) return;
+      // A reload can bring new rows into a view where every row matched.
+      personal = { sheetId, hidden };
+      // Changing a view must not send even a "dirty" mutation to collaborators.
+      const render = injector.get(IRenderManagerService).getRenderUnitById(workbook.getId());
+      render?.with(SheetSkeletonManagerService).makeDirty({ sheetId });
+      redrawMarks();
     },
     hasFilter: filtered,
     async toggleFilter() {
@@ -1401,7 +1468,9 @@ export const mountUniver: MountEngine = async (container, options) => {
       };
     },
     load(data, revision) {
+      const previousView = personal;
       load(data, true, revision);
+      if (previousView) valuesChanged();
     },
     isEditing: () => workbook.isCellEditing(),
     commitEdit,
@@ -1436,7 +1505,7 @@ export const mountUniver: MountEngine = async (container, options) => {
         if (scroll) sheet.scrollToCell(scroll.sheetViewStartRow, scroll.sheetViewStartColumn);
       }
       selectionChanged();
-      for (const listener of valueListeners) listener();
+      valuesChanged();
     },
     snapshot,
     exportSnapshot: () => tools.filled(snapshot()),
@@ -1591,7 +1660,11 @@ export const mountUniver: MountEngine = async (container, options) => {
       readOnly = value;
       if (options.collaboration) options.collaboration.readOnly = collaborationReadOnly;
       if (!previous && value) filterBaseline = data.resources;
-      if (previous && !value) load(data, false);
+      if (previous && !value) {
+        load(data, false);
+        // The replacement worksheet has no local row visibility yet.
+        valuesChanged();
+      }
       ++generation;
       queued = false;
       setEditable();
@@ -1616,6 +1689,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       keepFixedReferences.dispose();
       structuralCommand.dispose();
       commentMarks.dispose();
+      viewRows.dispose();
       formulaResults.dispose();
       tools.dispose();
       textNumbers.dispose();

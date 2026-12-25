@@ -1,8 +1,17 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** The toolbar, menus and shortcuts around the grid, on a computer and a phone. */
 import { expect, type Page } from "@playwright/test";
 import { decodeRef } from "../../src/lib/refs";
-import { accessible, chooseFrom, menuEntry, openMenu, test, waitForEngine } from "./fixtures";
+import {
+  accessible,
+  chooseFrom,
+  menuEntry,
+  openMenu,
+  reviewSurface,
+  test,
+  waitForEngine,
+} from "./fixtures";
 
 const written = (digits: string) => `#${digits}`;
 
@@ -601,4 +610,49 @@ test.describe("by touch", () => {
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(list).toHaveAccessibleName("Number format: Percent");
   });
+});
+
+test("the header keeps the name box in view and offers the workbook star at every width", async ({
+  page,
+}, info) => {
+  await start(page);
+  await saved(page);
+  const address = page.locator('[data-u-comp="defined-name"] input');
+  await expect(address).toHaveValue("A1");
+  await expect(address).toBeInViewport({ ratio: 1 });
+  expect(
+    await address.evaluate((element) => {
+      const r = element.getBoundingClientRect();
+      const middle = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return middle === element && element.scrollWidth <= element.clientWidth;
+    }),
+  ).toBe(true);
+  const back = page.getByRole("link", { name: "Back to spreadsheets", exact: true });
+  await expect(back).toBeInViewport({ ratio: 1 });
+  expect(
+    await back.evaluate((el) => {
+      const { left, right, top, height } = el.getBoundingClientRect();
+      return [left + 2, right - 2].every((x) =>
+        el.contains(document.elementFromPoint(x, top + height / 2)),
+      );
+    }),
+  ).toBe(true);
+  await accessible(page, info, "header");
+  for (const label of ["Star spreadsheet", "Unstar spreadsheet"]) {
+    if (phone(page)) {
+      await openMenu(page, "File");
+      const entry = menuEntry(page, label);
+      await expect(entry).toBeVisible();
+      await reviewSurface(page, info, "file-star");
+      await entry.press("Enter");
+    } else {
+      const button = page.getByRole("button", { name: label, exact: true });
+      await expect(button).toHaveAttribute("aria-pressed", String(label === "Unstar spreadsheet"));
+      await button.press("Enter");
+    }
+    if (label === "Star spreadsheet") {
+      await page.reload();
+      await waitForEngine(page);
+    }
+  }
 });

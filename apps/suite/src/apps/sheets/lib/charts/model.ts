@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { type ChartSpec, canStack, canTrend, chartTypeName } from "./spec";
 
@@ -92,7 +93,7 @@ function roundStep(least: number): number {
   return ([1, 2, 2.5, 5].find((step) => step * power >= least * 0.999) ?? 10) * power;
 }
 /** An axis from nought or below to nought or above, with round numbers along it. */
-function scale(numbers: number[]) {
+function scale(numbers: number[], unit = 1) {
   const largest = Math.max(0, ...numbers.map(Math.abs));
   // Worked out on small numbers, because the largest ones overflow when they are added up.
   const divisor = largest === 0 ? 1 : 10 ** Math.floor(Math.log10(largest)) || Number.MIN_VALUE;
@@ -108,7 +109,15 @@ function scale(numbers: number[]) {
     ticks: Array.from({ length: last - first + 1 }, (_, i) => {
       // Without this, three steps of 0.1 make 0.30000000000000004.
       const at = Number(((first + i) * step).toPrecision(12)) || 0;
-      return { value: at * divisor, at: i / (last - first) };
+      const v = at * divisor * unit;
+      // A round boundary can be beyond the largest representable number.
+      let text: string;
+      if (Number.isFinite(v)) text = axisNumber(v);
+      else {
+        const [mantissa, exponent] = (unit === 1 ? at : at * divisor).toExponential(2).split("e");
+        text = `${Number(mantissa)}E${Number(exponent) + 308}`;
+      }
+      return { text, at: i / (last - first) };
     }),
   };
 }
@@ -138,7 +147,12 @@ function shorten(text: string, room: number) {
 function axisNumber(value: number) {
   const size = Math.abs(value);
   return new Intl.NumberFormat("en-GB", {
-    notation: size >= 1e15 ? "scientific" : size >= 10_000 ? "compact" : "standard",
+    notation:
+      size >= 1e15 || (size > 0 && size < 0.001)
+        ? "scientific"
+        : size >= 10_000
+          ? "compact"
+          : "standard",
     maximumSignificantDigits: size >= 10_000 ? 3 : 4,
     useGrouping: false,
   }).format(value);
@@ -265,7 +279,18 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
     model.description += " Pie uses the first series; zero and negative values are omitted.";
   } else {
     const stacked = spec.stacked === true && canStack(spec.type);
-    const bases = stackBases(data.series, stacked, spec.type === "area");
+    // Add in units small enough to hold the entire stack. Keep the original
+    // numbers for a point's label and the accessible description.
+    const unit =
+      stacked && all.some((v) => Math.abs(v) > Number.MAX_VALUE / data.series.length) ? 1e308 : 1;
+    const parts =
+      unit === 1
+        ? data.series
+        : data.series.map((series) => ({
+            ...series,
+            values: series.values.map((v) => (v === null ? null : v / unit)),
+          }));
+    const bases = stackBases(parts, stacked, spec.type === "area");
     // The last series of a combined chart is its line; a series alone is columns.
     const lineAt =
       spec.type === "combo" && data.series.length > 1 ? data.series.length - 1 : undefined;
@@ -285,24 +310,24 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
             .flatMap((s) => s.values)
             .filter((v): v is number => v !== null)
         : stacked
-          ? data.series.flatMap((s, i) =>
+          ? parts.flatMap((s, i) =>
               s.values.map((v, item) => (bases[i]?.[item] as number) + (v ?? 0)),
             )
           : all;
-    const { ratio, ticks } = scale([...verticalValues, ...trendEnds]);
+    const { ratio, ticks } = scale([...verticalValues, ...trendEnds], unit);
     const y = (v: number) => 230 - ratio(v) * 200;
     // Bars have their names, which are longer than numbers, beside them.
     const left = spec.type === "bar" ? 130 : 50;
     const x = (i: number) => 50 + ((i + 0.5) * 400) / data.labels.length;
-    for (const { value, at } of ticks) {
+    for (const { text, at } of ticks) {
       const across = left + at * (450 - left);
       const up = 230 - at * 200;
       if (spec.type === "bar") {
         model.grid.push({ x1: across, y1: 30, x2: across, y2: 230 });
-        model.labels.push({ x: across, y: 255, text: axisNumber(value) });
+        model.labels.push({ x: across, y: 255, text });
       } else {
         model.grid.push({ x1: left, y1: up, x2: 450, y2: up });
-        model.labels.push({ x: 24, y: up + 5, text: axisNumber(value) });
+        model.labels.push({ x: 24, y: up + 5, text });
       }
     }
     /** The trend lines, over everything else. */
@@ -343,8 +368,8 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
             });
         });
       });
-      for (const { value, at } of horizontal.ticks)
-        model.labels.push({ x: 50 + at * 400, y: 255, text: axisNumber(value) });
+      for (const { text, at } of horizontal.ticks)
+        model.labels.push({ x: 50 + at * 400, y: 255, text });
       model.description += " Scatter uses the first numeric series for x coordinates.";
       drawTrends(ys, (v) => 50 + horizontal.ratio(v) * 400);
     } else {
@@ -363,8 +388,7 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
             : { x: x(i), y: 255, text: shorten(label, (400 * step) / count - LETTER) },
         );
       });
-      const top = (s: number, i: number) =>
-        (bases[s]?.[i] as number) + (data.series[s]?.values[i] ?? 0);
+      const top = (s: number, i: number) => (bases[s]?.[i] as number) + (parts[s]?.values[i] ?? 0);
       // Every area lies under every line and point, so that each point can be pointed at.
       if (spec.type === "area")
         data.series.forEach(({ values: areas }, s) => {
@@ -407,7 +431,7 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
           const colour = seriesColour(s);
           const says = `${data.labels[i]}, ${series.name}: ${exactly(v)}`;
           const from = bases[s]?.[i] as number;
-          const to = from + v;
+          const to = from + v / unit;
           if (line) {
             model.marks.push({ kind: "circle", x: x(i), y: y(to), radius: 3, colour, says });
           } else {

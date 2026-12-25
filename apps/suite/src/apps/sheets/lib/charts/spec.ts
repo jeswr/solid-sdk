@@ -1,6 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { z } from "zod";
-import type { Snapshot } from "../model/snapshot";
+import type { JsonValue, Snapshot } from "../model/snapshot";
 import { chartSheet, chartSource, parseChartRange } from "./range";
 
 export const MIN_WIDTH = 160;
@@ -60,6 +61,14 @@ export const chartCollectionSchema = z.object({
   entries: z.array(z.unknown()).max(MAX_CHARTS),
 });
 
+function readSpec(entry: unknown) {
+  let parsed = chartSpecSchema.safeParse(entry);
+  // A chart with a damaged place is put somewhere else, never hidden.
+  for (const without of [{ trend: true }, { place: true }, { place: true, trend: true }] as const)
+    if (!parsed.success) parsed = chartSpecSchema.omit(without).safeParse(entry) as typeof parsed;
+  return parsed;
+}
+
 /** Validate independently so one bad chart cannot hide the workbook or its other charts. */
 export function readCharts(
   snapshot: Snapshot,
@@ -72,10 +81,7 @@ export function readCharts(
   const charts: ChartSpec[] = [];
   const issues: string[] = [];
   for (const [index, entry] of collection.data.entries.entries()) {
-    let parsed = chartSpecSchema.safeParse(entry);
-    // A chart with a damaged place is put somewhere else, never hidden.
-    for (const without of [{ trend: true }, { place: true }, { place: true, trend: true }] as const)
-      if (!parsed.success) parsed = chartSpecSchema.omit(without).safeParse(entry) as typeof parsed;
+    const parsed = readSpec(entry);
     try {
       if (!parsed.success || charts.some((chart) => chart.id === parsed.data.id)) throw new Error();
       if (validateSource) {
@@ -95,11 +101,103 @@ export function readCharts(
   return { charts, issues };
 }
 
+const envelope = z.object({
+  version: z.number().int().positive(),
+  entries: z.unknown().optional(),
+});
+function unsupported(value: unknown) {
+  const version = envelope.safeParse(value);
+  if (!version.success) return false;
+  const { entries } = version.data;
+  return version.data.version > 1 || (Array.isArray(entries) && entries.length > MAX_CHARTS);
+}
+const identity = z.object({ id: chartSpecSchema.shape.id, type: z.string().min(1) });
+const object = z.record(z.string(), z.json());
+
+/** A chart restored elsewhere may use a kind this editor cannot display. */
+export function chartStored(snapshot: Snapshot, id: string) {
+  return chartCollectionSchema
+    .safeParse(snapshot.charts)
+    .data?.entries.some((entry) => identity.safeParse(entry).data?.id === id);
+}
+
+/** Reserve places for charts this version cannot show, even when the editor was already open. */
+export function chartRoom(snapshot: Snapshot): number {
+  if (unsupported(snapshot.charts)) return 0;
+  const stored = chartCollectionSchema.safeParse(snapshot.charts);
+  return MAX_CHARTS - (stored.success ? stored.data.entries.length : 0);
+}
+
+/** Carry forward only JSON extensions. The renderers always see the narrower readCharts result. */
+function extensions(data: Snapshot, known: object) {
+  return Object.fromEntries(
+    Object.entries(data).filter(
+      ([key, value]) => !Object.hasOwn(known, key) && z.json().safeParse(value).success,
+    ),
+  );
+}
+
 export function withCharts(
   snapshot: Snapshot,
   charts: ChartSpec[],
-): Snapshot & { charts: { version: 1; entries: ChartSpec[] } } {
-  return { ...snapshot, charts: { version: 1, entries: charts } };
+  /** For undo, only the entries being restored can take options from this collection. */
+  previous?: JsonValue,
+): Snapshot & { charts: JsonValue } {
+  const original = snapshot.charts;
+  if (unsupported(original) && object.safeParse(original).success)
+    return { ...snapshot, charts: original as Snapshot };
+  const stored = chartCollectionSchema.safeParse(original);
+  if (!stored.success) return { ...snapshot, charts: { version: 1, entries: charts } };
+
+  const remaining = new Map(charts.map((chart) => [chart.id, chart]));
+  const entries: Snapshot[] = [];
+  const seen = new Set<string>();
+  const restored =
+    previous === undefined
+      ? []
+      : chartCollectionSchema.parse(previous).entries.filter((entry) => {
+          const parsed = identity.safeParse(entry);
+          return parsed.success && remaining.has(parsed.data.id);
+        });
+  for (const entry of [...stored.data.entries, ...restored]) {
+    const parsed = identity.safeParse(entry);
+    if (!parsed.success || seen.has(parsed.data.id)) continue;
+    const { id } = parsed.data;
+    const next = remaining.get(id);
+    if (!next) {
+      if (!readSpec(entry).success && object.safeParse(entry).success) {
+        entries.push(entry as Snapshot);
+        seen.add(id);
+      }
+      continue;
+    }
+    const old = entry as Snapshot;
+    const place = object.safeParse(old.place);
+    entries.push({
+      ...extensions(old, chartSpecSchema.shape),
+      // A future trend setting is invisible here. Leave it on the stored chart
+      // until somebody replaces the trend or chooses a different kind.
+      ...(old.type === next.type &&
+        old.trend !== true &&
+        z.json().safeParse(old.trend).success && { trend: old.trend as JsonValue }),
+      ...next,
+      ...(next.place &&
+        place.success && {
+          place: { ...extensions(place.data, chartPlaceSchema.shape), ...next.place },
+        }),
+    });
+    seen.add(id);
+    remaining.delete(id);
+  }
+  entries.push(...remaining.values());
+  return {
+    ...snapshot,
+    charts: {
+      ...extensions(original as Snapshot, chartCollectionSchema.shape),
+      version: 1,
+      entries,
+    },
+  };
 }
 
 export function validateChartSnapshot(snapshot: Snapshot): Snapshot {
