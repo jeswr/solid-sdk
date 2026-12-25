@@ -674,3 +674,74 @@ it("waits for consent when a copy has no usable record of the previous audience"
   expect(t.trip(t.id).name).toBe("Lisbon");
   expect(t.kept.read()?.now.trips[0]?.name).toBe("Books and cafés");
 });
+
+it.each([
+  true,
+  false,
+])("follows an interrupted trip creation even if another tab edited the draft while it was saving (renamed %s)", async (renamed) => {
+  const t = await away();
+  t.offline.add({ ...lisbon, id: "pending:walk", name: "First day" });
+  await t.idle();
+  const original = t.offline.resolveId("pending:walk");
+  const started = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  const save = t.store.saveTrip;
+  const requests = vi.spyOn(t.store, "saveTrip").mockImplementationOnce(async (trip, options) => {
+    const accepted = await save(renamed ? { ...trip, id: "pending:server" } : trip, options);
+    started.resolve();
+    await reply.promise;
+    return accepted;
+  });
+  const tab = new AbortController();
+  const first = replay(t.kept, t.state, tab.signal);
+  await started.promise;
+  t.offline.edit(original, { name: "Trail with lunch", notes: "Pack a raincoat" });
+  await t.idle();
+  tab.abort();
+  reply.resolve();
+  await first;
+  await t.settle();
+  expect(t.kept.read()?.now.trips.find(({ id }) => id === original)?.name).toBe("Trail with lunch");
+  expect(await t.back()).toEqual(nothing);
+  const saved = (await t.store.load()).trips.filter(({ id }) => id !== t.id);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ name: "Trail with lunch", notes: "Pack a raincoat" });
+  expect(requests.mock.calls.filter(([trip]) => !trip.etag)).toHaveLength(1);
+  expect(t.kept.read()).toBeUndefined();
+});
+
+it("keeps the only copy if there is no room to record a trip about to be sent", async () => {
+  const t = await away();
+  t.offline.add({ ...lisbon, id: "pending:walk", name: "Trail" });
+  await t.idle();
+  const request = vi.spyOn(t.store, "saveTrip");
+  const full = keptChanges(
+    () => ({
+      ...device(),
+      setItem: () => {
+        throw new Error("Full");
+      },
+    }),
+    "k",
+  );
+  const before = memory.get("k");
+  const result = await replay(full, t.state, never);
+  expect(result.failed).toMatchObject([{ kind: "new trip" }]);
+  expect(memory.get("k")).toBe(before);
+  expect(request).not.toHaveBeenCalled();
+  expect(await t.back()).toEqual(nothing);
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it("keeps the previous offers of two waiting trips separate if one address changes", () => {
+  const a = { ...lisbon, id: at("a") };
+  const b = { ...lisbon, id: at("b") };
+  const kept = keptChanges(device, "k");
+  kept.add(base, { ...base, trips: [porto, a, b] });
+  expect(kept.start(kept.read()!, a)).toBe(true);
+  expect(kept.start(kept.read()!, b)).toBe(true);
+  kept.readdress(a.id, at("server"));
+  expect(kept.read()?.creating?.map(({ id }) => id)).toEqual([at("server"), b.id]);
+  kept.settle({ kind: "new trip", id: at("server"), trip: { ...a, id: at("server") } });
+  expect(kept.read()?.creating).toEqual([b]);
+});

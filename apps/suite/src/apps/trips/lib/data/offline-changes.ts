@@ -28,6 +28,8 @@ export interface OfflineChanges {
   /** After losing access, or a competing edit, wait for a decision before sending again. */
   paused?: "access" | "conflict" | "missing";
   readers?: SeenReaders | undefined;
+  /** The versions offered to the pod. Another tab can still edit the waiting trips. */
+  creating?: Trip[] | undefined;
 }
 /** The dates go together: one of each version could end a trip before it begins. */
 type Field = "name" | "destination" | "dates" | "cover" | "archived" | "notes";
@@ -291,12 +293,20 @@ type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function keptChanges(device: Device, key: string) {
   const read = (): OfflineChanges | undefined => {
     try {
-      const { base, now, at, paused, readers } = JSON.parse(device().getItem(key) ?? "null") ?? {};
+      const { base, now, at, paused, readers, creating } =
+        JSON.parse(device().getItem(key) ?? "null") ?? {};
       const whole = [base, now].every(
         (records) => Array.isArray(records?.trips) && Array.isArray(records.reservations),
       );
       return whole && typeof at === "number"
-        ? { base, now, at, ...(paused && { paused }), ...(readers && { readers }) }
+        ? {
+            base,
+            now,
+            at,
+            ...(paused && { paused }),
+            ...(readers && { readers }),
+            ...(Array.isArray(creating) && { creating }),
+          }
         : undefined;
     } catch {
       return undefined;
@@ -304,9 +314,13 @@ export function keptChanges(device: Device, key: string) {
   };
   /** False if the device didn't take them. */
   const write = (changes: OfflineChanges): boolean => {
-    const waiting = differences(changes.base, changes.now).map(keyOf);
+    const ops = differences(changes.base, changes.now);
+    const waiting = ops.map(keyOf);
+    const creating = changes.creating?.filter((trip) =>
+      ops.some((op) => op.kind === "new trip" && op.id === trip.id),
+    );
     try {
-      if (waiting.length) device().setItem(key, JSON.stringify({ ...changes, waiting }));
+      if (waiting.length) device().setItem(key, JSON.stringify({ ...changes, creating, waiting }));
       else device().removeItem(key);
       return true;
     } catch {
@@ -346,6 +360,11 @@ export function keptChanges(device: Device, key: string) {
         at,
       });
     },
+    /** Record the exact trip sent before a request that may outlive this tab. */
+    start(changes: OfflineChanges, trip: Trip) {
+      const others = (changes.creating ?? []).filter((earlier) => earlier.id !== trip.id);
+      return write({ ...changes, creating: [...others, trip] });
+    },
     /** The pod has this change, or the person let it go. */
     settle(op: Operation): void {
       const kept = read();
@@ -357,6 +376,7 @@ export function keptChanges(device: Device, key: string) {
       if (kept)
         write({
           ...kept,
+          creating: kept.creating?.map((trip) => (trip.id === from ? { ...trip, id: to } : trip)),
           base: readdressed(kept.base, from, to),
           now: readdressed(kept.now, from, to),
         });
@@ -599,7 +619,13 @@ export async function replay(
       pass(result.failed, op);
       continue;
     }
-    const elsewhere = savedElsewhere(op, base, latest);
+    // An earlier request may have succeeded without a response. Match what was actually
+    // sent, then apply only that to the base, leaving any later typing to replay separately.
+    const sent =
+      op.kind === "new trip"
+        ? { ...op, trip: changes.creating?.find((trip) => trip.id === op.id) ?? op.trip }
+        : op;
+    const elsewhere = savedElsewhere(sent, base, latest);
     if (elsewhere) {
       passed.add(keyOf(op));
       kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere);
@@ -638,7 +664,9 @@ export async function replay(
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
       passed.add(keyOf(op));
-      if (stands !== "gone" || !options?.retainMissing) kept.settle(op);
+      if (stands !== "gone" || !options?.retainMissing) kept.settle(sent);
+    } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
+      pass(result.failed, op);
     } else {
       const batch = [
         op,
