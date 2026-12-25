@@ -62,7 +62,7 @@ describe("Docs trash feedback", () => {
     });
     const refresh = vi.fn();
     expect(await trashDocumentsWithUndo(documents("a"), session, refresh)).toEqual(["a"]);
-    expect(mocks.remove).toHaveBeenCalledWith("a", session);
+    expect(mocks.remove).toHaveBeenCalledWith("a", session, "Plan a");
     expect(mocks.toast).toHaveBeenCalledWith(
       "Deleted “Plan a”",
       expect.objectContaining({ action: { label: "Undo", onClick: expect.any(Function) } }),
