@@ -41,8 +41,9 @@ import {
   parentOf,
 } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { documentApp, listDocuments } from "../lib/documents/documents";
+import { appName, documentApp, documentNoun, listDocuments } from "../lib/documents/documents";
 import { keeperOf } from "../lib/documents/rules";
+import { type TrashRow, wholeOf } from "../lib/documents/trashed";
 import { matchesWords, queryWords } from "../lib/find/match";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
@@ -65,6 +66,7 @@ import { isUnreachable, listingsOf } from "../state/saved-listings";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
 import { useSharedInbox } from "../state/shared-inbox";
 import { type AllTrash, listAllTrash } from "../state/storage-services";
+import { useTrashRows } from "../state/trash-rows";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { Breadcrumbs } from "./breadcrumbs";
 import { KeptBanner } from "./documents-view";
@@ -884,7 +886,8 @@ export function TrashView() {
   }>();
   const generation = useRef(0);
   const current = snapshot?.client === client && snapshot.root === driveRoot ? snapshot : undefined;
-  const entries = useStaying(client, current?.entries);
+  // The two halves of a document leave together.
+  const entries = useStaying(client, useTrashRows(client, current?.entries));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const load = useCallback(() => {
     const request = ++generation.current;
@@ -938,16 +941,17 @@ export function TrashView() {
     setSelected((current) => new Set([...current].filter((url) => !removed.has(url))));
     listingFocus.focusAfterRemoval(removedUrls);
   };
-  const restoreEntries = async (targets: readonly TrashEntry[]) => {
+  const restoreEntries = async (targets: readonly TrashRow[]) => {
+    const parts = wholeOf(targets);
     const result = await leavingOf(client).run(
-      targets,
-      () => restore(targets),
+      parts,
+      () => restore(parts),
       (result) => result?.done.map(({ entry }) => entry.url) ?? [],
       { undoable: false },
     );
     focusAfterRemoval(result?.done.map(({ entry }) => entry.url) ?? []);
   };
-  const confirmDelete = (targets: readonly TrashEntry[], empty = false) =>
+  const confirmDelete = (targets: readonly TrashRow[], empty = false) =>
     ui.openDialog({
       kind: empty ? "empty-trash" : "delete-forever",
       entries: targets,
@@ -1115,11 +1119,15 @@ export function TrashView() {
                           item={{
                             kind: entry.original.endsWith("/") ? "folder" : "file",
                             name: entry.name,
+                            ...(entry.app ? { app: entry.app } : {}),
                             ...(entry.contentType ? { contentType: entry.contentType } : {}),
                           }}
                           size={24}
                         />
                         <span className="drv-name">{entry.name}</span>
+                        {entry.app ? (
+                          <span className="sr-only">, {documentNoun(entry.app)}</span>
+                        ) : null}
                         {entry.status === "partial" ? (
                           <span role="note">
                             Partly moved to Trash. Restore to recover missing items; existing files
@@ -1132,12 +1140,14 @@ export function TrashView() {
                       </div>
                     </td>
                     <td className="drv-col-location">
-                      {originalLabel(entry.original, driveRoot, session.storageUrl)}
+                      {entry.app
+                        ? appName(entry.app)
+                        : originalLabel(entry.original, driveRoot, session.storageUrl)}
                     </td>
                     <td className="drv-col-modified">{formatLocalDay(entry.trashedAt)}</td>
                     <td className="drv-col-size">
                       {formatSize({
-                        kind: entry.original.endsWith("/") ? "folder" : "file",
+                        kind: entry.original.endsWith("/") && !entry.app ? "folder" : "file",
                         ...(entry.size !== undefined ? { size: entry.size } : {}),
                       })}
                     </td>

@@ -743,7 +743,7 @@ it("catches unexpected trash failures and shows an error toast", async () => {
   await act(async () => {
     await expect(actions.trash([items[0] as DriveItem])).resolves.toBeUndefined();
   });
-  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete");
+  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete. Try again in a moment.");
   await view.unmount();
   trash.mockRestore();
 });

@@ -86,9 +86,7 @@ export class TrashIndexWarning extends Error {
     readonly url: string,
     override readonly cause: unknown,
   ) {
-    super(
-      "The Trash index could not be read or saved. Open Trash to reconcile any completed changes.",
-    );
+    super("Drive couldn't save its list of what's in Trash. Open Trash to see what's there now.");
     this.name = "TrashIndexWarning";
   }
 }
@@ -1470,7 +1468,11 @@ async function restoreEntriesUnlocked(
       const target =
         restoredLocation ??
         (occupied && !merge
-          ? childUrl(parentOf(entry.original) as string, restoredName(entry.name), folder)
+          ? childUrl(
+              parentOf(entry.original) as string,
+              restoredName(nameOf(entry.original)),
+              folder,
+            )
           : entry.original);
       return {
         entry,

@@ -48,6 +48,7 @@ import {
 import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { managedBy } from "../lib/documents/rules";
+import { wholeOf } from "../lib/documents/trashed";
 import { formatFileSize } from "../lib/files";
 import { getMoveValidity } from "../lib/list";
 import { extensionChange, isHidden, validateName } from "../lib/operations/operations";
@@ -839,7 +840,7 @@ function TrashConfirmDialog({
               const deleted =
                 dialog?.kind === "delete-source"
                   ? actions.removeSourcesForever(dialog.items)
-                  : actions.removeForever(entries as readonly TrashEntry[]);
+                  : actions.removeForever(wholeOf(entries as readonly TrashEntry[]));
               void deleted.then((result) => {
                 removal.urls = result?.done.map((entry) => entry.url) ?? [];
                 settleRemovalFocus(removal);

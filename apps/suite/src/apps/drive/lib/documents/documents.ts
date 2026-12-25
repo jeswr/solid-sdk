@@ -120,6 +120,15 @@ class DocumentNode extends TermWrapper {
       this.text("http://schema.org/name")
     );
   }
+  /** When it was last changed: its file gets a new date when it is copied or restored. */
+  get modified(): Date | undefined {
+    const value =
+      this.text(`${NS.DCT}modified`) ??
+      this.text(`${NS.SCHEMA}dateModified`) ??
+      this.text("http://schema.org/dateModified");
+    const date = value === undefined ? undefined : new Date(value);
+    return date && !Number.isNaN(date.getTime()) ? date : undefined;
+  }
   get body(): string | undefined {
     return this.text(`${NS.POD_DOCS}body`);
   }
@@ -145,13 +154,19 @@ function firstWords(html: string): string {
 export interface DocumentText {
   readonly title?: string;
   readonly excerpt?: string;
+  /** The date the document gives itself. */
+  readonly modified?: Date;
 }
 
 export function documentText(dataset: DatasetCore, url: string): DocumentText {
   const node = new DocumentNode(`${url}#it`, dataset, DataFactory);
-  const { title, body } = node;
+  const { title, body, modified } = node;
   const excerpt = body && firstWords(body);
-  return { ...(title ? { title } : {}), ...(excerpt ? { excerpt } : {}) };
+  return {
+    ...(title ? { title } : {}),
+    ...(excerpt ? { excerpt } : {}),
+    ...(modified ? { modified } : {}),
+  };
 }
 
 /** A larger document keeps its readable file name: a listing should not cost its whole text. */

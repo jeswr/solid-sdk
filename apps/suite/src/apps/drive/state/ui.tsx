@@ -52,6 +52,7 @@ import { DriveOperationInProgressError, until } from "../lib/client/source-opera
 import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
 import { type ManagedApp, managedBy } from "../lib/documents/rules";
 import { appOfDocument, placeDocument, readShortcut, subjectOf } from "../lib/documents/shortcuts";
+import { wholesIn } from "../lib/documents/trashed";
 import { isShortcut } from "../lib/files/paths";
 import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
@@ -414,6 +415,12 @@ function deletionPending(error: unknown): boolean {
 }
 
 /** Explicit actions and background housekeeping surface the same refusal and Retry guidance. */
+/** When nothing went through, the failure itself says so, and a second message only confuses. */
+function tellWarnings({ done, failed, warnings = [] }: BatchResult<unknown>) {
+  if (done.length === 0 && failed.length > 0) return;
+  for (const warning of warnings) toast.error(errorMessage(warning, warning.message));
+}
+
 export function reportFailure(
   error: unknown,
   fallback: string,
@@ -1414,9 +1421,9 @@ export function useDriveActions() {
       if (!driveRoot) return;
       leavingOf(client).back(entries.map((entry) => entry.original));
       const transfer = showTransfer(
-        entries.length === 1
-          ? `Restoring ${entries[0]?.name}`
-          : `Restoring ${entries.length} items`,
+        wholesIn(entries).length === 1
+          ? `Restoring ${wholesIn(entries)[0]?.name}`
+          : `Restoring ${wholesIn(entries).length} items`,
         QUIET_MS,
         { stoppable: false },
       );
@@ -1445,23 +1452,28 @@ export function useDriveActions() {
         );
         // On LWS the server restores under a new identifier: refresh where it landed (L7).
         for (const { entry, url } of result.done) if (url !== entry.original) invalidate(url);
-        for (const warning of result.warnings ?? [])
-          toast.error(errorMessage(warning, warning.message));
+        tellWarnings(result);
         await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
-        const first = result.done[0];
+        // Restoring half of a document brings the other half, which is no second item.
+        const wholes = new Set(wholesIn(result.done.map(({ entry }) => entry)));
+        const back = result.done.filter(({ entry }) => wholes.has(entry));
+        const first = back[0];
         for (const { error } of result.failed)
-          reportFailure(error, "Couldn't restore", client, invalidate);
+          reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
         // Quiet: who asked says so itself, except that something has another name now.
         const said = quiet && !result.done.some(({ renamed }) => renamed);
         if (said) return result;
-        if (first && result.done.length === 1) {
+        if (first && back.length === 1) {
+          const name = entries.find(({ url }) => url === first.entry.url)?.name ?? first.entry.name;
           toast.success(
-            first.renamed ? `Restored as ${nameOf(first.url)}` : `Restored ${first.entry.name}`,
+            first.renamed && !documentApp({ url: first.url, kind: "file" }, session.storageUrl)
+              ? `Restored as ${nameOf(first.url)}`
+              : `Restored ${name}`,
           );
-        } else if (result.done.length > 1) toast.success(`Restored ${result.done.length} items`);
+        } else if (back.length > 1) toast.success(`Restored ${back.length} items`);
         return result;
       } catch (error) {
-        reportFailure(error, "Couldn't restore", client, invalidate);
+        reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
         return undefined;
       } finally {
         transfer.end();
@@ -1494,9 +1506,9 @@ export function useDriveActions() {
                 return whole;
               }
               if (item.etag !== undefined) return [item];
-              const { name, ...found } = await client.stat(item.url);
+              const found = await client.stat(item.url);
               // The storage knows a document's file name, and the listing its title.
-              return [{ ...item, ...found, name: app ? item.name : name }];
+              return [{ ...item, ...found, ...(app ? { name: item.name } : {}) }];
             }),
           ).then((all) => all.flat()),
           transfer.watch.signal,
@@ -1527,8 +1539,7 @@ export function useDriveActions() {
         const done = result.done.filter((entry) => !along.has(entry.original));
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
-        for (const warning of result.warnings ?? [])
-          toast.error(errorMessage(warning, warning.message));
+        tellWarnings(result);
         const stopped = result.failed.filter(({ error }) => wasCancelled(error));
         const first = done[0] ?? result.done[0];
         if (!first && stopped[0])
@@ -1548,7 +1559,8 @@ export function useDriveActions() {
                   }),
               },
             });
-          } else reportFailure(failure, "Couldn't delete", client, invalidate);
+          } else
+            reportFailure(failure, "Couldn't delete. Try again in a moment.", client, invalidate);
         }
         if (!first) return gone;
         const message =
@@ -1570,7 +1582,7 @@ export function useDriveActions() {
         if (!result.warnings?.length) filed();
       } catch (error) {
         if (wasCancelled(error)) toast("Nothing was deleted");
-        else toast.error(errorMessage(error, "Couldn't delete"));
+        else toast.error(errorMessage(error, "Couldn't delete. Try again in a moment."));
       } finally {
         transfer.end();
       }
@@ -1669,8 +1681,7 @@ export function useDriveActions() {
           return mergeBatches(fromApp, fromServer);
         },
       );
-      for (const warning of result.warnings ?? [])
-        toast.error(errorMessage(warning, warning.message));
+      tellWarnings(result);
       await forgetHistory(result.done.map((entry) => entry.url));
       if (result.done.length) {
         const absent = await confirmedAbsent(
@@ -1680,7 +1691,7 @@ export function useDriveActions() {
         updatePrefs((prefs) => pruneDeleted(prefs, absent));
       }
       for (const { error } of result.failed)
-        reportFailure(error, "Couldn't delete", client, invalidate);
+        reportFailure(error, "Couldn't delete. Try again in a moment.", client, invalidate);
       if (result.done.length > 0) toast.success("Deleted for ever");
       return result;
     },
@@ -1704,7 +1715,7 @@ export function useDriveActions() {
           });
           done.push(item);
         } catch (error) {
-          reportFailure(error, "Couldn't delete", client, invalidate);
+          reportFailure(error, "Couldn't delete. Try again in a moment.", client, invalidate);
         } finally {
           invalidate(item.url);
         }

@@ -61,11 +61,13 @@ export function withTitles<T extends DriveItem>(client: DriveClient, items: read
   const cache = cacheFor(client);
   return items.map((item) => {
     const text = isTitled(item) ? cache.get(keyOf(item)) : undefined;
-    if (!text?.title && !text?.excerpt) return item;
+    if (!text) return item;
     return {
       ...item,
       ...(text.title ? { name: text.title } : {}),
       ...(text.excerpt ? { excerpt: text.excerpt } : {}),
+      // As its own app says it.
+      ...(text.modified ? { modified: text.modified } : {}),
     };
   });
 }
