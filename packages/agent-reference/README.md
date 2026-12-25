@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -99,8 +100,10 @@ mortgage outlines retain their original array format. A reviewed path blocked be
 proof adapter is not installed also fails the run; `--allow-blocked-adapters` (or
 `AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS=1`), for environments that cannot install the
 adapters, skips exactly the five paths listed in `scripts/blocked-adapter-paths.json` and
-fails on any other blocked path or on a listed path that ran. Those five are therefore not
-compared where the flag is set, which includes every CI shard.
+fails on any other blocked reviewed path or on a listed path that ran. The runner keeps
+each available recording in the manifest and index after checking its pinned SHA-256
+and outline. It lists these paths separately from the live runs. Ten joint paths also
+have pinned recordings. To update these fifteen, use the matching proof adapters.
 
 Traces carry outcomes, trust-resolution paths, labelled facts and declared stand-ins. New
 cases use the core reason registry; the public pilot extension-code union remains available

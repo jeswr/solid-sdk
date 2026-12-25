@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { spawn, spawnSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -193,6 +194,32 @@ it.skipIf(existsSync(join(import.meta.dirname, "../.sparq/sparq-zk-result")))(
     run = invoke();
     expect(run.status, run.stderr).toBe(0);
     expect(run.stderr).toContain("NOT compared with their outlines");
+
+    // The normal comparison must not delete a reviewed trace from the corpus on this machine.
+    // It can check the stored bytes and the earlier outline, even though it cannot run the proof.
+    const saved = join(root, "traces", runsRow.trace);
+    const bytes = readFileSync(join(source, "traces", runsRow.trace));
+    mkdirSync(join(root, "traces", "linked"), { recursive: true });
+    copyFileSync(
+      join(source, "traces", "linked", runsRow.trace),
+      join(root, "traces", "linked", runsRow.trace),
+    );
+    writeFileSync(saved, bytes);
+    writeFileSync(manifest, JSON.stringify({ paths: [runsRow] }));
+    run = invoke();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain("earlier recording");
+    expect(mainRow()).toEqual(runsRow);
+    expect(readFileSync(saved).equals(bytes)).toBe(true);
+    expect(read(join(root, "traces", "index.json"))).toContainEqual(
+      expect.objectContaining({ file: runsRow.trace }),
+    );
+    writeFileSync(saved, Buffer.concat([bytes, Buffer.from(" ")]));
+    run = invoke();
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain("SHA-256 mismatch");
+    expect(mainRow()).toEqual(runsRow);
+    writeFileSync(saved, bytes);
 
     // The opt-in covers only the committed list: another blocked reviewed path still fails,
     // and so does a listed path that did not come out blocked.

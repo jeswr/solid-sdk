@@ -5,8 +5,11 @@ import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { describe, expect, it } from "vitest";
+import { digestBytes } from "../src/core/canonical.js";
 import { assertGateRuns, gateRunProblems } from "../src/engine/gate-runs.js";
+import { readExpectedOutline } from "../src/engine/outline.js";
 import type { TraceEvent, TraceFile } from "../src/trace/types.js";
+import { outlineOf } from "../src/trace/types.js";
 
 const root = join(import.meta.dirname, "..");
 const read = (file: string) => JSON.parse(readFileSync(join(root, file), "utf8"));
@@ -34,6 +37,21 @@ const RECORDED_BEFORE = [
   "tenancy-application--baseline.json",
   "visa-application--baseline.json",
 ];
+
+it("only exempts the exact reviewed recordings and still checks their outlines", () => {
+  const pins = read("scripts/blocked-adapter-paths.json").traceSha256;
+  const paths: { scenario: string; path: string; trace?: string; traceSha256?: string }[] =
+    read("scenario-runs.json").paths;
+  for (const file of RECORDED_BEFORE) {
+    const row = paths.find((path) => path.trace === file);
+    if (!row) throw new Error(`Missing recording: ${file}`);
+    const bytes = readFileSync(join(root, "traces", file));
+    expect(digestBytes(bytes), file).toBe(`sha-256:${row.traceSha256 ?? pins[file]}`);
+    expect(outlineOf(JSON.parse(bytes.toString("utf8"))), file).toEqual(
+      readExpectedOutline(row.scenario, row.path, "baseline"),
+    );
+  }
+});
 
 it("every scenario records sound gate runs: one evaluation, one decision, and no go over an ask", () => {
   const unsound = new Map<string, string[]>();

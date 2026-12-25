@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -58,9 +59,10 @@ if (rerecord && (!record || !selected))
 // The opt-in covers exactly the committed list (PR 885 review M1): a reviewed path blocked
 // for any other reason, or blocked but not listed, fails; so does a listed path that the
 // selection covers and that did not come out blocked, so the list cannot go stale.
-const allowedBlocked = allowBlockedAdapters
-  ? JSON.parse(readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8")).paths
-  : [];
+const blockedPaths = allowBlockedAdapters
+  ? JSON.parse(readFileSync(join(root, "scripts", "blocked-adapter-paths.json"), "utf8"))
+  : { paths: [] };
+const allowedBlocked = blockedPaths.paths;
 const requestedConfiguration = process.argv
   .find((arg) => arg.startsWith("--configuration="))
   ?.slice(16);
@@ -287,11 +289,12 @@ try {
         retained++;
         continue;
       }
-      // Recording without an adapter keeps the committed row, trace and outline of a listed path
-      // as they are. The path is not re-recorded, and the end of the run says so.
+      // Comparing must not remove an earlier recording when a proof adapter is unavailable.
+      // Verify the stored bytes and outline. This is never counted as a live run.
       const label = `${id}/${path.path} (${suffix})`;
+      const filename = `${stem}--${suffix}.json`;
       const kept =
-        record && path.blocked && path.missingAdapter && allowedBlocked.includes(label)
+        path.blocked && path.missingAdapter && allowedBlocked.includes(label)
           ? recordedPaths.find(
               (row) =>
                 row.scenario === id &&
@@ -300,8 +303,16 @@ try {
                 row.status === "runs",
             )
           : undefined;
-      if (kept) {
-        const trace = JSON.parse(readFileSync(join(root, "traces", kept.trace), "utf8"));
+      if (kept && (record || existsSync(join(root, "traces", filename)))) {
+        const bytes = readFileSync(join(root, "traces", filename));
+        if (kept.trace !== filename || traceHash(bytes) !== blockedPaths.traceSha256?.[filename])
+          throw new Error(`Recorded trace SHA-256 mismatch: ${label}`);
+        const trace = JSON.parse(bytes.toString("utf8"));
+        assertOutline(
+          `${label} (recorded)`,
+          expectedOutline(id, path.path, suffix),
+          outlineOf(trace),
+        );
         status.paths.push(kept);
         index.push({
           file: kept.trace,
@@ -312,7 +323,7 @@ try {
         unverified.push({
           label,
           missingAdapter: path.missingAdapter,
-          reviewed: "its earlier recording is kept, not re-recorded",
+          reviewed: "its earlier recording was checked and kept",
           blocked: path.blocked,
         });
         continue;
