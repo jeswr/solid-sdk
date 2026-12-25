@@ -104,7 +104,8 @@ further column orders the rows that are equal in those before it. The dialog sta
 the whole table around the selection; "Only these cells" says that the cells beside them stay
 where they are. Rows at the bottom whose formulas add up the rows above stay there. Moved
 formulas follow their row and keep their other references (`lib/engine/sort-plan.ts`); the
-dialog counts formulas elsewhere that read rows which move. Univer's own sort commands open
+dialog counts formulas elsewhere that read rows which move. Numbers saved without a cell type
+sort as numbers. Univer's own sort commands open
 the same dialog. A sort is one undo step, and closing the dialog returns focus to the cells.
 The menu also creates/removes a range filter and clears its criteria. A filter has no key of its
 own: Ctrl+Shift+L aligns left, as in Google Sheets.

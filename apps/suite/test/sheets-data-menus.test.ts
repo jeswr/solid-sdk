@@ -548,6 +548,7 @@ it("sorts by further columns, each used once, with an order of its own", async (
   await fill("sht-sort-column-2", "2");
   await fill("sht-sort-direction-2", "desc");
   await click(button("Add another column"));
+  await fill("sht-sort-direction-3", "desc");
   // Every column is used now.
   expect(() => button("Add another column")).toThrow();
   await submit();
@@ -558,7 +559,7 @@ it("sorts by further columns, each used once, with an order of its own", async (
     header: true,
     thenBy: [
       { column: 2, ascending: false },
-      { column: 1, ascending: true },
+      { column: 1, ascending: false },
     ],
   });
 
