@@ -21,6 +21,7 @@ import {
 } from "../src/apps/trips/state/trips-context";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { appQueueItems } from "../src/shell/lib/app-queues";
+import { countKeptChanges, keptChangesMessage } from "../src/shell/lib/settings-offline";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
 
 vi.mock("../src/apps/trips/lib/data/open", () => ({ openTrips: vi.fn() }));
@@ -945,4 +946,31 @@ it.each([
   else
     await vi.waitFor(async () => expect(await files.open(named.url).catch(() => null)).toBeNull());
   files.close();
+});
+
+it("reports only changes the pod still lacks when clearing copies or signing out", async () => {
+  const notice = () => keptChangesMessage(countKeptChanges([session.webId], localStorage));
+  const one = "1 change to your trips is still waiting to be saved and will stay on this device.";
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValueOnce(gone);
+  await show();
+  expect(notice()).toBe("");
+  await press("Rename");
+  expect(notice()).toBe(one);
+  await press("Rebook");
+  expect(notice()).toBe(
+    "2 changes to your trips are still waiting to be saved and will stay on this device.",
+  );
+  await act(() => root.unmount());
+  expect(countKeptChanges([session.webId], localStorage).trips).toBe(2);
+  const live = opened();
+  vi.mocked(live.store.updateReservation).mockRejectedValueOnce(new Error("Refused"));
+  vi.mocked(openTrips).mockResolvedValue(live);
+  connection = "online";
+  root = createRoot(host);
+  await show();
+  expect(notice()).toBe(one);
+  await press("Again");
+  expect(notice()).toBe("");
 });
