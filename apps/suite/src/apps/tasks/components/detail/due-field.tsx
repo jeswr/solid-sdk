@@ -43,7 +43,7 @@ export function DueField({ view }: { view: TaskView }) {
           className="tsk-detail-due"
           aria-label={`Due date, ${text}`}
           data-unset={!dated || undefined}
-          data-overdue={isOverdue(view, now) || undefined}
+          data-overdue={(view.state === "open" && isOverdue(view, now)) || undefined}
         >
           {text}
         </Button>

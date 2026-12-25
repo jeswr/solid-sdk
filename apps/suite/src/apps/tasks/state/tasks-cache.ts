@@ -755,11 +755,10 @@ export class TasksCache {
       return false;
     }
   }
-  /** Where a project's tasks live. A tracker that names another folder says nothing about that one. */
   /**
    * Look for other people's changes in the shared project that is open. Nothing is redrawn unless
    * something did change, and a failed read leaves what is on screen. Resolves false when a read
-   * failed.
+   * failed. Issues are read one by one each time, so they wait for the slower poll of all projects.
    */
   async pollOpen(url: string): Promise<boolean> {
     if (this.pending.length) await this.tail;
@@ -768,6 +767,7 @@ export class TasksCache {
     const load = this.baseline.tasks[url];
     if (
       !project ||
+      isIssuesProject(project) ||
       load?.status !== "ready" ||
       this.projectFailures.has(url) ||
       this.reads.has(url) ||
@@ -796,6 +796,7 @@ export class TasksCache {
       return false;
     }
   }
+  /** Where a project's tasks live. A tracker that names another folder says nothing about that one. */
   private ownFolder({ url, tracker }: StoredProject): string {
     return this.projectFailures.get(url) instanceof ProjectFolderError || !tracker.stateStore
       ? projectFolder(url)

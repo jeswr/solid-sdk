@@ -34,10 +34,11 @@ import { useTasksPreferences } from "../state/preferences";
 import { useReminderScheduler } from "../state/reminders";
 import { TasksProvider, useTasks } from "../state/tasks-context";
 import { ViewSearchProvider } from "../state/view-search";
-import { Composer } from "./composer/composer";
+import { Composer, type GivenTask } from "./composer/composer";
 import { TaskDetail } from "./detail/task-detail";
 import { TasksDnd } from "./dnd/tasks-dnd";
 import "./detail/detail.css";
+import { GIVEN_PARAMS, givenTask } from "../lib/compose/given";
 import { TasksShortcutHelp } from "./shortcut-help";
 import { TasksSidebar } from "./sidebar";
 import { ViewTools, ViewToolsContext } from "./view-tools";
@@ -51,6 +52,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
   const boardRef = useRouteParams<{ ref: string }>("/tasks/p/[ref]/board")?.ref;
   const ref = listRef ?? boardRef;
   const [quickAdd, setQuickAdd] = useState(false);
+  /** Words another app sent for a new task, until its form closes. */
+  const [given, setGiven] = useState<GivenTask>();
   const restoreFocus = useRef<HTMLElement | null>(null);
   let projectUrl: string | undefined;
   try {
@@ -238,20 +241,29 @@ function TasksChrome({ children }: { children: ReactNode }) {
     addEventListener("tasks:quick-add", open);
     return () => removeEventListener("tasks:quick-add", open);
   }, []);
-  // The launcher's New task (`?create=task`) opens the composer once the lists are ready.
-  useCreateIntent({
-    task: () => {
-      if (tasks.status !== "ready") return false;
-      openAddTask();
-      return true;
-    },
-  });
   // A new project's change of address is no navigation.
   const place = projectUrl && firstUrl ? `${firstUrl} ${boardRef ?? ""}` : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation closes the overlay.
   useEffect(() => {
     setQuickAdd(false);
+    setGiven(undefined);
   }, [place]);
+  // After the effect above, which would close what this opens.
+  // The launcher's New task (`?create=task`) opens the composer once the lists are ready. Another
+  // app may send a title and a description with it: they fill the form, and nothing is saved.
+  useCreateIntent(
+    {
+      task: () => {
+        if (tasks.status !== "ready") return false;
+        const words = givenTask(params);
+        setGiven(words);
+        if (words) setQuickAdd(true);
+        else openAddTask();
+        return true;
+      },
+    },
+    GIVEN_PARAMS,
+  );
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -290,6 +302,8 @@ function TasksChrome({ children }: { children: ReactNode }) {
         {quickAdd && inbox && (
           <Composer
             modal
+            key={given ? `${given.title}\n${given.description}` : "quick-add"}
+            given={given}
             // On a project's page a new task belongs to that project, if it can take one; elsewhere,
             // to the Inbox.
             project={
@@ -315,6 +329,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
             labels={viewLabel ? [viewLabel] : undefined}
             onClose={() => {
               setQuickAdd(false);
+              setGiven(undefined);
               requestAnimationFrame(() => {
                 // What opened it may have gone, as the phone's drawer has.
                 for (const target of [

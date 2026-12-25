@@ -45,6 +45,7 @@ import {
   type ComposeOverrides,
   preferTyped,
   rebaseKeepText,
+  takenAsWritten,
 } from "../../lib/compose/draft";
 import { needsConfirm } from "../../lib/compose/paste";
 import {
@@ -110,6 +111,11 @@ function readChoices(choices: string | undefined): ComposeOverrides | undefined 
 const mentionsPerson = (text: string) => /(?:^|\s)\+(?![\s\d])/.test(text);
 const hasWords = (draft: Record<string, string>) =>
   Boolean(draft.title?.trim() || draft.description?.trim());
+/** A task that starts with words from elsewhere. */
+export interface GivenTask {
+  title: string;
+  description: string;
+}
 interface DraftSave {
   revision: number;
   /** Everything needed to put the form back as it was. */
@@ -132,6 +138,7 @@ export function Composer({
   due,
   onClose,
   modal = false,
+  given,
   labels,
   parent,
 }: {
@@ -142,6 +149,11 @@ export function Composer({
   modal?: boolean;
   /** Labels every new task starts with, as in a label's own view. */
   labels?: string[] | undefined;
+  /**
+   * Words from elsewhere, such as an email's subject, to start with. They are taken as they are:
+   * a date or label is read only from what the person then types.
+   */
+  given?: GivenTask | undefined;
   /** Adds sub-tasks of this task, which stay in its project. */
   parent?: StoredTask | undefined;
 }) {
@@ -164,20 +176,36 @@ export function Composer({
   const defaults = { ...first, projectUrl: cache.addressOf(first.projectUrl as string) };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
   const [day] = useState(due?.allDay ?? "");
-  const storageKey = draftKey(
-    webId,
-    modal
-      ? "quick-add"
-      : parent
-        ? `${parent.url} sub-task`
-        : `${project.url} ${sectionId ?? ""} ${day}`.trim(),
-  );
+  const placeKey = (projectUrl: string) =>
+    draftKey(
+      webId,
+      modal
+        ? "quick-add"
+        : parent
+          ? `${parent.url} sub-task`
+          : `${projectUrl} ${sectionId ?? ""} ${day}`.trim(),
+    );
+  const place = placeKey(project.url);
+  // Words that were given leave what was being typed in quick add alone.
+  const storageKey = given ? `${place} given` : place;
   // Words from saves that failed after their form had moved on wait here for the next form.
-  const unsavedKey = `${storageKey} unsaved`;
+  const unsavedKey = `${place} unsaved`;
   // A save outlives this drawing of the form: it writes to the place the form has by then.
   const latestKey = useRef({ storageKey, unsavedKey });
   latestKey.current = { storageKey, unsavedKey };
   const [restored] = useState(() => {
+    if (given) return { ...given };
+    // Typed while this project was new, before it had an address of its own.
+    const early = placeKey(cache.firstAddressOf(project.url));
+    if (early !== place) {
+      const words = readDraft(early);
+      if (hasWords(words) && !hasWords(readDraft(place))) writeDraft(place, words);
+      writeDraft(early, {});
+      for (const draft of readReturned(`${early} unsaved`)) {
+        addReturned(unsavedKey, draft);
+        dropReturned(`${early} unsaved`, draft);
+      }
+    }
     const own = readDraft(storageKey);
     return hasWords(own) ? own : (readReturned(unsavedKey)[0] ?? {});
   });
@@ -201,15 +229,6 @@ export function Composer({
       chosenUrl && chosenUrl !== chosen.projectUrl ? { ...chosen, projectUrl: chosenUrl } : chosen,
     [chosen, chosenUrl],
   );
-  const kept: Record<string, string> = {
-    title: text,
-    description,
-    ...(controls !== initial && hasWords({ title: text, description })
-      ? { choices: JSON.stringify(controls) }
-      : {}),
-    ...(keepText.size && text.trim() ? { literal: [...keepText].join(" ") } : {}),
-  };
-  useKeepDraft(storageKey, kept);
   const [discard, setDiscard] = useState(false);
   const [batch, setBatch] = useState<PasteBatch>();
   const [confirmPaste, setConfirmPaste] = useState(false);
@@ -259,9 +278,20 @@ export function Composer({
     nameOf,
     webId,
   );
-  ctx.keepText = keepText;
   ctx.subtask = Boolean(parent);
   if (controls.projectUrl) ctx.projectUrl = controls.projectUrl;
+  // Words that came from elsewhere stay as they are; what is typed into them is read as usual.
+  const literal = given && text === given.title ? takenAsWritten(text, ctx) : keepText;
+  ctx.keepText = literal;
+  const kept: Record<string, string> = {
+    title: text,
+    description,
+    ...(controls !== initial && hasWords({ title: text, description })
+      ? { choices: JSON.stringify(controls) }
+      : {}),
+    ...(literal.size && text.trim() ? { literal: [...literal].join(" ") } : {}),
+  };
+  useKeepDraft(storageKey, kept);
   let parsed: ComposeResult = {
     title: text,
     priority: 4,
@@ -303,7 +333,7 @@ export function Composer({
       return;
     }
     try {
-      setKeepText(rebaseKeepText(text, next, keepText, ctx));
+      setKeepText(rebaseKeepText(text, next, literal, ctx));
       // What was typed last wins over a choice made earlier with a button.
       const typed = parseQuickAdd(next, ctx);
       setControls((previous) => preferTyped(previous, parsed, typed));
@@ -379,7 +409,7 @@ export function Composer({
   // The owning Dialog sees Escape before the input. Both paths use the same discard guard.
   const remove = (chip: Chip) => {
     revision.current++;
-    const removed = removeChip(text, chip, keepText);
+    const removed = removeChip(text, chip, literal);
     setKeepText(removed.keepText);
     setControls((previous) => {
       const next = { ...previous };
@@ -850,7 +880,7 @@ export function Composer({
                 ].map((name) => ({ id: name, label: name }))}
                 value={result.labels.map((label) => label.name)}
                 onChange={(names) => {
-                  let kept = keepText;
+                  let kept = literal;
                   for (const chip of parsed.chips.filter(
                     (chip) => chip.kind === "label" && !names.includes(chip.label.slice(1)),
                   ))

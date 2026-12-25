@@ -100,6 +100,21 @@ it("opens the composer for the launcher's New task and drops the request (sst-23
   }
 });
 
+it("fills the form with the words another app sends, saves nothing and clears the address", async () => {
+  pathname = "/tasks/inbox";
+  const link = "See https://suite.example/mail/t/abc";
+  search = `create=task&title=Boiler+tomorrow+p1&description=${encodeURIComponent(link)}&sort=due`;
+  await mount(h(TasksApp, null, "View content"));
+  expect(replace).toHaveBeenCalledWith("/tasks/inbox?sort=due");
+  const dialog = document.querySelector('[role="dialog"]');
+  const [title, description] = dialog?.querySelectorAll("textarea") ?? [];
+  expect(title?.value).toBe("Boiler tomorrow p1");
+  expect(description?.value).toBe(link);
+  // Its date and priority stay words until the person types their own.
+  expect(dialog?.textContent).not.toContain("Remove Tomorrow");
+  expect(dialog?.textContent).toContain("P4");
+});
+
 // The phone drawer closes when its "Add task" is pressed, so the button that opened the composer
 // is no longer there to take focus back.
 it("moves focus to the add button when what opened the composer has gone", async () => {

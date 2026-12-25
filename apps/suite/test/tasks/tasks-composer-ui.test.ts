@@ -2,6 +2,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
+import {
+  addReturned,
+  draftKey,
+  readDraft,
+  writeDraft,
+} from "../../src/apps/tasks/state/session-draft";
 import "./en-gb-reader";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -616,6 +622,22 @@ describe("composer component with the real cache and model", () => {
     await type("");
     await open("third");
     expect(input().value).toBe("");
+  });
+  it("finds words typed while its project was new, before the project had an address", async () => {
+    const early = `${inbox.url}-new`;
+    vi.spyOn(cache, "firstAddressOf").mockReturnValue(early);
+    writeDraft(draftKey(undefined, early), { title: "Buy paint" });
+    addReturned(`${draftKey(undefined, early)} unsaved`, { title: "Buy brushes" });
+    const open = (key: string) =>
+      act(async () =>
+        root.render(createElement(Composer, { key, project: inbox, onClose: vi.fn() })),
+      );
+    await open("first");
+    expect(input().value).toBe("Buy paint");
+    await type("");
+    await open("second");
+    expect(input().value).toBe("Buy brushes");
+    expect(readDraft(draftKey(undefined, early))).toEqual({});
   });
   it("uses the current day for date presets after an idle midnight", async () => {
     await act(async () =>
