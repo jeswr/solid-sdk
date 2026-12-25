@@ -363,8 +363,6 @@
   margin-bottom: var(--space-4);
 }
 .media-tabs {
-  /* A fieldset is otherwise never narrower than all of its buttons. */
-  min-width: 0;
   display: flex;
   /* A fieldset is otherwise never narrower than its content, which pushed small screens sideways. */
   min-width: 0;

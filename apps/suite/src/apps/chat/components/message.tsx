@@ -45,7 +45,11 @@ export type TimelineMessage = Message & {
   kept?: true | undefined;
   stale?: true | undefined;
   queueId?: string | undefined;
+  /** Written here and not read back yet: only the queue's own copy of a message has it. */
+  localId?: string | undefined;
 };
+/** The pod has it. Who has seen it is known once the conversation has been read again. */
+const JUST_SENT: MessageSeen = { status: "sent", seen: [], waiting: [] };
 
 /** What a conversation lets the reader do with its messages. */
 export interface MessageActions {
@@ -210,7 +214,15 @@ export function MessageArticle({
                   <span className="sr-only">Sending…</span>
                 </span>
               ) : (
-                own && settled && <MessageTicks seen={seen?.get(message.id)} />
+                own &&
+                settled && (
+                  <MessageTicks
+                    seen={
+                      seen?.get(message.id) ??
+                      (message.localId === undefined ? undefined : JUST_SENT)
+                    }
+                  />
+                )
               )}
             </div>
           </div>

@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { keepFocus, pageMoved } from "../src/shell/focus-keeper";
+import { keepFocus, movedOn, pageMoved } from "../src/shell/focus-keeper";
 
 let stop: () => void;
 const get = (id: string) => document.getElementById(id) as HTMLElement;
@@ -739,4 +739,20 @@ it("finds the place in a drawer when a menu and its dialog close together over i
   get("drawer").focus();
   await settle();
   expect(focused()).toBe("more-y");
+});
+
+it("tells an app that shows its own place later whether the person has moved on since", async () => {
+  expect(movedOn()).toBe(false);
+  get("open-b").focus();
+  expect(movedOn()).toBe(true);
+  // The page has its heading at once. What was saved is drawn only when the data has come.
+  fireEvent.keyDown(get("open-b"), { key: "Enter" });
+  go("/calendar/week");
+  get("list").remove();
+  pageMoved();
+  expect(focused()).toBe("title");
+  expect(movedOn()).toBe(false);
+  // Tab: the person goes on from there.
+  fireEvent.keyDown(get("title"), { key: "Tab" });
+  expect(movedOn()).toBe(true);
 });

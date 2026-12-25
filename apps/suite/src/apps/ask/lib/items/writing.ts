@@ -5,7 +5,7 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { parseDocument } from "@jeswr/solid-docs/document";
 import { entryEntity, fromStored } from "@jeswr/solid-journal";
-import { parseMealPlan, parseRecipe } from "@jeswr/solid-recipe";
+import { DAYS, meals, parseMealPlan, parseRecipe } from "@jeswr/solid-recipe";
 import { readWorkbookDataset } from "@jeswr/solid-sheets";
 import { parseDeck } from "@jeswr/solid-slides";
 import { noteText } from "@/apps/notes/lib/model/text";
@@ -197,36 +197,26 @@ export const recipe: ItemReader = async ({ url, dataset, modified }) => {
   ];
 };
 
-const WEEK = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
-/** One item for each day that has a recipe. */
+/** One item for each dish of each meal. */
 export const mealPlan: ItemReader = async ({ url, dataset, modified }, source) => {
   const plan = await parseMealPlan(url, await serialize([...dataset]));
   // The reader takes it from the name of a plan that was made before the day was kept.
   if (!plan?.startDate) return [];
   const monday = plan.startDate.getTime();
   const planned: PodItem[] = [];
-  for (const [index, day] of WEEK.entries()) {
-    const recipe = plan[day];
-    if (!recipe) continue;
+  for (const [index, { day, meal, recipe }] of meals(plan).entries()) {
     const file = documentOf(recipe);
     const kept = source.dataset(recipe);
     const name = kept && (await parseRecipe(file, await serialize([...kept])))?.name;
     planned.push(
       item({
-        url: `${url}#${day}`,
+        url: `${url}#${day}-${meal}-${index}`,
         kind: "other",
         app: "recipes",
         href: "/recipes",
         title: name ?? "A recipe that isn't in your pod",
-        date: new Date(monday + index * 86_400_000).toISOString().slice(0, 10),
+        date: new Date(monday + DAYS.indexOf(day) * 86_400_000).toISOString().slice(0, 10),
+        group: `${meal[0]?.toUpperCase()}${meal.slice(1)}`,
         facts: fact("type", "planned meal"),
         modified,
       }),

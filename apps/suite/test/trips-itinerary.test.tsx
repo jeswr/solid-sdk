@@ -112,9 +112,7 @@ it("ticks, adds and removes what to pack without touching the other notes", asyn
   Object.assign(paste, { clipboardData: { getData: () => "Socks\nHat" } });
   await act(() => input.dispatchEvent(paste));
   // This list is kept among the notes, and stays there.
-  expect(words.notes).toBe(
-    "Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat",
-  );
+  expect(words.notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat");
   expect(words.checklist).toBeUndefined();
   await act(() => list.querySelector<HTMLButtonElement>('[aria-label="Remove Socks"]')?.click());
   expect(words.notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Hat");

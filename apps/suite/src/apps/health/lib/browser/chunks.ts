@@ -7,8 +7,10 @@ export async function fingerprint(sourceRecord: string): Promise<string> {
 }
 
 /** Decode bounded chunks without retaining an entire Apple Health export. */
-export async function* fileChunks(file: File): AsyncGenerator<string> {
-  const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+export async function* textChunks(
+  bytes: ReadableStream<Uint8Array<ArrayBuffer>>,
+): AsyncGenerator<string> {
+  const reader = bytes.pipeThrough(new TextDecoderStream()).getReader();
   try {
     while (true) {
       const { done, value } = await reader.read();

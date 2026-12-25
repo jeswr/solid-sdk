@@ -43,6 +43,7 @@ async function addFlight(page: Page, number: string, to: string, reference: stri
 async function openAgain(page: Page) {
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Island walk" })).toBeVisible();
+  // Exactly: "1 booking on this trip is private." can rightly be there.
   await expect(page.getByText("This trip is private", { exact: true })).toHaveCount(0);
 }
 

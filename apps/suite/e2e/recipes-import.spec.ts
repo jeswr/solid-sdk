@@ -310,7 +310,8 @@ test("carries on after one recipe fails, and tries only that one again", async (
 test("the box can be used while recipes are added, and adding can be stopped", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
-    window.podDelay = 40;
+    // Long enough that some are still to come after the two accessibility checks below.
+    window.podDelay = 150;
   });
   await choose(page, file("many.paprikarecipes", paprikaCollection(names(60))));
   const dialog = dialogOf(page);

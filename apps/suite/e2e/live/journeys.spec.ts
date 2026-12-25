@@ -484,7 +484,9 @@ test.describe("two people", () => {
     await add(theirs, "n");
     await theirs.keyboard.type("Compost here");
     await theirs.keyboard.press("Escape");
+    await expect(shape(theirs, /sticky note “Compost here”/)).toHaveCount(1);
     await theirs.getByRole("button", { name: "All boards", exact: true }).click();
+    await expect(theirs.getByRole("heading", { level: 1, name: "Whiteboards" })).toBeVisible();
     await expect(theirs.getByText(/last changes to “Plot plan” aren't saved yet/)).toBeVisible();
     await theirs.unroute("**/*.excalidraw");
     await theirs.goto(link);
