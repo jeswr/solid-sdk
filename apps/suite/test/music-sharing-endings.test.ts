@@ -348,7 +348,7 @@ describe("copying", () => {
       };
     };
     const folder = `${storage}music/shared/0123456789abcdef/`;
-    await expect(assertFits(folder, list(2000))).resolves.toBeUndefined();
+    await expect(assertFits(folder, list(500))).resolves.toBeUndefined();
     await expect(assertFits(folder, list(5000))).rejects.toThrow(
       "This album is too long to share.",
     );

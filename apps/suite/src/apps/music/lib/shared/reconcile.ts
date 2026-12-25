@@ -53,7 +53,7 @@ const LONG_AT_MOST_MS = 60_000;
 /** What every reader of a description accepts, with room to spare. */
 const MAX_DESCRIPTION = 15 * 1024 * 1024;
 /** Fewer songs than this always fit. */
-const MAY_BE_TOO_LONG = 2000;
+const MAY_BE_TOO_LONG = 500;
 const ROUNDS = 12;
 /** Copies that nothing named within this time were left by a page that closed. */
 const ABANDONED_MS = 60 * 60_000;
