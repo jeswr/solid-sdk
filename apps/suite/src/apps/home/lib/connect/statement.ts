@@ -24,10 +24,11 @@ import {
   unfinishedImportAccounts,
 } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
-import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
+import { type MoneyClient, readOnce, storeOf } from "@/apps/money/lib/data/container";
 import {
   commitImport,
   importStatus,
+  otherNames,
   previewImport,
   recoveryPreview,
   statementId,
@@ -72,6 +73,8 @@ export interface StatementRow {
 export interface StatementPart {
   readonly key: string;
   readonly suggestedName: string;
+  /** What the file calls the account, in one that covers several. */
+  readonly account?: string;
   /** Absent when the file does not say; the person has to. */
   readonly currency?: string;
   readonly rows: number;
@@ -109,13 +112,15 @@ function part(
   rows: readonly Row[],
   rest: Pick<StatementPart, "key" | "suggestedName" | "format" | "text"> & {
     currency?: string | undefined;
+    account?: string;
   },
 ): StatementPart {
-  const { currency, ...fields } = rest;
+  const { currency, account, ...fields } = rest;
   const days = rows.map((row) => row.date).sort();
   return {
     ...fields,
     ...(currency && { currency }),
+    ...(account && { account }),
     rows: rows.length,
     from: days[0] as string,
     to: days.at(-1) as string,
@@ -192,6 +197,7 @@ function readOfx(text: string): Statement {
 
 interface Group {
   readonly name: string;
+  readonly account: string;
   readonly currency: string | undefined;
   readonly rows: Row[];
 }
@@ -203,7 +209,7 @@ function readCsv(
   const groups = new Map<string, Group>();
   const add = (name: string, account: string, currency: string | undefined, row: Row) => {
     const key = JSON.stringify([name, account, currency]);
-    const group = groups.get(key) ?? { name, currency, rows: [] };
+    const group = groups.get(key) ?? { name, account, currency, rows: [] };
     group.rows.push(row);
     groups.set(key, group);
   };
@@ -214,9 +220,10 @@ function readCsv(
     throw refuse("This statement has too many transactions. Download a shorter date range.");
   return {
     ...read,
-    parts: [...groups].map(([key, { name, currency, rows }]) =>
+    parts: [...groups].map(([key, { name, account, currency, rows }]) =>
       part(rows, {
         key,
+        account,
         suggestedName: accountName(name, currency, groups.size),
         currency,
         format: "csv",
@@ -517,20 +524,15 @@ export async function importStatementParts(
       continue;
     }
     const preview = async () => {
-      const rows = await previewImport(
-        client,
-        id,
-        currency,
-        text,
-        format,
-        CSV_OPTIONS,
-        rules,
-      ).catch((cause) => {
-        if (!(cause instanceof ReportsError)) throw cause;
-        throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
-      });
+      const once = readOnce(client);
+      const rows = await previewImport(once, id, currency, text, format, CSV_OPTIONS, rules).catch(
+        (cause) => {
+          if (!(cause instanceof ReportsError)) throw cause;
+          throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
+        },
+      );
       const stored = await alreadyStored(
-        client,
+        once,
         id,
         currency,
         format,
@@ -539,6 +541,7 @@ export async function importStatementParts(
           reference: part.references?.[index],
           earlierDay: part.earlierDays?.[index],
         })),
+        await otherNames(once, id),
       );
       return rows.map((row, index) => ({
         ...row,

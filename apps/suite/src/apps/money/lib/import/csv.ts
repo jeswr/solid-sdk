@@ -117,6 +117,10 @@ function decimalSeparatorOf(amounts: readonly string[]): "." | "," {
   });
 }
 
+const OUT = /^(d|dr|db|dbit|debit|withdrawal|out|money out)\.?$/i;
+const IN = /^(c|cr|crdt|credit|deposit|in|money in)\.?$/i;
+/** Whether a cell says that its row's amount is a debit or a credit. */
+export const isMarker = (value: string) => OUT.test(value) || IN.test(value);
 /** Fail atomically on malformed rows, mappings or ambiguous dates. Only `options.only` leaves rows out. */
 export function importCsv(text: string, options: CsvOptions): ImportedTransaction[] {
   const rows = parseCsv(text, options.delimiter ?? sniffDelimiter(text));
@@ -148,6 +152,7 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
   const amountIndex = columns.amount === undefined ? undefined : resolve(columns.amount);
   const debitIndex = columns.debit === undefined ? undefined : resolve(columns.debit);
   const creditIndex = columns.credit === undefined ? undefined : resolve(columns.credit);
+  const markerIndex = columns.marker === undefined ? undefined : resolve(columns.marker);
   const currencyIndex = columns.currency === undefined ? undefined : resolve(columns.currency);
   if (all.some((row) => row.length !== header.length))
     throw new Error("Inconsistent CSV row width");
@@ -170,8 +175,16 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
   return data.map((row) => {
     const cell = (index: number) => (row[index] as string).trim();
     let amount: string;
-    if (amountIndex !== undefined) amount = parseAmount(cell(amountIndex), separator);
-    else {
+    if (amountIndex !== undefined) {
+      amount = parseAmount(cell(amountIndex), separator);
+      if (markerIndex !== undefined) {
+        const marker = cell(markerIndex);
+        if (!isMarker(marker)) throw new Error("Expected debit or credit beside each amount");
+        // Some banks give a debit its minus as well.
+        const size = amount.replace("-", "");
+        amount = OUT.test(marker) && size !== "0" ? `-${size}` : size;
+      }
+    } else {
       const debit = debitIndex === undefined ? "" : cell(debitIndex);
       const credit = creditIndex === undefined ? "" : cell(creditIndex);
       if ((!debit && !credit) || (debit && credit))
@@ -180,6 +193,8 @@ export function importCsv(text: string, options: CsvOptions): ImportedTransactio
       if (amount.startsWith("-")) throw new Error("Debit/credit values must be unsigned");
       if (debit && amount !== "0") amount = `-${amount}`;
     }
+    if (options.flip && amount !== "0")
+      amount = amount.startsWith("-") ? amount.slice(1) : `-${amount}`;
     const description = cellText(row[descriptionIndex] as string);
     if (!description) throw new Error("Missing transaction description");
     const currency = currencyIndex === undefined ? options.currency : cell(currencyIndex);

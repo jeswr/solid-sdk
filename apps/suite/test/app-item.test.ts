@@ -91,6 +91,18 @@ it("opens what Health keeps on its own page", () => {
     expect(href(path)).toBe("/health");
 });
 
+it("opens an account and a category of Money on what is in them", () => {
+  const href = (path: string) => appItemPage(`${POD}money/${path}`, POD)?.href;
+  const account = `${POD}money/accounts/main.ttl#it`;
+  const category = `${POD}money/categories.ttl#food`;
+  expect(href("accounts/main.ttl#it")).toBe(`/money/a/${encodeRef(account)}`);
+  expect(href("categories.ttl#food")).toBe(
+    `/money/transactions?category=${encodeURIComponent(category)}`,
+  );
+  // The list itself is no one category.
+  expect(href("categories.ttl")).toBe("/money");
+});
+
 it("opens a card in Wallet, and what belongs to one at the list", () => {
   expect(appItemPage(`${POD}wallet/a%20b.ttl`, POD)).toEqual({
     app: "wallet",

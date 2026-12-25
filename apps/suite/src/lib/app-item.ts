@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { AppSlug } from "@jeswr/suite-ui";
 import { healthHref } from "@/apps/health/lib/address";
+import { categoryHref } from "@/apps/money/lib/address";
 import { deckHref } from "@/apps/slides/lib/deck-link";
 import { bookingHref, tripHref } from "@/apps/trips/lib/address";
 import { boardHref } from "@/apps/whiteboard/lib/address";
@@ -91,6 +92,7 @@ export function appItemPage(iri: string, storageUrl: string): AppItemPage | unde
     case "media":
       return direct ? page(query("/media/item", "ref", url)) : page();
     case "money":
+      if (section === "categories.ttl" && iri.includes("#")) return page(categoryHref(iri));
       // An account is known by its whole address, so a link to only its file opens Money.
       return section === "accounts" && iri.includes("#")
         ? page(`/money/a/${encodeRef(iri)}`)

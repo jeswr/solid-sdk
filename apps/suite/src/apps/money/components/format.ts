@@ -43,6 +43,12 @@ export const shortMonth = (month: string) => format(`${month}-01`, { month: "sho
 export const monthTitle = (month: string) =>
   format(`${month}-01`, { month: "long", year: "numeric" });
 
+/** Why a period can't be compared with the one before it: when Money's records start. */
+export const recordsStartText = (recorded: "part" | "none", since: string, versus: string) =>
+  recorded === "none"
+    ? `Money has no records from ${versus}. They start on ${dateText(since)}.`
+    : `Money's records start on ${dateText(since)}, partway through ${versus}.`;
+
 /** The civil date where the person is, not in UTC. */
 export function localToday(now = new Date()) {
   const pad = (value: number) => String(value).padStart(2, "0");

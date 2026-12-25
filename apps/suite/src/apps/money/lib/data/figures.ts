@@ -20,7 +20,13 @@ import { type AccountSummary, isOpen } from "./accounts";
 import { incomeCategoryIds } from "./budget";
 import { resolveCategory } from "./categories";
 import type { RecurringPayment } from "./recurring";
-import { presetPeriods, reportRows, storedMoney } from "./reports";
+import {
+  presetPeriods,
+  type Recorded,
+  recordedLastMonth,
+  reportRows,
+  storedMoney,
+} from "./reports";
 import { withParts } from "./splits";
 
 const DAY = 86_400_000;
@@ -52,7 +58,11 @@ export interface SpendingPace {
   readonly samePoint: Money;
   /** `spent` less `samePoint`. */
   readonly change: Money;
-  /** Whether last month has any spending to compare with. */
+  /** How much of the same days last month there are records of. */
+  readonly recorded: Recorded;
+  /** The date of the first record. */
+  readonly since?: string;
+  /** Whether last month can be compared with: only when all those days are recorded. */
   readonly comparable: boolean;
 }
 
@@ -88,6 +98,7 @@ export function spendingPace(
   const current = cumulative(rows, currency, month, day);
   const previous = cumulative(rows, currency, before, Number(lastDayOf(before).slice(8)));
   const spent = current[day - 1] as Money;
+  const records = recordedLastMonth(rows, today);
   const samePoint = previous[Math.min(day, previous.length) - 1] as Money;
   return {
     current: current.map((value) => value.minor),
@@ -96,7 +107,8 @@ export function spendingPace(
     spent,
     samePoint,
     change: subtractMoney(spent, samePoint),
-    comparable: (previous.at(-1) as Money).minor > 0,
+    ...records,
+    comparable: records.recorded === "all",
   };
 }
 
