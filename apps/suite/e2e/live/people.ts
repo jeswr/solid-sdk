@@ -45,7 +45,8 @@ const track = (page: Page) => {
     // page handles the refusal. A request the server does refuse still fails its journey's steps.
     if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
       return;
-    pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
+    // WebKit can leave the stack empty.
+    pageErrors.push(`${page.url()} ${error.stack || `${error.name}: ${error.message}`}`);
   });
   const active = new Set<Request>();
   const lines: string[] = [];
@@ -148,11 +149,17 @@ export async function newContext(browser: Browser, options: { width?: number } =
       }
     };
     window.fetch = async (input, init) => {
-      const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
+      const { answerWrite, answerRequest } = window as {
+        answerWrite?: (write: object) => Promise<WriteAnswer>;
+        answerRequest?: (request: object) => Promise<number | undefined>;
+      };
       const request = input instanceof window.Request ? input : undefined;
       const method = init?.method ?? request?.method ?? "GET";
-      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
       const url = request?.url ?? new URL(String(input), location.href).href;
+      const status = await answerRequest?.({ method: method.toUpperCase(), url });
+      if (status === 0) throw new TypeError("Failed to fetch");
+      if (status) return Object.defineProperty(new Response("", { status }), "url", { value: url });
+      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
       const answer = await answerWrite({ method, url });
       if (answer === "refuse") throw new TypeError("Failed to fetch");
       return answer === "send" ? send(input, init) : send(input, { ...init, body: answer.body });
@@ -172,6 +179,26 @@ export const onWrite = (
   page: Page,
   answer: (write: { method: string; url: string }) => WriteAnswer | Promise<WriteAnswer>,
 ) => page.exposeFunction("answerWrite", answer);
+
+/** What a pod says instead of its own answer: a status, or 0 for a connection that fails. */
+type Trouble = (request: { method: string; url: string }) => number | undefined;
+const troubles = new WeakMap<Page | BrowserContext, { now?: Trouble | undefined }>();
+/**
+ * The pod is in trouble for a page, or for every page of a context, until this is called again
+ * without any. Asked inside the page, for the reason given at `onWrite`.
+ */
+export async function podTrouble(on: Page | BrowserContext, trouble?: Trouble) {
+  let current = troubles.get(on);
+  if (!current) {
+    const made: { now?: Trouble | undefined } = {};
+    current = made;
+    troubles.set(on, made);
+    await on.exposeFunction("answerRequest", (request: Parameters<Trouble>[0]) =>
+      made.now?.(request),
+    );
+  }
+  current.now = trouble;
+}
 
 /**
  * Runs in a page of the identity provider: requests with client credentials and DPoP, as the
@@ -440,6 +467,9 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  * first has the page answer: one busy preparing something sends nothing, but has not finished.
  */
 export async function settled(page: Page) {
+  // WebKit may report a request's start and never its end once a service worker has the page.
+  // The page's own count, above, still says when each was answered.
+  const waiting = () => (LIVE_BROWSER === "webkit" ? 0 : (pending.get(page)?.size ?? 0));
   let quiet = 0;
   let seen = begun.get(page);
   await expect
@@ -458,7 +488,7 @@ export async function settled(page: Page) {
         // One that came and went between two looks counts too.
         const same = seen === begun.get(page);
         seen = begun.get(page);
-        quiet = answered && same && !pending.get(page)?.size ? quiet + 1 : 0;
+        quiet = answered && same && !waiting() ? quiet + 1 : 0;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
@@ -535,6 +565,19 @@ export async function sheetCsv(page: Page): Promise<string> {
   return (await readFile(await download.path(), "utf8")).trim();
 }
 
+/** Why a journey failed, in the log: the pictures and traces stay on the machine that ran it. */
+export async function describePage(page: Page) {
+  const shown = await page
+    .getByRole("main")
+    .first()
+    .innerText({ timeout: 2_000 })
+    .catch(() => "(no main part)");
+  const requests = history.get(page)?.join("\n");
+  console.log(
+    `${new URL(page.url()).pathname} showed:\n${shown.slice(0, 1_500)}\nThe page's last pod requests and errors:\n${requests}`,
+  );
+}
+
 /**
  * One signed-in person per worker, starting from an empty pod. Tests in a worker share that pod,
  * as one person's apps do, so each names what it creates. A page that throws, or that asks its own
@@ -566,8 +609,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);
-    if (info.status !== info.expectedStatus)
-      console.log(`The page's last pod requests and errors:\n${history.get(page)?.join("\n")}`);
+    if (info.status !== info.expectedStatus) await describePage(page);
     await page.close();
     expect.soft(problems.splice(0)).toEqual([]);
   },

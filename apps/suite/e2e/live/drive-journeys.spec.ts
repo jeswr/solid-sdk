@@ -71,7 +71,7 @@ test("Drive finds a file by the words inside it, and a folder by its name", asyn
   const input = page.getByTestId("drive-upload-input");
   await input.waitFor({ state: "attached", timeout: 25_000 });
   await input.setInputFiles({
-    name: "letter.txt",
+    name: "glazier.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Dear Dana, the greenhouse needs new glass before the frost."),
   });
@@ -85,17 +85,17 @@ test("Drive finds a file by the words inside it, and a folder by its name", asyn
   const search = page.getByRole("combobox", { name: "Search in Drive", exact: true });
   await search.fill("glass greenhouse");
   await search.press("Enter");
-  await expect(row(page, "letter.txt")).toBeVisible({ timeout: 30_000 });
-  await expect(row(page, "letter.txt").locator("mark")).toHaveText(["greenhouse", "glass"]);
+  await expect(row(page, "glazier.txt")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "glazier.txt").locator("mark")).toHaveText(["greenhouse", "glass"]);
 
-  await menu(page, "letter.txt", /^Move/);
+  await menu(page, "glazier.txt", /^Move/);
   const move = page.getByRole("dialog", { name: /^Move/ });
   await move.getByRole("combobox", { name: "Find a folder" }).fill("house");
   await expect(move.getByRole("option", { name: /^House letters/ })).toBeVisible();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
   await expect(move).toBeHidden({ timeout: 30_000 });
-  await expect(row(page, "letter.txt")).toContainText("House letters", { timeout: 30_000 });
+  await expect(row(page, "glazier.txt")).toContainText("House letters", { timeout: 30_000 });
 });
 
 // Community Solid Server names neither the version nor the access document of a file it was just
