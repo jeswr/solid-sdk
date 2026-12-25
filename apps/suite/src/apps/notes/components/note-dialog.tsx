@@ -34,6 +34,7 @@ import { FindDecorations } from "@/apps/docs/editor/find-plugin";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
 import { chooseFiles } from "@/shell/pickers/pick";
@@ -621,7 +622,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           </div>
         )}
         <div className="notes-editor">
-          <ChipEditorTools editor={editor} session={session} />
+          <ChipEditorTools editor={editor} session={session} linkPasted={linkPastedItems} />
           {editor ? <EditorContent editor={editor} /> : <p>Opening note…</p>}
           <div className="notes-dialog-meta">
             <ReminderChip value={note.reminder} repeat={note.repeat} now={new Date(now)} />

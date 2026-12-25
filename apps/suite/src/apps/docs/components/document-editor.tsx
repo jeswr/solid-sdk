@@ -27,6 +27,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
@@ -860,7 +861,7 @@ function HydratedEditor({
   const connected = !!runtime.stored && online && !readOnly && !runtime.trashed;
   return (
     <div className="docs-editor-shell" data-outline={outline ? "open" : "closed"}>
-      <ChipEditorTools editor={editor} session={runtime.session} />
+      <ChipEditorTools editor={editor} session={runtime.session} linkPasted={linkPastedItems} />
       <TemplatePicker
         session={runtime.session}
         app="docs"

@@ -202,7 +202,7 @@ export const SMOKE = [
 ];
 /** More files than this take one runner longer than the gate's other jobs. */
 const ONE_RUNNER_SPECS = 45;
-const BROWSER_SHARDS = 4;
+const BROWSER_SHARDS = 6;
 /** Up to this many run on the phone after the desktop run, on the same runner and build. */
 const SHARED_RUNNER_SPECS = 15;
 

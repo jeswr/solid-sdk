@@ -217,27 +217,18 @@ export function ChipTextarea(props: ComponentProps<"textarea">) {
 export function ChipEditorTools({
   editor,
   session,
+  linkPasted,
 }: {
   editor: Editor | null;
   session: PodSession;
+  /** `linkPastedItems`, from the editor: apps without one show chips too, and must not load it. */
+  linkPasted: (editor: Editor, session: PodSession) => () => void;
 }) {
   const search = useChipSearch(session);
   useEffect(() => {
     if (!editor) return;
-    let stop: (() => void) | undefined;
-    let left = false;
-    // Its own file, because apps without an editor show chips too.
-    void import("@/components/paste-item").then(
-      ({ linkPastedItems }) => {
-        if (!left && !editor.isDestroyed) stop = linkPastedItems(editor, session);
-      },
-      () => {}, // Without it a pasted address stays an address.
-    );
-    return () => {
-      left = true;
-      stop?.();
-    };
-  }, [editor, session]);
+    return linkPasted(editor, session);
+  }, [editor, session, linkPasted]);
   const adapter = useMemo(() => {
     let asked = false;
     /**

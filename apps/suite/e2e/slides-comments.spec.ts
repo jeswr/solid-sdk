@@ -40,7 +40,7 @@ test("a conversation about a slide: comment, reply, edit, resolve and reopen", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   await thread.getByRole("button", { name: "Comment options" }).first().click();
-  await thread.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
   await thread.getByRole("textbox", { name: "Edit comment" }).fill("Can we show a plan here?");
   await thread.getByRole("button", { name: "Save", exact: true }).click();
   await expect(thread.getByText("Can we show a plan here?")).toBeVisible();
@@ -61,7 +61,7 @@ test("a conversation about a slide: comment, reply, edit, resolve and reopen", a
   await expect(strip(page).getByRole("button", { name: /comment/ })).toHaveCount(0);
   await panel(page).getByRole("button", { name: "Resolved", exact: true }).click();
   await thread.getByRole("button", { name: "Comment options" }).first().click();
-  await thread.getByRole("button", { name: "Reopen" }).click();
+  await page.getByRole("menuitem", { name: "Reopen" }).click();
   await panel(page).getByRole("button", { name: "Open", exact: true }).click();
   await expect(thread).toHaveCount(1);
 });
@@ -97,7 +97,7 @@ test("a link to a comment opens on it", async ({ page, context }) => {
   await comment(page, "Look at this one");
   const thread = panel(page).getByRole("article");
   await thread.getByRole("button", { name: "Comment options" }).click();
-  await thread.getByRole("button", { name: "Copy link" }).click();
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
   await expect(page.getByText("Link copied")).toBeVisible();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   await page.goto("/slides");

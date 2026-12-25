@@ -13,9 +13,9 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
   const dialog = page.getByRole("dialog");
   await page.goto("/media");
   await page.getByRole("button", { name: "Add item", exact: true }).first().click();
-  await dialog.getByLabel("Title", { exact: true }).fill("The Hidden Orchard");
+  await dialog.getByLabel("Title", { exact: true }).fill("The Salt Road");
   await dialog.getByRole("button", { name: "Add another", exact: true }).click();
-  await expect(dialog.getByText("Added The Hidden Orchard.")).toBeVisible();
+  await expect(dialog.getByText("Added The Salt Road.")).toBeVisible();
   await dialog.getByLabel("Title", { exact: true }).fill("Low Tide");
   await dialog.getByRole("radio", { name: "Book", exact: true }).check();
   await dialog.getByRole("radio", { name: "Reading", exact: true }).check();
@@ -26,7 +26,7 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
   const reached = main.getByLabel("Page reached in Low Tide");
   await reached.fill("48");
   await reached.press("Enter");
-  await main.getByRole("button", { name: "Watched The Hidden Orchard" }).click();
+  await main.getByRole("button", { name: "Watched The Salt Road" }).click();
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
   await dialog.getByLabel("Review", { exact: true }).fill("Quiet, with a good ending.");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -36,7 +36,7 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
   await page.reload();
   await expect(reached).toHaveValue("48");
   await main.getByRole("link", { name: "Open the diary" }).first().click();
-  const entry = main.getByRole("link", { name: /The Hidden Orchard/ });
+  const entry = main.getByRole("link", { name: /The Salt Road/ });
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText("Quiet, with a good ending.");
 

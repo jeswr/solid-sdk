@@ -12,6 +12,7 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { editorExtensions } from "../src/apps/docs/editor/extensions";
 import { ChipEditorTools, pickItem } from "../src/components/chips";
+import { linkPastedItems } from "../src/components/paste-item";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const list = vi.hoisted(() => ({ choose: undefined as ((ref: ChipRef) => void) | undefined }));
@@ -65,7 +66,7 @@ beforeEach(async () => {
     storageUrl: "https://pod.example/",
     fetch: vi.fn(),
   } as unknown as PodSession;
-  render(<ChipEditorTools editor={editor} session={session} />);
+  render(<ChipEditorTools editor={editor} session={session} linkPasted={linkPastedItems} />);
   // The editor's binding settles a moment after it opens.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
