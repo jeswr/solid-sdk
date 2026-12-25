@@ -55,6 +55,7 @@ import { ended, linesOf } from "./answers/passage.js";
 import { bringing, gifts, news, priorities, shopping, whatIs, wishes } from "./answers/plan.js";
 import { averages, billDay, moved, owing, regulars, topDay, topPayees } from "./answers/rates.js";
 import { newestOne, whereIs, worked } from "./answers/recent.js";
+import { said as inOtherWords } from "./answers/said.js";
 import { aboutAsk, command, myself, shared } from "./answers/self.js";
 import { cells, namedSheet } from "./answers/sheets.js";
 import { CANCELLED, shifts } from "./answers/shifts.js";
@@ -1012,7 +1013,7 @@ function solveOne(asked: string, corpus: Corpus): PodAnswer {
       measureOf(found),
     );
   }
-  return closest ?? notFound(reading, corpus);
+  return closest ?? inOtherWords(reading, corpus) ?? notFound(reading, corpus);
 }
 
 /** What was found, without a yes or no, and after it says which words were left out. */
