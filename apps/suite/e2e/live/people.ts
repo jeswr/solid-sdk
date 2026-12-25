@@ -593,10 +593,11 @@ export async function newFolder(page: Page) {
   } else await page.getByRole("button", { name: "New folder", exact: true }).first().click();
 }
 
-/** Opens the menu of a file in Drive: a right click, or on a phone the button at the row's end. */
+/** Opens the menu of a file in Drive: a right click, or on a phone the button at the row's end. By
+ * finger, because a mouse left lying over a menu keeps choosing what is under it. */
 export const fileMenu = (row: Locator) =>
   PHONE
-    ? row.getByRole("button", { name: /^More actions for / }).click()
+    ? row.getByRole("button", { name: /^More actions for / }).tap()
     : row.click({ button: "right" });
 
 /** Opens a file in Drive with this app, from the file's menu. */
@@ -604,9 +605,14 @@ export async function openWith(row: Locator, app: RegExp) {
   await fileMenu(row);
   const page = row.page();
   const others = page.getByRole("menuitem", { name: "Open with", exact: true });
-  if (PHONE) await others.click();
-  else await others.press("ArrowRight");
-  await page.getByRole("menuitem", { name: app }).click();
+  const chosen = page.getByRole("menuitem", { name: app });
+  if (PHONE) {
+    await others.tap();
+    await chosen.tap();
+  } else {
+    await others.press("ArrowRight");
+    await chosen.click();
+  }
 }
 
 /** Holds a finger on something, as a phone opens the menu a mouse finds beside it. */
