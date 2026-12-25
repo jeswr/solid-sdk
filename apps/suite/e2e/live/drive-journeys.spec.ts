@@ -54,7 +54,8 @@ test("Drive brings files in, files them away, and takes a deletion back", async 
   await page.keyboard.press("Delete");
   // The row used to stay until the server had answered hundreds of requests.
   await expect(row(page, "seed list.txt")).toHaveCount(0, { timeout: 2_000 });
-  await expect(said(page, "Deleted 'seed list.txt'")).toBeVisible({ timeout: 30_000 });
+  // The first deletion also makes the Trash, about 100 requests in a row.
+  await expect(said(page, "Deleted 'seed list.txt'")).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(row(page, "seed list.txt")).toBeVisible({ timeout: 30_000 });
 

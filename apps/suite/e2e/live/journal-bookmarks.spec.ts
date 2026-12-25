@@ -144,6 +144,8 @@ test("Journal brings in another app's file, photo and all", async ({ page }) => 
   await expect(reader.getByRole("img")).toBeVisible();
   await button(page, "Close").click();
   const wordless = page.locator(".jn-entry").filter({ hasText: /^Photo/ });
+  // A photo loads once its entry is near the screen, which on a phone takes some scrolling.
+  await wordless.scrollIntoViewIfNeeded();
   await expect(wordless.getByRole("img")).toBeVisible();
   await importing();
   await expect(dialog.getByRole("status")).toContainText("Nothing new to import.");
