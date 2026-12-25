@@ -215,6 +215,25 @@ it("reads the paper of Word files as other word processors write it", async () =
   expect(await read("")).toEqual({});
   expect(await read("<w:pgSz/>")).toEqual({});
 });
+it("takes the units a person types even when the device uses another unit", () => {
+  expect(parseLength("1 in", unitFor("GB"))).toBe(25.4);
+  expect(parseLength('0,5"', unitFor("GB"))).toBe(12.7);
+  expect(parseLength("1.25 cm", unitFor("US"))).toBe(12.5);
+  expect(parseLength("10 mm", unitFor("US"))).toBe(10);
+  expect(parseLength("2inches", unitFor("US"))).toBeUndefined();
+});
+
+it("reads paper and separate margins from the current section regardless of XML prefix", async () => {
+  const namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const { page } = await fromWord((xml) =>
+    xml.replace(
+      SECTION,
+      `<page:pgSz xmlns:page='${namespace}' page:w='210mm' page:h='148mm'/><!-- layout --><w:pgMar w:top='72pt' w:right='1.2cm' w:bottom='1in' w:left='12.7mm'/>`,
+    ),
+  );
+  expect(page).toEqual({ paper: "a5", landscape: true, ...marginsOf(25.4, 12, 25.4, 12.7) });
+});
+
 it("says when a Word file has pages of several sizes, and ignores what they were before a change", async () => {
   const old =
     '<w:sectPrChange><w:sectPr><w:pgSz w:w="1000" w:h="1000"/></w:sectPr></w:sectPrChange>';

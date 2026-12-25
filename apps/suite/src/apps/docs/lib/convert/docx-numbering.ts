@@ -3,7 +3,7 @@ import { htmlListType } from "./docx-list-format";
 import { child, descendants, readXml, type XmlElement } from "./docx-xml";
 
 /** Resolve numbering once for both list mapping and counters, before Mammoth erases IDs. */
-export function readNumbering(body: string, numbering: string, styles = "") {
+export function readNumbering(body: string | XmlElement, numbering: string, styles = "") {
   const root = readXml(numbering);
   const styleNodes = styles ? descendants(readXml(styles), "style") : [];
   const styleById = new Map(styleNodes.map((node) => [node.attrs.styleId, node]));
@@ -90,7 +90,7 @@ export function readNumbering(body: string, numbering: string, styles = "") {
     formats.set(id, formatsByLevel);
   }
   const counters = new Map<string, Map<string, number>>();
-  return descendants(readXml(body), "p").map((paragraph) => {
+  return descendants(typeof body === "string" ? readXml(body) : body, "p").map((paragraph) => {
     const properties = child(paragraph, "pPr");
     const style = styleChain(
       (properties && child(properties, "pStyle")?.attrs.val) ?? defaultStyle,

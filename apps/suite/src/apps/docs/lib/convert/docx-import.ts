@@ -17,7 +17,7 @@ import { docxParts, openDocx, readable, readWordPart, TOO_LARGE } from "./docx-p
 import { embeddedDocument } from "./docx-payload";
 import { type QuoteAncestor, quotePaths, readQuoteStyle } from "./docx-quotes";
 import { PAGE_BREAK_CLASS, pictureType, reportMessage, tidyDocx } from "./docx-tidy";
-import { WORD } from "./docx-xml";
+import { readXml, WORD } from "./docx-xml";
 import { MAX_IMPORT_BYTES } from "./import-file";
 import { sanitiseImport } from "./sanitise";
 import { DOCX_FORMATTING_WARNING, reportSkipped } from "./skipped";
@@ -276,13 +276,14 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     const parts = await docxParts(archive);
     const document = await readWordPart(archive, parts.document);
     const inspected = stripUnsupported(document);
-    const page = await readMargins(archive, parts, document, inspected.skipped);
+    const body = readXml(inspected.xml);
+    const page = await readMargins(archive, parts, body, inspected.skipped);
     const paper = page.paper && sheetPixels(page);
     const room = paper ? paper.width - paper.left - paper.right : undefined;
     reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
     const styles = archive.exists(parts.styles) ? await readWordPart(archive, parts.styles) : "";
     const numbering = readNumbering(
-      inspected.xml,
+      body,
       archive.exists(parts.numbering)
         ? await readWordPart(archive, parts.numbering)
         : `<w:numbering xmlns:w="${WORD}"/>`,

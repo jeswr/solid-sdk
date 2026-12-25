@@ -91,7 +91,7 @@ export interface Sheet extends Margins {
   height: number;
 }
 /** Margins that leave no room are made smaller together. */
-function fit(size: number, one: number, other: number): [number, number] {
+function fitMargins(size: number, one: number, other: number): [number, number] {
   const scale = Math.min(1, (size - LEAST_ROOM) / (one + other || 1));
   return [one * scale, other * scale];
 }
@@ -102,8 +102,8 @@ export function sheetOf(setup: PageSetup): Sheet {
   const [width, height] = settings.landscape
     ? [upright.height, upright.width]
     : [upright.width, upright.height];
-  const [marginTop, marginBottom] = fit(height, settings.marginTop, settings.marginBottom);
-  const [marginLeft, marginRight] = fit(width, settings.marginLeft, settings.marginRight);
+  const [marginTop, marginBottom] = fitMargins(height, settings.marginTop, settings.marginBottom);
+  const [marginLeft, marginRight] = fitMargins(width, settings.marginLeft, settings.marginRight);
   return { width, height, marginTop, marginRight, marginBottom, marginLeft };
 }
 export const leavesRoom = ({ paper, landscape, ...margins }: PaperSettings) => {
@@ -173,9 +173,9 @@ export const formatLength = (mm: number, unit: Unit, locale?: string) =>
   );
 /** A typed length in millimetres. Both decimal marks are taken, whatever the region. */
 export function parseLength(text: string, unit: Unit): number | undefined {
-  const typed = text
-    .trim()
-    .replace(/\s*(?:cm|in|")$/i, "")
-    .replace(",", ".");
-  return /^(?:\d+\.?\d*|\.\d+)$/.test(typed) ? millimetres(Number(typed) * unit.mm) : undefined;
+  const match = /^(\d+\.?\d*|\.\d+)\s*(mm|cm|in|")?$/i.exec(text.trim().replace(",", "."));
+  if (!match) return undefined;
+  const scale = { mm: 1, cm: 10, in: 25.4, '"': 25.4 };
+  const suffix = (match[2]?.toLowerCase() ?? unit.label) as keyof typeof scale;
+  return millimetres(Number(match[1]) * scale[suffix]);
 }
