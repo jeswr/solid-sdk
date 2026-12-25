@@ -336,6 +336,8 @@ describe("undoing moves", () => {
     const names: string[] = [];
     for (const article of document.querySelectorAll<HTMLElement>(".notes-card")) {
       await click(button("More note actions", article));
+      // On a busy machine the menu can come a moment after the press.
+      await vi.waitFor(() => expect(button("Delete")).toBeDefined());
       await click(button("Delete"));
       names.push(mocks.toast.success.mock.lastCall?.[0] as string);
       await key(document.body, "Escape");
