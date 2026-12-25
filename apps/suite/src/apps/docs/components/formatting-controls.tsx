@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, Popover, PopoverAnchor, PopoverContent } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { Minus, Plus } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { focusDocument } from "../editor/focus";
 import { currentFontSize, MAX_PT, MIN_PT, stepFontSize } from "../editor/formatting";
 import {
@@ -118,6 +120,7 @@ export function ColourGrid({
     DOCUMENT_COLOURS.findIndex((token) => token.value === colour(value)),
   );
   const [tab, setTab] = useState(selected);
+  const horizontal = useHorizontalStep();
   const ref = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -130,8 +133,8 @@ export function ColourGrid({
         onKeyDown={(event) => {
           const index = Number((event.target as HTMLElement).dataset.swatch);
           if (!Number.isInteger(index)) return;
-          const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }[event.key];
-          if (delta === undefined && event.key !== "Home" && event.key !== "End") return;
+          const delta = { ArrowUp: -4, ArrowDown: 4 }[event.key] ?? horizontal(event.key);
+          if (!delta && event.key !== "Home" && event.key !== "End") return;
           event.preventDefault();
           event.stopPropagation();
           const next =
@@ -139,7 +142,7 @@ export function ColourGrid({
               ? 0
               : event.key === "End"
                 ? DOCUMENT_COLOURS.length - 1
-                : (index + (delta as number) + DOCUMENT_COLOURS.length) % DOCUMENT_COLOURS.length;
+                : (index + delta + DOCUMENT_COLOURS.length) % DOCUMENT_COLOURS.length;
           setTab(next);
           ref.current?.querySelector<HTMLElement>(`[data-swatch="${next}"]`)?.focus();
         }}

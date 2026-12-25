@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /**
  * Every emoji, by category, with a search box. The search box keeps the focus: the arrow keys move
@@ -31,6 +32,7 @@ import {
   useState,
 } from "react";
 import { TOUCH, useMedia } from "@/apps/drive/state/media";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import {
   applyTone,
   type Emoji,
@@ -134,6 +136,7 @@ export default function EmojiPicker({
   onPick: (emoji: string) => void;
 }) {
   const { session } = useChat();
+  const horizontal = useHorizontalStep();
   const { recent, tone: savedTone, setTone } = useEmojiChoice(session.webId);
   const tone = savedTone as SkinTone;
   const touch = useMedia(TOUCH);
@@ -227,12 +230,12 @@ export default function EmojiPicker({
       next = vertical(active, -1);
       // Up from the first row goes back to the words typed.
       if (!next) setPlace(undefined);
-    } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    } else {
       // While there are words to edit, the sideways arrows are theirs until Down has been pressed.
-      if (query && !place) return;
-      const step = event.key === "ArrowRight" ? 1 : -1;
+      const step = horizontal(event.key);
+      if (!step || (query && !place)) return;
       next = active ? sideways(active, step) : step === 1 ? first : undefined;
-    } else return;
+    }
     event.preventDefault();
     if (next) go(next);
   };
@@ -293,7 +296,7 @@ export default function EmojiPicker({
           role="toolbar"
           aria-label="Emoji categories"
           onKeyDown={(event) => {
-            const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+            const step = horizontal(event.key);
             if (!step) return;
             event.preventDefault();
             const buttons = [...event.currentTarget.querySelectorAll("button")];

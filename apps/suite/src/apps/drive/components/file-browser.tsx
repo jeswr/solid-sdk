@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 /**
@@ -63,6 +64,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { AskForAccess } from "@/shell/share/ask-for-access";
@@ -335,6 +337,7 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
 }
 
 export function FileBrowser(props: FileBrowserProps) {
+  const horizontal = useHorizontalStep();
   const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
   const items = useStaying(client, props.items);
@@ -745,9 +748,8 @@ export function FileBrowser(props: FileBrowserProps) {
       case event.key === "ArrowUp" && !event.altKey:
         return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
-        return step(1);
       case event.key === "ArrowLeft" && view === "grid":
-        return step(-1);
+        return step(horizontal(event.key));
       case event.key === "Home":
         return step(-visible.length);
       case event.key === "End":

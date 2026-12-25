@@ -13,7 +13,6 @@ import {
   PopoverTrigger,
   renderAsync,
   toast,
-  useDirection,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -28,6 +27,7 @@ import {
   useState,
 } from "react";
 import { dateLocale } from "@/lib/dates";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { movedOn } from "@/shell/focus-keeper";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
@@ -196,7 +196,7 @@ function countLabel(events: number, tasks: number): string {
   return count(events, "event") + count(tasks, "task");
 }
 function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }) {
-  const right = useDirection() === "rtl" ? -1 : 1;
+  const horizontal = useHorizontalStep();
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const value = localDate(date);
@@ -341,8 +341,8 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)
       return;
     let next: string;
-    if (event.key === "ArrowRight") next = addDays(key, right);
-    else if (event.key === "ArrowLeft") next = addDays(key, -right);
+    const step = horizontal(event.key);
+    if (step) next = addDays(key, step);
     else if (event.key === "ArrowDown") next = addDays(key, 7);
     else if (event.key === "ArrowUp") next = addDays(key, -7);
     else if (event.key === "Home")

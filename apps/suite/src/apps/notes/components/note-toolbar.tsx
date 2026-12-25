@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   DropdownMenu,
@@ -31,6 +32,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useReducer, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { stepTask } from "../editor/checklist";
 
 interface Tool {
@@ -60,8 +62,8 @@ function useMedia(query: string) {
   return matches;
 }
 
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+function moveFocus(event: KeyboardEvent<HTMLElement>, step: number) {
+  if (!step && event.key !== "Home" && event.key !== "End") return;
   const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
   const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
@@ -71,7 +73,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
       ? 0
       : event.key === "End"
         ? buttons.length - 1
-        : (at + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+        : (at + step + buttons.length) % buttons.length;
   for (const button of buttons) button.tabIndex = -1;
   const target = buttons[next] as HTMLElement;
   target.tabIndex = 0;
@@ -97,6 +99,7 @@ export function NoteToolbar({
   announce: (message: string) => void;
 }) {
   const narrow = useNarrowWindow();
+  const horizontal = useHorizontalStep();
   // A computer's file dialog has no camera to open.
   const handheld = useMedia("(pointer: coarse)");
   // Buttons follow the caret and undo history, which change without the note's text changing.
@@ -239,7 +242,7 @@ export function NoteToolbar({
       className="notes-toolbar"
       role="toolbar"
       aria-label="Note formatting"
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => moveFocus(event, horizontal(event.key))}
     >
       {row.map((tools, index) => (
         <Fragment key={tools[0]?.id}>
