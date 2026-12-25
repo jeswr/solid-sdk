@@ -4,6 +4,7 @@ import { ensureSample } from "../src/apps/music/demo/sample";
 import { playlistSongs, smartLists } from "../src/apps/music/lib/collections";
 import { coverImage, coverSvg } from "../src/apps/music/lib/cover";
 import {
+  deleteUnused,
   editAlbum,
   editTrack,
   removeTracks,
@@ -461,7 +462,11 @@ describe("correcting the library", () => {
       .map((track) => track.contentUrl ?? "");
     const status = async (url: string) => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(files[0] ?? "")).toBe(200);
-    await removeTracks(pod.fetch, root, ids);
+    const removed = await removeTracks(pod.fetch, root, ids);
+    // Until it is final, their files are still there.
+    for (const url of files) expect(await status(url)).toBe(200);
+    expect(removed.files).toEqual(expect.arrayContaining(files));
+    expect(await deleteUnused(pod.fetch, root, removed.files)).toEqual([]);
     const after = await load();
     expect(after.tracks).toHaveLength(40 - ids.size);
     expect(after.albums.some(({ id }) => id === album.id)).toBe(false);
@@ -484,7 +489,8 @@ describe("correcting the library", () => {
     const doc = await loadMusic(pod.fetch, song.id.split("#")[0] as string);
     new Track(song.id, doc.dataset).contentUrl = drive;
     await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
-    await removeTracks(watched, root, new Set([song.id]));
+    const { files } = await removeTracks(watched, root, new Set([song.id]));
+    await deleteUnused(watched, root, [...files, drive]);
     expect(deleted).not.toContain(drive);
     expect((await pod.fetch(drive)).status).toBe(200);
   });
@@ -571,7 +577,8 @@ describe("correcting the library", () => {
       else if (saved && url === musicRoot(root)) return new Response(null, { status: 503 });
       return pod.fetch(input, init);
     };
-    await removeTracks(fetch, root, new Set([song.id]));
+    const { files } = await removeTracks(fetch, root, new Set([song.id]));
+    expect(await deleteUnused(fetch, root, files)).toEqual(files);
     expect(saved).toBe(true);
     expect((await load()).tracks.some(({ id }) => id === song.id)).toBe(false);
     expect(deleted).toEqual([]);
@@ -613,7 +620,12 @@ describe("correcting the library", () => {
     added.setAlbum(album.id);
     added.contentUrl = shared?.contentUrl;
     await createDocument(pod.fetch, root, url, dataset);
-    await removeTracks(pod.fetch, root, new Set(album.tracks.map((track) => track.id)));
+    const { files } = await removeTracks(
+      pod.fetch,
+      root,
+      new Set(album.tracks.map((track) => track.id)),
+    );
+    await deleteUnused(pod.fetch, root, files);
     const status = async (url = "") => (await pod.fetch(url, { method: "HEAD" })).status;
     expect(await status(shared?.contentUrl)).toBe(200);
     expect(await status(rest[0]?.contentUrl)).toBe(404);

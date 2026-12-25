@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Songs of a shared list as files to add to the person's own library. */
 import { createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
-import type { MusicFile } from "../data/import";
+import { type MusicFile, NoLongerSharedError } from "../data/import";
 import { audioType } from "../data/owned";
+import { parseLrc } from "../lyrics";
+import { MusicWriteError } from "../model";
 import type { SharedList } from "./list";
 
 const PICTURES: Record<string, string> = {
@@ -22,7 +24,8 @@ export function filesToAdd(
   const http = createPodScopedFetch(source.storageUrl, { fetch: refuseRedirects(source.fetch) });
   const get = async (name: string) => {
     const response = await http(`${source.storageUrl}${name}`);
-    if (!response.ok) throw new Error(`The shared file could not be read (${response.status})`);
+    if (response.status === 401 || response.status === 403) throw new NoLongerSharedError();
+    if (!response.ok) throw new MusicWriteError(response.status, null);
     return response;
   };
   const albums = new Map(list.albums.map((album) => [album.key, album]));
@@ -59,13 +62,30 @@ export function filesToAdd(
           });
           return bytes;
         },
-        ...(lyrics ? { lyrics: () => get(lyrics).then((response) => response.text()) } : {}),
+        remote: true,
+        release() {
+          kept = undefined;
+        },
+        // Words and pictures are a bonus: whatever is wrong with them, the song is still good.
+        ...(lyrics
+          ? {
+              lyrics: () =>
+                get(lyrics)
+                  .then((response) => response.text())
+                  .then((text) => {
+                    parseLrc(text);
+                    return text;
+                  })
+                  .catch(() => undefined),
+            }
+          : {}),
         ...(cover && picture
           ? {
-              cover: async () => ({
-                type: picture,
-                bytes: new Uint8Array(await (await get(cover)).arrayBuffer()),
-              }),
+              cover: () =>
+                get(cover)
+                  .then((response) => response.arrayBuffer())
+                  .then((bytes) => ({ type: picture, bytes: new Uint8Array(bytes) }))
+                  .catch(() => undefined),
             }
           : {}),
       },

@@ -11,6 +11,7 @@ import {
   moveSharing,
   pauseSharing,
   prepareSharing,
+  resumeSharing,
   startSharing,
 } from "../src/apps/music/lib/shared/sharing";
 import { copySize, wantedList } from "../src/apps/music/lib/shared/wanted";
@@ -226,7 +227,10 @@ describe("stopping and going on", () => {
       progress: { done: 2, total: 3 },
     });
     expect(await found(pod.http, folder)).toMatchObject({ playable: 2, broken: [], extra: [] });
+    // Giving someone else access doesn't start it again; only asking for it does.
     await startSharing(id, pod.links);
+    expect((await run(pod.http, id)).state).toBe("stopped");
+    await resumeSharing(id, pod.links);
     expect((await run(pod.http, id)).state).toBe("complete");
   });
   it("goes on with the first songs after a copy fails, and says why it failed", async () => {
@@ -323,11 +327,10 @@ describe("requests that fail at any point", () => {
         await run(pod.http, id);
         const { fetch, reached } = failing(pod.http, at, lost);
         const links = sharingStore(fetch, storage);
-        await endSharing(id, place({ links }, fetch)).catch(() => {});
+        const known = (await pod.links.load()).lists[id];
+        await endSharing(id, place({ links }, fetch), { known }).catch(() => {});
         // Copying never starts again in a folder that is being deleted.
-        expect((await run(pod.http, id)).state).toMatch(
-          at === 1 && !lost ? /complete/u : /ended|complete/u,
-        );
+        expect((await run(pod.http, id)).state).toBe("ended");
         await endSharing(id, place(pod, pod.http));
         expect((await pod.http(folder)).status).toBe(404);
         expect((await pod.links.load()).lists).toEqual({});
@@ -371,7 +374,7 @@ describe("two devices at once", () => {
   it("stops copying when the other one ends the sharing", async () => {
     const pod = await library(20);
     const folder = await share(pod, albumId);
-    let ended: Promise<void> | undefined;
+    let ended: Promise<unknown> | undefined;
     const http: Http = async (input, init) => {
       if (method(init) === "PUT" && String(input).endsWith(".mp3"))
         ended ??= endSharing(albumId, place(pod, pod.http));
@@ -441,8 +444,15 @@ describe("lists that are not there", () => {
     // Interrupted between the two: both names have the folder, and dropping one keeps it.
     const link = (await pod.links.load()).lists[other];
     await pod.links.change(albumId, () => link);
-    await endSharing(albumId, place(pod, pod.http));
+    await endSharing(albumId, place(pod, pod.http), { gone: true });
     expect((await pod.http(folder)).status).toBe(200);
+    expect(Object.keys((await pod.links.load()).lists)).toEqual([other]);
+    // Asked for by a person, it ends for everyone, under whatever names it is written down.
+    await pod.links.change(albumId, () => link);
+    await endSharing(albumId, place(pod, pod.http));
+    expect((await pod.http(folder)).status).toBe(404);
+    expect((await pod.links.load()).lists).toEqual({});
+    await share(pod, other);
     // An album that is shared already keeps its own folder.
     await share(pod, albumId);
     await moveSharing(albumId, other, pod.links);
@@ -455,7 +465,10 @@ describe("lists that are not there", () => {
       method(init) === "DELETE" && String(input).endsWith("/")
         ? new Response(null, { status: 409 })
         : pod.http(input, init);
-    await expect(endSharing(albumId, place(pod, refusing))).rejects.toMatchObject({ status: 409 });
+    await expect(endSharing(albumId, place(pod, refusing))).rejects.toMatchObject({
+      closed: true,
+      cause: { status: 409 },
+    });
     expect((await pod.links.load()).lists[albumId]?.ending).toBe(true);
   });
 });
@@ -574,7 +587,7 @@ describe("details of copying", () => {
     expect(ended).toBe(true);
     expect((await pod.links.load()).lists[id]?.ready).toBeUndefined();
   });
-  it("keeps an entry that another device made anew while this one ended or moved the old", async () => {
+  it("keeps an entry that another device made anew while this one ended the old", async () => {
     const pod = await library(1);
     const folder = await share(pod, albumId);
     const link = (await pod.links.load()).lists[albumId];
@@ -588,16 +601,6 @@ describe("details of copying", () => {
     };
     await endSharing(albumId, place(pod, http));
     expect((await pod.links.load()).lists[albumId]?.folder).toBe(anew.folder);
-    const links = {
-      ...pod.links,
-      change: async (...args: Parameters<typeof pod.links.change>) => {
-        const changed = await pod.links.change(...args);
-        if (args[0] === "moved") await pod.links.change(albumId, () => link);
-        return changed;
-      },
-    };
-    await moveSharing(albumId, "moved", links);
-    expect((await pod.links.load()).lists[albumId]?.folder).toBe(link.folder);
   });
 });
 

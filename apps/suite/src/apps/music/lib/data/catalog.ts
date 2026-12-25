@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Correcting what the library says about a song, album or artist, and taking songs out of it. */
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
+import type { Term } from "@rdfjs/types";
+import { mapConcurrent } from "@/lib/parallel";
 import { ShownError } from "../errors";
 import { VARIOUS_ARTISTS } from "../library";
 import {
@@ -12,14 +15,14 @@ import {
   MusicWriteError,
   nameKey,
   Playlist,
-  type Store,
+  Store,
   saveMusic,
   Track,
 } from "../model";
-import { MO, S } from "../model/vocab";
+import { MO, NS, S } from "../model/vocab";
 import { documentUrl, type Library, loadLibrary, musicRoot, requireEtag } from "./library";
 import { createMusicBinary } from "./owned";
-import { listPlaylists } from "./playlists";
+import { editedTracks, listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
 
 export interface TrackDetails {
@@ -239,8 +242,16 @@ function forget(trackId: string, dataset: Store): void {
   for (const property of [`${S}track`, `${MO}track`])
     dataset.removeQuads(dataset.getQuads(null, DataFactory.namedNode(property), track, null));
 }
+/** Everything a document says about this, with the unnamed parts that only this refers to. */
 function remove(id: string, dataset: Store): void {
-  dataset.removeQuads(dataset.getQuads(DataFactory.namedNode(id), null, null, null));
+  const subjects: Term[] = [DataFactory.namedNode(id)];
+  for (let subject = subjects.pop(); subject; subject = subjects.pop()) {
+    const said = dataset.getQuads(subject, null, null, null);
+    dataset.removeQuads(said);
+    for (const { object } of said)
+      if (object.termType === "BlankNode" && !dataset.countQuads(null, null, object, null))
+        subjects.push(object);
+  }
 }
 
 /** Names what could not be read, so that a person knows which playlist or file to look at. */
@@ -287,9 +298,19 @@ async function readWhole(
 const place = (storage: string, url: string) =>
   decodeURI(url.slice(normalizePodBase(storage).length)).replace(/\/$/u, "");
 
+/** What a deletion took out of the library, so that it can be put back exactly. */
+export interface RemovedTracks {
+  /** What each document no longer says. */
+  readonly statements: readonly { url: string; quads: Store }[];
+  /** Where the songs were in each playlist, which was this long afterwards. */
+  readonly places: readonly { id: string; songs: readonly { position: number; track: string }[] }[];
+  /** Files that nothing should need any more. They are still there: see `deleteUnused`. */
+  readonly files: readonly string[];
+}
 /**
- * Remove songs, the albums and artists left with nothing, and their places in playlists. Files
- * that Music itself stored go too; a file that lives in Drive is only unlinked.
+ * Remove songs, the albums and artists left with nothing, and their places in playlists. The
+ * files that Music itself stored are named in the answer, to be deleted once this is final; a
+ * file that lives in Drive is only unlinked.
  *
  * What is left with nothing is decided from the whole library as it is in the pod now: a song that
  * could not be read, or that another device has just added, may still need its album or file.
@@ -300,7 +321,7 @@ export async function removeTracks(
   ids: ReadonlySet<string>,
   /** The library as it was last read, for the names of what can't be read now. */
   shown?: Library,
-): Promise<void> {
+): Promise<RemovedTracks> {
   const files = workspace(fetch, storage);
   const library = await readWhole(fetch, storage, shown, "deleted", "may still need these files");
   const removed = library.models.tracks.filter((track) => ids.has(track.value));
@@ -316,46 +337,149 @@ export async function removeTracks(
   );
   const described = (id: string) =>
     [...library.models.albums, ...library.models.artists].some((node) => node.value === id);
-  for (const track of removed) remove(track.value, (await files.document(track.value)).dataset);
+  const before = new Map<string, Store>();
+  /** The document to change, of which the first look is kept. */
+  const change = async (iri: string) => {
+    const { url, dataset } = await files.document(iri);
+    if (!before.has(url)) before.set(url, new Store([...dataset]));
+    return dataset;
+  };
+  for (const track of removed) remove(track.value, await change(track.value));
   for (const album of library.models.albums) {
     const lost = album.tracks.filter((id) => ids.has(id));
     if (!lost.length || albumIds.has(album.value)) continue;
-    const { dataset } = await files.document(album.value);
+    const dataset = await change(album.value);
     for (const id of lost) forget(id, dataset);
   }
-  for (const { id } of [...albums, ...artists])
-    if (described(id)) remove(id, (await files.document(id)).dataset);
+  for (const { id } of [...albums, ...artists]) if (described(id)) remove(id, await change(id));
+  const statements: { url: string; quads: Store }[] = [];
+  for (const [url, quads] of before) {
+    quads.removeQuads([...(await files.document(url)).dataset]);
+    statements.push({ url, quads });
+  }
+  const places: { id: string; songs: { position: number; track: string }[] }[] = [];
   for (const { id, tracks } of listPlaylists(library)) {
     if (!tracks.some((track) => ids.has(track))) continue;
     const playlist = new Playlist(id, (await files.document(id)).dataset);
+    const songs = playlist.tracks.flatMap((track, position) =>
+      ids.has(track) ? [{ position, track }] : [],
+    );
+    places.push({ id, songs });
     playlist.setTracks(playlist.tracks.filter((track) => !ids.has(track)));
   }
   await files.save();
-  await discard(fetch, storage, [
-    ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
-    ...albums.map((album) => album.imageUrl),
-  ]);
+  return {
+    statements,
+    places,
+    files: ownFiles(storage, [
+      ...removed.flatMap((track) => [track.contentUrl, track.lyricsUrl, track.imageUrl]),
+      ...albums.map((album) => album.imageUrl),
+    ]),
+  };
 }
 
-/** Deletes those of Music's own files that nothing in the library uses any more. */
-async function discard(
+/**
+ * Undo a deletion. What has been saved since then stays, and trying again after a failure adds
+ * nothing twice: what is described already is left as it is.
+ */
+export async function restoreTracks(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  { statements, places }: RemovedTracks,
+): Promise<void> {
+  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  /** Changes a document as it is now, again if it has just changed. False leaves it alone. */
+  const change = async (url: string, apply: (dataset: Store, there: boolean) => boolean) => {
+    for (let attempt = 1; ; attempt++) {
+      const doc = await loadMusic(scoped, url).catch((error: unknown) => {
+        if (error instanceof RdfFetchError && (error.status === 404 || error.status === 410))
+          return undefined;
+        throw error;
+      });
+      const dataset = doc?.dataset ?? new Store();
+      if (!apply(dataset, doc !== undefined)) return;
+      try {
+        await saveMusic(
+          fetch,
+          storage,
+          url,
+          dataset,
+          doc ? { ifMatch: requireEtag(doc.etag) } : { ifNoneMatch: "*" },
+        );
+        return;
+      } catch (error) {
+        if (!(error instanceof MusicWriteError && error.status === 412) || attempt === 3)
+          throw error;
+      }
+    }
+  };
+  for (const { url, quads } of statements)
+    await change(url, (dataset) => {
+      const type = DataFactory.namedNode(`${NS.RDF}type`);
+      const back = new Store([...quads]);
+      // Only what was removed whole has a type here; the rest are links from an album that stayed.
+      for (const subject of quads.getSubjects(type, null, null))
+        if (subject.termType === "NamedNode" && dataset.countQuads(subject, type, null, null))
+          remove(subject.value, back);
+      const size = dataset.size;
+      dataset.addQuads([...back]);
+      return dataset.size > size;
+    });
+  for (const { id, songs } of places)
+    await change(documentUrl(storage, id), (dataset, there) => {
+      const playlist = new Playlist(id, dataset);
+      const { tracks } = playlist;
+      const back = songs.filter(({ track }) => !tracks.includes(track));
+      // The playlist itself may have been deleted since.
+      if (!there || !back.length) return false;
+      playlist.setTracks(editedTracks(tracks, { kind: "insert", songs: back }));
+      return true;
+    });
+}
+
+/** Those of these files that Music itself stored. */
+const ownFiles = (storage: string, urls: readonly (string | undefined)[]): string[] => {
+  const own = new URL("files/", musicRoot(normalizePodBase(storage))).href;
+  return [
+    ...new Set(
+      urls.filter((url): url is string =>
+        Boolean(url && podScopedUrl(own, url, { allowRoot: false })),
+      ),
+    ),
+  ];
+};
+const discard = (
   fetch: typeof globalThis.fetch,
   storage: string,
   urls: readonly (string | undefined)[],
-): Promise<void> {
-  const own = new URL("files/", musicRoot(normalizePodBase(storage))).href;
-  const unused = new Set(
-    urls.filter((url): url is string =>
-      Boolean(url && podScopedUrl(own, url, { allowRoot: false })),
-    ),
-  );
-  if (!unused.size) return;
+) => deleteUnused(fetch, storage, ownFiles(storage, urls));
+
+/**
+ * Deletes those of Music's own files that nothing in the library uses any more. The answer names
+ * the ones for which that is still to be done.
+ */
+export async function deleteUnused(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  urls: readonly string[],
+): Promise<string[]> {
+  const unused = new Set(ownFiles(storage, urls));
+  if (!unused.size) return [];
   // Asked again after the save. A file left behind is only wasted space, so any doubt keeps it.
   const now = await loadLibrary(fetch, storage).catch(() => undefined);
-  if (!now) return;
+  if (!now) return [...unused];
   for (const track of now.models.tracks)
     for (const url of [track.contentUrl, track.lyricsUrl, track.imageUrl]) unused.delete(url ?? "");
   for (const album of now.models.albums) unused.delete(album.imageUrl ?? "");
   const { scoped } = workspace(fetch, storage);
-  await Promise.allSettled([...unused].map((url) => scoped(url, { method: "DELETE" })));
+  const left: string[] = [];
+  await mapConcurrent([...unused], async (url) => {
+    const status = await scoped(url, { method: "DELETE" }).then(
+      (response) => response.status,
+      () => 0,
+    );
+    const done = (status >= 200 && status < 300) || status === 404 || status === 410;
+    if (!done) left.push(url);
+  });
+  return left;
 }

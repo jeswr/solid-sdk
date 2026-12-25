@@ -56,7 +56,25 @@ export function SharingProvider({
   const [own] = useState(createSharingHold);
   const hold = (useContext(PlaybackContext)?.sharing ?? own) as SharingHold<SharingKeeper>;
   /** What was still copying when Music closed goes on here. */
-  const keeperNow = () => hold.find(session) ?? createSharingKeeper(session, hold, lastingFetch);
+  const keeperNow = () =>
+    hold.find(session) ??
+    createSharingKeeper(session, hold, {
+      fetch: lastingFetch,
+      async audience(folder) {
+        const { webId, storageUrl, mode } = session;
+        const [{ VerifiedWacSharingAdapter }, { audienceOf }] = await Promise.all([
+          import("@/shell/share/verified-wac-adapter"),
+          import("../lib/shared/access"),
+        ]);
+        const adapter = new VerifiedWacSharingAdapter({
+          webId,
+          storageUrl,
+          mode,
+          fetch: lastingFetch,
+        });
+        return audienceOf(adapter, folder, webId, AbortSignal.timeout(30_000));
+      },
+    });
   const [keeper, setKeeper] = useState(keeperNow);
   const [made, setMade] = useState(session);
   const [dialog, setDialog] = useState<{ ShareList: ShareDialog; target: ShareTarget }>();

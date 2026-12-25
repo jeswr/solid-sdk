@@ -51,6 +51,7 @@ function Prepared({ session, target, onClose }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [folder, setFolder] = useState<string>();
   const [error, setError] = useState<unknown>();
+  useEffect(() => keeper.manage(target.id), [keeper, target.id]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another attempt prepares it again
   useEffect(() => {
     let live = true;
@@ -135,14 +136,26 @@ function Sharing({ session, target, folder, onClose }: Props & { folder: string 
   const touched = useRef(false);
   /** Copies are only made once someone can open them, and don't stay when nobody can any more. */
   const settle = async (closing: boolean) => {
-    const access = await audienceOf(
-      new VerifiedWacSharingAdapter(session),
-      folder,
-      session.webId,
-      AbortSignal.timeout(30_000),
-    ).catch(() => "unknown");
+    const { toast } = await import("@jeswr/suite-ui");
+    let access: string | undefined;
+    try {
+      access = await audienceOf(
+        new VerifiedWacSharingAdapter(session),
+        folder,
+        session.webId,
+        AbortSignal.timeout(30_000),
+      );
+    } catch {
+      // Neither shared nor ended: both would be a guess. It is asked again when Music next opens.
+      if (closing)
+        toast.error(`Couldn’t check who can open “${target.name}”.`, {
+          description: "Nothing about its sharing was changed after your last choice.",
+          action: { label: "Check again", onClick: () => run(true) },
+        });
+      return;
+    }
     if (access) await keeper.start(target.id);
-    else if (closing && link?.active) await keeper.end(target.id);
+    else if (closing && link?.active) await keeper.end(target.id, target.name);
     changed();
   };
   const run = (closing: boolean) =>

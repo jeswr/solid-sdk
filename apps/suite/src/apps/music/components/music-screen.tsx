@@ -40,7 +40,7 @@ import {
   type Listed,
   PlaylistCards,
 } from "./cards";
-import { useDeletePlaylist } from "./deleting";
+import { useDeleteAlbum, useDeletePlaylist } from "./deleting";
 import { DownloadButton } from "./downloads";
 import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
@@ -50,7 +50,7 @@ import { inOrder } from "./playlist-tools";
 import { Segmented } from "./segmented";
 import { DeleteShared, SharingStatus } from "./sharing-status";
 import { SmartPlaylistDialog } from "./smart-playlist-dialog";
-import { EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
+import { EditAlbum, RenameArtist } from "./track-dialogs";
 import { PlaylistTracks, TrackList } from "./track-list";
 
 export type MusicView =
@@ -444,7 +444,7 @@ function CollectionMenu({
   /** What others can be given: an album or a playlist that a person made. */
   share?: ShareTarget | undefined;
   edit?: string | undefined;
-  /** Songs and their files can't be brought back, so deleting them asks first, in a dialog. */
+  /** The end of a list's sharing can't be undone, so deleting a shared one asks first. */
   remove?: "ask" | (() => void) | undefined;
   dialogs: (
     open: MenuDialog,
@@ -555,20 +555,7 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
       <PlayCollection tracks={tracks}>
         <DownloadButton id={album.id} name={album.title} tracks={tracks} />
         <ShareButton target={share} />
-        <CollectionMenu
-          name={album.title}
-          tracks={tracks}
-          share={share}
-          edit={described ? "Edit album…" : undefined}
-          remove={tracks.length ? "ask" : undefined}
-          dialogs={(open, props) =>
-            open === "edit" ? (
-              <EditAlbum album={album} {...props} />
-            ) : (
-              <RemoveAlbum album={album} {...props} />
-            )
-          }
-        />
+        <AlbumMenu album={album} share={share} edit={described} />
       </PlayCollection>
     ),
     content: (
@@ -581,19 +568,33 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
     ),
   };
 }
-function RemoveAlbum({
+function AlbumMenu({
   album,
-  ...props
-}: { album: LibraryAlbum } & Omit<Parameters<typeof RemoveTracks>[0], "tracks">) {
-  const router = useRouter();
+  share,
+  edit,
+}: {
+  album: LibraryAlbum;
+  share: ShareTarget;
+  edit: boolean;
+}) {
+  const remove = useDeleteAlbum();
   const { folder } = useShared(album.id);
+  const tracks = album.tracks as MusicTrack[];
+  const deleteIt = () => void remove(album);
   return (
-    <RemoveTracks
-      note={folder ? "The people you shared it with can’t open it any more." : ""}
-      tracks={album.tracks as MusicTrack[]}
+    <CollectionMenu
       name={album.title}
-      onRemoved={() => router.push("/music/albums")}
-      {...props}
+      tracks={tracks}
+      share={share}
+      edit={edit ? "Edit album…" : undefined}
+      remove={!tracks.length ? undefined : folder ? "ask" : deleteIt}
+      dialogs={(open, props) =>
+        open === "edit" ? (
+          <EditAlbum album={album} {...props} />
+        ) : (
+          <DeleteShared target={share} remove={deleteIt} {...props} />
+        )
+      }
     />
   );
 }

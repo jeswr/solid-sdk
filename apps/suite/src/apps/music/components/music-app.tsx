@@ -30,10 +30,12 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
+import { AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { useRoutePathname } from "@/lib/route-params";
 import { type PodSession, PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { useShortcut } from "@/shell/shortcuts/provider";
 import { DOWNLOADED } from "../lib/collections";
 import { playlistHref } from "../lib/navigation";
 import { smartId } from "../lib/smart/saved";
@@ -45,7 +47,7 @@ import { useMusicSearchItems } from "../state/use-search-items";
 import { AddingStatus, AddMenu, AddMusicProvider } from "./add-files";
 import { useDownloadsKeepUp } from "./downloads";
 import { MusicPlayer } from "./player";
-import { CreatePlaylist } from "./playlist-dialogs";
+import { CreatePlaylist, NewPlaylist } from "./playlist-dialogs";
 import { CopyingStatus } from "./sharing-status";
 
 // The suite's list of shared things reads the inbox, for which the library doesn't wait.
@@ -176,6 +178,42 @@ function Settings() {
     </Dialog>
   );
 }
+/** The player listens for its own keys; here they are only named, for the list that `?` opens. */
+const NAMED = [
+  ["Space", "Play or pause"],
+  ["Shift+N", "Next song"],
+  ["Shift+P", "Previous song"],
+] as const;
+function NamedKey({ keys, label }: { keys: string; label: string }) {
+  useShortcut({
+    id: `music.${keys}`,
+    keys,
+    label,
+    group: "Music",
+    run() {},
+    when: () => false,
+  });
+  return null;
+}
+/** Inside the frame, which is where the shell listens for keys. */
+function Shortcuts() {
+  const music = useMusic();
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <AppShortcuts
+        group="Music"
+        shortcuts={[
+          ["c", "New playlist", () => setCreating(true), Boolean(music.snapshot) && !creating],
+        ]}
+      />
+      {NAMED.map(([keys, label]) => (
+        <NamedKey key={keys} keys={keys} label={label} />
+      ))}
+      <NewPlaylist open={creating} onOpenChange={setCreating} />
+    </>
+  );
+}
 function Chrome({ session, children }: { session: PodSession; children: ReactNode }) {
   const pathname = useRoutePathname();
   const music = useMusic();
@@ -193,6 +231,7 @@ function Chrome({ session, children }: { session: PodSession; children: ReactNod
         suggest: true,
       }}
     >
+      <Shortcuts />
       <div className="mus-frame-body">
         <div className="mus-content">
           <AddingStatus />

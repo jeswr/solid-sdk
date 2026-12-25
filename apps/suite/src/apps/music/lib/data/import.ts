@@ -37,9 +37,13 @@ export interface MusicFile {
   /** What is known about the song without looking into the file, and comes before its tags. */
   readonly tags?: Partial<AudioMetadata>;
   /** The .lrc file beside it. */
-  readonly lyrics?: (() => Promise<string>) | undefined;
+  readonly lyrics?: (() => Promise<string | undefined>) | undefined;
   /** The picture of its folder, for a file that holds none. */
-  readonly cover?: (() => Promise<CoverImage>) | undefined;
+  readonly cover?: (() => Promise<CoverImage | undefined>) | undefined;
+  /** It comes from a server, whose answer says why it can't be read. */
+  readonly remote?: boolean;
+  /** Its bytes are not needed any more. */
+  release?(): void;
 }
 export type ImportProblem =
   | "unreadable"
@@ -47,10 +51,11 @@ export type ImportProblem =
   | "conflict"
   | "offline"
   | "denied"
+  | "unshared"
   | "full"
   | "failed";
 /** Problems that every other file would meet as well. */
-const STOPS: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "full"]);
+const STOPS: ReadonlySet<ImportProblem> = new Set(["offline", "denied", "unshared", "full"]);
 
 export interface ImportFailure {
   readonly file: MusicFile;
@@ -83,15 +88,19 @@ const COMMITS = 20;
 const COMMIT_AT_LEAST = 10;
 
 class UnreadableFileError extends Error {}
+/** Someone else's file that the person may not open, or not any more. */
+export class NoLongerSharedError extends Error {}
 export function importProblem(error: unknown): ImportProblem {
   if (error instanceof UnreadableFileError) return "unreadable";
+  if (error instanceof NoLongerSharedError) return "unshared";
   if (error instanceof LyricsError) return "lyrics";
   if (error instanceof OwnedRecordingConflictError) return "conflict";
   // What a browser's fetch throws when there is no answer at all.
   if (error instanceof TypeError) return "offline";
   if (error instanceof MusicWriteError) {
     if (error.status === 401 || error.status === 403) return "denied";
-    if (error.status === 507) return "full";
+    // Some servers answer a pod that has reached its limit as if the file were too large.
+    if (error.status === 507 || error.status === 413) return "full";
   }
   return "failed";
 }
@@ -107,7 +116,7 @@ async function fileId(bytes: ArrayBuffer): Promise<string> {
 async function readTags(file: MusicFile) {
   const bytes = await file.read().catch((error: unknown) => {
     // A local file that can't be read has gone or is not ours to open; a pod's answer says why.
-    throw file.url ? error : new UnreadableFileError();
+    throw file.url || file.remote ? error : new UnreadableFileError();
   });
   const metadata = await extractAudioMetadata(bytes).catch(() => {
     throw new UnreadableFileError();
@@ -149,16 +158,21 @@ export async function importMusic(
   let saving: Promise<void> = Promise.resolve();
   let committedAt = Date.now();
 
+  /** Files in a row that were too large. One alone may be, but then a smaller one still fits. */
+  let tooLarge = 0;
   const fail = (file: MusicFile, error: unknown) => {
+    file.release?.();
     const problem = importProblem(error);
     failed.push({ file, problem, error });
+    if (error instanceof MusicWriteError && error.status === 413 && ++tooLarge < 2) return;
     if (STOPS.has(problem)) stopped ??= { problem, error };
   };
   /** Whether to go on with this file; if not, it is accounted for. */
   const goesOn = (file: MusicFile) => {
+    if (!signal?.aborted && !stopped) return true;
+    file.release?.();
     if (signal?.aborted) left.push(file);
     else if (stopped) failed.push({ file, ...stopped });
-    else return true;
     return false;
   };
   const discard = (songs: readonly Uploaded[]) =>
@@ -241,6 +255,7 @@ export async function importMusic(
     claims.set(targetId, claim);
     try {
       const stored = await store();
+      tooLarge = 0;
       // Asked for only now: a group can have left while this file was on its way.
       waiting.push({ ...stored, file, claim });
     } catch (error) {

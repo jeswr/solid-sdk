@@ -355,6 +355,7 @@ const REASONS: Record<ImportProblem | "unsupported", string> = {
   conflict: "This song already has another audio file, which was kept",
   offline: "The connection to your pod was lost",
   denied: "Your pod didn’t allow it. Sign in again and retry",
+  unshared: "It isn’t shared with you any more",
   full: "Your pod is full. Make some room and retry",
   failed: "Your pod couldn’t save it",
 };

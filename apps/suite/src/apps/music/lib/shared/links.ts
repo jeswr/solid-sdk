@@ -22,7 +22,13 @@ export interface SharedLink {
   readonly paused?: boolean;
   /** Sharing is ending: the folder is being deleted, and is never filled again. */
   readonly ending?: boolean;
+  /**
+   * Copies that are leaving the folder, written down before its description stops naming them.
+   * Whoever looks at the folder next deletes those that nothing names.
+   */
+  readonly leaving?: readonly string[];
 }
+export type SharedLists = Readonly<Record<string, SharedLink>>;
 /** Another person's shared list that was opened here. */
 export interface OpenedList {
   readonly url: string;
@@ -30,7 +36,7 @@ export interface OpenedList {
   readonly by?: string;
 }
 export interface Sharing {
-  readonly lists: Readonly<Record<string, SharedLink>>;
+  readonly lists: SharedLists;
   readonly opened: readonly OpenedList[];
 }
 export const NOTHING_SHARED: Sharing = { lists: {}, opened: [] };
@@ -48,6 +54,11 @@ const isLink = (value: unknown): value is SharedLink =>
   /^[A-Za-z0-9-]{16,64}$/u.test(value.folder) &&
   typeof value.key === "string" &&
   value.key.length >= 16;
+/** Undefined when nothing has to leave the folder, whatever else was written there. */
+const leavingOf = ({ leaving }: SharedLink): readonly string[] | undefined => {
+  const names = Array.isArray(leaving) ? leaving.filter((name) => typeof name === "string") : [];
+  return names.length ? names : undefined;
+};
 const isOpened = (value: unknown): value is OpenedList =>
   isRecord(value) &&
   typeof value.url === "string" &&
@@ -59,7 +70,12 @@ function read(file: File): Sharing {
   const lists = isRecord(file.lists) ? file.lists : {};
   return {
     lists: Object.fromEntries(
-      Object.entries(lists).filter((entry): entry is [string, SharedLink] => isLink(entry[1])),
+      Object.entries(lists)
+        .filter((entry): entry is [string, SharedLink] => isLink(entry[1]))
+        .map(([id, { leaving: _, ...link }]) => {
+          const leaving = leavingOf((lists as Record<string, SharedLink>)[id] as SharedLink);
+          return [id, leaving ? { ...link, leaving } : link];
+        }),
     ),
     opened: Array.isArray(file.opened) ? file.opened.filter(isOpened) : [],
   };
@@ -117,6 +133,14 @@ export function sharingStore(fetch: typeof globalThis.fetch, storage: string) {
   return {
     load: async (): Promise<Sharing> => read((await open()).file),
     change,
+    /** Changes several entries in one write. `undefined` leaves them all as they are. */
+    changeAll: async (next: (lists: SharedLists) => SharedLists | undefined) => {
+      const { lists } = await update(({ lists }) => {
+        const changed = next(lists);
+        return changed && { lists: changed };
+      });
+      return lists;
+    },
     /** Remember a list of someone else's, the latest first, or its new name. */
     remember: (list: OpenedList) =>
       update(({ opened }) =>

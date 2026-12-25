@@ -134,6 +134,7 @@ function Opened({ session, folder }: { session: PodSession; folder: string }) {
         folder={folder}
         list={shared.list}
         own={own}
+        quiet={shared.quiet}
         from={
           own
             ? undefined
@@ -245,6 +246,7 @@ function List({
   folder,
   list,
   own,
+  quiet,
   from,
   known,
   hide,
@@ -254,6 +256,8 @@ function List({
   folder: string;
   list: SharedList;
   own: boolean;
+  /** The songs without a file are not on their way. */
+  quiet: boolean;
   from: string | undefined;
   known: ReceivedList | undefined;
   hide: (url: string) => boolean;
@@ -322,15 +326,18 @@ function List({
       {own && <OwnNote folder={folder} kind={list.kind} />}
       {waiting > 0 && (
         <p className="mus-shared-waiting" role="status">
-          {waiting === tracks.length
-            ? "The songs are still being copied. They can be played here as soon as they are ready."
-            : `${songs(waiting)} ${waiting === 1 ? "is" : "are"} still being copied, and can be played here when ready.`}
+          {quiet
+            ? `${songs(waiting)} can’t be played here yet.`
+            : waiting === tracks.length
+              ? "The songs are still being copied. They can be played here as soon as they are ready."
+              : `${songs(waiting)} ${waiting === 1 ? "is" : "are"} still being copied, and can be played here when ready.`}
         </p>
       )}
       {tracks.length ? (
         <Songs
           tracks={tracks}
           list={list}
+          quiet={quiet}
           {...(own ? {} : { add: (key: string) => add(new Set([key])) })}
         />
       ) : (
@@ -433,10 +440,12 @@ function ListMenu({
 function Songs({
   tracks,
   list,
+  quiet,
   add,
 }: {
   tracks: readonly MusicTrack[];
   list: SharedList;
+  quiet: boolean;
   add?: (key: string) => void;
 }) {
   const player = usePlayer();
@@ -540,7 +549,11 @@ function Songs({
             <span className="mus-track-name">
               <strong>{track.title}</strong>
               <span className="mus-by">
-                {playable ? credited && track.artist : "Still being copied"}
+                {playable
+                  ? credited && track.artist
+                  : quiet
+                    ? "Can’t be played yet"
+                    : "Still being copied"}
               </span>
             </span>
             <span className="mus-row-album">{track.albumTitle}</span>

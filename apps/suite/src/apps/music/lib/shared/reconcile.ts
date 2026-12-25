@@ -10,11 +10,13 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { mapConcurrent } from "@/lib/parallel";
 import { loadLibrary, type MusicOwner } from "../data/library";
 import { audioType, formats } from "../data/owned";
+import { ShownError } from "../errors";
 import { MusicWriteError } from "../model";
-import { sharedFolder } from "./address";
+import { serializeMusic } from "../model/rdf";
+import { sharedFile, sharedFolder } from "./address";
 import { goneStatus, ListConflictError, openFolder, type SharedFolder } from "./folder";
 import type { SharedLink, SharingStore } from "./links";
-import { filesOf, fingerprintOf, type SharedList, type SharedSong } from "./list";
+import { filesOf, fingerprintOf, type SharedList, type SharedSong, writeList } from "./list";
 import { keyed, wantedList } from "./wanted";
 
 export interface SharedProgress {
@@ -34,6 +36,8 @@ export interface ReconcileOptions {
   readonly storage: string;
   readonly links: SharingStore;
   readonly signal?: AbortSignal | undefined;
+  /** Only takes out what has left the list, and copies nothing. */
+  readonly onlyRemove?: boolean;
   readonly onProgress?: (progress: SharedProgress) => void;
 }
 export type SharingOwner = MusicOwner;
@@ -42,9 +46,19 @@ const AT_ONCE = 3;
 /** The description is written after this many songs, or this long, so that people can start. */
 const SONGS_AT_LEAST = 9;
 const AT_MOST_MS = 12_000;
+/** A long list has a large description, which is written after a part of the songs instead. */
+const PART = 0.05;
+const LONG_LIST = 500;
+const LONG_AT_MOST_MS = 60_000;
+/** What every reader of a description accepts, with room to spare. */
+const MAX_DESCRIPTION = 15 * 1024 * 1024;
+/** Fewer songs than this always fit. */
+const MAY_BE_TOO_LONG = 2000;
 const ROUNDS = 12;
 /** Copies that nothing named within this time were left by a page that closed. */
 const ABANDONED_MS = 60 * 60_000;
+/** The same where only this device's clock is known, which may be wrong by hours. */
+const SURELY_ABANDONED_MS = 24 * 60 * 60_000;
 /** After a long sleep another device may have taken this one's copies for abandoned. */
 const TRUSTED_MS = 20 * 60_000;
 
@@ -65,12 +79,31 @@ function copyType(role: Role, url: string, stored: string): [string, string] | u
   return type ? [type, formats[type] as string] : undefined;
 }
 
-/** Copies that this page has seen the description give up, in case deleting them failed. */
-const given = new Set<string>();
+/** Copies that this page has seen leave each folder, in case that could not be written down. */
+const seen = new Map<string, Set<string>>();
+function leavingFrom(folder: string, written: readonly string[] = []): Set<string> {
+  const names = seen.get(folder) ?? new Set<string>();
+  // Never anything but a file directly inside the folder.
+  for (const name of written) if (sharedFile(folder, `${folder}${name}`) === name) names.add(name);
+  seen.set(folder, names);
+  return names;
+}
+
+async function assertFits(folder: string, list: SharedList): Promise<void> {
+  // The names of the copies, which all have this length.
+  const copy = (original: string | undefined) => original && `${"a".repeat(57)}.mp3`;
+  const songs = list.songs.map((song) => withFiles(song, copy));
+  const albums = list.albums.map(({ cover: _, ...album }) => album);
+  const text = await serializeMusic(writeList(folder, { ...list, songs, albums }));
+  if (new Blob([text]).size > MAX_DESCRIPTION)
+    throw new ShownError(
+      `This ${list.kind} is too long to share. Share it in parts, as playlists with fewer songs.`,
+    );
+}
 
 export async function reconcile(
   id: string,
-  { fetch, storage, links, signal, onProgress }: ReconcileOptions,
+  { fetch, storage, links, signal, onlyRemove = false, onProgress }: ReconcileOptions,
 ): Promise<ReconcileOutcome> {
   const originals = createPodScopedFetch(storage, { fetch });
   const absent = new Set<string>();
@@ -91,6 +124,7 @@ export async function reconcile(
     const library = await loadLibrary(fetch, storage);
     const wanted = await wantedList(library, storage, id, link.key);
     if (!wanted) return { state: "removed", missing: 0 };
+    if (wanted.list.songs.length > MAY_BE_TOO_LONG) await assertFits(folder.url, wanted.list);
     try {
       const run = await fill(folder, stored, there, wanted.list, link);
       const { missing, progress } = run;
@@ -116,6 +150,8 @@ export async function reconcile(
   ) {
     let stored = former;
     let changed = false;
+    let paused = onlyRemove || link.paused;
+    const leaving = leavingFrom(folder.url, link.leaving);
     /** The copy of each original, by the beginning of its name. */
     const copies = new Map<string, string>();
     for (const name of filesOf(stored.list))
@@ -138,14 +174,53 @@ export async function reconcile(
       done: wanted.songs.filter(({ audio }) => copyOf(audio)).length,
       total: wanted.songs.length,
     });
+    /** Written down first, so that whoever comes next deletes these if this page closes. */
+    const announce = (names: readonly string[]) =>
+      links.change(id, (now) => {
+        const leaving = new Set([...(now?.leaving ?? []), ...names]);
+        return now?.folder === link.folder && leaving.size > (now.leaving?.length ?? 0)
+          ? { ...now, leaving: [...leaving] }
+          : undefined;
+      });
+    /** Deletes what is no longer named, also for a page that closed before it could. */
+    async function takeOut(): Promise<void> {
+      const kept = filesOf(stored.list);
+      const names = [...leaving].filter((name) => !kept.has(name));
+      if (!names.length) return;
+      const left: string[] = [];
+      let failure: unknown;
+      await mapConcurrent(names, (name) =>
+        folder.remove(`${folder.url}${name}`).then(
+          () => void left.push(name),
+          (error: unknown) => {
+            failure ??= error;
+          },
+        ),
+      );
+      for (const name of left) leaving.delete(name);
+      if (left.length)
+        await links
+          .change(id, (now) => {
+            if (!now?.leaving?.some((name) => left.includes(name))) return undefined;
+            const { leaving: _, ...others } = now;
+            const rest = now.leaving.filter((name) => !left.includes(name));
+            return rest.length ? { ...others, leaving: rest } : others;
+          })
+          .catch(() => {
+            // Asking for them once more does no harm.
+          });
+      if (failure !== undefined) throw failure;
+    }
     /** Names what has been copied, then deletes what is no longer named. */
     async function commit(written: readonly string[]): Promise<void> {
       const next = described();
       if (!stored.list || fingerprintOf(next) !== fingerprintOf(stored.list)) {
         const named = filesOf(next);
+        const gone = [...filesOf(stored.list)].filter((name) => !named.has(name));
         // Also when the answer gets lost: it may have been saved.
-        for (const name of filesOf(stored.list))
-          if (!named.has(name)) given.add(`${folder.url}${name}`);
+        for (const name of gone) leaving.add(name);
+        // A pod that is too full to write this down may still take the shorter description.
+        if (gone.length) await announce(gone).catch(() => {});
         try {
           stored = await folder.describe(next, stored);
         } catch (error) {
@@ -157,12 +232,7 @@ export async function reconcile(
         conflicts = 0;
       }
       onProgress?.(progress());
-      const kept = filesOf(stored.list);
-      for (const url of given) {
-        if (!url.startsWith(folder.url) || kept.has(url.slice(folder.url.length))) continue;
-        await folder.remove(url);
-        given.delete(url);
-      }
+      await takeOut();
     }
 
     // Songs that left the list go first, and the new order shows before anything is copied.
@@ -185,18 +255,22 @@ export async function reconcile(
       .map((key) => byKey.get(key) as SharedSong)
       .filter((song) => files(song).length);
     const missing = () => wanted.songs.filter(({ audio }) => absent.has(audio as string)).length;
+    const long = wanted.songs.length > LONG_LIST;
+    const atMost = long ? LONG_AT_MOST_MS : AT_MOST_MS;
     let next = 0;
-    while (next < waiting.length && !link.paused && !signal?.aborted) {
+    while (next < waiting.length && !paused && !signal?.aborted) {
       const started = Date.now();
       const from = next;
+      // The first songs can be played soon, however long the list is.
+      const songs = from ? Math.max(SONGS_AT_LEAST, waiting.length * PART) : SONGS_AT_LEAST;
       const written: string[] = [];
       let failure: unknown;
       while (
         next < waiting.length &&
         !signal?.aborted &&
         failure === undefined &&
-        next - from < SONGS_AT_LEAST &&
-        Date.now() - started < AT_MOST_MS
+        next - from < songs &&
+        Date.now() - started < atMost
       ) {
         const group = waiting.slice(next, next + AT_ONCE);
         const wantedFiles = new Map(
@@ -219,11 +293,14 @@ export async function reconcile(
         next += group.length;
       }
       const late = Date.now() - started > TRUSTED_MS;
-      if (late || !(await current())) {
+      const now = await current();
+      if (late || !now) {
         await discard(folder, written);
         // The next round finds out what has become of the list.
         throw new ListConflictError();
       }
+      // Stopped in another tab, or on another device.
+      paused = now.paused;
       await commit(written);
       if (failure !== undefined && !signal?.aborted) throw failure;
     }
@@ -282,9 +359,9 @@ async function sweep(
   folder: SharedFolder,
   before: ReadonlyMap<string, Date | undefined>,
 ): Promise<void> {
-  const old = [...before].filter(
-    ([, written]) => written && Date.now() - written.getTime() > ABANDONED_MS,
-  );
+  const time = folder.serverTime();
+  const [now, limit] = time ? [time, ABANDONED_MS] : [Date.now(), SURELY_ABANDONED_MS];
+  const old = [...before].filter(([, written]) => written && now - written.getTime() > limit);
   if (!old.length) return;
   const named = filesOf((await folder.description()).list);
   await discard(
@@ -293,15 +370,23 @@ async function sweep(
   );
 }
 
-/** Whether the folder already says what the library now says, from one small read. */
+/**
+ * Whether the folder already holds what the library now says and nothing else, from two small
+ * reads: a page that closed may have left copies there, and copies can go missing.
+ */
 export async function matches(
   fetch: typeof globalThis.fetch,
   storage: string,
   link: SharedLink,
   wanted: SharedList,
 ): Promise<boolean> {
-  const { list } = await openFolder(fetch, sharedFolder(storage, link.folder)).description();
-  if (!list) return false;
+  const folder = openFolder(fetch, sharedFolder(storage, link.folder));
+  const { list } = await folder.description();
+  if (!list || link.leaving) return false;
+  const files = await folder.files();
+  const names = filesOf(list);
+  if (!files || files.size !== names.size || [...names].some((name) => !files.has(name)))
+    return false;
   const named = async (original: string | undefined, name: string | undefined) =>
     original === undefined
       ? name === undefined

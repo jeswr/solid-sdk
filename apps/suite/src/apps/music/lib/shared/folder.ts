@@ -25,6 +25,13 @@ export function openFolder(fetch: typeof globalThis.fetch, url: string) {
   const scoped = createPodScopedFetch(url, { fetch, maxRedirects: 0 });
   // Another device may have changed any of it, so nothing here comes from the browser's cache.
   const fresh: typeof fetch = (input, init) => scoped(input, { ...init, cache: "no-cache" });
+  /** When the server answered the last listing, if it lets this page read that. */
+  let answered: number | undefined;
+  const listing: typeof fetch = async (input, init) => {
+    const response = await fresh(input, init);
+    answered = Date.parse(response.headers.get("date") ?? "") || undefined;
+    return response;
+  };
   const listUrl = `${url}${LIST_FILE}`;
   async function description(): Promise<StoredList> {
     try {
@@ -38,10 +45,12 @@ export function openFolder(fetch: typeof globalThis.fetch, url: string) {
   return {
     url,
     description,
+    /** The server's own time of the last look at `files`, where it is known. */
+    serverTime: () => answered,
     /** The files in the folder and when each was written, or undefined when the folder is gone. */
     async files(): Promise<Map<string, Date | undefined> | undefined> {
       try {
-        const { container } = await listContainer(fresh, url);
+        const { container } = await listContainer(listing, url);
         return new Map(
           container.entries.flatMap((entry) => {
             const name = sharedFile(url, entry.url);

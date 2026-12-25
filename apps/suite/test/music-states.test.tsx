@@ -29,7 +29,10 @@ vi.stubGlobal("matchMedia", window.matchMedia);
 const listeners = new Set<(url: string) => void>();
 const auth = vi.hoisted(() => ({ reauth: vi.fn(), active: { kind: "solid" } }));
 vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => auth }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/music",
+}));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
   mediaPosition: () => {},

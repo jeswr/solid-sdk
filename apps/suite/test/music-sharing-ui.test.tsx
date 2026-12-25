@@ -382,7 +382,9 @@ it("deletes a shared playlist only after asking, and its shared copies with it",
   type Said = [string, { action: { label: string; onClick(): void } }];
   await until(() => expect(mocks.toast.error).toHaveBeenCalled());
   const [problem, { action: again }] = mocks.toast.error.mock.calls[0] as Said;
-  expect(problem).toMatch(/^People may still be able to open “Evening”/u);
+  expect(problem).toMatch(
+    /^Nobody else can open “Evening” any more, but some of its copies couldn’t be deleted yet/u,
+  );
   expect(again.label).toBe("Try again");
   refuse = false;
   await act(async () => again.onClick());
@@ -648,6 +650,7 @@ it("says when a list has ended, can't be reached or isn't one, and what to do", 
 });
 
 it("shows owners what others get, with the way back", async () => {
+  mocks.audience = "Shared with 1 person";
   const pod = await library(3);
   const folder = await share(pod, pod.playlist.id);
   await run(pod.http, pod.playlist.id);

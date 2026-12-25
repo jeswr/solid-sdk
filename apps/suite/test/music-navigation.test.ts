@@ -21,7 +21,10 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/music",
   useRouter: () => ({ push: () => {} }),
 }));
-vi.mock("../src/apps/music/components/playlist-dialogs", () => ({ CreatePlaylist: () => null }));
+vi.mock("../src/apps/music/components/playlist-dialogs", () => ({
+  CreatePlaylist: () => null,
+  NewPlaylist: () => null,
+}));
 vi.mock("../src/apps/music/state/music-context", () => ({
   MusicProvider: ({ children }: { children: ReactNode }) => children,
   useMusic: () => ({

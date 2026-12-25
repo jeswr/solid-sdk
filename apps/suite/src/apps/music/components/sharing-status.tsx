@@ -13,6 +13,7 @@ import { ShownError } from "../lib/errors";
 import { albumHref, playlistHref } from "../lib/navigation";
 import { audienceOf } from "../lib/shared/access";
 import type { SharedProgress } from "../lib/shared/reconcile";
+import { UnfinishedEndingError } from "../lib/shared/sharing";
 import { songs } from "../lib/words";
 import { useMusic } from "../state/music-context";
 import { type ShareTarget, useShared, useSharing } from "../state/sharing-context";
@@ -24,8 +25,19 @@ const PROBLEMS: Partial<Record<ReturnType<typeof importProblem>, string>> = {
   denied: "Your pod refused this. Sign in again, then try once more.",
 };
 export function problemOf(error: unknown): string {
+  if (error instanceof UnfinishedEndingError) return problemOf(error.cause);
   if (error instanceof ShownError || error instanceof PrivateContainerError) return error.message;
   return PROBLEMS[importProblem(error)] ?? "Something went wrong. Try again.";
+}
+/** What an ending that failed means for the people it was shared with, and why it failed. */
+export function endingProblem(error: unknown, name = "a list that you shared"): string {
+  const what = name.startsWith("a list") ? name : `“${name}”`;
+  const closed = error instanceof UnfinishedEndingError && error.closed;
+  return `${
+    closed
+      ? `Nobody else can open ${what} any more, but some of its copies couldn’t be deleted yet.`
+      : `People may still be able to open ${what}.`
+  } ${problemOf(error)}`;
 }
 const soFar = ({ done, total }: SharedProgress) =>
   done >= total ? "" : `${done.toLocaleString()} of ${songs(total)} can be played so far.`;
@@ -68,10 +80,13 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
         <p role={job.state === "stuck" ? "alert" : "status"}>
           {job.state === "ending"
             ? "Ending the sharing and deleting the copies…"
-            : `Some shared copies couldn’t be deleted yet. ${problemOf(job.error)}`}
+            : endingProblem(job.error, target.name)}
         </p>
         {job.state === "stuck" && (
-          <Button variant="outline" onClick={() => void keeper.end(target.id).catch(() => {})}>
+          <Button
+            variant="outline"
+            onClick={() => void keeper.end(target.id, target.name).catch(() => {})}
+          >
             Try again
           </Button>
         )}
@@ -130,7 +145,7 @@ export function SharingStatus({ target }: { target: ShareTarget }) {
           <Button
             variant="outline"
             disabled={offline}
-            onClick={() => void keeper.start(target.id).catch(() => {})}
+            onClick={() => void keeper.resume(target.id).catch(() => {})}
           >
             Continue copying
           </Button>
@@ -167,9 +182,9 @@ export function EndSharing({ target, ...dialog }: ControlledDialog & { target: S
       remove={async () => {
         const { toast } = await import("@jeswr/suite-ui");
         try {
-          await keeper.end(target.id);
+          await keeper.end(target.id, target.name);
         } catch (error) {
-          toast.error(problemOf(error));
+          toast.error(endingProblem(error, target.name));
           return false;
         }
         changed();
@@ -179,7 +194,7 @@ export function EndSharing({ target, ...dialog }: ControlledDialog & { target: S
     />
   );
 }
-/** Deleting a playlist that others can open. The usual Undo would only bring back half of it. */
+/** Deleting a list that others can open. The usual Undo would only bring back half of it. */
 export function DeleteShared({
   target,
   remove,
@@ -189,7 +204,11 @@ export function DeleteShared({
     <ConfirmRemoval
       {...dialog}
       title={`Delete ${target.name}?`}
-      description="The people you shared it with can’t open it any more, and the copies made for them are deleted. You can undo deleting the playlist, but not the end of its sharing. Its songs stay in your library."
+      description={`The people you shared it with can’t open it any more, and the copies made for them are deleted. You can undo deleting the ${target.kind}, but not the end of its sharing. ${
+        target.kind === "album"
+          ? "Its songs leave your library too."
+          : "Its songs stay in your library."
+      }`}
       action="Delete"
       remove={async () => {
         remove();
@@ -201,7 +220,7 @@ export function DeleteShared({
 
 /** On other pages: that songs are still being copied, with the way to the list. */
 export function CopyingStatus() {
-  const { jobs, sharing } = useSharing();
+  const { jobs, sharing, keeper } = useSharing();
   const { snapshot } = useMusic();
   const pathname = useRoutePathname();
   if (!sharing || !snapshot) return null;
@@ -209,6 +228,21 @@ export function CopyingStatus() {
     ...snapshot.playlists.map(({ id, name }) => ({ id, name, href: playlistHref(id) })),
     ...snapshot.library.albums.map(({ id, title }) => ({ id, name: title, href: albumHref(id) })),
   ];
+  // A list that was deleted has no page any more that could say this.
+  const left = Object.entries(jobs).find(
+    ([id, job]) => job.state === "stuck" && !lists.some((list) => list.id === id),
+  );
+  if (left) {
+    const [id, { error, name }] = left;
+    return (
+      <div className="mus-sharing">
+        <p role="alert">{endingProblem(error, name)}</p>
+        <Button variant="outline" onClick={() => void keeper.end(id).catch(() => {})}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
   const shown = lists.find(({ id }) => {
     const job = jobs[id];
     return (

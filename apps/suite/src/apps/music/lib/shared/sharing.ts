@@ -28,7 +28,7 @@ export async function prepareSharing(id: string, place: SharingPlace): Promise<s
     now ? undefined : { folder: random(), key: `${random()}${random()}` },
   );
   if (link?.ending) {
-    await endSharing(id, place);
+    await endSharing(id, place, { known: link });
     link = await links.change(
       id,
       (now) => now ?? { folder: random(), key: `${random()}${random()}` },
@@ -48,55 +48,128 @@ export async function prepareSharing(id: string, place: SharingPlace): Promise<s
 /** People have been given access: from now on the folder is kept the same as the list. */
 export const startSharing = (id: string, links: SharingStore) =>
   links.change(id, (link) =>
-    link && !link.ending && (!link.active || link.paused)
-      ? { ...link, active: true, paused: false }
-      : undefined,
+    link && !link.ending && !link.active ? { ...link, active: true } : undefined,
   );
 export const pauseSharing = (id: string, links: SharingStore) =>
   links.change(id, (link) => (link && !link.paused ? { ...link, paused: true } : undefined));
+/** The person wants the copying to go on. */
+export const resumeSharing = (id: string, links: SharingStore) =>
+  links.change(id, (link) => (link?.paused ? { ...link, paused: false } : undefined));
+
+/** Something of an ending is still to be done. `closed`: nobody else can open the folder already. */
+export class UnfinishedEndingError extends Error {
+  override name = "UnfinishedEndingError";
+  constructor(
+    cause: unknown,
+    readonly closed: boolean,
+  ) {
+    super("The sharing has not ended completely", { cause });
+  }
+}
+export interface EndingOptions {
+  /** The entry as it was last read, so that closing the folder waits for nothing. */
+  readonly known?: SharedLink | undefined;
+  /**
+   * The list has gone from the library, and nobody asked for this ending. An album that has just
+   * become another one still has the folder, and then only the entry goes.
+   */
+  readonly gone?: boolean;
+}
 
 /**
- * Deletes everything that was shared of this list. The folder is closed first, so that it ends for
- * everyone at once; its entry goes last, so that an ending that was interrupted is finished later.
+ * Closes the folder to everyone else and deletes what is in it. Writing down that it ends, taking
+ * the access away and deleting the description begin together, so that a pod that refuses one of
+ * them doesn't hold up the others. The entry goes last, so that an ending that was interrupted is
+ * finished later. The answer says whether the entry went too; the folder is gone either way.
  */
-export async function endSharing(id: string, place: SharingPlace): Promise<void> {
+export async function endSharing(
+  id: string,
+  place: SharingPlace,
+  { known, gone = false }: EndingOptions = {},
+): Promise<{ recorded: boolean }> {
   const { fetch, storage, owner, links } = place;
-  const link = await links.change(id, (now) =>
-    now && !now.ending ? { ...now, ending: true } : undefined,
+  /** Every entry with this folder ends with it; the answer is the folder that is to go. */
+  const record = async (): Promise<string | undefined> => {
+    let folder: string | undefined;
+    await links.changeAll((lists) => {
+      folder = lists[id]?.folder ?? known?.folder;
+      const same = Object.entries(lists).filter(([, link]) => link.folder === folder);
+      const { [id]: own, ...others } = lists;
+      if (gone && (!own || same.some(([other, link]) => other !== id && !link.ending))) {
+        folder = undefined;
+        return own && others;
+      }
+      return same.every(([, { ending }]) => ending)
+        ? undefined
+        : {
+            ...lists,
+            ...Object.fromEntries(same.map(([k, link]) => [k, { ...link, ending: true }])),
+          };
+    });
+    return folder;
+  };
+  const close = async (name: string): Promise<boolean> => {
+    const url = sharedFolder(storage, name);
+    const check = privateContainerCheck({ ...owner, fetch, storageUrl: storage }, "Music");
+    const [closed] = await Promise.allSettled([
+      check(url, true),
+      openFolder(fetch, url).remove(`${url}${LIST_FILE}`),
+    ]);
+    return closed.status === "fulfilled";
+  };
+  // Without the list in the library there may be another entry to keep the folder for.
+  const early = known && !gone ? close(known.folder) : undefined;
+  const recorded = await record().then(
+    (folder) => ({ folder }),
+    (error: unknown) => ({ error, folder: known?.folder }),
   );
-  if (!link) return;
-  const { lists } = await links.load();
-  // An album that has just become another one still has this folder.
-  if (Object.entries(lists).some(([other, { folder }]) => other !== id && folder === link.folder)) {
-    await links.change(id, () => null);
-    return;
+  const { folder: name } = recorded;
+  if (!name) {
+    if ("error" in recorded) throw new UnfinishedEndingError(recorded.error, false);
+    return { recorded: true };
   }
-  const url = sharedFolder(storage, link.folder);
-  const folder = openFolder(fetch, url);
-  await privateContainerCheck({ ...owner, fetch, storageUrl: storage }, "Music")(url, true).catch(
-    () => {
-      // Deleting it ends the access too, whether or not it could be closed first.
-    },
-  );
-  await folder.remove(`${url}${LIST_FILE}`);
+  if (gone && "error" in recorded) throw new UnfinishedEndingError(recorded.error, false);
+  const closed = await (early && known?.folder === name ? early : close(name));
+  try {
+    await empty(openFolder(fetch, sharedFolder(storage, name)));
+  } catch (error) {
+    throw new UnfinishedEndingError(error, closed);
+  }
+  // A pod that was full, or refused this for another reason, may take it by now.
+  return links
+    .changeAll((lists) => {
+      const left = Object.entries(lists).filter(([, { folder }]) => folder !== name);
+      return left.length === Object.keys(lists).length ? undefined : Object.fromEntries(left);
+    })
+    .then(
+      () => ({ recorded: true }),
+      () => ({ recorded: false }),
+    );
+}
+
+/** Deletes a folder with everything in it. What can be deleted goes, whatever else fails. */
+async function empty(folder: ReturnType<typeof openFolder>): Promise<void> {
   for (let attempt = 1; ; attempt++) {
-    await mapConcurrent(await folder.members(), (member) => folder.remove(member), 4);
+    const failures: unknown[] = [];
+    await mapConcurrent(
+      await folder.members(),
+      (member) => folder.remove(member).catch((error: unknown) => void failures.push(error)),
+      4,
+    );
+    if (failures.length) throw failures[0];
     try {
-      await folder.remove(url);
-      break;
+      return await folder.remove(folder.url);
     } catch (error) {
       // Another device may have put a last copy there, which it does not know is unwanted.
       if (!(error instanceof MusicWriteError && error.status === 409) || attempt === 3) throw error;
     }
   }
-  await links.change(id, (now) => (now?.folder === link.folder ? null : undefined));
 }
 
 /** An album that became another one, by a new name or artist, is still shared. */
 export async function moveSharing(from: string, to: string, links: SharingStore): Promise<void> {
-  const link = (await links.load()).lists[from];
-  if (!link || from === to) return;
-  const taken = await links.change(to, (now) => (now ? undefined : link));
-  if (taken?.folder === link.folder)
-    await links.change(from, (now) => (now?.folder === link.folder ? null : undefined));
+  if (from === to) return;
+  await links.changeAll(({ [from]: link, ...others }) =>
+    link && !others[to] ? { ...others, [to]: link } : undefined,
+  );
 }
