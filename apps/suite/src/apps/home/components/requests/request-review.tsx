@@ -329,7 +329,8 @@ function DenyButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Deny this request?</AlertDialogTitle>
           <AlertDialogDescription>
-            {name} won't get access to your data. You can still share with them later.
+            {name} won't get access to your data. You can still share with them later. If this storage
+            can't keep a list of decisions, the request is deleted.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

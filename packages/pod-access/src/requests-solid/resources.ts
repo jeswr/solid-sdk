@@ -87,8 +87,9 @@ export function isKeptPlace(target: string, owner: Sharing): boolean {
   const account = own([owner.webId]);
   const folders = [
     ...KEPT.map((place) => root + place),
-    ...own([new URL(".", owner.request).href, ...owner.linked]),
-  ].filter((place) => place !== root && !account.includes(place));
+    ...own([new URL(".", owner.request).href]),
+    ...own(owner.linked).filter((place) => !account.includes(place)),
+  ].filter((place) => place !== root);
   return (
     KEPT_NAME.test(path.slice(root.length)) ||
     [...account, ...folders].some(
