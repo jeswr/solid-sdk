@@ -168,10 +168,10 @@ function backOnPage(href: string, state: unknown): boolean {
   window.history.replaceState({ ...rest, ...(mark ? { [MARK]: mark } : {}) }, "", href);
   return true;
 }
-/** The address of the layer's entry that was left, where the browser says so. */
-function leftAddress(): string {
+/** The address of the layer's entry that was left, where the browser says so, or `otherwise`. */
+function leftAddress(otherwise: string): string {
   const url = historyEntries() && left && marks.has(left.key) ? left.url : undefined;
-  return url && new URL(url).pathname === window.location.pathname ? url : under;
+  return url && new URL(url).pathname === window.location.pathname ? url : otherwise;
 }
 
 function popped(event: PopStateEvent) {
@@ -188,7 +188,8 @@ function popped(event: PopStateEvent) {
       return;
     }
     // The router must not hear of it: it would give up a page that is still opening.
-    if (backOnPage(href, state)) event.stopImmediatePropagation();
+    // The address may have changed after the move began: the router writes it when it has rendered.
+    if (backOnPage(leftAddress(href), state)) event.stopImmediatePropagation();
     settleSoon();
     return;
   }
@@ -213,7 +214,7 @@ function popped(event: PopStateEvent) {
     settleSoon();
     return;
   }
-  if (backOnPage(leftAddress(), window.history.state)) event.stopImmediatePropagation();
+  if (backOnPage(leftAddress(under), window.history.state)) event.stopImmediatePropagation();
   for (const layer of layers.slice(here).reverse()) layer.close();
   // One that stayed open, to ask about unsaved work, gets its entry back.
   settleSoon();

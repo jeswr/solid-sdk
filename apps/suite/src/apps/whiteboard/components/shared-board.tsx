@@ -260,8 +260,9 @@ export function SharedBoardView({
         retain={(next, pending) => draft.keep(next, pending)}
         onCopy={(scene) => onCopy(`${board.title} — copy`, scene)}
         onFailed={(error) => {
-          // The last edit is still tried once the board has gone from the screen.
-          if (!isTakenAway(error) || (showing.current && "error" in showing.current)) return;
+          // The last edit is still tried once the board has gone from the screen, or can't be changed.
+          const shown = showing.current;
+          if (!isTakenAway(error) || (shown && !("board" in shown && shown.access.canEdit))) return;
           draft.write();
           setAgain((count) => count + 1);
         }}

@@ -29,7 +29,6 @@ import {
 } from "@tiptap/react";
 import { type ComponentProps, useCallback, useEffect, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
-import { linkPastedItems } from "@/components/paste-item";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
 import { encodeRef } from "@/lib/refs";
@@ -225,7 +224,19 @@ export function ChipEditorTools({
   const search = useChipSearch(session);
   useEffect(() => {
     if (!editor) return;
-    return linkPastedItems(editor, session);
+    let stop: (() => void) | undefined;
+    let left = false;
+    // Its own file, because apps without an editor show chips too.
+    void import("@/components/paste-item").then(
+      ({ linkPastedItems }) => {
+        if (!left && !editor.isDestroyed) stop = linkPastedItems(editor, session);
+      },
+      () => {}, // Without it a pasted address stays an address.
+    );
+    return () => {
+      left = true;
+      stop?.();
+    };
   }, [editor, session]);
   const adapter = useMemo(() => {
     let asked = false;

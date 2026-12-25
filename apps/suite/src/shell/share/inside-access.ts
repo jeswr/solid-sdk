@@ -7,7 +7,7 @@ import {
   type RemoveCopiedGrantsCursor,
   removeCopiedGrants,
 } from "@jeswr/pod-access/roles";
-import { holdsProfile, keepProfileReadable } from "../../apps/home/lib/permissions/public-profile";
+import { holdsProfile } from "../../apps/home/lib/permissions/profile-place";
 import { wacView } from "../../lib/wac-view";
 
 export type { AgentRef };
@@ -51,8 +51,10 @@ export async function clearInside(
   const http = wacView(session.fetch, session.storageUrl);
   const pending = folders.filter((url) => url.endsWith("/"));
   // The profile's public access can be such a copy, and signing in needs it.
-  if (agent.type === "public" && pending.some((folder) => holdsProfile(folder, session.webId)))
+  if (agent.type === "public" && pending.some((folder) => holdsProfile(folder, session.webId))) {
+    const { keepProfileReadable } = await import("../../apps/home/lib/permissions/public-profile");
     await keepProfileReadable(session);
+  }
   for (const folder of from ? pending.slice(pending.indexOf(from.folder)) : pending) {
     const result = await removeCopiedGrants(folder, agent, {
       fetch: http,

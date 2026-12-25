@@ -12,6 +12,7 @@ import { AclResource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { viewedTransport } from "../../../../lib/wac-view";
 import { readResource, serializeTurtle } from "../model/rdf";
+import { holdsProfile, profileOf } from "./profile-place";
 import type { AgentRow, PermissionLine, PermissionResource } from "./types";
 import {
   ACL,
@@ -23,6 +24,8 @@ import {
   SELECTORS,
 } from "./vocab";
 import { accessSystem, aclLink } from "./walk";
+
+export { holdsProfile, profileOf };
 
 /** Said wherever public access is taken away and the profile's is left in place. */
 export const PROFILE_STAYS_PUBLIC =
@@ -41,11 +44,6 @@ export interface ProfileOwner {
   readonly webId: string;
   readonly storageUrl: string;
 }
-/** The document that describes the account: its WebID without the fragment. */
-export const profileOf = (webId: string): string => webId.split("#")[0] as string;
-/** Whether a folder has the account's profile somewhere in it. */
-export const holdsProfile = (folder: string, webId: string): boolean =>
-  folder.endsWith("/") && profileOf(webId).startsWith(folder);
 
 /** Nothing was changed, because the profile would have stopped being public with it. */
 export class ProfileNotKeptError extends Error {

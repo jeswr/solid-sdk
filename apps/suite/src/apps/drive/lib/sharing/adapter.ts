@@ -22,7 +22,7 @@ import {
   setScopedGrants,
 } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import { holdsProfile, keepProfileReadable } from "../../../home/lib/permissions/public-profile";
+import { holdsProfile } from "../../../home/lib/permissions/profile-place";
 import { SharingError } from "./rdf";
 import type { AccessOrigin, SharingRole, SharingSelection, SharingState } from "./types";
 import {
@@ -314,6 +314,7 @@ function onlyPending(
 async function keepProfile(session: SharingSession, folder: string): Promise<void> {
   if (!holdsProfile(folder, session.webId)) return;
   try {
+    const { keepProfileReadable } = await import("../../../home/lib/permissions/public-profile");
     await keepProfileReadable(session);
   } catch (cause) {
     throw new SharingError((cause as Error).message, { cause });

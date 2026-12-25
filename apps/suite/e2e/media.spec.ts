@@ -470,6 +470,7 @@ test("single keys add, edit, finish and list, and are named under ?", async ({ p
   await page.keyboard.type("celf");
   await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("celf");
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
   await page.getByRole("article").getByRole("link", { name: "Night Ferry" }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Night Ferry" })).toBeVisible();
   for (const [key, name] of [

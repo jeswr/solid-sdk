@@ -8,6 +8,7 @@ import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
+import { PROFILE_PUBLIC } from "./profile-place";
 import { PROFILE_STAYS_PUBLIC } from "./public-profile";
 import { removalKey } from "./revoke";
 import { showsProfile } from "./set-up";
@@ -427,8 +428,6 @@ export function lineRole(line: PermissionLine): string {
 export function dataTypeLabels(row: AgentRow, storage: string): string[] {
   return [...new Set(row.lines.map((line) => dataTypeLabel(line, storage)))];
 }
-
-export const PROFILE_PUBLIC = "Your profile is public so people can find you.";
 
 /** Said where the only public access is what the account came with (`isSetUpOnly`). */
 export function setUpText(row: AgentRow, webId: string): string {
