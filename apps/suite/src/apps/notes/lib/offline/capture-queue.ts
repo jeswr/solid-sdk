@@ -30,6 +30,8 @@ const entrySchema = z.object({
   pictures: z
     .array(z.object({ id: z.string(), alt: z.string(), src: z.string().optional() }))
     .optional(),
+  /** How often its pictures got no answer although the pod gave one to something else. */
+  tries: z.number().optional(),
 });
 export type QueuedCapture = z.infer<typeof entrySchema>;
 export type CaptureInput = QueuedCapture["input"];
@@ -113,12 +115,14 @@ function stillQueued(storage: QueueStorage, entry: QueuedCapture): boolean {
   }
 }
 
+/** After this many, a note whose pictures get no answer waits for the person. */
+export const PICTURE_TRIES = 5;
 const FAILED = "This note couldn't be added to your pod.";
 
 export interface DrainResult {
   created: number;
   failed: number;
-  /** True when the pod could not be reached; the remaining captures wait for the next try. */
+  /** True when something got no answer; what still waits is sent at the next try. */
   stopped: boolean;
 }
 
@@ -127,6 +131,10 @@ export interface DrainResult {
  * pod stops the drain and leaves every capture waiting, however long the outage lasts: it is not
  * the capture's fault, and `unreachable` must match only the fetch's own rejection, so one capture
  * cannot hold the others back. Any other failure marks that capture and continues with the next.
+ *
+ * A server that cuts off a picture it finds too large gives no answer either. When that happens to
+ * a capture with pictures to send and the pod does answer (`answers`), the next captures are sent
+ * all the same, and the capture is marked after {@link PICTURE_TRIES} such tries.
  */
 export async function drainCaptureQueue(options: {
   storage: QueueStorage;
@@ -135,6 +143,8 @@ export async function drainCaptureQueue(options: {
   podRoot: string;
   create: (entry: QueuedCapture) => Promise<unknown>;
   unreachable: (error: unknown) => boolean;
+  /** Asks the pod for something small. */
+  answers?: () => Promise<boolean>;
   /** Also retry captures that failed before; otherwise they wait for the person to ask. */
   retryFailed?: boolean;
 }): Promise<DrainResult> {
@@ -150,11 +160,18 @@ export async function drainCaptureQueue(options: {
       result.created++;
     } catch (error) {
       if (options.unreachable(error)) {
-        // A retry the person asked for goes back to waiting.
-        if (entry.error !== undefined)
-          updateQueuedCapture(options.storage, { ...entry, error: undefined });
-        result.stopped = true;
-        break;
+        const picture = entry.pictures?.some(({ src }) => src === undefined);
+        const blamed = !!picture && !!(await options.answers?.());
+        const tries = (entry.tries ?? 0) + (blamed ? 1 : 0);
+        if (!blamed || tries < PICTURE_TRIES) {
+          // A retry the person asked for goes back to waiting.
+          if (blamed || entry.error !== undefined)
+            updateQueuedCapture(options.storage, { ...entry, tries, error: undefined });
+          result.stopped = true;
+          if (blamed) continue;
+          break;
+        }
+        entry.tries = tries;
       }
       updateQueuedCapture(options.storage, { ...entry, error: FAILED });
       result.failed++;

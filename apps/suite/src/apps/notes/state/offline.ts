@@ -297,10 +297,16 @@ export function useNotesOffline(options: {
                 (sent) => {
                   // Whatever the drain writes about this entry next keeps the addresses too.
                   entry.pictures = sent;
+                  entry.tries = undefined;
                   updateQueuedCapture(storage, entry);
                 },
               ),
             unreachable: isNetworkFailure,
+            answers: () =>
+              session.fetch(store.containers.active, { method: "HEAD", redirect: "error" }).then(
+                () => true,
+                () => false,
+              ),
             retryFailed,
           });
           if (result.created)
@@ -330,7 +336,7 @@ export function useNotesOffline(options: {
         reload();
       }
     },
-    [storage, session.webId, session.storageUrl, reload, scheduleRetry],
+    [storage, session, store, reload, scheduleRetry],
   );
   drainRef.current = drain;
   // Send waiting captures on reconnect, and after every load in which the pod answered.
@@ -410,6 +416,7 @@ export function useNotesOffline(options: {
         ...entry,
         podRoot: session.storageUrl,
         error: undefined,
+        tries: undefined,
         ...(kept ? { pictures: kept } : {}),
       }),
     );

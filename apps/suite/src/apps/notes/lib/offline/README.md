@@ -88,6 +88,11 @@ its address recorded before the next one, so a send that stops half-way uploads 
 twice. A picture that can no longer be read from the device is left out and the person is told.
 Adding a picture to an open note still needs a connection.
 
+A server that cuts off a picture it finds too large looks like one that can't be reached. When a
+note's picture gets no answer, a small request says which it is: if the pod answers that, the
+other waiting notes are sent, and after five such tries the note is marked and waits for Try again
+or Discard.
+
 ### At sign-out
 
 Queued notes are kept for their account only: they are stored under the WebID and no

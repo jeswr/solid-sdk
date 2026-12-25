@@ -49,8 +49,11 @@ beforeEach(() => {
 type Mode = "ok" | "network" | "http";
 function fixture(pod = createDemoPod({ root: POD })) {
   let mode: Mode = "ok";
+  let refused = "";
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (mode === "network") throw new TypeError("Failed to fetch");
+    if (refused && init?.method === "PUT" && String(input).startsWith(refused) && init.body)
+      throw new TypeError("Failed to fetch");
     if (mode === "http") return new Response("no", { status: 500 });
     return pod.fetch(input, init);
   });
@@ -91,6 +94,10 @@ function fixture(pod = createDemoPod({ root: POD })) {
       }).length,
     /** Go to a page that has the box for new notes. */
     openBox: () => act(async () => openBox(true)),
+    /** Cut off what is written under this address. */
+    refuse(under: string) {
+      refused = under;
+    },
     setMode(next: Mode) {
       mode = next;
     },
@@ -948,6 +955,31 @@ it("sends a picture kept on this device with its note once the connection is bac
     "A picture for a note is no longer on this device. The note was added without it.",
   );
   await vi.waitFor(async () => expect(await s.value.pictures.read(id)).toBeUndefined());
+});
+
+it("sends the notes after one whose picture the server cuts off", async () => {
+  const s = fixture();
+  await s.mount();
+  online = false;
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  const id = await s.value.pictures.keep(new Blob(["too large"], { type: "image/png" }));
+  await act(async () => {
+    await s.value.create({ title: "Photo" }, false, "default", [{ id, alt: "" }]);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await act(async () => {
+    await s.value.create({ title: "Milk" }, false, "default");
+  });
+  s.refuse(`${POD}notes/media/`);
+  await goOnline();
+  await vi.waitFor(() =>
+    expect(s.value.offline.queued.map((entry) => [entry.input.title, entry.tries])).toEqual([
+      ["Photo", expect.any(Number)],
+    ]),
+  );
+  expect(s.value.notes.find((note) => note.title === "Milk")?.etag).toBeTruthy();
 });
 
 // Two attempts after a reconnect were all: when both failed, the old copy stayed for good.

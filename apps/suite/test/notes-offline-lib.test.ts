@@ -7,6 +7,7 @@ import {
   enqueueCapture,
   isQueuedNote,
   listQueuedCaptures,
+  PICTURE_TRIES,
   type QueuedCapture,
   queuedCaptureNote,
   removeQueuedCapture,
@@ -396,6 +397,64 @@ describe("capture queue", () => {
     reachable = true;
     expect(await drain()).toEqual({ created: 2, failed: 0, stopped: false });
     expect(listQueuedCaptures(localStorage, WEBID)).toEqual([]);
+  });
+
+  // A proxy that cuts off a picture it finds too large looks just like a pod that is gone.
+  it("goes past a note whose picture never arrives, and in the end leaves it to the person", async () => {
+    const picture = { id: "p", alt: "" };
+    enqueueCapture(localStorage, {
+      ...capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Photo"),
+      pictures: [picture],
+    });
+    let answers = false;
+    const create = vi.fn(async (entry: QueuedCapture) => {
+      if (entry.pictures || !answers) throw "offline";
+    });
+    const drain = (retryFailed = false) =>
+      drainCaptureQueue({
+        storage: localStorage,
+        webId: WEBID,
+        podRoot: POD,
+        create,
+        unreachable: (error) => error === "offline",
+        answers: async () => answers,
+        retryFailed,
+      });
+    const add = (id: string, title: string) =>
+      enqueueCapture(localStorage, capture(id, "2026-12-10T08:00:01Z", title));
+    const left = () =>
+      listQueuedCaptures(localStorage, WEBID).map((entry) => [
+        entry.input.title,
+        entry.error !== undefined,
+      ]);
+    add("bbbbbbbb-2", "Next");
+    // While the pod answers nothing at all, it is not the picture's fault.
+    for (let attempt = 0; attempt < 20; attempt++)
+      expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(create).toHaveBeenCalledTimes(20);
+    answers = true;
+    expect(await drain()).toEqual({ created: 1, failed: 0, stopped: true });
+    expect(left()).toEqual([["Photo", false]]);
+    for (let attempt = 2; attempt < PICTURE_TRIES; attempt++)
+      expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(await drain()).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(left()).toEqual([["Photo", true]]);
+    // It is not sent again by itself, and a Retry says at once that it didn't work.
+    expect(await drain()).toEqual({ created: 0, failed: 0, stopped: false });
+    expect(await drain(true)).toEqual({ created: 0, failed: 1, stopped: false });
+    expect(left()).toEqual([["Photo", true]]);
+    // A note whose pictures the pod has waits like any other.
+    localStorage.clear();
+    enqueueCapture(localStorage, {
+      ...capture("aaaaaaaa-1", "2026-12-10T08:00:00Z", "Sent"),
+      pictures: [{ ...picture, src: `${POD}notes/media/p.png` }],
+    });
+    add("bbbbbbbb-2", "Next");
+    expect(await drain()).toEqual({ created: 0, failed: 0, stopped: true });
+    expect(left()).toEqual([
+      ["Sent", false],
+      ["Next", false],
+    ]);
   });
 
   it("puts a failed capture back to waiting when a retry finds the pod unreachable", async () => {
