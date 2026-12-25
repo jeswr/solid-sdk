@@ -468,6 +468,18 @@ describe("listing", () => {
     await s.store.list(listed);
     expect(reads()).toBe(2);
   });
+  it("reads a document once when its folder gives a date and no size", async () => {
+    const s = await server();
+    s.resources.set(`${POD}docs/`, {
+      body: `${listing([DOC])} <${DOC}> <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+      etag: '"c"',
+      contentType: "text/turtle",
+    });
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(s.calls.filter(({ url }) => url === DOC)).toHaveLength(1);
+  });
   it("ignores unregistered legacy containers and absent canonical locations", async () => {
     for (const status of [404]) {
       const s = await server();
