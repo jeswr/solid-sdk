@@ -576,6 +576,60 @@
 .mail-row .mail-row-meta {
   display: flex;
 }
+.mail-row .mail-row-quick {
+  display: none;
+}
+@media (hover: hover) and (min-width: 1024px) {
+  /* Over the date, so nothing moves. Not hidden outright: a closing dialog gives the focus back. */
+  .mail-row .mail-row-quick {
+    position: absolute;
+    z-index: 1;
+    inset-block: 2px;
+    inset-inline-end: var(--space-1);
+    display: flex;
+    align-items: center;
+    padding-inline-start: var(--space-1);
+    background: inherit;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .mail-row:is(:hover, :focus-within) .mail-row-quick {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* A row pulled aside carries the colour behind it along, just past its own edge. */
+.mail-grid[data-swiping] {
+  overflow-x: clip;
+}
+.mail-row .mail-row-swipe {
+  position: absolute;
+  inset-block: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.mail-row .mail-row-swipe[data-way="forward"] {
+  inset-inline-end: 100%;
+  flex-direction: row-reverse;
+}
+.mail-row .mail-row-swipe[data-way="back"] {
+  inset-inline-start: 100%;
+}
+.mail-row .mail-row-swipe[data-place="trash"] {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+/* Bigger once letting go will do it. */
+.mail-row[data-swipe-far] .mail-row-swipe svg {
+  transform: scale(1.25);
+}
 
 .mail-sidebar [data-slot="select-trigger"] {
   max-width: 100%;
