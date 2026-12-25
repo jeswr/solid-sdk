@@ -28,7 +28,7 @@ function label({ amount, repeat, end }: BudgetTarget) {
   return `${total} ${repeat === "P1M" ? "monthly" : "yearly"}`;
 }
 
-function progressFor(
+export function progressFor(
   target: BudgetTarget,
   month: string,
   row: Envelope | undefined,
@@ -42,6 +42,7 @@ function progressFor(
     if (!progress.needed) return { text: "Funded this month", met: true };
     return {
       text: `${say(currency, progress.needed)} needed this month`,
+      needed: progress.needed,
       setAside: progress.setAside,
     };
   } catch {

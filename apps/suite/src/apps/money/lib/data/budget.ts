@@ -355,6 +355,7 @@ export function budgetView(
   );
   return {
     start,
+    budgeted,
     current: {
       ...current,
       currencies: current.currencies.map((budget) => {

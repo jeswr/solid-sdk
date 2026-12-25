@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import { money } from "../src/apps/money/lib/budget";
 import { createAccount, listAccounts } from "../src/apps/money/lib/data/accounts";
@@ -300,6 +301,20 @@ describe("what a split payment counts as", () => {
 });
 
 describe("finding split payments", () => {
+  it("includes only genuinely unassigned parts when reviewing the budget", async () => {
+    const { id, add, categories } = await setup();
+    const row = await add("shop", {
+      parts: [{ amount: "-40", category: id("gone") }, { amount: "-15" }],
+    });
+    const wanted = { category: "unassigned" };
+    expect(matchesFilters(row, wanted, categories)).toBe(true);
+    expect(inCategoryOnly([row], wanted.category, categories)[0]?.amount).toBe("-15");
+    expect(inCategoryOnly([row], "uncategorised", categories)[0]?.amount).toBe("-55");
+    expect(matchesFilters(withParts(row, undefined, id("gone")), wanted, categories)).toBe(false);
+    expect(matchesFilters({ ...row, debitAccount: "from" }, wanted, categories)).toBe(false);
+    expect(matchesFilters({ ...row, creditAccount: "to" }, wanted, categories)).toBe(false);
+  });
+
   it("finds one by any of its categories, and by the amount of a part", async () => {
     const { id, add, categories } = await setup();
     const row = await add("shop", {

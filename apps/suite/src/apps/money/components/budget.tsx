@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Allocation,
   money as amountOf,
@@ -32,12 +32,12 @@ import {
   saveBudgetAssignments,
   withAssignments,
 } from "../lib/data/budget";
-import { budgetTotals, usualSpending } from "../lib/data/figures";
+import { budgetTotals, lastDayOf, usualSpending } from "../lib/data/figures";
 import { reportCurrencies, reportRows } from "../lib/data/reports";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { useAddTransaction } from "./add-transaction";
-import { TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
+import { progressFor, TargetControl, TargetDialog, type TargetEdit } from "./budget-target";
 import { CategoryIcon, categoryLook } from "./category-look";
 import { monthTitle } from "./format";
 import { Amount, amountText, typedAmount } from "./money-forms";
@@ -52,6 +52,8 @@ function adjacent(month: string, offset: number) {
   return date.toISOString().slice(0, 7);
 }
 const decimal = (currency: string, minor: number) => formatMoney(amountOf(currency, minor));
+const assignedId = (currency: string, category: Category) =>
+  `mon-assigned-${currency}-${encodeURIComponent(category.id)}`;
 
 function useBudget(month: string) {
   const state = useMoney();
@@ -95,7 +97,7 @@ function AssignmentInput({
   assigned: number;
 }) {
   const state = useMoney();
-  const id = useId();
+  const id = assignedId(currency, category);
   const [draft, setDraft] = useState(decimal(currency, assigned));
   const [error, setError] = useState("");
   const focused = useRef(false);
@@ -194,10 +196,68 @@ const flatten = (node: CategoryNode): Row[] => [
   { category: node, children: node.children.length },
   ...node.children.flatMap(flatten),
 ];
-interface Group {
+interface Group<T extends Row = Row> {
   readonly id: string;
   readonly label: string;
-  readonly rows: readonly Row[];
+  readonly rows: readonly T[];
+}
+type BudgetRow = Row & {
+  envelope: EnvelopeRow | undefined;
+  target: TargetEdit["target"];
+};
+
+/** One jump per category, even if it is over budget and also short of its target. */
+function BudgetReview({
+  groups,
+  currency,
+  month,
+}: {
+  groups: readonly Group<BudgetRow>[];
+  currency: string;
+  month: string;
+}) {
+  const say = (minor: number) => amountText(decimal(currency, minor), currency);
+  const entries = groups.flatMap(({ rows }) =>
+    rows.flatMap(({ category, envelope, target }) => {
+      const available = envelope?.available ?? 0;
+      const needed = target && progressFor(target, month, envelope, 0).needed;
+      const notes = [
+        ...(available < 0 ? [`${say(-available)} over`] : []),
+        ...(needed ? [`${say(needed)} to target`] : []),
+      ];
+      return notes.length ? [{ category, notes }] : [];
+    }),
+  );
+  if (!entries.length) return null;
+  return (
+    <details className="mon-budget-review">
+      <summary>
+        {entries.length === 1 ? "Review 1 category" : `Review ${entries.length} categories`}
+      </summary>
+      <ul>
+        {entries.map(({ category, notes }) => {
+          const id = assignedId(currency, category);
+          return (
+            <li key={category.id}>
+              <button
+                type="button"
+                aria-label={`Review ${category.label} (${currency})`}
+                aria-describedby={`${id}-review`}
+                onClick={() => {
+                  const field = document.getElementById(id);
+                  field?.focus({ preventScroll: true });
+                  field?.scrollIntoView({ block: "center" });
+                }}
+              >
+                <span>{category.label}</span>
+                <span id={`${id}-review`}>{notes.join(" · ")}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
 }
 
 /** One category: what is left in it, how far it has got, and its amount, edited in place. */
@@ -304,22 +364,15 @@ function BudgetGroup({
   onCover,
   onTarget,
 }: {
-  group: Group;
+  group: Group<BudgetRow>;
   budget: CurrencyBudget;
   month: string;
   withheld: boolean;
   onCover?: ((categoryId: string) => void) | undefined;
   onTarget?: ((edit: TargetEdit) => void) | undefined;
 }) {
-  const { targets } = useMoney();
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const rows = group.rows.map((row) => ({
-    ...row,
-    envelope: budget.envelopes.find((item) => item.categoryId === row.category.id),
-    target: targets?.find(
-      (item) => item.categoryId === row.category.id && item.amount.currency === budget.currency,
-    ),
-  }));
+  const { rows } = group;
   // A category whose budget sits in the ones under it only takes a line once it is used itself.
   const quiet = rows.filter(
     ({ category, children, envelope, target }) =>
@@ -604,7 +657,11 @@ export function BudgetScreen() {
               {data.uncategorised === 1
                 ? "1 payment has no category, so it isn't counted here."
                 : `${data.uncategorised} payments have no category, so they aren't counted here.`}{" "}
-              <Link href="/money/transactions?category=uncategorised">Choose categories</Link>
+              <Link
+                href={`/money/transactions?category=unassigned&direction=out&period=custom&from=${data.budgeted}-01&to=${lastDayOf(month)}`}
+              >
+                Choose categories
+              </Link>
             </p>
           )}
           {data.current.currencies.map((budget) => {
@@ -616,7 +673,7 @@ export function BudgetScreen() {
                   !state.categories.some((category) => category.id === row.categoryId)),
             );
             const single = roots.filter((root) => !root.children.length);
-            const groups: Group[] = [
+            const layout: Group[] = [
               ...roots
                 .filter((root) => root.children.length)
                 .map((root) => ({ id: root.id, label: root.label, rows: flatten(root) })),
@@ -644,6 +701,20 @@ export function BudgetScreen() {
                   ]
                 : []),
             ];
+            const envelopes = new Map(budget.envelopes.map((row) => [row.categoryId, row]));
+            const targets = new Map(
+              (targetsProblem ? [] : (state.targets ?? []))
+                .filter((item) => item.amount.currency === budget.currency)
+                .map((item) => [item.categoryId, item]),
+            );
+            const groups = layout.map((group) => ({
+              ...group,
+              rows: group.rows.map((row) => ({
+                ...row,
+                envelope: envelopes.get(row.category.id),
+                target: targets.get(row.category.id),
+              })),
+            }));
             return (
               <section
                 className="mon-budget-currency"
@@ -689,6 +760,14 @@ export function BudgetScreen() {
                         Move money
                       </Button>
                     </div>
+                  )}
+                  {!withheld && (
+                    <BudgetReview
+                      key={month}
+                      groups={groups}
+                      month={month}
+                      currency={budget.currency}
+                    />
                   )}
                 </div>
                 <div className="mon-budget-groups">

@@ -1609,3 +1609,73 @@ it("counts a possible duplicate in the preview totals only when explicitly selec
   fireEvent.click(screen.getByLabelText("Include Corner shop, row 1"));
   expect(summary()).toContain("Money out£14.75");
 });
+it("reviews overspending and unfunded targets together, without double-counting a category", async () => {
+  await open(() => <BudgetScreen />, {
+    paid: [
+      ["Pay", "200"],
+      ["Lunch", "-25", TODAY, "Food"],
+    ],
+    budget: { Food: 1000, Coffee: 500 },
+  });
+  const addTarget = async (name: string, total: string) => {
+    press(`Set target for ${name} (GBP)`);
+    fireEvent.change(screen.getByLabelText("Target amount (GBP)"), { target: { value: total } });
+    press("Save target");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  await addTarget("Food", "50");
+  await addTarget("Coffee", "20");
+  await addTarget("Fun", "2");
+  const details = screen.getByText("Review 3 categories");
+  fireEvent.click(details);
+  const category = screen.getByRole("button", { name: "Review Food (GBP)" });
+  expect(category.textContent).toContain("£15.00 over");
+  expect(category.textContent).toContain("£40.00 to target");
+  fireEvent.click(category);
+  const amount = screen.getByRole("textbox", { name: "Assigned to Food (GBP)" });
+  expect(document.activeElement).toBe(amount);
+  fireEvent.change(amount, { target: { value: "50" } });
+  fireEvent.keyDown(amount, { key: "Enter" });
+  await settled();
+  await screen.findByText("Review 2 categories");
+  expect(screen.queryByRole("button", { name: "Review Food (GBP)" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Review Coffee (GBP)" }).textContent).toContain(
+    "£15.00 to target",
+  );
+});
+
+it("opens just the unassigned spending covered by the selected budget, including earlier months", async () => {
+  const f = await open(() => <BudgetScreen />, {
+    paid: [
+      ["Before", "-3", "2026-10-31"],
+      ["November", "-2", "2026-11-01"],
+      ["Pay", "100"],
+      ["Unfiled", "-1"],
+      ["Next year", "-8", "2027-01-01"],
+    ],
+    budget: { Food: 300 },
+  });
+  await saveBudgetAssignments(
+    f.session,
+    "2026-11",
+    [{ categoryId: f.id("Coffee"), amount: amountOf("GBP", 750) }],
+    [],
+  );
+  await act(() => state.refresh());
+  await shows("2 payments have no category");
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Choose categories" });
+  const url = new URL(link.href);
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    category: "unassigned",
+    direction: "out",
+    period: "custom",
+    from: "2026-11-01",
+    to: "2026-12-31",
+  });
+  navigation.query = url.search;
+  f.show(<TransactionsScreen />);
+  const rows = Array.from(document.querySelectorAll(".mon-tx"), (row) => row.textContent);
+  expect(rows).toHaveLength(2);
+  expect(rows.join(" ")).toContain("Unfiled");
+  expect(rows.join(" ")).toContain("November");
+});

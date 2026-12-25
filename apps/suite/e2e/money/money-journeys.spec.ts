@@ -539,3 +539,36 @@ test("a first budget can start with common categories, income and the first assi
   await expect(ready).toContainText("£139.75");
   await noSidewaysScroll(page);
 });
+test("monthly review links to a shortfall, then to just the payments left out of the budget", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/budget");
+  const assigned = page.getByRole("textbox", { name: "Assigned to Fun (GBP)" });
+  await page.getByRole("button", { name: "Set target for Fun (GBP)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Target for Fun" });
+  await dialog.getByLabel("Target amount (GBP)", { exact: true }).fill("150");
+  await dialog.getByRole("button", { name: "Save target" }).click();
+  await expect(dialog).toBeHidden();
+  const summary = page.locator(".mon-budget-review summary").first();
+  await summary.press("Enter");
+  const jump = page.getByRole("button", { name: "Review Fun (GBP)" });
+  await expect(jump).toContainText("£70.00 to target");
+  await jump.press("Enter");
+  await expect(assigned).toBeFocused();
+  await expect(assigned).toBeInViewport({ ratio: 0.99 });
+  await assigned.fill("150");
+  await assigned.press("Enter");
+  await expect(jump).toHaveCount(0);
+  await saved(page);
+  await noSidewaysScroll(page);
+  const link = page.getByRole("link", { name: "Choose categories" });
+  await expect(link.locator("..")).toContainText("4 payments have no category");
+  await link.click();
+  await expect(page).toHaveURL(/category=unassigned/);
+  await expect(page).toHaveURL(/direction=out/);
+  await expect(page).toHaveURL(/to=2026-11-30/);
+  await expect(rows(page)).toHaveCount(4);
+  await page.reload();
+  await expect(rows(page)).toHaveCount(4);
+  await noSidewaysScroll(page);
+});

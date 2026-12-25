@@ -721,6 +721,9 @@ function LedgerView({
             options={[
               { value: "all", label: "All categories" },
               { value: "uncategorised", label: "Uncategorised" },
+              ...(category === "unassigned"
+                ? [{ value: "unassigned", label: "No category set" }]
+                : []),
               ...money.categories.map((c) => ({
                 value: c.id,
                 label: c.label,
@@ -782,7 +785,7 @@ function LedgerView({
               </span>
             ))}
           </p>
-          {unfiled > 0 && category !== "uncategorised" && (
+          {unfiled > 0 && category !== "uncategorised" && category !== "unassigned" && (
             <Button variant="ghost" size="sm" onClick={() => setCategory("uncategorised")}>
               {unfiled} without a category
             </Button>
