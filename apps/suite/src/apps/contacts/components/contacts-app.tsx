@@ -118,6 +118,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const written = useRef(sought);
   /** What Enter was last pressed for. Going to a search from a link counts too. */
   const entered = useRef(sought);
+  /** The search that typing put in the address, until something else is gone to. */
+  const following = useRef<string>(undefined);
   const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** Puts what was typed in the address, while that is still to be done. */
   const unwritten = useRef<() => void>(undefined);
@@ -143,6 +145,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     // in the box: nothing else would tell that the address changed.
     const back = () => {
       forget();
+      following.current = undefined;
       const q = new URLSearchParams(window.location.search).get("q") ?? "";
       if (q === written.current) return;
       written.current = q;
@@ -162,11 +165,15 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     // Another address than the one written here: that one says what to look for.
     if (sought === written.current) return;
     written.current = sought;
+    following.current = undefined;
     forget();
     setTyped(undefined);
   }, [sought, forget]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another page is the trigger.
-  useEffect(forget, [pathname]);
+  useEffect(() => {
+    forget();
+    following.current = undefined;
+  }, [pathname]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
   /** The best match of the search in the list, once it is shown. */
@@ -179,6 +186,19 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     else next.delete("q");
     written.current = q;
     return next.toString() && `?${next}`;
+  };
+  /**
+   * Another search of the same list. One search is one step to go back from, however long someone
+   * pauses while typing it: the address follows the typing, and Enter ends it.
+   */
+  const searchFor = (text: string, typing: boolean) => {
+    const same = following.current !== undefined && following.current === written.current;
+    const href = pathname + withQuery(text);
+    following.current = typing ? text.trim() : undefined;
+    if (href === pathname + window.location.search) return;
+    // An open card has its own way back to the list.
+    if (same || basePath !== pathname) window.history.replaceState(null, "", href);
+    else window.history.pushState(null, "", href);
   };
   const open = (contact: ListContact) => {
     openedId.current = contact.id;
@@ -320,9 +340,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     if (text.trim() === sought) return;
     const write = () => {
       unwritten.current = undefined;
-      const query = withQuery(text);
-      returnPath.current = basePath + query;
-      window.history.replaceState(null, "", pathname + query);
+      searchFor(text, true);
+      returnPath.current = basePath + withQuery(text);
     };
     unwritten.current = write;
     pause.current = setTimeout(write, 400);
@@ -346,12 +365,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
           entered.current = q;
           if (again && bestMatch.current) open(bestMatch.current);
           else {
-            const href = basePath + withQuery(q);
             // Going to another search of the same list through the router asks the server for the
             // page, and on a label the address book then loads again.
-            if (basePath !== pathname) router.push(href);
-            else if (href !== pathname + window.location.search)
-              window.history.pushState(null, "", href);
+            if (basePath !== pathname) router.push(basePath + withQuery(q));
+            else searchFor(q, false);
           }
         },
       }}

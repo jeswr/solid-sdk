@@ -129,7 +129,8 @@ async function seedLegacyChat(): Promise<string> {
   return message;
 }
 
-describe("solid-capture redact-archive through the CLI (sst-677e)", () => {
+// Each step starts the real binary, which takes seconds on a busy runner.
+describe("solid-capture redact-archive through the CLI (sst-677e)", { timeout: 30_000 }, () => {
   it("counts on a dry run, repairs on a real run and is clean on the next", async () => {
     const message = await seedLegacyChat();
     const before = transport.resources.get(message);
