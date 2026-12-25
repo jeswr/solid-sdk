@@ -34,8 +34,11 @@ export const homeLink = (domain: Pick<DataCategory, "id" | "label">): AppLink =>
 export function resultLinks(
   id: string,
   domains: readonly Pick<DataCategory, "id" | "label">[],
+  /** The page of the app that shows just what was imported, when it has one. */
+  page?: string,
 ): AppLink[] {
-  const app = appLinkFor(id);
+  const known = appLinkFor(id);
+  const app = known && page ? { ...known, href: page } : known;
   const pages = domains.map(homeLink);
   // Media is also a kind of data: one link by that name is enough.
   return app ? [app, ...pages.filter(({ label }) => label !== app.label)] : pages;

@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import { createHash } from "node:crypto";
-import { revokeConnectionRecord } from "@jeswr/mcp-connections";
+import { parseConnectionRecord, revokeConnectionRecord } from "@jeswr/mcp-connections";
 import { createSessionVault, MemoryVaultStore, type PodSessionProvider } from "@jeswr/mcp-oauth";
 import { describe, expect, it, vi } from "vitest";
 import { connectionPod } from "../test/connection-pod.js";
 import { navigation } from "../test/navigation.js";
+import { CHANGES_VERSION } from "./consent.js";
 import { createApp } from "./handler.js";
 
 const ORIGIN = "https://mcp.example";
@@ -36,6 +37,7 @@ async function fixture(
   upstreamFetch?: typeof fetch,
   allowedOrigins: readonly string[] = [],
   metadataFetch?: typeof fetch,
+  settings: { readOnly?: boolean } = {},
 ) {
   let now = Math.floor(Date.now() / 1000);
   const pod = connectionPod();
@@ -67,6 +69,7 @@ async function fixture(
     upstreamFetch: upstreamFetch ?? pod.fetch,
     metadataFetch,
     allowedOrigins,
+    ...settings,
   };
   const app = await createApp(options);
   const registration = await app(
@@ -425,7 +428,7 @@ describe("OAuth composition", () => {
     expect(consent.html).toContain("&lt;script&gt;");
     expect(consent.html).toContain("Read your calendar, tasks, contacts, notes and saved links");
     expect(consent.html).toContain(
-      "Add, change or remove your events, tasks, notes, links or files",
+      "Add, change or remove your events, tasks, contacts, notes, links or files",
     );
     expect(consent.html).not.toContain("Add calendar events");
     expect(consent.html).not.toContain("pod-code");
@@ -793,8 +796,8 @@ describe("OAuth composition", () => {
   });
 });
 
-async function connectedFixture() {
-  const f = await fixture();
+async function connectedFixture(settings: { readOnly?: boolean } = {}) {
+  const f = await fixture(undefined, [], undefined, settings);
   const consent = await f.consent();
   const approved = await f.app(
     post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" }),
@@ -812,6 +815,150 @@ async function connectedFixture() {
     f.app(request("/mcp", { headers: { authorization: `Bearer ${tokens.access_token}` } }));
   return { ...f, tokens, url, mcp };
 }
+it("asks again before a server that now allows changes serves a connection approved without them", async () => {
+  const f = await connectedFixture();
+  expect((await f.mcp()).status).toBe(405);
+  const writable = await createApp({ ...f.options, readOnly: false });
+  const authorization = `Bearer ${f.tokens.access_token}`;
+  expect((await writable(request("/mcp", { headers: { authorization } }))).status).toBe(401);
+  // Without a new approval there is no new token either.
+  const refresh = await writable(
+    post("/auth/token", "", {
+      grant_type: "refresh_token",
+      client_id: f.clientId,
+      resource: `${ORIGIN}/mcp`,
+      refresh_token: f.tokens.refresh_token,
+    }),
+  );
+  expect(refresh.status).toBe(400);
+});
+it.each([undefined, 1])("asks again when changes were approved under list %s", async (version) => {
+  const f = await connectedFixture({ readOnly: false });
+  expect((await f.mcp()).status).toBe(405);
+  const get = f.options.vault.get;
+  vi.spyOn(f.options.vault, "get").mockImplementation(async (id) =>
+    id.startsWith("approval:")
+      ? version === undefined
+        ? undefined
+        : Buffer.from(String(version))
+      : get(id),
+  );
+  expect((await f.mcp()).status).toBe(401);
+});
+const approvals = (f: Awaited<ReturnType<typeof connectedFixture>>, stored: string) => {
+  const get = f.options.vault.get;
+  vi.spyOn(f.options.vault, "get").mockImplementation(async (id) =>
+    id.startsWith("approval:") ? Buffer.from(stored) : get(id),
+  );
+};
+it.each([
+  [String(CHANGES_VERSION + 1), 405],
+  [`"${CHANGES_VERSION}"`, 401],
+  ["true", 401],
+  ["null", 401],
+])("serves changes approved under this list or a later one only: %s", async (stored, status) => {
+  const f = await connectedFixture({ readOnly: false });
+  approvals(f, stored);
+  expect((await f.mcp()).status).toBe(status);
+});
+it("asks to try again later, and ends nothing, when the vault can't say what was approved", async () => {
+  const f = await connectedFixture({ readOnly: false });
+  const get = f.options.vault.get;
+  const broken = vi.spyOn(f.options.vault, "get").mockImplementation(async (id) => {
+    if (id.startsWith("approval:")) throw new Error("private vault detail");
+    return get(id);
+  });
+  const response = await f.mcp();
+  expect(response.status).toBe(503);
+  expect(response.headers.get("retry-after")).toBe("5");
+  expect(await response.text()).not.toContain("vault");
+  expect(f.sessions.revoke).not.toHaveBeenCalled();
+  broken.mockImplementation(get);
+  expect((await f.mcp()).status).toBe(405);
+});
+describe("a connection that ends because its approval is out of date", () => {
+  const record = async (f: Awaited<ReturnType<typeof connectedFixture>>) =>
+    parseConnectionRecord(await (await f.pod.fetch(f.url)).text(), "text/turtle", f.url);
+  it("is marked as ended in the person's own list", async () => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    expect((await record(f)).revokedAt).toBeUndefined();
+    expect((await f.mcp()).status).toBe(401);
+    expect((await record(f)).revokedAt).toBeInstanceOf(Date);
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  });
+  it("is marked over a newer version of the record, never over one that was not read", async () => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    const conditions: (string | null)[] = [];
+    vi.mocked(f.sessions.fetchFor).mockResolvedValue(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "PUT" && request.url === f.url) {
+        conditions.push(request.headers.get("if-match"));
+        if (conditions.length === 1) return new Response(null, { status: 412 });
+      }
+      return f.pod.fetch(request);
+    });
+    expect((await f.mcp()).status).toBe(401);
+    expect(conditions).toEqual([expect.stringMatching(/^"/), expect.stringMatching(/^"/)]);
+    expect((await record(f)).revokedAt).toBeInstanceOf(Date);
+  });
+  it.each([
+    ["the pod is down", async () => new Response(null, { status: 503 })],
+    [
+      "the record holds something else",
+      async () => new Response("<#a> <#b> <#c>.", { headers: { etag: '"1"' } }),
+    ],
+    [
+      "the record has no version",
+      async () => new Response("", { headers: { "content-type": "text/turtle" } }),
+    ],
+  ])("ends all the same when %s", async (_what, answer) => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    const methods: string[] = [];
+    vi.mocked(f.sessions.fetchFor).mockResolvedValue(async (input, init) => {
+      methods.push(new Request(input, init).method);
+      return answer();
+    });
+    expect((await f.mcp()).status).toBe(401);
+    expect(methods).not.toContain("PUT");
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  });
+});
+describe("a consent page approved on a server with other permissions", () => {
+  it.each([
+    [undefined, false],
+    [false, undefined],
+  ])("allows nothing (readOnly %s, then %s)", async (shown, present) => {
+    const f = await fixture(undefined, [], undefined, { readOnly: shown });
+    const consent = await f.consent();
+    const put = vi.spyOn(f.options.vault, "put");
+    const other = await createApp({ ...f.options, readOnly: present });
+    const allow = () =>
+      post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" });
+    const response = await other(allow());
+    expect(response.status).toBe(400);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    const html = await response.text();
+    expect(html).toContain("connect it again");
+    expect(html).not.toContain("href");
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+    expect(put.mock.calls.filter(([key]) => key.startsWith("approval:"))).toEqual([]);
+    expect(f.pod.snapshot().resources.some(([url]) => url.includes("/clients/"))).toBe(false);
+    // The page is spent, on the server that showed it too.
+    expect((await f.app(allow())).status).toBe(400);
+  });
+  it("can still be declined", async () => {
+    const f = await fixture();
+    const consent = await f.consent();
+    const other = await createApp({ ...f.options, readOnly: false });
+    const response = await other(
+      post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "deny" }),
+    );
+    expect((await navigation(response)).searchParams.get("error")).toBe("access_denied");
+  });
+});
 it("retires a verified grant irreversibly after owner revocation even if the record is recreated", async () => {
   const f = await connectedFixture();
   expect((await f.mcp()).status).toBe(405);

@@ -260,7 +260,7 @@ describe("tasks_update", () => {
     expect(await pod.text(id)).not.toContain('"Old"');
   });
 
-  it("leaves a repeating task to the Tasks app", async () => {
+  it("keeps the due date a repeating task needs, and asks for a zone to complete it", async () => {
     await seed.task(pod, "inbox", "a", { title: "Bins", dueDate: at("2026-12-23T00:00:00Z") });
     await pod.put(
       id,
@@ -269,7 +269,7 @@ describe("tasks_update", () => {
     const { call, refuse } = await connect(pod.port);
     const before = await pod.text(id);
     expect((await call("tasks_list")).tasks[0].repeats).toBe(true);
-    expect(await refuse("tasks_update", { id, done: true })).toMatch(/repeats.*Tasks app/);
+    expect(await refuse("tasks_update", { id, done: true })).toMatch(/Pass timeZone/);
     expect(await refuse("tasks_update", { id, due: "none" })).toMatch(/repeats or has a reminder/);
     expect(await pod.text(id)).toBe(before);
     expect((await call("tasks_update", { id, due: "2026-12-30" })).updated.due).toBe("2026-12-30");

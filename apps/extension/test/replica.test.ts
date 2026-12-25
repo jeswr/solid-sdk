@@ -358,6 +358,34 @@ describe('SharedReplica.read — gate FIRST, then never-authoritative SWR', () =
     expect(db.rows.size).toBe(0);
   });
 
+  // Its old ETag was stored after the write, and the next save or delete was refused with a 412.
+  it('does not store a read that a write overtook, and does store the next one', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const egress = scriptedEgress([
+      () => new Response(null, { status: 204 }),
+      () => new Response('new', { headers: { etag: '"v2"' } }),
+      () => new Response(null, { status: 204 }),
+    ]);
+    const replica = new SharedReplica({ gate: allow(SCOPE_PM), egress, cache, db, webId: WEBID_A });
+    const waiting = vi.spyOn(egress, 'fetch').mockImplementationOnce(async () => {
+      await pending;
+      return { response: new Response('old', { headers: { etag: '"v1"' } }) };
+    });
+    const read = replica.read(URL, 'GET', {}, undefined);
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce());
+    await replica.write(URL, 'PUT', {}, 'updated', undefined);
+    release();
+    const result = await read;
+    expect('deny' in result ? '' : await result.response.text()).toBe('old');
+    expect([cache.bytes.size, db.rows.size]).toEqual([0, 0]);
+    await replica.read(URL, 'GET', {}, undefined);
+    await replica.write(URL, 'DELETE', {}, null, undefined);
+    expect(waiting.mock.lastCall?.[2]).toMatchObject({ 'If-Match': '"v2"' });
+  });
+
   it('a 200 on revalidation REPLACES the stale cache (cache is never authoritative)', async () => {
     const egress = scriptedEgress([
       () => new Response('old', { status: 200, headers: { etag: 'W/"v1"' } }),

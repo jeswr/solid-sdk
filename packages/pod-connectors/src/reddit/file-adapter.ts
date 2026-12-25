@@ -54,6 +54,7 @@ export const redditFileAdapter: FileImportAdapter = {
     whatYouGet: "The posts and comments you saved, and the communities you joined.",
     requirements: [],
   },
+  paged: true,
   accept: ".zip,application/zip,.csv,text/csv",
   streaming: true,
   fileHint:

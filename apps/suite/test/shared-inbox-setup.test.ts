@@ -5,11 +5,10 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { afterEach, expect, it, vi } from "vitest";
 import { openPodClient } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { canHaveInbox, onInboxChange } from "../src/lib/shared/inbox-change";
 import {
-  canHaveInbox,
   InboxSetupError,
   inboxState,
-  onInboxChange,
   setUpInbox,
   turnOffInbox,
 } from "../src/lib/shared/inbox-setup";

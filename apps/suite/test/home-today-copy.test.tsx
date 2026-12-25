@@ -34,12 +34,12 @@ import { HomePage } from "../src/apps/home/components/home-page";
 import { HomeToday } from "../src/apps/home/components/home-today";
 import { listsOn, type TodayLists } from "../src/apps/home/state/today";
 import {
-  HOME_TODAY_PREFIX,
   readTodayCopy,
   removeTodayCopy,
   saveTodayCopy,
   type TodayCopy,
 } from "../src/apps/home/state/today-copy";
+import { HOME_TODAY_PREFIX } from "../src/apps/home/state/today-copy-key";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { OFFLINE_PAGE } from "../src/shell/sync/offline-words";
