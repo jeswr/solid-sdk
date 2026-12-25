@@ -1,5 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +11,7 @@ import { StorageNotice } from "../src/apps/trips/components/storage-notice";
 import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { openTrips } from "../src/apps/trips/lib/data/open";
 import { savedStore, savedTripsKey } from "../src/apps/trips/lib/data/saved";
+import { ticketCopies } from "../src/apps/trips/lib/data/tickets";
 import {
   TripsProvider,
   usePodAway,
@@ -400,4 +405,69 @@ it("keeps nothing on the device when Offline is turned off in Settings", async (
   expect(localStorage.getItem(key)).toBeNull();
   await show({ ready: true, preferences: { offline: true } });
   expect(localStorage.getItem(key)).toContain("Porto");
+});
+
+it("keeps upcoming tickets for the right account, opens them offline and clears copies when switched off", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => vi.unstubAllGlobals());
+  const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
+    "fake-indexeddb",
+  ) as { IDBFactory: new () => IDBFactory };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("Blob", NodeBlob);
+  const ticket = { name: "Seat", url: new URL("trips/tickets/seat.pdf", session.storageUrl).href };
+  const data = opened();
+  data.snapshot.trips[0]!.endDate = "2099-01-01";
+  data.snapshot.reservations[0]!.tickets = [ticket];
+  vi.mocked(openTrips).mockResolvedValueOnce(data).mockRejectedValue(gone);
+  const preferences = { offline: true };
+  await show({ ready: false, preferences });
+  expect(data.store.readTicket).not.toHaveBeenCalled();
+  await show({ ready: true, preferences });
+  const copies = ticketCopies(session.webId, session.storageUrl);
+  await vi.waitFor(async () => expect(await (await copies.get(ticket.url))?.text()).toBe("seat"));
+  copies.close();
+  const other = ticketCopies("https://someone.example/#me", session.storageUrl);
+  expect(await other.get(ticket.url)).toBeUndefined();
+  other.close();
+  await setConnection("offline");
+  const openedFile = vi.fn();
+  function Inspect() {
+    const { tickets } = useTrips();
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          void tickets
+            ?.open(ticket)
+            .then((file) => file.text())
+            .then(openedFile)
+        }
+      >
+        Open ticket
+      </button>
+    );
+  }
+  await act(async () => root.unmount());
+  connection = "offline";
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <ConnectionContext value={context}>
+        <TripsProvider session={session} fallback={() => null}>
+          <Inspect />
+        </TripsProvider>
+      </ConnectionContext>,
+    ),
+  );
+  await press("Open ticket");
+  await vi.waitFor(() => expect(openedFile).toHaveBeenCalledWith("seat"));
+  expect(data.store.readTicket).toHaveBeenCalledOnce();
+  await show({ ready: true, preferences: { offline: false } });
+  await vi.waitFor(async () =>
+    expect((await indexedDB.databases()).some(({ name }) => name?.includes(session.webId))).toBe(
+      false,
+    ),
+  );
 });

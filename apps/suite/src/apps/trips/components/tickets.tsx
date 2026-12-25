@@ -25,6 +25,7 @@ import {
 import { pdfBlobUrl, rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { FileText, QrCode } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useAccountEpoch } from "@/lib/native/account-epoch";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
 import { useTrips } from "../state/trips-context";
@@ -124,9 +125,11 @@ export function TicketField({
       >
         Add a ticket
       </Button>
-      <p role="status" className="tr-hint">
-        {adding && `Adding ${adding}…`}
-      </p>
+      {adding && (
+        <p role="status" className="tr-hint">
+          Adding {adding}…
+        </p>
+      )}
       {problem && (
         <p role="alert" className="tr-error">
           {problem}
@@ -144,16 +147,20 @@ const framesPdf = () =>
   navigator.pdfViewerEnabled !== false && !navigator.vendor.startsWith("Apple");
 const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
 /** The phone app hands a PDF to the phone's own viewer. */
-async function handOff(name: string, file: Blob): Promise<void> {
+async function handOff(name: string, file: Blob, signal: AbortSignal): Promise<void> {
   const [{ filesPlugin }, { openPdf }] = await Promise.all([
     import("@jeswr/suite-native/capacitor"),
     import("@jeswr/suite-native"),
   ]);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  await openPdf(filesPlugin, `${name}.pdf`, bytes, new AbortController().signal);
+  await openPdf(filesPlugin, `${name}.pdf`, bytes, signal);
 }
 function TicketDialog({ ticket, close }: { ticket: TicketFile; close: () => void }) {
   const { tickets } = useTrips();
+  const epoch = useAccountEpoch();
+  const account = useRef(epoch);
+  const transfer = useRef<AbortController | undefined>(undefined);
+  const [opening, setOpening] = useState(false);
   const [shown, setShown] = useState<{ url: string; file: Blob } | "failed">();
   const [refused, setRefused] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -162,19 +169,41 @@ function TicketDialog({ ticket, close }: { ticket: TicketFile; close: () => void
     let url: string | undefined;
     let active = true;
     setShown(undefined);
+    if (account.current !== epoch) return;
     tickets?.open(ticket).then(
       (file) => {
         if (!active) return;
-        url = file.type === "application/pdf" ? pdfBlobUrl(file) : rasterBlobUrl(file);
+        url =
+          file.type !== "application/pdf" ? rasterBlobUrl(file) : native ? "" : pdfBlobUrl(file);
         setShown({ url, file });
       },
       () => active && setShown("failed"),
     );
     return () => {
       active = false;
+      transfer.current?.abort();
+      transfer.current = undefined;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [tickets, ticket, attempt]);
+  }, [tickets, ticket, attempt, epoch]);
+  if (account.current !== epoch) return null;
+  const send = async (file: Blob) => {
+    if (transfer.current) return;
+    const work = new AbortController();
+    transfer.current = work;
+    setOpening(true);
+    setRefused(false);
+    try {
+      await handOff(ticket.name, file, work.signal);
+    } catch {
+      if (!work.signal.aborted) setRefused(true);
+    } finally {
+      if (!work.signal.aborted) {
+        transfer.current = undefined;
+        setOpening(false);
+      }
+    }
+  };
   const pdf = typeof shown === "object" && shown.file.type === "application/pdf";
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
@@ -200,16 +229,15 @@ function TicketDialog({ ticket, close }: { ticket: TicketFile; close: () => void
           pdf &&
           (native ? (
             <Button
-              onClick={() => {
-                setRefused(false);
-                handOff(ticket.name, shown.file).catch(() => setRefused(true));
-              }}
+              aria-disabled={opening || undefined}
+              aria-busy={opening}
+              onClick={() => void send(shown.file)}
             >
               Open PDF
             </Button>
           ) : (
             <Button asChild variant={framesPdf() ? "outline" : "default"}>
-              <a href={shown.url} target="_blank" rel="noopener">
+              <a href={shown.url} target="_blank" rel="noopener noreferrer">
                 Open PDF<span className="sr-only"> in a new tab</span>
               </a>
             </Button>
