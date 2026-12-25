@@ -480,3 +480,110 @@ it("replays the owner's offline ticket without restoring an editor whose booking
   owner.dispose();
   uploads.close();
 });
+
+it("finishes linking a private offline booking after its file was saved but the reply was lost", async () => {
+  const kit = await tripsPod();
+  const { webId, storageUrl } = kit.session;
+  const tripId = await kit.make("Lisbon", []);
+  const id = storageUrl + "trips/reservations/seat.ttl#it";
+  const { storage } = memory();
+  const waiting = keptChanges(storage, tripChangesKey(webId, storageUrl));
+  const uploads = ticketUploads(webId, storageUrl);
+  const spare = spareTickets(storage, webId, storageUrl);
+  const ticket = await uploads.add(new File(["%PDF-1.7 seat"], "Window seat.pdf"));
+  const item: Reservation = { ...stay, id, tickets: [ticket] };
+  const original = await kit.store.load();
+  expect(
+    waiting.add(original, {
+      trips: [{ ...kit.trip(tripId), reservations: [id] }],
+      reservations: [item],
+    }),
+  ).toBe(true);
+  const store = {
+    ...kit.store,
+    addReservation: vi.fn(async (...args: Parameters<typeof kit.store.addReservation>) => {
+      await kit.store.addReservation(...args);
+      throw new TypeError("Reply lost");
+    }),
+    addTicket: vi.fn(kit.store.addTicket),
+  };
+  const send = async () => {
+    const state = createTripsState(
+      store,
+      await store.load(),
+      kit.failure,
+      vi.fn(),
+      vi.fn(),
+      tripAccess(kit.session),
+      {
+        prepareTickets: (input) => uploads.prepare(input, store, spare),
+      },
+    );
+    const { failed } = await replay(waiting, state, new AbortController().signal);
+    return { failed, state };
+  };
+
+  expect((await send()).failed).toHaveLength(1);
+  const [file] = (await store.load()).reservations;
+  expect(file).toMatchObject({ id, tickets: [{ name: "Window seat" }] });
+  kit.calls.length = 0;
+  kit.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(tripId)
+      ? new Response(null, { status: 403 })
+      : undefined;
+  expect((await send()).failed).toHaveLength(1);
+  expect(kit.calls).not.toContain("DELETE " + documentOf(id));
+  expect((await store.load()).reservations).toEqual([file]);
+  kit.wire.refuse = undefined;
+  const last = await send();
+  expect(last.failed).toHaveLength(0);
+  expect(waiting.read()).toBeUndefined();
+  expect((await store.load()).trips[0]?.reservations).toEqual([id]);
+  expect(store.addReservation).toHaveBeenCalledOnce();
+  expect(store.addTicket).toHaveBeenCalledOnce();
+  expect(last.state.added(id, tripId)).toBe(false);
+  uploads.close();
+});
+
+it.each([
+  "other details",
+  "other trust",
+  "shared",
+  "another trip",
+  "unknown access",
+  "unverified location",
+  "outside",
+])("never adopts a different file at an offline booking address (%s)", async (reason) => {
+  const kit = await tripsPod();
+  const first = await kit.make("Lisbon", []);
+  const saved = await kit.store.addReservation({
+    ...stay,
+    ...(reason === "other details" && { title: "Another stay" }),
+    ...(reason === "other trust" && { trust: "unverified" as const }),
+  });
+  if (reason === "shared") await kit.allow(saved.id, BEN);
+  if (reason === "another trip") {
+    const other = await kit.make("Porto", []);
+    kit.state.link(other, [saved]);
+    await kit.settle();
+  }
+  const fresh = await kit.store.load();
+  const store = {
+    ...kit.store,
+    addReservation: vi.fn(kit.store.addReservation),
+    readers: reason === "unknown access" ? () => undefined : kit.store.readers,
+    owns: reason === "outside" ? () => false : kit.store.owns,
+  };
+  const loaded =
+    reason === "unverified location"
+      ? { ...fresh, reservations: [{ ...saved, origin: undefined }] }
+      : fresh;
+  const state = createTripsState(store, loaded, kit.failure);
+  state.put(first, [{ ...stay, id: saved.id }], []);
+  await state.finished();
+  expect(store.addReservation).not.toHaveBeenCalled();
+  expect(kit.failure).toHaveBeenCalled();
+  const after = await kit.store.load();
+  expect(after.trips.find(({ id }) => id === first)?.reservations).toEqual([]);
+  expect(after.reservations).toEqual(fresh.reservations);
+});

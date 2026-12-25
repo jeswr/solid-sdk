@@ -343,3 +343,81 @@ test("declining an offline move after someone gained access leaves the original 
   await expect(page.getByRole("heading", { level: 1, name: destination })).toBeVisible();
   await expect(hotel()).toHaveCount(0);
 });
+
+test("a new booking reconnects to the only copy of its ticket after losing the first save reply", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  await disconnect(page);
+  await choose(page, "Add bookings", "Enter the details");
+  await field(page, "To").fill("Porto");
+  await field(page, "Flight number").fill("EX 47");
+  await field(page, "Confirmation number").fill("PORT47");
+  await page
+    .getByRole("dialog")
+    .locator("input[type=file]")
+    .setInputFiles({
+      buffer: readFileSync("public/samples/drive/flight-ex4q8r.pdf"),
+      name: "Balcony pass.pdf",
+      mimeType: "application/pdf",
+    });
+  await expect(page.getByRole("dialog")).toContainText("On this device");
+  await press(page, "Add booking");
+  await expect(message(page)).toContainText("Your changes are on this device");
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing fixture");
+    const send = pod.fetch;
+    let first = true;
+    const wrapped: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (
+        first &&
+        request.method === "PUT" &&
+        /\/trips\/reservations\/[^/]+\.ttl$/.test(request.url) &&
+        (await request.clone().text()).includes("PORT47")
+      ) {
+        const result = await send(request);
+        if (result.ok) {
+          first = false;
+          document.body.dataset.firstBooking = request.url;
+          return new Response(null, { status: 502 });
+        }
+        return result;
+      }
+      return send(request);
+    };
+    Object.assign(pod, { fetch: wrapped });
+  });
+  await context.setOffline(false);
+  await expect(page.locator("body")).toHaveAttribute("data-first-booking", /\.ttl$/);
+  const address = await page.locator("body").getAttribute("data-first-booking");
+  const failed = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changes you made offline aren't in your pod/ });
+  await expect(failed).toBeVisible();
+  expect(await pending(page)).toBe(1);
+  await failed.getByRole("button", { name: "Try again" }).press("Enter");
+  await caughtUp(page);
+  await page.reload();
+  const flight = page.getByRole("article", { name: "Flight to Porto", exact: true });
+  await expect(flight).toHaveCount(1);
+  await expect(flight).toContainText("PORT47");
+  await press(page, "Ticket for Flight to Porto");
+  await expect(page.getByRole("dialog", { name: "Balcony pass" })).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      const files = window.__suiteDemoPod?.snapshot().resources ?? [];
+      return {
+        bookings: files.flatMap(([url, file]) =>
+          url.includes("/trips/reservations/") &&
+          new TextDecoder().decode(file.body).includes("PORT47")
+            ? [url]
+            : [],
+        ),
+        tickets: files.filter(([url]) => /\/trips\/tickets\/[^/]+\.pdf$/.test(url)).length,
+      };
+    }),
+  ).toEqual({ bookings: [address], tickets: 1 });
+});

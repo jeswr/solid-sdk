@@ -497,22 +497,41 @@ export function createTripsState(
     exact = false,
   ): Promise<TripSnapshot> {
     const added: Reservation[] = [];
+    const written: Reservation[] = [];
     try {
       for (const item of create) {
         const input = bookingInput(item);
         const ready = prepareTickets ? await prepareTickets(input) : input;
-        added.push(
-          await (item.id.startsWith("pending:")
-            ? store.addReservation(ready)
-            : exact
-              ? store.addReservation(ready, item.id, { exact })
-              : // One that was deleted goes back where it was.
-                store.addReservation(ready, item.id)),
-        );
+        // A retry can find the file from its first attempt, before the trip was linked.
+        // Reuse only the exact private booking. Its file was not created in this request,
+        // so it cannot be removed on a refusal or automatically shared with the trip.
+        const previous = exact && snapshot.reservations.find(({ id }) => id === item.id);
+        if (previous) {
+          const readers = store.readers(previous.id);
+          if (
+            !store.owns(previous) ||
+            previous.origin !== "manual" ||
+            !readers ||
+            !includes(NOBODY, readers) ||
+            snapshot.trips.some((entry) => entry.reservations.includes(previous.id)) ||
+            !sameBooking(previous, { ...ready, id: item.id })
+          )
+            throw new BookingChangedError();
+          added.push(previous);
+          continue;
+        }
+        const saved = await (item.id.startsWith("pending:")
+          ? store.addReservation(ready)
+          : exact
+            ? store.addReservation(ready, item.id, { exact })
+            : // One that was deleted goes back where it was.
+              store.addReservation(ready, item.id));
+        written.push(saved);
+        added.push(saved);
       }
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
-      for (const { id } of added) addedHere.set(id, saved.id);
+      for (const { id } of written) addedHere.set(id, saved.id);
       return {
         ...snapshot,
         trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -522,7 +541,7 @@ export function createTripsState(
       // The trip PUT may have committed (link saved): deleting the bookings then
       // would leave dangling links. Compensate only on a definite refusal.
       if (!(error instanceof UnconfirmedWriteError))
-        for (const reservation of added) {
+        for (const reservation of written) {
           try {
             await store.deleteReservation(reservation);
           } catch {
