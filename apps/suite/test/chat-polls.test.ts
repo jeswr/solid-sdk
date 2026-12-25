@@ -144,13 +144,13 @@ it("asks a question from the message field, and says what is missing first", asy
   await submit();
   expect(alert()).toContain("Two answers are the same");
   await type("Answer 2", "Soup");
-  await click(button("Add answer"));
+  await click(button(/Add answer$/));
   await settle();
   expect(document.activeElement).toBe(input("Answer 3"));
   await click(button("Remove answer 3"));
   expect(button("Remove answer 1")).toBeUndefined();
-  for (let count = 2; count < 10; count++) await click(button("Add answer"));
-  expect(button("Add answer")).toBeUndefined();
+  for (let count = 2; count < 10; count++) await click(button(/Add answer$/));
+  expect(button(/Add answer$/)).toBeUndefined();
   await click(dialog().querySelector('[role="switch"]') as Element);
   // The first attempt arrives but its answer is lost: trying again does not ask twice.
   const other = new ChatClient(pod.fetch, ROOT, ME);
