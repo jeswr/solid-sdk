@@ -325,6 +325,16 @@ it("stores a file again that went while its song was being added", async () => {
   };
   expect(await again()).toMatchObject({ added: { length: 1 }, failed: [] });
   for (const url of urls) expect((await pod.fetch(url)).status).toBe(200);
+  // No answer to whether a file is still there is no reason to call the song a failure.
+  await removeTracks(pod.fetch, root, new Set([song?.id as string]));
+  const unsure = await importMusic([file], {
+    ...options,
+    fetch: async (input, init) => {
+      if (init?.method === "HEAD") throw new TypeError("Failed to fetch");
+      return pod.fetch(input, init);
+    },
+  });
+  expect(unsure).toMatchObject({ added: { length: 1 }, failed: [] });
   // Without its file the song can't be played, so that isn't a success.
   expect((await again(true)).failed).toMatchObject([{ problem: "failed" }]);
 });
