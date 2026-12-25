@@ -18,6 +18,8 @@ import { UploadDock } from "../src/components/upload-dock.js";
 import type { UploadItem } from "../src/uploads/queue.js";
 import { uploadQueueReducer } from "../src/uploads/queue.js";
 
+const zoneOf = () => document.querySelector(".su-drop-zone") as HTMLElement;
+
 const noop = () => {};
 const controls = { onPause: vi.fn(), onResume: vi.fn(), onCancel: vi.fn(), onRetry: vi.fn() };
 const item = (status: UploadItem["status"]): UploadItem => ({
@@ -275,7 +277,7 @@ describe("DropZoneOverlay", () => {
       action.focus();
       const picker = screen.getByLabelText("Choose files");
       if (failure === "read") {
-        fireEvent.drop(screen.getByRole("group"), {
+        fireEvent.drop(zoneOf(), {
           dataTransfer: {
             types: ["Files"],
             files: [],
@@ -341,7 +343,7 @@ describe("DropZoneOverlay", () => {
     const outside = screen.getByRole("button", { name: "Search" });
     outside.focus();
     await act(async () => settle());
-    expect(screen.getByRole("group").getAttribute("aria-busy")).toBe("false");
+    expect(zoneOf().getAttribute("aria-busy")).toBe("false");
     expect(Boolean(screen.queryByRole("alert"))).toBe(outcome === "failure");
     expect(document.activeElement).toBe(outside);
   });
@@ -396,7 +398,7 @@ describe("DropZoneOverlay", () => {
     const action = screen.getByRole("button", { name: "Open folder" });
     action.focus();
     const file = new File(["a"], "one.txt");
-    fireEvent.drop(screen.getByRole("group"), {
+    fireEvent.drop(zoneOf(), {
       dataTransfer: {
         types: ["Files"],
         items: [{ kind: "file", getAsFile: () => file }],
@@ -477,7 +479,7 @@ describe("DropZoneOverlay", () => {
     await accessible(container);
     choose();
     expect(screen.getByRole("button", { name: "Selected 1" })).toBe(selected);
-    await waitFor(() => expect(screen.getByRole("group").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(zoneOf().getAttribute("aria-busy")).toBe("false"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Selected 1" })).toBe(selected);
   });
@@ -488,7 +490,7 @@ describe("DropZoneOverlay", () => {
         <p>Nested</p>
       </DropZoneOverlay>,
     );
-    const zone = screen.getByRole("group");
+    const zone = zoneOf();
     const transfer = { dataTransfer: { types: ["Files"] } };
     fireEvent.dragEnter(zone, transfer);
     fireEvent.dragEnter(screen.getByText("Nested"), transfer);
@@ -501,7 +503,7 @@ describe("DropZoneOverlay", () => {
   });
   it("reports synchronous entry-capture failures", async () => {
     render(<DropZoneOverlay folderName="Projects" onFiles={noop} />);
-    fireEvent.drop(screen.getByRole("group"), {
+    fireEvent.drop(zoneOf(), {
       dataTransfer: {
         types: ["Files"],
         files: [],
@@ -525,7 +527,7 @@ describe("DropZoneOverlay", () => {
         <p>Folder content</p>
       </DropZoneOverlay>,
     );
-    const zone = screen.getByRole("group");
+    const zone = zoneOf();
     fireEvent.dragEnter(zone, { dataTransfer: { types: ["text/plain"] } });
     expect(container.querySelector(".su-drop-overlay")?.hasAttribute("hidden")).toBe(true);
     fireEvent.dragEnter(zone, { dataTransfer: { types: ["Files"] } });
@@ -559,7 +561,7 @@ describe("DropZoneOverlay", () => {
         }),
     );
     render(<DropZoneOverlay folderName="Projects" onFiles={onFiles} />);
-    const zone = screen.getByRole("group");
+    const zone = zoneOf();
     const file = new File(["a"], "one.txt");
     const dataTransfer = {
       types: ["Files"],

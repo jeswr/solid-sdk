@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "Generated schema.org recipes, meal plans, importers and ingredient scaling.",
+  "description": "Generated schema.org recipes, meal plans, a shopping list, importers and ingredient scaling.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

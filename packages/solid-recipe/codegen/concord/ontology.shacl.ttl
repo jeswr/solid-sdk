@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/recipe/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Recipes"@en ;
-    dcterms:source <https://jeswr.org/ns/recipe/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/recipe/0.2.0> .
 
 #################################################################
 ### Shapes
@@ -26,10 +26,28 @@ recipesh:MealPlanShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:friday ] ,
+        [ sh:codeIdentifier "fridayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:fridayAlso ] ,
+        [ sh:codeIdentifier "fridayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:fridayBreakfast ] ,
+        [ sh:codeIdentifier "fridayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:fridayLunch ] ,
         [ sh:codeIdentifier "monday" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:monday ] ,
+        [ sh:codeIdentifier "mondayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:mondayAlso ] ,
+        [ sh:codeIdentifier "mondayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:mondayBreakfast ] ,
+        [ sh:codeIdentifier "mondayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:mondayLunch ] ,
         [ sh:codeIdentifier "name" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
@@ -40,6 +58,15 @@ recipesh:MealPlanShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:saturday ] ,
+        [ sh:codeIdentifier "saturdayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:saturdayAlso ] ,
+        [ sh:codeIdentifier "saturdayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:saturdayBreakfast ] ,
+        [ sh:codeIdentifier "saturdayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:saturdayLunch ] ,
         [ sh:codeIdentifier "startDate" ;
             sh:datatype xsd:date ;
             sh:maxCount 1 ;
@@ -48,18 +75,54 @@ recipesh:MealPlanShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:sunday ] ,
+        [ sh:codeIdentifier "sundayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:sundayAlso ] ,
+        [ sh:codeIdentifier "sundayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:sundayBreakfast ] ,
+        [ sh:codeIdentifier "sundayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:sundayLunch ] ,
         [ sh:codeIdentifier "thursday" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:thursday ] ,
+        [ sh:codeIdentifier "thursdayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:thursdayAlso ] ,
+        [ sh:codeIdentifier "thursdayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:thursdayBreakfast ] ,
+        [ sh:codeIdentifier "thursdayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:thursdayLunch ] ,
         [ sh:codeIdentifier "tuesday" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path recipe:tuesday ] ,
+        [ sh:codeIdentifier "tuesdayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:tuesdayAlso ] ,
+        [ sh:codeIdentifier "tuesdayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:tuesdayBreakfast ] ,
+        [ sh:codeIdentifier "tuesdayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:tuesdayLunch ] ,
         [ sh:codeIdentifier "wednesday" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
-            sh:path recipe:wednesday ] ;
+            sh:path recipe:wednesday ] ,
+        [ sh:codeIdentifier "wednesdayAlso" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:wednesdayAlso ] ,
+        [ sh:codeIdentifier "wednesdayBreakfast" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:wednesdayBreakfast ] ,
+        [ sh:codeIdentifier "wednesdayLunch" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path recipe:wednesdayLunch ] ;
     sh:targetClass recipe:MealPlan .
 
 recipesh:NutritionInformationShape a sh:NodeShape ;
@@ -149,6 +212,10 @@ recipesh:RecipeShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:path sdo:name ;
             sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "note" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path recipe:note ] ,
         [ sh:codeIdentifier "orderedIngredient" ;
             sh:datatype xsd:string ;
             sh:path recipe:orderedIngredient ] ,
@@ -203,3 +270,21 @@ recipesh:ReviewShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:path sdo:reviewRating ] ;
     sh:targetClass sdo:Review .
+
+recipesh:ShoppingListShape a sh:NodeShape ;
+    sh:codeIdentifier "ShoppingList" ;
+    sh:name "Shopping list"@en ;
+    sh:property [ sh:codeIdentifier "gotItem" ;
+            sh:datatype xsd:string ;
+            sh:path recipe:gotItem ] ,
+        [ sh:codeIdentifier "mealAmount" ;
+            sh:datatype xsd:string ;
+            sh:path recipe:mealAmount ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "ownItem" ;
+            sh:datatype xsd:string ;
+            sh:path recipe:ownItem ] ;
+    sh:targetClass recipe:ShoppingList .

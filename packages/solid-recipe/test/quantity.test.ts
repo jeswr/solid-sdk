@@ -23,6 +23,8 @@ describe("quantities", () => {
     ["100 g flour", { factor: 1 / 3 }, "33.3 g flour"],
     ["1 tsp salt", { factor: 6 }, "2 tbsp salt"],
     ["1 tin beans", { factor: 2 }, "2 tins beans"],
+    ["1 pint milk", { factor: 2 }, "2 pints milk"],
+    ["2 punnets strawberries", { factor: 0.5 }, "1 punnet strawberries"],
     ["1 onion, finely chopped", { factor: 2 }, "2 onions, finely chopped"],
     ["2 spring onions", { factor: 0.5 }, "1 spring onion"],
     ["1 thumb-sized piece ginger", { factor: 2 }, "2 thumb-sized piece ginger"],

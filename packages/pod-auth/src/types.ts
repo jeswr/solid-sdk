@@ -259,6 +259,18 @@ export interface AuthEvent {
 /** Options for one {@link PodAuth.grantResource} call. */
 export interface GrantResourceOptions {
   signal?: AbortSignal;
+  /**
+   * The user agreed to this exact resource on the consent screen before, for this same account,
+   * and the app kept that agreement and still holds it: no user gesture is needed now. It never
+   * applies to a container, which always needs the gesture. Every other check stays. The grant
+   * is for this resource alone, as with `exact`.
+   */
+  agreedBefore?: boolean;
+  /**
+   * Return a grant whose root is exactly this URL, also where a container grant covers it, so that
+   * each can be revoked without the other.
+   */
+  exact?: boolean;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -365,13 +377,14 @@ export interface PodAuth {
   /**
    * Let the signed-in account open one resource or container on someone else's storage, which
    * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
-   * the browser reports user activation, a call without one is refused. The grant receives this
+   * the browser reports user activation, a call without one is refused, unless `agreedBefore`
+   * says that this user consented to this exact resource earlier. The grant receives this
    * account's credentials for reads and writes alike, and nothing else changes: it never becomes
    * a storage, an authorization-server trust anchor or a login context, and redirects out of it
    * get no credentials. Grants stay in memory for this account and end at logout, expiry or
    * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
    * returns the covering grant (the same object), so callers granting the same or nested URLs
-   * share one grant. Interactive cores only; agents and test doubles may omit it.
+   * share one grant, unless `exact` or `agreedBefore` asks for a grant of that URL alone. Interactive cores only; agents and test doubles may omit it.
    */
   grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
   /**

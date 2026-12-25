@@ -27,7 +27,9 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { SAVED_TRIPS_PREFIX } from "@/apps/trips/lib/data/saved";
 import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
+import { AGREEMENTS_PREFIX, forgetAgreements } from "@/lib/other-pods/agreements";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -42,7 +44,8 @@ export type UnsavedKind =
   | "boards"
   | "presentations"
   | "pages"
-  | "formAnswers";
+  | "formAnswers"
+  | "shopping";
 export type UnsavedCount = Partial<Record<UnsavedKind, number>>;
 
 /** Whether the rest of a key (after the entry's prefix) names this account. */
@@ -255,16 +258,47 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // When the newest answer to each form was last seen (`forms/lib/seen.ts`).
   { prefix: "forms:seen:1:", owns: byWebId, shared: true, atSignOut: "delete" },
-  // Shopping ticks, cooking progress, timers and choices (`recipes/state/device.ts`).
-  { prefix: "recipes:device:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Copies of the shopping list and of planned recipes (`recipes/state/device.ts`).
+  { prefix: "recipes:copy:", owns: byWebId, shared: true, atSignOut: "delete", copy: true },
+  // A single recipe's shopping ticks, cooking progress, timers and choices.
+  {
+    prefix: "recipes:device:",
+    owns: byWebId,
+    shared: true,
+    signedOut: (rest) => rest.startsWith("anonymous:"),
+    atSignOut: "delete",
+  },
+  // What this account agreed to open in other people's pods (`lib/other-pods/agreements.ts`). It
+  // goes with its own account, whoever else is signed in, and with the saved copies of its WebID.
+  {
+    prefix: AGREEMENTS_PREFIX,
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) &&
+      (!account.storageUrl || (parsed(rest) as unknown[])[1] === account.storageUrl),
+    atSignOut: "delete",
+    copy: true,
+    // Also ends what this page was allowed because of the list.
+    remove: forgetAgreements,
+  },
+  // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  {
+    prefix: SAVED_TRIPS_PREFIX,
+    owns: byWebId,
+    shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
+  { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
+  { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
   { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
-  // Other people's presentations opened here (`slides/state/shared-decks.ts`).
-  { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
   { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "events:reply:",
     owns: byWebId,
@@ -312,6 +346,24 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       const { inputs } = (parsed(value) ?? {}) as { inputs?: object };
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
+  },
+  // Changes to the shopping list that Recipes hasn't saved to the pod yet.
+  {
+    prefix: "recipes:list-changes:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "shopping",
+    items: (rest, value) => listItems(rest, value),
+  },
+  // A note typed on a recipe, until Recipes has saved it. Removed when it is.
+  {
+    prefix: "recipes:note-drafts:",
+    owns: byWebId,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "noteDrafts",
+    items: (rest) => [rest],
   },
   // Where other people's spreadsheets are, of which only those with unsent edits stay listed
   // (`forgetOthersWorkbooks`). The edits themselves are a database, which is what is counted.
@@ -414,6 +466,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.media.book-lookup.v1:", byEncodedWebId, "whether Media may look up books"],
+      ["suite.places.map-images-declined.v1:", byEncodedWebId, "that map images were turned down"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
       ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],
@@ -432,6 +485,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:calendar:default-reminder:", byWebId, "a Calendar setting"],
       ["suite:calendar:second-zone:", byWebId, "a Calendar setting"],
       ["suite:calendar:show-tasks:", byWebId, "a Calendar setting"],
+      ["suite:calendar:default-view:", byWebId, "a Calendar setting"],
+      ["suite:calendar:settings:", byWebId, "which of those settings the pod already has"],
       ["suite:calendar:", byWebId, "Calendar view settings"],
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],

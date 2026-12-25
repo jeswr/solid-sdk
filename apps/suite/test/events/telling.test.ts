@@ -2,8 +2,13 @@
 import type { NotificationDraft } from "@jeswr/pod-access/notify";
 import { EVENT_STATUS, type Invitation, type InviteeData } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
-import { afterCancelling } from "../../src/apps/events/components/send-invitations";
-import { tellCancelled } from "../../src/apps/events/state/cancellation";
+import {
+  afterCancelling,
+  emailGuests,
+  tellOfChange,
+} from "../../src/apps/events/components/send-invitations";
+import { noteEmail } from "../../src/apps/events/lib/links";
+import { tellGuests } from "../../src/apps/events/state/telling";
 import type { PodSession } from "../../src/lib/session/pod-session";
 import "../drive-ui-dom";
 
@@ -13,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   emails: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
+  info: vi.fn(),
 }));
 vi.mock("@jeswr/pod-access/notify", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/notify")>()),
@@ -50,7 +56,7 @@ it("tells each guest in their own inbox, naming neither the event nor its date",
     if (webId === sam.webId) throw new Error("offline");
     return { delivered: webId === cleo.webId };
   });
-  await expect(tellCancelled(session, event, [cleo, maya, sam, paper])).resolves.toEqual({
+  await expect(tellGuests(session, event, [cleo, maya, sam, paper], "cancelled")).resolves.toEqual({
     reached: [cleo],
     missed: [maya, sam, paper],
   });
@@ -66,6 +72,78 @@ it("tells each guest in their own inbox, naming neither the event nor its date",
     summary: "An event you were invited to is cancelled",
     actor: session.webId,
   });
+});
+/** The mail drafts that are opened while something runs. */
+async function drafts(run: () => unknown): Promise<string[]> {
+  const opened: string[] = [];
+  const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    opened.push(this.href);
+  });
+  await run();
+  await vi.waitFor(() => expect(opened).toHaveLength(1));
+  click.mockRestore();
+  return opened.map((href) => decodeURIComponent(href));
+}
+type Offer = [string, { action: { label: string; onClick(): void } }];
+const planned = {
+  ...event,
+  eventStatus: EVENT_STATUS.scheduled,
+  publication: "published",
+} as const;
+const moved = { ...planned, startDate: new Date("2099-02-08T18:00:00Z"), location: "The barn" };
+it("tells guests of a new time or place, and drafts an email to those it didn't reach", async () => {
+  mocks.notify.mockImplementation(async (webId: string) => ({ delivered: webId === cleo.webId }));
+  mocks.emails.mockResolvedValue(["maya@example.org"]);
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo, maya] });
+  expect(mocks.notify.mock.calls.map(([webId]) => webId)).toEqual([cleo.webId, maya.webId]);
+  expect(mocks.notify.mock.lastCall?.[1].summary).toBe(
+    "The time or place of an event you were invited to has changed",
+  );
+  const [missed, instead] = mocks.warning.mock.lastCall as Offer;
+  expect(missed).toBe("Sent to the Solid inbox of Cleo. Couldn't reach Maya through their inbox.");
+  const [email] = await drafts(instead.action.onClick);
+  expect(mocks.emails).toHaveBeenCalledWith(session, [maya.webId]);
+  expect(email).toMatch(/^mailto:maya@example\.org\?subject=Changed: Supper/);
+  expect(email).toMatch(/When: .*February 8, 2099.*\(it was .*February 1, 2099/);
+  expect(email).toContain("Where: The barn");
+  // Everyone reached needs nothing more.
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo] });
+  expect(mocks.success).toHaveBeenLastCalledWith("Sent to the Solid inbox of Cleo.");
+  // Unless others can't be reached from here.
+  const rest = "Anyone else hasn't been told.";
+  await tellOfChange(session, { before: planned, event: moved, guests: [cleo], rest });
+  expect(mocks.warning.mock.lastCall?.[0]).toBe(`Sent to the Solid inbox of Cleo. ${rest}`);
+});
+it("drafts what is new without what it was when only the place is", async () => {
+  mocks.notify.mockResolvedValue({ delivered: false });
+  await tellOfChange(session, {
+    before: planned,
+    event: { ...planned, location: "The barn" },
+    guests: [maya],
+  });
+  const [email] = await drafts((mocks.warning.mock.lastCall as Offer)[1].action.onClick);
+  expect(email).toContain("mailto:?subject=Changed: Supper");
+  expect(email).not.toContain("it was");
+});
+it("starts one note to everyone whose address is in Contacts, and says who isn't", async () => {
+  mocks.emails.mockResolvedValue(["cleo@example.org", "maya@example.org"]);
+  const note = (to: readonly string[]) => noteEmail(planned, "https://suite.example/x", to);
+  const [email] = await drafts(() =>
+    emailGuests(session, [session.webId, cleo.webId, maya.webId, maya.webId, undefined], note),
+  );
+  expect(mocks.emails.mock.lastCall?.[1]).toEqual([cleo.webId, maya.webId]);
+  expect(email).toMatch(/^mailto:\?bcc=cleo@example\.org,maya@example\.org&subject=Supper&body=/);
+  expect(email).toContain("https://suite.example/x");
+  expect(mocks.info).not.toHaveBeenCalled();
+  mocks.emails.mockResolvedValue([]);
+  await drafts(() => emailGuests(session, [cleo.webId], note));
+  expect(mocks.info).toHaveBeenCalledWith(
+    "Contacts has no email address for 1 guest, so add it yourself.",
+  );
+  await drafts(() => emailGuests(session, [cleo.webId, maya.webId], note));
+  expect(mocks.info.mock.lastCall?.[0]).toContain("2 guests, so add them yourself");
 });
 it("writes to nobody unless asked, says so, and only offers an email", async () => {
   await afterCancelling(session, event, { guests: [cleo, maya], tell: false });

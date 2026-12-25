@@ -277,17 +277,66 @@ test("Calendar keeps an event", async ({ page }) => {
   // A phone opens the form as a page.
   const popover = PHONE ? main(page) : page.getByRole("dialog");
   await popover.getByLabel("Title", { exact: true }).fill("Plant sale");
-  await popover.getByRole("button", { name: "Create calendar", exact: true }).click();
-  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
-  await create.getByLabel("Name", { exact: true }).fill("Garden");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("Garden");
+  // A new account has no calendar: the event's is made with it.
+  await expect(popover.getByRole("combobox", { name: "Calendar" })).toContainText("My calendar");
   await popover.getByRole("button", { name: "Save", exact: true }).click();
   // A phone's month shows dots; the chosen day lists what is on it.
   const event = main(page).getByText("Plant sale").filter({ visible: true }).first();
   await expect(event).toBeVisible();
   await reload(page);
   await expect(event).toBeVisible();
+});
+
+test("Calendar's settings, names and deletions are kept in the pod", async ({ page }) => {
+  await page.goto("/calendar/settings");
+  const section = page.getByRole("region", { name: "Calendar settings", exact: true });
+  const weekStart = section.getByLabel("Week starts on", { exact: true });
+  const saved = page.waitForResponse(
+    (answer) =>
+      answer.url().endsWith("/settings/suite/calendar.json") && answer.request().method() === "PUT",
+  );
+  await weekStart.selectOption("Saturday");
+  expect((await saved).ok()).toBe(true);
+  // A new device: nothing of Calendar's is kept there.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("suite:calendar:")) localStorage.removeItem(key);
+  });
+  await reload(page);
+  await expect(weekStart).toHaveValue("6");
+  await expect(section).toContainText("kept in your pod");
+
+  await page.goto("/calendar/week?d=2027-01-06");
+  await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
+  const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await create.getByLabel("Name", { exact: true }).fill("Allotment");
+  await create.getByRole("button", { name: "Create", exact: true }).click();
+  const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
+  await expect(box("Allotment")).toBeVisible();
+  const choose = async (name: string, item: string) => {
+    await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  await choose("Allotment", "Name and colour…");
+  const edit = page.getByRole("dialog", { name: "Edit calendar", exact: true });
+  await edit.getByLabel("Name", { exact: true }).fill("Garden");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(box("Garden")).toBeVisible();
+  await reload(page);
+  await choose("Garden", "Delete…");
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("It has no events.");
+  await ask.getByRole("button", { name: "Delete calendar", exact: true }).click();
+  await expect(ask).toBeHidden();
+  await reload(page);
+  // The list has loaded: another journey may have left a calendar in this account.
+  await expect(
+    page
+      .getByRole("heading", { name: "Your calendar starts here", exact: true })
+      .or(page.getByRole("checkbox", { name: /^Show .* calendar$/ }))
+      .first(),
+  ).toBeVisible();
+  await expect(box("Garden")).toHaveCount(0);
 });
 
 // The server describes its storage above each pod, and the check for a private folder used to
@@ -616,6 +665,34 @@ test("Trips keeps a trip and its booking, and Undo brings a deleted one back", a
   await expect(page.getByText("'Flight to Funchal' is back").first()).toBeVisible();
   await reload(page);
   await expect(flight).toBeVisible();
+  // An idea without a date, with what it costs and a note, and then its day.
+  await button(page, "Add bookings").click();
+  await page.getByRole("menuitem", { name: "Something without a date", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Add a booking", exact: true });
+  await form.getByRole("textbox", { name: "Activity", exact: true }).fill("Orchid house");
+  await form.getByText("Cost, notes and more", { exact: true }).click();
+  await form.getByLabel("Cost", { exact: true }).fill("12.50");
+  await form.getByLabel("Notes", { exact: true }).fill("Closed on Mondays");
+  await form.getByRole("button", { name: "Add booking", exact: true }).click();
+  const idea = page
+    .getByRole("region", { name: "No date yet", exact: true })
+    .getByRole("article", { name: "Orchid house" });
+  await expect(idea).toBeVisible();
+  await reload(page);
+  await expect(idea).toContainText("Closed on Mondays");
+  await expect(page.getByText(/^Cost so far .*12\.50/)).toBeVisible();
+  await button(page, "Actions for Orchid house").click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit booking", exact: true });
+  await edit.getByLabel("No date yet", { exact: true }).uncheck();
+  await edit.getByLabel("Starts: date", { exact: true }).fill("2027-05-26");
+  await edit.getByRole("button", { name: "Save changes", exact: true }).click();
+  await reload(page);
+  await expect(
+    page
+      .getByRole("region", { name: /26 May|May 26/ })
+      .getByRole("article", { name: "Orchid house" }),
+  ).toContainText("Closed on Mondays");
   await page.goto("/trips");
   await expect(main(page).getByText("Garden show").first()).toBeVisible();
 });
@@ -861,20 +938,44 @@ test("Publish makes a site that anyone can read", async ({ page, browser }) => {
   await visitor.close();
 });
 
-test("Places keeps a place, brings a deleted one back, and keeps an imported visit", async ({
+test("Places keeps a place and its lists, brings a deleted one back, and keeps an imported visit", async ({
   page,
 }) => {
   await page.goto("/places?view=places");
   await button(page, "New place").click();
   const dialog = page.getByRole("dialog");
+  // Coordinates in the search field are read here, and not sent to the address search.
+  await dialog.getByLabel("Search for a place or address").fill("51.5, -0.1");
   await dialog.getByLabel("Name", { exact: true }).fill("The orchard");
-  await dialog.getByLabel("Or paste coordinates or a map link").fill("51.5, -0.1");
   await dialog.getByRole("button", { name: "Save place", exact: true }).click();
   const row = main(page).getByRole("button", { name: "The orchard", exact: true });
   const details = page.getByRole("region", { name: "Place details" });
   await expect(row.or(details).first()).toBeVisible();
   await reload(page, "/places?view=places");
   await row.click();
+  await details.getByRole("button", { name: "Add to a list" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Want to go" }).click();
+  await page.getByRole("menuitem", { name: "New list" }).click();
+  const naming = page.getByRole("dialog", { name: "New list" });
+  await naming.getByLabel("Name").fill("Fruit picking");
+  await naming.getByRole("button", { name: "Add to list" }).click();
+  const lists = details.getByRole("list", { name: "In your lists" }).getByRole("button");
+  await expect(lists).toHaveText(["Fruit picking", "Want to go"]);
+  await reload(page, "/places?view=places&list=Fruit+picking");
+  await expect(main(page).getByText("1 place in Fruit picking")).toBeVisible();
+  await button(page, "Options for the list Fruit picking").click();
+  await page.getByRole("menuitem", { name: "Rename list" }).click();
+  const renaming = page.getByRole("dialog", { name: "Rename list" });
+  await renaming.getByLabel("Name").fill("Orchards");
+  await renaming.getByRole("button", { name: "Rename" }).click();
+  await expect(main(page).getByText("1 place in Orchards")).toBeVisible();
+  await reload(page, "/places?view=places&list=Orchards");
+  await button(page, "Options for the list Orchards").click();
+  await page.getByRole("menuitem", { name: "Delete list" }).click();
+  await reload(page, "/places?view=places");
+  // The list is gone, and the place and its other list are not.
+  await row.click();
+  await expect(lists).toHaveText(["Want to go"]);
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(row).toHaveCount(0);
   // Undo is offered for eight seconds, and waiting for a quiet pod can outlast that on a busy day.

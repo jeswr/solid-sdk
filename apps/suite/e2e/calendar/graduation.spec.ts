@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { accessible, chooseView, editDemo, eventEditor, prepareCalendar, saved } from "./fixtures";
 
@@ -16,17 +17,6 @@ async function firstRun(page: Page) {
   await expect(
     page.getByRole("heading", { name: "Your calendar starts here", exact: true }),
   ).toBeVisible();
-}
-
-async function createCalendar(page: Page, name: string) {
-  // On desktop the sidebar also offers creation; use the editor/import surface.
-  const surface = page.getByRole("dialog", { name: "Import calendar events", exact: true });
-  const parent = (await surface.isVisible()) ? surface : eventEditor(page);
-  await parent.getByRole("button", { name: "Create calendar", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
-  await dialog.getByLabel("Name", { exact: true }).fill(name);
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(dialog).toBeHidden();
 }
 
 test("switches day, week, month and agenda while retaining the selected date", async ({ page }) => {
@@ -83,18 +73,17 @@ test("event details list reminders and explain when none are set", async ({ page
   await expect(page.getByRole("list", { name: "Reminders", exact: true })).toHaveCount(0);
 });
 
-test("first-run New event creates a calendar and saves the first event", async ({ page }) => {
+test("first-run New event saves the first event in My calendar", async ({ page }) => {
   await firstRun(page);
   await accessible(page);
   await page.locator("main").getByRole("link", { name: "New event", exact: true }).click();
   const form = eventEditor(page);
   await expect(form).toBeVisible();
   await form.getByLabel("Title", { exact: true }).fill("First plan");
-  await createCalendar(page, "Family");
-  await expect(form.getByLabel("Calendar", { exact: true })).toHaveValue(
-    "https://alice.demo.pod/calendar/family.ttl#it",
+  // Chosen already: there is nothing to make or name first.
+  await expect(form.getByLabel("Calendar", { exact: true }).locator("option:checked")).toHaveText(
+    "My calendar",
   );
-  await expect(form.getByLabel("Title", { exact: true })).toHaveValue("First plan");
   await accessible(page);
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/calendar\/day\?d=2026-11-02$/);
@@ -104,7 +93,7 @@ test("first-run New event creates a calendar and saves the first event", async (
   await expect(page.getByRole("button", { name: /^First plan,/ })).toBeVisible();
 });
 
-test("first-run Import .ics creates a calendar and imports the fixture", async ({ page }) => {
+test("first-run Import .ics puts the events in My calendar", async ({ page }) => {
   await firstRun(page);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Import .ics", exact: true }).click();
@@ -112,11 +101,9 @@ test("first-run Import .ics creates a calendar and imports the fixture", async (
   const dialog = page.getByRole("dialog", { name: "Import calendar events", exact: true });
   await expect(dialog.getByText("5 events", { exact: true })).toBeVisible();
   await accessible(page);
-  await createCalendar(page, "Imported");
-  await expect(dialog.getByLabel("Target calendar", { exact: true })).toHaveValue(
-    "https://alice.demo.pod/calendar/imported.ttl#it",
-  );
-  await accessible(page);
+  await expect(
+    dialog.getByLabel("Target calendar", { exact: true }).locator("option:checked"),
+  ).toHaveText("My calendar");
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("5 events imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -168,7 +155,7 @@ test("partial load failures keep a warning and Retry instead of an empty agenda"
     { path: "calendar/work/stand-up.ttl", body: "invalid Turtle" },
   ]);
   const warning = page.locator(".cal-warning");
-  await expect(warning).toContainText("Could not load events from Work");
+  await expect(warning).toContainText("Some events in Work could not be read");
   await expect(warning).toContainText(
     "Some events may be missing. Check your connection and try again.",
   );

@@ -143,6 +143,7 @@ describe("purging and counting", () => {
     const keys = ({ webId }: typeof alice) => [
       `suite.notes.labels.${webId}`,
       `events:reply:${webId}:https://host.example/e.ttl`,
+      `recipes:opened:${webId}`,
     ];
     // The only copy of unsaved boards stays.
     const board = `whiteboard.drafts.v1:${encodeURIComponent(alice.webId)}:x`;
@@ -198,6 +199,13 @@ describe("purging and counting", () => {
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
     expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+  });
+
+  it("removes the event an account was writing", () => {
+    const writing = ({ webId }: typeof alice) => `events:form:${webId}`;
+    for (const account of [alice, bob]) sessionStorage.setItem(writing(account), "{}");
+    purgeDeviceKeys(alice);
+    expect(Object.keys(sessionStorage)).toEqual([writing(bob)]);
   });
 
   it("counts an unsaved board once, however many tabs kept a copy", () => {
@@ -262,6 +270,7 @@ describe("purging and counting", () => {
       `suite.prefs.v1.${alice.id}`,
       `suite:calendar:outbox:${bob.webId}`,
       "events:reply:anonymous:https://host.example/e.ttl",
+      "recipes:device:anonymous:kitchen",
       "unrelated",
     ];
     for (const key of [
@@ -272,6 +281,25 @@ describe("purging and counting", () => {
       localStorage.setItem(key, "[]");
     purgeDeviceKeys();
     expect(Object.keys(localStorage).sort()).toEqual([...kept].sort());
+  });
+
+  it("clears Recipes' copies, and keeps its choices and the notes that aren't saved", () => {
+    const note = `recipes:note-drafts:${alice.webId}:https://alice.example/recipes/soup`;
+    const timers = `recipes:device:${alice.webId}:kitchen`;
+    for (const key of [
+      `recipes:copy:${alice.webId}:box:${alice.storageUrl}`,
+      `recipes:copy:${alice.webId}:list:${alice.storageUrl}`,
+      timers,
+      note,
+    ])
+      localStorage.setItem(key, "{}");
+    clearCopiedKeys([alice.webId], localStorage);
+    expect(Object.keys(localStorage).sort()).toEqual([timers, note].sort());
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(Object.keys(localStorage)).toEqual([note]);
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ noteDrafts: 1 });
+    discardUnsavedKeys(alice.webId, localStorage);
+    expect(Object.keys(localStorage)).toEqual([]);
   });
 
   it("counts each piece of unsaved work once and discards it with the apps told", () => {

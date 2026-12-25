@@ -616,7 +616,8 @@ export function createBoundary(
      * every grant). `protocol` names the issuer, its discovery documents and endpoints: a grant
      * may not contain them, nor any dot-prefixed path segment (CSS's `.oidc`, `.account`,
      * `.well-known`, at any depth) on the issuer's origin.
-     * A grant already covered by an existing one returns that grant unchanged.
+     * A URL already covered by a grant returns that grant unchanged; with `exact`, only a grant
+     * whose root is this same URL does, and any other is recorded beside the ones covering it.
      */
     consent: (
       value: string,
@@ -624,6 +625,7 @@ export function createBoundary(
       protocol: { issuer: string; endpoints: readonly string[] },
       started: number,
       lifetime: AbortSignal,
+      exact = false,
     ): ResourceGrant => {
       if (started !== epoch || lifetime.aborted) throw new ResourceGrantError("signed-out");
       const root = grantRoot(value);
@@ -640,7 +642,8 @@ export function createBoundary(
       )
         throw new ResourceGrantError("protocol-endpoint");
       const existing = grants.find(
-        (grant) => grant.root === root || (grant.root.endsWith("/") && isWithin(root, grant.root)),
+        (grant) =>
+          grant.root === root || (!exact && grant.root.endsWith("/") && isWithin(root, grant.root)),
       );
       if (existing !== undefined) return existing;
       const grant = Object.freeze({ root, origin: url.origin, created });

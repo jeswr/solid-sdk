@@ -405,6 +405,11 @@ export function createPodSearchSource(
     }
   };
   const update = async (pod: StorageClient): Promise<void> => {
+    // Without it, bookings are found by their names alone.
+    index.readBooking ??= await import("./bookings").then(
+      ({ readBooking }) => readBooking,
+      () => undefined,
+    );
     if (changes.size > MAX_CHANGES) builtAt = undefined;
     if (builtAt === undefined || Date.now() - builtAt >= SEARCH_MAX_AGE_MS) {
       changes.clear();

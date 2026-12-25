@@ -21,11 +21,14 @@ function place(url: string) {
 export function OpenWithAccount({
   url,
   kind,
+  lasts = "session",
   open,
 }: {
   url: string | readonly string[];
   /** What is being opened, in words: "spreadsheet", "note". */
   kind: string;
+  /** How long it stands: until sign-out on this device, or only while this page stays open. */
+  lasts?: "session" | "device" | "page";
   open: () => Promise<void>;
 }) {
   const addresses = typeof url === "string" ? [url] : url;
@@ -49,9 +52,14 @@ export function OpenWithAccount({
   return (
     <section className="open-with-account" aria-label="Open with your account">
       <p>
-        Until you sign out of this session, the suite will send your sign-in to the{" "}
+        {lasts === "device"
+          ? "The suite will send your sign-in to the"
+          : `Until you ${lasts === "page" ? "close or reload this page" : "sign out of this session"}, the suite will send your sign-in to the`}{" "}
         {addresses.length === 1 ? "address" : "addresses"} below to read or change this {kind}
         {container && " and everything inside it"}.
+        {lasts === "device" &&
+          " This device remembers that until you sign out. You can take it back in Settings, under Account."}
+        {lasts === "page" && " After that you are asked again."}
       </p>
       <ul>
         {addresses.map((address) => (

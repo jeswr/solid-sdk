@@ -13,6 +13,7 @@ import type {
   StoredItem,
 } from "../lib/model";
 import type { DueTask } from "./due-task";
+import type { CalendarAccount } from "./repository";
 
 export const VIEWS = ["month", "week", "day", "agenda"] as const;
 export type CalendarView = (typeof VIEWS)[number];
@@ -50,7 +51,35 @@ export interface CalendarInfo {
   container: string;
   /** Written by an import, which replaces it when it next runs: shown, never changed here. */
   imported?: true;
+  /** The events the person hosts in the Events app (`hosted-events.ts`): changed there, not here. */
+  hosted?: true;
+  /** Kept in someone else's pod, and added to this person's list. */
+  shared?: SharedFrom;
 }
+export interface SharedFrom {
+  /** The address it is kept at; the owner's name is only what they, or their pod, say it is. */
+  host: string;
+  owner?: string;
+  /** Whether this account may add, change and delete events there. */
+  canEdit: boolean;
+  /** What its documents are saved with: scoped to where it is kept. */
+  account: CalendarAccount;
+  /** The same, reading through the copy this device keeps for offline use. */
+  reader: CalendarAccount;
+}
+/** Shown, but never changed here. */
+export const isReadOnly = ({
+  imported,
+  hosted,
+  shared,
+}: Pick<CalendarInfo, "imported" | "hosted" | "shared">) =>
+  Boolean(imported || hosted || (shared && !shared.canEdit));
+/** "Bob Meadow (bob.example)", or the host alone. */
+export const sharedOwner = ({ owner, host }: Pick<SharedFrom, "owner" | "host">) =>
+  owner ? `${owner} (${host})` : host;
+/** The account that reads and writes a calendar's documents. */
+export const accountOf = (account: CalendarAccount, { shared }: Pick<CalendarInfo, "shared">) =>
+  shared?.account ?? account;
 export interface Occurrence extends StoredItem<CalendarEvent> {
   id: string;
   calendar: CalendarInfo;
@@ -66,6 +95,17 @@ export const PALETTE = [
   "--app-notes",
   "--app-photos",
 ].map((name) => (tokens.find((token) => token.name === name) as SuiteToken).light);
+/** What each colour of the palette is called, in the same order. */
+export const COLOUR_NAMES = [
+  "Brown",
+  "Blue",
+  "Green",
+  "Purple",
+  "Red",
+  "Teal",
+  "Olive",
+  "Pink",
+] as const;
 /** Only portable hex colours and our literal theme palette may reach CSS. */
 export function calendarColour(url: string, value?: string): string {
   if (
@@ -262,6 +302,10 @@ export interface Preferences {
   weekStart: number;
   /** The person picked `weekStart` themselves; otherwise it follows the browser's language. */
   weekStartChosen?: boolean;
+  /** Other people's calendars whose reminders this device shows: none unless switched on. */
+  reminders?: string[];
+  /** The colour chosen for the events the person hosts. */
+  hostedColour?: string;
 }
 export function preferencesKey(webId: string): string {
   return `suite:calendar:${webId}`;
@@ -290,7 +334,7 @@ export function browserWeekStart(languages: readonly string[]): number {
 }
 /** Only a chosen first day is stored, so an unchosen one keeps following the browser. */
 export function storedPreferences({ weekStart, weekStartChosen, ...rest }: Preferences): string {
-  return JSON.stringify(weekStartChosen ? { ...rest, weekStart } : rest);
+  return JSON.stringify(weekStartChosen ? { ...rest, weekStart, weekStartChosen } : rest);
 }
 export function readPreferences(raw: string | null, weekStart: number): Preferences {
   const fallback: Preferences = { hidden: [], view: "week", weekStart };
@@ -298,16 +342,21 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
   try {
     const value = JSON.parse(raw);
     if (!value || typeof value !== "object") return fallback;
+    const texts = (list: unknown): string[] =>
+      Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [];
+    const reminders = texts(value.reminders);
     return {
-      hidden: Array.isArray(value.hidden)
-        ? value.hidden.filter((id: unknown): id is string => typeof id === "string")
-        : [],
+      hidden: texts(value.hidden),
+      ...(reminders.length ? { reminders } : {}),
+      ...(typeof value.hostedColour === "string" ? { hostedColour: value.hostedColour } : {}),
       view: isView(value.view) ? value.view : "week",
       ...(Number.isInteger(value.weekStart) && value.weekStart >= 0 && value.weekStart <= 6
         ? // Earlier versions stored the default too; one equal to it still follows the browser.
           {
             weekStart: value.weekStart,
-            ...(value.weekStart === weekStart ? {} : { weekStartChosen: true }),
+            ...(value.weekStartChosen !== true && value.weekStart === weekStart
+              ? {}
+              : { weekStartChosen: true }),
           }
         : { weekStart }),
     };
@@ -315,6 +364,20 @@ export function readPreferences(raw: string | null, weekStart: number): Preferen
     return fallback;
   }
 }
+/** Whether this device reminds the person of a calendar's events: another person's only if asked. */
+export const remindsOf = ({ reminders = [] }: Preferences, { url, shared }: CalendarInfo) =>
+  !shared || reminders.includes(url);
+export function setReminding(prefs: Preferences, url: string, on: boolean): Preferences {
+  const { reminders = [], ...rest } = prefs;
+  const others = reminders.filter((id) => id !== url);
+  const next = on ? [...others, url] : others;
+  return next.length ? { ...rest, reminders: next } : rest;
+}
+/** The settings without anything about a calendar that left the list. */
+export const forgetCalendar = (prefs: Preferences, url: string): Preferences => ({
+  ...setReminding(prefs, url, false),
+  hidden: prefs.hidden.filter((id) => id !== url),
+});
 export function projectTimed(events: Occurrence[], from: string, dayCount: number) {
   return Array.from({ length: dayCount }, (_, day) => {
     const date = addDays(from, day);

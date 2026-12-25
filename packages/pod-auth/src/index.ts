@@ -568,7 +568,10 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       // Transient activation is read before any await; it is what a consent click provides.
       const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } })
         ?.userActivation;
-      if (activation !== undefined && !activation.isActive)
+      // An agreement the app kept stands for the click, for one exact resource and never a container.
+      const agreed =
+        grantOptions?.agreedBefore === true && typeof url === "string" && !url.endsWith("/");
+      if (!agreed && activation !== undefined && !activation.isActive)
         throw new ResourceGrantError("no-user-activation");
       lifetime.signal.throwIfAborted();
       const signal = AbortSignal.any([
@@ -597,6 +600,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           !expired &&
           loggingOut === undefined &&
           !retiring,
+        agreed || grantOptions?.exact === true,
       );
     },
     revokeResource: (grant) =>

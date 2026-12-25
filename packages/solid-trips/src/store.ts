@@ -6,7 +6,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly, createOwnerOnlySweep, type OwnerOnlySweep } from "@jeswr/pod-access";
-import { setGrants } from "@jeswr/pod-access/roles";
+import { readAccessModes, setGrants } from "@jeswr/pod-access/roles";
 import type { TypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
@@ -19,9 +19,11 @@ import {
   SCHEMA,
 } from "./model.js";
 import { groupIntoTrips } from "./planning.js";
+import { includes, NOBODY } from "./readers.js";
 import { TypeIndexSetupError, tripsTypeIndex } from "./type-index.js";
 import {
   type ExtractMarkup,
+  type Readers,
   type ReadNotice,
   type Reservation,
   type ReservationInput,
@@ -41,6 +43,12 @@ export interface StorePorts {
    * checks of one load; it is never passed before a write.
    */
   protect(url: string, folder: boolean, created: boolean, sweep?: OwnerOnlySweep): Promise<void>;
+  /**
+   * Who besides the owner can read a document. It must reject with a {@link TripsPrivacyError}
+   * when anyone else may do more than read it, or when its access can't be read in full. It never
+   * changes access. Without this port every document must be owner-only.
+   */
+  readers?(url: string, sweep?: OwnerOnlySweep): Promise<Readers>;
   verifyPrivateIndex?(): Promise<void>;
   /** Budget for reading the user's own Trips containers; exceeding it gives a partial notice. */
   loadBudget?: { maxPages?: number; timeoutMs?: number };
@@ -66,12 +74,13 @@ function checkDocumentSize(body: string): string {
  * Trips will not keep private data in a place it cannot prove is owner-only. `shared` means
  * the folder (pre-existing, so never rewritten) is readable by others or its access could not
  * be verified; `unestablished` means a folder Trips just created could not be made private.
- * Neither changes anyone's sharing.
+ * `readers` means a document can be read by someone it could not be read by when its owner last
+ * saw who it is shared with. None of them changes anyone's sharing.
  */
 export class TripsPrivacyError extends Error {
   constructor(
     message: string,
-    readonly reason: "shared" | "unestablished" | "unverified",
+    readonly reason: "shared" | "unestablished" | "unverified" | "readers",
     options?: ErrorOptions,
   ) {
     super(message, options);
@@ -160,6 +169,12 @@ export interface TripsInitialiseOptions {
   load?: boolean;
 }
 const documentOf = (id: string) => id.split("#")[0] as string;
+/** Whether `url` is a document directly in `container`. */
+const childOf = (container: string, url: string) =>
+  url.startsWith(container) &&
+  /^[^/\\?#]+$/.test(url.slice(container.length)) &&
+  URL.canParse(url) &&
+  new URL(url).href === url;
 export function createTripsStore(ports: StorePorts) {
   const { storage, index, protect } = ports;
   const budget = { ...DEFAULT_LOAD_BUDGET, ...ports.loadBudget };
@@ -176,6 +191,50 @@ export function createTripsStore(ports: StorePorts) {
   }
   /** Folders (by URL) that already existed and could not be verified owner-only. */
   const unprivate = new Set<string>();
+  /** Who could read each document when it was last looked at, which is what its owner is shown. */
+  const seen = new Map<string, Readers>();
+  const readersOf = async (url: string, sweep?: OwnerOnlySweep): Promise<Readers> => {
+    if (ports.readers) return ports.readers(url, sweep);
+    await protect(url, false, false, sweep);
+    return NOBODY;
+  };
+  /**
+   * Before a change to a document that exists: nobody but the owner may write to it, and nobody
+   * may read it whom the owner has not been shown as a reader. Read afresh each time.
+   */
+  async function requireAsSeen(url: string) {
+    const now = await readersOf(url);
+    const known = seen.get(url) ?? NOBODY;
+    seen.set(url, now);
+    if (!includes(known, now))
+      throw new TripsPrivacyError(
+        "Someone can open this who could not when it was last shown",
+        "readers",
+      );
+  }
+  /** Look at who can read a document, for its owner to be shown. A failure forgets them. */
+  async function look(url: string, sweep?: OwnerOnlySweep) {
+    try {
+      seen.set(url, await readersOf(url, sweep));
+    } catch (error) {
+      seen.delete(url);
+      throw error;
+    }
+  }
+  /**
+   * An empty document of its own. One that is put back gets the address it had, where the server
+   * allows that, so that links to it lead to it again.
+   */
+  async function blank(container: string, at?: string) {
+    if (at && storage.protocol === "solid" && childOf(container, at))
+      try {
+        return await storage.create(container, null, { contentType: "text/turtle", exactUrl: at });
+      } catch (error) {
+        // Taken, or not for the client to choose.
+        if (!definiteRefusal(error)) throw error;
+      }
+    return storage.create(container, null, { contentType: "text/turtle" });
+  }
   let registration: TripsRegistration = { status: "pending" };
   let registered: Promise<TripsRegistration> | undefined;
   let manualExists = true;
@@ -348,9 +407,9 @@ export function createTripsStore(ports: StorePorts) {
   const isManualDocument = (url: string) =>
     manualExists && url !== manual && new URL(".", url).href === manual;
   /**
-   * A document's own trust claim is honoured only when the document and its immediate container
-   * are both verified owner-only (verify-only, never repaired); anyone with Write or Append on
-   * either could have planted it otherwise. Each container is verified once per load, and every
+   * A document's own trust claim is honoured only when its immediate container is verified
+   * owner-only and nobody but the owner can do more than read the document itself (verify-only,
+   * never repaired); anyone with Write or Append on either could have planted it otherwise. Each container is verified once per load, and every
    * check is bounded by the load signal. Trip documents' folder never holds trusted bookings.
    */
   function trustCheck(signal: AbortSignal) {
@@ -393,11 +452,13 @@ export function createTripsStore(ports: StorePorts) {
       if (parent === base) return false;
       const [folderPrivate, own] = await Promise.all([
         container(parent),
-        bounded(protect(url, false, false, sweep)),
+        bounded(look(url, sweep)),
       ]);
       return folderPrivate && own === true;
     };
-    return { container, document };
+    /** Who can read a trip, for its owner to be shown. It says nothing about trust. */
+    const readers = async (url: string) => void (await bounded(look(url, sweep)));
+    return { container, document, readers };
   }
   /**
    * Read every trip and booking. With `last` (what was read before), a record that can't be read
@@ -418,16 +479,16 @@ export function createTripsStore(ports: StorePorts) {
       documents(base, notice, signal, Infinity, budget.maxPages),
     ]);
     let incomplete = notice.skipped > 0;
-    let outdated = false as boolean;
+    const stale: string[] = [];
     /** What is left of `known` when a read fails: all of it, unless the document is gone. */
-    const kept = <T>(error: unknown, listed: boolean, known: T[]): T[] => {
+    const kept = <T extends { id: string }>(error: unknown, listed: boolean, known: T[]): T[] => {
       const gone = error instanceof StorageError && error.code === "not-found";
       if (signal.aborted || (error instanceof StorageError && !definiteRefusal(error)))
         incomplete = true;
       notice.capped ||= signal.aborted;
       if (gone ? listed : !known.length) notice.skipped++;
       if (gone || !known.length) return [];
-      outdated = true;
+      stale.push(...known.map(({ id }) => id));
       return known;
     };
     // The lists may have failed too, so what was known is asked for by its address.
@@ -440,7 +501,11 @@ export function createTripsStore(ports: StorePorts) {
     const tripUrls = new Set([...itineraries, ...tripsBefore.map(({ id }) => documentOf(id))]);
     const found = await mapLimited([...tripUrls], LOAD_CONCURRENCY, async (url) => {
       try {
-        const { dataset, etag } = await read(url, signal);
+        const [{ dataset, etag }] = await Promise.all([
+          read(url, signal),
+          // A timeout says nothing about the trip itself: its readers are then not known.
+          trust.readers(url).catch(() => undefined),
+        ]);
         const trip = parseTrip(`${url}#it`, dataset);
         if (trip) return { ...trip, etag };
         notice.skipped++;
@@ -490,18 +555,20 @@ export function createTripsStore(ports: StorePorts) {
       reservations,
       notice,
       ...(incomplete && { incomplete }),
-      ...(outdated && { outdated }),
+      ...(stale.length && { outdated: true, stale }),
     };
   }
+  /**
+   * Save a trip. One without a version is new; if it has an address in `trips/` it is one that was
+   * deleted, and goes back there when nothing else has taken the address. It starts owner-only.
+   */
   async function saveTrip(trip: Trip): Promise<Trip> {
     if (trip.etag === null) throw new Error("A version is required to edit this trip safely");
     const creating = !trip.etag;
     await requirePrivate(base);
     // An existing trip's own access policy may differ from its folder's (shared individually).
-    if (!creating) await protect(assertWithinPodScope(base, documentOf(trip.id)), false, false);
-    const created = creating
-      ? await storage.create(base, null, { contentType: "text/turtle" })
-      : undefined;
+    if (!creating) await requireAsSeen(assertWithinPodScope(base, documentOf(trip.id)));
+    const created = creating ? await blank(base, documentOf(trip.id)) : undefined;
     const url = assertWithinPodScope(base, created?.url ?? documentOf(trip.id), {
       allowRoot: false,
     });
@@ -510,6 +577,7 @@ export function createTripsStore(ports: StorePorts) {
       let etag: Trip["etag"] = trip.etag;
       if (creating) {
         await protect(url, false, true);
+        seen.set(url, NOBODY);
         const original = await storage.read(url);
         if ((await original.bytes()).length) throw new Error("New trip is no longer empty");
         cleanupTag = original.etag;
@@ -549,13 +617,15 @@ export function createTripsStore(ports: StorePorts) {
       throw error;
     }
   }
-  async function addReservation(input: ReservationInput): Promise<Reservation> {
+  /** Save a new booking, owner-only. `id` is where one that was deleted had been. */
+  async function addReservation(input: ReservationInput, id?: string): Promise<Reservation> {
     await requirePrivate(manual);
-    const created = await storage.create(manual, null, { contentType: "text/turtle" });
+    const created = await blank(manual, id && documentOf(id));
     const url = assertWithinPodScope(manual, created.url, { allowRoot: false });
     let cleanupTag = created.etagSource === "response" ? created.etag : null;
     try {
       await protect(url, false, true);
+      seen.set(url, NOBODY);
       const fresh = await storage.read(url);
       if ((await fresh.bytes()).length) throw new Error("New booking is no longer empty");
       cleanupTag = fresh.etag;
@@ -586,7 +656,7 @@ export function createTripsStore(ports: StorePorts) {
     if (!owns(reservation))
       throw new TypeError("Only a booking added in Trips can be changed; its source is elsewhere");
     await requirePrivate(manual);
-    await protect(url, false, false);
+    await requireAsSeen(url);
     const { dataset, etag } = await read(url, AbortSignal.timeout(budget.timeoutMs), {
       "Cache-Control": "no-cache",
     });
@@ -643,16 +713,12 @@ export function createTripsStore(ports: StorePorts) {
     if (!trip.etag) throw new Error("A version is required to delete this trip safely");
     const url = assertWithinPodScope(base, documentOf(trip.id), { allowRoot: false });
     await requirePrivate(base);
-    await protect(url, false, false);
+    await requireAsSeen(url);
     await remove(url, trip.etag);
   }
-  /**
-   * The bookings that trips point at now, read afresh: ask before deleting a booking's document,
-   * because another tab or device may have put it on a trip since. `complete` is false when a trip
-   * could not be read, so a booking missing from `ids` may still be in use.
-   */
-  async function bookingsInUse(): Promise<{ ids: ReadonlySet<string>; complete: boolean }> {
-    const ids = new Set<string>();
+  /** Which trips point at each booking now, read afresh. */
+  async function links() {
+    const trips = new Map<string, string[]>();
     const notice: ReadNotice = { skipped: 0, capped: false };
     const signal = AbortSignal.timeout(budget.timeoutMs);
     const urls = await documents(base, notice, signal, Infinity, budget.maxPages);
@@ -660,13 +726,47 @@ export function createTripsStore(ports: StorePorts) {
     await mapLimited(urls, LOAD_CONCURRENCY, async (url) => {
       try {
         const { dataset } = await read(url, signal, { "Cache-Control": "no-cache" });
-        for (const id of parseTrip(`${url}#it`, dataset)?.reservations ?? []) ids.add(id);
+        for (const id of parseTrip(`${url}#it`, dataset)?.reservations ?? [])
+          trips.set(id, [...(trips.get(id) ?? []), url]);
       } catch (error) {
         // One deleted since it was listed uses nothing.
         if (!(error instanceof StorageError && error.code === "not-found")) complete = false;
       }
     });
-    return { ids, complete };
+    return { trips, complete };
+  }
+  /**
+   * The bookings that trips point at now, read afresh: ask before deleting a booking's document,
+   * because another tab or device may have put it on a trip since. `complete` is false when a trip
+   * could not be read, so a booking missing from `ids` may still be in use.
+   */
+  async function bookingsInUse(): Promise<{ ids: ReadonlySet<string>; complete: boolean }> {
+    const { trips, complete } = await links();
+    return { ids: new Set(trips.keys()), complete };
+  }
+  /**
+   * The documents of the person's own bookings that this trip does not point at and that someone
+   * else can open, or may be able to, each with the documents of the trips that do point at it.
+   * Read afresh: closing a trip to someone must also close what has since left it.
+   */
+  async function sharedElsewhere(trip: Pick<Trip, "id">) {
+    const { trips } = await links();
+    const notice: ReadNotice = { skipped: 0, capped: false };
+    const signal = AbortSignal.timeout(budget.timeoutMs);
+    const urls = await documents(manual, notice, signal, Infinity, budget.maxPages);
+    if (notice.skipped) throw new Error("Some bookings couldn't be listed");
+    const sweep = createOwnerOnlySweep();
+    const found = await mapLimited(urls, LOAD_CONCURRENCY, async (url) => {
+      const on = trips.get(`${url}#it`) ?? [];
+      if (on.includes(documentOf(trip.id))) return [];
+      // Whoever it is that can't be ruled out has to be looked for.
+      const open = await readersOf(url, sweep).then(
+        (now) => !includes(NOBODY, now),
+        () => true,
+      );
+      return open ? [{ url, trips: on }] : [];
+    });
+    return found.flat();
   }
   /** Compensation for a booking this store has just added; people use `removeReservation`. */
   async function deleteReservation(reservation: Reservation) {
@@ -777,7 +877,24 @@ export function createTripsStore(ports: StorePorts) {
     deleteReservation,
     deleteTrip,
     bookingsInUse,
+    sharedElsewhere,
     owns,
+    /**
+     * Who else could open a trip or booking when it was last looked at. Undefined when that isn't
+     * known, or when someone may do more than read it.
+     */
+    readers: (id: string): Readers | undefined => seen.get(documentOf(id)),
+    /** Look again at who can open these, afresh. Those that can't be told are then not known. */
+    async look(ids: readonly string[]) {
+      const sweep = createOwnerOnlySweep();
+      await mapLimited([...new Set(ids.map(documentOf))], LOAD_CONCURRENCY, async (url) => {
+        try {
+          await look(assertWithinPodScope(base, url, { allowRoot: false }), sweep);
+        } catch {
+          // Not known, then.
+        }
+      });
+    },
     scan,
     /** Type Index registration outcome; a failure is recoverable with {@link retryRegistration}. */
     get registration(): TripsRegistration {
@@ -846,10 +963,22 @@ export async function openTripsStore(
     },
     acpDialect,
   );
+  const readers = verifiedReaders(storage, owner, fetch, {
+    ...(acpDialect && { acpDialect }),
+    ...(demo && { accessModel: "wac" }),
+  });
   return createTripsStore({
     storage,
     index,
     verifyPrivateIndex,
+    readers: demo
+      ? // The demo's pod is the visitor's own and needs no proof of privacy. Rules of a document's
+        // own are there only once it has been shared.
+        async (url, sweep) =>
+          (await fetch(`${url}.acl`, { method: "HEAD" })).ok
+            ? readers(url, sweep).catch(() => NOBODY)
+            : NOBODY
+      : readers,
     protect: async (url, folder, created, sweep) => {
       if (demo) return; // Explicit session fixture, never inferred from RDF.
       await verified(url, folder, created, sweep);
@@ -888,6 +1017,63 @@ export function verifiedOwnerOnly(
             "Could not verify owner-only Trips storage. This folder is shared or its access could not be read, so Trips will not save private data in it. Trips has not changed its sharing.",
             "shared",
           );
+  };
+}
+/**
+ * Who besides the owner can read a document, from its raw access rules. It rejects when anyone
+ * else may write to it, and for every rule that isn't a plain grant to one person or to everyone:
+ * a group, an app, or any signed-in person. Two reads have to agree: `checkOwnerOnly`, which
+ * refuses whatever it can't represent, and the list of people, which it doesn't give.
+ */
+export function verifiedReaders(
+  storage: StorageClient,
+  owner: string,
+  fetch: typeof globalThis.fetch,
+  options: { acpDialect?: TripsAcpDialect; accessModel?: "wac" } = {},
+): NonNullable<StorePorts["readers"]> {
+  return async (url, sweep) => {
+    const checked = await checkOwnerOnly({
+      storage,
+      url,
+      ownerWebId: owner,
+      sweep,
+      ...options,
+    });
+    if (checked.private) return NOBODY;
+    const readOnly = (modes: readonly string[]) => modes.every((mode) => mode === "read");
+    const refuse = (): never => {
+      throw new TripsPrivacyError(
+        "Someone else may be able to change this document, or its access could not be read. Trips has not changed its sharing.",
+        "shared",
+      );
+    };
+    if (
+      !checked.reasons.length ||
+      !checked.reasons.every(
+        ({ reason, subject, modes }) =>
+          reason === "non-owner" &&
+          (subject === "agent" || subject === "public") &&
+          readOnly(modes),
+      )
+    )
+      return refuse();
+    const { resource } = await readAccessModes(url, {
+      fetch,
+      root: storage.root,
+      ...(options.acpDialect && { implementation: options.acpDialect }),
+    });
+    const people: string[] = [];
+    let link = false;
+    for (const { agent, modes } of resource) {
+      if (agent.type === "webid" && agent.id === owner) continue;
+      if (!readOnly(modes)) return refuse();
+      if (agent.type === "webid") people.push(agent.id);
+      else if (agent.type === "public") link = true;
+      else return refuse();
+    }
+    const found = (subject: string) => checked.reasons.some((entry) => entry.subject === subject);
+    if (found("agent") !== people.length > 0 || found("public") !== link) return refuse();
+    return { people: people.sort(), link };
   };
 }
 /** Bookings from one email. Whoever sent it, an import is never trusted: it starts unverified. */
