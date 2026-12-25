@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -210,6 +211,7 @@ export function RemoteFailure({
             : `Chat couldn't read what ${host} sent.`;
   return (
     <div className="chat-remote-failure" role="alert">
+      {category === "forbidden" && <strong>You don't have access</strong>}
       <p>{text}</p>
       <Button variant="outline" size="sm" onClick={retry}>
         Try again

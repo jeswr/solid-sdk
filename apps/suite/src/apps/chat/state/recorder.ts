@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
@@ -18,6 +19,8 @@ const FORMATS = [
 ] as const;
 
 const format = () => FORMATS.find(([type]) => MediaRecorder.isTypeSupported(type));
+/** Without the codec: that is how the file is stored, and what it is played as. */
+const fileType = () => (format()?.[0] ?? "").split(";")[0] as string;
 /**
  * Whether this browser can record. The phone app declares no microphone permission, and iOS ends
  * an app that asks without one, so it never offers this.
@@ -68,6 +71,9 @@ export interface RecorderState {
 interface Run {
   chunks: Blob[];
   size: number;
+  /** The browser delivers pause events in order, even on a quick resume and pause. */
+  pauses: (() => void)[];
+  paused?: Promise<void>;
   /** The browser has handed over everything. */
   whole?: boolean;
   started: Date;
@@ -133,7 +139,14 @@ export class VoiceRecorder {
       return;
     }
     active = this;
-    const run: Run = { chunks: [], size: 0, started: new Date(), before: 0, since: undefined };
+    const run: Run = {
+      chunks: [],
+      size: 0,
+      pauses: [],
+      started: new Date(),
+      before: 0,
+      since: undefined,
+    };
     this.run = run;
     this.set({ phase: "asking" });
     document.addEventListener("visibilitychange", this.hidden);
@@ -155,8 +168,10 @@ export class VoiceRecorder {
         if (run.size >= MAX_VOICE_BYTES && this.run === run && this.state.phase === "recording")
           this.end("That is the longest a voice message can be.");
       });
+      recorder.addEventListener("pause", () => run.pauses.shift()?.());
       recorder.addEventListener("stop", () => {
         run.whole = true;
+        for (const finish of run.pauses.splice(0)) finish();
         if (this.run !== run) return;
         if (this.state.phase === "sending") this.deliver(run);
         // Unplugged, or no longer allowed: what was said until then is kept.
@@ -208,13 +223,16 @@ export class VoiceRecorder {
       this.pause("Paused while Chat was out of view. Nothing was recorded then.");
   };
   pause = (note?: string): void => {
-    if (!this.run || this.state.phase !== "recording") return;
-    this.run.recorder?.pause();
-    this.hold(this.run);
+    const { run } = this;
+    if (!run?.recorder || this.state.phase !== "recording") return;
+    run.paused = new Promise<void>((resolve) => run.pauses.push(resolve));
+    run.recorder.pause();
+    this.hold(run);
     this.set({ phase: "paused", ...(note ? { note } : {}) });
   };
   resume = (): void => {
     if (!this.run || this.state.phase !== "paused") return;
+    delete this.run.paused;
     this.run.recorder?.resume();
     this.go(this.run);
   };
@@ -226,6 +244,35 @@ export class VoiceRecorder {
     if (run.recorder && run.recorder.state !== "inactive") run.recorder.stop();
     this.silence(run);
   }
+  /**
+   * What was said so far, to listen to before it is sent. Nothing while it records, nor once this
+   * recording is over.
+   */
+  soFar = async (): Promise<Blob | undefined> => {
+    const { run } = this;
+    const { recorder } = run ?? {};
+    const { phase } = this.state;
+    if (!run || !recorder || (phase !== "paused" && phase !== "ended")) return undefined;
+    const { paused } = run;
+    if (phase === "paused") {
+      // Earlier one-second chunks may still be queued. Only after the pause event can the
+      // next dataavailable be the last part we ask the recorder for.
+      await paused;
+      if (this.run !== run || run.paused !== paused || this.state.phase === "sending")
+        return undefined;
+    }
+    if (!run.whole)
+      await new Promise<void>((resolve) => {
+        const ended = recorder.state === "inactive";
+        // Up to a second of it is still with the browser. One that is ending hands that over itself.
+        recorder.addEventListener(ended ? "stop" : "dataavailable", () => resolve(), {
+          once: true,
+        });
+        if (!ended) recorder.requestData();
+      });
+    if (this.run !== run || run.paused !== paused || !run.size) return undefined;
+    return new Blob(run.chunks, { type: fileType() });
+  };
   send = (): void => {
     const { run } = this;
     const { phase } = this.state;
@@ -260,17 +307,13 @@ export class VoiceRecorder {
     if (this.run) this.leave();
   };
   private deliver(run: Run) {
-    const [type, ending] = format() ?? ["", ""];
+    const ending = format()?.[1] ?? "";
     this.leave();
     if (!run.size) {
       this.problem("Nothing was recorded. Try again.");
       return;
     }
-    // Without the codec: that is how the file is stored, and what it is played as.
-    const file = new File(run.chunks, voiceFileName(run.started, ending), {
-      type: type.split(";")[0] as string,
-    });
-    this.recorded(file);
+    this.recorded(new File(run.chunks, voiceFileName(run.started, ending), { type: fileType() }));
   }
   /** Stop listening, whatever the outcome. */
   private leave() {

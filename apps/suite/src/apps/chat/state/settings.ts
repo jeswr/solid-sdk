@@ -2,7 +2,7 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useSyncExternalStore } from "react";
-import type { ChatPreferences } from "../lib/client";
+import { type ChatPreferences, classifyChatError } from "../lib/client";
 import {
   type ChatSettings,
   changeRoomSetting,
@@ -28,8 +28,12 @@ export function useChangeSettings() {
       try {
         await preferences.changeSettings(update);
         return true;
-      } catch {
-        toast.error("Couldn't save that. Try again.");
+      } catch (error) {
+        toast.error(
+          classifyChatError(error) === "forbidden"
+            ? "You don't have access"
+            : "Couldn't save that. Try again.",
+        );
         return false;
       }
     },

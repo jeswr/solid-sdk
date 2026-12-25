@@ -2,12 +2,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Paperclip, Send, X } from "lucide-react";
 import {
+  type ComponentProps,
   type Ref,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -17,7 +20,7 @@ import {
 } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { RequiresOnline, useNeedsConnection } from "@/shell/sync/requires-online";
-import type { Message, Room } from "../lib/client";
+import { classifyChatError, type Message, type Room } from "../lib/client";
 import { ChatModelError } from "../lib/model";
 import { editDraft, joinAttachments, shownDraft, splitAttachments } from "../lib/text";
 import { useChat, useChatActions, useDraft } from "../state/chat-context";
@@ -25,6 +28,7 @@ import { useKeepUploaded } from "../state/media";
 import { DraftFile } from "./draft-file";
 import { EmojiButton } from "./emoji";
 import { MentionField } from "./mention-field";
+import { PollButton } from "./poll";
 import { VoiceButton } from "./voice";
 
 /** Files taken from one choice, paste or drop. */
@@ -46,6 +50,8 @@ export function Composer({
   detach,
   room,
   focus,
+  poll,
+  onTyping,
 }: {
   url: string;
   send: (text: string) => void;
@@ -65,6 +71,10 @@ export function Composer({
   room?: Room | undefined;
   /** Given a function that moves to the end of the message field. */
   focus?: Ref<() => void> | undefined;
+  /** Asks a question to vote on; absent, no Create poll button shows. */
+  poll?: ComponentProps<typeof PollButton>["onCreate"] | undefined;
+  /** The person wrote something in a new message, or has nothing in it any more. */
+  onTyping?: ((writing: boolean) => void) | undefined;
 }) {
   const { local } = useChat();
   const needsConnection = useNeedsConnection();
@@ -77,7 +87,21 @@ export function Composer({
   // Attached files are part of the draft (and so survive leaving the room), but are shown as
   // files below the words rather than as addresses among them.
   const { text: draft, files } = splitAttachments(whole, url);
-  const setDraft = (text: string) => setWhole(joinAttachments(text, files));
+  const writing = useRef(false);
+  const setDraft = (text: string) => {
+    setWhole(joinAttachments(text, files));
+    if (!editing) {
+      writing.current = !!text.trim();
+      onTyping?.(writing.current);
+    }
+  };
+  const stopTyping = useCallback(() => {
+    if (writing.current) onTyping?.(false);
+    writing.current = false;
+  }, [onTyping]);
+  useEffect(() => {
+    if (editing || disabledReason) stopTyping();
+  }, [editing, disabledReason, stopTyping]);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState("");
   const keep = useKeepUploaded();
@@ -119,9 +143,11 @@ export function Composer({
         local.setDraft(draftKey, joinAttachments(now.text, [...now.files, address]));
       } catch (error) {
         toast.error(
-          error instanceof ChatModelError && error.code === "too-large"
-            ? `${file.name} is over 25 MB. Share it from Drive instead.`
-            : `Couldn't attach ${file.name}. Try again.`,
+          classifyChatError(error) === "forbidden"
+            ? "You don't have access"
+            : error instanceof ChatModelError && error.code === "too-large"
+              ? `${file.name} is over 25 MB. Share it from Drive instead.`
+              : `Couldn't attach ${file.name}. Try again.`,
         );
       }
     }
@@ -136,12 +162,17 @@ export function Composer({
       const address = await attach(file);
       keep(address, file);
       send(joinAttachments("", [address]));
-    } catch {
+    } catch (error) {
       // The recording is only here now: it is kept until it is sent or the message is dismissed.
-      toast.error("Couldn't send your voice message.", {
-        duration: Number.POSITIVE_INFINITY,
-        action: { label: "Try again", onClick: () => void sendRecording(file) },
-      });
+      toast.error(
+        classifyChatError(error) === "forbidden"
+          ? "You don't have access"
+          : "Couldn't send your voice message.",
+        {
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Try again", onClick: () => void sendRecording(file) },
+        },
+      );
     }
     setUploading("");
   };
@@ -219,7 +250,10 @@ export function Composer({
     const box = form.current;
     if (box) box.style.minHeight = `${box.offsetHeight}px`;
     node.style.height = "auto";
-    node.style.height = `${Math.min(node.scrollHeight, 192)}px`;
+    // scrollHeight omits the borders, while the textarea uses border-box. CSS caps the
+    // height against the visible part of the screen, including when the keyboard moves.
+    const borders = node.offsetHeight - node.clientHeight;
+    node.style.height = `${node.scrollHeight + borders}px`;
     if (box) box.style.minHeight = "";
   }, [draft]);
   const cancelEdit = () => {
@@ -246,14 +280,19 @@ export function Composer({
         setWhole("");
         setSaid("Message edited");
         field.current?.focus();
-      } catch {
-        toast.error("Couldn't save your edit. Your draft is still here.");
+      } catch (error) {
+        toast.error(
+          classifyChatError(error) === "forbidden"
+            ? "You don't have access"
+            : "Couldn't save your edit. Your draft is still here.",
+        );
       } finally {
         setSaving(false);
       }
     } else {
       send(content);
       setWhole("");
+      stopTyping();
       uploaded.current.clear();
       field.current?.focus();
     }
@@ -307,6 +346,9 @@ export function Composer({
             </RequiresOnline>
           </>
         )}
+        {poll && !editing && (
+          <PollButton key={url} room={url} onCreate={poll} disabled={!!disabledReason} />
+        )}
         <EmojiButton
           disabled={!!disabledReason || saving}
           onPick={insert}
@@ -325,6 +367,7 @@ export function Composer({
           placeholder={label === "Message" ? "Write a message…" : `${label}…`}
           draft={draft}
           onDraft={setDraft}
+          onBlur={stopTyping}
           caret={caret}
           disabled={!!disabledReason}
           // Not disabled while an edit is saved: that would drop the focus.

@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type RefObject,
   useCallback,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,8 +16,9 @@ import {
 import { useChipSearch } from "@/components/chips";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import type { Room } from "../lib/client";
-import { draftQuery, editDraft, personLabel, shownDraft } from "../lib/text";
+import { draftQuery, editDraft, emojiQuery, personLabel, shownDraft } from "../lib/text";
 import { useChat } from "../state/chat-context";
+import { EmojiSuggestions, type SuggestionKeys } from "./emoji-suggestions";
 
 /** How long the suggestions wait for a member's name that is still being looked up. */
 const NAME_WAIT_MS = 400;
@@ -105,7 +107,8 @@ function caretPoint(field: HTMLTextAreaElement, index: number): { x: number; y: 
 
 /**
  * The message field: a mention is stored as the link that is sent, and reads "@Bob Meadow" while
- * writing. Typing @ suggests who and what to mention, right above where it was typed.
+ * writing. Typing @ suggests who and what to mention, right above where it was typed, and a colon
+ * with the start of a name suggests emoji.
  */
 export function MentionField({
   draft,
@@ -113,6 +116,9 @@ export function MentionField({
   caret,
   room,
   field,
+  onKeyDown,
+  onBlur,
+  onSelect,
   ...props
 }: Omit<ComponentProps<"textarea">, "value" | "onChange" | "ref"> & {
   /** The draft as stored. */
@@ -130,6 +136,17 @@ export function MentionField({
   const [range, setRange] = useState<
     (NonNullable<ReturnType<typeof draftQuery>> & { style: CSSProperties }) | null
   >(null);
+  /** Emoji to suggest. The field keeps the focus, so they are gone once the caret is elsewhere. */
+  const [naming, setNaming] = useState<
+    (NonNullable<ReturnType<typeof emojiQuery>> & { style: CSSProperties }) | null
+  >(null);
+  const suggestions = useRef<SuggestionKeys>(null);
+  const [marked, setMarked] = useState<string>();
+  const list = useId();
+  const stopNaming = () => {
+    setNaming(null);
+    setMarked(undefined);
+  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caret moves when the text does
   useLayoutEffect(() => {
     if (caret.current === null || document.activeElement !== field.current) return;
@@ -153,10 +170,40 @@ export function MentionField({
       maxHeight: `max(10rem, ${Math.round(node.getBoundingClientRect().top + above - top - 8)}px)`,
     };
   };
+  const put = (from: number, to: number, text: string) => {
+    const node = field.current;
+    if (!node || node.disabled || node.readOnly) return;
+    const rest = shown.slice(to);
+    const start = `${shown.slice(0, from)}${text}${/^\s/.test(rest) ? "" : " "}`;
+    node.focus();
+    // The field does not show this yet, whatever it reads: its caret would go to the end.
+    caret.current = change(start + rest, start.length).caret;
+  };
   return (
     <div className="chat-mention-field">
       <Textarea
         {...props}
+        aria-autocomplete="list"
+        aria-controls={naming && marked ? list : undefined}
+        aria-activedescendant={naming ? marked : undefined}
+        onKeyDown={(event) => {
+          if (naming && !event.nativeEvent.isComposing && suggestions.current?.(event)) {
+            event.preventDefault();
+            // Escape would close the thread, or give up an edit, too.
+            event.stopPropagation();
+            return;
+          }
+          onKeyDown?.(event);
+        }}
+        onBlur={(event) => {
+          stopNaming();
+          onBlur?.(event);
+        }}
+        onSelect={(event) => {
+          const { selectionStart, selectionEnd } = event.currentTarget;
+          if (naming && (selectionStart !== naming.to || selectionEnd !== naming.to)) stopNaming();
+          onSelect?.(event);
+        }}
         ref={field}
         value={shown}
         onChange={(event) => {
@@ -164,7 +211,13 @@ export function MentionField({
           const at = node.selectionStart;
           const edited = change(node.value, at);
           const query = draftQuery(edited.draft, edited.caret);
-          if (!query) dismissed.current = null;
+          const name = query ? undefined : emojiQuery(shownDraft(edited.draft), edited.caret);
+          if (!query && !name) dismissed.current = null;
+          setNaming(
+            name && dismissed.current !== name.from
+              ? { ...name, style: place(node, name.from) }
+              : null,
+          );
           setRange(
             query && dismissed.current !== query.from
               ? { ...query, style: place(node, query.from) }
@@ -184,12 +237,25 @@ export function MentionField({
             }}
             onChoose={(reference) => {
               setRange(null);
-              const node = field.current;
-              if (!node || node.disabled || node.readOnly) return;
-              const rest = shown.slice(range.to);
-              const start = `${shown.slice(0, range.from)}${chipText(reference)}${/^\s/.test(rest) ? "" : " "}`;
-              node.focus();
-              change(start + rest, start.length);
+              put(range.from, range.to, chipText(reference));
+            }}
+          />
+        </div>
+      )}
+      {naming && (
+        <div className="suite-chip-picker-anchor chat-mention-picker" style={naming.style}>
+          <EmojiSuggestions
+            id={list}
+            query={naming.query}
+            keys={suggestions}
+            onMark={setMarked}
+            onClose={() => {
+              dismissed.current = naming.from;
+              stopNaming();
+            }}
+            onChoose={(emoji) => {
+              stopNaming();
+              put(naming.from, naming.to, emoji);
             }}
           />
         </div>

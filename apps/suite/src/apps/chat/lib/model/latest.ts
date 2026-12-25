@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { Container } from "@solid/object";
 import { DataFactory, type Store } from "n3";
 import { createConcurrentMapper } from "../../../../lib/parallel";
-import { loadChat, loadMemberChat, type MemberReadOptions } from "./io";
+import { ChatIoError, loadChat, loadMemberChat, type MemberReadOptions } from "./io";
 import { memberDocument, readableContainers, readRoomLayout } from "./layout";
 import { type ChatMessage, readMessages } from "./messages";
 import { roomContainer, roomIndex } from "./paths";
@@ -58,11 +59,12 @@ async function eachFolder<T>(
     read(url: string): Promise<Store>;
   }) => Promise<T>,
 ): Promise<T[] | undefined> {
+  if (!reader) throw new ChatIoError(403, null);
   const base = roomContainer(room);
   const [layout] = await map([room], async () =>
     readRoomLayout(room, (await loadChat(fetch, base, roomIndex(room))).dataset),
   );
-  const containers = layout && readableContainers(layout);
+  const containers = layout && readableContainers(layout, reader);
   const folders: { url: string; owner: string | undefined }[] = containers ?? [
     { url: base, owner: undefined },
   ];

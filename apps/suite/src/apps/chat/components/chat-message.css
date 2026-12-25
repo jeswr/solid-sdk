@@ -224,6 +224,9 @@
 /* A conversation takes the whole page, without the margin other pages have. */
 .suite-main:has(.chat-room-split) {
   padding: 0;
+  /* The log scrolls. Focusing Send must not scroll the whole room inside the shell. */
+  overflow: clip;
+  scroll-padding: 0;
 }
 .chat-room-name {
   display: block;
@@ -252,6 +255,11 @@
   }
   /* On a phone it takes the whole screen: its own header leads back to the list. */
   .suite-shell:has(.chat-room-header) {
+    /* On the web the keyboard can cover the layout viewport. In a resized webview
+       the inset is zero. The short-screen shell normally scrolls its own header. */
+    --chat-available-height: calc(100dvh - var(--keyboard-inset, 0px));
+    height: var(--chat-available-height);
+    overflow: clip;
     grid-template-areas: "main";
     grid-template-rows: minmax(0, 1fr);
   }
@@ -290,7 +298,32 @@
     gap: var(--space-1);
   }
   form.chat-composer {
+    min-width: 0;
+    gap: var(--space-1);
     padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom));
+  }
+  .chat-composer .chat-hint:has(> .sr-only) {
+    position: absolute;
+  }
+  .chat-compose-row textarea {
+    min-height: 44px;
+    max-height: clamp(44px, calc(var(--chat-available-height, 100dvh) / 4), 12rem);
+    padding-block: var(--space-2);
+    font-size: max(16px, var(--text-base));
+    overflow-y: auto;
+  }
+  .chat-composer .chat-draft-files {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+  }
+  .chat-draft-files > li {
+    flex-shrink: 0;
+  }
+  .chat-composer .chat-hint[role="status"] {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   /* The microphone and the arrow take turns, as there is room for one. */
   .chat-compose-row:has(.chat-voice) > .chat-send {
