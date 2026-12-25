@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -35,6 +36,7 @@ import {
   Ellipsis,
   Inbox,
   Plus,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -335,7 +337,8 @@ const ProjectRow = memo(function ProjectRow({
                   Archive
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!project.etag}
+                  disabled={!project.etag || connection.disabled}
+                  title={connection.disabled ? "Deleting a project needs a connection" : undefined}
                   onSelect={() => {
                     setChildChoice("promote");
                     setConfirm(true);
@@ -407,7 +410,9 @@ const ProjectRow = memo(function ProjectRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the project and its tasks. This can't be undone.
+              {tasks.cache.isOwnProject(project.url)
+                ? "The project and its tasks go to Trash, where you can restore them for 30 days. If a private copy can't be kept, this can't be undone."
+                : "This deletes the project and its tasks. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {hasChildren && (
@@ -422,6 +427,7 @@ const ProjectRow = memo(function ProjectRow({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              disabled={connection.disabled}
               onClick={() => {
                 void tasks.deleteProject(project, childChoice).then(afterRemoval);
               }}
@@ -764,6 +770,14 @@ export function TasksSidebar() {
             Archived projects
           </Link>
         )}
+        <Link
+          className="tsk-ghost"
+          href="/tasks/trash"
+          aria-current={path === "/tasks/trash" ? "page" : undefined}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          Trash
+        </Link>
         {creating ? (
           <form
             onSubmit={(event) => {

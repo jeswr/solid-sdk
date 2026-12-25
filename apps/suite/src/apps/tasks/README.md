@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Tasks comments
 
@@ -19,8 +20,36 @@ tombstoned threads are hidden; replies retain their anchor, including replies
 created concurrently with deletion. Reply resources can be deleted outright.
 
 Task moves copy comments and replies with remapped targets before deleting the
-source task, then conditionally remove the source comments. Project deletion
-empties the comments container before removing the project stateStore.
+source task, then conditionally remove the source comments.
+
+# Trash
+
+Deleting a task gives you eight seconds to undo it. After that, Tasks checks
+that only you can read `tasks/.trash/` and writes a new copy there before
+removing the task. Offline, the copy goes into the queue first. Tasks checks
+access when it reconnects and waits for the copy before sending the deletion.
+A temporary failure leaves the original on the pod. If the pod refuses the
+copy, is full, cannot keep it private or the copy is too large, Tasks deletes
+the original and tells you that it cannot be recovered from Trash.
+
+Project deletion needs a connection. Tasks takes one copy before marking the
+project for deletion. The mark identifies that copy so an interrupted deletion
+can resume. Until the mark is saved, the tab keeps the copy identifier, the
+original revision and the deletion time for a retry after a reload. These
+details are cleared on success. **Undo** restores a deleted project privately. A new project with
+the same name gets a different address while the original is in Trash.
+Moves, conversions, undoing a creation and Issues do not create Trash entries.
+
+**Restore** recreates the original documents without overwriting changes. A
+project comes back at its old address, registered and private. Share it again
+to give others access. If a task's project has gone or is archived, choose
+another project. The copy determines the new task and comment addresses so
+retrying in that project cannot create duplicates.
+
+Unreadable comments stay in place. **Delete forever** checks the original
+address again before removing any remaining comments. Automatic removal needs
+both the device and the pod to show that more than 30 days have passed. Without
+reliable times from the pod, the copy stays in Trash.
 
 # Task folders
 
@@ -59,6 +88,16 @@ inside a name. Names are matched when the filter runs, so renaming a project or 
 editing the text. Text filters list open tasks only. Dates are read again each day, so one without
 a year means the next one to come; a date in numbers alone is refused, because 3/4 is March to some
 readers and April to others.
+
+`##Work` includes the projects inside Work. `#Work` searches Work alone. For a
+project literally called `#Work`, write `# #Work`. `no time` finds all-day
+tasks and tasks with no date. `created before: -30 days` compares local calendar
+days and excludes the boundary day. A weekday or a date without a year in a
+creation filter means its most recent occurrence. `assigned to: Mira` matches
+a first or full name. **All the words you can use** adds examples to your draft.
+If someone changes or removes a filter while you edit it, **Save as new**
+keeps your draft as a separate filter. Retrying a save after losing the
+reply reuses the same address.
 
 # Quick add names
 

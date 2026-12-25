@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Tasks where the server matters: two people in one project, and changes made offline.
 import { type Locator, type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
@@ -218,6 +219,90 @@ test("Tasks: changes made offline reach the pod on reconnecting", async ({ brows
     await expect(task(page, "Water the beans")).toHaveCount(0);
     await page.goto("/tasks/completed");
     await expect(task(page, "Water the beans")).toBeVisible();
+  } finally {
+    await me.close();
+  }
+});
+
+test("Tasks keeps a deleted task and its comments private and restores them together", async ({
+  browser,
+}) => {
+  test.slow();
+  const me = await signedIn(browser, "Rowan");
+  try {
+    const page = await me.context.newPage();
+    const title = "Collect the keys";
+    const note = "Ask for the spare set too";
+    await openInbox(page);
+    await add(page, title);
+    await settled(page);
+    const row = page.locator("main [data-task-url]").filter({ hasText: title });
+    const original = await row.getAttribute("data-task-url");
+    if (!original) throw new Error("Missing task address");
+    await task(page, title).click();
+    const pane = details(page);
+    await pane.getByRole("textbox", { name: "Comment", exact: true }).fill(note);
+    await pane.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(pane.getByText(note, { exact: true })).toBeVisible();
+    await settled(page);
+
+    // Wait for the actual writes. The row disappears while Undo is still available.
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url() === original || request.url().includes("/tasks/.trash/"))
+        requests.push(`${request.method()} ${request.url()}`);
+    });
+    const copied = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        /\/tasks\/\.trash\/[^/]+\.ttl$/.test(response.url()) &&
+        response.ok(),
+      { timeout: 45_000 },
+    );
+    const removed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" && response.url() === original && response.ok(),
+      { timeout: 45_000 },
+    );
+    await pane.getByRole("button", { name: "Task actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(page.getByText(`Deleted '${title}'`)).toBeVisible();
+    const [copy] = await Promise.all([copied, removed]);
+    expect(await copy.request().headerValue("if-none-match")).toBe("*");
+    const saved = requests.indexOf(`PUT ${copy.url()}`);
+    const deleted = requests.indexOf(`DELETE ${original}`);
+    expect(saved).toBeGreaterThanOrEqual(0);
+    expect(deleted).toBeGreaterThan(saved);
+    // With no validator on the PUT, only a read of the copy can confirm its contents.
+    if (!(await copy.headerValue("etag")))
+      expect(requests.slice(saved + 1, deleted)).toContain(`GET ${copy.url()}`);
+    await settled(page);
+    const visitor = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      // The live harness maps the pod's hostname in the browser.
+      const guest = await visitor.newPage();
+      for (const url of [copy.url(), new URL(".", copy.url()).href]) {
+        const answer = await guest.goto(url);
+        expect([401, 403]).toContain(answer?.status());
+      }
+    } finally {
+      await visitor.close();
+    }
+
+    await page.goto("/tasks/trash");
+    const trash = page.getByRole("region", { name: "Trash", exact: true });
+    const entry = trash.getByRole("listitem").filter({ hasText: title });
+    await expect(entry).toContainText("1 comment");
+    await entry.getByRole("button", { name: `Restore ${title}`, exact: true }).click();
+    await expect(entry).toHaveCount(0);
+    await expect(page.getByText(`Restored '${title}' to Inbox`)).toBeVisible();
+    await settled(page);
+    await openInbox(page);
+    await expect(row).toHaveAttribute("data-task-url", original);
+    await task(page, title).click();
+    await expect(pane.getByText(note, { exact: true })).toBeVisible();
+    await page.goto("/tasks/trash");
+    await expect(trash).toContainText("Trash is empty");
   } finally {
     await me.close();
   }

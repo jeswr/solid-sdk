@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -125,7 +126,10 @@ function DeleteCompletedQuestion({
           {shown !== undefined && shown < count
             ? `This deletes all ${count} completed tasks in ${project.tracker.title ?? "Project"}, not only the ${shown} shown. `
             : `They'll be removed from ${project.tracker.title ?? "Project"}. `}
-          You can undo this for a few seconds.
+          You can undo this for a few seconds.{" "}
+          {tasks.cache.isOwnProject(project.url)
+            ? "Private copies stay in Trash for 30 days."
+            : "After that, this can't be undone."}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

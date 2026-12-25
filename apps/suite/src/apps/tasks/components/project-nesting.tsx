@@ -36,6 +36,7 @@ export function ProjectFamilyConfirmationDialog() {
   const { project, kind, children, projects } = confirmation;
   const action = kind === "archive" ? "Archive" : "Delete";
   const affected = [project, ...projects];
+  const together = children === "cascade" && projects.length > 0;
   return (
     <AlertDialog
       open
@@ -53,7 +54,10 @@ export function ProjectFamilyConfirmationDialog() {
             {affected.length === 1 ? "project" : "projects"}:{" "}
             {affected.map((item) => item.tracker.title ?? "Untitled").join(", ")}.
             {children === "promote" && " Sub-projects will be moved to top level."}
-            {kind === "delete" && " This can't be undone."}
+            {kind === "delete" &&
+              (tasks.cache.isOwnProject(project.url)
+                ? ` ${together ? "They go" : "It goes"} to Trash with ${together ? "their" : "its"} tasks, where you can restore them for 30 days.`
+                : " This can't be undone.")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

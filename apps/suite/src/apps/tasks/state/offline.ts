@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
@@ -11,7 +12,7 @@ import { IssuesTaskStore } from "../lib/issues/store";
 import { ModelError } from "../lib/model/errors";
 import { RdfIO, type Resource } from "../lib/model/io";
 import { DataFactory, NS, node, parse, SCHEMA, serialize } from "../lib/model/rdf";
-import type { TaskStore } from "../lib/model/store";
+import { TaskStore } from "../lib/model/store";
 import {
   createTask,
   type TaskDetails,
@@ -20,6 +21,9 @@ import {
   validateTask,
 } from "../lib/model/task";
 import { TaskTracker } from "../lib/model/tracker";
+import { documentIn, readTrashCopy, trashFolder } from "../lib/model/trash";
+import { confirmedCopy, noCopy, privateTrash } from "../lib/model/trash-store";
+import type { PrivateIndexAccess } from "../lib/model/type-index";
 import { archiveJournalKey } from "./archive-journal";
 import { CACHE_PREFIX, cacheKey, purgeCacheKey, replayStateOnly } from "./offline-cache-key";
 import { forgetSavedDocuments, type SavedDocuments } from "./saved-documents";
@@ -202,12 +206,15 @@ export class TasksOffline {
   // delete never replays before the destination create it depends on has succeeded.
   // The scope belongs to the requests, not to the time: an unrelated edit made while a move runs
   // neither waits for the move nor fails with it (sst-s5i9 F10).
-  readonly ordered = (): { fetch: typeof globalThis.fetch; start: () => void } => {
+  readonly ordered = () => {
     let scope: string[] = [];
+    let deferCopy = false;
     return {
-      fetch: (input, init) => this.send(input, init, scope),
-      start: () => {
+      fetch: ((input, init) => this.send(input, init, scope, deferCopy)) as typeof globalThis.fetch,
+      queued: () => scope.length > 0,
+      start: (queueCopy = false) => {
         scope = [];
+        deferCopy = queueCopy;
       },
     };
   };
@@ -249,6 +256,8 @@ export class TasksOffline {
       wasApplied?: (id: string) => boolean;
       onEnqueue?: () => void;
       onSettled?: (url: string) => void;
+      ensurePrivateTasksAccess?: PrivateIndexAccess;
+      onTrashSkipped?: (title: string, status: number) => void;
     },
   ) {
     this.key = cacheKey(options.webId, options.storageUrl);
@@ -602,16 +611,43 @@ export class TasksOffline {
     return serialize(dataset);
   }
   readonly fetch: typeof fetch = (input, init) => this.send(input, init);
+  /** Restore, purge and project deletion require fresh answers at every step. Do not queue
+   * one of their writes or use a stale read to decide that an address is empty. */
+  readonly connected: typeof fetch = (input, init) => {
+    const url = String(input);
+    if (this.cleared || !this.online()) throw new OfflineRefusal("Reconnect to use Trash");
+    // An offline creation isn't in the pod's folder listing yet. Never take the listing
+    // for a complete project snapshot or delete its folder ahead of that task.
+    const pendingChild =
+      url.endsWith("/") &&
+      url.startsWith(this.projects) &&
+      url !== this.projects &&
+      this.options
+        .outbox()
+        ?.pending()
+        .some((item) => item.guard?.tag === TASKS_REPLAY && item.url.startsWith(url));
+    if (pendingChild || this.waiting(url))
+      throw new OfflineRefusal("Wait for your changes to finish saving");
+    return this.passThrough(input, init, url, init?.method ?? "GET");
+  };
+  private get projects() {
+    return new URL("tasks/projects/", this.options.storageUrl).href;
+  }
   private async send(
     input: Parameters<typeof fetch>[0],
     init: Parameters<typeof fetch>[1],
     scope?: string[],
+    deferCopy = false,
   ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
     const method = init?.method ?? "GET";
     if (this.restoring) await this.restoring;
     const outbox = this.options.outbox();
+    const folder = trashFolder(this.projects);
+    const copy = deferCopy && method === "PUT" && documentIn(url, folder);
+    if (url.startsWith(folder) && !copy) return this.connected(input, init);
+    if (copy && !outbox) throw new OfflineRefusal("Reconnect to put this task in Trash");
     const cached = this.documents.get(url);
     if (method === "GET") {
       const generation = this.changes.get(url);
@@ -680,8 +716,14 @@ export class TasksOffline {
         return this.response(url, cached);
       }
     }
-    if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
+    const directWrite = () => {
+      // A reconnect, lost outbox or evicted source must never let a DELETE overtake
+      // a copy that was just queued. The original is safer left in place.
+      if (deferCopy && scope?.length)
+        throw new OfflineRefusal("Wait for your changes to finish saving");
       return this.passThrough(input, init, url, method);
+    };
+    if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url)) return directWrite();
     // The outbox confines every delivery to this account's storage, so a shared project in another
     // pod can never replay: write it directly online, and refuse offline instead of queueing an
     // entry that would fail permanently (sst-l9od, int10 591-F8).
@@ -696,11 +738,11 @@ export class TasksOffline {
       after === null ? (cached ? await parse(url, cached.body) : null) : await parse(url, after);
     const task = dataset ? new TaskItem(`${url}#it`, dataset, DataFactory) : null;
     const tracker = dataset ? new TaskTracker(`${url}#this`, dataset, DataFactory) : null;
-    if (!task?.isTask && !tracker?.isTracker) return this.passThrough(input, init, url, method);
+    if (!copy && !task?.isTask && !tracker?.isTracker) return directWrite();
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
     // Once a write in this scope is queued, later writes in it queue behind it.
-    if (this.options.online() && !this.waiting(url) && !scope?.length) {
+    if (!copy && this.options.online() && !this.waiting(url) && !scope?.length) {
       try {
         // A view may still hold the synthetic validator of a change that has since replayed;
         // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
@@ -761,11 +803,15 @@ export class TasksOffline {
       body: JSON.stringify(intent),
       contentType: "application/json",
       ...(intent.etag ? { ifMatch: intent.etag } : {}),
-      label: task?.isTask ? (task.title ?? "Task") : (tracker?.title ?? "Project"),
+      label: copy
+        ? "Move to Trash"
+        : task?.isTask
+          ? (task.title ?? "Task")
+          : (tracker?.title ?? "Project"),
       guard: { tag: TASKS_REPLAY, assertions: { url } },
     });
     const etag = `"tasks-offline-${intent.revision}"`;
-    await this.remember(url, after, etag, true);
+    if (!copy) await this.remember(url, after, etag, true);
     scope?.push(queued.id);
     this.options.onEnqueue?.();
     return new Response(null, { status: 204, headers: { ETag: etag } });
@@ -857,6 +903,34 @@ export class TasksOffline {
       throw new Error("Invalid Tasks replay destination");
     let before = intent.before === null ? null : await parse(intent.url, intent.before);
     const after = intent.after === null ? null : await parse(intent.url, intent.after);
+    const folder = trashFolder(this.projects);
+    if (intent.url.startsWith(folder)) {
+      if (
+        before ||
+        !after ||
+        !documentIn(intent.url, folder) ||
+        delivery.purpose === "resolve-both"
+      )
+        throw new Error("Invalid Trash change");
+      const copy = await readTrashCopy(intent.url, after, this.projects);
+      if (copy?.item.kind !== "task") throw new Error("Missing task in Trash");
+      const verify = this.options.ensurePrivateTasksAccess;
+      if (!verify) throw new Error("Couldn't check who can see Trash");
+      const phase = { committed: false };
+      try {
+        await privateTrash(this.io, folder, intent.url, async (target) => {
+          if (!(await verify(target, this.options.webId))) throw new ModelError(403, target);
+        });
+        confirmedCopy(await this.createOnce(intent.url, after, phase));
+      } catch (error) {
+        if (phase.committed || (error instanceof ModelError && [409, 412].includes(error.status)))
+          throw error;
+        // As online, only an explicit refusal releases the dependent delete without a copy.
+        const status = noCopy(error);
+        this.options.onTrashSkipped?.(copy.item.title, status);
+      }
+      return;
+    }
     if (delivery.purpose === "resolve-both") {
       if (!after) throw new Error("A deleted task cannot be copied");
       const data = taskDetails(intent.url, after);
@@ -1034,9 +1108,13 @@ export class TasksOffline {
       throw error;
     }
   };
-  private async createOnce(url: string, dataset: Parameters<RdfIO["write"]>[1]) {
+  private async createOnce(
+    url: string,
+    dataset: Parameters<RdfIO["write"]>[1],
+    phase?: { committed: boolean },
+  ) {
     try {
-      return await this.io.write(url, dataset, { create: true });
+      return await this.io.write(url, dataset, { create: true }, phase);
     } catch (error) {
       if (!(error instanceof ModelError && error.status === 412)) throw error;
       const current = await this.io.read(url);
@@ -1052,13 +1130,15 @@ export class TasksOffline {
  * writes are never queued (see `TasksOffline.direct`).
  */
 export class OfflineTaskStore extends IssuesTaskStore {
+  private readonly connected: TaskStore;
   constructor(
     options: ConstructorParameters<typeof IssuesTaskStore>[0],
     private readonly online: () => boolean,
     private readonly inOrder?: TasksOffline["ordered"],
-    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember">,
+    private readonly saved?: Pick<TasksOffline, "savedMember" | "keepMember" | "connected">,
   ) {
     super(options);
+    this.connected = new TaskStore({ ...options, fetch: saved?.connected ?? options.fetch });
   }
   protected override async savedMember(url: string, modified: number) {
     return this.saved?.savedMember(url, modified);
@@ -1070,10 +1150,22 @@ export class OfflineTaskStore extends IssuesTaskStore {
   protected override ordered() {
     return this.inOrder?.() ?? super.ordered();
   }
+  protected override queueTrash() {
+    return !this.online();
+  }
+  override loadTrash() {
+    return this.connected.loadTrash();
+  }
+  override restoreFromTrash(...args: Parameters<TaskStore["restoreFromTrash"]>) {
+    return this.connected.restoreFromTrash(...args);
+  }
+  override deleteForever(...args: Parameters<TaskStore["deleteForever"]>) {
+    return this.connected.deleteForever(...args);
+  }
   /** A half-queued delete replays task DELETEs after the UI rolled back; refuse before any write. */
   override async deleteProject(...args: Parameters<TaskStore["deleteProject"]>) {
     if (!this.online()) throw new OfflineRefusal("Reconnect to delete this project");
-    return super.deleteProject(...args);
+    return this.connected.deleteProject(...args);
   }
   override async bootstrapInbox(...later: Parameters<TaskStore["bootstrapInbox"]>) {
     if (this.online()) {

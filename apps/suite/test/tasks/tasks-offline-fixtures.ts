@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import type { StorageClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -45,6 +46,7 @@ export async function setupOffline(register = true) {
     online: () => online,
     outbox: () => outbox,
     storage: cacheStorage,
+    ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
   };
   const offline = new TasksOffline(offlineOptions);
   if (register) outbox.registerDelegate(TASKS_REPLAY, offline.replay);
@@ -56,7 +58,7 @@ export async function setupOffline(register = true) {
     typeIndex: false,
     ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
   };
-  const store = new OfflineTaskStore(storeOptions, () => online, offline.ordered);
+  const store = new OfflineTaskStore(storeOptions, () => online, offline.ordered, offline);
   const remote = new TaskStore({ ...storeOptions, fetch: pod.fetch });
   const failures = vi.fn();
   const cache = new TasksCache(store, failures, webId);

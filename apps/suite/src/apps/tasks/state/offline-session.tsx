@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { useOutbox as useDurableOutbox } from "@jeswr/suite-sdk/offline";
 import { toast } from "@jeswr/suite-ui";
@@ -10,9 +11,11 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "../../../shell/session/accounts-context";
 import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useOutboxSession } from "../../../shell/sync/outbox-session";
+import { ensurePrivateTasksAccess } from "./access";
 import { purgeStaleTasksCaches, type Saved, TASKS_REPLAY, TasksOffline } from "./offline";
 import { browserDatabases, SavedDocuments } from "./saved-documents";
 import type { TasksCache } from "./tasks-cache";
+import { notInTrash } from "./trash";
 
 export function useTasksOffline(session: PodSession) {
   const connection = useConnectionState();
@@ -79,10 +82,15 @@ export function useTasksOffline(session: PodSession) {
       TASKS_REPLAY,
       ({ fetch }) =>
         async (delivery, ctx) => {
+          const send: typeof globalThis.fetch = (input, init) =>
+            fetch(input, { ...init, signal: ctx.signal });
           const replay = new TasksOffline({
             webId: session.webId,
             storageUrl: session.storageUrl,
-            fetch: (input, init) => fetch(input, { ...init, signal: ctx.signal }),
+            fetch: send,
+            ensurePrivateTasksAccess: (...target) =>
+              ensurePrivateTasksAccess({ ...session, fetch: send }, ...target),
+            onTrashSkipped: (title, status) => toast.warning(notInTrash(title, status)),
             online: () => true,
             outbox: () => shell.outbox,
             onConfirm: offline.confirm,

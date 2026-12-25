@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { toast } from "@jeswr/suite-ui";
@@ -16,11 +17,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { askWhileSaving } from "@/lib/ask-while-saving";
+import { readAudience } from "@/lib/folder-access";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { onBeforeSwitch } from "../../../shell/session/accounts-provider";
 import { useConnectionState } from "../../../shell/sync/connection-state";
-import { classifyError } from "../lib/model/errors";
+import { classifyError, ModelError } from "../lib/model/errors";
 import { projectFolder } from "../lib/model/rdf";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
@@ -33,6 +35,7 @@ import {
 import { pendingDeletes } from "./actions";
 import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
+import { UNDO_WINDOW } from "./delayed-delete";
 import { failureMessage, OfflineTaskStore } from "./offline";
 import { TasksConflicts, useTasksOffline } from "./offline-session";
 import {
@@ -41,6 +44,7 @@ import {
   useTasksPreferences,
 } from "./preferences";
 import { TasksCache } from "./tasks-cache";
+import { trashAttempts } from "./trash";
 
 export type { NewTask, TaskLoad, TasksSnapshot } from "./tasks-cache";
 export type TasksContextValue = Omit<ReturnType<typeof useTasksValue>["value"], "groupSession"> & {
@@ -62,7 +66,16 @@ function useTasksValue(session: PodSession) {
         storage: session.storageUrl,
         webId: session.webId,
         fetch: offline.fetch,
+        trashAttempts: trashAttempts(session.webId),
         ensurePrivateTasksAccess: (...target) => ensurePrivateTasksAccess(session, ...target),
+        readTrashAudience: async (folder) => {
+          if (session.mode === "demo")
+            return (await ensurePrivateTasksAccess(session, folder, session.webId))
+              ? "owner"
+              : "unknown";
+          const { state } = await readAudience(session, folder);
+          return state === "private" ? "owner" : state === "wider" ? "others" : "unknown";
+        },
         ensurePrivateIndexAccess: (...target) => ensurePrivateIndexAccess(session, ...target),
       },
       offline.online,
@@ -73,14 +86,23 @@ function useTasksValue(session: PodSession) {
       store,
       (error, retry) => {
         toast.error(
-          classifyError(error) === "conflict"
-            ? "Changed elsewhere — refreshed"
-            : failureMessage(error),
+          error instanceof ModelError && error.status === 403
+            ? "You don't have access"
+            : classifyError(error) === "conflict"
+              ? "Changed elsewhere — refreshed"
+              : failureMessage(error),
           { action: { label: "Retry", onClick: retry } },
         );
       },
       session.webId,
-      (message) => toast.info(message),
+      (message, undo) => {
+        if (undo)
+          toast.success(message, {
+            duration: UNDO_WINDOW,
+            action: { label: "Undo", onClick: () => void undo() },
+          });
+        else toast.info(message);
+      },
       archiveJournal(
         archiveJournalKey(session.webId, session.storageUrl),
         localStorageOrUndefined(),
