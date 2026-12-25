@@ -96,7 +96,9 @@ async function setup() {
     save,
     shared,
     failing,
-    know: (value: readonly PicturedNote[] | undefined) => void (notes = value),
+    know: (value: readonly PicturedNote[] | undefined) => {
+      notes = value;
+    },
   };
 }
 beforeEach(() => {
