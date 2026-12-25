@@ -305,15 +305,15 @@ test("a guest downloads the series, replies to every date and changes just one",
 }) => {
   const pod = "https://garden.example/";
   const url = `${pod}events/walk/index.ttl`;
-  const invitation = (minute: string) =>
+  const invitation = (minute: string, timeZone = "Europe/London") =>
     entities.Event.serialize(url, {
-      name: "Thursday walk",
+      name: timeZone === "Europe/London" ? "Thursday walk" : "Tokyo walk",
       organizer: `${pod}profile/card#me`,
       startDate: new Date(`2030-03-21T18:${minute}:00Z`),
       endDate: new Date(`2030-03-21T19:${minute}:00Z`),
-      timeZone: "Europe/London",
+      timeZone,
       repeats: "FREQ=WEEKLY;COUNT=4",
-      skippedDates: [new Date("2030-04-04")],
+      skippedDates: [new Date(timeZone === "Europe/London" ? "2030-04-04" : "2030-04-05")],
       eventStatus: EVENT_STATUS.scheduled,
       visibility: "link",
       publication: "published",
@@ -430,4 +430,21 @@ test("a guest downloads the series, replies to every date and changes just one",
   await day(page, 0).press("ArrowRight");
   await expect(answered("Can't go")).toBeVisible();
   await expect(page.getByLabel("Every date", { exact: true })).toBeChecked();
+  // The host moves the schedule to Tokyo. The date on a reply is the day there,
+  // even though this guest in London still picks Thursday.
+  body = await invitation("30", "Asia/Tokyo");
+  etag = '"three"';
+  await page.reload();
+  await expect(page.getByText(/The schedule follows Tokyo time/)).toBeVisible();
+  await expect(page.getByText(/Every week on Friday/).first()).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await page.getByLabel(/^Only Thursday 28 March/).check();
+  await button(page, "Going").click();
+  await button(page, "Update reply").click();
+  await expect(answered("Going")).toBeVisible();
+  expect(replies[3]?.onDate).toEqual(new Date("2030-03-29"));
+  await page.reload();
+  await expect(answered("Can't go")).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await expect(answered("Going")).toBeVisible();
 });
