@@ -31,7 +31,11 @@ export default defineConfig({
       },
     },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
-    setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    setupFiles: [
+      "test/drive-locks.setup.ts",
+      "test/setup-web-crypto.ts",
+      "test/settle-imports.setup.ts",
+    ],
     // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
     sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).

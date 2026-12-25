@@ -23,7 +23,12 @@ it("writes who is coming as text, one line for each person", () => {
   const going = [reply("Cleo", { additionalGuests: 2, comment: "No nuts,\nplease" }), reply(" ")];
   const groups = [
     { response: RSVP_RESPONSE.yes, label: "Going", verified: going, unverified: [] },
-    { response: RSVP_RESPONSE.no, label: "Can't go", verified: [], unverified: [reply("Tavi"), reply()] },
+    {
+      response: RSVP_RESPONSE.no,
+      label: "Can't go",
+      verified: [],
+      unverified: [reply("Tavi"), reply()],
+    },
     { response: RSVP_RESPONSE.maybe, label: "Maybe", verified: [], unverified: [] },
   ];
   const waiting = [{ displayName: "Maya" }, { webId: "https://sam.example/me" }];
