@@ -24,9 +24,9 @@ export function ShareNote({
   adapter?: SharingAdapter;
 }) {
   const { url, body, revisions } = note;
-  const { notes = [] } = useNotesContext();
-  const all = useRef(notes);
-  all.current = notes;
+  const { notes = [], allRead = true } = useNotesContext();
+  const all = useRef<typeof notes | undefined>(notes);
+  all.current = allRead ? notes : undefined;
   /** What the last look at the pictures said about who can't see them, once there was one. */
   const [looked, setLooked] = useState<{
     unseen: number | undefined;
@@ -46,7 +46,12 @@ export function ShareNote({
       },
       session,
       supplied,
-      () => all.current,
+      () => {
+        // A note missing here may give the same people a picture, so its access is left alone,
+        // and the dialog says that it couldn't be changed.
+        if (!all.current) throw new Error("Not every note could be read.");
+        return all.current;
+      },
     );
     const load = sharing.load.bind(sharing);
     sharing.load = async (...args) => {

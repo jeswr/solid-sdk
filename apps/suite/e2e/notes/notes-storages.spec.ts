@@ -105,6 +105,8 @@ test("this tab's draft for another storage is saved here once and discarded at t
   const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
   /** The page closed while this very tab was writing for the storage it had open then. */
   const wasWriting = async (title: string) => {
+    // Notes gives the tab its id once the app itself has started.
+    await page.waitForFunction(() => sessionStorage.getItem("suite.notes.tab-id"));
     await page.evaluate(
       ([webId, podRoot, title]) => {
         const tabId = sessionStorage.getItem("suite.notes.tab-id");

@@ -601,6 +601,9 @@ export function CaptureBar({ label }: { label?: string }) {
             // back from another window.
             onClick={() => setExpanded(true)}
             onKeyDown={(event) => {
+              // Out of the box, so that the next letter is a shortcut and not the start of a note.
+              if (event.key === "Escape" && !event.nativeEvent.isComposing)
+                return event.currentTarget.blur();
               const altGr = event.getModifierState("AltGraph");
               if (!altGr && (event.ctrlKey || event.metaKey || event.altKey)) return;
               // What is typed goes on into the box, which takes the focus at once.

@@ -27,6 +27,20 @@ async function capture(page: Page, title: string, body: string) {
   await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
 }
 
+// The closed box is where focus returns to. Escape used to leave it there, so the shortcut that
+// came next was typed into a new note.
+test("Escape leaves the new-note box, so shortcuts work again", async ({ page }) => {
+  await page.goto("/notes");
+  await capture(page, "Within reach", "By the keyboard");
+  const box = page.getByRole("textbox", { name: "Take a note", exact: true });
+  await box.focus();
+  await page.keyboard.press("Escape");
+  await expect(box).not.toBeFocused();
+  await page.keyboard.press("j");
+  await expect(page.locator(".notes-card-body:focus")).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "Note text", exact: true })).toHaveCount(0);
+});
+
 test("bulk selection archives and restores notes and the keyboard help pauses shortcuts", async ({
   page,
 }) => {

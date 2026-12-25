@@ -186,9 +186,10 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       }}
     />
   );
+  const session = account?.session;
   // This person's own words may still wait for a note they can't write in, or open, any more.
   const waiting = (closed: boolean) =>
-    account && <KeptWords session={account.session} url={url} closed={closed} />;
+    session && <KeptWords session={session} url={url} closed={closed} />;
   if ("error" in state.result) {
     const { error } = state.result;
     return (
@@ -197,7 +198,7 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
           <p>{error.message}</p>
           {error instanceof PrivateNoteError && error.reason === "private" && consent}
           {error instanceof PrivateNoteError && error.reason === "denied" && (
-            <AskForAccess session={account?.session} url={noteLink(reference, podRoot).url} />
+            <AskForAccess session={session} url={noteLink(reference, podRoot).url} />
           )}
           {error instanceof NotANoteError && (
             <Link href={plainFileHref(noteLink(reference, podRoot).url)}>Open in Drive</Link>

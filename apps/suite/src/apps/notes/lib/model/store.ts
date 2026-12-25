@@ -142,6 +142,10 @@ export class NotesStore {
   private readonly onChanged: NotesStoreOptions["changed"];
   private readonly copies: NoteCopies | undefined;
   private known?: Promise<Map<string, NoteCopy>>;
+  /** Each note as this page last read or saved it. */
+  private readonly seen = new Map<string, StoredNote>();
+  /** Notes that a folder lists and that answered with an error when they were last read. */
+  private readonly unread = new Set<string>();
 
   constructor(options: NotesStoreOptions) {
     this.podRoot = normalizePodBase(options.podRoot);
@@ -179,7 +183,29 @@ export class NotesStore {
     throw new OutOfScopeError(url, this.containers[location ?? "active"]);
   }
 
+  /** Whether the lists read last left out a note that couldn't be read. */
+  get incomplete(): boolean {
+    return this.unread.size > 0;
+  }
+
+  /**
+   * Whichever part of Notes reads a note tells of what others changed in it: the open note is
+   * looked at every few seconds, and the lists may never see the version in between.
+   */
   async read(url: string): Promise<StoredNote | undefined> {
+    const note = await this.readNote(url);
+    this.unread.delete(url);
+    if (!note) return note;
+    const before = this.seen.get(url);
+    // An answer that was overtaken by a later read or save says nothing new.
+    if (before && (before.localGeneration as number) > (note.localGeneration as number))
+      return note;
+    this.seen.set(url, note);
+    if (before) this.onChanged?.(before, note);
+    return note;
+  }
+
+  private async readNote(url: string): Promise<StoredNote | undefined> {
     const location = this.scope(url);
     const localGeneration = ++this.generation;
     let readOnly: boolean | undefined;
@@ -233,9 +259,9 @@ export class NotesStore {
         const stamp = modified < settled ? JSON.stringify([modified, child.size ?? null]) : "";
         const copy = known.get(url);
         if (stamp && copy?.stamp === stamp) return copy.note;
+        if (copy && !this.seen.has(url)) this.seen.set(url, copy.note);
         try {
           const note = await this.read(url);
-          if (note && copy) this.onChanged?.(copy.note, note);
           // Access can change without the note's own time changing.
           if (note && stamp && !note.readOnly) {
             const entry = { url, stamp, note };
@@ -247,6 +273,9 @@ export class NotesStore {
           // A lost connection says nothing about the note: leaving it out would show a list
           // without it, or no notes at all. The caller shows this device's copy instead.
           if (isNetworkFailure(error)) throw error;
+          const { status } = error as { status?: number };
+          // Deleted since the folder was listed; anything else is a note that is there.
+          if (status !== 404 && status !== 410) this.unread.add(url);
           return undefined;
         }
       },
@@ -256,7 +285,12 @@ export class NotesStore {
     const gone = [...known.keys()].filter(
       (url) => isDirectChild(url, container) && !listed.has(url),
     );
-    for (const url of gone) known.delete(url);
+    for (const url of gone) {
+      known.delete(url);
+      this.seen.delete(url);
+    }
+    for (const url of this.unread)
+      if (isDirectChild(url, container) && !listed.has(url)) this.unread.delete(url);
     this.copies?.save(fresh, gone);
     return read.filter((note) => note !== undefined);
   }
@@ -455,6 +489,7 @@ export class NotesStore {
     this.recordOverdueIdentity(note, saved);
     // A save always sends the version it replaces (writeRdf refuses one without).
     this.onSaved?.(note.url, from as string, saved.etag);
+    this.seen.set(saved.url, saved);
     this.onChanged?.(note, saved, input.body);
     return saved;
   }

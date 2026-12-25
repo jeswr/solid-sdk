@@ -100,6 +100,17 @@ it("goes from the title to the text on Enter", async () => {
   expect(document.activeElement).toBe(field("Note text"));
 });
 
+it("lets go of the closed box on Escape, so that the next letter is a shortcut", async () => {
+  await mount(h(CaptureBar));
+  const closed = field<HTMLInputElement>("Take a note");
+  await act(() => closed.focus());
+  await press(closed, "Escape", { isComposing: true });
+  expect(document.activeElement).toBe(closed);
+  await press(closed, "Escape");
+  expect(document.activeElement).toBe(document.body);
+  expect(document.querySelector('[aria-label="Note text"]')).toBeNull();
+});
+
 it("opens on a click, Enter or a typed letter, and not on a shortcut", async () => {
   await mount(h(CaptureBar));
   const closed = () => field<HTMLInputElement>("Take a note");

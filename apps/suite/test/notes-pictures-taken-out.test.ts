@@ -16,6 +16,7 @@ import {
   picturesToClose,
   resumePictures,
   sharePictureOnceSaved,
+  TELL_AFTER,
 } from "../src/apps/notes/state/share-pictures";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapter";
@@ -134,6 +135,101 @@ it("notices a picture that a co-writer or another device took out", async () => 
   expect(await at.readers(src)).toEqual([BOB, CAROL]);
   await at.store.list("active");
   await at.store.list("active");
+  await picturesShared(note.url);
+  expect(await at.readers(src)).toEqual([]);
+});
+
+// The open note took in the co-writer's text, and the list still had one from before the picture.
+// So nothing ever said that the picture had been there, and its readers kept it.
+it("notices a picture that a co-writer took out right after it was added", async () => {
+  const at = await setup();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 120_000 });
+  await at.store.list("active");
+  const { note, src } = await at.shared(BOB);
+  const bob = createNotesStore({ ...at.options, webId: BOB });
+  await bob.save(note, { body: "<p>Plan</p>" }, note.etag);
+  expect(await at.readers(src)).toEqual([BOB]);
+  // What the open note does when it looks at the pod.
+  await at.store.read(note.url);
+  await picturesShared(note.url);
+  expect(await at.readers(src)).toEqual([]);
+});
+
+it("learns nothing from an answer that a later save overtook", async () => {
+  const at = await setup();
+  const { note, src } = await at.shared(BOB);
+  await at.save(note, `<p>Plan 2</p>${img(src)}`);
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const old = createNotesStore({
+    ...at.options,
+    changed: (...args) => notePicturesChanged(at.work, ...args),
+    fetch: async (input, init) => {
+      const response = await at.options.fetch(input, init);
+      if (slow && String(input) === note.url && !init?.method) await late;
+      return response;
+    },
+  });
+  let slow = false;
+  const latest = (await old.read(note.url)) as StoredNote;
+  const plain = await old.save(latest, { body: "<p>Plan</p>" }, latest.etag);
+  await picturesShared(note.url);
+  slow = true;
+  const reading = old.read(note.url);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  slow = false;
+  await old.save(plain, { body: `<p>Plan</p>${img(src)}` }, plain.etag);
+  answer();
+  await reading;
+  await picturesShared(note.url);
+  expect(await at.readers(src)).toEqual([BOB]);
+  expect(localStorage.getItem(KEY)).toBeNull();
+});
+
+// One failed read left the other note out of the list, and its people lost the picture.
+it("knows when a list leaves out a note that couldn't be read", async () => {
+  const at = await setup();
+  const other = await at.store.create({ title: "Other", body: "" });
+  const fresh = createNotesStore(at.options);
+  const answer = (status: number) =>
+    at.setHook((call) => (call.url === other.url ? new Response(null, { status }) : undefined));
+  answer(503);
+  expect(await fresh.list("active")).toEqual([]);
+  expect(fresh.incomplete).toBe(true);
+  // Deleted since it was listed: nothing is missing.
+  answer(404);
+  const later = createNotesStore(at.options);
+  expect(await later.list("active")).toEqual([]);
+  expect(later.incomplete).toBe(false);
+  at.setHook(() => undefined);
+  expect(await fresh.list("active")).toHaveLength(1);
+  expect(fresh.incomplete).toBe(false);
+  // Not listed any more.
+  answer(503);
+  await fresh.list("active");
+  expect(fresh.incomplete).toBe(true);
+  at.setHook(() => undefined);
+  await at.store.trash(other);
+  await fresh.list("active");
+  expect(fresh.incomplete).toBe(false);
+});
+
+it("says that a picture is still open when the other notes stay unread", async () => {
+  const at = await setup();
+  const { note, src } = await at.shared(BOB);
+  at.know(undefined);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await at.store.save(note, { body: "<p>Plan</p>" }, note.etag);
+  await picturesShared(note.url);
+  resumePictures(at.work, () => true);
+  await picturesShared(note.url);
+  expect(toast.error).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(TELL_AFTER);
+  expect(toast.error).toHaveBeenCalledOnce();
+  at.know([]);
+  toast.error.mock.calls[0]?.[1].action.onClick();
   await picturesShared(note.url);
   expect(await at.readers(src)).toEqual([]);
 });

@@ -96,6 +96,25 @@ const failures = {
   close: "People who have the note can still open a picture you took out of it.",
 };
 
+/** How long a picture waits for the other notes to be read before its owner is told. */
+export const TELL_AFTER = 30_000;
+const waiting = new Set<string>();
+/** Says that a picture is still open because some note, which may show it too, can't be read. */
+function tellIfStillOpen(work: PictureWork, at: Pick<PictureTask, "note" | "picture">) {
+  const { session, notes } = work;
+  const key = JSON.stringify([session.webId, at.note, at.picture]);
+  if (waiting.has(key)) return;
+  waiting.add(key);
+  setTimeout(() => {
+    waiting.delete(key);
+    if (session.active?.() === false || notes()) return;
+    if (taskOf(session.webId, at)?.want !== "close") return;
+    toast.error(failures.close, {
+      action: { label: "Try again", onClick: () => start(work, at) },
+    });
+  }, TELL_AFTER);
+}
+
 /** Does what is wanted for one picture, unless something else is wanted when its turn comes. */
 function start(work: PictureWork, at: Pick<PictureTask, "note" | "picture">, saved?: StoredNote) {
   const { session, read, notes } = work;
@@ -115,7 +134,7 @@ function start(work: PictureWork, at: Pick<PictureTask, "note" | "picture">, sav
   const close = async () => {
     const all = notes();
     // Another note may show it to the same people. This is started again when all are known.
-    if (!all) return;
+    if (!all) return tellIfStillOpen(work, at);
     await closeDroppedPicture(
       at.picture,
       at.note,

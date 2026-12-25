@@ -260,10 +260,15 @@ function useNotesValue(session: PodSession) {
     ],
     changes.changes,
   );
-  const allRead = ready && loadedArchived.data !== undefined && loadedTrashed.data !== undefined;
+  // A note that answered with an error is missing from the lists, and may show a picture too.
+  const allRead =
+    ready &&
+    loadedArchived.data !== undefined &&
+    loadedTrashed.data !== undefined &&
+    !store.incomplete;
   picturesRef.current = {
     read: (url) => store.read(url),
-    notes: () => (allRead ? notes : undefined),
+    notes: () => (allRead && !store.incomplete ? notes : undefined),
   };
   useEffect(() => {
     if (allRead) resumePictures(pictures, here);
@@ -460,6 +465,8 @@ function useNotesValue(session: PodSession) {
     archived,
     trashed,
     notes,
+    /** Whether `notes` is every note of this storage: nothing failed or is still loading. */
+    allRead,
     refresh,
     commit,
     mutations,

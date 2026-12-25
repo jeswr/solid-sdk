@@ -1032,3 +1032,28 @@ it("asks the other notes with the same picture before taking it away from someon
   const { people } = await adapter.load(image, new AbortController().signal);
   expect(people.map((person) => person.webId)).not.toContain(bob);
 });
+
+// A note that couldn't be read was taken for one that doesn't exist, and its people lost the picture.
+it("leaves a picture alone, and says so, while some other note can't be read", async () => {
+  const adapter = memory();
+  const bob = "https://pod.example/bob/#me";
+  const image = `${session.storageUrl}notes/media/unknown.png`;
+  mock.context.allRead = false;
+  for (const url of [note.url, image]) await adapter.setPerson(url, bob, "viewer");
+  await mount(
+    h(ShareNote, {
+      note: { ...note, body: `<img src="${image}">` },
+      session,
+      adapter,
+      onClose: vi.fn(),
+    }),
+  );
+  await loaded();
+  await chooseRemove(bob);
+  await vi.waitFor(() => expect(document.querySelector(`li[aria-label="${bob}"]`)).toBeNull());
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toMatch(/image.*(couldn't|could not|can't)/i),
+  );
+  const { people } = await adapter.load(image, new AbortController().signal);
+  expect(people.map((person) => person.webId)).toContain(bob);
+});
