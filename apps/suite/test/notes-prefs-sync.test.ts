@@ -182,6 +182,84 @@ it("merges with what another device wrote, also when that happens during the sav
   await other.close();
 });
 
+/** The document is there already, with one colour in it. */
+async function existing(s: ReturnType<typeof world>) {
+  const me = await s.browser();
+  await quiet();
+  await me.change(colour(b, "red"));
+  await passes();
+  await vi.waitFor(() => expect(me.unsent()).toBe(0));
+  await me.close();
+}
+const held = () => {
+  let release!: () => void;
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { until, release };
+};
+
+// The older answer was taken as the truth: the pin vanished here although the pod had it.
+it("keeps a pin whose save ends while Notes, opened again, is reading the pod", async () => {
+  const s = world();
+  await existing(s);
+  const put = held();
+  const get = held();
+  const me = await s.browser("me", async (url, init, pod) => {
+    if (url !== FILE || init.method !== "PUT") return undefined;
+    await put.until;
+    return pod(url, init);
+  });
+  await quiet();
+  await me.change((prefs) => togglePinned(prefs, a));
+  await me.close();
+  await vi.waitFor(() => expect(me.writes()).toHaveLength(1));
+  let first = true;
+  const again = await s.browser("me", async (url, init, pod) => {
+    if (url !== FILE || init.method || !first) return undefined;
+    first = false;
+    const old = await pod(url, init);
+    await get.until;
+    return old;
+  });
+  await vi.waitFor(() => expect(first).toBe(false));
+  await quiet();
+  put.release();
+  await vi.waitFor(() => expect(me.unsent()).toBe(0));
+  get.release();
+  await passes(60_000);
+  await quiet();
+  expect(again.prefs.pinned).toEqual([a]);
+  await again.close();
+});
+
+it("keeps a pin another window made and saved while this one was reading the pod", async () => {
+  const s = world();
+  await existing(s);
+  const other = await s.browser();
+  await quiet();
+  const get = held();
+  let first = true;
+  const me = await s.browser("me", async (url, init, pod) => {
+    if (url !== FILE || init.method || !first) return undefined;
+    first = false;
+    const old = await pod(url, init);
+    await get.until;
+    return old;
+  });
+  await vi.waitFor(() => expect(first).toBe(false));
+  await quiet();
+  await other.change((prefs) => togglePinned(prefs, a));
+  await passes();
+  await vi.waitFor(() => expect(other.unsent()).toBe(0));
+  get.release();
+  await passes(60_000);
+  await quiet();
+  expect(me.prefs.pinned).toEqual([a]);
+  await me.close();
+  await other.close();
+});
+
 it("asks for the version when the server's answer to a write has none", async () => {
   const s = world();
   const silent: Answer = async (url, init, pod) => {

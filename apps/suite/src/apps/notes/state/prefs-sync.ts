@@ -14,8 +14,10 @@ import {
   adoptChanges,
   type NoteLook,
   reconcile,
+  recordChanges,
   sameLooks,
   settleChanges,
+  someSettled,
 } from "../lib/prefs/changes";
 import { LOOKS_PATH, looksPrefixes, readLooks, withLooks } from "../lib/prefs/file";
 import { loadChanges, loadPreferences, saveChanges, savePreferences } from "./prefs-device";
@@ -61,7 +63,23 @@ export function syncLooks(session: PodSession) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let work = Promise.resolve();
 
+  /**
+   * The document as it is now. Another window, or Notes as it was open before, may save a change
+   * during the read. The answer can be older than that save, while the change no longer counts as
+   * unsent and would be undone here, so the document is then read again.
+   */
   async function read(): Promise<Known> {
+    for (;;) {
+      const prefs = loadPreferences(webId);
+      const unsent = loadChanges(webId, root);
+      const answer = await readOnce();
+      // With what was changed and saved while the answer was on its way.
+      const expected = recordChanges(unsent, prefs, loadPreferences(webId), root, 1);
+      if (!someSettled(expected, loadChanges(webId, root))) return answer;
+    }
+  }
+
+  async function readOnce(): Promise<Known> {
     known = undefined;
     try {
       const { dataset, etag } = await readRdf(url, send);

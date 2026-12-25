@@ -131,6 +131,14 @@ export function settleChanges(changes: LookChanges, sent: LookChanges): LookChan
   return left;
 }
 
+/** Whether the pod has been given something that was waiting in `before` and no longer is in `now`. */
+export const someSettled = (before: LookChanges, now: LookChanges): boolean =>
+  [...before].some(([url, change]) =>
+    (Object.keys(change) as (keyof LookChange)[]).some(
+      (thing) => now.get(url)?.[thing] === undefined,
+    ),
+  );
+
 /** Give the cards in `moving` keys that put them where `order` has them among the others. */
 function placeCards(
   order: readonly string[],
