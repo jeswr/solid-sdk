@@ -72,7 +72,8 @@ export function RepliesPanel({
   const unreadable = state.invalid + state.missed + summary.invalid;
   const title = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<Reply>();
-  const removed = useRef(false);
+  /** Where focus goes when the question closes: its button, until that goes with its reply. */
+  const returnTo = useRef<HTMLElement>(null);
   return (
     <section className="ev-panel" aria-labelledby={`${id}-title`}>
       <div className="ev-panel-heading">
@@ -141,8 +142,8 @@ export function RepliesPanel({
                         checked={index < verified.length}
                         onRemove={
                           onRemove &&
-                          (() => {
-                            removed.current = false;
+                          ((button) => {
+                            returnTo.current = button;
                             setRemoving(reply);
                           })
                         }
@@ -224,10 +225,8 @@ export function RepliesPanel({
       <AlertDialog open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)}>
         <AlertDialogContent
           onCloseAutoFocus={(focus) => {
-            if (!removed.current) return;
-            // The button that opened this goes with its reply.
             focus.preventDefault();
-            title.current?.focus();
+            returnTo.current?.focus();
           }}
         >
           <AlertDialogHeader>
@@ -246,7 +245,7 @@ export function RepliesPanel({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                removed.current = true;
+                returnTo.current = title.current;
                 if (removing) onRemove?.(removing);
               }}
             >
@@ -297,7 +296,7 @@ function Person({
   late: readonly Reply[];
   checked?: boolean;
   answer?: boolean;
-  onRemove?: (() => void) | undefined;
+  onRemove?: ((button: HTMLElement) => void) | undefined;
 }) {
   const name = nameOf(reply);
   const about = [
@@ -325,7 +324,7 @@ function Person({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={`Delete the reply from ${name}`}
-                onClick={onRemove}
+                onClick={(event) => onRemove(event.currentTarget)}
               >
                 <Trash2 size={16} aria-hidden="true" />
               </Button>
