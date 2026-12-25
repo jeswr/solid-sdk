@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Dumbbell, Pencil, Plus, Route, Trash2, Upload } from "lucide-react";
@@ -8,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import { decodeRef, encodeRef } from "@/lib/refs";
+import { appleWorkoutPlace } from "../lib/data/apple-workouts";
 import { deleteOwnWorkout, ownWorkoutId, UnansweredDeleteError } from "../lib/data/own-workouts";
 import {
   metresOf,
@@ -419,7 +421,12 @@ function DeleteWorkout({
     });
   };
   return (
-    <Button variant="outline" disabled={deleting} onClick={() => void remove()}>
+    <Button
+      variant="outline"
+      disabled={deleting}
+      onClick={() => void remove()}
+      aria-describedby={!label && workout.gpx ? "hlt-delete-route" : undefined}
+    >
       <Trash2 size={16} aria-hidden="true" />
       {deleting ? "Deleting…" : (label ?? "Delete")}
     </Button>
@@ -440,6 +447,7 @@ export function WorkoutView({ reference }: { reference: string }) {
   const state = useHealthResource(loader, notEmpty);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   const own = loaded !== null && ownWorkoutId(store, loaded.workout) !== undefined;
+  const apple = loaded && appleWorkoutPlace(store, loaded.workout.iri);
   // Another app's workouts are its to change.
   const mine = own || (loaded !== null && importedId(store, loaded.workout) !== undefined);
   const speed = loaded && speedOf(loaded.workout);
@@ -506,6 +514,11 @@ export function WorkoutView({ reference }: { reference: string }) {
               <WorkoutSheet editing={loaded.workout} onClose={() => setEditing(false)} />
             )}
           </header>
+          {mine && loaded.workout.gpx && (
+            <p className="hlt-muted hlt-small" id="hlt-delete-route">
+              Deleting this workout also removes its route file.
+            </p>
+          )}
           <dl className="hlt-stats hlt-workout-stats">
             {[
               ["Distance", distance(loaded.workout)],
@@ -591,10 +604,16 @@ export function WorkoutView({ reference }: { reference: string }) {
           ) : own ? null : (
             <EmptyState
               title="No route attached"
-              body="This workout has a summary without a recorded route."
+              body={
+                apple
+                  ? "If your Apple Health ZIP has this route, import it again and select “Import the routes”."
+                  : "This workout has a summary without a recorded route."
+              }
               primaryAction={
                 <Button asChild>
-                  <Link href="/health/import">Import a GPX route</Link>
+                  <Link href="/health/import">
+                    {apple ? "Import an Apple Health ZIP" : "Import a GPX route"}
+                  </Link>
                 </Button>
               }
             />

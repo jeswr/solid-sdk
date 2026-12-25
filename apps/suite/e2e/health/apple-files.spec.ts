@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { zipSync } from "fflate";
 import { seedDemoSession } from "../demo-session";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
@@ -40,4 +41,70 @@ test("undoing just the calories keeps the earlier workout", async ({ page }) => 
   await expect(page.getByText("Undid the workout changes from this import.")).toBeFocused();
   await openClimb(page);
   await expect(page.getByText("Calories", { exact: true })).toHaveCount(0);
+});
+
+const routeCount = (page: Page) =>
+  page.evaluate(
+    () =>
+      window.__suiteDemoPod
+        ?.snapshot()
+        .resources.filter(([url]) => url.includes("/workouts/apple-") && url.endsWith("/route.gpx"))
+        .length,
+  );
+
+test("routes require a choice, and follow both import Undo and workout deletion", async ({
+  page,
+}) => {
+  const zip = Buffer.from(
+    zipSync({
+      "apple_health_export/export.xml": Buffer.from(await workoutFile),
+      "apple_health_export/workout-routes/route_2026-10-15_6.12pm.gpx": await readFile(
+        new URL("fixtures/route.gpx", import.meta.url),
+      ),
+    }),
+  );
+  await choose(page, Buffer.from(await workoutFile));
+  await expect(page.getByText(/Choose export.zip to include/)).toBeVisible();
+  await save(page).click();
+  await expect(page.getByText("3 workouts saved.", { exact: true })).toBeVisible();
+  await openClimb(page);
+  await page.getByRole("link", { name: "Import an Apple Health ZIP" }).click();
+  const withRoute = async () => {
+    await choose(page, zip, "export.zip");
+    const routes = page.getByRole("checkbox", { name: "Import the routes" });
+    await expect(routes).toBeVisible();
+    await expect(routes).not.toBeChecked();
+    await expect(routes).toHaveAccessibleDescription(/1 route .*A route can show where you live/);
+    await routes.press("Space");
+    await page
+      .getByRole("button", { name: "Import 1 measurement, 3 workouts and 1 route" })
+      .press("Enter");
+    await expect(page.getByText("1 route attached.", { exact: true })).toBeVisible();
+    await expect.poll(() => routeCount(page)).toBe(1);
+  };
+  await withRoute();
+  await page.getByRole("button", { name: "Undo the workouts" }).click();
+  await expect(page.getByText("Undid the workout changes from this import.")).toBeVisible();
+  await expect.poll(() => routeCount(page)).toBe(0);
+  await withRoute();
+  await openClimb(page);
+  const map = page.getByRole("img", { name: /^Workout route with 4 points/ });
+  await expect(map).toBeVisible();
+  await accessible(page);
+  const remove = page.getByRole("button", { name: "Delete", exact: true });
+  await expect(remove).toHaveAccessibleDescription(
+    "Deleting this workout also removes its route file.",
+  );
+  await remove.press("Enter");
+  const undo = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Deleted “Stair climbing”" })
+    .getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  await expect.poll(() => routeCount(page)).toBe(0);
+  await undo.click();
+  await expect.poll(() => routeCount(page)).toBe(1);
+  await expect(page.getByRole("link", { name: "Stair climbing", exact: true })).toBeVisible();
+  await openClimb(page);
+  await expect(map).toBeVisible();
 });

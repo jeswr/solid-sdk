@@ -37,6 +37,16 @@ const choose = async (file: File) => {
 };
 const exported = async (xml?: string) =>
   new File([xml ?? (await fixture)], "export.xml", { type: "text/xml" });
+const track =
+  '<gpx><trk><trkseg><trkpt lat="43.1" lon="0.5"/><trkpt lat="43.2" lon="0.6"/></trkseg></trk></gpx>';
+const zipped = async (route = track) => {
+  const text = new TextEncoder();
+  const bytes = zipSync({
+    "apple_health_export/export.xml": text.encode(await fixture),
+    "apple_health_export/workout-routes/route_2026-10-15_6.12pm.gpx": text.encode(route),
+  });
+  return new File([bytes as Uint8Array<ArrayBuffer>], "export.zip", { lastModified: 5 });
+};
 const BOTH = "Import 1 measurement and 3 workouts";
 const box = (name: string) => {
   const label = [...document.querySelectorAll("label")].find((one) => one.textContent === name);
@@ -48,6 +58,87 @@ const press = async (name: string) => {
   await click(control(name));
 };
 const ready = (name: string) => eventually(() => control(name));
+
+it("asks separately on every ZIP, names the location risk and amount, and can undo only the new link", async () => {
+  const { store, pod, show } = await healthUi("https://apple-roads.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await exported());
+  await ready(BOTH);
+  expect(host.textContent).toContain("Choose export.zip");
+  expect(box("Import the routes")).toBeUndefined();
+  await choose(await zipped());
+  await ready(BOTH);
+  expect(box("Import the routes").checked).toBe(false);
+  expect(host.textContent).toContain("A route can show where you live.");
+  expect(host.textContent).toContain(`1 route · ${track.length} bytes`);
+  await click(box("Import the routes"));
+  await click(box("Import the workouts"));
+  expect(box("Import the routes")).toBeUndefined();
+  await click(box("Import the workouts"));
+  expect(box("Import the routes").checked).toBe(false);
+  await click(control(BOTH));
+  await says(host, "3 workouts saved.");
+  const before = await store.loadWorkouts();
+  expect(before.every((workout) => !workout.gpx)).toBe(true);
+  const { host: detail, unmount: close } = await show(
+    h(WorkoutView, { reference: encodeRef(before[0]?.iri as string) }),
+  );
+  await says(detail, "Import an Apple Health ZIP");
+  await close();
+  await choose(await zipped());
+  await ready(BOTH);
+  await click(box("Import the routes"));
+  await click(control("Import 1 measurement, 3 workouts and 1 route"));
+  await says(host, "1 route attached.");
+  const route = (await store.loadWorkouts()).find((workout) => !!workout.gpx)?.gpx as string;
+  expect(pod.has(route)).toBe(true);
+  await press("Undo the workouts");
+  await says(host, "Undid the workout changes from this import.");
+  expect(await store.loadWorkouts()).toEqual(before);
+  expect(pod.has(route)).toBe(false);
+  await choose(await zipped());
+  await ready(BOTH);
+  expect(box("Import the routes").checked).toBe(false);
+  await unmount();
+});
+
+it("counts a broken route without dropping the workout", async () => {
+  const { store, show } = await healthUi("https://apple-broken-road.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await zipped("<gpx/>"));
+  await ready(BOTH);
+  await click(box("Import the routes"));
+  await click(control("Import 1 measurement, 3 workouts and 1 route"));
+  await says(host, "1 route left out.");
+  expect(await store.loadWorkouts()).toHaveLength(3);
+  await unmount();
+});
+
+it("explains recovery and offers Undo if a route landed but the year's entry failed", async () => {
+  let refuse = true;
+  let file = "";
+  const { show, pod } = await healthUi(
+    "https://apple-interrupted.test/",
+    (inner) => async (input, init) => {
+      if (init?.method === "PUT" && String(input).endsWith("route.gpx")) file = String(input);
+      if (refuse && init?.method === "PUT" && String(input).endsWith("apple-2026.ttl"))
+        return new Response(null, { status: 503 });
+      return inner(input, init);
+    },
+  );
+  const { host, unmount } = await show(h(ImportView));
+  await choose(await zipped());
+  await ready(BOTH);
+  await click(box("Import the routes"));
+  await click(control("Import 1 measurement, 3 workouts and 1 route"));
+  await says(host, "Route files may already be in your pod.");
+  expect(pod.has(file)).toBe(true);
+  refuse = false;
+  await click(control("Undo the workouts"));
+  await says(host, "Removed the workouts from this import.");
+  expect(pod.has(file)).toBe(false);
+  await unmount();
+});
 
 it("shows the workouts of an export, saves them or not, and undoes them", async () => {
   const { store, show } = await healthUi("https://apple-ui.test/");
@@ -380,6 +471,11 @@ it("draws progress now and then, and announces it far less often", async () => {
   expect(host.querySelector("progress")?.value).toBeCloseTo(0.375);
   await act(async () => vi.advanceTimersByTime(10_000));
   expect(said()).toBe("1,000 of 4,000 measurements done · 1,000 of 2,000 MB read");
+  await act(async () => bar?.start({ bytes: 0, size: 0, routeCount: 18 }));
+  await act(async () => bar?.update({ routesDone: 6 }));
+  expect(host.querySelector("progress")?.value).toBeCloseTo(1 / 3);
+  await act(async () => vi.advanceTimersByTime(10_000));
+  expect(said()).toBe("6 of 18 routes checked");
   await unmount();
   vi.useRealTimers();
 });

@@ -57,7 +57,7 @@ const workoutsIn = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? "workout" : "workouts"}`;
 /** The same for workouts, with how many were saved. */
 export function WorkoutOutcome({
-  workouts: { read, written, updated, known, leftOut, tooMany },
+  workouts: { read, written, updated, known, leftOut, tooMany, routes },
 }: {
   workouts: WorkoutProgress;
 }) {
@@ -65,6 +65,23 @@ export function WorkoutOutcome({
   return (
     <>
       <p>{workoutsIn(written)} saved.</p>
+      {routes.linked > 0 && (
+        <p>
+          {routes.linked.toLocaleString()} {routes.linked === 1 ? "route" : "routes"} attached.
+        </p>
+      )}
+      {routes.known > 0 && (
+        <p>
+          {routes.known.toLocaleString()} {routes.known === 1 ? "route" : "routes"} already
+          attached.
+        </p>
+      )}
+      {routes.leftOut > 0 && (
+        <p>
+          {routes.leftOut.toLocaleString()} {routes.leftOut === 1 ? "route" : "routes"} left out.
+          Health can attach one readable route per workout.
+        </p>
+      )}
       {updated > 0 && (
         <p>
           Updated {updated.toLocaleString()} earlier {updated === 1 ? "workout" : "workouts"}.

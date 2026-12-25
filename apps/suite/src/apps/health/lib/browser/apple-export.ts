@@ -154,7 +154,11 @@ async function readRoute(zip: Blob, start: number, entry: Entry): Promise<string
 /** List the directory once. Do not read any GPX until the person chooses to import routes. */
 export async function openAppleExport(file: File): Promise<AppleExport> {
   if (!/\.zip$/i.test(file.name))
-    return { chunks: (onRead = () => {}) => chunks(counted(file, onRead)) };
+    return {
+      chunks: async function* (onRead = () => {}) {
+        yield* chunks(counted(file, onRead));
+      },
+    };
   const tail = await viewOf(file, Math.max(0, file.size - END_BYTES - COMMENT_BYTES), file.size);
   let end = tail.byteLength - END_BYTES;
   while (
