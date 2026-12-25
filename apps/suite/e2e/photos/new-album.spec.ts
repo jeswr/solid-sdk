@@ -30,6 +30,30 @@ test("photos go in a new album by typing its name, and one message opens it", as
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "2");
 });
 
+// The dialog's field was switched off while it saved, and keys went to the page behind it.
+test("c uploads from the page, and types a letter while an album is being named", async ({
+  page,
+}) => {
+  await page.goto("/photos/albums");
+  await expect(page.getByRole("link", { name: /^Ghent trip/ })).toBeVisible({ timeout: 30_000 });
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("c");
+  await chooser;
+  let again = false;
+  page.on("filechooser", () => {
+    again = true;
+  });
+  await page.getByRole("button", { name: "New album", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Album name" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("cc");
+  await expect(field).toHaveValue("cc");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "New album", exact: true })).toBeFocused();
+  expect(again).toBe(false);
+});
+
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true, isMobile: true });
   // An unseen tick box took taps there.

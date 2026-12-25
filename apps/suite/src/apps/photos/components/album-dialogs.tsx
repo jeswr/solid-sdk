@@ -70,8 +70,8 @@ export function AlbumDialog({
   const naming = createOnly || creating || !albums.length;
   // The button that was pressed is gone, so the only field takes its place.
   useLayoutEffect(() => {
-    if (creating) field.current?.focus();
-  }, [creating]);
+    if (creating || error) field.current?.focus();
+  }, [creating, error]);
   async function save(work: () => Promise<string | undefined>, saved: string) {
     setBusy(true);
     setError(false);
@@ -121,6 +121,7 @@ export function AlbumDialog({
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              if (busy) return;
               void save(() => photos.newAlbum(name.trim(), refs), `Added to ${name.trim()}`);
             }}
           >
@@ -128,13 +129,14 @@ export function AlbumDialog({
               Album name
               <Input
                 ref={field}
+                // Read-only rather than disabled, so that the keyboard stays here while it is saved.
+                readOnly={busy}
                 id="pho-album-name"
                 value={name}
                 required
                 maxLength={100}
                 autoComplete="off"
                 onChange={(event) => setName(event.target.value)}
-                disabled={busy}
               />
             </label>
             {error && <p role="alert">Couldn't save the album. Please try again.</p>}

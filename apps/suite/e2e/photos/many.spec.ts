@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
 
@@ -212,17 +212,22 @@ test("a message stands above the uploads on a phone", async ({ page }) => {
     .click();
   const message = page.locator("[data-sonner-toast]", { hasText: "Added to Ghent trip" });
   await expect(message).toBeVisible();
+  const above = (part: Locator) =>
+    expect
+      .poll(async () => {
+        const [said, dock] = await Promise.all([part.boundingBox(), panel.boundingBox()]);
+        return !!said && !!dock && said.y + said.height <= dock.y;
+      })
+      .toBe(true);
+  await above(message);
+  // What is said without a button stands there too.
+  await message.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Ghent trip" })).toBeVisible();
+  await page.getByRole("button", { name: "Actions for Belfry in Ghent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remove from album", exact: true }).click();
   const status = page.locator(".pho-save-status");
-  await expect(status).toHaveText("Added to Ghent trip");
-  await expect
-    .poll(async () => {
-      const [toast, said, dock] = await Promise.all(
-        [message, status, panel].map((part) => part.boundingBox()),
-      );
-      if (!toast || !said || !dock) return false;
-      return toast.y + toast.height <= dock.y && said.y + said.height <= dock.y;
-    })
-    .toBe(true);
+  await expect(status).toHaveText("Photo removed from album");
+  await above(status);
 });
 
 test("shares several photos together, as a new album", async ({ page }) => {

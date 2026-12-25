@@ -165,11 +165,6 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
   const [reading, setReading] = useState<{ read: number; total: number }>();
   const [saving, setSaving] = useState(false);
   const [announcement, announce] = useState("");
-  useEffect(() => {
-    if (!announcement) return;
-    const timer = setTimeout(announce, 6_000, "");
-    return () => clearTimeout(timer);
-  }, [announcement]);
   const [failure, setFailure] = useState<ErrorCategory>("unreachable");
   /** "Deleting 12 of 80", while many photos are changed one by one. */
   const [counted, setCounted] = useState("");
@@ -983,6 +978,13 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
     },
     [io, run, editAlbum, newAlbum, refresh, verifyDestination, confirmWrite],
   );
+  // Progress is shown in the same place, so the message's time starts once that has ended.
+  const said = !saving && !accessProgress && announcement;
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(announce, 6_000, "");
+    return () => clearTimeout(timer);
+  }, [said]);
   return {
     ...snapshot,
     status,
