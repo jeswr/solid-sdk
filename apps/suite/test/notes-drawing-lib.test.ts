@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { crc32, deflateSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { drawn, redone, startHistory, undone } from "../src/apps/notes/lib/drawing/history";
@@ -76,6 +77,25 @@ it("keeps a drawing in its own picture and finds the same strokes there", async 
   }
   expect(names).toEqual(["IHDR", "tEXt", "IDAT", "IEND"]);
   await expect(withStrokes(new Blob(["no picture"]), given)).rejects.toThrow("Not a PNG");
+  await expect(withStrokes(new Blob([new Uint8Array(50)]), given)).rejects.toThrow("Not a PNG");
+  await expect(withStrokes(file(new Uint8Array(DRAWING_BYTES)), given)).rejects.toThrow(
+    "Drawing too large",
+  );
+});
+
+it("reads only the header and stroke data, leaving the pixels in the blob", async () => {
+  const drawingData = drawing(line(32));
+  const protect = (image: Blob) =>
+    Object.defineProperty(image, "arrayBuffer", {
+      value: () => {
+        throw new Error("Read every pixel");
+      },
+    });
+  const original = protect(file());
+  expect(await isDrawing(original)).toBe(false);
+  const written = protect(await withStrokes(original, drawingData));
+  expect(await isDrawing(written)).toBe(true);
+  expect(await strokesIn(written)).toEqual(drawingData);
 });
 
 it("takes any other file for a plain picture", async () => {
@@ -98,8 +118,16 @@ it("takes any other file for a plain picture", async () => {
     return new Blob([copy], { type: "image/png" });
   };
   expect(await strokesIn(new Blob([bytes], { type: "image/png" }))).toBeDefined();
+  // A cut-off upload might end in the length field itself, or just after the strokes.
+  for (const at of [33, 34, 35, 36, 37, bytes.length - 1])
+    await none(new Blob([bytes.slice(0, at)], { type: "image/png" }));
+  await none(changed(12, 0x41));
+  await none(changed(29, 0));
   await none(changed(33, 0xff));
   await none(changed(70, 0x20));
+  await none(file(says(" ".repeat(2 * 1024 * 1024 + 1))));
+  expect(await isDrawing(changed(0, 0))).toBe(false);
+  expect(await isDrawing(new Blob([bytes.slice(0, 63)], { type: "image/png" }))).toBe(false);
 });
 
 it("refuses strokes that Notes could not have written", () => {
@@ -113,6 +141,7 @@ it("refuses strokes that Notes could not have written", () => {
     stored({ w: 0 }),
     stored({ h: DRAWING_LIMITS.side + 1 }),
     stored({ s: [] }),
+    stored({ s: "not strokes" }),
     stored({ s: many(DRAWING_LIMITS.strokes + 1, { t: "pen", c: "#202124", w: 1, p: [1, 2] }) }),
     stored({ more: 1 }),
     stored({}, { t: "eraser" }),
@@ -121,6 +150,8 @@ it("refuses strokes that Notes could not have written", () => {
     stored({}, { w: 1000 }),
     stored({}, { w: null }),
     stored({}, { p: [] }),
+    stored({}, { p: null }),
+    stored({}, { p: "12" }),
     stored({}, { p: [1, 2, 3] }),
     stored({}, { p: [1, 2.5] }),
     stored({}, { p: [1, -2] }),
@@ -129,6 +160,9 @@ it("refuses strokes that Notes could not have written", () => {
     stored({}, { p: many(DRAWING_LIMITS.strokePoints * 2 + 2, 1) }),
     stored({}, { f: [1] }),
     stored({}, { f: [1, 101] }),
+    stored({}, { f: ["100", 0] }),
+    stored({}, { f: null }),
+    stored({}, { f: many(DRAWING_LIMITS.strokePoints + 1, 1) }),
     stored({}, { id: "x" }),
     `${stored()}${" ".repeat(2 * 1024 * 1024)}`,
   ])

@@ -754,3 +754,41 @@ it("closes a picture taken out of a shared note, also one that an earlier page l
   await mount(s.render());
   await vi.waitFor(async () => expect(await access(src)).toEqual([]));
 });
+
+it.each([
+  "Back",
+  "Close",
+])("restores the list scroll offset on %s, including after following another note", async (how) => {
+  navigation.pathname = "/notes/search";
+  navigation.query = new URLSearchParams("q=coast");
+  const s = await fixture(h("main", { id: "main-content" }, h("button", null, "Coast")));
+  const main = s.ui.host.querySelector("main") as HTMLElement;
+  const first = main.querySelector("button") as HTMLButtonElement;
+  main.scrollTop = 2456;
+  const open = async (id: string) => {
+    const url = `https://notes.example/notes/${id}.ttl`;
+    await act(() => s.value.openNote({ url } as StoredNote, first));
+    navigation.pathname = `/notes/n/${encodeRef(url)}`;
+    navigation.query = new URLSearchParams();
+    await s.ui.render(s.render());
+  };
+  await open("one");
+  main.scrollTop = 0;
+  await open("two");
+  if (how === "Close") {
+    await act(() => s.value.closeNote());
+    expect(navigation.push).toHaveBeenLastCalledWith("/notes/search?q=coast", { scroll: false });
+  }
+  navigation.pathname = "/notes/search";
+  navigation.query = new URLSearchParams("q=coast");
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(2456);
+  main.scrollTop = 780;
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(780);
+  await open("three");
+  main.scrollTop = 0;
+  navigation.pathname = "/notes/archive";
+  await s.ui.render(s.render());
+  expect(main.scrollTop).toBe(0);
+});

@@ -13,6 +13,7 @@ import {
   useContext,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -283,6 +284,19 @@ function useNotesValue(session: PodSession) {
   const query = useSearchParams().toString();
   const opener = useRef<HTMLElement | null>(null);
   const pendingFrom = useRef<string | undefined>(undefined);
+  const listHref = `${pathname}${query ? `?${query}` : ""}`;
+  const place = useRef<{ href: string; top: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const saved = place.current;
+    if (!saved || pathname.startsWith("/notes/n/")) return;
+    place.current = undefined;
+    if (saved.href !== listHref) return;
+    const main = document.getElementById("main-content");
+    if (!main) return;
+    // This scroller belongs to the shell, outside the dialog portal. The list has kept
+    // its loaded cards, so it can return to the same offset before the next paint.
+    main.scrollTop = saved.top;
+  }, [listHref, pathname]);
   const [extraLabels, setExtraLabels] = useState<string[]>([]);
   const labelsKey = `suite.notes.labels.${session.webId}`;
   useEffect(() => {
@@ -317,14 +331,20 @@ function useNotesValue(session: PodSession) {
     }
   }, [pathname]);
   const openNote = (note: StoredNote, element: HTMLElement) => {
-    opener.current = element;
-    pendingFrom.current = `${pathname}${query ? `?${query}` : ""}`;
+    if (!pathname.startsWith("/notes/n/")) {
+      opener.current = element;
+      place.current = {
+        href: listHref,
+        top: document.getElementById("main-content")?.scrollTop ?? 0,
+      };
+    }
+    pendingFrom.current = place.current?.href ?? "/notes";
     router.push(`/notes/n/${encodeRef(note.url)}`, { scroll: false });
   };
   /** The list an open note was opened from. */
   const cameFrom = (): unknown => pendingFrom.current ?? history.state?.from;
   const closeNote = () => {
-    const from: unknown = history.state?.from;
+    const from: unknown = cameFrom() ?? place.current?.href;
     router.push(
       typeof from === "string" &&
         /^\/notes(?:\/(?:archive|trash|search|reminders|shared|label\/[^/?#]+))?(?:\?[^#]*)?$/.test(

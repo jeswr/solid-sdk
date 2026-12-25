@@ -9,7 +9,7 @@ import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem } from "../editor/checklist";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { syncBody } from "../editor/sync-body";
 import { noticesFetch } from "../lib/live-note";
 import { createNotesStore, type StoredNote } from "../lib/model/store";
@@ -87,7 +87,7 @@ export function SharedNoteEditor({
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      ...notesExtensions(
+      ...noteViewExtensions(
         images ?? ("publicFetch" in session ? session.publicFetch : session.fetch),
         ownerRoot,
       ).map((extension) =>

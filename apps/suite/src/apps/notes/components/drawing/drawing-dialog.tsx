@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { SCENE_HIGHLIGHTS, SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import {
@@ -93,9 +94,11 @@ export function DrawingDialog({
       const file = changed ? await drawingFile({ ...paper, strokes }) : undefined;
       await onSave(file, description.trim() || UNDESCRIBED);
       onClose();
-    } catch {
+    } catch (error) {
       setProblem(
-        "Couldn't save your drawing. It is still here: check your connection and try again.",
+        (error as { status?: number } | null)?.status === 403
+          ? "You don't have access. Your drawing is still here."
+          : "Couldn't save your drawing. It’s still here. Try again.",
       );
       setBusy(false);
     }
@@ -104,12 +107,14 @@ export function DrawingDialog({
   return (
     <Dialog
       open
+      backLayer
       onOpenChange={(open) => {
         if (!open && !busy) close();
       }}
     >
       <DialogContent
         className="notes-drawing"
+        data-undo-scope="native"
         showCloseButton={false}
         // A hand that slips off the paper must not close it.
         onInteractOutside={(event) => event.preventDefault()}
@@ -164,7 +169,7 @@ export function DrawingDialog({
           >
             <Trash2 size={18} aria-hidden="true" />
           </IconButton>
-          <Button disabled={busy || !strokes.length} onClick={() => void save()}>
+          <Button disabled={busy || !strokes.length || !paper} onClick={() => void save()}>
             {busy ? "Saving…" : "Done"}
           </Button>
         </div>

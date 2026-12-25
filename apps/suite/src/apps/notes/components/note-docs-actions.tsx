@@ -37,6 +37,7 @@ export function NoteDocsActions({
   disabled,
   run,
   onCopied,
+  recordings = false,
   children,
   open,
   onOpenChange,
@@ -46,6 +47,8 @@ export function NoteDocsActions({
   disabled: boolean;
   run: (work: (saved: StoredNote) => Promise<void>) => unknown;
   onCopied?: () => void;
+  /** The note has recordings, which Docs can't play: they stay behind. */
+  recordings?: boolean;
   children?: ReactNode;
   /** Let the host own the single "More note actions" menu's open state, trigger and focus return. */
   open?: boolean;
@@ -126,7 +129,10 @@ export function NoteDocsActions({
         }
         const href = `/docs/d/${encodeRef(document.url)}`;
         if (mode === "copy") {
-          toast.success("Copied to Docs", { action: <Link href={href}>Open document</Link> });
+          toast.success(
+            recordings ? "Copied to Docs. Recordings stay in Notes." : "Copied to Docs",
+            { action: <Link href={href}>Open document</Link> },
+          );
           onCopied?.();
         } else router.push(href);
       }),
@@ -175,7 +181,7 @@ export function NoteDocsActions({
       {confirmMove && (
         <ConfirmDialog
           title="Move to Docs?"
-          description="This note moves to Trash in Notes, and you can restore it from there."
+          description={`This note moves to Trash in Notes, and you can restore it from there.${recordings ? " Recordings stay in Notes and will be deleted with the note after 30 days. Choose Copy to Docs to keep them." : ""}`}
           close={() => setConfirmMove(false)}
           confirm={() => convert("move")}
         />

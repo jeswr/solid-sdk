@@ -86,6 +86,9 @@ beforeEach(() => {
   mocks.online = true;
   localStorage.clear();
   mocks.context = {
+    active: {},
+    archived: {},
+    trashed: {},
     labels: [],
     create: vi.fn(async () => ({})),
     store: { uploadImage: vi.fn(async (file: File) => `https://pod.example/media/${file.name}`) },
@@ -256,6 +259,8 @@ it("continues a typed list on Enter and ends it on an empty item", async () => {
     { title: "", body: "<ul><li><p>milk</p></li></ul>", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await ui.unmount();
 });
@@ -331,6 +336,8 @@ it("splits, nests, moves and removes items from the keyboard, and saves the nest
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -399,6 +406,8 @@ it("adds images by paste, drop and button, with a description, and saves them", 
   await act(() => root.dispatchEvent(transfer("paste", [png("b.png")])));
   await fill("Description of image 2", "A bird");
   expect(document.querySelectorAll(".notes-capture-images img")).toHaveLength(2);
+  const notice = button("Remove image 1").getAttribute("aria-describedby");
+  expect(notice && document.getElementById(notice)?.textContent).toContain("can't be undone");
   await click(button("Remove image 1"));
   // Copied text that carries a picture of itself is text.
   const both = transfer("paste", [png()], "text");
@@ -413,6 +422,8 @@ it("adds images by paste, drop and button, with a description, and saves them", 
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await ui.unmount();
 });
@@ -473,6 +484,8 @@ it("waits for an image on its way, and keeps the typed text if the page goes fir
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -529,6 +542,8 @@ it("brings back a checklist's levels and images after a failed save", async () =
     expect.objectContaining({ body: expect.stringContaining("bird.png") }),
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -552,9 +567,13 @@ it("keeps an image on this device without a connection, and gives it to the note
   await take(png());
   await fill("Description of image 1", "Receipt");
   await click(button("Close"));
-  expect(create()).toHaveBeenCalledWith({ title: "", body: "", labels: [] }, false, "default", [
-    { id: "kept-1", alt: "Receipt" },
-  ]);
+  expect(create()).toHaveBeenCalledWith(
+    { title: "", body: "", labels: [] },
+    false,
+    "default",
+    [{ id: "kept-1", alt: "Receipt" }],
+    expect.any(String),
+  );
   expect((mocks.context.store as { uploadImage: unknown }).uploadImage).not.toHaveBeenCalled();
   await take(png());
   await click(button("Remove image 1"));
@@ -653,4 +672,41 @@ it("keeps the note and closes when Back is pressed", async () => {
   expect(document.querySelector(".notes-capture-collapsed")).not.toBeNull();
   expect(back).toBeUndefined();
   await ui.unmount();
+});
+
+it("opens the phone's photo picker in one tap, keeps Drive available and preserves a cancelled draft", async () => {
+  const before = globalThis.matchMedia;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...window.matchMedia(query),
+    matches: query.includes("pointer: coarse"),
+  }));
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  try {
+    const ui = await mount(h(CaptureBar));
+    const input = field<HTMLInputElement>("Choose images");
+    const open = vi.spyOn(input, "click");
+    expect(input.getAttribute("capture")).toBeNull();
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(true);
+    await click(button("Add image"));
+    expect(open).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+    await act(() => field("Take a note").click());
+    await fill("Note text", "First words");
+    await click(button("Add image"));
+    expect(open).toHaveBeenCalledTimes(2);
+    await act(() => input.dispatchEvent(new Event("cancel")));
+    expect(create()).not.toHaveBeenCalled();
+    expect(field<HTMLTextAreaElement>("Note text").value).toBe("First words");
+    expect(button("Close").closest("[data-form-actions]")).not.toBeNull();
+    await click(button("Choose from Drive or Photos"));
+    expect(host).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ give: "files", multiple: true }),
+    );
+    await ui.unmount();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", before);
+  }
 });

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY GPT-6.3 Astra
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
@@ -134,6 +135,33 @@ async function fixture() {
 }
 const deletes = (http: ReturnType<typeof vi.fn<typeof fetch>>) =>
   http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+
+it("keeps a recording in use, a recent one and one added to a note during review", async () => {
+  const { store, pod, http, put, putAt, addNote, override } = await fixture();
+  const inUse = `${MEDIA}walk.webm`;
+  const recent = `${MEDIA}park.m4a`;
+  const saved = `${MEDIA}sea.ogg`;
+  await put(inUse, "footsteps", "audio/webm");
+  await putAt(DAY, recent, "song", "audio/mp4");
+  await put(saved, "waves", "audio/ogg");
+  await addNote(`${POD}notes/archive/footpath.ttl`, img(inUse));
+  override.mockImplementation(async (url, init) =>
+    url === saved && init?.method === "HEAD" ? new Response(null, { status: 403 }) : undefined,
+  );
+  await expect(store.imageCleanup.scan()).rejects.toThrow(
+    "You don't have access. A recording could not be checked.",
+  );
+  expect(deletes(http)).toEqual([]);
+  override.mockReset();
+  const plan = await store.imageCleanup.scan();
+  expect(plan.hasRecordings).toBe(true);
+  expect(plan.recent).toBe(1);
+  expect(plan.images.map(({ url }) => url).sort()).toEqual([IMAGE, saved].sort());
+  await addNote(`${POD}notes/shore.ttl`, img(saved));
+  expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 1, kept: 1, failed: 0 });
+  expect(deletes(http).map(([url]) => url)).toEqual([IMAGE]);
+  for (const src of [inUse, recent, saved]) expect((await pod.fetch(src)).ok).toBe(true);
+});
 
 it("dry-runs count/size without mutations, then conditionally deletes an unreferenced image", async () => {
   const { store, http } = await fixture();
@@ -324,6 +352,7 @@ it("fails a dry-run if image metadata cannot be read", async () => {
     init?.method === "HEAD" ? new Response(null, { status: 403 }) : undefined,
   );
   await expect(store.imageCleanup.scan()).rejects.toThrow("image could not be checked");
+  await expect(store.imageCleanup.scan()).rejects.toThrow("You don't have access");
 });
 
 it.each([
@@ -473,6 +502,7 @@ it.each([
     kept: 1,
     failed: 1,
     stopped: "failed",
+    ...(failure === 403 ? { denied: true } : {}),
   });
   expect(deletes(http).map(([url]) => url)).toEqual([deleted?.url, failed?.url]);
 });
@@ -762,7 +792,12 @@ it("keeps the image when the pre-delete HEAD fails", async () => {
   override.mockImplementation(async (url, init) =>
     url === IMAGE && init?.method === "HEAD" ? new Response(null, { status: 403 }) : undefined,
   );
-  expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 0, kept: 1, failed: 0 });
+  expect(await store.imageCleanup.delete(plan)).toEqual({
+    deleted: 0,
+    kept: 1,
+    failed: 0,
+    denied: true,
+  });
   expect(http).toHaveBeenCalledWith(IMAGE, expect.objectContaining({ method: "HEAD" }));
   expect(deletes(http)).toEqual([]);
 });
@@ -1064,6 +1099,7 @@ it.each([
     url === `${POD}${path}` ? new Response(null, { status: 403 }) : undefined,
   );
   await expect(store.imageCleanup.scan()).rejects.toThrow(message);
+  await expect(store.imageCleanup.scan()).rejects.toThrow("You don't have access");
   override.mockImplementation(async (url) =>
     url === POD ? new Response(null, { status: 404 }) : undefined,
   );

@@ -230,11 +230,12 @@ export function useNotesOffline(options: {
       colour,
       id,
     );
+    const noun = kept.some(({ voice }) => voice) ? "file" : "picture";
     if (missing)
       toast.error(
         missing === 1
-          ? "A picture for a note is no longer on this device. The note was added without it."
-          : `${missing} pictures for a note are no longer on this device. The note was added without them.`,
+          ? `A ${noun} for a note is no longer on this device. The note was added without it.`
+          : `${missing} ${noun}s for a note are no longer on this device. The note was added without them.`,
       );
     tidyPictures(kept.map((picture) => picture.id));
     return note;
@@ -351,8 +352,9 @@ export function useNotesOffline(options: {
     pinned: boolean,
     colour: NoteColour,
     kept: readonly QueuedPicture[] = [],
+    /** The note's identity: asked again with the same one, the pod gets no second note. */
+    id: string = crypto.randomUUID(),
   ) => {
-    const id = crypto.randomUUID();
     let waitingPictures = kept;
     if (latestOnline.current) {
       try {

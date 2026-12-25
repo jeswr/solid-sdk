@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { DataFactory, Store } from "n3";
 import { assert, describe, expect, it, vi } from "vitest";
@@ -114,6 +115,19 @@ async function fixture(
 }
 
 describe("notes store", () => {
+  it("retains an access refusal on an image or drawing upload", async () => {
+    const s = await fixture();
+    const file = new Blob(["drawing"], { type: "image/png" });
+    expect(await s.store.uploadImage(file)).toMatch(/notes\/media\/.*\.png$/);
+    s.intercept(async (url) =>
+      url.endsWith(".png") ? new Response("Forbidden", { status: 403 }) : undefined,
+    );
+    await expect(s.store.uploadImage(file)).rejects.toMatchObject({ status: 403 });
+    const refused = new Response("Forbidden", { status: 403 });
+    await refused.text();
+    s.intercept(async (url) => (url.endsWith(".png") ? refused : undefined));
+    await expect(s.store.uploadImage(file)).rejects.toMatchObject({ status: 403 });
+  });
   it("tells its owner which version each save replaced", async () => {
     const s = await fixture();
     const saved = vi.fn();

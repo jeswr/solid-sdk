@@ -1,16 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** Drawings in Notes: the button, the drawing surface, and changing a drawing that is there. */
 import { IconButton } from "@jeswr/suite-ui";
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { Brush, Pencil } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { insertionAnchor } from "@/apps/docs/lib/editor/insertion-anchor";
 import { DRAWING_BYTES, strokesIn } from "../../lib/drawing/png";
 import type { Drawing } from "../../lib/drawing/strokes";
-import { readCappedBlob } from "../../lib/images";
+import { noteImageSource, readCappedBlob } from "../../lib/images";
 import type { CaptureImage } from "../../lib/ui/capture";
+import { NoteCover } from "../note-cover";
 import { DrawingDialog } from "./drawing-dialog";
 
 export { DrawingDialog };
@@ -40,7 +42,10 @@ function useDrawingAt(src: string | undefined, fetchImpl: typeof fetch): Drawing
     const { signal } = abort;
     const read = async () => {
       const response = await http.current(src, { signal, redirect: "error" });
-      if (!response.ok) return;
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
       const drawing = await strokesIn(await readCappedBlob(response, DRAWING_BYTES));
       if (!signal.aborted) setFound({ src, drawing });
     };
@@ -60,19 +65,17 @@ export function CapturedDrawing({
   disabled,
   fetchImpl,
   onOpen,
-  children,
 }: {
   image: CaptureImage;
   number: number;
   disabled: boolean;
   fetchImpl: typeof fetch;
   onOpen: (open: OpenDrawing<CaptureImage>) => void;
-  children: ReactNode;
 }) {
-  const drawing = useDrawingAt(image.picture ?? mayBeDrawing(image.src), fetchImpl);
+  const [drawing, found] = useState<Drawing>();
   return (
     <span className="notes-captured-drawing">
-      {children}
+      <NoteCover src={image.picture ?? image.src} alt="" fetchImpl={fetchImpl} onDrawing={found} />
       {drawing && (
         <IconButton
           label={`Change drawing ${number}`}
@@ -107,13 +110,15 @@ export function useNoteDrawing(
   enabled: boolean,
   fetchImpl: typeof fetch,
   upload: (file: File) => Promise<string>,
+  podRoot: string,
 ) {
   const [picked, setPicked] = useState<Picked>();
   /** Pressed while its strokes were not read yet. */
   const [pressed, setPressed] = useState<string>();
   const [open, setOpen] = useState<OpenDrawing<Picked>>();
   const anchor = useRef<ReturnType<typeof insertionAnchor>>(undefined);
-  const drawing = useDrawingAt(enabled && picked ? mayBeDrawing(picked.src) : undefined, fetchImpl);
+  const src = enabled && picked && noteImageSource(picked.src, podRoot);
+  const drawing = useDrawingAt(src ? mayBeDrawing(src) : undefined, fetchImpl);
   const start = useCallback(
     (next: OpenDrawing<Picked>) => {
       if (!editor) return;
@@ -150,26 +155,36 @@ export function useNoteDrawing(
     if (enabled && drawing && picked && pressed === picked.src) start({ drawing, of: picked });
   }, [enabled, drawing, picked, pressed, start]);
   const save = async (file: File | undefined, alt: string) => {
-    const src = file ? await upload(file) : undefined;
-    if (!editor || editor.isDestroyed || !editor.isEditable) throw new Error("The note is closed");
-    const of = open?.of;
-    let changed = false;
-    editor.commands.command(({ tr, state }) => {
-      state.doc.descendants((node, position) => {
-        if (!of || node.type.name !== "image" || node.attrs.src !== of.src) return;
-        // A height that was stored belongs to the old shape.
-        const attrs = { ...node.attrs, alt, ...(src ? { src, height: null } : {}) };
-        tr.setNodeMarkup(position, undefined, attrs);
-        changed = true;
-      });
-      return changed;
-    });
-    if (changed || !src) return;
-    // After what is selected, which stays as it is. Also when somebody took the old one out.
     const at = anchor.current;
-    at?.insert(() =>
-      editor.commands.insertContentAt(at.selection.to, { type: "image", attrs: { src, alt } }),
-    );
+    if (!editor?.isEditable || !at) throw new Error("The note is closed");
+    const src = file ? await upload(file) : undefined;
+    if (editor.isDestroyed || !editor.isEditable || anchor.current !== at)
+      throw new Error("The note is closed");
+    const of = open?.of;
+    // The same PNG may be in this note twice. Follow the selected copy through edits.
+    const selected = at.selection;
+    if (
+      of &&
+      selected instanceof NodeSelection &&
+      selected.node.type.name === "image" &&
+      selected.node.attrs.src === of.src &&
+      (selected.node.attrs.alt ?? "") === of.alt
+    ) {
+      const attrs = { ...selected.node.attrs, alt, ...(src ? { src, height: null } : {}) };
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(selected.from, undefined, attrs));
+      return;
+    }
+    // Keep intervening changes. Insert beside the selection, even if another writer
+    // replaced our original while we were drawing or changing its description.
+    at.insert(() => {
+      if (
+        !editor.commands.insertContentAt(at.selection.to, {
+          type: "image",
+          attrs: { src: src ?? of?.src, alt },
+        })
+      )
+        throw new Error("Couldn't insert drawing");
+    });
   };
   return {
     draw: () => start({}),
@@ -180,9 +195,11 @@ export function useNoteDrawing(
         alt={open.of?.alt}
         onSave={save}
         onClose={() => {
+          anchor.current?.release();
+          anchor.current = undefined;
           setOpen(undefined);
           // Where the writing was, unless a phone would bring up its keyboard for it.
-          if (!matchMedia("(pointer: coarse)").matches) editor?.commands.focus();
+          if (!window.matchMedia("(pointer: coarse)").matches) editor?.commands.focus();
         }}
       />
     ),

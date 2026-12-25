@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Quick capture as people do it on a phone: a photo, a shopping list, a word looked up.
 import { deflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
@@ -60,6 +61,79 @@ const drawn = (page: Page, where: string) =>
 
 test.describe("on a phone or tablet", () => {
   test.use({ hasTouch: true, isMobile: true });
+
+  test("Add image opens device pictures in one tap for a new note and an open note", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/notes");
+    const pick = async (multiple: boolean) => {
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page.getByRole("button", { name: "Add image", exact: true }).tap(),
+      ]);
+      expect(await chooser.element().getAttribute("capture")).toBeNull();
+      expect(await chooser.element().getAttribute("accept")).toBe("image/*");
+      expect(chooser.isMultiple()).toBe(multiple);
+      await chooser.setFiles(photo());
+    };
+    await pick(true);
+    await drawn(page, ".notes-capture-images img");
+    await expect(page.getByRole("button", { name: "Choose from Drive or Photos" })).toBeVisible();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Coastal walk");
+    await page.getByRole("textbox", { name: "Description of image 1" }).fill("The headland");
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await expect(card(page, "Coastal walk")).toHaveAttribute("aria-busy", "false");
+    const dialog = await openNote(page, "Coastal walk");
+    await pick(false);
+    await page.getByRole("textbox", { name: "Describe this image" }).fill("At the harbour");
+    await page.getByRole("button", { name: "Insert image", exact: true }).tap();
+    await expect(dialog.getByRole("img", { name: "At the harbour" })).toBeVisible();
+    await expect(dialog.getByRole("status").first()).toHaveText("Saved");
+    await noSidewaysScroll(page, "device pictures");
+    await historySettled(page);
+    await page.reload();
+    for (const name of ["The headland", "At the harbour"]) {
+      await expect(dialog.getByRole("img", { name })).toBeVisible();
+    }
+  });
+
+  test("Close saves a long draft above the phone keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/notes");
+    await page.getByRole("textbox", { name: "Take a note", exact: true }).tap();
+    await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Field notes");
+    const body = page.getByRole("textbox", { name: "Note text", exact: true });
+    await body.fill(Array.from({ length: 60 }, (_, i) => `Observation ${i + 1}`).join("\n"));
+    await body.press("ControlOrMeta+End");
+    await page.evaluate(() => {
+      const view = window.visualViewport as VisualViewport;
+      Object.defineProperty(view, "height", { configurable: true, value: 370 });
+      view.dispatchEvent(new Event("resize"));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    await expect(body).toBeFocused();
+    const close = page.getByRole("button", { name: "Close", exact: true });
+    await expect
+      .poll(() =>
+        close.evaluate((button) => {
+          const { left, top, bottom, width, height } = button.getBoundingClientRect();
+          return (
+            top >= 0 &&
+            bottom <= 370 &&
+            button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+          );
+        }),
+      )
+      .toBe(true);
+    await close.tap();
+    await expect(card(page, "Field notes")).toHaveAttribute("aria-busy", "false");
+    await page.reload();
+    const dialog = await openNote(page, "Field notes");
+    await expect(dialog.getByRole("textbox", { name: "Note body" })).toContainText(
+      "Observation 60",
+    );
+  });
 
   test("a photo goes straight into a new note, and into an open one", async ({ page }) => {
     // Opening the camera is the phone's own doing: the page never asks for it.

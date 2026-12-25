@@ -29,6 +29,7 @@ import {
 } from "@tiptap/react";
 import { type ComponentProps, useCallback, useEffect, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
+import { noteAddresses } from "@/apps/notes/lib/links";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
 import { encodeRef } from "@/lib/refs";
@@ -62,17 +63,31 @@ export function SuiteChip({
   }, [authenticatedFetch, storageUrl, demo]);
   const resolve = useMemo(
     () =>
-      transport
+      transport && storageUrl
         ? async (ref: ChipRef) => {
-            const live = await resolveChip(ref.iri, {
-              fetch: transport,
-              label: ref.label,
-              kind: ref.kind,
-            });
+            const at = (iri: string) =>
+              resolveChip(iri, { fetch: transport, label: ref.label, kind: ref.kind });
+            let live = await at(ref.iri);
+            // A note that was archived or brought back has another address, and its link still
+            // opens it. One in Trash was deleted.
+            if (live.gone && ref.kind === "note" && isOwnPodIri(ref.iri, storageUrl))
+              for (const iri of noteAddresses(ref.iri)) {
+                if (
+                  ref.iri.split("#")[0] === iri ||
+                  iri.includes("/.trash/") ||
+                  !isOwnPodIri(iri, storageUrl)
+                )
+                  continue;
+                const moved = await at(iri + new URL(ref.iri).hash);
+                if (moved.readable) {
+                  live = { ...moved, iri: ref.iri };
+                  break;
+                }
+              }
             return live.owner && live.owner === webId ? { ...live, owner: "You" } : live;
           }
         : undefined,
-    [transport, webId],
+    [transport, webId, storageUrl],
   );
   return (
     <Chip

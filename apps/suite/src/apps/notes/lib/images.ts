@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
+import { isRecording, readLabel } from "./recordings";
 
 export const notesMediaContainer = (podRoot: string) =>
   new URL("notes/media/", normalizePodBase(podRoot)).href;
@@ -59,7 +60,9 @@ export const patientImageFetch =
     return http(input, init);
   };
 
-/** DOMParser keeps hostile HTML inert; never project an unvalidated src into the UI. */
+/**
+ * The files a note shows: pictures, and recordings (see `recordings.ts`), which stand in its HTML
+ * as pictures do. DOMParser keeps hostile HTML inert; never project an unvalidated src into the UI. */
 export function noteImages(html: string, podRoot: string): { src: string; alt: string }[] {
   if (typeof window === "undefined") return [];
   const parsed = new window.DOMParser().parseFromString(html, "text/html");
@@ -69,16 +72,37 @@ export function noteImages(html: string, podRoot: string): { src: string; alt: s
   });
 }
 
-/** The text of someone else's note for a note of one's own, which can't show their pictures. */
-export function withoutPictures(html: string): { html: string; pictures: number } {
+/** The text of someone else's note for a note of one's own, which can't show their files. */
+export function withoutPictures(html: string) {
   const { body } = new window.DOMParser().parseFromString(html, "text/html");
   const images = [...body.querySelectorAll("img")];
   for (const image of images) image.remove();
-  return { html: images.length ? body.innerHTML : html, pictures: images.length };
+  const recordings = images.filter((image) => isRecording(image.getAttribute("src") ?? "")).length;
+  return {
+    html: images.length ? body.innerHTML : html,
+    pictures: images.length - recordings,
+    // Counted apart, where there are any.
+    ...(recordings ? { recordings } : {}),
+  };
+}
+
+/** A template is used by other notes, and a recording of somebody's voice is for one. */
+export function withoutRecordings(html: string): string {
+  const { body } = new window.DOMParser().parseFromString(html, "text/html");
+  const found = [...body.querySelectorAll("img[src]")].filter((image) =>
+    isRecording(image.getAttribute("src") as string),
+  );
+  for (const recording of found) recording.remove();
+  return found.length ? body.innerHTML : html;
 }
 
 export function firstNoteImage(html: string, podRoot: string) {
-  return noteImages(html, podRoot)[0];
+  return noteImages(html, podRoot).find(({ src }) => !isRecording(src));
+}
+export function noteRecordings(html: string, podRoot: string) {
+  return noteImages(html, podRoot).flatMap(({ src, alt }) =>
+    isRecording(src) ? [{ src, ...readLabel(alt) }] : [],
+  );
 }
 
 // The capped reader lives with the Docs image upload, which shares it.

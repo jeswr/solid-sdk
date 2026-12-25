@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
+import "./drive-ui-dom";
+import { Toaster } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readPodImage, uploadPodImage } from "../src/apps/docs/lib/editor/image-upload";
@@ -310,6 +313,27 @@ it.each([
   await ui.unmount();
 });
 
+it("a recording can be undone from the shell without closing the note", async () => {
+  const src = `${POD}notes/media/sound.webm`;
+  const { note } = await fixture(body(src, "Dawn (0:14)"));
+  const ui = await mount(h("div", null, h(Toaster), h(NoteDialog, { note })));
+  await vi.waitFor(() => expect(button("Remove Dawn")).toBeDefined());
+  await click(button("Remove Dawn"));
+  expect(mocks.editor?.getHTML()).not.toContain(src);
+  const action = () =>
+    document.querySelector<HTMLButtonElement>("[data-sonner-toast] [data-button]");
+  await vi.waitFor(() => expect(action()?.textContent).toBe("Undo"));
+  const undo = action() as HTMLButtonElement;
+  expect(undo.closest(".notes-recording-removed")).toBeTruthy();
+  undo.setPointerCapture = vi.fn();
+  await act(() => undo.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  await click(undo);
+  expect(mocks.context.closeNote).not.toHaveBeenCalled();
+  expect(mocks.editor?.getHTML()).toContain(src);
+  expect(mocks.editor?.getHTML()).toContain("Dawn (0:14)");
+  await ui.unmount();
+});
+
 it("pastes and drops images through the same accessible upload dialog", async () => {
   const s = await fixture();
   await mount(h(NoteDialog, { note: s.note }));
@@ -330,6 +354,27 @@ it("pastes and drops images through the same accessible upload dialog", async ()
     await waitForImageDialogClose();
   }
   expect(mocks.editor?.getJSON().content?.filter((node) => node.type === "image")).toHaveLength(2);
+});
+
+it("highlights a matching recording name on a result without fetching audio", async () => {
+  const { note, fetchImpl } = await fixture(
+    body(`${POD}notes/media/song.webm`, "Blackbird (0:14)"),
+  );
+  fetchImpl.mockClear();
+  const sought = { query: "blackbird" };
+  const ui = await mount(h(NoteCard, { note, sought }));
+  expect(ui.host.querySelector("h3")?.textContent).toBe("Birds");
+  expect(ui.host.querySelector("mark")?.textContent).toBe("Blackbird");
+  expect(ui.host.querySelector("img")).toBeNull();
+  await ui.render(
+    h(NoteCard, {
+      note: { ...note, title: "", body: note.body.replace("<p>Body</p>", "") },
+      sought,
+    }),
+  );
+  expect(ui.host.querySelector("h3 mark")?.textContent).toBe("Blackbird");
+  expect(ui.host.querySelectorAll("mark")).toHaveLength(1);
+  expect(fetchImpl).not.toHaveBeenCalled();
 });
 
 it("shows the authenticated first cover above the title with its alt and lazy loading", async () => {
@@ -617,4 +662,40 @@ it("gives an unnamed attachment-only import a stable filename title", () => {
     new Map([["Keep/a.png", png()]]),
   );
   expect(plan.ready[0]?.input.title).toBe("Image note");
+});
+
+it("opens the system library from a note on a touch screen while retaining a separate camera", async () => {
+  const { setPickerHost } = await import("../src/shell/pickers/pick");
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  const before = globalThis.matchMedia;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...window.matchMedia(query),
+    matches: query.includes("pointer: coarse"),
+  }));
+  try {
+    const s = await fixture();
+    const ui = await mount(h(NoteDialog, { note: s.note }));
+    const images = document.querySelector<HTMLInputElement>(
+      '[aria-label="Choose note image"]',
+    ) as HTMLInputElement;
+    const camera = document.querySelector<HTMLInputElement>(
+      '[aria-label="Photo from the camera"]',
+    ) as HTMLInputElement;
+    const picker = vi.spyOn(images, "click");
+    const take = vi.spyOn(camera, "click");
+    await click(button("Add image"));
+    expect(images.accept).toBe("image/*");
+    expect(images.hasAttribute("capture")).toBe(false);
+    expect(picker).toHaveBeenCalledOnce();
+    expect(take).not.toHaveBeenCalled();
+    expect(host).not.toHaveBeenCalled();
+    await click(button("Take a photo"));
+    expect(take).toHaveBeenCalledOnce();
+    expect(camera.getAttribute("capture")).toBe("environment");
+    await ui.unmount();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", before);
+  }
 });

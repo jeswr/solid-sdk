@@ -26,11 +26,13 @@ export function useRescue(session: PodSession) {
     save: (create: (words: NoteChanges) => Promise<StoredNote>) => Promise<unknown>,
   ) => {
     let pictures = 0;
+    let recordings = 0;
     let url: string | undefined;
     const keep = async (words: NoteChanges) => {
       const plain = withoutPictures(words.body ?? "");
       const saved = await ownNotes(session).create({ ...words, body: plain.html });
       pictures += plain.pictures;
+      recordings += plain.recordings ?? 0;
       url = saved.url;
       return saved;
     };
@@ -39,8 +41,8 @@ export function useRescue(session: PodSession) {
       await save(keep);
       const href = url && noteHref(url);
       toast.success(
-        pictures
-          ? "Saved in your notes, without the pictures. Those belong to the other note."
+        pictures || recordings
+          ? `Saved in your notes, without the ${[pictures && "pictures", recordings && "recordings"].filter(Boolean).join(" and ")}. Those belong to the other note.`
           : "Saved in your notes",
         href ? { action: { label: "Open", onClick: () => router.push(href) } } : {},
       );

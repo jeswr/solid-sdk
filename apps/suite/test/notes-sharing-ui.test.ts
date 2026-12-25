@@ -1059,3 +1059,28 @@ it("leaves a picture alone, and says so, while some other note can't be read", a
   const { people } = await adapter.load(image, new AbortController().signal);
   expect(people.map((person) => person.webId)).toContain(bob);
 });
+
+it.each([
+  ["recording", ["voice.webm"], "The recording in this note is shared"],
+  ["file", ["voice.m4a", "map.png"], "The 2 files in this note are shared"],
+] as const)("explains %s access and gives an editor read-only access to the recording on request", async (noun, names, notice) => {
+  const adapter = memory();
+  const friend = "https://pod.example/bob/#me";
+  const media = names.map((name) => `${session.storageUrl}notes/media/${name}`);
+  const other = "https://pod.example/bob/notes/media/private.webm";
+  const body = [...media, other].map((src) => `<img src="${src}">`).join("");
+  await adapter.setPerson(note.url, friend, "editor");
+  const change = vi.spyOn(adapter, "setPerson");
+  await mount(h(ShareNote, { note: { ...note, body }, session, adapter, onClose: vi.fn() }));
+  await loaded();
+  expect(document.body.textContent).toContain(notice);
+  expect(change).not.toHaveBeenCalled();
+  await click(button(`Share ${noun}s`));
+  await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(media.length));
+  for (const file of media) {
+    expect(change).toHaveBeenCalledWith(file, friend, "viewer", {
+      signal: expect.any(AbortSignal),
+    });
+  }
+  expect(change.mock.calls.map(([url]) => url)).not.toContain(other);
+});

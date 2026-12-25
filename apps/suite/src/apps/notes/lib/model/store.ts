@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
@@ -36,6 +37,7 @@ import { mergeNotes } from "../merge";
 import type { NoteCopies, NoteCopy } from "../offline/copies";
 import { isNetworkFailure, markUnreachable } from "../offline/snapshot";
 import { deleteLabel, mergeLabels } from "../organise/labels";
+import { uploadRecording } from "../recordings";
 import { createBrowserFiredStore, type FiredReminderStore } from "../reminders/fired-store";
 import type { NoteRepeat } from "../reminders/repeat";
 import { reminderKey } from "../reminders/scheduler";
@@ -187,7 +189,17 @@ export class NotesStore {
 
   async uploadImage(file: Blob): Promise<string> {
     await this.ensureContainers();
-    return uploadPodImage(file, notesMediaContainer(this.podRoot), this.fetchImpl);
+    if (file.type.startsWith("audio/"))
+      return uploadRecording(file, notesMediaContainer(this.podRoot), this.fetchImpl);
+    return uploadPodImage(file, notesMediaContainer(this.podRoot), async (input, init) => {
+      // The shared uploader otherwise turns every status into the same "Upload failed".
+      const response = await this.fetchImpl(input, init);
+      if (response.status === 403) {
+        void response.body?.cancel().catch(() => {});
+        throw new ResourceWriteError(String(input), response.status);
+      }
+      return response;
+    });
   }
 
   private scope(url: string, location?: NoteLocation): NoteLocation {

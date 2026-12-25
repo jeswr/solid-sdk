@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** A drawing as the strokes it is made of, and the text that keeps them inside its picture. */
 import { freedraw, hitTest, type Point, type SceneElement } from "@jeswr/excalidraw-scene";
 import { z } from "zod";
@@ -21,16 +22,23 @@ export interface Drawing {
 /** What one drawing may hold. A file that says more is shown as a plain picture. */
 export const DRAWING_LIMITS = { side: 4096, strokes: 2000, strokePoints: 5000, points: 60_000 };
 /** More text than the limits above can fill. */
-const TEXT = 2 * 1024 * 1024;
+export const DRAWING_TEXT_LIMIT = 2 * 1024 * 1024;
 /** Places are kept to a tenth of a pixel, as whole numbers. */
 const TENTHS = 10;
 
-const place = z
-  .number()
-  .int()
-  .min(0)
-  .max(DRAWING_LIMITS.side * TENTHS);
 const side = z.number().int().min(1).max(DRAWING_LIMITS.side);
+// Stop at the first invalid coordinate or pressure. A corrupt file mustn't allocate a
+// separate validation error for each of hundreds of thousands of invalid numbers.
+const numbers = (length: number, max: number) =>
+  z.custom<number[]>(
+    (values) =>
+      Array.isArray(values) &&
+      values.length <= length &&
+      values.every((n) => Number.isInteger(n) && n >= 0 && n <= max),
+  );
+const lines = z.custom<unknown[]>(
+  (value) => Array.isArray(value) && value.length <= DRAWING_LIMITS.strokes,
+);
 /**
  * Somebody else can have written the file, so nothing but numbers, a colour and a tool in these
  * bounds is taken from it.
@@ -39,23 +47,23 @@ const stored = z.strictObject({
   v: z.literal(1),
   w: side,
   h: side,
-  s: z
-    .array(
-      z
-        .strictObject({
-          t: z.enum(["pen", "marker"]),
-          c: z.string().regex(/^#[0-9a-f]{6}$/),
-          w: z.number().min(0.1).max(20),
-          p: z
-            .array(place)
-            .min(2)
-            .max(DRAWING_LIMITS.strokePoints * 2),
-          f: z.array(z.number().int().min(0).max(100)).optional(),
-        })
-        .refine(({ p, f }) => p.length % 2 === 0 && (!f || f.length * 2 === p.length)),
-    )
-    .min(1)
-    .max(DRAWING_LIMITS.strokes),
+  s: lines.pipe(
+    z
+      .array(
+        z
+          .strictObject({
+            t: z.enum(["pen", "marker"]),
+            c: z.string().regex(/^#[0-9a-f]{6}$/),
+            w: z.number().min(0.1).max(20),
+            p: numbers(DRAWING_LIMITS.strokePoints * 2, DRAWING_LIMITS.side * TENTHS),
+            f: numbers(DRAWING_LIMITS.strokePoints, 100).optional(),
+          })
+          .refine(
+            ({ p, f }) => p.length >= 2 && p.length % 2 === 0 && (!f || f.length * 2 === p.length),
+          ),
+      )
+      .min(1),
+  ),
 });
 
 export const countPoints = (strokes: readonly Stroke[]) =>
@@ -84,7 +92,7 @@ export const drawingText = ({ width, height, strokes }: Drawing): string =>
 
 /** Undefined for anything that `drawingText` could not have written. */
 export function parseDrawing(text: string): Drawing | undefined {
-  if (text.length > TEXT) return undefined;
+  if (text.length > DRAWING_TEXT_LIMIT) return undefined;
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -93,6 +101,8 @@ export function parseDrawing(text: string): Drawing | undefined {
   }
   const { data } = stored.safeParse(value);
   if (!data) return undefined;
+  if (data.s.reduce((sum, line) => sum + line.p.length, 0) > DRAWING_LIMITS.points * 2)
+    return undefined;
   const strokes = data.s.map(({ t, c, w, p, f }): Stroke => {
     const points: Point[] = [];
     for (let at = 0; at < p.length; at += 2)
@@ -105,7 +115,6 @@ export function parseDrawing(text: string): Drawing | undefined {
       ...(f ? { pressures: f.map((value) => value / 100) } : {}),
     };
   });
-  if (countPoints(strokes) > DRAWING_LIMITS.points) return undefined;
   return { width: data.w, height: data.h, strokes };
 }
 

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { DRAWING_LIMITS, fitPaper, isFull, rub, type Stroke } from "../../lib/drawing/strokes";
@@ -19,10 +20,11 @@ const SHORTEST = 1;
 interface Gesture {
   id: number;
   touch: boolean;
+  pen: boolean;
   at: Point;
   /** What an eraser left so far. */
   left?: Strokes;
-  stroke?: { points: Point[]; pressures?: number[] };
+  stroke?: { brush: Brush; points: Point[]; pressures?: number[] };
 }
 
 /** The paper. It draws with a finger, a pen or a mouse, and the page under it stays still. */
@@ -57,15 +59,15 @@ export function DrawingSurface({
   const done = useRef<{ strokes: Strokes; scale: number; canvas: HTMLCanvasElement }>(undefined);
   const gesture = useRef<Gesture>(undefined);
   const frame = useRef(0);
-  const now = useRef({ strokes, paper, brush, onPaper });
-  now.current = { strokes, paper, brush, onPaper };
+  const now = useRef({ strokes, paper, onPaper });
+  now.current = { strokes, paper, onPaper };
   const box = () => (canvas.current as HTMLCanvasElement).getBoundingClientRect();
   const scaleNow = () => (now.current.paper ? fitPaper(now.current.paper, box()) : 1);
 
   const growing = (): Stroke | undefined => {
     const stroke = gesture.current?.stroke;
-    const { tool, colour, width } = now.current.brush;
-    if (!stroke || tool === "eraser") return undefined;
+    if (!stroke || stroke.brush.tool === "eraser") return undefined;
+    const { tool, colour, width } = stroke.brush;
     return {
       tool,
       colour,
@@ -141,6 +143,8 @@ export function DrawingSurface({
     const { current } = gesture;
     const stroke = growing();
     gesture.current = undefined;
+    // Showing the finger switch can resize the paper. Wait until the pen lifts.
+    if (current?.pen) onPen();
     if (current?.left && current.left !== strokes) onDrawn(current.left, true);
     else if (stroke) onDrawn([...strokes, stroke], false);
     paint();
@@ -162,7 +166,6 @@ export function DrawingSurface({
     if (document.activeElement instanceof HTMLInputElement)
       event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
     const touch = pointerType === "touch";
-    if (pen) onPen();
     if (touch && !fingers) return;
     if (gesture.current) {
       // The hand was on the paper before its pen: what it drew was no drawing.
@@ -172,7 +175,7 @@ export function DrawingSurface({
     event.currentTarget.setPointerCapture?.(pointerId);
     const at = placeOf(event);
     if (brush.tool === "eraser" || button === 5) {
-      gesture.current = { id: pointerId, touch, at, left: strokes };
+      gesture.current = { id: pointerId, pen, touch, at, left: strokes };
       erase(at, at);
     } else if (isFull(strokes)) {
       onFull();
@@ -180,11 +183,15 @@ export function DrawingSurface({
     } else
       gesture.current = {
         id: pointerId,
+        pen,
         touch,
         at,
         stroke: {
+          brush,
           points: [at],
-          ...(pen && event.pressure > 0 ? { pressures: [event.pressure] } : {}),
+          ...(pen && brush.tool === "pen" && event.pressure > 0
+            ? { pressures: [event.pressure] }
+            : {}),
         },
       };
     paint();
@@ -203,7 +210,9 @@ export function DrawingSurface({
         // A stroke that never ends stops growing.
         if (current.stroke.points.length >= DRAWING_LIMITS.strokePoints) break;
         current.stroke.points.push(at);
-        current.stroke.pressures?.push(each.pressure);
+        const pressures = current.stroke.pressures;
+        // Pointerup reports zero pressure even when the pen was pressed firmly.
+        if (pressures) pressures.push(each.pressure || (pressures.at(-1) as number));
       }
       current.at = at;
     }
@@ -220,6 +229,12 @@ export function DrawingSurface({
       onPointerDown={begin}
       onPointerMove={move}
       onPointerUp={(event) => {
+        if (gesture.current?.id !== event.pointerId) return;
+        // A short flick may have no intervening pointermove.
+        move(event);
+        finish();
+      }}
+      onLostPointerCapture={(event) => {
         if (gesture.current?.id === event.pointerId) finish();
       }}
       // The system took the touch away, as it does with a palm it recognised.

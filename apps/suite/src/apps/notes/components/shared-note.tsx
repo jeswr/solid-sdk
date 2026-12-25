@@ -10,7 +10,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { AskForAccess } from "@/shell/share/ask-for-access";
 import { plainFileHref } from "../../drive/lib/files/urls";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer, patientImageFetch, sharedImageFetch } from "../lib/images";
 import { noteVersion, noticesFetch, sameVersion } from "../lib/live-note";
@@ -64,7 +64,7 @@ function SharedBody({
 }) {
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: notesExtensions(images, ownerRoot),
+    extensions: noteViewExtensions(images, ownerRoot),
     content: note.body,
     editable: false,
     editorProps: { attributes: { "aria-label": "Note body", "aria-readonly": "true" } },

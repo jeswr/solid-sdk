@@ -1,4 +1,5 @@
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3 Astra */
 .notes-drawing[data-slot="dialog-content"] {
   display: flex;
   flex-direction: column;
@@ -12,8 +13,13 @@
 }
 .notes-drawing-bar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 4px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background);
 }
 .notes-drawing-bar [data-slot="dialog-title"] {
   flex: 1;
@@ -77,7 +83,9 @@
   font-size: var(--text-sm);
 }
 @media (pointer: coarse) {
-  .notes-drawing-tools [data-slot="toggle-group-item"] {
+  .notes-drawing-tools [data-slot="toggle-group-item"],
+  .notes-drawing-bar button,
+  .notes-drawing-tools button {
     min-width: 44px;
     min-height: 44px;
   }
@@ -89,12 +97,25 @@
     height: 100dvh;
     border: 0;
     border-radius: 0;
-    padding: 6px 12px max(10px, env(safe-area-inset-bottom));
+    padding: max(6px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
   }
   /* The row of buttons needs the room; the title is still read out. */
   .notes-drawing-bar [data-slot="dialog-title"] {
     font-size: 0;
   }
+  .notes-drawing-bar button {
+    padding-inline: 8px;
+  }
+}
+/* Keep Done in view while writing the description, even on a short landscape screen. */
+html[data-phone-keyboard] .notes-drawing[data-slot="dialog-content"] {
+  top: calc((100dvh - var(--keyboard-inset, 0px)) / 2);
+  max-height: calc(100dvh - var(--keyboard-inset, 0px));
+  scroll-padding-top: 54px;
+}
+html[data-phone-keyboard] .notes-drawing-surface {
+  flex-basis: 80px;
+  min-height: 80px;
 }
 /* A drawing is shown whole on its card. */
 .notes-card-cover[data-drawing] {

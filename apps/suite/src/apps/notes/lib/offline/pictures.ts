@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
- * Pictures added to a new note without a connection. They stay on this device, for this account
+ * Pictures and recordings added to a new note without a connection. They stay on this device, for this account
  * only, until the pod has them. The note that waits (`capture-queue.ts`) or is being written
  * (`capture-drafts.ts`) names them by id. Signing out keeps them while such a note waits, and
  * deletes them otherwise (`picturesWait`); discarding what waits deletes them with it.
@@ -75,7 +75,9 @@ export type PictureStore = ReturnType<typeof createPictureStore>;
 export function splitImages(images: readonly CaptureImage[]) {
   return {
     sent: images.filter((image) => !image.picture),
-    kept: images.flatMap(({ picture, alt }) => (picture ? [{ id: picture, alt }] : [])),
+    kept: images.flatMap(({ picture, alt, voice }) =>
+      picture ? [{ id: picture, alt, ...(voice ? { voice } : {}) }] : [],
+    ),
   };
 }
 

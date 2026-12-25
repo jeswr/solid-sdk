@@ -4,16 +4,17 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
-import { Archive, ArchiveRestore, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
+import { Archive, ArchiveRestore, Mic, Pin, PinOff, RotateCcw, Trash2, Users } from "lucide-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { cardTextExcerpt } from "../lib/excerpt";
-import { firstNoteImage } from "../lib/images";
+import { noteImages, noteRecordings } from "../lib/images";
 import type { StoredNote } from "../lib/model/store";
 import { noteText } from "../lib/model/text";
 import { isQueuedNote } from "../lib/offline/capture-queue";
 import { hasQueuedChange, type NoteChange } from "../lib/offline/change-queue";
 import { fromMatch, matchSpans, type Sought, splitAt } from "../lib/organise/matches";
+import { clock, isRecording, readLabel, spokenLength } from "../lib/recordings";
 import type { NoteRepeat } from "../lib/reminders/repeat";
 import { cardChecklist, checklistItems, textBesideChecklist } from "../lib/ui/checklist";
 import { getPendingDrafts } from "../state/draft-registry";
@@ -59,6 +60,26 @@ function Marked({ text, sought }: { text: string; sought: Sought | undefined }) 
   );
 }
 
+/** That the note has recordings, and how long they are together. */
+function RecordingsChip({ recordings }: { recordings: readonly { seconds?: number }[] }) {
+  const known = recordings.every(({ seconds }) => seconds !== undefined);
+  const total = recordings.reduce((sum, { seconds = 0 }) => sum + seconds, 0);
+  const many = recordings.length > 1;
+  return (
+    <span className="notes-recording-chip">
+      <Mic size={14} aria-hidden="true" />
+      <span aria-hidden="true">
+        {[many && `${recordings.length}`, known && clock(total)].filter(Boolean).join(" · ") ||
+          "Recording"}
+      </span>
+      <span className="sr-only">
+        {many ? `${recordings.length} recordings` : "Recording"}
+        {known && `, ${spokenLength(total)}`}
+      </span>
+    </span>
+  );
+}
+
 interface CardTextProps {
   id: string;
   title: string;
@@ -87,10 +108,12 @@ interface CardTextProps {
 const CardText = memo(
   function CardText(props: CardTextProps) {
     const { id, title, body, podRoot } = props;
-    const [cover, setCover] = useState<ReturnType<typeof firstNoteImage>>();
+    const [files, setFiles] = useState<ReturnType<typeof noteImages>>([]);
     useEffect(() => {
-      setCover(firstNoteImage(body, podRoot));
+      setFiles(noteImages(body, podRoot));
     }, [body, podRoot]);
+    const cover = files.find(({ src }) => !isRecording(src));
+    const recordings = files.filter(({ src }) => isRecording(src)).map(({ alt }) => readLabel(alt));
     // An item ticked here stays where it is until the card is drawn afresh, so that a slip of
     // the finger can be put right.
     const [recent, setRecent] = useState<ReadonlySet<number>>(new Set());
@@ -108,6 +131,10 @@ const CardText = memo(
       items.length ? EXCERPT_LINES_WITH_ITEMS : EXCERPT_LINES,
       sought,
     );
+    const heading = title || (!(items.length || excerpt) && recordings[0]?.name);
+    const matchingName =
+      sought &&
+      recordings.find(({ name }) => name !== heading && matchSpans(name, sought).length)?.name;
     return (
       <>
         <button
@@ -118,8 +145,13 @@ const CardText = memo(
         >
           {cover && <NoteCover {...cover} fetchImpl={props.fetchImpl} />}
           <h3 id={id} className={title || !(items.length || excerpt) ? undefined : "sr-only"}>
-            {title ? <Marked text={title} sought={sought} /> : "Untitled note"}
+            {heading ? <Marked text={heading} sought={sought} /> : "Untitled note"}
           </h3>
+          {matchingName && (
+            <p className="notes-excerpt">
+              <Mic size={14} aria-hidden="true" /> <Marked text={matchingName} sought={sought} />
+            </p>
+          )}
           {excerpt && (
             <p className="notes-excerpt">
               <Marked text={excerpt} sought={sought} />
@@ -164,6 +196,7 @@ const CardText = memo(
               {props.unsaved === "failed" ? "Not saved to your pod yet" : "Open to review changes"}
             </span>
           )}
+          {recordings.length > 0 && <RecordingsChip recordings={recordings} />}
           <ReminderChip
             value={props.reminder}
             repeat={props.repeat}
@@ -419,6 +452,10 @@ export function NoteCard({
               />
               <NoteDocsActions
                 disabled={busy || pending}
+                recordings={
+                  note.body.includes("<img") &&
+                  noteRecordings(note.body, session.storageUrl).length > 0
+                }
                 run={(work) =>
                   run(async () => {
                     const saved = await getPendingDrafts(session.webId).flush(note, (...args) =>

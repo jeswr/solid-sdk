@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
@@ -114,7 +115,7 @@ Discovery never creates ACLs, never blocks the list, caps concurrent reads at fo
 about cards near the window unless a sharing filter needs them all,
 and leaves missing, inherited, unsupported and unreadable policies unmarked.
 
-Search at `/notes/search` combines text with type (`images`, `lists`, `reminders`,
+Search at `/notes/search` combines text with type (`images`, `recordings`, `lists`, `reminders`,
 `links`), colour, exact label and collaborator filters. The URL stores these as
 `q`, `type`, `colour`, `label` and `shared`; `shared=any` includes every confirmed shared
 note, including public links. Specific collaborator WebIDs come from the same read-only
@@ -183,7 +184,9 @@ clean-up. A record is kept while the pod answers 401, 403 or 5xx (or not at all)
 once the document turns out to be published. A folder at the address of an existing document
 is never removed.
 
-Clean up unused images reads every file of the pod that could name an image, wherever it is:
+Clean up unused images covers pictures, drawings and voice recordings. Its preview says
+how many recordings would be removed and warns that deletion is permanent.
+It reads every file of the pod that could name an image, wherever it is:
 notes and documents that Drive moved to another folder, earlier versions, update logs and the
 Drive trash. It offers an image only when nothing it read names it, by address or by file name.
 Anything that cannot be listed, read or bounded stops the scan with a message that names it; the
@@ -221,8 +224,9 @@ Checklists there and in the editor share one model of rows with levels (`lib/ui/
 drag the handle, or use Alt+Shift+Up and Down to move and Ctrl or Cmd with `]` and `[` to change
 the level. Tab nests an item only when someone who has clicked or typed in the text presses it at
 the item's start; anywhere else it goes on to the next control, so the text is never a trap
-(`tabKey` in `editor/checklist.ts`). Images in the capture box upload when they are added, so they need a connection; one
-whose capture is abandoned is found by Clean up unused images.
+(`tabKey` in `editor/checklist.ts`). The capture box uploads pictures as they are added.
+Without a connection it keeps them on the device with the draft and sends them with the
+note later. Clean up unused images finds abandoned uploads after the 30-day grace period.
 
 In the editor, ticked items fold into a count below their checklist, those just ticked after
 three seconds without a tick, touch or key. Moves pass folded items, and
@@ -260,6 +264,30 @@ The paper is white in both themes. On a smaller screen it is shown smaller, neve
 used, fingers and a resting hand don't draw until Draw with fingers is pressed. The pen strokes are
 Whiteboard's (`inkPath` of `@jeswr/excalidraw-scene`).
 
+## Voice notes
+
+Record asks for a microphone only when pressed. It is available in browsers with a supported
+recording format, outside the native app. The recorder in `src/lib/voice/recorder.ts` is shared
+with Chat. Only one microphone session can be open at a time. Recording pauses when the tab is
+hidden and stops after 15 minutes or at the size limit. Stop opens a private preview. In a new
+note, closing the box keeps the recording with the text. In an open note, Close stops the
+microphone and waits for Add to note or Discard. A failed save keeps the preview and offers
+a file download. A new note can wait offline with its recording in the account's picture store.
+
+A recording is a new WebM, M4A or Ogg file in the owner's `notes/media/` folder. In the saved
+HTML it uses the existing image node, with the name and length in its description. Older editors
+can keep it during an edit and save. The compatibility tests in `test/notes-recordings.test.ts`
+use the unchanged schema in `editor/extensions.ts` and read the file back after saving.
+`editor/recordings.ts` adds the player to that schema. Play reads the file through the account,
+checks its type and size and gives the browser a temporary local address.
+
+Sharing, revocation, history and unused-file checks follow the same rules as pictures. The
+Recordings search filter finds notes with audio. Searching by a recording's name shows that
+name on the card and opens the note at the player, without loading the sound. Templates leave
+recordings out. Copy to Docs preserves their names and lengths in the text and leaves the
+files with Notes. Moving to Docs
+puts the original note, including its recordings, in Trash for 30 days.
+
 ## Two devices, long lists and long notes
 
 Some servers (the Community Solid Server is one) answer a write without an ETag. The note is then
@@ -273,7 +301,9 @@ sides are kept. Only words changed on both sides, or two different reminders, as
 The last version of each note and its listing are kept in IndexedDB (`lib/offline/copies.ts`).
 Reopening lists the container once and reads only the notes whose listing changed, eight at a
 time; the copies are removed at sign-out. The board draws sixty cards and adds sixty as its end
-comes near; keyboard moves and Select all reach the rest.
+comes near. Keyboard moves and Select all reach the rest. While a note is open, its list
+keeps the same filters and loaded cards. Back and Close restore the scroll position and focus
+the original card if it still exists. Switching folders starts in the new folder instead.
 
 A tick on a card goes through the draft registry, so quick ticks become one save and survive a
 reload or a lost connection. A failed draft is tried again after 4 seconds, then at longer
@@ -281,6 +311,12 @@ intervals up to a minute. Closing a note does not wait for its save: the card sa
 is not in the pod yet. Drafts are written to storage at every change; a draft with more than
 200,000 characters of text and history is written at most every 600 ms, and always before the page
 is hidden or left (`state/draft-registry.ts`).
+
+The box for a new note keeps the draft and its identifier on this device until storage answers.
+After an interrupted save, Notes checks the current lists for that identifier or for the same
+words, labels and files outside Trash (`noteOfDraft` in `lib/offline/capture-drafts.ts`). A match
+clears the draft only if the person has made no further edits. Otherwise the box stays open
+with the draft and explains that the note may already have been saved.
 
 ## Pins, colours and order
 
@@ -311,6 +347,10 @@ Grid or list, and whether ticked items show, stay on each device, as they depend
 
 ## On a phone, and quick lists
 
+On a phone, Add image in the capture bar or the note toolbar opens the device's picture
+picker. Choose from Drive or Photos opens the Suite picker. The row with Close stays above
+the keyboard while writing a new note.
+
 On a touch screen, Take a photo in the capture bar and in the note toolbar opens the camera
 through a file input, so Notes asks for no permission of its own. A photo added to a new note while
 offline is kept on the device and sent with the note (`lib/offline/README.md`); a photo for an
@@ -329,6 +369,9 @@ storage are never sent to this one, and are listed under "Kept for another stora
 ## Links between notes, and notes shared with you
 
 The Suite chip (`@`) links a note. An open note lists the notes that link to it, and a link to a
-note that has since been archived or put in Trash opens it where it is now (`lib/links.ts`).
+note that has since been archived or put in Trash opens it where it is now (`lib/links.ts`). The card
+of a link whose item is gone from the pod says "Deleted, or not shared with you" and offers to take
+the link out, which leaves its name as words; an archived note is not gone. A refusal says "Private or
+unavailable".
 Notes other people shared that were opened with an account are listed under Shared with me from
 an address list on this device (`lib/opened-notes.ts`), which is removed at sign-out.

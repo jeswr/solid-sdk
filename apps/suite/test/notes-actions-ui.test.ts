@@ -155,6 +155,9 @@ beforeEach(() => {
   localStorage.clear();
   const save = vi.fn(async (baseline, input) => ({ ...baseline, ...input, etag: '"v2"' }));
   mocks.context = {
+    active: {},
+    archived: {},
+    trashed: {},
     labels: ["A", "B"],
     create: vi.fn(async () => note()),
     store: { save, read: vi.fn(), assertMovable: vi.fn(async () => {}) },
@@ -196,11 +199,17 @@ it("opens the capture bar from the first-run primary action", async () => {
     expect.objectContaining({ title: "My first note" }),
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
-it("retries a failed Notes list instead of presenting it as an empty list", async () => {
-  const resource = { data: undefined, loading: false, error: new Error("Unavailable") };
+it.each([
+  [new TypeError("Failed to fetch"), "unreachable"],
+  [new Error("Unavailable"), "unknown"],
+  [Object.assign(new Error("Refused"), { status: 403 }), "forbidden"],
+] as const)("retries a failed Notes list instead of presenting it as an empty list (%s)", async (error, category) => {
+  const resource = { data: undefined, loading: false, error };
   Object.assign(mocks.context, {
     notes: [],
     active: resource,
@@ -209,7 +218,7 @@ it("retries a failed Notes list instead of presenting it as an empty list", asyn
     prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
   });
   await mount(h(NotesGrid));
-  expect(document.querySelector('[data-category="unreachable"]')).toBeTruthy();
+  expect(document.querySelector(`[data-category="${category}"]`)).toBeTruthy();
   expect(document.querySelector('[data-variant="first-use"]')).toBeNull();
   await click(button("Retry"));
   expect(mocks.context.refresh).toHaveBeenCalledOnce();
@@ -228,6 +237,8 @@ it("submits a nonempty capture on keyboard navigation unmount, once", async () =
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -244,6 +255,8 @@ it("captures unsupported checklist markers literally when keyboard navigation re
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
 });
 
@@ -316,6 +329,8 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     { title: "", body: `<p>${line}</p>`, labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await act(() => first.reject(new Error("Offline")));
   expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Note text"]')?.value).toBe(line);
@@ -328,6 +343,8 @@ it("keeps a failed capture editable, and does not resubmit an unfinished Close o
     { title: "Corrected", body: `<p>${line}</p>`, labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   await ui.unmount();
   expect(create).toHaveBeenCalledTimes(2);

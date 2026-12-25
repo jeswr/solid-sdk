@@ -1,19 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useEffect, useRef, useState } from "react";
 import { readPodImage } from "../../docs/lib/editor/image-upload";
-import { isDrawing } from "../lib/drawing/png";
+import { isDrawing, strokesIn } from "../lib/drawing/png";
+import type { Drawing } from "../lib/drawing/strokes";
 
 /** Lazy authenticated bytes, with the pod URL kept out of the browser's image fetcher. */
 export function NoteCover({
   src,
   alt,
   fetchImpl,
+  onDrawing,
 }: {
   src: string;
   alt: string;
   fetchImpl: typeof fetch;
+  /** The capture box can reuse these bytes instead of requesting every photo twice. */
+  onDrawing?: (drawing: Drawing) => void;
 }) {
   const ref = useRef<HTMLImageElement>(null);
   const [blob, setBlob] = useState<{ source: string; url: string }>();
@@ -33,8 +38,12 @@ export function NoteCover({
           if (!alive) return;
           objectUrl = rasterBlobUrl(bytes);
           setBlob({ source: src, url: objectUrl });
-          return isDrawing(bytes).then((drawn) => {
-            if (drawn && alive) setDrawing(src);
+          return isDrawing(bytes).then(async (drawn) => {
+            if (!drawn || !alive) return;
+            setDrawing(src);
+            if (!onDrawing) return;
+            const found = await strokesIn(bytes);
+            if (found && alive) onDrawing(found);
           });
         })
         .catch(() => {
@@ -55,7 +64,7 @@ export function NoteCover({
       abort.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [src, fetchImpl]);
+  }, [src, fetchImpl, onDrawing]);
   // Authenticated bytes cannot be loaded by Next’s image proxy.
   return (
     // biome-ignore lint/performance/noImgElement: authenticated blob URL

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // Drawings: made in a new note or an open one, shown like a picture, and changed again later.
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { audit, capture, card, expect, noSidewaysScroll, openNote, test } from "../fixtures/notes";
@@ -236,6 +237,34 @@ test.describe("with a finger and a pen", () => {
       buttons: type === "mouseReleased" ? 0 : 1,
       clickCount: 1,
     });
+
+  test("Done stays above the keyboard while describing a drawing", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "Draw", exact: true }).tap();
+    const dialog = studio(page);
+    await draw(page, dialog, [0.2, 0.3], [0.7, 0.6]);
+    const field = dialog.getByRole("textbox", { name: /^Describe it/ });
+    await field.fill("The path through the wood");
+    // A phone keyboard can cover the bottom of the page without resizing the window.
+    await page.evaluate(() => {
+      const view = window.visualViewport as VisualViewport;
+      Object.defineProperty(view, "height", { configurable: true, value: 370 });
+      view.dispatchEvent(new Event("resize"));
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    await field.scrollIntoViewIfNeeded();
+    const done = dialog.getByRole("button", { name: "Done", exact: true });
+    for (const control of [done, field]) {
+      const bounds = await control.evaluate((item) => item.getBoundingClientRect().toJSON());
+      expect(bounds.top).toBeGreaterThanOrEqual(0);
+      expect(bounds.bottom).toBeLessThanOrEqual(370);
+    }
+    await done.tap();
+    await expect(page.getByRole("textbox", { name: "Description of image 1" })).toHaveValue(
+      "The path through the wood",
+    );
+  });
 
   test("a finger draws while the page stays still, and a palm doesn't draw beside a pen", async ({
     page,
