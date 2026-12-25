@@ -70,6 +70,7 @@ import {
   newRowId,
   OTHER,
   offered,
+  type Picture,
   placeQuestion,
   type QuestionType,
   questionsBefore,
@@ -86,10 +87,17 @@ import {
   worthOf,
 } from "../lib/questions";
 import { marksText } from "../lib/quiz";
+import { FormPicture } from "./form-picture";
+import { type FormPictures, PictureEditor } from "./picture-editor";
 import { QuizSettings, RightAnswer } from "./quiz-editor";
 import { WordList } from "./word-list";
 
 type Change = (form: FormModel) => void;
+/** The same thing with this picture, or with none. */
+function withPicture<T extends { picture?: Picture }>(thing: T, picture: Picture | undefined): T {
+  const { picture: _old, ...rest } = thing;
+  return (picture ? { ...rest, picture } : rest) as T;
+}
 
 /** A question as it will look, without anything to fill in. */
 function Sketch({ field, quiz }: { field: FieldDescriptor; quiz: boolean }) {
@@ -409,6 +417,8 @@ function Question({
   activate,
   change,
   announce,
+  pictures,
+  changePicture,
 }: {
   field: FieldDescriptor;
   form: FormModel;
@@ -417,6 +427,8 @@ function Question({
   activate: (key: string | undefined) => void;
   change: Change;
   announce: (message: string) => void;
+  pictures: FormPictures | undefined;
+  changePicture: (key: string, next: (now: Picture | undefined) => Picture | undefined) => void;
 }) {
   const id = useId();
   const total = form.fields.length;
@@ -514,6 +526,14 @@ function Question({
               </Select>
             </div>
           </div>
+          {pictures && (
+            <PictureEditor
+              picture={field.picture}
+              of={`question ${number}`}
+              pictures={pictures}
+              change={(next) => changePicture(field.key, next)}
+            />
+          )}
           {field.rows && <Rows rows={field.rows} change={(rows) => update({ ...field, rows })} />}
           {field.options && (
             <Choices
@@ -644,6 +664,9 @@ function Question({
             )}
           </p>
           {field.description && <span className="fm-muted">{field.description}</span>}
+          {field.picture && pictures && (
+            <FormPicture picture={field.picture} load={pictures.load} small />
+          )}
           <Sketch field={field} quiz={!!form.quiz} />
           {form.quiz && !form.quiz.unread && markable(field) && (
             <span className="fm-muted">
@@ -811,6 +834,7 @@ export function Designer({
   change: save,
   closed,
   share,
+  pictures,
 }: {
   form: FormModel;
   /** The form at the moment it is asked for, which an Undo pressed later needs. */
@@ -819,6 +843,8 @@ export function Designer({
   /** The form took answers once, and was closed. */
   closed: boolean;
   share: () => void;
+  /** Undefined for a form whose storage has no place for pictures. */
+  pictures: FormPictures | undefined;
 }) {
   const [active, setActive] = useState<string | undefined>(() =>
     form.fields.every((field) => !field.label) ? "title" : undefined,
@@ -882,6 +908,12 @@ export function Designer({
       },
     });
   };
+  /** Into the form as it has become by the time a picture has arrived. */
+  const changePicture = (key: string, next: (now: Picture | undefined) => Picture | undefined) => {
+    const now = latest();
+    const field = now.fields.find((one) => one.key === key);
+    if (field) change(replaceQuestion(now, withPicture(field, next(field.picture))));
+  };
   const add = (after?: string, section?: string) => {
     const id = crypto.randomUUID();
     change(addQuestion(form, inSection(newQuestion(id), section), after));
@@ -912,6 +944,17 @@ export function Designer({
             onChange={(event) => change({ ...form, description: event.target.value })}
           />
         </div>
+        {pictures && (
+          <PictureEditor
+            picture={form.picture}
+            of="top of the form"
+            pictures={pictures}
+            change={(next) => {
+              const now = latest();
+              change(withPicture(now, next(now.picture)));
+            }}
+          />
+        )}
       </div>
       <DndContext
         sensors={sensors}
@@ -986,6 +1029,8 @@ export function Designer({
                       activate={setActive}
                       change={changeQuestions}
                       announce={announce}
+                      pictures={pictures}
+                      changePicture={changePicture}
                     />
                   ))}
                 </ol>

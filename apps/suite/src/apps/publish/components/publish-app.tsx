@@ -11,7 +11,7 @@ import {
   LoadingSkeleton,
   Toaster,
 } from "@jeswr/suite-ui";
-import { Globe2, LayoutGrid, PenLine, Plus } from "lucide-react";
+import { Globe2, LayoutGrid, PenLine, Plus, Trash2 } from "lucide-react";
 import { Suspense, useMemo, useState } from "react";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
@@ -27,6 +27,7 @@ import { copyLink } from "./public-link";
 import { PreviewDialog, SiteThumbnail } from "./site-preview";
 import { SiteDialog } from "./site-settings";
 import { changed, SiteView, siteStatus, startPage, When } from "./site-view";
+import { TrashView } from "./trash-view";
 import "./publish.css";
 
 function Boot({
@@ -147,9 +148,15 @@ function Workspace() {
     );
   // An address that names nothing here: deleted, another account's, or mistyped.
   const lost = ready && ((place.site && !site) || pageUrl);
+  // Where a link to something deleted leads instead.
+  const inTrash =
+    lost &&
+    (snapshot.trash.sites.some((entry) => entry.url === siteUrl) ||
+      (site && snapshot.trash.pages[site.url]?.some((entry) => entry.url === pageUrl)));
+  const trash = place.view === "trash";
   /** The one thing to create from here: the sidebar's button, and the round one on phones. */
   const create =
-    !ready || lost
+    !ready || lost || trash
       ? undefined
       : site
         ? { label: "New post", disabled: false, onClick: () => startPage(site.url, "post") }
@@ -170,7 +177,7 @@ function Workspace() {
             </Button>
           )}
           <nav aria-label="Your sites">
-            <PlaceLink to={{}} aria-current={place.site ? undefined : "page"}>
+            <PlaceLink to={{}} aria-current={place.site || trash ? undefined : "page"}>
               <LayoutGrid size={16} aria-hidden="true" />
               All sites
             </PlaceLink>
@@ -184,6 +191,10 @@ function Workspace() {
                 {entry.data.name}
               </PlaceLink>
             ))}
+            <PlaceLink to={{ view: "trash" }} aria-current={trash ? "page" : undefined}>
+              <Trash2 size={16} aria-hidden="true" />
+              Trash
+            </PlaceLink>
           </nav>
         </div>
       }
@@ -223,6 +234,12 @@ function Workspace() {
               <p>{snapshot.error}</p>
             </ErrorState>
           </>
+        ) : inTrash ? (
+          <>
+            <AppHeading>This is in Trash</AppHeading>
+            <p>Restore it there to open it again.</p>
+            <Button onClick={() => goTo({ view: "trash" }, "replace")}>Open Trash</Button>
+          </>
         ) : lost ? (
           <>
             <AppHeading>This isn't here</AppHeading>
@@ -231,6 +248,8 @@ function Workspace() {
               {site ? `Go to ${site.data.name}` : "See your sites"}
             </Button>
           </>
+        ) : trash ? (
+          <TrashView />
         ) : site ? (
           <SiteView key={site.url} site={site} pages={pages} />
         ) : (

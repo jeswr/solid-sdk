@@ -54,7 +54,7 @@ import { type Autosave, createAutosave, type SaveState } from "../state/autosave
 import { usePublish } from "../state/publish-context";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
 import { Confirm, type Question, questions } from "./confirm";
-import { deleteDraft } from "./delete-draft";
+import { deletePage } from "./deleting";
 import { PageDetails } from "./page-details";
 import { goTo } from "./place";
 import { preparePicture } from "./prepare-picture";
@@ -346,18 +346,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     toast.success("Your changes were dropped.");
   }
   async function remove() {
-    // This device keeps its copy of the last words until the page is really gone.
-    autosave.current?.settle();
-    goTo({ site: siteKey }, "replace");
+    // The last words go to Trash with the page. Without them nothing is deleted, unless another
+    // version was saved elsewhere: then this device keeps its own for when the page comes back.
+    const saved = await autosave.current?.flush();
+    if (!saved && !now.current.conflict) return;
     const last = current();
-    const gone =
-      !last ||
-      // Either lets a save already on its way finish first, or it would find its page gone.
-      (last.data.status === "draft"
-        ? await deleteDraft(workspace, site.url, last)
-        : await workspace.deletePage(site.url, url));
-    if (last?.data.status === "published" && gone) toast.success(`Deleted “${last.data.title}”`);
-    if (gone) forgetDraft(deviceStorage(), key);
+    goTo({ site: siteKey }, "replace");
+    if (last) await deletePage(workspace, site.url, last);
   }
 
   const status = conflict
@@ -471,11 +466,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
               <DropdownMenuItem
                 variant="destructive"
                 disabled={!online}
-                onSelect={() =>
-                  published
-                    ? setQuestion(questions.deletePublished(page.title, () => void remove()))
-                    : void remove()
-                }
+                onSelect={() => void remove()}
               >
                 Delete
               </DropdownMenuItem>
@@ -640,8 +631,10 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
               </ul>
               {closed && (
                 <p className="pub-notice">
-                  This site was made private outside Publish. Publishing opens it again, with every
-                  page that was on it.
+                  {site.data.publicUrl
+                    ? "This site was made private outside Publish. "
+                    : "Nobody else can read this site now. "}
+                  Publishing opens it again, with every page that was on it.
                 </p>
               )}
               <p className="pub-muted">

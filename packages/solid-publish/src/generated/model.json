@@ -12,6 +12,64 @@
   },
   "entities": [
     {
+      "name": "Look",
+      "typeIris": [
+        "https://jeswr.org/ns/publish#SiteLook"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": [
+        {
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "accent",
+          "predicate": "https://jeswr.org/ns/publish#accent",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "red",
+            "orange",
+            "green",
+            "teal",
+            "blue",
+            "purple",
+            "pink",
+            "grey"
+          ],
+          "guards": {}
+        },
+        {
+          "name": "footerLinks",
+          "predicate": "https://jeswr.org/ns/publish#footerLinks",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "picture",
+          "predicate": "https://schema.org/image",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        }
+      ]
+    },
+    {
       "name": "Page",
       "typeIris": [
         "https://schema.org/WebPage"
@@ -57,6 +115,14 @@
           "guards": {
             "requiredFailClosed": true
           }
+        },
+        {
+          "name": "deleted",
+          "predicate": "https://schema.org/dateDeleted",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
         },
         {
           "name": "modified",
@@ -209,6 +275,14 @@
             "requiredFailClosed": true,
             "nonBlank": true
           }
+        },
+        {
+          "name": "deleted",
+          "predicate": "https://schema.org/dateDeleted",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
         },
         {
           "name": "description",

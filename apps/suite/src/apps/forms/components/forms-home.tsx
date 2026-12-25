@@ -167,6 +167,7 @@ function FormsList() {
                       return atAddress({ ...again, label }, shape);
                     },
                     false,
+                    form.model,
                   )
                 }
               />
