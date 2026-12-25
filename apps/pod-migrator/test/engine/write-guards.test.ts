@@ -1,0 +1,220 @@
+// AUTHORED-BY GPT-6.3 Astra
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createPodHttp,
+  executeMigration,
+  finalizePlan,
+  type Progress,
+  planMigration,
+} from "../../src/engine/index.js";
+import { RUN_RECORD, reasons } from "../../src/engine/places.js";
+import { acl, grant, pods, policy, resolve } from "./helpers.js";
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function shared(path = "file") {
+  const { source, target } = await pods("acp", "wac");
+  const from = source.root + path,
+    to = target.root + path;
+  const folder = path.endsWith("/");
+  source.store(from, folder ? "" : "copy me", folder ? "text/turtle" : "text/plain");
+  source.setAcl(
+    from,
+    await acl(source, from, policy(grant(undefined, { appliesTo: folder ? "both" : "resource" }))),
+  );
+  const sides = { source: source.side(), target: target.side() };
+  async function review(answers = {}) {
+    const plan = await planMigration(sides);
+    const run = finalizePlan(plan, resolve(plan, answers));
+    return (onProgress?: (p: Progress) => void) => executeMigration(run, { ...sides, onProgress });
+  }
+  return { source, target, from, to, sides, review };
+}
+
+it.each([
+  "delete",
+  "rewrite",
+])("rejects a %s of the lock after copying and before sharing", async (change) => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  const replacement = await acl(target, to);
+  const result = await run(({ phase }) => {
+    if (phase !== "copy") return;
+    if (change === "delete") target.access.delete(target.acl(to));
+    else target.setAcl(to, replacement);
+  });
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toContain(
+    change === "delete" ? "disappeared after write" : "changed after write",
+  );
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(
+    target.requests.filter((r) => r.method === "PUT" && r.url === target.acl(to)),
+  ).toHaveLength(1);
+});
+
+it.each([
+  "open",
+  "unknown version",
+  "owner",
+])("only accepts an exact, versioned owner lock that the server added on create (%s)", async (kind) => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  const rules = await acl(target, to, kind === "open" ? policy(grant()) : policy());
+  target.afterWrite = (url) => {
+    if (url !== to || target.data.get(to)?.bytes.length) return;
+    target.setAcl(to, rules);
+    if (kind === "unknown version")
+      target.responses.set(
+        `GET ${target.acl(to)}`,
+        () => new Response(rules, { headers: { "content-type": "text/turtle" } }),
+      );
+  };
+  const result = await run();
+  if (kind === "owner") {
+    expect(result).toMatchObject({ verified: true, copied: [to] });
+    expect(
+      target.requests
+        .find(({ method, url }) => method === "PUT" && url === target.acl(to))
+        ?.headers.get("if-match"),
+    ).toBeTruthy();
+  } else {
+    expect(result.verified).toBe(false);
+    expect(result.failed[0]?.error).toContain(
+      kind === "open" ? "changed after write" : "require an ETag",
+    );
+    expect(target.data.get(to)?.bytes.length).toBe(0);
+    expect(
+      target.requests.filter(({ method, url }) => method === "PUT" && url === target.acl(to)),
+    ).toHaveLength(0);
+  }
+});
+
+it("keeps a placeholder whose sharing changed when the pod filled up", async () => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  const replacement = await acl(target, to, policy(grant()));
+  target.afterWrite = (url) => {
+    if (url === target.acl(to))
+      target.responses.set(`PUT ${to}`, () => {
+        target.setAcl(to, replacement);
+        return new Response(null, { status: 507 });
+      });
+  };
+  expect(await run()).toMatchObject({ verified: false, paused: "quota" });
+  expect(target.data.has(to)).toBe(true);
+  expect(target.requests.every(({ method }) => method !== "DELETE")).toBe(true);
+});
+
+it("does not overwrite after a change of rules with the same meaning", async () => {
+  const { target, to, review } = await shared();
+  target.store(to, "mine");
+  const rules = await acl(target, to);
+  target.setAcl(to, rules);
+  const run = await review({ "target-exists": "overwrite" });
+  target.setAcl(to, rules);
+  const result = await run();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.error).toContain("access document changed after review");
+  expect(target.requests.every(({ method }) => method !== "PUT")).toBe(true);
+});
+
+it.each([
+  "source",
+  "target",
+])("refuses a changed %s folder before any child can be copied", async (side) => {
+  const { source, target, from, to, review } = await shared("folder/");
+  source.store(`${from}child`, "secret");
+  const run = await review();
+  if (side === "source") source.data.delete(from);
+  else target.store(to, "", "text/turtle");
+  const result = await run();
+  expect(result.verified).toBe(false);
+  expect(result.failed[0]?.url).toBe(to);
+  expect(target.requests.every(({ method }) => method !== "PUT")).toBe(true);
+});
+
+it("pauses for sign-in at the last preflight check", async () => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  const result = await run(({ phase, done, total }) => {
+    if (phase === "check-target" && done === 1 && total === 2) target.denied.set(`HEAD ${to}`, 401);
+  });
+  expect(result).toMatchObject({ verified: false, paused: "signin" });
+  expect(target.requests.every(({ method }) => method !== "PUT")).toBe(true);
+});
+
+it("uses the actual rules when a folder has no tag and the last access read omits its tag", async () => {
+  const { target, to, review, sides } = await shared("folder/");
+  let verifying = false;
+  target.writeEtags = false;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      const response = await target.fetch(input, init);
+      if (input === to || (verifying && input === target.acl(to))) response.headers.delete("etag");
+      return response;
+    },
+  });
+  const run = await review();
+  const result = await run(({ phase }) => {
+    if (phase === "grant") verifying = true;
+  });
+  expect(verifying).toBe(true);
+  expect(result).toMatchObject({ verified: true, failed: [] });
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+});
+
+it("rechecks the contents of a folder during a delayed sharing request", async () => {
+  const { target, to, review, sides } = await shared("folder/");
+  let attempts = 0;
+  sides.target.http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      if (
+        input === target.acl(to) &&
+        init?.method === "PUT" &&
+        new Headers(init.headers).has("if-match")
+      ) {
+        attempts++;
+        target.store(`${to}mine`, "private");
+        return new Response(null, { status: 429 });
+      }
+      return target.fetch(input, init);
+    },
+  });
+  const result = await (await review())();
+  expect(result.failed[0]?.error).toContain("Folder changed before sharing");
+  expect(attempts).toBe(1);
+  expect(await target.permissions(`${to}mine`)).toEqual(new Set());
+});
+
+it("gives a file its own reason even for a non-Error rejection from a caller's transport", async () => {
+  const { from, source, target, sides, review } = await shared();
+  source.store(`${source.root}other`, "other");
+  const http = sides.source.http;
+  sides.source.http = {
+    ...http,
+    get: async (url, options) => {
+      if (url === from) return Promise.reject("unreadable");
+      return http.get(url, options);
+    },
+  };
+  const result = await (await review())();
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.invalid });
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(result.verified).toBe(true);
+});
+
+it("clears a small legacy record instead of filling tab storage with a large plan", async () => {
+  const { source, sides } = await shared();
+  for (let i = 0; i < 100; i++) source.store(`${source.root}${i}`, "x");
+  const setItem = vi.fn();
+  vi.stubGlobal("sessionStorage", { setItem });
+  const plan = await planMigration(sides);
+  const run = finalizePlan(plan, resolve(plan), [source.root]);
+  const result = await executeMigration(run, sides);
+  expect(result.skipped.length).toBeGreaterThan(100);
+  expect(setItem).toHaveBeenCalledOnce();
+  expect(setItem).toHaveBeenCalledWith(RUN_RECORD, "{}");
+});

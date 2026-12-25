@@ -25,6 +25,19 @@ import { RdfNode } from "./rdf-node.js";
 
 type Entry = ExecutionState["resources"][number];
 
+it("identifies the affected path when the permission proof reaches its budget", async () => {
+  const { source, target } = await pods("acp", "wac");
+  source.store(`${source.root}complex`, "file");
+  const plan = await planMigration({ source: source.side(), target: target.side() });
+  const { state, resources } = executions.get(finalizePlan(plan, resolve(plan))) as ExecutionState;
+  const entry = resources.find((e) => !e.skipped);
+  if (!entry) throw new Error("Expected a file");
+  entry.state.sourceEffective = { grants: new Array(65_536).fill(grant()), denials: [] };
+  expect(() => Array.from(proveExecutionPhases(state, resources, state.targetDocuments))).toThrow(
+    expect.objectContaining({ reason: "complex", resourceUrl: `${target.root}complex` }),
+  );
+});
+
 it("explains the shared inventory ceiling on the old pod and reserves room to replan the new one", async () => {
   const { source, target } = await pods();
   const options = { source: source.side(), target: target.side() };

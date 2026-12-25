@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { DataFactory, Store } from "n3";
 import { expect, it } from "vitest";
 import {
   executeMigration,
@@ -6,9 +7,68 @@ import {
   type MigrationPlan,
   planMigration,
 } from "../../src/engine/index.js";
+import { serialize } from "../../src/engine/rdf.js";
 import type { MoveRow } from "../../src/engine/record.js";
 import { contentHash } from "../../src/engine/resource-body.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
+import { RdfNode } from "./rdf-node.js";
+
+it("compares rewritten links against a verified copy before suggesting a replacement", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}page.ttl`,
+    to = `${target.root}page.ttl`;
+  const edit = async (link: string) => {
+    const store = new Store();
+    new RdfNode(from, store, DataFactory).add("https://example.org/see", source.root + link);
+    source.store(from, await serialize(store), "text/turtle");
+  };
+  const rows = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    rewriteIris: true,
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, row);
+      },
+    },
+  };
+  await edit("first");
+  const initial = await planMigration(sides);
+  const first = await executeMigration(finalizePlan(initial, resolve(initial)), sides);
+  expect(first).toMatchObject({ copied: [to], verified: true });
+  expect(rows.get(from)?.stage).toBe("verified");
+  expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toContain(`${target.root}first`);
+  await edit("first");
+  const same = await planMigration(sides);
+  expect(same.resources.find((r) => r.sourceUrl === from)?.already).toBe(true);
+  await edit("second");
+  const changed = await planMigration(sides);
+  expect(
+    changed.report.find((r) => r.kind === "target-exists" && r.resourceUrl === from),
+  ).toMatchObject({
+    recommended: "overwrite",
+    unchangedCopy: true,
+  });
+  const result = await executeMigration(finalizePlan(changed, resolve(changed)), sides);
+  expect(result).toMatchObject({ verified: true, copied: [to] });
+  expect(new TextDecoder().decode(target.data.get(to)?.bytes)).toContain(`${target.root}second`);
+});
+
+it("checks and reports a private match when its original rules cannot be read", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "same");
+  source.denied.set(`GET ${source.acl(from)}`, 403);
+  target.store(to, "same");
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ verified: true, stillPrivate: [to], copied: [] });
+  expect(target.requests.some((r) => r.method === "PUT")).toBe(false);
+});
 
 function required<T>(value: T | undefined) {
   if (value === undefined) throw new Error("Missing fixture");
