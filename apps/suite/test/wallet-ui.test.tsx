@@ -211,6 +211,20 @@ it("claims nothing about a credential in the list until it has been checked", as
   expect(dialog).not.toMatch(/signed by its issuer|verified/i);
   expect(card()).toContain("Couldn't be checked");
 });
+it("a refused credential explains access, stays unchecked and can be tried again", async () => {
+  const read = vi.mocked(state.repository.credential);
+  read.mockRejectedValueOnce(new Error("Private file path", { cause: { status: 403 } }));
+  await act(async () => root.render(<WalletHome />));
+  await press(item.name);
+  const message = () => document.querySelector(".wallet-check-result")?.textContent;
+  expect(message()).toContain("You don't have access to the credential file.");
+  expect(document.querySelector(".wallet-check")?.textContent).not.toContain("Private file path");
+  expect(container.querySelector("article")?.textContent).toContain("Couldn't be checked");
+  await press("Check again");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(message()).not.toContain("don't have access");
+  expect(message()).toContain("Couldn't check this credential");
+});
 it("bounds credential name and pasted JSON inputs", async () => {
   const type = CARD_TYPES.find(({ id }) => id === "credential");
   await act(async () => root.render(<ItemForm type={type} close={vi.fn()} />));
