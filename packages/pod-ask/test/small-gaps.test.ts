@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { series } from "./health-pod.js";
 import { make } from "./pod.js";
-import { answer, pay } from "./rows.js";
+import { answer, from, pay } from "./rows.js";
 
 const reading = (title: string, unit: string, value: number) =>
   make("health", title, {
@@ -111,5 +111,57 @@ describe("steps of last night", () => {
   });
   it("leaves sleep as it was", () => {
     expect(answer("How did I sleep last night?", health).text).toContain("7 hours 1 minute");
+  });
+});
+
+describe("the signature of an email", () => {
+  const mail = (sender: string, ...lines: string[]) => [
+    from("email", sender, "Parcel news", "2026-12-22T09:00:00Z", lines.join("\n")),
+  ];
+  const said = (sender: string, ...lines: string[]) =>
+    answer("What does the parcel news email say?", mail(sender, ...lines)).text;
+  // Each of these lines was quoted as if it were a part of what the email said.
+  it.each([
+    ["The Olive Tree", ["The Olive Tree team"]],
+    ["ParcelSwift Deliveries", ["ParcelSwift"]],
+    ["John & Lane", ["John & Lane Customer Care"]],
+    ["Northfold Bank", ["Northfold Fraud Team"]],
+    ["Merewick Primary", ["Mrs Adeyemi", "Headteacher"]],
+    ["Harbour Dental", ["Dana, Reception"]],
+    ["Harbour Dental", ["Best wishes,", "Dana Finch"]],
+    ["Harbour Dental", ["Kind regards", "Dana Finch", "Practice Manager"]],
+    ["Bob Meadow", ["Thanks,"]],
+    ["Bob Meadow", ["Best wishes, Bob"]],
+  ])("%s: %s", (sender, signed) => {
+    const text = said(sender, "The van comes on Monday.", ...signed);
+    expect(text).toContain("The van comes on Monday.”");
+    for (const line of signed) expect(text.split(": “")[1]).not.toContain(line);
+  });
+  it.each([
+    ["Harbour Dental", "Bring boots"],
+    ["Harbour Dental", "Call Reception"],
+    ["Harbour Dental", "Friday, Reception"],
+    ["The Olive Tree", "The Olive Tree is closed"],
+    ["The Olive Tree", "The Olive Tree Closed"],
+    ["Harbour Dental", "Mrs Adeyemi will call you"],
+    ["Harbour Dental", "Room 4, Reception"],
+  ])("%s keeps “%s”", (sender, last) => {
+    expect(said(sender, "The van comes on Monday.", last)).toContain(last);
+    expect(said(sender, "The van comes on Monday.", "Thanks,", last)).toContain(last);
+  });
+  it("keeps a name that follows the sender's without a closing line", () => {
+    expect(said("The Olive Tree", "New this week.", "The Olive Tree team", "Fig Rolls")).toContain(
+      "Fig Rolls",
+    );
+  });
+  it("keeps the last line of a list", () => {
+    expect(said("Merewick Primary", "Teachers this term:", "Mr Hale", "Mrs Adeyemi")).toContain(
+      "Mrs Adeyemi",
+    );
+    expect(said("Harbour Dental", "Please bring:", "Boots", "Dana, Reception")).toContain("Dana");
+  });
+  it("keeps a message that is only thanks, and never quotes only a signature", () => {
+    expect(said("Bob Meadow", "Thanks!")).toContain("“Thanks!”");
+    expect(said("The Olive Tree", "The Olive Tree team")).not.toContain("team");
   });
 });

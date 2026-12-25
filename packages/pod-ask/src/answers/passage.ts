@@ -20,9 +20,111 @@ function signature(line: string, { item }: Entry, author = item.from): boolean {
     signed.every((word, index) => word === name[index] || word === name[index]?.[0])
   );
 }
+const set = (list: string): ReadonlySet<string> => new Set(list.split(/\s+/u));
+/** "Best wishes", "Many thanks" and "Yours sincerely" are made of these alone. */
+const CLOSING = set(
+  "all best cheers faithfully from kind kindest love many our regards sincerely thank thanks truly very warm warmest wishes with you your yours again",
+);
+const CLOSES = /\b(?:best|cheers|faithfully|love|regards|sincerely|thanks?|truly|wishes)\b/u;
+const isClosing = (line: string): boolean => {
+  if (line.length > 60) return false;
+  const said = words(fold(line));
+  return (
+    said.length > 0 &&
+    said.length <= 4 &&
+    !/[?:]$/u.test(line) &&
+    said.every((word) => CLOSING.has(word)) &&
+    CLOSES.test(said.join(" "))
+  );
+};
+/** What somebody is, or which part of a business wrote. */
+const ROLES = set(
+  "accounts admin administrator assistant billing bookings care chair coach crew customer customers department deputy desk director doctor fraud head headmaster headmistress headteacher help helpdesk manager nurse office practice principal reception receptionist sales secretary security service services staff support teacher team treasurer",
+);
+const JOINING = set("a and at for from of on behalf the your x xx");
+const HONORIFIC = /^(?:mr|mrs|ms|miss|mx|dr|prof|professor)\b/u;
+/** Words with a capital that are not a name: what to do, when, and how things are. */
+const TELLS = set(
+  `add arrive ask book bring buy call cancelled check click closed come confirm delayed delivered do
+  don't email find finished follow free get give go join keep leave left lunch breakfast dinner tea
+  meet meeting message moved new no now ok okay open order park pay phone pick please read ready
+  remember reply ring see send sold take tell text today tomorrow tonight try use visit wait wear yes
+  yesterday monday tuesday wednesday thursday friday saturday sunday january february march april
+  june july august september october november december`,
+);
+/** A short line of names and roles: nothing in it is a sentence, a number or a day. */
+function isLabel(line: string): boolean {
+  if (line.length > 60) return false;
+  const said = words(fold(line));
+  return (
+    said.length > 0 &&
+    said.length <= 6 &&
+    !/\d|[?!:;]|^[^\p{L}]/u.test(line) &&
+    !said.some((word) => TELLS.has(word)) &&
+    line
+      .split(/[^\p{L}\p{M}'’-]+/u)
+      .every((word) => !word || /^\p{Lu}/u.test(word) || isPlain(fold(word)))
+  );
+}
+const isPlain = (word: string) => ROLES.has(word) || JOINING.has(word);
+/** Whether a last line is who wrote the email, when no "Best wishes," comes before it. */
+function signsOff(line: string, before: readonly string[], sender: ReadonlySet<string>): boolean {
+  const said = words(fold(line));
+  const rest = said.filter((word) => !isPlain(word));
+  const isRole = said.some((word) => ROLES.has(word));
+  const isSender = rest.length > 0 && rest.every((word) => sender.has(word));
+  if (isSender && isRole) return true;
+  // "What to bring:" and "Who to ask?" are answered by the lines after them.
+  const lead = before.findLast((one) => /[.!?:,)]$/u.test(one)) ?? "";
+  if (!before.length || /[:?]$/u.test(lead)) return false;
+  if (isSender) return true;
+  if (!/[.!,)]$/u.test(before.at(-1) ?? "")) return false;
+  const [name = "", role = "", more] = line.split(",");
+  return (
+    (HONORIFIC.test(fold(line)) && said.length <= 4) ||
+    (more === undefined &&
+      words(role).length > 0 &&
+      words(fold(role)).every(isPlain) &&
+      words(name).length <= 3)
+  );
+}
+/** The lines of an email without how it ends: "Best wishes," and who sent it. */
+function unsigned(lines: readonly string[], author = ""): readonly string[] {
+  const sender = new Set(words(fold(author)).filter((word) => !JOINING.has(word)));
+  /** 2 for "Best wishes,", that any name may follow, and 1 for a line that is the sender's own. */
+  const ends = (line: string, before: readonly string[]): 0 | 1 | 2 => {
+    // "Best wishes, Bob" in one line.
+    const comma = line.indexOf(",");
+    const name = line.slice(comma + 1).trim();
+    const isOneLine =
+      comma > 0 &&
+      isClosing(line.slice(0, comma)) &&
+      isLabel(name) &&
+      (!/\b(?:thank|cheers)/iu.test(line) || words(fold(name)).some((word) => sender.has(word)));
+    if (isOneLine || isClosing(line)) return 2;
+    return isLabel(line) && signsOff(line, before, sender) ? 1 : 0;
+  };
+  // Only labels follow the line that a signature begins with.
+  let first = lines.length;
+  let strange = false;
+  for (let at = lines.length - 1; at >= Math.max(0, lines.length - 5); at--) {
+    const line = lines[at] as string;
+    const sure = ends(line, lines.slice(0, at));
+    if (sure === 2 || (sure && !strange)) first = at;
+    else if (!isLabel(line)) break;
+    strange ||= !sure && !words(fold(line)).every((word) => isPlain(word) || sender.has(word));
+  }
+  const kept = lines.slice(0, first);
+  // A message that is only thanks says that.
+  return kept.length ? kept : lines.filter((line) => /\b(?:thank|cheers)/iu.test(line));
+}
+const bodyOf = ({ item }: Entry, author = item.from): readonly string[] => {
+  const lines = passages(item.text ?? "");
+  return item.kind === "email" ? unsigned(lines, author) : lines;
+};
 /** The readable lines of an entry, without the greeting and the signature of a letter. */
 export const linesOf = (entry: Entry, author?: string): string[] =>
-  passages(entry.item.text ?? "").flatMap((typed) => {
+  bodyOf(entry, author).flatMap((typed) => {
     const line = typed.replace(/^#{1,6}\s+/u, "");
     // A heading that repeats the title says nothing new.
     const again = line !== typed && fold(line).trim() === fold(entry.item.title).trim();
