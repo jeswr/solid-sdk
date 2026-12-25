@@ -3,10 +3,12 @@
 /** Typing straight onto a slide: the title as plain text, the rest as formatted text. */
 import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import { type KeyboardEvent, useContext, useEffect, useRef } from "react";
+import { keepSelection } from "../lib/text/caret";
 import { changedBlocks, SlideText } from "../lib/text/document";
 import { slideTextExtensions } from "../lib/text/extensions";
 import { typeOverAll } from "../lib/text/formatting";
 import { DECK_FIELD, historyShortcut } from "../state/history";
+import { useKeptCaret } from "./kept-caret";
 import { RefitContext } from "./slide-text";
 import { useCoarsePointer } from "./use-coarse-pointer";
 
@@ -21,10 +23,13 @@ export function SlideTitleField({
   onEnter: () => void;
 }) {
   const placeholder = `${useCoarsePointer() ? "Tap" : "Click"} to add a title`;
+  const field = useRef<HTMLTextAreaElement>(null);
+  useKeptCaret(field, value);
   return (
     // The hidden copy of the text gives the field its height, line by line.
     <div className="sld-title-edit" data-value={`${value || placeholder} `}>
       <textarea
+        ref={field}
         rows={1}
         aria-label="Slide title"
         placeholder={placeholder}
@@ -108,7 +113,7 @@ export function SlideTextField({
     return () => handlers.current.onEditor(null, false);
   }, [editor]);
   // Opening the slide, undo, and a newer version from the pod all arrive here. Only the blocks
-  // that differ are replaced, so the cursor stays put when the change is somewhere else.
+  // that differ are replaced, and the cursor stays beside the words it was beside.
   useEffect(() => {
     if (!editor || editor.isDestroyed || value === known.current) return;
     text.current ??= new SlideText(editor.schema);
@@ -117,9 +122,10 @@ export function SlideTextField({
     known.current = value;
     if (change)
       editor.view.dispatch(
-        editor.state.tr
-          .replaceWith(change.from, change.to, change.blocks)
-          .setMeta("preventUpdate", true),
+        keepSelection(
+          editor.state,
+          editor.state.tr.replaceWith(change.from, change.to, change.blocks),
+        ).setMeta("preventUpdate", true),
       );
     text.current.settle(editor.state.doc);
     // The box measured the text before it was here.

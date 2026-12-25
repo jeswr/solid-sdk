@@ -94,6 +94,7 @@ import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
+import { useKeptCaret } from "./kept-caret";
 import { Presenter } from "./presenter";
 import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
@@ -400,6 +401,8 @@ export function DeckEditor({
   }, [deck.slides, slide, wasOn, setSelected, focusSlide, focusStage]);
   /** Without slides that are gone, and always with the one being edited. */
   const picked = new Set(order.filter((id) => id === slide?.id || picks.ids.has(id)));
+  const notesField = useRef<HTMLTextAreaElement>(null);
+  useKeptCaret(notesField, slide?.notes ?? "");
   // How large the slide's own picture is by itself, so that it can be moved from where it is.
   const [size, setSize] = useState<{ image: string; width: number; height: number }>();
   const [describing, setDescribing] = useState(false);
@@ -1218,6 +1221,7 @@ export function DeckEditor({
               {/* A field of its own for each slide, so that what is typed never lands on another. */}
               <Textarea
                 key={slide.id}
+                ref={notesField}
                 id={notesId}
                 rows={3}
                 readOnly={readOnly}

@@ -54,6 +54,74 @@ function changes(before: string[], after: string[]): Change[] {
   return found;
 }
 
+/** Whether `few` can be made from `many` by leaving words out. */
+function within(few: readonly string[], many: readonly string[]) {
+  let at = 0;
+  for (const word of many) if (word === few[at]) at++;
+  return at === few.length;
+}
+/**
+ * What both wrote in one place. The words they share at its start and end are there once, and
+ * between those one goes after the other, unless one goes on from the other: the same words with
+ * more among them, or a later save of the same typing.
+ */
+function bothOf(theirs: string[], mine: string[]): string[] {
+  let head = 0;
+  while (head < theirs.length && head < mine.length && theirs[head] === mine[head]) head++;
+  let tail = 0;
+  while (
+    tail < Math.min(theirs.length, mine.length) - head &&
+    theirs.at(-1 - tail) === mine.at(-1 - tail)
+  )
+    tail++;
+  // Lines stay whole, with what marks them as part of a list.
+  if (theirs.includes("\n") || mine.includes("\n")) {
+    while (head && mine[head - 1] !== "\n") head--;
+    while (tail && [theirs, mine].some((words) => (words.at(-1 - tail) ?? "\n") !== "\n")) tail--;
+  }
+  const [their, my] = [theirs, mine].map((words) => words.slice(head, words.length - tail)) as [
+    string[],
+    string[],
+  ];
+  const [said, wrote] = [their.join(""), my.join("")];
+  const between =
+    within(their, my) || wrote.startsWith(said)
+      ? my
+      : within(my, their) || said.startsWith(wrote)
+        ? their
+        : [...their, ...apartFrom(said, wrote), ...my];
+  return [...mine.slice(0, head), ...between, ...mine.slice(mine.length - tail)];
+}
+/** What goes between two people's words: a new line when either wrote several. */
+const apartFrom = (first: string, second: string) =>
+  /\s$/.test(first) || /^\s/.test(second) ? [] : [/\n/.test(first + second) ? "\n" : " "];
+/** Words that a deletion brought together keep a space between them. */
+const spaced = (words: readonly string[]) =>
+  words.reduce((text, word) => text + (/\S$/.test(text) && /^\S/.test(word) ? " " : "") + word, "");
+
+/** Where a place in `before` is in `after`: beside the same words, wherever they went. */
+export function movedPlace(before: string, after: string, place: number): number {
+  const [old, now] = [wordsOf(before), wordsOf(after)];
+  const length = (words: readonly string[]) => words.reduce((sum, word) => sum + word.length, 0);
+  let moved = place;
+  for (const { start, end, words } of changes(old, now)) {
+    const from = length(old.slice(0, start));
+    const to = from + length(old.slice(start, end));
+    if (from > place || (from === place && start === end)) break;
+    const wrote = words.join("");
+    if (to < place || start === end) moved += wrote.length - (to - from);
+    else {
+      // In a word that changed: after as much of it as is still the same.
+      const was = before.slice(from, place);
+      let kept = 0;
+      while (kept < was.length && was[kept] === wrote[kept]) kept++;
+      moved += (kept === was.length ? kept : Math.min(was.length, wrote.length)) - was.length;
+      break;
+    }
+  }
+  return moved;
+}
+
 /**
  * Both people's changes to a text. Words either of them took out go, and words either of them
  * wrote stay: where both wrote in the same place, one after the other. With `apart`, that is
@@ -95,12 +163,8 @@ export function mergeText(before: string, mine: string, theirs: string, apart = 
         }
     }
     if (apart && sides.size === 2) return undefined;
-    const [their, my] = wrote.map((words) => words.join("")) as [string, string];
-    // One that goes on from the other: the same words, or a later save of the same typing.
-    if (my.startsWith(their)) merged.push(my);
-    else if (their.startsWith(my)) merged.push(their);
-    else merged.push(their, /\s$/.test(their) || /^\s/.test(my) ? "" : " ", my);
+    merged.push(...bothOf(...wrote));
     at = end;
   }
-  return merged.join("") + old.slice(at).join("");
+  return spaced([...merged, ...old.slice(at)]);
 }

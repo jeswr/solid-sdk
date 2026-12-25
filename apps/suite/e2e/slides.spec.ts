@@ -896,10 +896,22 @@ test("two people work on one presentation at once, and each sees what the other 
   await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Open day in June");
   expect(pod.writes.at(-1)).toContain("By the oak");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
+  // The same title, a few words each.
+  pod.body = pod.body.replace("Open day in June", "Second open day in June");
+  pod.version++;
+  await title(page).press("End");
+  await page.keyboard.type(" at ten");
+  await expect(title(page)).toHaveValue("Second open day in June at ten");
+  await page.keyboard.type("!");
+  await expect.poll(() => pod.writes.at(-1) ?? "").toContain("Second open day in June at ten!");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   // Undo takes back what was done here, and leaves Bea's words.
-  await page.getByRole("button", { name: /^Undo/ }).click();
-  await expect(title(page)).toHaveValue("Open day");
+  const undo = page.getByRole("button", { name: /^Undo/ });
+  await undo.click();
+  await undo.click();
+  await expect(title(page)).toHaveValue("Second open day in June");
+  await undo.click();
+  await expect(title(page)).toHaveValue("Second open day");
   await expect(strip(page).getByText("By the oak")).toBeVisible();
 });
 test("a save the owner's pod refuses keeps the change, and offers it as a copy", async ({

@@ -953,7 +953,10 @@ it("closes the copy once when it is deleted elsewhere, even if closing it fails"
 
 // The file said nothing of the words saved with it, so two people typing in one cell looked like
 // another program's work, and one of them was asked to choose between whole spreadsheets.
-it("merges what two people typed in the same cell", async () => {
+it.each([
+  ["open", false],
+  ["closed before it was saved", true],
+])("merges what two people typed in the same cell, the other spreadsheet %s", async (_, closed) => {
   const h = await harness();
   const [mine, theirs] = [h.service, createWorkbookService(h.options)];
   const book = await mine.create({ title: "Together", snapshot });
@@ -979,8 +982,10 @@ it("merges what two people typed in the same cell", async () => {
   try {
     const base = { ...book.snapshot, collaboration: runtimes[0].checkpoint() };
     const [canes, poles] = [typed("Canes", runtimes[0]), typed("Poles", runtimes[1])];
-    await theirs.save(book.container, poles, book.version);
+    if (closed) void runtimes[1].destroy();
+    const saved = await theirs.save(book.container, poles, book.version);
     const latest = await mine.latest?.(book.container);
+    expect(latest?.snapshot.collaboration).toMatchObject({ stateVector: saved.version.logged });
     const merged = mine.merge?.(book.container, base, canes, latest?.snapshot as Snapshot);
     expect(merged?.snapshot.sheets).toEqual(canes.sheets);
   } finally {

@@ -62,6 +62,8 @@ export interface WorkbookVersion {
     readonly snapshot?: Snapshot;
     readonly index?: WorkbookMetadata;
   };
+  /** How much of the edit log the last save counted, when the workbook has one. */
+  readonly logged?: string;
 }
 
 export interface OpenedWorkbook {
