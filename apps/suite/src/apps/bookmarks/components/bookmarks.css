@@ -258,9 +258,34 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.bkm-meta > time::before {
+/* The site and the day stay on one line; a long site name is cut rather than the day. */
+.bkm-from {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.bkm-from .bkm-site {
+  min-width: 0;
+}
+.bkm-from .bkm-site > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bkm-from time::before {
   content: "·";
-  margin-inline-end: var(--space-2);
+  margin-inline: var(--space-1);
+}
+.bkm-paste {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+}
+.bkm-field:has(.bkm-paste) input {
+  padding-inline-end: 72px;
 }
 .bkm-read {
   display: inline-flex;

@@ -12,6 +12,7 @@ import {
   moodMonths,
   PROMPTS,
   periodName,
+  photosByMonth,
   promptFor,
   relativeDay,
   timeOfDay,
@@ -27,6 +28,13 @@ it("names an entry by its title or its opening words", () => {
   expect(entryHeading({ title: " A day ", text: "x" })).toBe("A day");
   expect(entryHeading({ text: "\n\n## **Rain** again\nMore" })).toBe("Rain again");
   expect(entryHeading({ title: " ", text: "---" })).toBe("Untitled entry");
+});
+it("names an entry without words by what it has", () => {
+  const photo = "https://pod.example/journal/a.jpg";
+  expect(entryHeading({ text: "", images: [photo] })).toBe("Photo");
+  expect(entryHeading({ text: "", images: [photo], photos: 2, mood: "good" })).toBe("3 photos");
+  expect(entryHeading({ text: "", mood: "great", location: "Leeds" })).toBe("Feeling great");
+  expect(entryHeading({ text: "", location: " Leeds " })).toBe("Leeds");
 });
 it("writes days and times as people say them", () => {
   expect(dayName("2026-12-23", "2026-12-24", "en-GB")).toBe("Wednesday 23 December");
@@ -52,6 +60,10 @@ it("combines day, mood, tag and every searched word", () => {
   expect(find({ tag: "work" })).toEqual([work]);
   expect(find({ tag: "garden", mood: "bad" })).toEqual([]);
   expect(find({ search: "MEREWICK words" })).toEqual([garden]);
+  // Nobody should have to remember how they wrote "café" three years ago.
+  const cafe = entry("2023-05-01", { text: "Coffee at the Café Noël" });
+  expect(filterEntries([cafe], { search: "cafe NOEL" }, "UTC")).toEqual([cafe]);
+  expect(filterEntries([cafe], { search: "café" }, "UTC")).toEqual([cafe]);
   expect(find({ place: "Merewick" })).toEqual([garden]);
   // The start of a day names a month or a year.
   expect(find({ day: "2026-12" })).toEqual(all);
@@ -158,4 +170,27 @@ it("suggests every prompt in turn, starting from a different one each day", () =
   const seen = PROMPTS.map((_, skip) => promptFor("2026-12-23", skip));
   expect(new Set(seen)).toEqual(new Set(PROMPTS));
   expect(promptFor("2026-12-24", 0)).toBe(promptFor("2026-12-23", 1));
+});
+
+it("lists photos newest first by month, a page at a time, and counts them all", () => {
+  const at = (created: string, images?: string[]) => ({
+    text: "x",
+    created: new Date(created),
+    ...(images ? { images } : {}),
+  });
+  const march = at("2026-03-02T09:00:00Z", ["https://p.example/1", "https://p.example/2"]);
+  // Late on the last of January in UTC is already February in Berlin.
+  const february = at("2026-01-31T23:30:00Z", ["https://p.example/3"]);
+  const entries = [march, at("2026-02-10T09:00:00Z"), february];
+  const { months, total } = photosByMonth(entries, "Europe/Berlin", 10);
+  expect(total).toBe(3);
+  expect(months.map(({ month, photos }) => [month, photos.map(({ number }) => number)])).toEqual([
+    ["2026-03", [1, 2]],
+    ["2026-02", [1]],
+  ]);
+  expect(months[0]?.name).toContain("2026");
+  expect(months[1]?.photos[0]).toMatchObject({ url: "https://p.example/3", entry: february });
+  const first = photosByMonth(entries, "Europe/Berlin", 1);
+  expect(first.total).toBe(3);
+  expect(first.months.flatMap(({ photos }) => photos)).toHaveLength(1);
 });

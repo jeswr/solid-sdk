@@ -30,21 +30,24 @@ interface JournalContextValue {
   /** A photo, kept at hand once it has been read. */
   photo: (url: string) => Promise<Blob>;
 }
-/** Whether this browser still lists the account: the other tab that signed it out removed it. */
-function listed({ webId, storageUrl }: PodSession): boolean {
+/** The accounts this browser lists; undefined when it can't say. */
+function listedAccounts() {
   try {
     const accounts = localStorage.getItem(ACCOUNTS_KEY);
-    return (
-      accounts === null ||
-      parseAccounts(accounts).accounts.some(
-        (account) => account.webId === webId && account.storageUrl === storageUrl,
-      )
-    );
+    return accounts === null ? undefined : parseAccounts(accounts).accounts;
   } catch {
     // Blocked storage holds no drafts either.
-    return true;
+    return undefined;
   }
 }
+/** Whether this person is still signed in: the other tab that signed them out removed them. */
+const listed = ({ webId }: PodSession) =>
+  listedAccounts()?.some((account) => account.webId === webId) ?? true;
+/** Whether this person is signed in to that storage here too, where its drafts are offered. */
+const inUse = (webId: string, storageUrl: string) =>
+  listedAccounts()?.some(
+    (account) => account.webId === webId && account.storageUrl === storageUrl,
+  ) ?? false;
 const Context = createContext<JournalContextValue | null>(null);
 export function JournalProvider({
   session,
@@ -89,6 +92,7 @@ export function JournalProvider({
         session,
         () => session.active?.() !== false,
         () => listed(session),
+        (storageUrl) => inUse(session.webId, storageUrl),
       );
       const photo = createPhotoCache((url) => journal.photo(url));
       setValue({ controller, store: journal, drafts, photo });

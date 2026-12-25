@@ -52,7 +52,7 @@ export interface DayOneEntry {
 }
 export interface DayOneFile {
   entries: DayOneEntry[];
-  /** Entries without words, which a journal entry needs. */
+  /** Entries without a valid date, or with neither words, a title nor a photo we can keep. */
   skipped: number;
 }
 export class DayOneError extends Error {}
@@ -125,7 +125,7 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
       const created = new Date(item?.creationDate ?? "");
       const written = item?.text ?? "";
       const text = ours ? written : plain(written);
-      if (!item || Number.isNaN(created.getTime()) || !text.trim()) {
+      if (!item || Number.isNaN(created.getTime())) {
         result.skipped++;
         continue;
       }
@@ -147,6 +147,12 @@ export async function readDayOne(file: Blob): Promise<DayOneFile> {
           ? [{ path: at.path, mime }]
           : [];
       });
+      // Journal keeps an entry of only a mood or a place. Day One's own always have words.
+      const noted = ours && Boolean(mood || place || sky.length || item.tags?.length);
+      if (!text.trim() && !pictures.length && !title?.trim() && !noted) {
+        result.skipped++;
+        continue;
+      }
       result.entries.push({
         data: {
           ...(title ? { title, text } : ours ? { text } : titled(text)),

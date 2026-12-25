@@ -6,7 +6,7 @@ import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { BookmarkPrivacyError, createBookmarkRepository } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
-import { ErrorState, toast } from "@jeswr/suite-ui";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -55,9 +55,12 @@ function saveFailureMessage(error: unknown, { left, total }: Unsaved): string {
 export function BookmarksProvider({
   session,
   children,
+  fallback,
 }: {
   session: PodSession;
   children: ReactNode;
+  /** Shown when the storage can't be opened. */
+  fallback: (retry: () => void) => ReactNode;
 }) {
   const [store, setStore] = useState<LibraryStore | null>(null);
   const [error, setError] = useState(false);
@@ -172,12 +175,15 @@ export function BookmarksProvider({
         const reloads = groupReloads(() => library.reload());
         const stop = session.subscribe((url) => {
           const { items, saving } = library.getSnapshot();
+          // Every write announces itself: working out the folders of thousands of bookmarks each
+          // time took a third of the time of a change to all of them.
+          if (saving) return;
           const folders = foldersOf(
             session.storageUrl,
             ["bookmarks/"],
             items.map(({ id }) => id),
           );
-          if (!saving && changeTouches(url, folders)) reloads.request();
+          if (changeTouches(url, folders)) reloads.request();
         });
         off = () => {
           stop();
@@ -196,14 +202,7 @@ export function BookmarksProvider({
       opened?.dispose();
     };
   }, [session, attempt]);
-  if (error)
-    return (
-      <div className="bkm-page">
-        <ErrorState error="unreachable" actions={{ retry: () => setAttempt((value) => value + 1) }}>
-          <p>Couldn't open your bookmark storage.</p>
-        </ErrorState>
-      </div>
-    );
+  if (error) return fallback(() => setAttempt((value) => value + 1));
   return <Context value={store}>{children}</Context>;
 }
 export function useBookmarks() {

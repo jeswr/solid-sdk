@@ -5,7 +5,12 @@ import { createPodClient, type PodClient, StorageError } from "@jeswr/storage-cl
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { beforeEach, expect, it, vi } from "vitest";
 import { entryEntity } from "../src/model.js";
-import { JournalPrivacyError, protectJournal, verifyJournalResource } from "../src/privacy.js";
+import {
+  JournalPhotoLeftError,
+  JournalPrivacyError,
+  protectJournal,
+  verifyJournalResource,
+} from "../src/privacy.js";
 import { createJournalStore, openJournal, validatePhoto } from "../src/store.js";
 
 vi.mock("../src/privacy.js", async (original) => ({
@@ -521,10 +526,7 @@ it("refuses an untyped attachment even if cancelling its unread body fails", asy
   expect(blob).not.toHaveBeenCalled();
 });
 // sst-6ih2 (C-7): a new photo is confirmed private after the write, and removed if it is not.
-it.each([
-  [true, 0],
-  [false, 1],
-])("confirms an attached photo is private after writing it (response ETag: %s)", async (tagged, left) => {
+async function unconfirmed(tagged: boolean) {
   const { storage, store } = fixture();
   await store.initialize();
   const create = storage.create.bind(storage);
@@ -532,22 +534,64 @@ it.each([
     const made = await create(...args);
     return tagged ? made : { ...made, etag: null, etagSource: "follow-up" };
   });
-  vi.mocked(verifyJournalResource).mockRejectedValueOnce(new JournalPrivacyError("shared"));
-  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toThrow("shared");
+  const failure = new JournalPrivacyError("shared");
+  vi.mocked(verifyJournalResource).mockRejectedValueOnce(failure);
+  return {
+    storage,
+    failure,
+    attach: () => store.attach(new Blob(["photo"], { type: "image/png" })),
+    left: async () =>
+      (await storage.list(store.container)).items.filter((item) => item.url.endsWith(".png")),
+  };
+}
+// Without an ETag in the response, the photo used to stay in the pod and nothing said so.
+it.each([
+  true,
+  false,
+])("removes a new photo that is not private (response ETag: %s)", async (tagged) => {
+  const { storage, attach, left } = await unconfirmed(tagged);
+  await expect(attach()).rejects.toThrow("shared");
   expect(verifyJournalResource).toHaveBeenCalledWith(
     storage,
     expect.stringMatching(/\.png$/),
     owner,
     undefined,
   );
-  const listed = await storage.list(store.container);
-  expect(listed.items.filter((item) => item.url.endsWith(".png"))).toHaveLength(left);
+  expect(await left()).toHaveLength(0);
 });
-it("keeps the original privacy failure when removing an unconfirmed photo fails", async () => {
-  const { storage, store } = fixture();
+it("keeps the privacy failure when the photo is gone already", async () => {
+  const { storage, attach, failure } = await unconfirmed(true);
+  vi.spyOn(storage, "delete").mockRejectedValueOnce(
+    new StorageError("not-found", { url: root, method: "DELETE" }),
+  );
+  await expect(attach()).rejects.toBe(failure);
+});
+it.each([
+  "refused",
+  "unversioned",
+])("says where a photo is that could not be removed again (%s)", async (how) => {
+  const { storage, attach, left, failure } = await unconfirmed(how === "refused");
+  if (how === "refused") vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("offline"));
+  else {
+    const head = storage.head.bind(storage);
+    vi.spyOn(storage, "head").mockImplementationOnce(async (...args) => ({
+      ...(await head(...args)),
+      etag: null,
+    }));
+  }
+  const error = await attach().catch((cause) => cause);
+  const [photo] = await left();
+  expect(error).toBeInstanceOf(JournalPhotoLeftError);
+  expect(error).toMatchObject({ url: photo?.url, cause: failure });
+  expect(error.message).toContain(`still in your pod`);
+  expect(error.message).toContain(photo?.url);
+});
+it("lists and reads an entry of only a photo, without words", async () => {
+  const { store } = fixture();
   await store.initialize();
-  vi.spyOn(storage, "delete").mockRejectedValueOnce(new Error("offline"));
-  const failure = new JournalPrivacyError("shared");
-  vi.mocked(verifyJournalResource).mockRejectedValueOnce(failure);
-  await expect(store.attach(new Blob(["photo"], { type: "image/png" }))).rejects.toBe(failure);
+  const image = await store.attach(new Blob(["photo"], { type: "image/png" }));
+  const saved = await store.save({ created: data.created, text: "", images: [image] });
+  expect(saved).toMatchObject({ text: "", images: [image] });
+  expect(await store.read(saved.url)).toMatchObject({ text: "", images: [image] });
+  expect((await store.list())[0]).toMatchObject({ text: "", images: [image] });
 });

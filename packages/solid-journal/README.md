@@ -1,7 +1,7 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 # @jeswr/solid-journal
 
-Generated journal entries, private pod persistence and pure journal statistics. The browser-safe root exports `EntryData`, `JournalEntry`, `MOODS`, `ENTRY_CLASS`, `entryEntity`, `validateEntry`, `serializeEntry`, `openJournal`, `createJournalStore`, `validatePhoto`, `JournalPrivacyError`, `dayKey`, `daysWritten`, `calculateStreak`, `onThisDay`, `wordCount`, `markdownToPlainText`, `excerpt` and `exportMarkdown`.
+Generated journal entries, private pod persistence and pure journal statistics. The browser-safe root exports `EntryData`, `JournalEntry`, `MOODS`, `ENTRY_CLASS`, `entryEntity`, `validateEntry`, `serializeEntry`, `openJournal`, `createJournalStore`, `validatePhoto`, `PHOTO_TYPES`, `PHOTO_MAX_BYTES`, `JournalPrivacyError`, `JournalPhotoLeftError`, `NO_WORDS`, `fromStored`, `dayKey`, `daysWritten`, `calculateStreak`, `onThisDay`, `wordCount`, `markdownToPlainText`, `excerpt` and `exportMarkdown`.
 
 The model is declared in [Concord](https://github.com/standards-concord/standards-concord), not here. `codegen/concord/` holds a copy of the release this package uses, `codegen/concord.json` pins it by version and hash and gives each property its field name, and `codegen/shapes.ttl` is made from the two by [`@jeswr/concord-models`](../../tools/concord-models/README.md). To change the model, change it in Concord, publish, and run `pnpm run concord pull <release>` then `pnpm run codegen --update-lock`. `pnpm run codegen` produces the committed `src/generated/` artifacts. The drift test regenerates every artifact and compares its bytes. Do not edit generated files.
 
@@ -12,7 +12,7 @@ The generated `Entry` class is `https://jeswr.org/ns/journal#Entry`, a subclass 
 | created | schema:dateCreated | Required xsd:dateTime |
 | modified | schema:dateModified | Optional xsd:dateTime |
 | title | schema:headline | Optional string |
-| text | schema:articleBody | Required nonblank Markdown string |
+| text | schema:articleBody | Nonblank Markdown string, which the shape requires. An entry without words, such as one of only photos, is stored as `NO_WORDS` ("(No words)") and read back with an empty `text` |
 | tags | schema:keywords | String set, trimmed, deduplicated and sorted |
 | mood | journal:mood | awful, bad, okay, good or great |
 | location | schema:locationCreated | Optional location-name literal |

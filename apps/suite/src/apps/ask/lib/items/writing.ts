@@ -4,7 +4,7 @@ import type { PodCheck, PodItem, PodTable } from "@jeswr/pod-ask";
 import { serialize } from "@jeswr/rdf-serialize";
 import { parseBookmark } from "@jeswr/solid-bookmark";
 import { parseDocument } from "@jeswr/solid-docs/document";
-import { entryEntity } from "@jeswr/solid-journal";
+import { entryEntity, fromStored } from "@jeswr/solid-journal";
 import { parseRecipe } from "@jeswr/solid-recipe";
 import { readWorkbookDataset } from "@jeswr/solid-sheets";
 import { parseDeck } from "@jeswr/solid-slides";
@@ -129,8 +129,9 @@ export const deck: ItemReader = ({ url, dataset, modified }) => {
 };
 
 export const journal: ItemReader = ({ url, dataset, modified }) => {
-  const entry = entryEntity.parse(url, dataset);
-  if (!entry) return [];
+  const stored = entryEntity.parse(url, dataset);
+  if (!stored) return [];
+  const entry = fromStored(stored);
   return [
     item({
       url: `${url}#it`,

@@ -11,11 +11,13 @@ import {
   ENTRY_CLASS,
   type EntryData,
   entryEntity,
+  fromStored,
   serializeEntry,
   validateEntry,
 } from "./model.js";
 import {
   type JournalAcpDialect,
+  JournalPhotoLeftError,
   JournalPrivacyError,
   protectJournal,
   verifyJournalResource,
@@ -58,8 +60,13 @@ export interface JournalStore {
   attach(file: Blob): Promise<string>;
   photo(url: string): Promise<Blob>;
 }
-const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const PHOTO_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const ENTRY_MAX_BYTES = 16 * 1024 * 1024;
 const LIST_CONCURRENCY = 12;
 /** Photos asked for within this time of each other are on one page: they share policy reads. */
@@ -143,7 +150,7 @@ export function createJournalStore(
     if (read.dataset.size === 0) return null;
     const data = entryEntity.parse(url, read.dataset);
     if (!data) throw new Error("A journal entry couldn't be read. Your data has not been changed.");
-    return { ...data, url, etag: read.etag };
+    return { ...fromStored(data), url, etag: read.etag };
   };
   const readEntry = async (url: string): Promise<JournalEntry | null> => {
     owned(url);
@@ -364,7 +371,7 @@ export function createJournalStore(
           .catch(() => undefined);
         if (!recovered || (await serializeEntry(url, recovered)) !== turtle) throw changed();
         interrupted.delete(data);
-        return { ...recovered, url, etag };
+        return { ...fromStored(recovered), url, etag };
       }
       if (reservation.etag && reservation.etag !== etag) throw changed();
       reservation.etag = etag;
@@ -402,8 +409,18 @@ export function createJournalStore(
       try {
         await verifyJournalResource(storage, result.url, owner, acpDialect);
       } catch (error) {
-        if (result.etagSource === "response" && result.etag)
-          await storage.delete(result.url, { ifMatch: result.etag }).catch(() => undefined);
+        try {
+          // Some servers, such as Community Solid Server, give no version for a write.
+          const etag =
+            result.etagSource === "response" && result.etag
+              ? result.etag
+              : (await storage.head(result.url, { revalidate: true })).etag;
+          if (!etag) throw new Error("The server gave no version of the photo to delete");
+          await storage.delete(result.url, { ifMatch: etag });
+        } catch (cause) {
+          if (!(cause instanceof StorageError && cause.code === "not-found"))
+            throw new JournalPhotoLeftError(result.url, { cause: error });
+        }
         throw error;
       }
       return result.url;

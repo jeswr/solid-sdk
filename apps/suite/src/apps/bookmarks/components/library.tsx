@@ -78,6 +78,7 @@ import { SaveButtonDialog } from "./save-button-dialog";
 import { fromSidebar, SideLink } from "./side-link";
 import { escapeSuggestionsFirst, TagField } from "./tag-field";
 import { TagManager } from "./tag-manager";
+import { useTopOnChange } from "./use-top-on-change";
 import { type AddressMode, useUrlQuery } from "./use-url-query";
 
 const PAGE = 50;
@@ -96,6 +97,7 @@ export function Library() {
   const [site, setSite] = useState<string>();
   const filters = useMemo(() => ({ ...readFilters(query), search, site }), [query, search, site]);
   const { view, tags: chosen } = filters;
+  useTopOnChange(JSON.stringify(filters));
   const [everyTag, setEveryTag] = useState(false);
   const [preferences, setPreferences] = useState(() => readPreferences(() => localStorage));
   const { sort, layout } = preferences;
