@@ -519,6 +519,8 @@ way (`lib/xlsx/README.md`).
 Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
 `versions/` container, with JSON sidecars for creation time, claimed author WebID and an
 optional name. It inherits workbook sharing without adding RDF fields or child ACLs.
+The preview outlines the cells that differ now (`lib/versions/compare.ts`) and lists them. Cells are
+compared by position: after rows or columns move, the cells that moved count as changed.
 Before every capture of an owned workbook (`lib/versions/access.ts`, pr564 F4), the app reads
 the access documents of `workbook.json`, `versions/` and, when one of those inherits, the
 workbook folder, and proves with `@jeswr/pod-access` (`readWac`/`readAcp`, `assertNotWider`)
