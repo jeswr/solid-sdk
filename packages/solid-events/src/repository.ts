@@ -581,8 +581,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   const attempts = new Map<string, { data: EventData; invitees: readonly InviteeData[] }[]>();
   /** Invitations whose guest list is being hidden: an update under way writes nothing more. */
   const hiding = new Set<string>();
-  /** The writes to each event's guest list from here, which hiding the list waits for. */
-  const listWrites = new Map<string, Promise<unknown>>();
+  /** The last update of each event's guest list from here. The next one, and hiding the list, wait
+   * for it: what it was about to write could otherwise arrive after they are done. */
+  const listUpdates = new Map<string, Promise<unknown>>();
   const session = {
     fetch,
     storageUrl: storageRoot,
@@ -1172,6 +1173,34 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     }
     return saved;
   }
+  async function writeGuestList(
+    event: Invitation,
+    guests: (list: GuestList) => readonly ListedGuest[],
+  ): Promise<GuestList | undefined> {
+    const { storage } = await getClient();
+    const there = await storedGuestList(storage, event.url);
+    if (!there?.open) return undefined;
+    const list = { ...there.list, guests: [...guests(there.list)] };
+    if (sameGuests(list.guests, there.list.guests)) return there.list;
+    const body = await serializeGuestList(event.url, list, listFactory());
+    if (hiding.has(event.url)) return undefined;
+    const { created } = await storage.write(guestListUrl(event.url), body, {
+      contentType: "text/turtle",
+      ifMatch: there.etag,
+    });
+    if (!created) return list;
+    // Hidden from another tab since it was read? Some servers (Community Solid Server) take a
+    // write that asks for a certain version when the document is gone, and make it anew. Others
+    // say the same of any write: then the event still says that there is a list, and it is open.
+    try {
+      const now = await readInvitation(fresh, event.url);
+      if (showsGuestList(now) && (await storedGuestList(storage, event.url))?.open) return list;
+    } catch {
+      // The event may be gone too. Nothing says that the list should be there.
+    }
+    await removeGuestList(storage, event.url);
+    return undefined;
+  }
   /** Change only whether an invitation says that its guests can see who is coming. */
   async function say(
     storage: StorageClient,
@@ -1450,6 +1479,13 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       if (stored.publication !== "published" || stored.visibility !== "link")
         throw new Error("Only a published link invitation can show its guest list this way");
       listFactory();
+      if (!stored.guestListVisible)
+        try {
+          // One that hiding left behind names people who were told since that nobody sees them.
+          await removeGuestList(storage, stored.url);
+        } catch (cause) {
+          throw new GuestListError("show", false, cause);
+        }
       let saved = stored.guestListVisible ? stored : await say(storage, stored, true);
       try {
         if (saved === stored) saved = await announceAgain(storage, stored);
@@ -1464,7 +1500,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     async hideGuestList(existing: Invitation): Promise<Invitation> {
       hiding.add(existing.url);
       try {
-        await listWrites.get(existing.url);
+        await listUpdates.get(existing.url);
         return await hide(existing);
       } finally {
         hiding.delete(existing.url);
@@ -1485,24 +1521,13 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       guests: (list: GuestList) => readonly ListedGuest[],
     ): Promise<GuestList | undefined> {
       assertWithinPodScope(base, event.url);
-      const { storage } = await getClient();
-      const there = await storedGuestList(storage, event.url);
-      if (!there?.open) return undefined;
-      const list = { ...there.list, guests: [...guests(there.list)] };
-      if (sameGuests(list.guests, there.list.guests)) return there.list;
-      const body = await serializeGuestList(event.url, list, listFactory());
-      if (hiding.has(event.url)) return undefined;
-      const writing = storage.write(guestListUrl(event.url), body, {
-        contentType: "text/turtle",
-        ifMatch: there.etag,
-      });
-      listWrites.set(event.url, Promise.allSettled([listWrites.get(event.url), writing]));
-      const { created } = await writing;
-      if (!created) return list;
-      // Hidden from another tab since it was read. Some servers (Community Solid Server) take a
-      // write that asks for a certain version when the document is gone, and make it anew.
-      await removeGuestList(storage, event.url);
-      return undefined;
+      const before = listUpdates.get(event.url);
+      const update = (async () => {
+        await before;
+        return writeGuestList(event, guests);
+      })();
+      listUpdates.set(event.url, Promise.allSettled([update]));
+      return update;
     },
     /** Stop sharing a published invitation after creation (sst-4dzw): withdraw the audience's
      * access and confirm it is gone, then record the invitation as a private draft. Explicit and

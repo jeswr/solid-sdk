@@ -48,6 +48,10 @@ async function everyReply(
   }
   return replies;
 }
+/** Counts the updates of each event's list. Only the last one started may write: an older one still
+ * knows replies that the host has deleted since. */
+const turns = new Map<string, number>();
+
 /** Write the current answers to the list guests see, unless it says so already. */
 export async function bringUpToDate(
   { repository }: Pick<EventsController, "repository">,
@@ -55,16 +59,29 @@ export async function bringUpToDate(
   event: Invitation,
   state: RepliesState,
 ): Promise<HostedList> {
-  const replies = await everyReply(fetch, event.url, state);
-  const { latest, unverified } = summariseRsvps(replies, event);
-  const list = await repository.updateGuestList(event, ({ since }) =>
-    listedGuests(replies, event, since),
-  );
-  if (!list) return { status: "missing", earlier: 0 };
-  return {
-    status: "shown",
-    earlier: Math.max(0, latest.length + unverified.length - list.guests.length),
+  const turn = (turns.get(event.url) ?? 0) + 1;
+  turns.set(event.url, turn);
+  const overtaken = () => turns.get(event.url) !== turn;
+  const update = async (): Promise<HostedList> => {
+    const replies = await everyReply(fetch, event.url, state);
+    const { latest, unverified } = summariseRsvps(replies, event);
+    const list = await repository.updateGuestList(event, ({ since }) => {
+      if (overtaken()) throw new Error("A later update has started");
+      return listedGuests(replies, event, since);
+    });
+    if (!list) return { status: "missing", earlier: 0 };
+    return {
+      status: "shown",
+      earlier: Math.max(0, latest.length + unverified.length - list.guests.length),
+    };
   };
+  try {
+    return await update();
+  } catch (error) {
+    // Another tab that wrote the list just now makes this fail once.
+    if (overtaken()) throw error;
+    return update();
+  }
 }
 
 /** Keep the list of one of the person's own events up to date while it is open. */
@@ -86,13 +103,10 @@ export function useHostedList(
     else setState((before) => (before.status === "shown" ? before : { ...OFF, status: "loading" }));
     if (!ready) return;
     let live = true;
-    // Another tab that wrote the list just now makes this fail once.
-    bringUpToDate(controller, fetch, event, replies)
-      .catch(() => bringUpToDate(controller, fetch, event, replies))
-      .then(
-        (next) => live && setState(next),
-        () => live && setState({ ...OFF, status: "error" }),
-      );
+    bringUpToDate(controller, fetch, event, replies).then(
+      (next) => live && setState(next),
+      () => live && setState({ ...OFF, status: "error" }),
+    );
     return () => {
       live = false;
     };

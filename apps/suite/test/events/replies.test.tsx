@@ -202,3 +202,22 @@ it("says when contacts cannot be read, tries again next time, and ignores a late
   await (await mount(h(People, { session: other as PodSession, on: true }))).unmount();
   await new Promise((resolve) => setTimeout(resolve, 50));
 });
+
+// It came back on screen, and from there onto the list that guests can see.
+it("never shows a deleted reply again, even from a reading that began before", async () => {
+  const [early, more] = [deferred<ReplyList>(), deferred<ReplyList>()];
+  const both = page({ replies: [reply("bo"), reply("mallory")], nextOffset: 200 });
+  read.mockResolvedValueOnce(both).mockReturnValueOnce(early.promise);
+  await mount(h(Probe, { fetch: vi.fn(), url: "party" }));
+  const names = () => at("party").state.replies.map(({ displayName }) => displayName);
+  await vi.waitFor(() => expect(names()).toEqual(["bo", "mallory"]));
+  await act(async () => at("party").reload());
+  await act(async () => at("party").remove(reply("mallory")));
+  expect(names()).toEqual(["bo"]);
+  await act(async () => early.resolve(both));
+  expect(names()).toEqual(["bo"]);
+  read.mockReturnValueOnce(more.promise);
+  await act(async () => at("party").loadMore());
+  await act(async () => more.resolve(page({ replies: [reply("mallory"), reply("cleo")] })));
+  expect(names()).toEqual(["bo", "cleo"]);
+});

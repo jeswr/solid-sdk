@@ -192,6 +192,22 @@ it("keeps the steps that go on after a note in the middle of the method", () => 
     "It is sticky.",
     "Bake.",
   ]);
+  expect(read("1. Mix.\nNote\n1. Sift it.\n2. Rest it.\n3. Bake.")).toEqual(["Mix."]);
+  expect(read("1. Mix.\n2. Rest.\nNote\n1. Cover it.\n3. Bake.")).toContain("Bake.");
+  // The number can have a line to itself, with or without a word.
+  for (const [one, two] of [
+    ["Step 1", "Step 2"],
+    ["1", "2"],
+    ["1.", "2."],
+  ])
+    expect(read(`${one}\nMix.\nNote\nIt is sticky.\n${two}\nBake.`)).toEqual([
+      "Mix.",
+      "Note",
+      "It is sticky.",
+      "Bake.",
+    ]);
+  // A rating isn't a step.
+  expect(read("1. Mix.\nReviews\n2\nLovely!")).toEqual(["Mix."]);
   // Notes with numbers of their own, and a method without any, still end there.
   expect(read("1. Mix.\n2. Bake.\nNotes\n1. Freezes well.\n2. Keeps.")).toEqual(["Mix.", "Bake."]);
   expect(read("Mix.\nBake.\nNotes\nFreezes well.")).toEqual(["Mix.", "Bake."]);

@@ -155,6 +155,15 @@ const SHOPPING = "https://jeswr.org/ns/recipe#ShoppingCollection";
 const CHANGE_ATTEMPTS = 6;
 /** Most documents a recipe box can hold and still be listed: recipes, meal plans and any others. */
 export const MAX_BOX_DOCUMENTS = 2000;
+/** One more document and the box couldn't be listed again. Nothing was saved. */
+export class RecipeBoxFullError extends RangeError {
+  constructor() {
+    super(
+      `Your recipe box is full: it holds ${MAX_BOX_DOCUMENTS.toLocaleString("en")} recipes and weekly plans. Delete some recipes first`,
+    );
+    this.name = "RecipeBoxFullError";
+  }
+}
 const MAX_LIST_BYTES = 4_000_000;
 const READ_TIMEOUT_MS = 10_000;
 const READ_CONCURRENCY = 8;
@@ -473,7 +482,14 @@ export function recipeStore(
       throw new Error("This pod does not support reserving one meal plan per week");
     const file = `week-${encodeURIComponent(name)}.ttl`;
     const url = new URL(encodeURIComponent(file), planContainer).href;
-    await reserve(planContainer, url);
+    // One that another device made meanwhile, or an earlier try, has its place already.
+    const release = held.has(url) ? undefined : claimPlace();
+    try {
+      await reserve(planContainer, url);
+    } finally {
+      release?.();
+    }
+    noteChange(url, true);
     return url;
   }
   async function writePlan(url: string, ifMatch: string, plan: MealPlanData): Promise<PlanRecord> {
@@ -513,6 +529,29 @@ export function recipeStore(
     if (!data) throw new Error("Couldn't read the shopping list");
     return { etag: current.etag, stored: storedList(data), modified: data.modified };
   }
+  /** The documents in the box when it was last listed, with what was made or deleted since. */
+  let held = new Set<string>();
+  /** How many are being made. Several can be at once, and each needs a place before it starts. */
+  let making = 0;
+  /** What was made or deleted, for a listing that began before that. */
+  const changes: { url: string; made: boolean }[] = [];
+  function applyChange({ url, made }: { url: string; made: boolean }) {
+    if (made) held.add(url);
+    else held.delete(url);
+  }
+  function noteChange(url: string, made: boolean) {
+    const change = { url, made };
+    changes.push(change);
+    applyChange(change);
+  }
+  /** Take a place for one more document. Gives back what frees it once the document is counted. */
+  function claimPlace(): () => void {
+    if (held.size + making >= MAX_BOX_DOCUMENTS) throw new RecipeBoxFullError();
+    making++;
+    return () => {
+      making--;
+    };
+  }
   function rememberRecipe(url: string) {
     recipeVersion++;
     knownRecipes.add(recipeSubject(url));
@@ -526,6 +565,8 @@ export function recipeStore(
       const plans: PlanRecord[] = [];
       const skipped: SkippedRecipeEntry[] = [];
       let count = 0;
+      const before = changes.length;
+      const all: string[] = [];
       const listed = await Promise.all(
         [...new Set([container, planContainer])].map(async (location) => {
           const urls: string[] = [];
@@ -534,6 +575,7 @@ export function recipeStore(
               if (entry.kind === "container") continue;
               if (++count > MAX_BOX_DOCUMENTS)
                 throw new Error("This recipe box is too large to load in one view");
+              all.push(entry.url);
               if (safeDocument(storage, entry.url)) urls.push(entry.url);
             }
           } catch (error) {
@@ -542,6 +584,8 @@ export function recipeStore(
           return urls;
         }),
       );
+      held = new Set(all);
+      changes.slice(before).forEach(applyChange);
       const urls = listed.flat();
       // Bounded groups keep listing order, and stop at the first failure that ends the listing.
       for (let start = 0; start < urls.length; start += READ_CONCURRENCY) {
@@ -581,13 +625,17 @@ export function recipeStore(
         reservation = undefined;
       }
       if (!reservation) {
-        const created = await storage.create(container, null, {
-          contentType: "text/turtle",
-          name,
-          links: [{ rel: "type", target: RECIPE_CLASS }],
-        });
+        const release = claimPlace();
+        const created = await storage
+          .create(container, null, {
+            contentType: "text/turtle",
+            name,
+            links: [{ rel: "type", target: RECIPE_CLASS }],
+          })
+          .finally(release);
         reservation = { url: created.url, etag: receipt(created) };
         reservations.set(key, reservation);
+        noteChange(created.url, true);
       }
       const { url, attemptedBody } = reservation;
       await checkWrite(url, [container]);
@@ -617,7 +665,10 @@ export function recipeStore(
         // Leave no empty file behind. The condition keeps one that was written after all, which
         // the next try finds.
         await storage.delete(url, { ifMatch }).then(
-          () => reservations.delete(key),
+          () => {
+            reservations.delete(key);
+            noteChange(url, false);
+          },
           () => undefined,
         );
         throw error;
@@ -656,6 +707,7 @@ export function recipeStore(
         await checkResource(storage, url, [container]);
         const current = await read(url);
         await storage.delete(url, { ifMatch });
+        noteChange(url, false);
         if (current.etag === ifMatch && /^text\/turtle\b/i.test(current.contentType))
           deleted = { url, body: current.body };
       } catch (error) {

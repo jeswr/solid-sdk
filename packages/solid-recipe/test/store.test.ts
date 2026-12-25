@@ -7,7 +7,12 @@ import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
 import { recipeSubject } from "../src/model.js";
-import { openRecipeStore, recipeStore } from "../src/store.js";
+import {
+  MAX_BOX_DOCUMENTS,
+  openRecipeStore,
+  RecipeBoxFullError,
+  recipeStore,
+} from "../src/store.js";
 
 const wiring = vi.hoisted(() => ({ client: vi.fn(), index: vi.fn(), register: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (original) => ({
@@ -151,6 +156,80 @@ it("rejects a listing above the bound without returning partial results", async 
       };
   });
   await expect(store.list()).rejects.toThrow("too large");
+});
+
+// The box with one document more didn't open again, so nothing could be deleted from it either.
+describe("a full box", () => {
+  const entry = (url: string) => ({
+    url,
+    kind: "resource" as const,
+    contentType: "text/turtle",
+    size: 0,
+    modified: null,
+    types: [],
+  });
+  /** A box with one recipe, and as many other files as leave room for `room` more. */
+  async function nearlyFull(room: number) {
+    const { store, storage, container } = await setup();
+    const first = await store.create(recipe);
+    const listAll = vi.spyOn(storage, "listAll").mockImplementation(async function* () {
+      yield entry(first.url);
+      for (let index = 1; index < MAX_BOX_DOCUMENTS - room; index++)
+        yield entry(`${container}photo-${index}.jpg.acl`);
+    });
+    return { store, storage, first, listAll };
+  }
+  const named = (name: string) => ({ ...recipe, name });
+  it("takes no more, until one is deleted", async () => {
+    const { store, storage, first } = await nearlyFull(0);
+    await store.list();
+    const create = vi.spyOn(storage, "create");
+    await expect(store.create(named("Soup"))).rejects.toThrow(RecipeBoxFullError);
+    await expect(store.savePlan({ name: "2026-W40" })).rejects.toThrow("it holds 2,000");
+    expect(create).not.toHaveBeenCalled();
+    await store.remove(first);
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+    await expect(store.create(named("Jam"))).rejects.toThrow(RecipeBoxFullError);
+  });
+  it("counts recipes that are being added at the same time, as an import does", async () => {
+    const { store } = await nearlyFull(3);
+    await store.list();
+    const added = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) => store.create(named(`Soup ${index}`))),
+    );
+    expect(added.filter(({ status }) => status === "fulfilled")).toHaveLength(3);
+  });
+  it("gives a place back when the pod refuses a recipe", async () => {
+    const { store, storage } = await nearlyFull(1);
+    await store.list();
+    vi.spyOn(storage, "create").mockRejectedValueOnce(new Error("offline"));
+    await expect(store.create(named("Soup"))).rejects.toThrow("offline");
+    vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("offline"));
+    await expect(store.create(named("Soup"))).rejects.toThrow("offline");
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+  });
+  it("counts what was added while it was being listed", async () => {
+    const { store, first, listAll } = await nearlyFull(1);
+    const list = listAll.getMockImplementation() as typeof listAll;
+    listAll.mockImplementationOnce(async function* (...args) {
+      yield* list(...args);
+      await store.create(named("Soup"));
+    } as typeof list);
+    await store.list();
+    await expect(store.create(named("Jam"))).rejects.toThrow(RecipeBoxFullError);
+    await store.remove(first);
+    expect((await store.create(named("Jam"))).data.name).toBe("Jam");
+  });
+  it("counts a week's plan once, however often it is tried", async () => {
+    const { store, storage } = await nearlyFull(2);
+    await store.list();
+    for (let time = 0; time < 3; time++) {
+      vi.spyOn(storage, "write").mockRejectedValueOnce(new Error("offline"));
+      await expect(store.savePlan({ name: "2026-W40" })).rejects.toThrow("offline");
+    }
+    expect((await store.create(named("Soup"))).data.name).toBe("Soup");
+    expect((await store.savePlan({ name: "2026-W40" })).data.name).toBe("2026-W40");
+  });
 });
 
 it.each([

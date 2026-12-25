@@ -17,6 +17,7 @@ import {
 import { reloadOnChange } from "@/lib/pod-reloads";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { Opening } from "../components/opening";
 import { ensureEventsSample } from "../demo/sample";
 import { EventsController, explain } from "./controller";
 import { ownCalendar } from "./own-calendar";
@@ -117,12 +118,14 @@ export function EventsProvider({
   return (
     <Context value={{ session, controller }}>
       {bootError ? (
-        <div className="ev-page" role="alert">
-          <p>Couldn't prepare your events.</p>
-          <Button type="button" onClick={() => setAttempt((n) => n + 1)}>
-            Try again
-          </Button>
-        </div>
+        <Opening>
+          <div role="alert">
+            <p>Couldn't prepare your events.</p>
+            <Button type="button" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        </Opening>
       ) : (
         children
       )}

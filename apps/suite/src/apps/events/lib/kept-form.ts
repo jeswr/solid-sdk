@@ -18,6 +18,8 @@ export interface KeptForm {
   send?: boolean;
   /** People without an account to email the link to. */
   toEmail?: readonly PersonWithoutAccount[];
+  /** A link filled it in, and the person has changed nothing yet. */
+  untouched?: boolean;
 }
 /** Starts the key, which names its account. `device-storage.ts` has it removed at sign-out. */
 const PREFIX = "events:form:";
@@ -33,7 +35,7 @@ export function keepForm(webId: string, form: KeptForm | undefined): void {
 
 export function keptForm(webId: string): KeptForm | undefined {
   try {
-    const { id, template, invitees, send, toEmail }: KeptForm = JSON.parse(
+    const { id, template, invitees, send, toEmail, untouched }: KeptForm = JSON.parse(
       sessionStorage.getItem(PREFIX + webId) as string,
     );
     if (!Array.isArray(invitees)) return undefined;
@@ -49,6 +51,7 @@ export function keptForm(webId: string): KeptForm | undefined {
       invitees,
       ...(send === false && { send }),
       ...(Array.isArray(toEmail) && { toEmail }),
+      ...(untouched === true && { untouched }),
     };
   } catch {
     // None is kept, it can't be read, or storage is blocked.

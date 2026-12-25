@@ -9,29 +9,36 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { EventForm, GuestChanges } from "../../src/apps/events/components/event-form";
 import { EventsApp } from "../../src/apps/events/components/events-app";
-import { eventsHref, readPlace } from "../../src/apps/events/lib/links";
+import { eventsHref, readNewEvent, readPlace } from "../../src/apps/events/lib/links";
 import { act, h, mount } from "../drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   query: new URLSearchParams(),
-  push: vi.fn(),
+  status: "ready",
   events: {} as Record<string, unknown>,
   form: undefined as unknown,
   detail: undefined as unknown,
   error: vi.fn(),
+  said: vi.fn(),
   send: vi.fn(),
 }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  useRouter: () => router,
   useSearchParams: () => mocks.query,
 }));
 vi.mock("@/shell/app-frame", () => {
   const box = ({ children }: { children?: ReactNode }) => h("div", null, children);
-  return { AppFrame: box, AppHeading: box, AppSessionGuard: box };
+  const AppFrame = ({ children }: { children?: ReactNode }) =>
+    h("div", null, h("nav", { "aria-label": "Suite" }), children);
+  return { AppFrame, AppHeading: box, AppSessionGuard: box };
 });
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "ready", session: { webId: "https://host.example/me" } }),
+  usePodSessionState: () => ({
+    status: mocks.status,
+    session: { webId: "https://host.example/me" },
+  }),
 }));
 vi.mock("../../src/apps/events/state/events-context", () => ({
   EventsProvider: ({ children }: { children: ReactNode }) => children,
@@ -58,7 +65,7 @@ vi.mock("../../src/apps/events/components/send-invitations", () => ({
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
-  toast: { error: mocks.error },
+  toast: Object.assign(mocks.said, { error: mocks.error }),
 }));
 
 const event: Invitation = {
@@ -92,8 +99,17 @@ const show = (events: Invitation[]) => {
 };
 beforeEach(() => {
   mocks.query = new URLSearchParams();
+  mocks.status = "ready";
   sessionStorage.clear();
-  for (const mock of [mocks.push, mocks.error, mocks.send, controller.submit, controller.refresh])
+  for (const mock of [
+    router.push,
+    router.replace,
+    mocks.said,
+    mocks.error,
+    mocks.send,
+    controller.submit,
+    controller.refresh,
+  ])
     mock.mockReset();
 });
 
@@ -109,7 +125,7 @@ async function form() {
     onSave(data, guests, isOpen);
 }
 const opened = () => {
-  const [href] = mocks.push.mock.lastCall as [string];
+  const [href] = router.push.mock.lastCall as [string];
   return readPlace(new URL(href, "https://suite.example").searchParams);
 };
 it("opens a new event once it is saved, and leaves a failure to the form", async () => {
@@ -117,7 +133,7 @@ it("opens a new event once it is saved, and leaves a failure to the form", async
   const offline = new Error("offline");
   controller.submit.mockRejectedValueOnce(offline).mockResolvedValueOnce(event);
   await expect(save(event, changes)).rejects.toBe(offline);
-  expect(mocks.push).not.toHaveBeenCalled();
+  expect(router.push).not.toHaveBeenCalled();
   await save(event, changes);
   expect(opened().event).toBe(event.url);
   expect(mocks.send).toHaveBeenCalledWith(controller, event, []);
@@ -140,7 +156,7 @@ it("stays where the person went after closing the form while it saved", async ()
   await expect(save(event, changes, () => false)).resolves.toBe(event);
   controller.submit.mockRejectedValueOnce(new PublicationError(true, new Error("offline")));
   await expect(save(event, changes, () => false)).resolves.toBeUndefined();
-  expect(mocks.push).not.toHaveBeenCalled();
+  expect(router.push).not.toHaveBeenCalled();
 });
 it("opens the draft that a failed publication left, instead of offering to make it twice", async () => {
   const save = await form();
@@ -241,4 +257,83 @@ it("leaves what was being written alone while another event is duplicated", asyn
   mocks.query = new URLSearchParams();
   await form();
   expect(props().template?.name).toBe("Supper");
+});
+
+// Calendar opens this to invite people to one of its events.
+it("fills in a new event from the address, once, and saves nothing by itself", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  mocks.query = new URLSearchParams({
+    new: "1",
+    name: " Supper ",
+    start: "2099-02-01T18:00:00Z",
+    end: "2099-02-01T20:00:00Z",
+    place: "The Blue Door",
+    description: "Bring a chair",
+  });
+  await mount(show([]));
+  const { template, copy, kept } = mocks.form as Form;
+  expect(template).toMatchObject({
+    name: "Supper",
+    startDate: new Date("2099-02-01T18:00:00Z"),
+    endDate: new Date("2099-02-01T20:00:00Z"),
+    location: "The Blue Door",
+    description: "Bring a chair",
+  });
+  expect([copy, kept]).toEqual([undefined, undefined]);
+  expect(router.replace).toHaveBeenCalledExactlyOnceWith("/events");
+  expect(controller.submit).not.toHaveBeenCalled();
+  // A reload loses nothing, although the address no longer says it.
+  await form();
+  expect((mocks.form as Form).template?.name).toBe("Supper");
+  // Unless that one was published meanwhile.
+  const { id } = JSON.parse(sessionStorage.getItem("events:form:undefined") as string);
+  mocks.query = new URLSearchParams({ new: "1", name: "Dinner" });
+  await mount(show([{ ...event, url: controller.addressOf(id) }]));
+  expect((mocks.form as Form).template?.name).toBe("Dinner");
+  expect((mocks.form as Form).kept).toBeUndefined();
+});
+it("opens the next link when nothing was written in the one before", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  for (const name of ["Supper", "Dinner"]) {
+    mocks.query = new URLSearchParams({ new: "1", name });
+    await mount(show([]));
+    expect((mocks.form as Form).template?.name).toBe(name);
+  }
+  expect(mocks.said).not.toHaveBeenCalled();
+  await act(async () =>
+    (mocks.form as Form).onEdit?.({ template: { name: "Dinner for six" }, invitees: [] }),
+  );
+  mocks.query = new URLSearchParams({ new: "1", name: "Breakfast" });
+  await mount(show([]));
+  expect((mocks.form as Form).template?.name).toBe("Dinner for six");
+});
+it("shows what was being written instead of losing it to a link for another event", async () => {
+  type Form = Parameters<typeof EventForm>[0];
+  await form();
+  await act(async () =>
+    (mocks.form as Form).onEdit?.({ template: { name: "Half written" }, invitees: [] }),
+  );
+  mocks.query = new URLSearchParams({ new: "1", name: "Supper" });
+  await mount(show([]));
+  expect((mocks.form as Form).template?.name).toBe("Half written");
+  expect((mocks.form as Form).kept).toBeDefined();
+  expect(mocks.said).toHaveBeenCalledWith(expect.stringContaining("still writing"));
+});
+it("takes only what makes sense from such an address", () => {
+  const read = (fields: Record<string, string>) =>
+    readNewEvent(new URLSearchParams({ new: "1", ...fields }));
+  expect(readNewEvent(new URLSearchParams({ name: "Supper" }))).toBeUndefined();
+  const start = "2099-02-01T18:00:00Z";
+  expect(read({ start, end: "2099-02-01T17:00:00Z" })?.endDate).toBeUndefined();
+  expect(read({ start, end: "later" })?.endDate).toBeUndefined();
+  expect(read({ start: "soon", end: start })?.startDate?.getHours()).toBe(19);
+  expect(read({ name: "x".repeat(300) })?.name).toHaveLength(200);
+  expect(read({})?.name).toBeUndefined();
+  expect(read({ start: "2099-02-01" })?.startDate).toEqual(new Date(2099, 1, 1));
+});
+// With the pod out of reach there was only a message on an empty page, and no way to another app.
+it.each(["loading", "error", "signed-out"])("keeps the suite around it when %s", async (status) => {
+  mocks.status = status;
+  const { host } = await mount(show([]));
+  expect(host.querySelector('nav[aria-label="Suite"]')).not.toBeNull();
 });

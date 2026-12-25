@@ -179,6 +179,30 @@ it("tries once more, then says that the list couldn't be updated", async () => {
   expect(hosted.status).toBe("loading");
 });
 
+// The name of a reply that was just deleted went back onto the list that guests can see.
+it.each(["slow", "refused"])("an overtaken update that is %s writes nothing", async (kind) => {
+  const { controller, updateGuestList, state } = store();
+  const go = deferred<void>();
+  const write = updateGuestList.getMockImplementation() as typeof updateGuestList;
+  updateGuestList.mockImplementationOnce(async (...args) => {
+    await go.promise;
+    if (kind === "refused") throw new Error("changed");
+    return write(...args);
+  });
+  const view = await mount(
+    h(Host, {
+      controller,
+      event,
+      replies: loaded({ replies: [reply("Bo"), reply("Mallory")] }),
+    }),
+  );
+  await view.render(h(Host, { controller, event, replies: loaded({ replies: [reply("Bo")] }) }));
+  await vi.waitFor(() => expect(hosted.status).toBe("shown"));
+  await act(async () => go.resolve());
+  expect(state.list?.guests).toEqual([{ name: "Bo", response: yes }]);
+  expect(hosted.status).toBe("shown");
+  expect(updateGuestList).toHaveBeenCalledTimes(2);
+});
 it("keeps the list as it is while a reply can't be read, and then reads the replies again", async () => {
   const { controller, updateGuestList } = store();
   // Cleo's older answer; the file with the newer one couldn't be fetched.

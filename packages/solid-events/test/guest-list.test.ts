@@ -564,6 +564,68 @@ describe("when something fails", () => {
     expect(hidden?.guestListVisible).toBe(false);
     expect(await missing(pod)).toBe(true);
   });
+  // The name of a deleted reply stayed public: the older write arrived after the newer look.
+  it("an older update that is on its way can't outlast a later one", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const bo = { name: "Bo", response: yes };
+    await pod.repository.updateGuestList(shown, () => [bo]);
+    const [sent, arrive] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (...args) => {
+      sent.resolve();
+      await arrive.promise;
+      return write(...args);
+    };
+    const older = pod.repository.updateGuestList(shown, () => [bo, { ...bo, name: "Mallory" }]);
+    await sent.promise;
+    const later = pod.repository.updateGuestList(shown, () => [bo]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    arrive.resolve();
+    await Promise.all([older, later]);
+    expect((await pod.repository.guestList(shown))?.guests).toEqual([bo]);
+  });
+  it("a list made anew goes away with its event", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    remaking(pod, async () => {
+      await drop(pod, list);
+      await drop(pod, url);
+    });
+    expect(await tab(pod).updateGuestList(shown, () => [{ response: yes }])).toBeUndefined();
+    expect(await missing(pod)).toBe(true);
+  });
+  it("keeps the list on a server that calls every write a new document", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (...args) => ({ ...(await write(...args)), created: true });
+    const guests = [{ name: "Cleo", response: yes }];
+    expect((await pod.repository.updateGuestList(shown, () => guests))?.guests).toEqual(guests);
+    expect((await pod.repository.guestList(shown))?.guests).toEqual(guests);
+  });
+  it("starts anew, whatever hiding left behind", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    await pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]);
+    const left = await (await pod.fetch(list)).text();
+    const hidden = await pod.repository.hideGuestList(shown);
+    await pod.storage.create(`${ROOT}events/supper/`, left, {
+      name: "guest-list.ttl",
+      contentType: "text/turtle",
+    });
+    const state = refuse(pod.storage, list);
+    const remove = pod.storage.delete.bind(pod.storage);
+    pod.storage.delete = async (at, options) => {
+      if (state.on && at === list) throw new Error("offline");
+      return remove(at, options);
+    };
+    await expect(pod.repository.showGuestList(hidden)).rejects.toMatchObject({ operation: "show" });
+    expect((await pod.repository.list())[0]?.guestListVisible).toBe(false);
+    state.on = false;
+    const again = await pod.repository.showGuestList(hidden);
+    expect((await pod.repository.guestList(again))?.guests).toEqual([]);
+  });
   it("hiding waits for a write from this tab that has already gone out", async () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);

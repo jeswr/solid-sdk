@@ -22,7 +22,14 @@ import { count } from "../lib/format";
 import { duplicateOf, filterInvitations, filterOf } from "../lib/forms";
 import type { InvitedRow } from "../lib/invitations";
 import { type FormGuest, type KeptForm, keepForm, keptForm } from "../lib/kept-form";
-import { type EventsView, eventsHref, type Place, readPlace, VIEWS } from "../lib/links";
+import {
+  type EventsView,
+  eventsHref,
+  type Place,
+  readNewEvent,
+  readPlace,
+  VIEWS,
+} from "../lib/links";
 import { EventsProvider, useEvents } from "../state/events-context";
 import { useInvited } from "../state/invited";
 import { ownEventFetch } from "../state/transport";
@@ -30,6 +37,7 @@ import { EventCard, InvitedCard } from "./event-cards";
 import { OrganiserDetail } from "./event-detail";
 import { EventForm } from "./event-form";
 import { GuestInvitation } from "./guest-invitation";
+import { Opening } from "./opening";
 import { sendInvitations } from "./send-invitations";
 import "./events.css";
 
@@ -102,13 +110,38 @@ function EventsWorkspace() {
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
-  const createNew = () => {
+  /** What was being written, unless that is done: the page can be loaded again while it is being
+   * published. */
+  const unfinished = () => {
     const kept = keptForm(session.webId);
-    // The page can be loaded again while one is being published: that one is done.
     const made = kept && controller.addressOf(kept.id);
-    if (kept && !events.some(({ url }) => url === made)) setCreating({ ...kept, kept: true });
+    return events.some(({ url }) => url === made) ? undefined : kept;
+  };
+  const createNew = () => {
+    const kept = unfinished();
+    if (kept) setCreating({ ...kept, kept: true });
     else create();
   };
+  // A link can ask for a new event with its details, as Calendar does to invite people. The address
+  // loses them once they are in the form, so that a reload or Back doesn't start another.
+  const wanted = useRef(readNewEvent(query));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the events are known
+  useEffect(() => {
+    const template = wanted.current;
+    if (!template || loading) return;
+    wanted.current = undefined;
+    router.replace(eventsHref({ view: "upcoming" }));
+    const kept = unfinished();
+    // One that another link filled in, and nobody wrote in, can be had again from that link.
+    if (kept && !kept.untouched) {
+      setCreating({ ...kept, kept: true });
+      toast("You were still writing this event. Save or discard it, then start the new one again.");
+    } else {
+      const id = crypto.randomUUID();
+      keepForm(session.webId, { id, template, invitees: [], untouched: true });
+      setCreating({ template, id });
+    }
+  }, [loading, router, session]);
   /** The form that is open now is done with. Another may have been started since. */
   const forget = () => {
     if (creating && keptForm(session.webId)?.id === creating.id) keepForm(session.webId, undefined);
@@ -319,6 +352,7 @@ function EventsWorkspace() {
             setCreating(undefined);
           }}
           template={creating.template}
+          copy={creating.copy}
           invitees={creating.invitees}
           kept={
             creating.kept
@@ -413,14 +447,20 @@ function InvitedList({
 
 function SessionGate() {
   const state = usePodSessionState();
-  if (state.status === "loading") return <LoadingSkeleton preset="list" />;
-  if (state.status === "error") return <ErrorState error="unreachable" />;
-  if (state.status === "signed-out")
+  if (state.status !== "ready")
     return (
-      <EmptyState
-        title="Sign in to see your events"
-        body="You can still open an invitation link and reply as a guest."
-      />
+      <Opening>
+        {state.status === "loading" ? (
+          <LoadingSkeleton preset="list" />
+        ) : state.status === "error" ? (
+          <ErrorState error="unreachable" />
+        ) : (
+          <EmptyState
+            title="Sign in to see your events"
+            body="You can still open an invitation link and reply as a guest."
+          />
+        )}
+      </Opening>
     );
   return (
     <EventsProvider

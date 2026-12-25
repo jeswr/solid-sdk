@@ -15,6 +15,7 @@ import {
 } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
 import { cleanup, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRecipeState, type RemovedRecipe } from "../src/apps/recipes/state/recipe-state";
 import { RecipesProvider, useRecipes } from "../src/apps/recipes/state/recipes-context";
@@ -25,6 +26,12 @@ import { clearMessages, messages, tryAgain } from "./unsaved-toasts";
 vi.mock("@jeswr/solid-recipe", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-recipe")>()),
   openRecipeStore: vi.fn(),
+}));
+vi.mock("@/shell/app-frame", () => ({
+  AppFrame: ({ app, children }: { app: string; children: ReactNode }) => (
+    <main data-frame={app}>{children}</main>
+  ),
+  AppHeading: () => null,
 }));
 vi.mock("../src/apps/recipes/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 afterEach(() => {

@@ -23,6 +23,7 @@ import { useDateRefresh } from "@/lib/use-date-format";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
+import { Opening } from "../components/opening";
 import { ensureSample } from "../demo/sample";
 import { createRecipeSharing, type RecipeSharing } from "../lib/sharing";
 import { copyOfBox, isUnreachable, parseBoxCopy, unreachableStore } from "./box-copy";
@@ -242,19 +243,24 @@ export function RecipesProvider({
       }),
     [box],
   );
-  if (error)
+  if (!box)
     return (
-      <ErrorState
-        error="unreachable"
-        actions={{
-          retry: () => {
-            void signIn?.retry();
-            setAttempt((value) => value + 1);
-          },
-        }}
-      />
+      <Opening>
+        {error ? (
+          <ErrorState
+            error="unreachable"
+            actions={{
+              retry: () => {
+                void signIn?.retry();
+                setAttempt((value) => value + 1);
+              },
+            }}
+          />
+        ) : (
+          <LoadingSkeleton preset="grid" label="Opening your recipes" />
+        )}
+      </Opening>
     );
-  if (!box) return <LoadingSkeleton preset="grid" label="Opening your recipes" />;
   return (
     <Context value={box}>
       <ReaderContext value={box.reader}>{children}</ReaderContext>
