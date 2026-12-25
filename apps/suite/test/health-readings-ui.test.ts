@@ -25,7 +25,8 @@ vi.mock("../src/apps/health/components/health-app", () => ({
       opener.open(...args),
 }));
 // Radix portals must be imported after the DOM harness installs document.
-const { useState } = await import("react");
+const { useState, useLayoutEffect } = await import("react");
+const { useUnsavedForm } = await import("../src/apps/health/components/unsaved");
 const { HealthProvider } = await import("../src/apps/health/state/health-context");
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
 const { MetricView } = await import("../src/apps/health/components/metric-view");
@@ -374,6 +375,22 @@ async function addWeight() {
   await eventually(() => expect(dialog()?.textContent).toContain("Add measurement"));
 }
 
+it("removes the leave warning in the same frame that a saved form closes", async () => {
+  const warnings: boolean[] = [];
+  function Form() {
+    const [draft, setDraft] = useState(true);
+    useUnsavedForm(draft, "Discard?", () => setDraft(false));
+    useLayoutEffect(() => {
+      warnings.push(leavingNeedsWarning());
+    }, [draft]);
+    return h("button", { onClick: () => setDraft(false) }, "Saved");
+  }
+  const view = await mount(h(Form));
+  const saved = view.host.querySelector("button");
+  if (!saved) throw new Error("Missing button");
+  await click(saved);
+  expect(warnings).toEqual([true, false]);
+});
 it("asks before Escape or Cancel throws away a half-filled measurement", async () => {
   await setup("weight", [{}]);
   await addWeight();
