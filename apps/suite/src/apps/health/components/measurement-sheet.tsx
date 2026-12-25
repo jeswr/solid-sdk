@@ -296,9 +296,17 @@ async function checkReading(
   return `Your last weight was ${readingText("weight", previous.value)}. Save anyway?`;
 }
 /** What the form would lose: what differs from the reading, or what was typed into a new one. */
-const holdsMore = (now: Fields, editing: readonly Measurement[] | undefined, shownIn: Units) => {
+const holdsMore = (
+  now: Fields,
+  editing: readonly Measurement[] | undefined,
+  shownIn: Units,
+  openedAt: string | undefined,
+) => {
   if (!editing)
-    return [now.value, now.second, now.pulse, now.note].some((text) => text.trim() !== "");
+    return (
+      (openedAt !== undefined && now.at !== openedAt) ||
+      [now.value, now.second, now.pulse, now.note].some((text) => text.trim() !== "")
+    );
   // Not filled in with this reading yet.
   if (!kindsOf(now.metric).includes(editing[0]?.kind as MetricKind)) return false;
   const start = initial(now.metric, editing, shownIn);
@@ -361,9 +369,11 @@ export function MeasurementSheet({
   });
   const selected = form.watch("metric");
   const [error, setError] = useState("");
+  // Switching metrics resets the number fields but keeps the time and note.
+  const [openedAt, setOpenedAt] = useState<string>();
   const fields = form.watch();
   const { close, question } = useUnsavedForm(
-    metric !== null && holdsMore(fields, editing, shownIn.current),
+    metric !== null && holdsMore(fields, editing, shownIn.current, openedAt),
     editing ? "Discard your changes?" : "Discard this measurement?",
     onClose,
   );
@@ -408,7 +418,9 @@ export function MeasurementSheet({
       copies.current = new Set();
       shownIn.current = units();
       filled.current = editing?.[0];
-      reset(initial(metric, editing, shownIn.current));
+      const defaults = initial(metric, editing, shownIn.current);
+      setOpenedAt(defaults.at);
+      reset(defaults);
       setError("");
       setAsked(null);
     }

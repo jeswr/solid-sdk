@@ -391,6 +391,27 @@ it("removes the leave warning in the same frame that a saved form closes", async
   await click(saved);
   expect(warnings).toEqual([true, false]);
 });
+it("protects a time entered first even after switching which number to log", async () => {
+  await setup("weight", [{}]);
+  await addWeight();
+  expect(leavingNeedsWarning()).toBe(false);
+  const when = document.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[role="combobox"], [role="dialog"] input:not([id^="hlt-"])',
+  );
+  await fill(`#${CSS.escape(when?.id ?? "")}`, "yesterday 6pm");
+  await act(async () => when?.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  expect(leavingNeedsWarning()).toBe(true);
+  await select("#hlt-metric", "steps");
+  await press("Cancel");
+  await eventually(() => expect(asked()?.textContent).toContain("Discard this measurement?"));
+  await press("Keep editing", asked());
+  await eventually(() => expect(asked()).toBeNull());
+  expect(leavingNeedsWarning()).toBe(true);
+  await press("Cancel");
+  await press("Discard", asked());
+  await eventually(() => expect(leavingNeedsWarning()).toBe(false));
+});
+
 it("asks before Escape or Cancel throws away a half-filled measurement", async () => {
   await setup("weight", [{}]);
   await addWeight();
