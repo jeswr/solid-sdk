@@ -78,6 +78,17 @@ export class IntegrationSyncError extends IntegrationError {
   }
 }
 
+/** The file was read to its end, and holds nothing that this adapter can add. */
+export class NothingToImportError extends IntegrationSyncError {
+  constructor(adapterId: string) {
+    super(
+      adapterId,
+      "No importable records were found in that file. Double-check you selected the right export file.",
+    );
+    this.name = "NothingToImportError";
+  }
+}
+
 export class PrivateDestinationError extends IntegrationSyncError {
   readonly phase: "before-write" | "after-write";
   readonly removed?: boolean;
@@ -125,5 +136,14 @@ export class RateLimitedError extends IntegrationSyncError {
     super(adapterId, `Rate limited by the platform at ${url}.`, { url, status: 429 });
     this.name = "RateLimitedError";
     this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+// AUTHORED-BY Claude Opus 5.6
+/** An export that stops part way or breaks its own format: a new copy is the only cure. */
+export class DamagedExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DamagedExportError";
   }
 }

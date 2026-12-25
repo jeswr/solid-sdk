@@ -31,7 +31,10 @@ export function createStoragePodPort(
   discoveryFetch?: typeof fetch,
 ): PodPort {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
-  const legacy = createFetchPodPortWithHead(config);
+  const legacy = createFetchPodPortWithHead({
+    ...config,
+    ...(discoveryFetch && { publicFetch: discoveryFetch }),
+  });
   let client: Promise<StorageClient> | undefined;
   const transport: typeof fetch = async (url, init) => {
     const request = new Request(url, init);
@@ -108,6 +111,7 @@ export function createStoragePodPort(
       // Use the same scoped fetch metadata path so absent targets remain discoverable.
       return legacy.head(target);
     },
+    audience: legacy.audience,
     async read(url, options) {
       if (url === config.webId && podScopedUrlOrUndefined(config, url) === undefined)
         return legacy.read(url, options);

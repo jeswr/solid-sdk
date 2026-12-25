@@ -14,7 +14,7 @@ import {
 import { createSolidMcpServer, createStoragePodPort } from "@jeswr/solid-mcp";
 import { createMcpHttpHandler, TemporarilyUnavailable } from "@jeswr/solid-mcp/http";
 import { createConnectionGate, provenanceId } from "./connections.js";
-import { consentContent, consentDetails } from "./consent.js";
+import { CHANGES_VERSION, consentContent, consentDetails } from "./consent.js";
 import { createVaultOAuthStores, decode, digest, encode, vaultSigningKey } from "./persistence.js";
 import { podLoginFor, podRootFor, withCssCompatibility } from "./pod.js";
 import { equalSecret, escapeHtml, form, page, publicOrigin, secureResponse } from "./security.js";
@@ -45,6 +45,8 @@ interface BrowserFlow {
   clientId?: string;
   clientName?: string;
   scope?: string;
+  /** The list of changes the consent page showed; 0 when it said that nothing can change. */
+  approvedList?: number;
 }
 const LOGIN_TTL = 600;
 const opaque = () => randomBytes(32).toString("base64url");
@@ -97,6 +99,23 @@ export async function createApp(
     now,
     upstreamFetch: options.upstreamFetch,
   });
+  const writable = options.readOnly === false;
+  const approvalKey = (grantId: string) => `approval:${digest(issuer)}:${digest(grantId)}`;
+  const changesList = writable ? CHANGES_VERSION : 0;
+  /**
+   * Whether the person saw all that this server can change when they allowed this connection.
+   * Later lists only add to earlier ones. A vault that does not answer says nothing either way.
+   */
+  const approvedChanges = async (grantId: string) => {
+    let approved: Uint8Array | undefined;
+    try {
+      approved = await vault.get(approvalKey(grantId));
+    } catch {
+      throw new TemporarilyUnavailable();
+    }
+    const list = approved === undefined ? undefined : decode<unknown>(approved);
+    return typeof list === "number" && list >= CHANGES_VERSION;
+  };
   const as = (
     consent: (context: ConsentContext) => Promise<boolean>,
     provider = sessions,
@@ -140,7 +159,10 @@ export async function createApp(
       } catch {
         throw new TemporarilyUnavailable();
       }
-      const state = await connections.check(principal, podRoot);
+      const outdated = writable && !(await approvedChanges(principal.grantId));
+      // The person's own list of connections should say that this one has ended.
+      if (outdated) await connections.revoke(principal, podRoot);
+      const state = outdated ? "revoked" : await connections.check(principal, podRoot);
       if (state === "unavailable") throw new TemporarilyUnavailable();
       if (state === "revoked") {
         // Only a verified token selects this ID. Cleanup failure retains the same 401.
@@ -347,12 +369,31 @@ export async function createApp(
         return failure();
       await transition(key, bytes, { ...flow, phase: "consumed", session: undefined });
       const allowed = fields.get("decision") === "allow";
+      const approvedList = flow.approvedList;
       try {
+        // Only what the page said can be approved.
+        if (allowed && approvedList !== changesList) {
+          await sessions.revoke(flow.session.id).catch(() => {});
+          const response = page(
+            "Connect again",
+            "<p>What this assistant could do has changed since that page was shown, so nothing was allowed. Go back to your assistant and connect it again.</p>",
+            400,
+          );
+          response.headers.set("set-cookie", cookie("", 0));
+          return response;
+        }
         const response = await as(
           async () => allowed,
           sessions,
-          (event) =>
-            connections.record(event, options.readOnly !== false ? "ReadOnly" : "ReadWrite"),
+          async (event) => {
+            await connections.record(event, writable ? "ReadWrite" : "ReadOnly");
+            if (approvedList)
+              await vault.put(
+                approvalKey(event.grant.id),
+                encode(approvedList),
+                Math.max(1, event.grant.expiresAt - now()),
+              );
+          },
         ).authorize(new Request(flow.authorizationUrl), flow.session);
         if (
           !allowed ||
@@ -402,6 +443,7 @@ export async function createApp(
         clientId: validated.client.client_id,
         clientName: validated.client.client_name,
         scope: validated.authorization.scope,
+        approvedList: changesList,
         csrf: opaque(),
       };
       try {
@@ -412,7 +454,7 @@ export async function createApp(
       }
       return page(
         "Allow this assistant to use your pod?",
-        `${consentContent(validated, options.readOnly !== false)}<form method="post" action="/auth/consent">${csrfInput(consent)}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Don't allow</button></form>${consentDetails(validated)}`,
+        `${consentContent(validated, !writable)}<form method="post" action="/auth/consent">${csrfInput(consent)}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Don't allow</button></form>${consentDetails(validated)}`,
       );
     }
     if (

@@ -22,11 +22,12 @@ import { appLinkFor, resultLinks } from "../../lib/connect/app-links";
 import type { ConnectorEntry } from "../../lib/connect/catalogue";
 import { demoResources, isConnected } from "../../lib/connect/connection-state";
 import {
-  addedCopy,
   connectorErrorCopy,
   listCopy,
   progressCopy,
   relativeSync,
+  restCopy,
+  resultCopy,
   scopeLabel,
   skippedCopy,
   stepCopy,
@@ -61,21 +62,17 @@ export function ConnectFlow({ service }: { service: string }) {
 const placeOf = (entry: ConnectorEntry, { domains }: ImportOutcome) =>
   appLinkFor(entry.id)?.label ?? (listCopy(domains.map(({ label }) => label)) || "your pod");
 
-function outcomeHeading(entry: ConnectorEntry, outcome: ImportOutcome): string {
-  if (!outcome.added && outcome.already) return "You already have everything in this file";
-  return addedCopy(outcome.added, placeOf(entry, outcome));
-}
+const outcomeHeading = (entry: ConnectorEntry, outcome: ImportOutcome) =>
+  resultCopy(outcome, placeOf(entry, outcome));
 /** Everything else worth saying about a finished run. */
 function outcomeDetails(outcome: ImportOutcome): string[] {
   return [
-    outcome.added && outcome.already
-      ? `${outcome.already} ${outcome.already === 1 ? "was" : "were"} already there`
-      : "",
+    ...restCopy(outcome),
     skippedCopy(outcome.skipped),
     ...outcome.warnings.map(warningCopy),
     outcome.unsupported ? "Some parts of this file can't be added yet" : "",
   ]
-    .filter(Boolean)
+    .filter((text, at, all) => text && all.indexOf(text) === at)
     .map((text) => text.replace(/\.$/, ""));
 }
 
@@ -169,7 +166,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
     phase === "error" &&
     failure instanceof PrivateDestinationError &&
     failure.phase === "after-write"
-      ? connectorErrorCopy(failure, entry.name)
+      ? connectorErrorCopy(failure, entry.name, run.dropped)
       : undefined;
   // One always-mounted live region; its text changes, so every outcome is announced.
   const announcement = !online
@@ -193,7 +190,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
           : phase === "cancelled"
             ? "Last sync incomplete. Items already added are kept."
             : phase === "error"
-              ? `${failedHeading}. ${connectorErrorCopy(failure, entry.name)}`
+              ? `${failedHeading}. ${connectorErrorCopy(failure, entry.name, run.dropped)}`
               : notice;
   const samples = connection ? demoResources(connection) : [];
   const idle = phase === "idle" && !statement;
@@ -250,7 +247,7 @@ function ServiceFlow({ entry }: { entry: ConnectorEntry }) {
                     {failedHeading}
                   </h2>
                   <ErrorState error="unknown">
-                    <p>{connectorErrorCopy(failure, entry.name)}</p>
+                    <p>{connectorErrorCopy(failure, entry.name, run.dropped)}</p>
                     <button type="button" className="hm-connect-button" onClick={startOver}>
                       Try again
                     </button>
@@ -441,7 +438,7 @@ function Finished({
   headingRef: Ref<HTMLHeadingElement>;
   onAgain: () => void;
 }) {
-  const links = resultLinks(entry.id, outcome.domains);
+  const links = resultLinks(entry.id, outcome.domains, outcome.page);
   const [undo, setUndo] = useState<"offered" | "busy" | "failed" | UndoneImport>("offered");
   const undoneHeading = useRef<HTMLHeadingElement>(null);
   const undone = typeof undo === "object" ? undo : undefined;
