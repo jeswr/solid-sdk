@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/types";
-import { InboxOfferOnce } from "@/lib/shared/inbox-offer";
+import { InboxOffer, useInboxMissing } from "@/lib/shared/inbox-offer";
 import { onInboxChange } from "@/lib/shared/inbox-setup";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 
@@ -17,12 +17,16 @@ export async function canBeTold(session: PodSession): Promise<boolean> {
  */
 export function NoticesOffer({
   session,
+  title,
   onReady,
 }: {
   session: PodSession;
+  title: string;
   /** Notices were turned on while this was shown. */
   onReady?: (() => void) | undefined;
 }) {
+  const missing = useInboxMissing(session);
+  const [dismissed, setDismissed] = useState(false);
   const ready = useRef(onReady);
   ready.current = onReady;
   useEffect(() => {
@@ -35,5 +39,6 @@ export function NoticesOffer({
       stop();
     };
   }, [session]);
-  return <InboxOfferOnce session={session} />;
+  if (!missing || dismissed) return null;
+  return <InboxOffer session={session} title={title} onDismiss={() => setDismissed(true)} />;
 }

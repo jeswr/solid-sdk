@@ -618,7 +618,13 @@ it("listens to the inbox wherever the storage may have live updates, unless they
   const pod = createPodNotificationSource({ webId, storageUrl, fetch });
   const onChange = vi.fn();
   expect(pod.live).toBe(true);
-  expect(pod.subscribe?.(onChange)).toBe(stop);
+  const unsubscribe = pod.subscribe?.(onChange) as () => void;
+  // Turned on just now: there was no inbox to listen to before.
+  for (const listener of inboxListeners) listener();
+  expect(live.watch).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(1);
+  unsubscribe();
+  expect(stop).toHaveBeenCalledTimes(2);
   const options = live.watch.mock.calls[0]?.[0];
   expect(options).toMatchObject({ storageUrl, onChange });
   expect(await options.topic()).toBe(inboxUrl);

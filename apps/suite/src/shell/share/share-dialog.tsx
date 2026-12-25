@@ -1364,7 +1364,7 @@ function SharingContent({
       {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
       {copied && session && state?.canManage && (
         <Suspense fallback={null}>
-          <NoticesOffer session={session} />
+          <NoticesOffer session={session} title="Hear when someone asks for access" />
         </Suspense>
       )}
       <div className={styles.footer}>

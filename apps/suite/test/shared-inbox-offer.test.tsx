@@ -228,7 +228,7 @@ it("finds the account by itself on the Notifications page of Settings", async ()
 
 it("tells whoever offered it once notices are on, and not when turning them on failed", async () => {
   const onReady = vi.fn();
-  const view = render(<NoticesOffer session={account()} onReady={onReady} />);
+  const view = render(<NoticesOffer title="Hear back" session={account()} onReady={onReady} />);
   await settles(none);
   expect(turnOn()).not.toBeNull();
   const changed = () =>
@@ -242,4 +242,15 @@ it("tells whoever offered it once notices are on, and not when turning them on f
   expect(onReady).toHaveBeenCalledTimes(1);
   view.unmount();
   expect(changes.size).toBe(0);
+});
+
+it("still offers notices after asking for access when the tray's offer was put away", async () => {
+  const tray = render(<InboxOfferOnce session={account()} />);
+  await settles(none);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Not now" })));
+  tray.unmount();
+  render(<NoticesOffer title="Hear when the owner answers" session={account()} />);
+  expect(screen.getByRole("region", { name: "Hear when the owner answers" })).not.toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Not now" })));
+  expect(turnOn()).toBeNull();
 });

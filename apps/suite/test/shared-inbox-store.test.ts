@@ -23,6 +23,14 @@ vi.mock("../src/lib/chat-blocked", async (original) => ({
   },
 }));
 
+const inbox = vi.hoisted(() => ({ changed: new Set<() => void>() }));
+vi.mock("../src/lib/shared/inbox-setup", () => ({
+  onInboxChange: (listener: () => void) => {
+    inbox.changed.add(listener);
+    return () => inbox.changed.delete(listener);
+  },
+}));
+
 import { INBOX_REFRESH_MS, sharedInboxStore } from "../src/lib/shared/inbox-store";
 
 const ROOT = "https://alice.example/";
@@ -195,4 +203,19 @@ it("leaves out what people blocked in Chat shared, and reads again when that lis
   expect(store.getSnapshot()).toMatchObject({ notifications: [{}, { actor: eve }, {}] });
   stop();
   expect(blocked.changed.size).toBe(0);
+});
+
+// The bell went on offering notices for a minute after they were turned on somewhere else.
+it("forgets a read, also one under way, when the inbox was turned on with nobody listening", async () => {
+  const store = sharedInboxStore(makeSession());
+  read.mockResolvedValue({ status: "none" });
+  expect((await store.current()).status).toBe("none");
+  read.mockResolvedValue(ok);
+  expect((await store.current()).status).toBe("none");
+  for (const listener of inbox.changed) listener();
+  const started = store.current();
+  for (const listener of inbox.changed) listener();
+  expect((await store.current()).status).toBe("ok");
+  await started;
+  expect((await store.current()).status).toBe("ok");
 });

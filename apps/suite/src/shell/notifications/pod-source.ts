@@ -280,8 +280,19 @@ export function createPodNotificationSource({
     ...(storageUrl && live
       ? {
           live: true,
-          subscribe: (onChange: () => void) =>
-            watchLive({ storageUrl, fetch, topic: () => inbox.inbox(webId), onChange }),
+          subscribe(onChange: () => void) {
+            const watch = () =>
+              watchLive({ storageUrl, fetch, topic: () => inbox.inbox(webId), onChange });
+            let stop = watch();
+            const forget = onInboxChange(() => {
+              stop();
+              stop = watch();
+            });
+            return () => {
+              forget();
+              stop();
+            };
+          },
         }
       : {}),
     async list(requestSignal) {

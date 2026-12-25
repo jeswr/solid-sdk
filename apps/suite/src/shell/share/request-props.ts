@@ -54,7 +54,11 @@ export function accessRequestProps(
         createElement(
           Suspense,
           { fallback: null },
-          createElement(NoticesOffer, { session: session as PodSession, onReady }),
+          createElement(NoticesOffer, {
+            session: session as PodSession,
+            title: "Hear when the owner answers",
+            onReady,
+          }),
         ),
     }),
   };

@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { type AccountIdSet, createAccountIdSet } from "@/lib/account-id-set";
 import type { PodSession } from "@/lib/session/pod-session";
+import { onInboxChange } from "@/lib/shared/inbox-setup";
 import { sharedInboxStore } from "@/lib/shared/inbox-store";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { type AskedItem, askedCompanions, readAskedItem } from "@/shell/share/asked-item";
@@ -215,6 +216,9 @@ export function useRequests(): RequestsBinding {
     store.loading = undefined;
     return load(store, session);
   }, [store, session]);
+
+  // Requests are in the inbox: turned on or off, there are others to show.
+  useEffect(() => onInboxChange(() => void refresh()), [refresh]);
 
   const showOlder = useCallback(() => {
     store.limit += MAX_MEMBERS;
