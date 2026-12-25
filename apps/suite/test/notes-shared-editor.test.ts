@@ -186,6 +186,30 @@ it("keeps the other person's words when a key is pressed just as they arrive", a
   expect(hook.draft.body).toBe("<p>Bobby</p><p>Alice 12</p>");
 });
 
+// A clash in one paragraph sent the editor's old text as the whole note, which also deleted a line
+// that the other person had written somewhere else.
+it("keeps the other person's new line when the key pressed clashes with another change of theirs", async () => {
+  const root = "https://bob.example/";
+  const pod = createDemoPod({ root });
+  const store = createNotesStore({ fetch: pod.fetch, podRoot: root, webId: ALICE });
+  const start = await store.create({ title: "Plan", body: "<p>Bob</p><p>Alice</p>" });
+  let hook!: ReturnType<typeof useNoteDraft>;
+  function Harness() {
+    hook = useNoteDraft(start, store, () => {}, getPendingDrafts(ALICE));
+    return null;
+  }
+  await mount(h(Harness));
+  const shown = "<p>Bob</p><p>Alice 1</p>";
+  await act(() => hook.change({ body: shown }, start.body));
+  await store.save(start, { body: "<p>BOB</p><p>Alice</p><p>Ring the plumber</p>" }, start.etag);
+  await act(() => hook.flush());
+  await act(() => hook.change({ body: "<p>Bobby</p><p>Alice 1</p>" }, shown));
+  await act(() => hook.flush());
+  expect((await store.read(start.url))?.body).toBe(
+    "<p>Bobby</p><p>Alice 1</p><p>Ring the plumber</p>",
+  );
+});
+
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll("button")].find((item) => item.textContent === name) as Element;
 const editorOf = () => (document.querySelector(".tiptap") as unknown as { editor: Editor }).editor;
