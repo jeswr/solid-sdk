@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import AxeBuilder from "@axe-core/playwright";
 import { credentialToJsonLd, generateKeyPairForSuite, issue } from "@jeswr/solid-vc";
 import { expect, type Page, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import { saved as calendarSaved, eventEditor } from "./calendar/fixtures";
 import { seedDemoSession } from "./demo-session";
 import { searchBox, searchFor } from "./header-search";
 
@@ -848,4 +850,36 @@ test("gives a card's code away as a picture that can be scanned", async ({ page 
   await expect(page.getByText(/^Anyone you give the (bar)?code to/)).toBeVisible();
   const typed = await page.locator(".wallet-face-number strong").textContent();
   expect(typed?.replace(/\s/g, "")).toContain(found?.text);
+});
+test("adding a ticket again keeps changes made in Calendar", async ({ page }) => {
+  await addCard(page, "Ticket or booking", {
+    With: "Ferry",
+    Date: "2027-02-03",
+    "Booking reference": "PRIVATE-TICKET-93",
+  });
+  await saved(page);
+  const add = async () => {
+    await page.getByRole("button", { name: "Ferry ticket", exact: true }).click();
+    await page.getByRole("button", { name: "Add to calendar", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Add to calendar" });
+    const choose = panel.getByRole("button", { name: "Add event", exact: true });
+    const open = panel.getByRole("link", { name: "Open in Calendar" });
+    await expect(choose.or(open)).toBeVisible({ timeout: 30_000 });
+    if (await choose.isVisible()) await choose.click();
+    await open.click();
+    await expect(page.locator(".cal-details")).toBeVisible();
+    await expect(page.locator(".cal-details")).not.toContainText("PRIVATE-TICKET-93");
+  };
+  await add();
+  await page.locator(".cal-details").getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = eventEditor(page);
+  await editor.getByLabel("Title", { exact: true }).fill("Meet Sam before the ferry");
+  await editor.getByLabel("Description", { exact: true }).fill("Bring the bikes");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor).toBeHidden();
+  await calendarSaved(page);
+  await page.goto("/wallet");
+  await add();
+  await expect(page.locator(".cal-details")).toContainText("Meet Sam before the ferry");
+  await expect(page.locator(".cal-details")).toContainText("Bring the bikes");
 });

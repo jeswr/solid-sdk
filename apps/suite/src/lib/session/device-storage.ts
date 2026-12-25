@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -185,6 +186,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     prefix: "suite.mail.cache.v1.",
     owns: byWebId,
     shared: true,
+    atSignOut: "delete",
+    copy: true,
+  },
+  // Field hashes used to recognise edits to an event added from another app.
+  {
+    prefix: "suite:calendar:offered:v1:",
+    owns: byWebId,
+    shared: "storage",
     atSignOut: "delete",
     copy: true,
   },
