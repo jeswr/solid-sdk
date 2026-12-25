@@ -215,6 +215,8 @@ export class DataIntegritySuite implements ProofSuite {
     // (undocumented)
     sign(documentQuads: readonly Quad[], options: ProofSignOptions): Promise<DataIntegrityProof>;
     // (undocumented)
+    readonly signedMembers: string[];
+    // (undocumented)
     verify(documentQuads: readonly Quad[], proof: DataIntegrityProof, options: ProofVerifyOptions): Promise<boolean>;
 }
 
