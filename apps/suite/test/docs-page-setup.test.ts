@@ -218,8 +218,8 @@ afterEach(async () => {
 
 it("is saved for everyone who opens the document, readers and copies included, and reading it is no edit", async () => {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
-  const session: PodSession = {
-    mode: "demo",
+  const session = {
+    mode: "demo" as const,
     webId: DEMO_WEBID,
     storageUrl: DEMO_ROOT,
     displayName: DEMO_NAME,
@@ -267,7 +267,7 @@ it("is saved for everyone who opens the document, readers and copies included, a
     webId: "https://reader.example/profile#me",
     storageUrl: "https://reader.example/",
     fetch: reading,
-  } as PodSession);
+  });
   expect(reader.readOnly).toBe(true);
   expect(readPageSetup(reader.doc)).toEqual(full);
   reader.setPage({}, full);

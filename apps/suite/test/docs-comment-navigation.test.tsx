@@ -234,7 +234,6 @@ it("moves to the next comment, or the heading, when one is resolved or deleted, 
     threads = threads.map((item) =>
       item.root.url === root.url ? { ...item, root: { ...item.root, resolved: true } } : item,
     );
-    return root;
   });
   vi.spyOn(DocumentCommentStore.prototype, "delete").mockImplementation(async (gone) => {
     threads = threads.filter(({ root }) => root.url !== gone.url);
