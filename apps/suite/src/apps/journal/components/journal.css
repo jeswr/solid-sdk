@@ -1104,3 +1104,23 @@
 .jn-sidebar nav a:hover {
   background: var(--surface-2);
 }
+.jn-deleted {
+  display: grid;
+  gap: var(--space-3);
+}
+.jn-deleted-status:has(span:empty) {
+  position: absolute;
+}
+.jn-deleted-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jn-deleted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}

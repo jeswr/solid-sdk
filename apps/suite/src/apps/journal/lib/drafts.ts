@@ -68,6 +68,23 @@ export function purgeDrafts(storage: () => DraftStorage, keep: (webId: unknown) 
   }
 }
 
+/**
+ * The photos of every draft in this browser, whoever wrote it. Undefined when a draft can't be
+ * read: it may use any photo.
+ */
+export function draftPhotos(storage: () => DraftStorage): Set<string> | undefined {
+  try {
+    const store = storage();
+    return new Set(
+      draftKeys(store, () => true).flatMap(
+        (key) => schema.parse(JSON.parse(store.getItem(key) as string)).images,
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 const parsedJson = (text: string | null): unknown => {
   try {
     return JSON.parse(text as string);

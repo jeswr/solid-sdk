@@ -9,6 +9,9 @@
   gap: var(--space-3);
   min-width: 0;
 }
+.bkm-page[hidden] {
+  display: none;
+}
 .bkm-heading {
   display: flex;
   align-items: center;
@@ -510,5 +513,25 @@
   }
   .bkm-chip {
     min-height: 40px;
+  }
+}
+/* Recently deleted */
+.bkm-page .bkm-back {
+  align-self: flex-start;
+}
+.bkm-deleted {
+  flex-wrap: wrap;
+}
+.bkm-deleted .bkm-content {
+  flex-basis: 240px;
+}
+.bkm-deleted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (min-width: 1024px) {
+  .bkm-page .bkm-back {
+    display: none;
   }
 }

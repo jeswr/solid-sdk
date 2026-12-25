@@ -9,6 +9,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
+import { BinUnavailableError } from "../src/lib/bin";
 
 const data: EntryData = { text: "Today was a good day.", created: new Date("2026-11-11") };
 const original: JournalEntry = { ...data, url: "https://pod.example/journal/one.ttl", etag: '"1"' };
@@ -754,4 +755,61 @@ describe("importing entries", () => {
     await controller.importEntries(items(3));
     expect(store.save).not.toHaveBeenCalled();
   });
+});
+
+describe("with Recently deleted", () => {
+  const removing = async (put: () => Promise<void>, existing = original) => {
+    const { store, failed } = fixture();
+    const unbinned = vi.fn();
+    const bin = { put: vi.fn(put) };
+    const controller = new JournalController(store, failed, bin, unbinned);
+    await controller.load();
+    controller.remove(existing);
+    await controller.settled();
+    return { store, failed, unbinned, bin, controller };
+  };
+  it("moves the version the person deleted there", async () => {
+    const { store, bin, unbinned } = await removing(async () => {});
+    expect(bin.put).toHaveBeenCalledExactlyOnceWith({ url: original.url, etag: '"1"' });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(unbinned).not.toHaveBeenCalled();
+  });
+  it("keeps the entry, and the choice to try again, when it can't be moved", async () => {
+    const { store, failed, controller } = await removing(async () => {
+      throw Object.assign(new Error("changed"), { code: "precondition-failed" });
+    });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().failed).toMatchObject([{ data: null, conflict: true }]);
+    expect(controller.getSnapshot().entries).toHaveLength(1);
+  });
+  it("deletes for good, and says so, when the pod can't have a bin", async () => {
+    const unavailable = async () => {
+      throw Object.assign(Object.create(BinUnavailableError.prototype), { message: "no bin" });
+    };
+    const { store, unbinned } = await removing(unavailable);
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(original);
+    expect(unbinned).toHaveBeenCalledOnce();
+    const { store: plain, failed } = fixture();
+    const controller = new JournalController(plain, failed, { put: vi.fn(unavailable) });
+    controller.remove(original);
+    await controller.settled();
+    expect(plain.remove).toHaveBeenCalledOnce();
+  });
+});
+it("knows the photos of words that the pod does not have", async () => {
+  const { store, controller } = fixture();
+  expect(controller.photosWaiting()).toEqual(new Set());
+  vi.mocked(store.save).mockRejectedValue(new Error("offline"));
+  controller.save({ ...data, images: ["new"] }, { ...original, images: ["old"] });
+  // Its photos may still be on their way.
+  expect(controller.photosWaiting()).toBeUndefined();
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
+  controller.save(data);
+  await controller.settled();
+  expect(controller.photosWaiting()).toEqual(new Set(["new", "old"]));
+  const importing = controller.importEntries([{ data, photos: () => [] }]);
+  expect(controller.photosWaiting()).toBeUndefined();
+  await importing;
 });

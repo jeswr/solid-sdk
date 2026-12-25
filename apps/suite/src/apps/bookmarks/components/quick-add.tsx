@@ -174,6 +174,8 @@ export function QuickAdd({
   }, [input]);
   const paste = useRef((_text: string) => {});
   paste.current = (pasted) => {
+    // Recently deleted covers this page, and any question about the link with it.
+    if (input.current?.closest("[hidden]")) return;
     if (!parseQuickAdd(pasted, { strict: true })) return;
     if (ready) add(pasted);
     else setText((current) => current || pasted);

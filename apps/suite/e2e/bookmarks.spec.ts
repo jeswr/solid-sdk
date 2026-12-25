@@ -385,6 +385,50 @@ test("Undo remains available while its toast is hovered", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("a deleted bookmark can be restored from Recently deleted, or deleted for good", async ({
+  page,
+}) => {
+  const name = "A small guide to quieter gardens";
+  const row = page.locator(".bkm-deleted", { hasText: name });
+  const link = page.getByRole("link", { name, exact: true });
+  /** Deletes it, and waits until Undo has gone and it has been moved. */
+  const remove = async () => {
+    await rowAction(page, name, "Delete");
+    await expect(link).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await saved(page);
+  };
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(6);
+  await remove();
+  await option(page, "menuitem", "Recently deleted");
+  await expect(page).toHaveURL(/\?view=deleted$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Recently deleted");
+  await expect(row).toContainText("deleted for good in 30 days");
+  const { violations } = await new AxeBuilder({ page }).include(".bkm-page").analyze();
+  expect(violations).toEqual([]);
+  await row.getByRole("button", { name: `Restore ${name}`, exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByText("Nothing deleted recently")).toBeVisible();
+  await page.goto("/bookmarks");
+  await expect(link).toBeVisible();
+  await remove();
+  await page.goto("/bookmarks?view=deleted");
+  await row.getByRole("button", { name: `Delete for good: ${name}`, exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete for good", exact: true })
+    .click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Nothing deleted recently")).toBeVisible();
+  await page.goto("/bookmarks");
+  await expect(page.locator(".bkm-item")).toHaveCount(5);
+});
+
 test("responsive light and dark views, empty search, keyboard controls and offline browsing", async ({
   page,
   context,

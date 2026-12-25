@@ -12,6 +12,8 @@ import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, it, vi } from "vitest";
 import { createLibraryStore } from "../src/apps/bookmarks/state/library-store";
 import { UNDO_MS } from "../src/apps/bookmarks/state/undo-window";
+import { BinUnavailableError } from "../src/lib/bin";
+import { PrivateContainerError } from "../src/lib/private-container-error";
 
 const record = (id = "one"): StoredBookmark => ({
   url: `https://pod.example/bookmarks/${id}.ttl`,
@@ -291,6 +293,46 @@ describe("optimistic bookmark library", () => {
       await vi.advanceTimersByTimeAsync(UNDO_MS);
       expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
       expect(commit).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("moves a deleted bookmark to the bin, and deletes it when the pod can't keep one", async () => {
+    vi.useFakeTimers();
+    try {
+      const { repo, failure, read, first } = setup();
+      const put = vi.fn(async (_item: { url: string; etag: string }) => {});
+      const unkept = vi.fn();
+      const store = createLibraryStore(repo, failure, read, { put }, unkept);
+      const removeNow = async () => {
+        await store.load();
+        store.remove([first.url], vi.fn());
+        await vi.advanceTimersByTimeAsync(UNDO_MS);
+        await store.settled();
+      };
+      await removeNow();
+      expect(put).toHaveBeenCalledExactlyOnceWith({ url: first.url, etag: first.etag });
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(store.getSnapshot().items).toEqual([]);
+      // Any other failure leaves the bookmark where it was.
+      put.mockRejectedValueOnce(new PrivateContainerError("bookmarks"));
+      await removeNow();
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(failure).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().items).toHaveLength(1);
+      expect(unkept).not.toHaveBeenCalled();
+      put.mockRejectedValueOnce(new BinUnavailableError());
+      await removeNow();
+      expect(repo.remove).toHaveBeenCalledExactlyOnceWith(first);
+      expect(unkept).toHaveBeenCalledExactlyOnceWith(1);
+      const quiet = createLibraryStore(repo, failure, read, {
+        put: () => Promise.reject(new BinUnavailableError()),
+      });
+      await quiet.load();
+      quiet.remove([first.url], vi.fn());
+      await vi.advanceTimersByTimeAsync(UNDO_MS);
+      await quiet.settled();
+      expect(repo.remove).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

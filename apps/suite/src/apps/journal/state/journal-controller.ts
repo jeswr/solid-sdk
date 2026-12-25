@@ -7,6 +7,7 @@ import {
   type JournalStore,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
+import { type Bin, BinUnavailableError } from "@/lib/bin";
 
 type Edit = {
   id: number;
@@ -93,6 +94,10 @@ export class JournalController {
   constructor(
     private store: JournalStore,
     private onFailure: () => void,
+    /** Where deleted entries go. Without one they are deleted for good. */
+    private bin?: Pick<Bin<JournalEntry>, "put">,
+    /** An entry was deleted for good because this pod can't keep it in the bin. */
+    private onUnbinned: () => void = () => {},
   ) {}
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -254,6 +259,26 @@ export class JournalController {
     this.disposed = true;
     this.undoWindow.flush();
   }
+  /** Photos of words the pod does not have yet; undefined while more may be on their way. */
+  photosWaiting(): Set<string> | undefined {
+    if (this.edits.some((edit) => edit.data) || this.snapshot.importing?.running) return undefined;
+    return new Set(
+      this.snapshot.failed.flatMap(({ data, existing }) => [
+        ...(data?.images ?? []),
+        ...(existing?.images ?? []),
+      ]),
+    );
+  }
+  private async discardEntry(entry: JournalEntry): Promise<void> {
+    if (!this.bin || !entry.etag) return this.store.remove(entry);
+    try {
+      await this.bin.put({ url: entry.url, etag: entry.etag });
+    } catch (error) {
+      if (!(error instanceof BinUnavailableError)) throw error;
+      await this.store.remove(entry);
+      this.onUnbinned();
+    }
+  }
   private enqueue(edit: Edit) {
     this.edits.push(edit);
     ++this.readGeneration;
@@ -326,7 +351,7 @@ export class JournalController {
                 };
             }
         } else if (current) {
-          await this.store.remove(current);
+          await this.discardEntry(current);
           this.baseline.delete(edit.key);
           this.confirmed.delete(edit.key);
         }

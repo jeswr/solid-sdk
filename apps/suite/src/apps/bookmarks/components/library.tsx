@@ -40,9 +40,12 @@ import {
   RefreshCw,
   Tag,
   Tags,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { BIN_DAYS } from "@/lib/bin";
 import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -73,6 +76,7 @@ import { useBookmarkSnapshot, useBookmarks } from "../state/bookmarks-context";
 import { UNDO_MS, undoHovered } from "../state/undo-window";
 import { type AppShortcut, AppShortcuts } from "./app-shortcuts";
 import { BookmarkRow, type RowActions } from "./bookmark-row";
+import { DeletedBookmarks } from "./deleted-bookmarks";
 import { Editor } from "./editor";
 import { ImportDialog } from "./import-dialog";
 import { QuickAdd } from "./quick-add";
@@ -88,6 +92,7 @@ const PAGE = 50;
 const TAGS = 20;
 const plural = (count: number) =>
   `${count.toLocaleString("en-GB")} ${count === 1 ? "bookmark" : "bookmarks"}`;
+const DELETED: LibraryFilters = { view: "deleted", tags: [] };
 export function Library() {
   const store = useBookmarks();
   const snapshot = useBookmarkSnapshot();
@@ -97,9 +102,14 @@ export function Library() {
   const [search, setSearch] = useState("");
   /** Chosen by pressing a site's name in the list. Like searched words, it stays off the address. */
   const [site, setSite] = useState<string>();
-  const filters = useMemo(() => ({ ...readFilters(query), search, site }), [query, search, site]);
+  const address = useMemo(() => readFilters(query), [query]);
+  const deleted = address.view === "deleted";
+  const filters = useMemo(() => {
+    const view: BookmarkView = address.view === "deleted" ? "all" : address.view;
+    return { view, tags: address.tags, search, site };
+  }, [address, search, site]);
   const { view, tags: chosen } = filters;
-  useTopOnChange(JSON.stringify(filters));
+  useTopOnChange(JSON.stringify([filters, deleted]));
   const [everyTag, setEveryTag] = useState(false);
   const [preferences, setPreferences] = useState(() => readPreferences(() => localStorage));
   const { sort, layout } = preferences;
@@ -173,10 +183,7 @@ export function Library() {
     return () => removeEventListener("beforeunload", warn);
   }, [saving]);
 
-  const filter = (
-    patch: Partial<LibraryFilters & { search: string; site: string | undefined }>,
-    mode: AddressMode = "push",
-  ) => {
+  const filter = (patch: Partial<typeof filters>, mode: AddressMode = "push") => {
     const next = { ...filters, ...patch };
     const count = visibleBookmarks(snapshot.items, { ...next, sort }).length;
     if (count !== matching.length) {
@@ -203,6 +210,17 @@ export function Library() {
   const stopSelecting = () => {
     setSelecting(false);
     setSelected([]);
+  };
+  const showDeleted = () => {
+    stopSelecting();
+    setSearch("");
+    setSite(undefined);
+    setQuery(writeFilters(DELETED), "push");
+  };
+  const newBookmark = () => {
+    // The box has to be on screen before it can take the keyboard.
+    if (deleted) flushSync(() => filter({ view: "all", tags: [] }));
+    linkInput.current?.focus();
   };
   const closeBulkTags = () => {
     setDialog(undefined);
@@ -231,6 +249,7 @@ export function Library() {
     const what = ids.length === 1 && only ? `'${bookmarkTitle(only.data)}'` : plural(ids.length);
     toast(`Deleted ${what}`, {
       id: toastId,
+      description: `${ids.length === 1 ? "It stays" : "They stay"} in Recently deleted for ${BIN_DAYS} days.`,
       duration: UNDO_MS,
       action: { label: "Undo", onClick: undo },
     });
@@ -345,7 +364,7 @@ export function Library() {
     else focusRow(cursor.current < 0 ? 0 : cursor.current);
   };
   const shortcuts: AppShortcut[] = [
-    ["a", "New bookmark", () => linkInput.current?.focus()],
+    ["a", "New bookmark", newBookmark],
     ["j", "Next bookmark", () => step(1)],
     ["k", "Previous bookmark", () => step(-1)],
     [
@@ -386,7 +405,7 @@ export function Library() {
 
   const sidebar = (
     <div className="bkm-sidebar">
-      <Button onClick={() => fromSidebar(() => linkInput.current?.focus())}>
+      <Button onClick={() => fromSidebar(newBookmark)}>
         <Plus size={18} aria-hidden="true" />
         New bookmark
       </Button>
@@ -398,7 +417,7 @@ export function Library() {
             <SideLink
               key={key}
               query={writeFilters(next)}
-              current={view === key}
+              current={!deleted && view === key}
               onSelect={() => filter(next)}
             >
               <Icon size={18} aria-hidden="true" />
@@ -407,6 +426,10 @@ export function Library() {
             </SideLink>
           );
         })}
+        <SideLink query={writeFilters(DELETED)} current={deleted} onSelect={showDeleted}>
+          <Trash2 size={18} aria-hidden="true" />
+          <span>Recently deleted</span>
+        </SideLink>
       </nav>
       <div className="bkm-tag-heading">
         <h2>Tags</h2>
@@ -461,8 +484,17 @@ export function Library() {
         onSubmit: (words) => filter({ search: words }, "replace"),
       }}
     >
-      <AppShortcuts group="Bookmarks" shortcuts={shortcuts} />
-      <div className="bkm-page">
+      <AppShortcuts group="Bookmarks" shortcuts={deleted ? shortcuts.slice(0, 1) : shortcuts} />
+      {deleted && (
+        <DeletedBookmarks
+          editable={connection === "online"}
+          saving={saving}
+          onRestored={() => void store?.reload()}
+          onLeave={() => filter({ view: "all", tags: [] })}
+        />
+      )}
+      {/* Kept while Recently deleted is open, with a link typed but not yet saved. */}
+      <div className="bkm-page" hidden={deleted}>
         <header className="bkm-heading">
           <AppHeading>{views.find((entry) => entry.key === view)?.label}</AppHeading>
           <DropdownMenu>
@@ -519,6 +551,10 @@ export function Library() {
               >
                 <ArrowUpFromLine aria-hidden="true" />
                 Export
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={showDeleted}>
+                <Trash2 aria-hidden="true" />
+                Recently deleted
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={snapshot.saving > 0 || connection !== "online"}

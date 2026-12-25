@@ -97,6 +97,21 @@ describe("which files are opened", () => {
     expect(await read()).toMatchObject({ limited: false, inboxUnidentified: false });
     expect(opened().sort()).toEqual(["apps", "drive/notes.txt", "one.ttl", "sheets/a.csv"]);
   });
+  it.each([
+    "journal",
+    "bookmarks",
+    "notes",
+    "calendar/work",
+    "contacts/people",
+    "drive",
+  ])("never opens what was deleted from %s", async (path) => {
+    folders[ROOT] = [folder(`${path}/`)];
+    folders[`${ROOT}${path}/`] = [folder(`${path}/.trash/`), file(`${path}/kept.ttl`)];
+    folders[`${ROOT}${path}/.trash/`] = [file(`${path}/.trash/deleted.ttl`)];
+    await read();
+    expect(opened()).toEqual([`${path}/kept.ttl`]);
+    expect(storage.list).not.toHaveBeenCalledWith(`${ROOT}${path}/.trash/`, expect.anything());
+  });
   it("reads the apps people ask about first, and each folder newest first", async () => {
     folders[ROOT] = [folder("drive/"), folder("notes/"), folder("calendar/")];
     folders[`${ROOT}calendar/`] = [

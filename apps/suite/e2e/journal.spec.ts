@@ -146,6 +146,48 @@ test("deletes an entry at once and brings it back with Undo", async ({ page }) =
   await expect(entry).toHaveCount(0);
 });
 
+test("restores an entry from Recently deleted, then deletes it for good", async ({ page }) => {
+  await start(page);
+  const name = "A little room to breathe";
+  const entry = page.getByRole("button", { name, exact: true });
+  const section = page.getByRole("region", { name: "Recently deleted", exact: true });
+  const remove = async () => {
+    await entry.click();
+    await page.locator(".jn-reader").getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(entry).toHaveCount(0);
+    // Undo stays open under the pointer, so move it away and let the time run out.
+    await page.mouse.move(0, 0);
+    await expect(page.getByText(`Deleted '${name}'`)).toHaveCount(0, { timeout: 15_000 });
+    await saved(page);
+  };
+  const openDeleted = async () => {
+    await page.getByRole("button", { name: "Journal options" }).click();
+    await page.getByRole("menuitem", { name: "Recently deleted" }).click();
+    await expect(section.getByRole("heading", { name, exact: true })).toBeVisible();
+  };
+  await remove();
+  await openDeleted();
+  await expect(section.getByRole("listitem")).toContainText("deleted for good in 30 days");
+  await accessible(page);
+  await section.getByRole("button", { name: `Restore “${name}”` }).click();
+  await expect(section.getByRole("status")).toHaveText(`“${name}” is back in your journal.`);
+  await expect(section.getByRole("heading", { name: "Recently deleted" })).toBeFocused();
+  await show(page, "Entries");
+  await expect(entry).toBeVisible();
+  await remove();
+  await openDeleted();
+  await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Delete this entry for good?" });
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Delete for good", exact: true }).click();
+  await expect(section.getByRole("status")).toContainText(`“${name}” deleted for good.`);
+  await page.reload();
+  await expect(section.getByText("Nothing here.")).toBeVisible();
+  await show(page, "Entries");
+  await expect(page.locator(".jn-entry").first()).toBeVisible();
+  await expect(entry).toHaveCount(0);
+});
+
 test("two tabs writing on the same draft keep both versions", async ({ page, context }) => {
   await start(page);
   await page.getByRole("button", { name: "New entry", exact: true }).click();

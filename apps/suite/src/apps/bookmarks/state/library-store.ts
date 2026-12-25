@@ -11,6 +11,8 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
+import { type Bin, BinUnavailableError } from "@/lib/bin";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import { type BookmarkItem, cleanTags } from "../lib/library";
 import { createUndoWindow } from "./undo-window";
 
@@ -72,6 +74,7 @@ const content = (data: BookmarkData) =>
   JSON.stringify({ ...data, tags: [...(data.tags ?? [])].sort() });
 const stopsBatch = (error: unknown) =>
   error instanceof BookmarkPrivacyError ||
+  error instanceof PrivateContainerError ||
   (error instanceof StorageError &&
     ["unauthenticated", "forbidden", "rate-limited"].includes(error.code));
 
@@ -80,6 +83,10 @@ export function createLibraryStore(
   onFailure: (error: unknown, unsaved: Unsaved) => void,
   /** One bookmark as its pod has it now; undefined once it is gone. */
   read: (url: string) => Promise<StoredBookmark | undefined>,
+  /** Where deleted bookmarks go. Without one they are deleted for good. */
+  bin?: Pick<Bin<BookmarkData>, "put">,
+  /** Told how many were deleted for good because the pod can't keep a bin. */
+  onUnkept?: (count: number) => void,
 ) {
   const confirmed = new Map<string, StoredBookmark>();
   const pending: Change[] = [];
@@ -163,6 +170,18 @@ export function createLibraryStore(
     if (fresh) confirmed.set(id, fresh);
     else confirmed.delete(id);
   };
+  /** Moves it to the bin. Returns false when it was deleted for good instead. */
+  const discard = async (record: StoredBookmark): Promise<boolean> => {
+    if (bin && record.etag)
+      try {
+        await bin.put({ url: record.url, etag: record.etag });
+        return true;
+      } catch (error) {
+        if (!(error instanceof BinUnavailableError)) throw error;
+      }
+    await repository.remove(record);
+    return false;
+  };
   const confirm = (records: readonly StoredBookmark[]) => {
     const knownIds = new Map([...confirmed].map(([id, record]) => [record.url, id]));
     confirmed.clear();
@@ -228,6 +247,7 @@ export function createLibraryStore(
     const run = async () => {
       let failure: unknown;
       let done = 0;
+      let unkept = 0;
       let stopped = false;
       let last = Date.now();
       const ids = change.kind === "add" ? change.items.map((item) => item.id) : change.ids;
@@ -248,7 +268,7 @@ export function createLibraryStore(
             if (record) {
               const current = await versioned(record);
               if (change.kind === "remove") {
-                await repository.remove(current);
+                if (!(await discard(current))) unkept++;
                 confirmed.delete(id);
               } else
                 confirmed.set(id, await repository.update(current, patchFor(change, record.data)));
@@ -276,6 +296,7 @@ export function createLibraryStore(
       const left = ids.length - done;
       snapshot = { ...snapshot, progress: null };
       finishPending(change);
+      if (bin && unkept) onUnkept?.(unkept);
       if (failure)
         onFailure(failure, {
           left,
@@ -344,7 +365,7 @@ export function createLibraryStore(
         .map((item) => item.id);
       return enqueue({ kind: "tag", ids, tags: tag ? [tag] : [], from });
     },
-    /** Deletes after the undo window, which stays open while `held`, as when Undo is hovered. */
+    /** Moves to the bin after the undo window, which stays open while `held`, as when Undo is hovered. */
     remove(ids: string[], onCommit: () => void, held: () => boolean = () => false) {
       if (disposed) return () => {};
       const change: Change = { kind: "remove", ids };

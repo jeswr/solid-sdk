@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { type JournalEntry, JournalPrivacyError, type JournalStore } from "@jeswr/solid-journal";
+import {
+  entryEntity,
+  type JournalEntry,
+  JournalPrivacyError,
+  type JournalStore,
+} from "@jeswr/solid-journal";
 import { toast } from "@jeswr/suite-ui";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,12 +15,33 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
 import { createJournalDrafts } from "../src/apps/journal/lib/drafts";
-import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
+import {
+  JournalProvider,
+  useDeleted,
+  useDrafts,
+  useJournal,
+} from "../src/apps/journal/state/journal-context";
+import { type BinOptions, BinUnavailableError, createBin } from "../src/lib/bin";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
+const pod = vi.hoisted(() => ({
+  storage: {
+    async *listAll() {},
+    head: vi.fn(async () => ({ etag: "p", contentType: "image/png" })),
+    delete: vi.fn(async () => {}),
+  },
+  bin: { put: vi.fn(), list: vi.fn(), restore: vi.fn(), remove: vi.fn() },
+}));
+vi.mock("../src/lib/session/pod-client", () => ({
+  openPodClient: vi.fn(async () => ({ storage: pod.storage })),
+}));
+vi.mock("../src/lib/bin", async (original) => ({
+  ...(await original<typeof import("../src/lib/bin")>()),
+  createBin: vi.fn(() => pod.bin),
+}));
 vi.mock("@jeswr/suite-ui", () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 const session = {
   mode: "demo",
@@ -489,4 +515,60 @@ it("says a draft is not kept when the browser blocks storage", async () => {
     vi.unstubAllGlobals();
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   }
+});
+
+it("keeps deleted entries in the bin, whose changes do not read the journal again", async () => {
+  const container = "https://pod.example/journal/";
+  const url = `${container}one.ttl`;
+  const photo = `${container}a.png`;
+  const entry: JournalEntry = { url, etag: '"1"', text: "Words", created: new Date() };
+  const item = {
+    ...{ url: `${container}.trash/one.ttl`, etag: "b", original: url, deletedAt: new Date() },
+    data: { ...entry, images: [photo] },
+  };
+  vi.mocked(store.list).mockResolvedValue([entry]);
+  pod.bin.list.mockResolvedValue({ items: [item], unreadable: 0 });
+  let value!: ReturnType<typeof useJournal>;
+  function BinProbe() {
+    value = useJournal();
+    return <p>{useDeleted().items.length} deleted</p>;
+  }
+  await render(<BinProbe />);
+  await act(() => value.bin.load());
+  expect(host.textContent).toBe("1 deleted");
+  const [[{ folder, parse }]] = vi.mocked(createBin).mock.calls as unknown as [
+    [BinOptions<JournalEntry>],
+  ];
+  expect(folder).toBe(container);
+  const dataset = entryEntity.build(url, entry);
+  expect(parse(url, dataset)).toMatchObject({ url, etag: null, text: "Words" });
+  expect(parse(`${container}two.ttl`, dataset)).toBeUndefined();
+  const reads = vi.mocked(store.list).mock.calls.length;
+  const notify = vi.mocked(session.subscribe).mock.calls[0]?.[0];
+  await act(async () => notify?.(item.url));
+  expect(store.list).toHaveBeenCalledTimes(reads);
+  await act(() => value.bin.restore(item));
+  expect(store.list).toHaveBeenCalledTimes(reads + 1);
+  // A draft in this browser uses the photo, and then nothing does.
+  const draft = { ...{ id: "1", created: new Date().toISOString(), title: "", text: "" } };
+  localStorage.setItem(
+    'journal:draft:1:["https://pod.example/profile#me","https://pod.example/","1"]',
+    JSON.stringify({
+      ...draft,
+      ...{ tags: [], location: "", weather: "", images: [photo], updated: 1 },
+    }),
+  );
+  pod.bin.list.mockResolvedValue({ items: [], unreadable: 0 });
+  await act(async () => void (await value.bin.purge([item])));
+  expect(pod.storage.delete).not.toHaveBeenCalled();
+  localStorage.clear();
+  await act(async () => void (await value.bin.purge([item])));
+  expect(pod.storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: "p" });
+  pod.bin.put.mockRejectedValueOnce(new BinUnavailableError());
+  await act(async () => {
+    value.controller.remove(entry);
+    await value.controller.settled();
+  });
+  expect(store.remove).toHaveBeenCalledOnce();
+  expect(toast.warning).toHaveBeenCalledOnce();
 });

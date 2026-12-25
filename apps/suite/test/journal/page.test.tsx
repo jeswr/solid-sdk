@@ -11,6 +11,7 @@ import type { useJournal } from "../../src/apps/journal/state/journal-context";
 
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
   useJournal: () => state,
+  useDeleted: () => useSyncExternalStore(state.bin.subscribe, state.bin.getSnapshot),
   useDrafts: () => useSyncExternalStore(state.drafts.subscribe, state.drafts.getSnapshot),
 }));
 const asked = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
@@ -749,6 +750,7 @@ it("moves between views by links that say which is open", async () => {
     "?view=calendar",
     "?view=photos",
     "?view=moods",
+    "?view=deleted",
   ]);
   await act(async () => links[1]?.click());
   expect(location.search).toBe("?view=calendar");
@@ -916,4 +918,18 @@ it("says what the photos page is for when there are none", async () => {
   asked.search = "view=photos";
   await render();
   expect(host.textContent).toContain("Add photos to an entry and they will all be here.");
+});
+
+it("shows Recently deleted at its own address, without the journal's entries", async () => {
+  const snapshot = { status: "ready", items: [], unreadable: 0 };
+  const load = vi.fn(async () => {});
+  Object.assign(state, { bin: { load, getSnapshot: () => snapshot, subscribe: () => () => {} } });
+  asked.search = "view=deleted";
+  history.replaceState(null, "", "/journal?view=deleted");
+  await render();
+  expect(load).toHaveBeenCalledOnce();
+  expect(host.querySelector(".jn-deleted")?.textContent).toContain("Nothing here.");
+  expect(host.querySelector(".jn-entry")).toBeNull();
+  const link = host.querySelector('nav[aria-label="Journal views"] a[aria-current]');
+  expect(link?.textContent).toBe("Recently deleted");
 });
