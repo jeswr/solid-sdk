@@ -21,6 +21,7 @@ import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { type CalendarEvent, calendarIO, expandEvent, validateEvent } from "../lib/model";
 import { type AddedCalendar, addCalendar, removeAdded, updateAdded } from "./added";
+import { NOT_KEPT_LATER } from "./deletion";
 import { calendarHolding, eventDocument, type SeriesMutations } from "./editing";
 import { FIRST_CALENDAR, isGone, mayStillLoad, NOT_LOADED } from "./first-calendar";
 import { type HostedEvents, hostedFolder, hostedInRange, useHostedEvents } from "./hosted-events";
@@ -56,6 +57,7 @@ import { selectionHref } from "./selection";
 import { SharedSaveError } from "./shared";
 import { useSharedCalendars } from "./shared-calendars";
 import { type CalendarAudience, calendarAudience } from "./sharing";
+import { createTrash, type Trash } from "./trash";
 import { versionOf } from "./undo-change";
 import {
   browserWeekStart,
@@ -134,6 +136,7 @@ interface CalendarContextValue {
   mutate: (write: EventWrite, requireConfirmation?: boolean, exact?: boolean) => Promise<void>;
   compound: ReturnType<typeof createEventOutbox>["compound"];
   withdrawal: ReturnType<typeof createEventOutbox>["withdrawal"];
+  trash: Trash;
   written: NonNullable<SeriesMutations["written"]>;
   /** Show a write's result without sending it; the returned function removes the preview. */
   preview: (write: EventWrite) => () => void;
@@ -347,21 +350,27 @@ function SessionCalendarProvider({
     colour: prefs.hostedColour,
     first: () => cache.values(),
   });
+  /** The session as writes use it: one that can't reach the pod waits in the outbox. */
+  const sending = useMemo<PodSession>(
+    () => ({
+      ...session,
+      fetch: async (input, init) => {
+        try {
+          if (!navigator.onLine) throw new TypeError("Offline");
+          return await session.fetch(input, init);
+        } catch (error) {
+          if (error instanceof TypeError) throw networkUnavailable();
+          throw error;
+        }
+      },
+    }),
+    [session],
+  );
+  const trash = useMemo(() => createTrash(sending, () => toast(NOT_KEPT_LATER)), [sending]);
   const mutate = useMemo(
     () =>
       eventMutations(
-        {
-          ...session,
-          fetch: async (input, init) => {
-            try {
-              if (!navigator.onLine) throw new TypeError("Offline");
-              return await session.fetch(input, init);
-            } catch (error) {
-              if (error instanceof TypeError) throw networkUnavailable();
-              throw error;
-            }
-          },
-        },
+        sending,
         setWrites,
         reload,
         (error, conflict) => {
@@ -375,7 +384,7 @@ function SessionCalendarProvider({
         // An event moved here from someone else's calendar brings its place from there.
         (url) => calendarHolding(sharedCalendars.current, url)?.shared?.account,
       ),
-    [session, reload],
+    [sending, reload],
   );
   const outbox = useMemo(
     () =>
@@ -386,8 +395,9 @@ function SessionCalendarProvider({
           setItem: (key, value) => localStorage.setItem(key, value),
         },
         async (write, followed) => {
+          if (write.kind === "delete") return trash.removing(write, () => mutate(write));
           const etag = await mutate(write);
-          if (etag || !followed || write.kind === "delete") return etag;
+          if (etag || !followed) return etag;
           // The pod didn't name the version it saved: the next change would be refused without it.
           const { loadEvent } = calendarIO(session.fetch, session.storageUrl);
           return versionOf(loadEvent, write.url, write.data).catch(() => null);
@@ -408,7 +418,7 @@ function SessionCalendarProvider({
           notice: (message) => toast(message),
         },
       ),
-    [session, mutate, reportSaving],
+    [session, mutate, trash, reportSaving],
   );
   const [sharedWrites, setSharedWrites] = useState<EventWrite[]>([]);
   const [sharedQueue, setSharedQueue] = useState<EventWrite[]>([]);
@@ -703,6 +713,7 @@ function SessionCalendarProvider({
         mutate: writer.mutate,
         compound: writer.compound,
         withdrawal: writer.withdrawal,
+        trash,
         written: writer.written,
         preview,
         resolveEventEtag: writer.resolve,
@@ -1016,8 +1027,18 @@ export function useEventMutations() {
         requireConfirmation?: boolean,
         exact?: boolean,
       ) => mutate({ kind: "update", url, data, etag }, requireConfirmation, exact),
-      delete: (url: string, etag: string, requireConfirmation?: boolean, exact?: boolean) =>
-        mutate({ kind: "delete", url, etag }, requireConfirmation, exact),
+      delete: (
+        url: string,
+        etag: string,
+        requireConfirmation?: boolean,
+        exact?: boolean,
+        keep?: string,
+      ) =>
+        mutate(
+          { kind: "delete", url, etag, ...(keep ? { keep } : {}) },
+          requireConfirmation,
+          exact,
+        ),
     }),
     [mutate, compound, withdrawal, written, preview, resolveEventEtag],
   );

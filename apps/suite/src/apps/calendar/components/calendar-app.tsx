@@ -24,6 +24,7 @@ import {
   Plus,
   Printer,
   Settings,
+  Trash2,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -228,6 +229,10 @@ function Sidebar({ onCreate }: { onCreate: () => void }) {
         <Settings size={16} aria-hidden="true" />
         Calendar settings
       </Link>
+      <Link className="cal-settings-link" href="/calendar/trash">
+        <Trash2 size={16} aria-hidden="true" />
+        Trash
+      </Link>
       <footer>
         <DesktopRemindersButton />
       </footer>
@@ -302,7 +307,8 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   const search = page === "/calendar/search";
   const settings = page === "/calendar/settings";
   const sharedPage = page === "/calendar/shared";
-  const bare = search || settings || sharedPage;
+  const trash = page === "/calendar/trash";
+  const bare = search || settings || sharedPage || trash;
   const [picker, setPicker] = useState(false);
   const dir = useDirection();
   const router = useRouter();
@@ -497,7 +503,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       )}
       {!editor && !sharedPage && <SharedCalendarsConsent />}
       <CalendarDropArea>{children}</CalendarDropArea>
-      {!editor && !settings && !sharedPage && (
+      {!editor && !settings && !sharedPage && !trash && (
         <CreateButton label="New event" place="phone" onClick={create} />
       )}
     </AppFrame>

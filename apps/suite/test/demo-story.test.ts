@@ -1,16 +1,20 @@
 // AUTHORED-BY Claude Opus 5.6
 import { textChips } from "@jeswr/suite-sdk/chips";
 import { expect, it, vi } from "vitest";
+import { calendarIO } from "../src/apps/calendar/lib/model";
+import { loadHosted } from "../src/apps/calendar/state/hosted-events";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import { loadSeen, type SeenReceipt } from "../src/apps/chat/lib/model";
 import { seenBy } from "../src/apps/chat/state/seen";
+import { ensureEventsSample } from "../src/apps/events/demo/sample";
 import { createDemoPod, type DemoPodSnapshot } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { buildDemoStory } from "../src/lib/demo-pod/story";
-import { LINKS, PEOPLE, storyDates } from "../src/lib/demo-pod/story/facts";
+import { ALICE, LINKS, PEOPLE, storyDates } from "../src/lib/demo-pod/story/facts";
 import { peopleProfile } from "../src/lib/demo-pod/story/people";
 import { suitePageFor } from "../src/lib/pod-links";
 import { encodeRef } from "../src/lib/refs";
+import type { PodSession } from "../src/lib/session/pod-session";
 
 const text = ({ body }: DemoPodSnapshot["resources"][number][1]) => new TextDecoder().decode(body);
 /** The targets of every chip in a stored item: message text, task descriptions, document HTML. */
@@ -180,4 +184,24 @@ it("opens links to places, bookings, decks, albums, rooms and people inside the 
   expect(page(LINKS.launchPlan)).toBeUndefined();
   expect(page({ iri: "https://pod.example/x", kind: "link", label: "x" })).toBeUndefined();
   expect(page({ iri: "https://pod.example/#me", kind: "person", label: "x" })).toBeUndefined();
+});
+
+it("shows the open day Alice hosts once, on the days her calendar has it", async () => {
+  const now = Date.now();
+  const snapshot = await buildDemoStory(now);
+  const pod = createDemoPod({ root: DEMO_ROOT, snapshot });
+  const session = {
+    mode: "demo",
+    webId: ALICE.webId,
+    storageUrl: DEMO_ROOT,
+    fetch: pod.fetch,
+  } as PodSession;
+  await ensureEventsSample(session, new Date(now));
+  const { items } = await loadHosted(session);
+  const hosted = items.find(({ data }) => data.name === LINKS.openDay.label);
+  const url = LINKS.openDay.iri.split("#")[0] as string;
+  const entry = await calendarIO(pod.fetch, DEMO_ROOT).loadEvent(url);
+  expect(hosted?.data.uid).toBeTruthy();
+  expect(entry?.data.uid).toBe(hosted?.data.uid);
+  expect(entry?.data.start).toEqual(hosted?.data.start);
 });

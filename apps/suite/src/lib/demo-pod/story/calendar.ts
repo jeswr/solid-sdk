@@ -109,6 +109,8 @@ export async function seedCalendar(story: StoryContext): Promise<void> {
         ...timed(dates.openDay, "10:00", "15:00"),
         location: "Little Lantern garden",
         description: "The plan and the rota are shared with Dana and Alex.",
+        // What "Add to calendar" gives the entry for the event Alice hosts, so it shows once.
+        uid: `${session.storageUrl}events/open-day/index.ttl#it`,
       },
     },
   };
