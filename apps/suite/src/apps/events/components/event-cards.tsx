@@ -1,6 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { entities, type Invitation, isEventPicture, summariseRsvps } from "@jeswr/solid-events";
+import {
+  currentDate,
+  entities,
+  type Invitation,
+  isEventPicture,
+  repliesOn,
+  summariseRsvps,
+} from "@jeswr/solid-events";
 import { Badge, IconButton } from "@jeswr/suite-ui";
 import { Mail, X } from "lucide-react";
 import Link from "next/link";
@@ -9,9 +16,11 @@ import { dateLocale } from "@/lib/dates";
 import { hostOf, moment, period } from "../lib/format";
 import { type InvitedRow, responseText, senderText } from "../lib/invitations";
 import { replyOverview, tallyText } from "../lib/overview";
+import { repeatText } from "../lib/repeat-text";
 import type { EventsController } from "../state/controller";
 import { useHostedList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
+import { firstDate } from "./event-dates";
 import { statusOf } from "./event-view";
 
 function Card({
@@ -82,15 +91,20 @@ export function EventCard({
   useHostedList(controller, fetch, event, reading, true);
   const { state } = reading;
   const status = statusOf(event, now);
+  // One that repeats shows the date that is on or comes next, and who comes to that one.
+  const date = currentDate(event, now);
+  const day = firstDate(event, now)?.day;
+  const repeats = repeatText(event, false);
   const summary = summariseRsvps(
-    state.replies,
-    { ...event, url: entities.Event.subject(event.url) },
+    day ? repliesOn(state.replies, day) : state.replies,
+    { ...date, url: entities.Event.subject(event.url) },
     now,
   );
   const { tally, replies } = replyOverview(summary, [], false);
   return (
-    <Card id={event.url} name={event.name} href={href} date={event.startDate} picture={event.image}>
-      <p>{period(event, now, false)}</p>
+    <Card id={event.url} name={event.name} href={href} date={date.startDate} picture={event.image}>
+      <p>{period(date, now, false)}</p>
+      {repeats && <p>{repeats}</p>}
       <p>{event.location ?? (event.onlineUrl ? "Online" : "No place set yet")}</p>
       <p className="ev-card-foot">
         {status && (

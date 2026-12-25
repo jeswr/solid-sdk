@@ -1,0 +1,406 @@
+// AUTHORED-BY Claude Opus 5.6
+import { describe, expect, it } from "vitest";
+import {
+  currentDate,
+  dayDate,
+  dayKey,
+  type EventData,
+  eventDates,
+  MAX_REPEATS,
+  nextDate,
+  onDate,
+  type Repeat,
+  repeatOf,
+  repeatRule,
+  repliesOn,
+  validateEvent,
+  validateRepeat,
+} from "../src/index.js";
+import { eventData } from "./harness.js";
+
+const LONDON = "Europe/London";
+const at = (iso: string) => new Date(iso);
+/** Seven in the evening in London, on Thursday 7 January 2027, for two hours. */
+const event = (patch: Partial<EventData> = {}): EventData => ({
+  ...eventData(),
+  startDate: at("2027-01-07T19:00:00Z"),
+  endDate: at("2027-01-07T21:00:00Z"),
+  repeats: "FREQ=WEEKLY",
+  timeZone: LONDON,
+  ...patch,
+});
+const single = (patch: Partial<EventData> = {}): EventData => {
+  const { repeats: _repeats, timeZone: _zone, ...rest } = event();
+  return { ...rest, ...patch };
+};
+/** One without an end, which starts then. */
+const from = (start: string, repeats: string, patch: Partial<EventData> = {}): EventData => {
+  const { endDate: _end, ...rest } = event({ startDate: at(start), repeats, ...patch });
+  return rest;
+};
+const days = (of: EventData, options?: Parameters<typeof eventDates>[1]) =>
+  eventDates(of, options).map(({ day }) => day);
+const starts = (of: EventData, options?: Parameters<typeof eventDates>[1]) =>
+  eventDates(of, options).map(({ start }) => start.toISOString().replace(":00.000Z", "Z"));
+/** The most a page can wait for. Far more than it takes, for a slow machine. */
+const quickly = <Result>(work: () => Result): Result => {
+  const began = performance.now();
+  const result = work();
+  expect(performance.now() - began).toBeLessThan(500);
+  return result;
+};
+
+describe("rules", () => {
+  it.each<[string, Repeat, string, string[]]>([
+    [
+      "every day",
+      { every: "day", interval: 1 },
+      "FREQ=DAILY",
+      ["2027-01-07", "2027-01-08", "2027-01-09"],
+    ],
+    [
+      "every third day",
+      { every: "day", interval: 3, count: 2 },
+      "FREQ=DAILY;INTERVAL=3;COUNT=2",
+      ["2027-01-07", "2027-01-10"],
+    ],
+    [
+      "every week",
+      { every: "week", interval: 1, until: at("2027-01-14T19:00:00Z") },
+      "FREQ=WEEKLY;UNTIL=20270114T190000Z",
+      ["2027-01-07", "2027-01-14"],
+    ],
+    [
+      "every other week",
+      { every: "week", interval: 2 },
+      "FREQ=WEEKLY;INTERVAL=2",
+      ["2027-01-07", "2027-01-21", "2027-02-04"],
+    ],
+    [
+      "every month on the date",
+      { every: "month", interval: 1, by: "date" },
+      "FREQ=MONTHLY",
+      ["2027-01-07", "2027-02-07", "2027-03-07"],
+    ],
+    [
+      "every other month on the first Thursday",
+      { every: "month", interval: 2, by: "weekday" },
+      "FREQ=MONTHLY;INTERVAL=2;BYDAY=1TH",
+      ["2027-01-07", "2027-03-04", "2027-05-06"],
+    ],
+  ])("%s", (_name, repeat, rule, dates) => {
+    const { startDate } = event();
+    expect(repeatRule(repeat, startDate, LONDON)).toBe(rule);
+    expect(repeatOf(event({ repeats: rule }))).toEqual(repeat);
+    expect(days(event({ repeats: rule }), { most: 3 })).toEqual(dates);
+    expect(() => validateEvent(event({ repeats: rule }))).not.toThrow();
+  });
+  it("leaves out months without a 31st", () => {
+    expect(days(from("2027-01-31T19:00:00Z", "FREQ=MONTHLY;COUNT=4"))).toEqual([
+      "2027-01-31",
+      "2027-03-31",
+      "2027-05-31",
+      "2027-07-31",
+    ]);
+  });
+  it("finds the last weekday of months with four and five of them", () => {
+    const start = at("2027-01-29T19:00:00Z");
+    const rule = repeatRule({ every: "month", interval: 1, by: "weekday" }, start, LONDON);
+    expect(rule).toBe("FREQ=MONTHLY;BYDAY=-1FR");
+    expect(days(from(start.toISOString(), rule), { most: 5 })).toEqual([
+      "2027-01-29",
+      "2027-02-26",
+      "2027-03-26",
+      "2027-04-30",
+      "2027-05-28",
+    ]);
+  });
+  it("goes by the day in the event's zone, not in UTC", () => {
+    // Friday the 1st in Tokyo.
+    const start = "2026-12-31T22:00:00Z";
+    const rule = repeatRule(
+      { every: "month", interval: 1, by: "weekday" },
+      at(start),
+      "Asia/Tokyo",
+    );
+    expect(rule).toBe("FREQ=MONTHLY;BYDAY=1FR");
+    expect(days(from(start, rule, { timeZone: "Asia/Tokyo" }), { most: 2 })).toEqual([
+      "2027-01-01",
+      "2027-02-05",
+    ]);
+  });
+  it("counts a date that is skipped", () => {
+    const skipping = event({
+      repeats: "FREQ=WEEKLY;COUNT=3",
+      skippedDates: [dayDate("2027-01-14")],
+    });
+    expect(days(skipping)).toEqual(["2027-01-07", "2027-01-21"]);
+    expect(eventDates(skipping, { skipped: true }).map(({ skipped }) => skipped)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+  it("includes a date that starts at the last moment, and none after it", () => {
+    expect(days(event({ repeats: "FREQ=WEEKLY;UNTIL=20270121T190000Z" }))).toHaveLength(3);
+    expect(days(event({ repeats: "FREQ=WEEKLY;UNTIL=20270121T185959Z" }))).toHaveLength(2);
+    expect(days(event({ repeats: "FREQ=WEEKLY;UNTIL=20270107T190000Z" }))).toHaveLength(1);
+  });
+  it("can end on its first date when that has a part of a second, which rules leave out", () => {
+    const startDate = at("2027-01-07T19:00:00.500Z");
+    const repeats = repeatRule({ every: "week", interval: 1, until: startDate }, startDate, LONDON);
+    expect(eventDates(event({ startDate, repeats })).map(({ start }) => start)).toEqual([
+      startDate,
+    ]);
+  });
+});
+
+describe("clock changes", () => {
+  it("keeps the time on the clock in spring and in autumn", () => {
+    expect(starts(from("2027-03-21T19:00:00Z", "FREQ=WEEKLY;COUNT=2"))).toEqual([
+      "2027-03-21T19:00Z",
+      "2027-03-28T18:00Z",
+    ]);
+    expect(starts(from("2027-10-24T18:00:00Z", "FREQ=WEEKLY;COUNT=2"))).toEqual([
+      "2027-10-24T18:00Z",
+      "2027-10-31T19:00Z",
+    ]);
+  });
+  it("moves a time that the clocks skip, on that date only", () => {
+    // 01:30 doesn't exist in London on 28 March 2027.
+    expect(starts(from("2027-03-27T01:30:00Z", "FREQ=DAILY;COUNT=3"))).toEqual([
+      "2027-03-27T01:30Z",
+      "2027-03-28T01:30Z",
+      "2027-03-29T00:30Z",
+    ]);
+    // Nor does 02:30 in New York on 14 March.
+    expect(
+      starts(from("2027-03-13T07:30:00Z", "FREQ=DAILY;COUNT=3", { timeZone: "America/New_York" })),
+    ).toEqual(["2027-03-13T07:30Z", "2027-03-14T07:30Z", "2027-03-15T06:30Z"]);
+  });
+  it("takes the first of a time that comes twice", () => {
+    // 01:30 comes at 00:30Z and again at 01:30Z on 31 October 2027.
+    expect(starts(from("2027-10-30T00:30:00Z", "FREQ=DAILY;COUNT=3"))).toEqual([
+      "2027-10-30T00:30Z",
+      "2027-10-31T00:30Z",
+      "2027-11-01T01:30Z",
+    ]);
+  });
+  it("compares the last moment as a moment, when the clock shows it twice", () => {
+    // The clock shows 01:10 then, for the second time: after the date's 01:30.
+    const twice = from("2027-10-30T00:30:00Z", "FREQ=DAILY;UNTIL=20271031T011000Z");
+    expect(days(twice)).toEqual(["2027-10-30", "2027-10-31"]);
+  });
+  it("keeps to the clock on the other side of the date line and for half hours", () => {
+    for (const timeZone of ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Kathmandu"])
+      expect(starts(event({ timeZone, repeats: "FREQ=DAILY;COUNT=2" }))).toEqual([
+        "2027-01-07T19:00Z",
+        "2027-01-08T19:00Z",
+      ]);
+  });
+  it("moves the deadline with each date, by the same clock", () => {
+    // Noon the day before; the clocks change between that and the start.
+    const due = from("2027-03-21T19:00:00Z", "FREQ=WEEKLY;COUNT=2", {
+      rsvpDeadline: at("2027-03-20T12:00:00Z"),
+    });
+    expect(eventDates(due).map(({ deadline }) => deadline)).toEqual([
+      at("2027-03-20T12:00:00Z"),
+      at("2027-03-27T12:00:00Z"),
+    ]);
+  });
+});
+
+describe("which dates", () => {
+  it("starts with one that is still going", () => {
+    const during = at("2027-01-14T20:00:00Z");
+    expect(days(event(), { from: during, most: 2 })).toEqual(["2027-01-14", "2027-01-21"]);
+    expect(nextDate(event(), during)?.day).toBe("2027-01-14");
+    expect(nextDate(event(), at("2027-01-14T21:00:00Z"))?.day).toBe("2027-01-14");
+    expect(nextDate(event(), at("2027-01-14T21:00:01Z"))?.day).toBe("2027-01-21");
+    // Without an end, it is over once it has started.
+    const open = from("2027-01-07T19:00:00Z", "FREQ=WEEKLY");
+    expect(nextDate(open, at("2027-01-07T19:00:01Z"))?.day).toBe("2027-01-14");
+  });
+  it("finds an event of several days on its last one", () => {
+    const camp = event({ repeats: "FREQ=MONTHLY", endDate: at("2027-01-12T21:00:00Z") });
+    expect(nextDate(camp, at("2027-02-12T20:00:00Z"))?.day).toBe("2027-02-07");
+  });
+  it("passes over a skipped date, and gives as many as were asked for", () => {
+    const skipping = event({ skippedDates: [dayDate("2027-01-14")] });
+    expect(nextDate(skipping, at("2027-01-08T00:00:00Z"))?.day).toBe("2027-01-21");
+    expect(days(skipping, { most: 0 })).toEqual([]);
+    expect(days(skipping)).toHaveLength(100);
+  });
+  it("has one for an event that doesn't repeat, until it is over", () => {
+    const { startDate, endDate } = single();
+    const rsvpDeadline = at("2027-01-06T12:00:00Z");
+    expect(eventDates(single({ rsvpDeadline }))).toEqual([
+      { day: "2027-01-07", start: startDate, end: endDate, deadline: rsvpDeadline, skipped: false },
+    ]);
+    expect(days(single(), { from: endDate })).toHaveLength(1);
+    expect(days(single(), { from: at("2027-01-07T21:00:01Z") })).toEqual([]);
+    const { endDate: _end, ...open } = single();
+    expect(eventDates(open)).toEqual([{ day: "2027-01-07", start: startDate, skipped: false }]);
+    expect(days(open, { from: at("2027-01-07T19:00:01Z") })).toEqual([]);
+  });
+  it("gives the event as it is on a date", () => {
+    const weekly = event({ rsvpDeadline: at("2027-01-06T19:00:00Z") });
+    const [, second] = eventDates(weekly);
+    expect(onDate(weekly, second as never)).toEqual({
+      ...weekly,
+      startDate: at("2027-01-14T19:00:00Z"),
+      endDate: at("2027-01-14T21:00:00Z"),
+      rsvpDeadline: at("2027-01-13T19:00:00Z"),
+    });
+    const open = from("2027-01-07T19:00:00Z", "FREQ=WEEKLY");
+    expect(onDate(open, eventDates(open)[0] as never)).toEqual(open);
+  });
+  it("shows the current date, and the last one that took place when all are over", () => {
+    const four = event({
+      repeats: "FREQ=WEEKLY;COUNT=4",
+      skippedDates: [dayDate("2027-01-28")],
+    });
+    expect(currentDate(four, at("2027-01-10T00:00:00Z")).startDate).toEqual(
+      at("2027-01-14T19:00:00Z"),
+    );
+    expect(currentDate(four, at("2028-01-01T00:00:00Z"))).toMatchObject({
+      startDate: at("2027-01-21T19:00:00Z"),
+      endDate: at("2027-01-21T21:00:00Z"),
+    });
+    const once = single();
+    expect(currentDate(once)).toBe(once);
+    const none = event({ repeats: "FREQ=DAILY;COUNT=1", skippedDates: [dayDate("2027-01-07")] });
+    expect(currentDate(none)).toBe(none);
+  });
+});
+
+describe("rules from someone else's pod", () => {
+  it.each([
+    "",
+    ";",
+    "=",
+    "FREQ",
+    "FREQ=",
+    "FREQ=YEARLY",
+    "FREQ=SECONDLY",
+    "FREQ=WEEKLY;",
+    "FREQ=WEEKLY;FREQ=WEEKLY",
+    "FREQ=WEEKLY=DAILY",
+    "INTERVAL=2",
+    "FREQ=WEEKLY;INTERVAL=0",
+    "FREQ=WEEKLY;INTERVAL=-1",
+    "FREQ=WEEKLY;INTERVAL=100",
+    "FREQ=WEEKLY;INTERVAL=1e2",
+    "FREQ=WEEKLY;COUNT=0",
+    `FREQ=WEEKLY;COUNT=${MAX_REPEATS + 1}`,
+    "FREQ=WEEKLY;COUNT=99999999999999999999",
+    "FREQ=WEEKLY;COUNT=2;UNTIL=20280101T000000Z",
+    "FREQ=WEEKLY;UNTIL=20280101",
+    "FREQ=WEEKLY;UNTIL=20271399T999999Z",
+    "FREQ=WEEKLY;UNTIL=20270107T185959Z",
+    "FREQ=WEEKLY;BYDAY=TH",
+    "FREQ=WEEKLY;BYDAY=1TH",
+    "FREQ=MONTHLY;BYDAY",
+    "FREQ=MONTHLY;BYDAY=2TH",
+    "FREQ=MONTHLY;BYDAY=1TH,2TH",
+    "FREQ=DAILY;BYHOUR=1",
+    "FREQ=DAILY;__proto__=1",
+    "FREQ=constructor",
+    `FREQ=DAILY${";X=1".repeat(100_000)}`,
+    "9".repeat(1_000_000),
+  ])("shows only the first date for %.60j", (repeats) => {
+    const odd = event({ repeats });
+    expect(quickly(() => repeatOf(odd))).toBeUndefined();
+    expect(quickly(() => days(odd))).toEqual(["2027-01-07"]);
+    expect(quickly(() => currentDate(odd))).toBe(odd);
+    expect(() => validateRepeat(odd)).toThrow("Choose how the event repeats");
+  });
+  it.each([
+    "Mars/Olympus",
+    "",
+    "../etc",
+    "x".repeat(100_000),
+  ])("shows only the first date in the zone %.20j, which this device doesn't know", (timeZone) => {
+    const odd = event({ timeZone });
+    expect(repeatOf(odd)).toBeUndefined();
+    expect(days(odd)).toEqual(["2027-01-07"]);
+    expect(() => validateRepeat(odd)).toThrow("Choose how the event repeats");
+  });
+  it.each<Partial<EventData>>([
+    { startDate: new Date(8.64e15), endDate: undefined },
+    { startDate: new Date(-8.64e15) },
+    { endDate: new Date(8.64e15) },
+    { endDate: new Date(Number.NaN) },
+    { rsvpDeadline: new Date(-8.64e15) },
+  ])("never throws for dates out of reach: %j", (patch) => {
+    const odd = event(patch);
+    expect(repeatOf(odd)).toBeUndefined();
+    expect(eventDates(odd)).toHaveLength(1);
+  });
+  it("stops before years that a day can't be written for", () => {
+    const late = from("9990-01-07T19:00:00Z", "FREQ=MONTHLY;INTERVAL=99");
+    expect(days(late)).toEqual(["9990-01-07", "9998-04-07"]);
+    expect(currentDate(late, at("9999-06-01T00:00:00Z")).startDate).toEqual(
+      at("9998-04-07T18:00:00Z"),
+    );
+  });
+  it("copes with an end before the start, and with dates that overlap for years", () => {
+    expect(days(event({ endDate: at("2020-01-01T00:00:00Z") }), { most: 2 })).toHaveLength(2);
+    const long = event({ repeats: "FREQ=DAILY", endDate: at("2060-01-01T00:00:00Z") });
+    expect(quickly(() => nextDate(long, at("2050-01-01T00:00:00Z")))?.day).toBe("2027-01-07");
+  });
+  it("is quick for one that started long ago, or that is looked at from far ahead", () => {
+    const old = from("1990-01-07T19:00:00Z", "FREQ=DAILY");
+    expect(quickly(() => nextDate(old, at("2027-06-01T12:00:00Z")))?.day).toBe("2027-06-01");
+    for (const repeats of ["FREQ=DAILY", "FREQ=MONTHLY", "FREQ=MONTHLY;BYDAY=1TH"]) {
+      const endless = event({ repeats });
+      expect(quickly(() => days(endless, { from: at("9998-12-31T00:00:00Z") }))).toEqual([]);
+      expect(quickly(() => currentDate(endless, at("9998-12-31T00:00:00Z")))).not.toBe(endless);
+    }
+  });
+  it("is quick when thousands of dates are skipped", () => {
+    const skippedDates = Array.from(
+      { length: 15_000 },
+      (_, index) => new Date(+dayDate("2027-01-07") + index * 86_400_000),
+    );
+    const gaps = event({ repeats: "FREQ=DAILY", skippedDates });
+    expect(quickly(() => nextDate(gaps, at("2027-01-01T00:00:00Z")))?.day).toBe("2068-02-01");
+  });
+});
+
+describe("replies to a date", () => {
+  it("counts those about every date and those about this one", () => {
+    const replies = [
+      { name: "every" },
+      { name: "this", onDate: dayDate("2027-01-14") },
+      { name: "other", onDate: dayDate("2027-01-21") },
+    ];
+    expect(repliesOn(replies, "2027-01-14").map(({ name }) => name)).toEqual(["every", "this"]);
+    expect(dayKey(dayDate("2027-01-14"))).toBe("2027-01-14");
+  });
+});
+
+describe("what can be saved", () => {
+  it("is an event that doesn't repeat, without a zone or skipped dates", () => {
+    expect(() => validateRepeat(single())).not.toThrow();
+    expect(() => validateRepeat(single({ skippedDates: [] }))).not.toThrow();
+    for (const patch of [{ timeZone: LONDON }, { skippedDates: [dayDate("2027-01-07")] }])
+      expect(() => validateRepeat(single(patch))).toThrow("Only an event that repeats");
+  });
+  it("needs a zone to repeat in", () => {
+    expect(() => validateRepeat(single({ repeats: "FREQ=DAILY" }))).toThrow("Choose how");
+  });
+  it.each([
+    ["FREQ=DAILY", 1],
+    ["FREQ=DAILY;INTERVAL=2", 2],
+    ["FREQ=WEEKLY", 7],
+    ["FREQ=MONTHLY", 28],
+  ])("lets a date of %s last until the next one and no longer", (repeats, length) => {
+    const end = +event().startDate + length * 86_400_000;
+    expect(() => validateRepeat(event({ repeats, endDate: new Date(end) }))).not.toThrow();
+    expect(() => validateRepeat(event({ repeats, endDate: new Date(end + 1) }))).toThrow(
+      "Each date has to end before the next one starts",
+    );
+    expect(() => validateRepeat(from("2027-01-07T19:00:00Z", repeats))).not.toThrow();
+  });
+});

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  currentDate,
   EVENT_STATUS,
   type Invitation,
   isEventPicture,
@@ -12,13 +13,16 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { period } from "../lib/format";
 import { mapHref } from "../lib/links";
+import { repeatText } from "../lib/repeat-text";
 
-/** What an event's state is called, or undefined for one that is simply on. */
+/** What an event's state is called, or undefined for one that is simply on. One that repeats has
+ * ended once all its dates are over. */
 export function statusOf(event: Invitation, now = new Date()): string | undefined {
   if (event.eventStatus === EVENT_STATUS.cancelled) return "Cancelled";
   if (event.eventStatus === EVENT_STATUS.postponed) return "Postponed";
   if (event.publication === "draft") return "Draft";
-  return (event.endDate ?? event.startDate) < now ? "Ended" : undefined;
+  const { startDate, endDate } = currentDate(event, now);
+  return (endDate ?? startDate) < now ? "Ended" : undefined;
 }
 function coverOf(event: Invitation): string | undefined {
   if (event.image && isEventPicture(event.image)) return event.image;
@@ -55,6 +59,9 @@ export function EventHeader({
   // A picture kept in the event came with it: showing it asks nobody for anything.
   const shown = own || showImage || !!image?.startsWith("data:");
   const status = statusOf(event);
+  // One that repeats shows the date that is on or comes next.
+  const date = currentDate(event);
+  const repeats = repeatText(event);
   return (
     <header className="ev-head">
       {image && shown && (
@@ -77,7 +84,14 @@ export function EventHeader({
         <ul className="ev-facts">
           <li>
             <CalendarDays size={18} aria-hidden="true" />
-            <time dateTime={event.startDate.toISOString()}>{period(event)}</time>
+            {repeats ? (
+              <span>
+                <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
+                <span className="ev-repeats">{repeats}</span>
+              </span>
+            ) : (
+              <time dateTime={date.startDate.toISOString()}>{period(date)}</time>
+            )}
           </li>
           {(event.location || event.address) && (
             <li>

@@ -8,14 +8,23 @@
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import type { InboxNotification } from "@jeswr/pod-access/notify";
 import {
+  currentDate,
+  dayDate,
+  dayKey,
   EVENT_STATUS,
+  type EventDate,
+  eventDates,
   eventDocumentUrl,
   type Invitation,
+  onDate,
   RSVP_RESPONSE,
   type RsvpData,
+  repeatOf,
 } from "@jeswr/solid-events";
 
-import { period } from "./format";
+import { dateLocale } from "@/lib/dates";
+import { nameList, period } from "./format";
+import { repeatText } from "./repeat-text";
 
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
  * be readable by others, and the event page says them. */
@@ -90,12 +99,77 @@ export function claimOf(
   };
 }
 
-/** What this device remembers about an invitation the person opened. */
-export interface KnownInvitation {
-  url: string;
-  name: string;
+/** When an event is, first and again. */
+export interface Times {
   startDate: Date;
   endDate?: Date | undefined;
+  repeats?: string | undefined;
+  timeZone?: string | undefined;
+  skippedDates?: Date[] | undefined;
+}
+const timesOf = ({ startDate, endDate, repeats, timeZone, skippedDates }: Times) => ({
+  startDate,
+  ...(endDate && { endDate }),
+  ...(repeats && { repeats }),
+  ...(timeZone && { timeZone }),
+  ...(skippedDates?.length && { skippedDates }),
+});
+/** The same from storage, where anything can be: what isn't understood is left out. */
+function repetitionFrom(row: Record<string, unknown>) {
+  const skipped = Array.isArray(row.skippedDates)
+    ? row.skippedDates.flatMap((date) => dateFrom(date) ?? [])
+    : [];
+  return {
+    ...(typeof row.repeats === "string" && { repeats: row.repeats }),
+    ...(typeof row.timeZone === "string" && { timeZone: row.timeZone }),
+    ...(skipped.length && { skippedDates: skipped }),
+  };
+}
+/** The date of an event that starts on that day, called off or not. */
+export function dateOn(
+  { rsvpDeadline, ...event }: Times & { rsvpDeadline?: Date | undefined },
+  day: string,
+): EventDate | undefined {
+  const { endDate, ...times } = timesOf(event);
+  // The day is by the event's clock, at most a day away from UTC.
+  const from = new Date(+dayDate(day) - 2 * 86_400_000);
+  const found = eventDates(
+    { ...times, ...(rsvpDeadline && { rsvpDeadline }) },
+    { from, most: 5, skipped: true },
+  ).find((date) => date.day === day);
+  return found && endDate
+    ? { ...found, end: new Date(+found.start + +endDate - +times.startDate) }
+    : found;
+}
+/** The day of the date that is on or comes next, or of the last when all are over; undefined for
+ * an event that doesn't repeat. */
+export function currentDay(event: Times, now = new Date()): string | undefined {
+  const times = timesOf(event);
+  if (!repeatOf(times)) return undefined;
+  const { startDate: from } = currentDate(times, now);
+  const { endDate: _end, ...starts } = times;
+  return eventDates(starts, { from, most: 1, skipped: true })[0]?.day;
+}
+/** The event as if it were on that date alone. */
+export function onlyOn(event: Invitation, date: EventDate): Invitation {
+  const { repeats: _repeats, timeZone: _zone, skippedDates: _skipped, ...once } = event;
+  return onDate(once, date);
+}
+/** "Thursday 14 January". */
+export const dayText = (date: Date, now = new Date(), locale = dateLocale()): string =>
+  date
+    .toLocaleDateString(locale, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    })
+    .replace(",", "");
+
+/** What this device remembers about an invitation the person opened. */
+export interface KnownInvitation extends Times {
+  url: string;
+  name: string;
   location?: string | undefined;
   organizer: string;
   cancelled: boolean;
@@ -107,8 +181,7 @@ export function knownFrom(event: Invitation, now = new Date()): KnownInvitation 
   return {
     url: event.url,
     name: event.name,
-    startDate: event.startDate,
-    endDate: event.endDate,
+    ...timesOf(event),
     location: event.location ?? (event.onlineUrl ? "Online" : undefined),
     organizer: event.organizer,
     cancelled: event.eventStatus === EVENT_STATUS.cancelled,
@@ -142,6 +215,7 @@ function parseKnown(value: unknown): KnownInvitation | undefined {
     name: row.name,
     startDate,
     endDate: dateFrom(row.endDate),
+    ...repetitionFrom(row),
     location: typeof row.location === "string" ? row.location : undefined,
     organizer: row.organizer,
     cancelled: row.cancelled === true,
@@ -180,55 +254,157 @@ export function setHidden(
   row: Pick<InvitedRow, "url" | "known">,
   hidden: boolean,
 ): KnownInvitation[] {
-  const others = readKnown(webId).filter(({ url }) => url !== row.url);
+  const stored = readKnown(webId);
+  const others = stored.filter(({ url }) => url !== row.url);
   if (!row.known && !hidden) return writeKnown(webId, others);
-  const known = row.known ?? {
-    url: row.url,
-    name: "",
-    startDate: new Date(0),
-    organizer: "",
-    cancelled: false,
-  };
+  // A row of an event that repeats says when its next date is; what is kept says its first.
+  const known = stored.find(({ url }) => url === row.url) ??
+    row.known ?? {
+      url: row.url,
+      name: "",
+      startDate: new Date(0),
+      organizer: "",
+      cancelled: false,
+    };
   return writeKnown(webId, [{ ...known, hidden }, ...others]);
 }
 
 /** When and where an event is: what somebody who said yes is counting on. */
-export interface Plan {
-  startDate: Date;
-  endDate?: Date | undefined;
+export interface Plan extends Times {
   where?: string | undefined;
 }
 export const planOf = (event: Invitation): Plan => ({
-  startDate: event.startDate,
+  ...timesOf(event),
   endDate: event.endDate,
   where: [event.location, event.address, event.onlineUrl].filter(Boolean).join(", ") || undefined,
 });
-/** What is different now from the plan somebody saw before, or undefined when nothing is. */
+export interface PlanChange {
+  /** Any difference in when it is. */
+  when: boolean;
+  where: boolean;
+  /** For an event that repeats, or did: what differs in its dates still to come. */
+  dates?: DatesChange;
+}
+interface DatesChange {
+  /** The first of them as it was. */
+  before: EventDate | undefined;
+  /** Called off since. */
+  off: EventDate[];
+  /** Called off before, and on again. */
+  on: EventDate[];
+  /** The same days at another time, or other days. */
+  other: "time" | "dates" | undefined;
+}
+/** How many dates ahead are compared. */
+const AHEAD = 100;
+/** Its dates still to come, or only the one on `day`, by their days. */
+function ahead(plan: Times, now: Date, day: string | undefined): Map<string, EventDate> {
+  const dates = day
+    ? [dateOn(plan, day)].flatMap((date) => (date && (date.end ?? date.start) >= now ? date : []))
+    : eventDates(timesOf(plan), { from: now, most: AHEAD, skipped: true });
+  return new Map(dates.map((date) => [date.day, date]));
+}
+function datesChange(
+  before: Times,
+  after: Times,
+  now: Date,
+  day: string | undefined,
+): DatesChange | undefined {
+  const [was, is] = [ahead(before, now, day), ahead(after, now, day)];
+  // Changing the time can bring the first date back from the past, or take it there: how far each
+  // list reaches says nothing by itself. Only days that both could show are compared.
+  const reach = (dates: Map<string, EventDate>) =>
+    dates.size < AHEAD ? "9999" : ([...dates.keys()].at(-1) as string);
+  const until = reach(was) < reach(is) ? reach(was) : reach(is);
+  const days = [...new Set([...was.keys(), ...is.keys()])].filter((one) => one <= until).sort();
+  const [off, on]: [EventDate[], EventDate[]] = [[], []];
+  let [moved, others] = [false, false];
+  for (const one of days) {
+    const [old, current] = [was.get(one), is.get(one)];
+    if (old && current) {
+      if (current.skipped && !old.skipped) off.push(current);
+      else if (old.skipped && !current.skipped) on.push(current);
+      else if (!current.skipped)
+        moved ||= +old.start !== +current.start || +(old.end ?? 0) !== +(current.end ?? 0);
+    } else if (!(old ?? current)?.skipped) {
+      // The other plan can have that day too, at a time that is over by now.
+      const over = dateOn(old ? after : before, one);
+      if (over && !over.skipped) moved = true;
+      else others = true;
+    }
+  }
+  const other = others ? "dates" : moved ? "time" : undefined;
+  if (!other && !off.length && !on.length) return undefined;
+  return { before: [...was.values()].find(({ skipped }) => !skipped), off, on, other };
+}
+/** What is different now from the plan somebody saw before, or undefined when nothing is. For an
+ * event that repeats only its dates still to come count, or only the one on `day`. */
 export function planChange(
   before: Plan | undefined,
   event: Invitation,
-): { when: boolean; where: boolean } | undefined {
+  now = new Date(),
+  day?: string,
+): PlanChange | undefined {
   if (!before) return undefined;
-  const now = planOf(event);
+  const after = planOf(event);
+  const where = before.where !== after.where;
+  if (repeatOf(timesOf(before)) || repeatOf(timesOf(after))) {
+    const dates = datesChange(before, after, now, day);
+    // Where it was matters to nobody once all of it is over.
+    const matters = where && ahead(after, now, day).size > 0;
+    return dates || matters
+      ? { when: !!dates, where: matters, ...(dates && { dates }) }
+      : undefined;
+  }
   const when =
-    +before.startDate !== +now.startDate || +(before.endDate ?? 0) !== +(now.endDate ?? 0);
-  const where = before.where !== now.where;
+    +before.startDate !== +after.startDate || +(before.endDate ?? 0) !== +(after.endDate ?? 0);
   return when || where ? { when, where } : undefined;
 }
 
+/** "Thursday 14 January is called off." */
+export function skippedText(
+  { off, on }: Pick<DatesChange, "off" | "on">,
+  now = new Date(),
+): string {
+  const put = (list: readonly EventDate[], words: string) =>
+    list.length > 0 &&
+    `${nameList(list.map(({ start }) => dayText(start, now)))} ${list.length > 1 ? "are" : "is"} ${words}.`;
+  return [put(off, "called off"), put(on, "on again")].filter(Boolean).join(" ");
+}
 /** The same in words, for somebody who answered the earlier plan. */
 export function changeText(
   before: Plan | undefined,
   event: Invitation,
   now = new Date(),
+  day?: string,
 ): { title: string; before: string } | undefined {
-  const change = planChange(before, event);
+  const change = planChange(before, event, now, day);
   if (!before || !change) return undefined;
-  const { when, where } = change;
+  const { where, dates } = change;
+  const when = dates ? dates.other : change.when ? "time" : undefined;
+  const parts = [when, where && "place"].filter(Boolean);
+  const plural = parts.length > 1 || when === "dates";
   const place = before.where ? `at ${before.where}` : "without a place";
+  let time = "";
+  if (when) {
+    const { start: startDate, end: endDate } = dates?.before ?? {};
+    const rule = when === "dates" && !day ? repeatText(timesOf(before)) : undefined;
+    time = !dates
+      ? period(before, now)
+      : startDate
+        ? [period({ startDate, endDate }, now), rule?.replace(/^E/, "e")].filter(Boolean).join(", ")
+        : "";
+  }
+  const was = [time, where && place].filter(Boolean).join(", ");
   return {
-    title: `The ${[when && "time", where && "place"].filter(Boolean).join(" and ")} ${when && where ? "have" : "has"} changed since you replied.`,
-    before: `It was ${[when && period(before, now), where && place].filter(Boolean).join(", ")}.`,
+    title: [
+      parts.length &&
+        `The ${parts.join(" and ")} ${plural ? "have" : "has"} changed since you replied.`,
+      dates && skippedText(dates, now),
+    ]
+      .filter(Boolean)
+      .join(" "),
+    before: was && `It was ${was}.`,
   };
 }
 
@@ -289,6 +465,84 @@ export function writeReceipt(
   }
 }
 
+/** Where a reply to one date of an event is kept: beside the one to all of its dates. */
+const dateAddress = (url: string, day: string) => `${url}#${day}`;
+/** The days that this device sent a reply about by itself. */
+function answeredDays(webId: string | undefined, url: string): string[] {
+  const start = receiptKey(webId, dateAddress(url, ""));
+  try {
+    return Array.from({ length: localStorage.length }, (_, index) => `${localStorage.key(index)}`)
+      .filter((key) => key.startsWith(start))
+      .map((key) => key.slice(start.length))
+      .filter((day) => /^\d{4}-\d\d-\d\d$/.test(day))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+/** What this device sent to an event: its answer for all dates, and those for one. */
+export interface Answers {
+  all: Receipt | undefined;
+  /** By day. One is here only while no answer for all dates was sent after it. */
+  dates: ReadonlyMap<string, Receipt>;
+}
+export function readAnswers(webId: string | undefined, url: string): Answers {
+  return {
+    all: readReceipt(webId, url),
+    dates: new Map(
+      answeredDays(webId, url).flatMap((day) => {
+        const receipt = readReceipt(webId, dateAddress(url, day));
+        return receipt ? [[day, receipt] as const] : [];
+      }),
+    ),
+  };
+}
+/** The answer that counts for a date. */
+export const answerOn = ({ all, dates }: Answers, day: string | undefined): Receipt | undefined =>
+  (day ? dates.get(day) : undefined) ?? all;
+/** Keep a reply that was sent. One about all dates replaces what was said about single ones, so
+ * those are forgotten and need no time to be compared by. */
+export function keepAnswer(webId: string | undefined, reply: RsvpData, event: Invitation): void {
+  if (reply.onDate) {
+    writeReceipt(webId, dateAddress(event.url, dayKey(reply.onDate)), reply, event);
+    return;
+  }
+  writeReceipt(webId, event.url, reply, event);
+  try {
+    for (const day of answeredDays(webId, event.url))
+      localStorage.removeItem(receiptKey(webId, dateAddress(event.url, day)));
+  } catch {
+    /* Storage is optional. */
+  }
+}
+/** How the event repeated when somebody answered. The receipt's own plan holds its first date. */
+function planAt(webId: string | undefined, address: string, plan: Plan | undefined) {
+  if (!plan) return undefined;
+  try {
+    const kept = JSON.parse(localStorage.getItem(receiptKey(webId, address)) as string);
+    return { ...plan, ...repetitionFrom(kept.plan) };
+  } catch {
+    // Taken from the device since.
+    return plan;
+  }
+}
+/** What changed since the person answered: for all dates, or else for one they answered alone. */
+export function changeSince(
+  webId: string | undefined,
+  { all, dates }: Answers,
+  event: Invitation,
+  now = new Date(),
+): ReturnType<typeof changeText> {
+  const { url } = event;
+  const whole = changeText(planAt(webId, url, all?.plan), event, now);
+  if (whole) return whole;
+  for (const [day, { plan }] of dates) {
+    const one = changeText(planAt(webId, dateAddress(url, day), plan), event, now, day);
+    if (one) return one;
+  }
+  return undefined;
+}
+
 export interface InvitedRow {
   url: string;
   /** Who the offers claim to be from; empty when the invitation was opened from a link. */
@@ -301,20 +555,28 @@ export interface InvitedRow {
   /** What a notice says has happened since the person last opened it. */
   news?: News | undefined;
 }
+/** A remembered event that repeats, as it is on one of its dates. */
+function onDay(known: KnownInvitation, day: string): KnownInvitation {
+  const { start, end } = dateOn(known, day) as EventDate;
+  return { ...known, startDate: start, endDate: end };
+}
 /** A sender's clock may be a little ahead; a notice from further ahead would never grow old. */
 const CLOCK_SKEW = 5 * 60_000;
 /** Offers and remembered invitations as one list: unanswered first, then upcoming, then over. */
 export function invitedRows(
   claims: readonly Claim[],
   known: readonly KnownInvitation[],
-  response: (url: string) => RsvpData["response"] | undefined,
+  /** `day` is the date that is on or comes next, for an event that repeats. */
+  response: (url: string, day?: string) => RsvpData["response"] | undefined,
   now: Date,
 ): InvitedRow[] {
   const details = new Map(known.map((row) => [row.url, row]));
   const urls = new Set([...claims.map(({ url }) => url), ...details.keys()]);
   const rows = [...urls].flatMap((url): InvitedRow[] => {
-    const about = details.get(url);
-    if (about?.hidden) return [];
+    const kept = details.get(url);
+    if (kept?.hidden) return [];
+    const day = kept && currentDay(kept, now);
+    const about = kept && day ? onDay(kept, day) : kept;
     const offers = claims.filter((claim) => claim.url === url);
     const latest = offers.find(
       ({ news, received }) =>
@@ -326,7 +588,7 @@ export function invitedRows(
         senders: [...new Set(offers.flatMap(({ sender }) => sender ?? []))],
         received: offers.flatMap(({ received }) => received ?? [])[0],
         known: about,
-        response: response(url),
+        response: day ? response(url, day) : response(url),
         over: !!about && (about.cancelled || (about.endDate ?? about.startDate) < now),
         news: latest?.news,
       },

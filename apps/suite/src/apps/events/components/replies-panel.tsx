@@ -42,6 +42,7 @@ export function RepliesPanel({
   replies: { state, reload, loadMore },
   invitees = [],
   organiser = false,
+  date,
   actions,
   waitingAction,
   onRemove,
@@ -51,6 +52,8 @@ export function RepliesPanel({
   replies: ReturnType<typeof useReplies>;
   invitees?: readonly InviteeData[];
   organiser?: boolean;
+  /** Which date of an event that repeats this is about, in words. */
+  date?: string | undefined;
   actions?: React.ReactNode;
   /** Shown beside the people who have not answered. */
   waitingAction?: React.ReactNode;
@@ -78,7 +81,14 @@ export function RepliesPanel({
     <section className="ev-panel" aria-labelledby={`${id}-title`}>
       <div className="ev-panel-heading">
         <h2 ref={title} tabIndex={-1} id={`${id}-title`}>
-          {organiser ? "Replies" : "Who's coming"}
+          {organiser
+            ? date
+              ? "Replies for "
+              : "Replies"
+            : date
+              ? "Who's coming on "
+              : "Who's coming"}
+          {date}
         </h2>
         {actions}
       </div>

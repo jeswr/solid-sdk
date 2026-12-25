@@ -29,10 +29,15 @@ import {
   type DateFields,
   dateFields,
   defaultTimes,
+  deviceZone,
   invitationForm,
   inviteesFrom,
   moveStart,
+  type RepeatPart,
   readDates,
+  readRepeat,
+  repeatFields,
+  unfinishedRepeat,
 } from "../lib/forms";
 import type { FormGuest, KeptForm } from "../lib/kept-form";
 import { guestPage, invitationEmail } from "../lib/links";
@@ -41,6 +46,7 @@ import { GuestPicker } from "./guest-picker";
 import { guestName } from "./guests-dialog";
 import { InviteInstead } from "./invite-instead";
 import { PictureField } from "./picture-field";
+import { RepeatField } from "./repeat-field";
 import { openEmail } from "./send-invitations";
 
 /** Who to invite and take off along with the details. */
@@ -61,7 +67,7 @@ const same = (one: PersonWithoutAccount, other: PersonWithoutAccount) =>
 interface Problem {
   message: string;
   /** What it is about, where that is one part of the form. */
-  field?: DateField | "guests" | undefined;
+  field?: DateField | RepeatPart | "guests" | undefined;
 }
 
 /** One date and time on a line, as the browser's own pickers. A mistake is said under them. */
@@ -166,6 +172,14 @@ export function EventForm({
   const [end, setEnd] = useState(() => dateFields(initial.end));
   const lastStart = useRef(initial.start);
   const [deadline, setDeadline] = useState(() => dateFields(from?.rsvpDeadline));
+  const [{ timeZone, repetition }] = useState(() => {
+    const event = { ...from, startDate: initial.start };
+    const repetition = repeatFields(event, !!existing);
+    // Whose clock it goes by is settled by the first to say that it repeats.
+    const known = !["never", "elsewhere"].includes(repetition.choice) && event.timeZone;
+    return { timeZone: known || deviceZone(), repetition };
+  });
+  const [repeat, setRepeat] = useState(repetition);
   const [visibility, setVisibility] = useState(from?.visibility ?? "invitees");
   // What the picker started from. The list can arrive or change while the form is open; compared
   // with that one, everyone the picker never showed would count as taken off.
@@ -217,12 +231,15 @@ export function EventForm({
       const date = new Date(`${day}T${time}`);
       return Number.isNaN(+date) ? undefined : date;
     };
+    const starts = when(start);
+    const repeats = unfinishedRepeat(repeat, starts ?? lastStart.current, timeZone);
     onEdit({
       template: {
         name: text("name"),
-        startDate: when(start),
+        startDate: starts,
         endDate: when(end),
         rsvpDeadline: when(deadline),
+        ...(repeats && { repeats, timeZone }),
         location: text("location"),
         address: text("address"),
         onlineUrl: text("onlineUrl"),
@@ -305,6 +322,12 @@ export function EventForm({
     form.set("startDate", dates.start.toISOString());
     form.set("endDate", dates.end?.toISOString() ?? "");
     form.set("rsvpDeadline", dates.deadline?.toISOString() ?? "");
+    const rule = readRepeat(repeat, dates, timeZone);
+    const same = repeat === repetition && +dates.start === +initial.start;
+    // A rule that is left alone stays as it was written.
+    const keep = repeat.choice === "elsewhere" || (same && rule);
+    form.set("repeats", (keep ? from?.repeats : rule) ?? "");
+    form.set("timeZone", timeZone);
     // A picture of the person's own takes the place of an image on another website.
     if (picture) form.set("image", picture);
     form.set("publication", existing && !draft ? existing.publication : publication.current);
@@ -437,6 +460,18 @@ export function EventForm({
                 value={end}
                 problem={wrong("end")}
                 onChange={setEnd}
+              />
+              <RepeatField
+                value={repeat}
+                start={
+                  start.day && start.time
+                    ? new Date(`${start.day}T${start.time}`)
+                    : lastStart.current
+                }
+                timeZone={timeZone}
+                elsewhere={repetition.choice === "elsewhere"}
+                problem={wrong("interval") ?? wrong("until") ?? wrong("count")}
+                onChange={setRepeat}
               />
             </fieldset>
             <fieldset className="ev-section">

@@ -4,9 +4,11 @@ import { createNotify, roomInvitation } from "@jeswr/pod-access/notify";
 import {
   appendRsvp,
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   type EventData,
   entities,
+  nextDate,
   RSVP_RESPONSE,
 } from "@jeswr/solid-events";
 import { addDays, PEOPLE, type Person, storyDates } from "@/lib/demo-pod/story/facts";
@@ -31,6 +33,8 @@ type Answer = readonly [
   response: keyof typeof RSVP_RESPONSE,
   comment?: string,
   additionalGuests?: number,
+  /** About the next date alone, of an event that repeats. */
+  next?: boolean,
 ];
 interface Sample {
   id: string;
@@ -43,6 +47,9 @@ function samples(now: Date): Sample[] {
   const { today, launch, openDay } = storyDates(+now);
   const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
   const lastFriday = addDays(today, -7 - ((weekday + 2) % 7));
+  // The second Tuesday of every month, for some months already.
+  const eighth = `${addDays(`${today.slice(0, 8)}15`, -92).slice(0, 8)}08`;
+  const games = addDays(eighth, (9 - new Date(`${eighth}T12:00:00Z`).getUTCDay()) % 7);
   const studio = { location: "Northbank Studio", address: "Quay Street, Merewick" };
   const garden = { location: "Little Lantern garden", address: "Lantern Lane, Merewick" };
   const { bob, carol, dana, maya, sam, alex } = PEOPLE;
@@ -117,6 +124,29 @@ function samples(now: Date): Sample[] {
       ],
     },
     {
+      id: "games-night",
+      event: {
+        name: "Board games night",
+        description:
+          "Bring a game or try one of ours. There is tea, and somebody to explain the rules.",
+        startDate: at(games, "19:00"),
+        endDate: at(games, "22:00"),
+        repeats: "FREQ=MONTHLY;BYDAY=2TU",
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...studio,
+        visibility: "invitees",
+        guestListVisible: true,
+      },
+      guests: [bob, sam, maya],
+      answers: [
+        [maya, "yes", "I'll bring Harbour Lines.", 1],
+        [bob, "maybe"],
+        [sam, "yes"],
+        // The newest that the pod received decides for the date.
+        [sam, "no", "At my sister's this time.", 0, true],
+      ],
+    },
+    {
       id: "map-walk",
       event: {
         name: "Harbour walk with the map",
@@ -160,7 +190,11 @@ async function seed(session: PodSession, now: Date) {
       })),
       id,
     );
-    for (const [index, [person, response, comment, additionalGuests = 0]] of answers.entries())
+    for (const [
+      index,
+      [person, response, comment, additionalGuests = 0, next],
+    ] of answers.entries()) {
+      const only = next && nextDate(event, now);
       await appendRsvp(
         session.fetch,
         event,
@@ -173,9 +207,11 @@ async function seed(session: PodSession, now: Date) {
           additionalGuests,
           repliedAt: new Date(+now - (index + 3) * 5 * 3600000),
           ...(comment ? { comment } : {}),
+          ...(only && { onDate: dayDate(only.day) }),
         },
         `reply-${index}`,
       );
+    }
   }
   // As Alex's own Events app would tell Alice. A demo without an inbox goes without.
   const notify = createNotify({

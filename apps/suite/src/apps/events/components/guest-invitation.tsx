@@ -6,6 +6,7 @@ import {
   guestListAvailable,
   type Invitation,
   readInvitation,
+  repliesOn,
   showsGuestList,
 } from "@jeswr/solid-events";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -20,11 +21,22 @@ import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
-import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
+import {
+  type Answers,
+  changeSince,
+  currentDay,
+  dateOn,
+  dayText,
+  inOrganisersPod,
+  onlyOn,
+  readAnswers,
+} from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
+import { repeatText } from "../lib/repeat-text";
 import { useSeenList } from "../state/guest-list";
 import { useReplies } from "../state/replies";
 import { invitationFetch } from "../state/transport";
+import { EventDates } from "./event-dates";
 import { EventHeader } from "./event-view";
 import { SeenGuests } from "./guest-list";
 import { RepliesPanel } from "./replies-panel";
@@ -186,9 +198,20 @@ function ReadyInvitation({
   const vouched = inOrganisersPod(event);
   const names = useDisplayNames(vouched && session ? [event.organizer] : [], session);
   const own = session?.webId === event.organizer;
-  const [receipt, setReceipt] = useState<Receipt>();
-  useEffect(() => setReceipt(readReceipt(session?.webId, event.url)), [session, event.url]);
-  const changed = changeText(receipt?.plan, event);
+  const [answers, setAnswers] = useState<Answers>();
+  useEffect(() => setAnswers(readAnswers(session?.webId, event.url)), [session, event.url]);
+  const changed = useMemo(
+    () => answers && changeSince(session?.webId, answers, event),
+    [answers, session, event],
+  );
+  const [picked, setPicked] = useState<string>();
+  // The picked date, while the event has it; otherwise the one that is on or comes next.
+  const [day, date] = useMemo(() => {
+    const current = currentDay(event);
+    const day = current && picked && dateOn(event, picked) ? picked : current;
+    return [day, day ? dateOn(event, day) : undefined];
+  }, [event, picked]);
+  const repeats = date && repeatText(event);
   const entry = calendarEntry(event);
   return (
     <div className="ev-detail">
@@ -196,11 +219,14 @@ function ReadyInvitation({
       {changed && event.eventStatus === EVENT_STATUS.scheduled && (
         <div className="ev-notice ev-changed" role="status">
           <strong>{changed.title}</strong>
-          <span>{changed.before} Update your reply if your answer is different now.</span>
+          <span>
+            {changed.before && `${changed.before} `}Update your reply if your answer is different
+            now.
+          </span>
         </div>
       )}
       <EventHeader
-        event={event}
+        event={date ? onlyOn(event, date) : event}
         focus={focus}
         host={
           vouched
@@ -234,18 +260,42 @@ function ReadyInvitation({
               <p className="ev-description">{event.description}</p>
             </section>
           )}
-          {listed && <RepliesPanel event={event} replies={replies} />}
-          {summary && <SeenGuests list={seen} />}
+          {day && (
+            <EventDates event={event} day={day} onPick={setPicked}>
+              <p className="ev-muted">{repeats}. Pick a date to see it and reply.</p>
+            </EventDates>
+          )}
+          {listed && (
+            <RepliesPanel
+              event={date ? onlyOn(event, date) : event}
+              replies={
+                day
+                  ? {
+                      ...replies,
+                      state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
+                    }
+                  : replies
+              }
+              date={date && dayText(date.start)}
+            />
+          )}
+          {summary && (
+            <SeenGuests
+              list={seen}
+              date={day && date ? { day, name: dayText(date.start) } : undefined}
+            />
+          )}
         </div>
         <RsvpPanel
           key={`${event.url}:${session?.webId ?? "anonymous"}`}
           event={event}
+          day={day}
           fetch={fetch}
           session={session}
           again={again}
           onReply={(reply) => {
             replies.add(reply);
-            setReceipt(readReceipt(session?.webId, event.url));
+            setAnswers(readAnswers(session?.webId, event.url));
             onReplied?.(event);
           }}
         />

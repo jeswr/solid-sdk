@@ -17,7 +17,7 @@ import {
 import { useId, useState } from "react";
 import { count } from "../lib/format";
 import { responseText } from "../lib/invitations";
-import type { HostedList, SeenList } from "../state/guest-list";
+import { guestsOn, type HostedList, type SeenList } from "../state/guest-list";
 import { PeopleList } from "./people-list";
 import { Avatar, Tally } from "./replies-panel";
 
@@ -115,14 +115,22 @@ export function GuestListSwitch({
 const ANSWERS = [RSVP_RESPONSE.yes, RSVP_RESPONSE.maybe, RSVP_RESPONSE.no] as const;
 
 /** Who's coming, as a guest with the link sees it. */
-export function SeenGuests({ list }: { list: SeenList & { reload(): void } }) {
+export function SeenGuests({
+  list,
+  date,
+}: {
+  list: SeenList & { reload(): void };
+  /** The picked date of an event that repeats, and what it is called. */
+  date?: { day: string; name: string } | undefined;
+}) {
   const id = useId();
+  const listed = guestsOn(list.guests, date?.day);
   const by = (response: ListedGuest["response"]) =>
-    list.guests.filter((guest) => guest.response === response);
+    listed.filter((guest) => guest.response === response);
   return (
     <section className="ev-panel" aria-labelledby={`${id}-title`}>
       <div className="ev-panel-heading">
-        <h2 id={`${id}-title`}>Who's coming</h2>
+        <h2 id={`${id}-title`}>Who's coming{date && ` on ${date.name}`}</h2>
       </div>
       {list.status === "loading" ? (
         <LoadingSkeleton preset="list" />
@@ -130,8 +138,12 @@ export function SeenGuests({ list }: { list: SeenList & { reload(): void } }) {
         <ErrorState error="unreachable" actions={{ retry: list.reload }} />
       ) : list.status === "missing" ? (
         <p className="ev-muted">The host's guest list isn't here yet.</p>
-      ) : list.guests.length === 0 ? (
-        <p className="ev-muted">Nobody is on the list yet. The host adds new answers.</p>
+      ) : listed.length === 0 ? (
+        <p className="ev-muted">
+          {date
+            ? "Nobody is on the list for this date yet. The host's list covers only the next few dates."
+            : "Nobody is on the list yet. The host adds new answers."}
+        </p>
       ) : (
         <>
           <Tally

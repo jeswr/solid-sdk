@@ -24,8 +24,8 @@ Suite-only predicates use `https://jeswr.org/ns/events#`.
 
 | Entity | Class | Fields / predicates |
 | --- | --- | --- |
-| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline |
-| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey |
+| Event | schema:Event | schema:name, description, startDate, endDate, location (text), address (text), url (onlineUrl), image, organizer, eventStatus, maximumAttendeeCapacity (capacity); dct:created, modified; ev:visibility (`invitees`/`link`), guestListVisible, publication (`draft`/`published`), rsvpDeadline, repeats, timeZone, skippedDate (`skippedDates`) |
+| Rsvp | schema:RsvpAction | schema:agent, object (`event`), rsvpResponse, additionalNumberOfGuests, comment, startTime (`repliedAt`), name (`displayName`); ev:guestKey, onDate |
 | Invitee | schema:InviteAction | schema:recipient (`webId`), name (`displayName`), object (`event`), startTime (`invitedAt`) |
 
 Event status and RSVP responses retain the schema.org **IRI** enums. The generator supports these;
@@ -34,9 +34,35 @@ The generated accessor name `event` maps to schema:object because `object` is re
 
 The model starts from the scheduling sector's CalendarEvent/Attendance constraints, maps them to
 schema.org invitation terms, narrows `sh:or` date/dateTime to dateTime, requires an organiser IRI,
-omits external-agent `sh:class` assertions, and omits recurrence, calendars, tasks, reminders and
-availability. Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
+omits external-agent `sh:class` assertions, and omits calendars, tasks, reminders and availability.
+Recurrence is the text of an iCalendar rule (see [Repeating events](#repeating-events)). Additional guests are narrowed to 0–20. All-day invitations are deferred. Agent-or-name
 validation and date ordering are facade policy because closed admission cannot express that `sh:or`.
+
+Version 0.2.0 of the ontology added `repeats`, `timeZone` and `skippedDates` to Event and `onDate` to Rsvp. All are
+optional: documents written before it read as they did.
+
+## Repeating events
+
+An event that repeats is still one document with one link. `startDate`, `endDate` and `rsvpDeadline` are those of its
+first date. `repeats` is an iCalendar (RFC 5545) rule, `timeZone` the IANA zone whose clock the dates keep to,
+and `skippedDates` the dates that the host has called off. A date is known by the day it starts on in that zone, stored
+as an `xsd:date` and given in the data as midnight UTC of that day, so a reply to one survives a new starting time.
+
+`src/repeat.ts` works out the dates:
+
+- `repeatRule` writes a rule and `repeatOf` reads one. It understands `FREQ=DAILY`, `WEEKLY` or `MONTHLY` with
+  `INTERVAL` (up to 99), `COUNT` (up to 730) or `UNTIL` (UTC, inclusive), and for a month `BYDAY` with one numbered weekday that
+  the first date is on, such as `2TU` or `-1FR`. An event with any other rule, or a time zone that the device doesn't know, is shown as its first date only.
+- `eventDates(event, { from, most, skipped })` lists dates, `nextDate` gives the one that is on or comes next, and `currentDate`
+  gives the event as it is on that one, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
+  clock time, the length and the reply deadline of the first. A time that the clocks skip moves on by as much as they do; one that comes twice is the first.
+- A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
+- No event is followed for more than 20,000 dates, or past the year 9998.
+- A reply with `onDate` is about that date, and one without is about every date. `repliesOn(replies, day)` gives those that count for a
+  date; the newest of a person's then decides.
+
+`validateEvent` refuses a rule that `repeatOf` can't read, a date that ends after the next one starts, and a time zone or
+skipped dates on an event that doesn't repeat.
 
 ## Storage and access
 
@@ -207,8 +233,10 @@ contacts nobody. Every reader of the event downloads it, hence the limit. Writin
 link. It is off unless asked for. `events/<id>/guest-list.ttl` is then a public, read-only document that only
 the organiser's app writes: `dct:created`, and one `schema:RsvpAction` for each guest with the event
 (`schema:object`), the answer and a name. It has no WebID, email address, note, number of extra guests, reply
-address or time of an answer; a name that looks like an address is left out (`publicName`). It uses the generated
-accessors and adds no vocabulary. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
+address or time of an answer. When the event repeats, the list says who comes on each of its next four dates (at most 300
+guests each), and an entry also has the day it is about (`ev:onDate`, `day` in `ListedGuest`); an event that doesn't
+repeat lists at most 500. A name that looks like an address is left out (`publicName`). It uses the generated
+accessors and no terms of its own. Terms are made with the `factory` option (an RDF/JS `DataFactory`, such as n3's);
 without one there are no such lists, and a requested one is stored hidden.
 
 - The invitation says that there is a list before there is one, so guests are told before they answer.

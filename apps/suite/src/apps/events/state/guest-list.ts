@@ -120,6 +120,11 @@ export function useHostedList(
   return { ...state, retry };
 }
 
+/** The part of the list that is about one date. A guest without a day answered an event that
+ * didn't repeat when the list was written, so they count for each. */
+export const guestsOn = (guests: readonly ListedGuest[], day: string | undefined) =>
+  day ? guests.filter((guest) => !guest.day || guest.day === day) : guests;
+
 /** What a guest sees of it. */
 export interface SeenList {
   status: "loading" | "shown" | "missing" | "error";

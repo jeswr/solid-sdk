@@ -39,7 +39,7 @@ export function keptForm(webId: string): KeptForm | undefined {
       sessionStorage.getItem(PREFIX + webId) as string,
     );
     if (!Array.isArray(invitees)) return undefined;
-    const { startDate, endDate, rsvpDeadline, ...rest } = template;
+    const { startDate, endDate, rsvpDeadline, skippedDates, ...rest } = template;
     return {
       id,
       template: {
@@ -47,6 +47,7 @@ export function keptForm(webId: string): KeptForm | undefined {
         ...(startDate && { startDate: new Date(startDate) }),
         ...(endDate && { endDate: new Date(endDate) }),
         ...(rsvpDeadline && { rsvpDeadline: new Date(rsvpDeadline) }),
+        ...(skippedDates && { skippedDates: skippedDates.map((date) => new Date(date)) }),
       },
       invitees,
       ...(send === false && { send }),

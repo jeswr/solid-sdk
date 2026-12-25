@@ -12,6 +12,8 @@ const MAX_DATES = 20_000;
 /** The most dates a rule may count. */
 export const MAX_REPEATS = 730;
 const MAX_INTERVAL = 99;
+/** Only dates between these years are worked out: a day has a year of four digits. */
+const [EARLIEST, LATEST] = [Date.UTC(1000, 0, 1), Date.UTC(9999, 0, 1)];
 
 export interface Repeat {
   every: "day" | "week" | "month";
@@ -115,11 +117,11 @@ export function repeatRule(repeat: Repeat, start: Date, zone: string): string {
 /** How an event repeats; undefined when it doesn't, or in a way that isn't understood here. */
 export function repeatOf(event: Timing): Repeat | undefined {
   if (!event.repeats || !event.timeZone) return undefined;
-  const parts = new Map(
-    event.repeats.split(";").map((part) => part.split("=", 2) as [string, string]),
-  );
+  const named = event.repeats.split(";").map((part) => part.split("=") as [string, string]);
+  if (named.some((part) => part.length !== 2)) return undefined;
+  const parts = new Map(named);
   const known = ["FREQ", "INTERVAL", "BYDAY", "COUNT", "UNTIL"];
-  if (parts.size !== event.repeats.split(";").length) return undefined;
+  if (parts.size !== named.length) return undefined;
   if ([...parts.keys()].some((key) => !known.includes(key))) return undefined;
   const every = new Map<string | undefined, Repeat["every"]>([
     ["DAILY", "day"],
@@ -136,7 +138,11 @@ export function repeatOf(event: Timing): Repeat | undefined {
   const last = until && new Date(until[0].replace(/^(.{4})(..)(..)T(..)(..)/, "$1-$2-$3T$4:$5:"));
   if (!every || !interval) return undefined;
   if (parts.has("COUNT") && (!count || parts.has("UNTIL"))) return undefined;
-  if (parts.has("UNTIL") && (!last || last < event.startDate)) return undefined;
+  for (const date of [event.startDate, event.endDate, event.rsvpDeadline])
+    if (date && !(+date >= EARLIEST && +date < LATEST)) return undefined;
+  // A rule has whole seconds.
+  if (parts.has("UNTIL") && !(last && +last >= Math.floor(+event.startDate / 1000) * 1000))
+    return undefined;
   let first: Date;
   try {
     first = new Date(wallOf(+event.startDate, event.timeZone));
@@ -183,6 +189,39 @@ function* walls(first: number, repeat: Repeat): Generator<number> {
   }
 }
 
+/** Which days its dates are on, the ones that are left out included. Quick, however many there are:
+ * nothing is looked up in the time zone, except near the end of the rule. */
+function* daysOf(event: Timing, repeat: Repeat): Generator<{ day: string; wall: number }> {
+  const zone = event.timeZone as string;
+  const last = repeat.until && wallOf(+repeat.until, zone);
+  let nth = 0;
+  for (const wall of walls(wallOf(+event.startDate, zone), repeat)) {
+    if (nth === repeat.count || wall >= LATEST) return;
+    if (nth && repeat.until && last !== undefined && wall > last - DAY)
+      if (instantOf(wall, zone) > +repeat.until) return;
+    nth++;
+    yield { day: dayKey(new Date(wall)), wall };
+  }
+}
+/** Works out one of its dates. */
+function dateAt(
+  event: Timing,
+  { day, wall }: { day: string; wall: number },
+): Omit<EventDate, "skipped"> {
+  const { startDate, endDate, rsvpDeadline } = event;
+  const zone = event.timeZone as string;
+  const first = wallOf(+startDate, zone);
+  const start = wall === first ? startDate : new Date(instantOf(wall, zone));
+  return {
+    day,
+    start,
+    ...(endDate && { end: new Date(+start + +endDate - +startDate) }),
+    ...(rsvpDeadline && {
+      deadline: new Date(instantOf(wall - first + wallOf(+rsvpDeadline, zone), zone)),
+    }),
+  };
+}
+
 /** Its dates from `from` on, one that is still going included, up to `most` of them. An event that
  * doesn't repeat has one. */
 export function eventDates(
@@ -201,33 +240,18 @@ export function eventDates(
     };
     return from && (endDate ?? startDate) < from ? [] : [only];
   }
-  const zone = event.timeZone as string;
   const length = endDate ? +endDate - +startDate : 0;
-  const first = wallOf(+startDate, zone);
-  const due = rsvpDeadline && wallOf(+rsvpDeadline, zone);
   const left = new Set(event.skippedDates?.map(dayKey));
-  const last = repeat.until && wallOf(+repeat.until, zone);
   const dates: EventDate[] = [];
-  let nth = 0;
-  for (const wall of walls(first, repeat)) {
-    if (repeat.count !== undefined && nth === repeat.count) break;
-    if (last !== undefined && wall > last) break;
-    if (dates.length === most) break;
-    nth++;
+  if (most < 1) return dates;
+  for (const each of daysOf(event, repeat)) {
     // The clock can be a day away from UTC; only dates near enough are worked out.
-    if (from && wall + length + 2 * DAY < +from) continue;
-    const day = new Date(wall).toISOString().slice(0, 10);
-    if (left.has(day) && !skipped) continue;
-    const start = nth === 1 ? startDate : new Date(instantOf(wall, zone));
-    const end = endDate && new Date(+start + length);
-    if (from && (end ?? start) < from) continue;
-    dates.push({
-      day,
-      start,
-      ...(end && { end }),
-      ...(due !== undefined && { deadline: new Date(instantOf(wall - first + due, zone)) }),
-      skipped: left.has(day),
-    });
+    if (from && each.wall + length + 2 * DAY < +from) continue;
+    if (left.has(each.day) && !skipped) continue;
+    const date = dateAt(event, each);
+    if (from && (date.end ?? date.start) < from) continue;
+    dates.push({ ...date, skipped: left.has(each.day) });
+    if (dates.length >= most) break;
   }
   return dates;
 }
@@ -248,9 +272,14 @@ export function onDate<Event extends Timing>(event: Event, date: EventDate): Eve
 }
 /** The event on the date that is on or comes next, or on its last when all are over. */
 export function currentDate<Event extends Timing>(event: Event, now = new Date()): Event {
-  if (!repeatOf(event)) return event;
-  const date = nextDate(event, now) ?? eventDates(event, { most: MAX_DATES }).at(-1);
-  return date ? onDate(event, date) : event;
+  const repeat = repeatOf(event);
+  if (!repeat) return event;
+  const next = nextDate(event, now);
+  if (next) return onDate(event, next);
+  const left = new Set(event.skippedDates?.map(dayKey));
+  let last: { day: string; wall: number } | undefined;
+  for (const each of daysOf(event, repeat)) if (!left.has(each.day)) last = each;
+  return last ? onDate(event, { ...dateAt(event, last), skipped: false }) : event;
 }
 
 /** The replies that count for one date: those about every date, and those about this one. The

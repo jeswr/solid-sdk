@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { Invitation } from "@jeswr/solid-events";
+import { currentDate, type Invitation } from "@jeswr/solid-events";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { period, zone } from "./format";
 import { defaultTimes, type EventFilter } from "./forms";
-import { planChange, planOf } from "./invitations";
+import { planChange, planOf, skippedText } from "./invitations";
 import type { KeptForm } from "./kept-form";
+import { repeatText } from "./repeat-text";
 
 export type EventsView = EventFilter | "invited";
 export const VIEWS: readonly { view: EventsView; label: string; heading: string }[] = [
@@ -106,6 +107,15 @@ const addressed = (to: readonly string[], subject: string, lines: (string | unde
     subject,
     body: lines.filter(Boolean).join("\n\n"),
   })}`;
+/** When an event is, or its next date and how it repeats. */
+function whenLines(event: Invitation, label: string): (string | undefined)[] {
+  const next = currentDate(event);
+  const repeats = repeatText(event);
+  return [
+    `${label}: ${period(next)} (${zone(next.startDate)})`,
+    repeats && `Repeats: ${repeats.replace(/^E/, "e")}`,
+  ];
+}
 /** A draft for the person's own mail program. Nothing is sent until they send it there. */
 export function invitationEmail(
   event: Invitation,
@@ -115,7 +125,7 @@ export function invitationEmail(
   const place = [event.location, event.address].filter(Boolean).join(", ");
   return addressed(to, `Invitation: ${event.name}`, [
     `You're invited to ${event.name}.`,
-    `When: ${period(event)} (${zone(event.startDate)})`,
+    ...whenLines(event, "When"),
     place && `Where: ${place}`,
     event.visibility === "link"
       ? `See the details and reply here, no account needed:\n${link}`
@@ -126,7 +136,7 @@ export function invitationEmail(
 export function cancellationEmail(event: Invitation, to: readonly string[] = []): string {
   return addressed(to, `Cancelled: ${event.name}`, [
     `${event.name} is cancelled.`,
-    `It was planned for: ${period(event)} (${zone(event.startDate)})`,
+    ...whenLines(event, "It was planned for"),
   ]);
 }
 /** The same, to say what is different now from the event as it was. */
@@ -138,9 +148,15 @@ export function changeEmail(
 ): string {
   const change = planChange(planOf(before), event);
   const now = planOf(event).where;
+  const dates = change?.dates;
+  // A date called off is said by itself; the others are when they were.
+  const moved = dates ? dates.other : change?.when;
+  const [when, repeats] = whenLines(event, "When");
   return addressed(to, `Changed: ${event.name}`, [
     `The plan for ${event.name} has changed.`,
-    `When: ${period(event)} (${zone(event.startDate)})${change?.when ? ` (it was ${period(before)})` : ""}`,
+    dates && skippedText(dates),
+    `${when}${moved ? ` (it was ${period(currentDate(before))})` : ""}`,
+    repeats,
     now && `Where: ${now}`,
     `See the details, and change your reply if you need to:\n${link}`,
   ]);

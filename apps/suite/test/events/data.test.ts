@@ -10,9 +10,11 @@ import {
   EVENT_STATUS,
   type EventData,
   entities,
+  nextDate,
   RSVP_RESPONSE,
   readInvitation,
   readReplies,
+  repliesOn,
   summariseRsvps,
 } from "@jeswr/solid-events";
 import { expect, it, vi } from "vitest";
@@ -20,6 +22,7 @@ import { BOOK_CLUB } from "../../src/apps/events/demo/dates";
 import { ensureEventsSample } from "../../src/apps/events/demo/sample";
 import { filterInvitations } from "../../src/apps/events/lib/forms";
 import { claimOf } from "../../src/apps/events/lib/invitations";
+import { repeatText } from "../../src/apps/events/lib/repeat-text";
 import { invitationFetch } from "../../src/apps/events/state/transport";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { dayFrom, PEOPLE, storyDates } from "../../src/lib/demo-pod/story/facts";
@@ -188,7 +191,7 @@ it("seeds demo once, leaves other sessions untouched and covers every collection
   const now = new Date();
   await Promise.all([ensureEventsSample(session, now), ensureEventsSample(session, now)]);
   const events = await repository.list();
-  expect(events).toHaveLength(5);
+  expect(events).toHaveLength(6);
   for (const filter of ["drafts", "past", "cancelled"] as const)
     expect(filterInvitations(events, filter, now)).toHaveLength(1);
   const openDay = events.find((e) => e.name === "Little Lantern open day");
@@ -199,6 +202,19 @@ it("seeds demo once, leaves other sessions untouched and covers every collection
   const drinks = events.find((e) => e.name === "Harbour Map launch drinks");
   if (!drinks) throw new Error("Missing sample");
   expect(await repository.invitees(drinks)).toHaveLength(3);
+  // One repeats, with an answer to its next date alone.
+  const games = events.find((e) => e.repeats);
+  if (!games) throw new Error("Missing sample");
+  const next = nextDate(games, now);
+  if (!next) throw new Error("Missing date");
+  expect(repeatText(games, true, "en-GB")).toBe("Every month on the second Tuesday");
+  const answers = (await readReplies(session.fetch, games.url)).replies;
+  const coming = (day: string) =>
+    summariseRsvps(repliesOn(answers, day), { ...games, url: entities.Event.subject(games.url) })
+      .unverifiedTally;
+  expect(answers).toHaveLength(4);
+  expect(coming(next.day)).toMatchObject({ attending: 2, maybe: 1, no: 1 });
+  expect(coming("2099-01-01")).toMatchObject({ attending: 3, maybe: 1, no: 0 });
   const draft = events.find((e) => e.publication === "draft");
   if (!draft) throw new Error("Missing sample");
   // The app says that only the organiser can see a draft, and checks it.

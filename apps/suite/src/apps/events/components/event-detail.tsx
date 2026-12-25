@@ -4,13 +4,19 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  currentDate,
+  dayDate,
+  dayKey,
   EVENT_STATUS,
   type EventData,
   entities,
+  eventDates,
   type Invitation,
   type InviteeData,
+  onDate,
   PublicationError,
   readReplies,
+  repliesOn,
   summariseRsvps,
 } from "@jeswr/solid-events";
 import {
@@ -54,19 +60,21 @@ import {
   Undo2,
   UserPlus,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
+import { dateLocale } from "@/lib/dates";
 import { calendarEntry } from "../lib/calendar";
 import { count, moment, nameList } from "../lib/format";
 import { guestListText } from "../lib/guest-list-text";
 import { planChange, planOf } from "../lib/invitations";
 import { changeEmail, guestPage, invitationEmail, noteEmail } from "../lib/links";
-import { replyOverview } from "../lib/overview";
+import { goingOn, replyOverview } from "../lib/overview";
 import { EventDeletionError, explain } from "../state/controller";
 import { useEvents } from "../state/events-context";
 import { useHostedList } from "../state/guest-list";
 import { allRead, useReplies } from "../state/replies";
 import { ownEventFetch } from "../state/transport";
+import { EventDates, firstDate } from "./event-dates";
 import { EventForm, type GuestChanges } from "./event-form";
 import { EventHeader } from "./event-view";
 import { GuestListSwitch } from "./guest-list";
@@ -100,7 +108,13 @@ function shareInviteLink(event: Invitation) {
       if ((error as { name?: string }).name !== "AbortError") copyInviteLink(event);
     });
 }
-type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete";
+type Confirm = "publish" | "unshare" | "open" | "cancel" | "delete" | "skip";
+const longDay = (date: Date) =>
+  date
+    .toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })
+    .replace(",", "");
+/** The counts of an event that repeats every day are worked out this far ahead. */
+const DATES_COUNTED = 200;
 /** Names that fit under a heading. All of them are in the dialog that changes them. */
 const NAMES_SHOWN = 12;
 
@@ -188,7 +202,39 @@ export function OrganiserDetail({
   /** Those with an inbox to write to. */
   const invitable = reachable.filter(({ webId }) => webId !== session.webId).length;
   const answered = new Set(replies.state.replies.map(({ agent }) => agent));
-  const waiting = reachable.filter(({ webId }) => !answered.has(webId));
+  // Of an event that repeats, the replies are shown for one date: the next, until another is picked.
+  const [day, setDay] = useState<string>();
+  const [opened] = useState(() => new Date());
+  const dates = useMemo(() => {
+    const first = firstDate(event, opened);
+    if (!first) return undefined;
+    const coming = eventDates(event, { from: opened, most: DATES_COUNTED, skipped: true });
+    return { first, coming: coming.length ? coming : [first] };
+  }, [event, opened]);
+  // A day picked before the event moved to others may be none of its dates any more.
+  const chosen = useMemo(
+    () =>
+      day === undefined
+        ? undefined
+        : eventDates(event, { most: Number.POSITIVE_INFINITY, skipped: true }).find(
+            (date) => date.day === day,
+          ),
+    [event, day],
+  );
+  const picked = dates && (chosen ?? dates.first);
+  const shownEvent = picked ? onDate(event, picked) : event;
+  const shownReplies = picked
+    ? repliesOn(replies.state.replies, picked.day)
+    : replies.state.replies;
+  const counts = useMemo(
+    () =>
+      dates && !draft && replies.state.status === "ready"
+        ? goingOn(event, replies.state.replies, dates.coming)
+        : undefined,
+    [event, dates, draft, replies.state.status, replies.state.replies],
+  );
+  const answeredShown = new Set(shownReplies.map(({ agent }) => agent));
+  const waiting = reachable.filter(({ webId }) => !answeredShown.has(webId));
 
   /** Somebody may have replied through the link who can't be told from here. */
   const unlisted =
@@ -206,7 +252,13 @@ export function OrganiserDetail({
   const [untold, setUntold] = useState<{ before: Invitation; joined: readonly InviteeData[] }>();
   const joined = new Set(untold?.joined.map(({ webId }) => webId));
   const toTell = reachable.filter(({ webId }) => webId !== session.webId && !joined.has(webId));
-  const ended = (event.endDate ?? event.startDate) < new Date();
+  const upNext = currentDate(event);
+  const ended = (upNext.endDate ?? upNext.startDate) < new Date();
+  /** The picked date is all that is left, so calling it off is cancelling the event. */
+  const lastLeft =
+    !!picked &&
+    !picked.skipped &&
+    !eventDates(event, { from: opened, most: 2 }).some((date) => date.day !== picked.day);
   const asking =
     untold &&
     live &&
@@ -277,6 +329,35 @@ export function OrganiserDetail({
       rest: !invitees ? "Your guest list couldn't be loaded, so nobody has been told." : others,
     });
   }
+  /** Leaves a date out, or puts it back. The rest of the event stays as it is. */
+  async function skip(date: string, off: boolean) {
+    const others = (event.skippedDates ?? []).filter((skipped) => dayKey(skipped) !== date);
+    const isOff = (from: EventData | undefined) =>
+      !!from?.skippedDates?.some((skipped) => dayKey(skipped) === date);
+    controller.save(
+      { ...event, skippedDates: off ? [...others, dayDate(date)] : others, modified: new Date() },
+      [],
+      event,
+    );
+    // It stays picked, though it may no longer be the next one.
+    setDay(date);
+    await controller.settled();
+    const saved = controller.saved(event.url);
+    if (!saved || isOff(saved) !== off) return;
+    const name = picked ? longDay(picked.start) : date;
+    toast.success(off ? `${name} is called off` : `${name} is on again`, {
+      ...(live &&
+        everyone.some((webId) => webId && webId !== session.webId) && {
+          duration: 10_000,
+          description: "Your guests haven't been told.",
+          action: {
+            label: "Write to guests",
+            onClick: () =>
+              void emailGuests(session, everyone, (to) => noteEmail(event, page(), to)),
+          },
+        }),
+    });
+  }
   /** A draft nobody has replied to can be put back exactly, so it goes at once. Replies can't be:
    * their authors wrote them. Then, or when that isn't certain, the person is asked first. */
   async function removeEvent() {
@@ -325,15 +406,18 @@ export function OrganiserDetail({
     onDeleted();
   }
   function copyGuestList() {
-    const summary = summariseRsvps(replies.state.replies, {
-      ...event,
+    const summary = summariseRsvps(shownReplies, {
+      ...shownEvent,
       url: entities.Event.subject(event.url),
     });
     const complete = allRead(replies.state) && !!invitees && !summary.invalid;
     navigator.clipboard
-      .writeText(guestListText(event, replyOverview(summary, guests, complete), complete))
+      .writeText(guestListText(shownEvent, replyOverview(summary, guests, complete), complete))
       .then(
-        () => toast.success("Guest list copied"),
+        () =>
+          toast.success(
+            picked ? `Guest list for ${longDay(picked.start)} copied` : "Guest list copied",
+          ),
         () => toast.error("Couldn't copy the guest list. Allow this site to use the clipboard."),
       );
   }
@@ -352,6 +436,7 @@ export function OrganiserDetail({
           });
       }),
     cancel: (tell) => void cancel(tell),
+    skip: () => picked && void skip(picked.day, true),
     delete: () =>
       void controller.remove(event, guests).then((done) => {
         if (!done) return;
@@ -559,6 +644,53 @@ export function OrganiserDetail({
       )}
       <div className="ev-detail-grid">
         <div className="ev-column">
+          {picked && (
+            <EventDates event={event} day={picked.day} onPick={setDay} counts={counts} now={opened}>
+              {!cancelled && (picked.end ?? picked.start) >= opened && (
+                <div className="ev-dates-act">
+                  {picked.skipped ? (
+                    <>
+                      <p>{longDay(picked.start)} is called off.</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void skip(picked.day, false)}
+                      >
+                        <Undo2 size={16} aria-hidden="true" />
+                        Bring it back
+                      </Button>
+                    </>
+                  ) : lastLeft ? (
+                    <>
+                      <p>{`${longDay(picked.start)} is the only date left.${live ? " If it's off, cancel the event." : ""}`}</p>
+                      {live && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setConfirm("cancel")}
+                        >
+                          <Ban size={16} aria-hidden="true" />
+                          Cancel event
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setConfirm("skip")}
+                    >
+                      <Ban size={16} aria-hidden="true" />
+                      Call off this date
+                    </Button>
+                  )}
+                </div>
+              )}
+            </EventDates>
+          )}
           {draft ? (
             <section className="ev-panel" aria-labelledby="ev-draft-title">
               <h2 id="ev-draft-title">
@@ -602,10 +734,15 @@ export function OrganiserDetail({
             </section>
           ) : (
             <RepliesPanel
-              event={event}
-              replies={replies}
+              event={shownEvent}
+              replies={
+                picked
+                  ? { ...replies, state: { ...replies.state, replies: shownReplies } }
+                  : replies
+              }
               invitees={guests}
               organiser
+              date={picked && longDay(picked.start)}
               onRemove={(reply) =>
                 void controller.repository.removeReply(event, reply.url).then(
                   () => {
@@ -691,10 +828,10 @@ export function OrganiserDetail({
                   <dd>{event.guestListVisible ? "Yes" : "No"}</dd>
                 </div>
               )}
-              {event.rsvpDeadline && (
+              {shownEvent.rsvpDeadline && (
                 <div>
                   <dt>Reply by</dt>
-                  <dd>{moment(event.rsvpDeadline)}</dd>
+                  <dd>{moment(shownEvent.rsvpDeadline)}</dd>
                 </div>
               )}
               {event.capacity !== undefined && (
@@ -785,6 +922,7 @@ export function OrganiserDetail({
       </Dialog>
       <ConfirmDialog
         event={event}
+        date={picked && longDay(picked.start)}
         guests={guests.length}
         reachable={invitable}
         action={confirm}
@@ -800,6 +938,7 @@ export function OrganiserDetail({
 
 function ConfirmDialog({
   event,
+  date,
   guests,
   reachable,
   action,
@@ -807,6 +946,8 @@ function ConfirmDialog({
   onConfirm,
 }: {
   event: Invitation;
+  /** The date picked, in words. */
+  date?: string | undefined;
   guests: number;
   /** How many of them have an account, whose inbox can be written to. */
   reachable: number;
@@ -843,6 +984,15 @@ function ConfirmDialog({
       body: `Guests who open it will see that it's cancelled, and nobody can reply any more. This can't be undone.${reachable ? "" : " Guests aren't told automatically."}`,
       keep: "Keep event",
       go: "Cancel event",
+    },
+    skip: {
+      title: `Call off ${date}?`,
+      body:
+        event.publication === "draft"
+          ? "Guests will see it crossed out once you publish the event. The other dates stay as they are, and you can bring it back."
+          : "Guests who open the event will see this date crossed out and called off. The other dates stay as they are, and you can bring it back. Guests aren't told automatically.",
+      keep: "Keep this date",
+      go: "Call it off",
     },
     delete: {
       title: `Delete ${event.name}?`,
