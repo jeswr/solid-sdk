@@ -340,6 +340,12 @@
   outline-offset: -2px;
   background: var(--primary-soft);
 }
+/* Lies over the last rows on the page, so more are added before their end is reached. */
+.drv-next-rows {
+  height: 1000px;
+  margin-top: -1000px;
+  pointer-events: none;
+}
 .drv-table-box {
   container: drive-list / inline-size;
 }

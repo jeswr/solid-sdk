@@ -334,6 +334,26 @@ function reconcileItem(item: DriveItem, row: DriveItem): DriveItem {
     : merged;
 }
 
+/** How many rows a listing starts with, and adds each time its end comes near. */
+const ROWS_AT_A_TIME = 200;
+
+/** Asks for more rows once the end of those on the page is about to be seen. */
+function NextRows({ count, onNear }: { count: number; onNear: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const near = useRef(onNear);
+  near.current = onNear;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the end may still be near after each addition
+  useEffect(() => {
+    if (!box.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) near.current();
+    });
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [count]);
+  return <div ref={box} className="drv-next-rows" aria-hidden="true" />;
+}
+
 export function FileBrowser(props: FileBrowserProps) {
   const { title, error, onRetry, folder, columns, empty, fixedOrder, refreshing } = props;
   const { prefs, updatePrefs, uploads, driveRoot, session, client } = useDrive();
@@ -548,7 +568,13 @@ export function FileBrowser(props: FileBrowserProps) {
 
   const focusRow = useCallback((url: string) => {
     const row = container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`);
-    row?.focus();
+    if (row) row.focus();
+    else {
+      // Far down a long listing: the row is added now that the keyboard is on it.
+      requestAnimationFrame(() =>
+        container.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(url)}"]`)?.focus(),
+      );
+    }
   }, []);
 
   useEffect(() => {
@@ -571,6 +597,27 @@ export function FileBrowser(props: FileBrowserProps) {
       shown.current = undefined;
     };
   }, [place]);
+
+  // Thousands of rows, each with its menus, make every key press slow, so a long listing starts
+  // with some and adds more as it is scrolled. The keyboard's row is always among them.
+  const [reached, setReached] = useState({ place, count: ROWS_AT_A_TIME });
+  const drawn =
+    typeof IntersectionObserver === "undefined"
+      ? rows.length
+      : Math.max(
+          reached.place === place ? reached.count : ROWS_AT_A_TIME,
+          rows.findIndex((item) => item.url === selection.focus) + 1,
+        );
+  const drawnSections =
+    drawn >= rows.length
+      ? sections
+      : sections.flatMap((section, n) => {
+          const before = sections
+            .slice(0, n)
+            .reduce((sum, { items: earlier }) => sum + earlier.length, 0);
+          const left = section.items.slice(0, Math.max(0, drawn - before));
+          return left.length > 0 ? [{ ...section, items: left }] : [];
+        });
 
   const latestItems = useRef(items);
   latestItems.current = items;
@@ -1338,7 +1385,7 @@ export function FileBrowser(props: FileBrowserProps) {
         </ItemShell>
       );
     body = groupBy ? (
-      sections.map((section) => (
+      drawnSections.map((section) => (
         <section key={section.label} className="drv-group" aria-label={section.label}>
           <h2 className="drv-group-header">{section.label}</h2>
           <ul className="drv-grid" aria-label={`${title}: ${section.label}`}>
@@ -1348,7 +1395,7 @@ export function FileBrowser(props: FileBrowserProps) {
       ))
     ) : (
       <ul className="drv-grid" aria-label={title}>
-        {rows.map(card)}
+        {drawnSections.flatMap((section) => section.items).map(card)}
       </ul>
     );
   } else {
@@ -1565,8 +1612,17 @@ export function FileBrowser(props: FileBrowserProps) {
     };
     body = (
       <div className="drv-table-box">
-        {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing */}
-        <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
+        <table
+          className="drv-table"
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing
+          role="grid"
+          aria-label={title}
+          aria-multiselectable="true"
+          // The heading row counts too.
+          aria-rowcount={
+            drawn < rows.length ? rows.length + 1 + (groupBy ? sections.length : 0) : undefined
+          }
+        >
           <thead>
             <tr>
               {heading("name", "Name")}
@@ -1604,7 +1660,7 @@ export function FileBrowser(props: FileBrowserProps) {
               </th>
             </tr>
           </thead>
-          {sections.map((section) => (
+          {drawnSections.map((section) => (
             <tbody key={section.label}>
               {groupBy ? (
                 <tr className="drv-group-row">
@@ -1684,6 +1740,12 @@ export function FileBrowser(props: FileBrowserProps) {
               </div>
             ) : null}
             {body}
+            {drawn < rows.length ? (
+              <NextRows
+                count={drawn}
+                onNear={() => setReached({ place, count: drawn + ROWS_AT_A_TIME })}
+              />
+            ) : null}
             {dropping && folder ? (
               <div className="drv-drop-overlay" aria-hidden="true">
                 Drop to upload to {folderLabel(folder, driveRoot)}
