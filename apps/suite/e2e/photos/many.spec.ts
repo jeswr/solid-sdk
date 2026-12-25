@@ -223,11 +223,10 @@ test("a message stands above the uploads on a phone", async ({ page }) => {
   // What is said without a button stands there too.
   await message.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Ghent trip" })).toBeVisible();
-  await page.getByRole("button", { name: "Select photos", exact: true }).click();
-  await page.locator("a[data-photo-ref]").first().click();
-  await act(page, "Remove from album");
+  await page.getByRole("button", { name: "Actions for Belfry in Ghent", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Remove from album", exact: true }).click();
   const status = page.locator(".pho-save-status");
-  await expect(status).toHaveText("Removed from album");
+  await expect(status).toHaveText("Photo removed from album");
   await above(status);
 });
 
