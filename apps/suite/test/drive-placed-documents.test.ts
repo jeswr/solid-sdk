@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Documents in Drive's folders, and what is left of them in Trash, against the demo pod. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
@@ -304,6 +305,21 @@ describe("what Drive's menu does to a document", () => {
     await loadTitles(client, found);
     return withTitles(client, found)[0]?.name;
   };
+
+  it("reads the current title after a rename when a fresh listing gives no versions", async () => {
+    const { client, session } = await story();
+    const { items } = await listDocuments(client);
+    const deck = items.find((item) => item.app === "slides") as DriveItem;
+    const { etag: _etag, modified: _modified, size: _size, ...listed } = deck;
+    await loadTitles(client, [listed]);
+    const first = withTitles(client, [listed])[0]?.name;
+    expect(first).toBeTruthy();
+    await renameDocument(session, "slides", listed.url, "Seed swap");
+    const restored = { ...listed };
+    await loadTitles(client, [restored]);
+    expect(withTitles(client, [restored])[0]?.name).toBe("Seed swap");
+    expect(withTitles(client, [listed])[0]?.name).toBe(first);
+  });
 
   it("renames and copies one of each app, and leaves the original alone", async () => {
     const { client, session } = await story();
