@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Bookings inside a trip's own document, where people who may edit the trip add them.
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -187,4 +188,12 @@ it("a change that is refused, or can't be made safely, is an error", async () =>
   const other: typeof globalThis.fetch = async () =>
     new Response("<#a> <#b> <#c>.", { headers: { "content-type": "text/turtle", etag: '"1"' } });
   await expect(changeSharedTrip(other, url, change)).rejects.toBeInstanceOf(NotATripError);
+});
+
+it("leaves private ticket names and addresses out of bookings inside a trip", async () => {
+  const ticket = { name: "Business class", url: `${root}trips/tickets/seat.pdf` };
+  const body = await serializeTrip({ ...base, inline: [{ ...train, tickets: [ticket] }] });
+  expect(body).not.toContain(ticket.name);
+  expect(body).not.toContain(ticket.url);
+  expect((await parsed(body))?.inline?.[0]?.tickets).toBeUndefined();
 });

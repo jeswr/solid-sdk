@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -261,4 +262,30 @@ describe("deleting a trip", () => {
     };
     await expect(store.deleteTrip(saved)).rejects.toThrow(UnconfirmedWriteError);
   });
+});
+
+it("restricts existing trip writes and deletes to the trip's own document", async () => {
+  const { store, storage } = await fixture();
+  const item = await store.addReservation(input);
+  const wrong = { ...trip, id: item.id, etag: item.etag };
+  const remove = vi.spyOn(storage, "delete");
+  const write = vi.spyOn(storage, "write");
+  await expect(store.saveTrip(wrong)).rejects.toThrow();
+  await expect(store.deleteTrip(wrong)).rejects.toThrow();
+  expect(remove).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  const base = `${root}trips/reservations/`;
+  for (const name of [
+    "a.acl",
+    "a.acr",
+    "a.meta",
+    "a?extra",
+    "a%2fb",
+    "%2eacl",
+    "x%5Cz",
+    "a%252fb",
+  ]) {
+    expect(store.owns({ id: `${base}${name}#it` })).toBe(false);
+    expect(store.ownsTicket(`${root}trips/tickets/${name}`)).toBe(false);
+  }
 });

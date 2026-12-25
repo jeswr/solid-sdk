@@ -44,7 +44,10 @@ function inlineBookings(trip: string, dataset: DatasetCore, named: Iterable<stri
   const found = new Map<string, Reservation>();
   if (wanted.size)
     for (const item of parseReservations(dataset, trip, { untrusted: true }))
-      if (wanted.has(item.id) && !found.has(item.id)) found.set(item.id, item);
+      if (wanted.has(item.id) && !found.has(item.id)) {
+        const { tickets: _tickets, ...booking } = item;
+        found.set(item.id, booking);
+      }
   return [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 /** A new address inside a trip's document for a booking. */
@@ -79,7 +82,7 @@ export function prepareTrip(trip: Trip) {
   for (const item of trip.inline ?? [])
     if (trip.reservations.includes(item.id)) {
       if (!isInline(trip.id, item.id)) throw new TypeError("A booking is kept in another document");
-      const { id, etag: _etag, origin: _origin, ...input } = item;
+      const { id, etag: _etag, origin: _origin, tickets: _tickets, ...input } = item;
       graph.addQuads([
         ...prepareNode(id, `${id}-`, {
           ...input,
@@ -260,8 +263,8 @@ export function parseReservations(
             );
             const valid = parseReservationTime(lexical);
             if (!valid || (valid.length > 10 && isAllDay(valid))) return undefined;
-            const date = new Date(valid);
-            return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+            // parseReservationTime has already checked the calendar, clock and UTC offset.
+            return new Date(valid).toISOString();
           })(),
         // Connector records without a trust flag fail closed to unverified. A manual
         // record claims no email trust unless one was stated explicitly.

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -676,7 +677,7 @@ export function createTripsState(
         deletion.unsure = true;
         back = await putBack();
       }
-      await shareAgain(tripId, deletion);
+      await shareAgain(tripId, deletion, back.reservations);
       return back;
     };
   }
@@ -695,7 +696,7 @@ export function createTripsState(
    * than who can open the trip now, which may have been closed to someone since. Everything is
    * back already, and private, so a failure here is only told.
    */
-  async function shareAgain(tripId: string, deletion: Deletion) {
+  async function shareAgain(tripId: string, deletion: Deletion, bookings: readonly Reservation[]) {
     const before = deletion.readers;
     if (!access || !before?.size) return;
     const failed = new Set<string>();
@@ -708,6 +709,11 @@ export function createTripsState(
       try {
         const now = store.readers(id);
         if (!now || !includes(now, allowed)) {
+          if (id !== trip) {
+            const item = bookings.find((booking) => booking.id === id);
+            if (!item) throw new Error("Booking no longer present");
+            await store.prepareBookingShare(item);
+          }
           await access.give(documentOf(id), allowed);
           await store.look([id]);
         }
@@ -1226,11 +1232,9 @@ export function createTripsState(
           throw new SharingError(
             "Nothing was shared, because someone can open this trip who couldn't before. Check who it's shared with, then try again.",
           );
-        for (const { id } of items) {
-          const readers = store.readers(id);
-          if (readers && includes(readers, now)) continue;
-          await access.give(documentOf(id), now);
-        }
+        const toShare = items.filter(({ id }) => !includes(store.readers(id) ?? NOBODY, now));
+        for (const item of toShare) await store.prepareBookingShare(item);
+        for (const { id } of toShare) await access.give(documentOf(id), now);
         await store.look(items.map(({ id }) => id));
         if (items.some(({ id }) => !includes(store.readers(id) ?? NOBODY, now)))
           throw new Error("Not everyone can open every booking");

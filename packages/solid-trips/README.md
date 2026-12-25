@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -44,7 +45,15 @@ and https://jeswr.org/fedcon#emailMarkupTrust (only an explicit "verified" rende
 `trips/tickets/`: a folder of its own that is made owner-only when it is created and only verified
 afterwards. `readTicket` and `removeUnusedTickets` ask for nothing but direct children of that
 folder, and the second deletes a file only when every booking could be read and none names it.
-Sharing a trip never shares its tickets, and `readSharedTrip` leaves them out.
+Sharing a trip never shares its tickets, and `readSharedTrip` leaves them out. Standalone
+`serializeReservation` includes a reservation's tickets. In the store, a manual booking's
+shareable file contains neither the names nor the addresses. An owner-only document in
+`trips/ticket-lists/` holds the generated ticket statements for that reservation subject.
+Its name is the SHA-256 digest of the JSON pair of reservation IRI and dateModified, in
+hex with a .ttl extension. The store writes the list first, then conditionally updates the
+booking. It retires the old list after success. An interrupted write can leave a private list.
+Call `prepareBookingShare` before granting access. It checks the whole booking graph, moving
+an older embedded list only under a strong version check. Inline bookings never carry tickets.
 Manual bookings write no email trust. The store marks records read from a direct child of its
 own `trips/reservations/` container `origin: "manual"` (never read from RDF); `isTrusted(item)`
 is true for "verified", or for a manual record that claims no trust. Connector records without a

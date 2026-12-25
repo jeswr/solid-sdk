@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Sharing a trip and its bookings on a pod whose access rules decide who can open what.
 import { NOBODY, type Reservation, type Trip } from "@jeswr/solid-trips";
@@ -172,7 +173,10 @@ it("counts a booking that is still open after a removal as unconfirmed, beside t
     { storageUrl: root } as never,
     { id: `${url}#it` },
     [],
-    { sharedElsewhere: async () => [{ url: `${root}trips/reservations/b.ttl`, trips: [] }] },
+    {
+      prepareBookingShare: async () => {},
+      sharedElsewhere: async () => [{ url: `${root}trips/reservations/b.ttl`, trips: [] }],
+    },
     files,
   );
   await adapter.load(url, signal());
@@ -315,4 +319,44 @@ it("counts a booking that anyone can open as open to a reader of the trip", asyn
   const { adapter, url } = await dialog(kit, id);
   await adapter.setPerson(url, BEN, "viewer");
   expect(await kit.who(own.id)).toEqual([ANNA, BEN, "link"]);
+});
+
+it("shares a booking with its details while its tickets and their names stay private", async () => {
+  const kit = await tripsPod();
+  const ticket = await kit.store.addTicket(new File(["%PDF-1.7"], "Private seat.pdf"));
+  const id = await kit.make("Lisbon", [{ ...stay, tickets: [ticket] }]);
+  const item = kit.booking("Casa Azul", id) as Reservation;
+  const { adapter, url } = await dialog(kit, id);
+  await adapter.setPerson(url, ANNA, "viewer");
+  await kit.state.lookAgain(id);
+  const check = async () => {
+    expect(await kit.who(item.id)).toEqual([ANNA]);
+    const raw = await (await kit.pod.fetch(documentOf(item.id))).text();
+    expect(raw).not.toContain(ticket.name);
+    expect(raw).not.toContain(ticket.url);
+    expect(raw).not.toContain("reservedTicket");
+    expect(await kit.who(ticket.url)).toEqual([]);
+    expect((await kit.store.load()).reservations.find(({ id }) => id === item.id)?.tickets).toEqual(
+      [ticket],
+    );
+  };
+  await check();
+  kit.state.editBooking(item.id, { ...stay, tickets: [ticket], notes: "Near the station" });
+  await kit.settle();
+  expect(kit.failure).not.toHaveBeenCalled();
+  await check();
+});
+
+it("checks the last booking before sharing the first and still allows access removal", async () => {
+  const kit = await tripsPod();
+  const id = await kit.make("Lisbon", [stay, dinner]);
+  const { adapter, url } = await dialog(kit, id);
+  await adapter.setPerson(url, ANNA, "viewer");
+  await kit.state.lookAgain(id);
+  const meal = kit.booking("Marisol", id) as Reservation;
+  await kit.store.updateReservation(meal, { ...dinner, title: "A different booking" });
+  await expect(adapter.setPerson(url, BEN, "viewer")).rejects.toThrow();
+  for (const doc of [id, ...kit.trip(id).reservations]) expect(await kit.who(doc)).toEqual([ANNA]);
+  await adapter.setPerson(url, ANNA, null);
+  for (const doc of [id, ...kit.trip(id).reservations]) expect(await kit.who(doc)).toEqual([]);
 });

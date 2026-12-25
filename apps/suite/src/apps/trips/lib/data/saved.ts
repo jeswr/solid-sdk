@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The trips last read from the pod, kept on this device so that they can be read with no
  * connection. They are only ever shown, never written back: every change needs the pod.
  */
-import type { TripSnapshot, TripsStore } from "@jeswr/solid-trips";
+import { isTripsDocument, type TripSnapshot, type TripsStore } from "@jeswr/solid-trips";
 
 /** `trips:saved:<webId>\0<storage>`, which signing out and "Clear saved copies" remove. */
 export const SAVED_TRIPS_PREFIX = "trips:saved:";
@@ -80,7 +81,7 @@ export function savedStore(storageUrl: string): TripsStore {
   // Written out in full, so that a member added to the store has to be answered here too.
   return {
     base,
-    owns: ({ id }) => id.startsWith(own),
+    owns: ({ id }) => id.endsWith("#it") && isTripsDocument(own, id.slice(0, -3)),
     // Who can open them can't be looked up now.
     readers: () => undefined,
     look: async () => {},
@@ -98,10 +99,11 @@ export function savedStore(storageUrl: string): TripsStore {
     deleteTrip: refuse,
     bookingsInUse: refuse,
     sharedElsewhere: refuse,
+    prepareBookingShare: refuse,
     retryRegistration: refuse,
     ownsTicket: (url) => {
       const folder = new URL("tickets/", base).href;
-      return url.startsWith(folder) && !url.slice(folder.length).includes("/");
+      return isTripsDocument(folder, url);
     },
     addTicket: refuse,
     readTicket: refuse,

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
@@ -21,6 +22,7 @@ import {
 } from "./model.js";
 import { groupIntoTrips } from "./planning.js";
 import { includes, NOBODY } from "./readers.js";
+import { isTripsDocument as childOf } from "./shared.js";
 import { MAX_TICKET_BYTES, ticketBlob, ticketName, ticketTypes } from "./tickets.js";
 import { TypeIndexSetupError, tripsTypeIndex } from "./type-index.js";
 import {
@@ -177,12 +179,6 @@ export interface TripsInitialiseOptions {
   load?: boolean;
 }
 const documentOf = (id: string) => id.split("#")[0] as string;
-/** Whether `url` is a document directly in `container`. */
-const childOf = (container: string, url: string) =>
-  url.startsWith(container) &&
-  /^[^/\\?#]+$/.test(url.slice(container.length)) &&
-  URL.canParse(url) &&
-  new URL(url).href === url;
 export function createTripsStore(ports: StorePorts) {
   const { storage, index, protect } = ports;
   const budget = { ...DEFAULT_LOAD_BUDGET, ...ports.loadBudget };
@@ -329,10 +325,7 @@ export function createTripsStore(ports: StorePorts) {
         folder(storage.root, "trips", found),
         folder(trips, "reservations", manualFound),
       ]);
-      const early = options.load ? load() : undefined;
-      early?.catch(() => undefined);
-      await checks;
-      snapshot = await early;
+      [snapshot] = await Promise.all([options.load ? load() : undefined, checks]);
     } else {
       base = await folder(storage.root, "trips", found);
       manual = new URL("reservations/", base).href;
@@ -365,7 +358,7 @@ export function createTripsStore(ports: StorePorts) {
   async function documents(
     container: string,
     notice: ReadNotice,
-    signal?: AbortSignal,
+    signal: AbortSignal,
     cap = Infinity,
     maxPages = 8,
   ) {
@@ -375,7 +368,7 @@ export function createTripsStore(ports: StorePorts) {
     let pages = 0;
     do {
       try {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         const page = await storage.list(container, { cursor, signal, maxBytes: 1024 * 1024 });
         for (const entry of page.items) {
           if (entry.kind === "container") continue;
@@ -400,7 +393,7 @@ export function createTripsStore(ports: StorePorts) {
         if (cursor) visited.add(cursor.url);
       } catch {
         notice.skipped++;
-        notice.capped ||= signal?.aborted ?? false;
+        notice.capped ||= signal.aborted;
         break;
       }
     } while (cursor);
@@ -418,8 +411,7 @@ export function createTripsStore(ports: StorePorts) {
     return verified && !tainted.has(key);
   }
   /** A direct child of `reservations/` (not a deeper or merely prefixed path). */
-  const isManualDocument = (url: string) =>
-    manualExists && url !== manual && new URL(".", url).href === manual;
+  const isManualDocument = (url: string) => manualExists && childOf(manual, url);
   /**
    * A document's own trust claim is honoured only when its immediate container is verified
    * owner-only and nobody but the owner can do more than read the document itself (verify-only,
@@ -431,7 +423,7 @@ export function createTripsStore(ports: StorePorts) {
     const sweep = createOwnerOnlySweep();
     /** Resolves to `true`, or to the verification failure (any failure means "not trusted"). */
     const bounded = (check: Promise<void>) => {
-      let onAbort = () => {};
+      let onAbort: () => void;
       const aborted = new Promise<never>((_, reject) => {
         onAbort = () => reject(signal.reason);
         if (signal.aborted) onAbort();
@@ -557,6 +549,8 @@ export function createTripsStore(ports: StorePorts) {
           untrusted: !verified,
         });
         if (!parsed.length) notice.skipped++;
+        if (verified && parsed.length === 1)
+          return [(await withTickets(parsed[0] as Reservation, signal)).item];
         return parsed;
       } catch (error) {
         return kept(
@@ -576,6 +570,12 @@ export function createTripsStore(ports: StorePorts) {
       ...(stale.length && { outdated: true, stale }),
     };
   }
+  function tripDocument(id: string) {
+    const url = documentOf(id);
+    if (!childOf(base, url) || id !== `${url}#it`)
+      throw new TypeError("This is not a trip document");
+    return url;
+  }
   /**
    * Save a trip. One without a version is new; if it has an address in `trips/` it is one that was
    * deleted, and goes back there when nothing else has taken the address. It starts owner-only.
@@ -585,7 +585,7 @@ export function createTripsStore(ports: StorePorts) {
     const creating = !trip.etag;
     await requirePrivate(base);
     // An existing trip's own access policy may differ from its folder's (shared individually).
-    if (!creating) await requireAsSeen(assertWithinPodScope(base, documentOf(trip.id)));
+    if (!creating) await requireAsSeen(tripDocument(trip.id));
     const created = creating ? await blank(base, documentOf(trip.id)) : undefined;
     const url = assertWithinPodScope(base, created?.url ?? documentOf(trip.id), {
       allowRoot: false,
@@ -639,6 +639,108 @@ export function createTripsStore(ports: StorePorts) {
       throw error;
     }
   }
+  /**
+   * A booking can be shared at any time. Its tickets live in a separate, owner-only document
+   * for that version, with the same reservation subject. The booking's conditional PUT publishes
+   * that version in one step. A refused or interrupted PUT cannot replace the previous list.
+   */
+  const lists = () => new URL("ticket-lists/", base).href;
+  const listUrl = async (id: string, modified: string) => {
+    const bytes = new TextEncoder().encode(JSON.stringify([id, modified]));
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return new URL(
+      `${Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("")}.ttl`,
+      lists(),
+    ).href;
+  };
+  type PrivateList = { url: string; etag: string | null };
+  async function withTickets(
+    item: Reservation,
+    signal: AbortSignal,
+  ): Promise<{
+    item: Reservation;
+    list?: PrivateList;
+  }> {
+    if (!item.modified || !owns(item) || item.tickets) return { item };
+    const url = await listUrl(item.id, item.modified);
+    const data = await read(url, signal, { "Cache-Control": "no-cache" }).catch(
+      (error: unknown) => {
+        if (error instanceof StorageError && error.code === "not-found") return;
+        throw error;
+      },
+    );
+    if (!data) return { item };
+    await protect(lists(), true, false);
+    await protect(url, false, false);
+    const booking = documentOf(item.id);
+    const tickets = parseReservations(data.dataset, booking)[0]?.tickets;
+    const { kind, modified } = item;
+    // Only an exact list belonging to this booking version may ever be retired.
+    if (
+      !tickets ||
+      !prepareReservation(booking, { kind, modified, tickets }).graph.equals(data.dataset)
+    )
+      throw new BookingChangedError();
+    return { item: { ...item, tickets }, list: { url, etag: data.etag } };
+  }
+  async function keepList(item: Reservation, tickets: TicketFile[], modified: string) {
+    const { kind, id } = item;
+    const prepared = prepareReservation(documentOf(id), { kind, modified, tickets });
+    const body = checkDocumentSize(await entities[kind].storeToTurtle(prepared.graph));
+    const url = await listUrl(id, modified);
+    await requirePrivate(base);
+    const parent = lists();
+    if (await exists(parent)) await requirePrivate(parent);
+    else if ((await folder(base, "ticket-lists", Promise.resolve(false))) !== parent)
+      throw new Error("The server chose another place for ticket lists");
+    const created = await storage.create(parent, null, {
+      exactUrl: url,
+      contentType: "text/turtle",
+    });
+    if (created.url !== url) throw new Error("The server chose another address for this list");
+    let cleanupTag = created.etagSource === "response" ? created.etag : null;
+    try {
+      await protect(url, false, true);
+      const fresh = await storage.read(url);
+      if (!fresh.etag || (await fresh.bytes()).length) throw new BookingChangedError();
+      cleanupTag = fresh.etag;
+      const saved = await storage.write(url, body, {
+        contentType: "text/turtle",
+        ifMatch: fresh.etag,
+      });
+      return { url, etag: saved.etagSource === "response" ? saved.etag : null };
+    } catch (error) {
+      await cleanup(url, cleanupTag);
+      throw error;
+    }
+  }
+  async function writeBooking(
+    url: string,
+    etag: string,
+    input: ReservationInput,
+    previous?: { list: PrivateList | undefined },
+  ): Promise<Reservation> {
+    const { tickets, ...fields } = input;
+    const { graph, reservation } = prepareReservation(url, fields);
+    const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
+    const list =
+      tickets?.length && reservation.modified
+        ? await keepList(reservation, tickets, reservation.modified)
+        : undefined;
+    try {
+      const result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
+      if (previous?.list) await cleanup(previous.list.url, previous.list.etag);
+      return {
+        ...reservation,
+        ...(list && { tickets }),
+        etag: result.etagSource === "response" ? result.etag : null,
+      };
+    } catch (error) {
+      if (!definiteRefusal(error)) throw previous ? new UnconfirmedWriteError(error) : error;
+      if (list) await cleanup(list.url, list.etag);
+      throw error;
+    }
+  }
   /** Save a new booking, owner-only. `id` is where one that was deleted had been. */
   async function addReservation(input: ReservationInput, id?: string): Promise<Reservation> {
     await requirePrivate(manual);
@@ -652,17 +754,11 @@ export function createTripsStore(ports: StorePorts) {
       if ((await fresh.bytes()).length) throw new Error("New booking is no longer empty");
       cleanupTag = fresh.etag;
       if (!fresh.etag) throw new Error("A version is required to save safely");
-      const { graph, reservation } = prepareReservation(url, input);
-      const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
-      const result = await storage.write(url, body, {
-        contentType: "text/turtle",
-        ifMatch: fresh.etag,
-      });
-      // Only response validators can authorise later compensation (follow-up HEADs can race).
-      return {
-        ...reservation,
-        etag: result.etagSource === "response" ? result.etag : null,
-      };
+      return await writeBooking(
+        url,
+        fresh.etag,
+        input.tickets?.length ? { ...input, modified: new Date().toISOString() } : input,
+      );
     } catch (error) {
       await cleanup(url, cleanupTag);
       throw error;
@@ -684,9 +780,13 @@ export function createTripsStore(ports: StorePorts) {
     });
     if (!etag || !strongEtag(etag)) throw new Error("A version is required to change safely");
     const found = parseReservations(dataset, url, { manual: true });
-    if (found.length !== 1 || !sameBooking(found[0] as Reservation, reservation))
-      throw new BookingChangedError();
-    return { url, etag };
+    if (found.length !== 1) throw new BookingChangedError();
+    const { item, list } = await withTickets(
+      found[0] as Reservation,
+      AbortSignal.timeout(budget.timeoutMs),
+    );
+    if (!sameBooking(item, reservation)) throw new BookingChangedError();
+    return { url, etag, list };
   }
   /** Whether a booking is a document of its own in `trips/reservations/`, so Trips may edit it. */
   function owns(reservation: Pick<Reservation, "id">) {
@@ -697,18 +797,40 @@ export function createTripsStore(ports: StorePorts) {
     reservation: Reservation,
     input: ReservationInput,
   ): Promise<Reservation> {
-    const { url, etag } = await currentBooking(reservation);
-    const { graph, reservation: prepared } = prepareReservation(url, {
-      ...input,
-      modified: new Date().toISOString(),
-    });
-    const body = checkDocumentSize(await entities[input.kind].storeToTurtle(graph));
-    try {
-      const result = await storage.write(url, body, { contentType: "text/turtle", ifMatch: etag });
-      return { ...prepared, etag: result.etagSource === "response" ? result.etag : null };
-    } catch (error) {
-      throw definiteRefusal(error) ? error : new UnconfirmedWriteError(error);
-    }
+    const { url, etag, list } = await currentBooking(reservation);
+    const at = Date.now();
+    const modified = new Date(
+      reservation.modified === new Date(at).toISOString() ? at + 1 : at,
+    ).toISOString();
+    return writeBooking(url, etag, { ...input, modified }, { list });
+  }
+  /**
+   * Before granting access, check the whole document, including data the form doesn't show.
+   * A previous version of Trips kept the ticket list inside the booking. Move only an exact
+   * match, using the version we just read. Extra or unrecognised content blocks sharing.
+   */
+  async function prepareBookingShare(reservation: Reservation) {
+    if (!owns(reservation)) throw new BookingChangedError();
+    const url = documentOf(reservation.id);
+    await requirePrivate(manual);
+    // The dialog can have just granted a reader. Verify that the booking still has no writers.
+    await readersOf(url);
+    const signal = AbortSignal.timeout(budget.timeoutMs);
+    const { dataset, etag } = await read(url, signal, { "Cache-Control": "no-cache" });
+    const raw = parseReservations(dataset, url, { manual: true })[0];
+    if (!raw || raw.id !== reservation.id || !prepareReservation(url, raw).graph.equals(dataset))
+      throw new BookingChangedError();
+    const { item } = await withTickets(raw, signal);
+    if (!sameDetails(item, reservation)) throw new BookingChangedError();
+    if (!raw.tickets) return;
+    await requireAsSeen(url);
+    if (!etag || !strongEtag(etag)) throw new BookingChangedError();
+    await writeBooking(
+      url,
+      etag,
+      { ...raw, modified: raw.modified ?? new Date().toISOString() },
+      { list: undefined },
+    );
   }
   /** Deletes `url` at `etag`. One that is already gone counts as deleted. */
   async function remove(url: string, etag: string) {
@@ -729,11 +851,12 @@ export function createTripsStore(ports: StorePorts) {
       throw error;
     }
     await remove(current.url, current.etag);
+    if (current.list) await cleanup(current.list.url, current.list.etag);
   }
   /** Delete a trip's own document. Its bookings are documents of their own and stay. */
   async function deleteTrip(trip: Trip) {
     if (!trip.etag) throw new Error("A version is required to delete this trip safely");
-    const url = assertWithinPodScope(base, documentOf(trip.id), { allowRoot: false });
+    const url = tripDocument(trip.id);
     await requirePrivate(base);
     await requireAsSeen(url);
     await remove(url, trip.etag);
@@ -794,7 +917,13 @@ export function createTripsStore(ports: StorePorts) {
   async function deleteReservation(reservation: Reservation) {
     const url = assertWithinPodScope(manual, documentOf(reservation.id), { allowRoot: false });
     if (!reservation.etag) throw new Error("A version is required to remove a booking safely");
+    if (!owns(reservation)) throw new BookingChangedError();
+    const { list } = await withTickets(
+      { ...reservation, tickets: undefined },
+      AbortSignal.timeout(budget.timeoutMs),
+    );
     await storage.delete(url, { ifMatch: reservation.etag });
+    if (list) await cleanup(list.url, list.etag);
   }
   const tickets = () => new URL("tickets/", base).href;
   /** Whether an address is a ticket's file in `trips/tickets/`. No other is ever asked for. */
@@ -848,6 +977,10 @@ export function createTripsStore(ports: StorePorts) {
     await mapLimited(bookings, LOAD_CONCURRENCY, async (url) => {
       try {
         const { dataset } = await read(url, signal, { "Cache-Control": "no-cache" });
+        for (const booking of parseReservations(dataset, url)) {
+          const { item } = await withTickets(booking, signal);
+          for (const ticket of item.tickets ?? []) used.add(ticket.url);
+        }
         // In whatever way it is named: not every booking is one that Trips can show.
         for (const { object } of dataset) used.add(object.value);
       } catch (error) {
@@ -972,6 +1105,7 @@ export function createTripsStore(ports: StorePorts) {
     deleteTrip,
     bookingsInUse,
     sharedElsewhere,
+    prepareBookingShare,
     owns,
     ownsTicket,
     addTicket,

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -208,4 +209,202 @@ describe("removing tickets", () => {
     };
     expect(await store.removeUnusedTickets([spare.url])).toEqual([]);
   });
+});
+
+describe("private ticket lists", () => {
+  const lists = `${root}trips/ticket-lists/`;
+  it("keeps names and addresses out of every shareable booking, even after an edit", async () => {
+    const { store, original } = await fixture();
+    const first = await store.addTicket(file());
+    const second = await store.addTicket(file(PDF, "Quiet coach.pdf"));
+    const added = await store.addReservation({ ...flight, tickets: [first] });
+    const url = added.id.split("#")[0] as string;
+    const check = async (wanted: (typeof first)[]) => {
+      const body = await (await original.read(url)).text();
+      expect(body).not.toContain("reservedTicket");
+      expect(body).not.toContain("ticketToken");
+      for (const ticket of [first, second]) {
+        expect(body).not.toContain(ticket.name);
+        expect(body).not.toContain(ticket.url);
+      }
+      expect((await store.load()).reservations[0]?.tickets).toEqual(wanted);
+      expect((await original.list(lists)).items).toHaveLength(1);
+    };
+    await check([first]);
+    const changed = await store.updateReservation(added, { ...flight, tickets: [second] });
+    await check([second]);
+    await store.removeReservation(changed);
+    expect((await original.list(lists)).items).toHaveLength(0);
+  });
+  it("keeps the previous version if the booking cannot be changed", async () => {
+    const { store, storage, original } = await fixture();
+    const first = await store.addTicket(file());
+    const added = await store.addReservation({ ...flight, tickets: [first] });
+    const url = added.id.split("#")[0] as string;
+    storage.write = async (at, body, options) => {
+      if (url === at) throw new StorageError("forbidden", { status: 403, method: "PUT", url });
+      return original.write(at, body, options);
+    };
+    await expect(
+      store.updateReservation(added, { ...flight, tickets: [{ ...first, name: "Elsewhere" }] }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect((await store.load()).reservations[0]?.tickets).toEqual([first]);
+    expect((await original.list(lists)).items).toHaveLength(1);
+  });
+  it("verifies a private destination before writing any names and stops if a list cannot be checked", async () => {
+    const { store, protect, original } = await fixture();
+    const ticket = await store.addTicket(file());
+    protect.mockImplementation(async (url) => {
+      if (url.startsWith(lists) && url !== lists) throw new TripsPrivacyError("no", "shared");
+    });
+    await expect(store.addReservation({ ...flight, tickets: [ticket] })).rejects.toThrow(
+      TripsPrivacyError,
+    );
+    expect((await original.list(lists)).items).toHaveLength(0);
+    protect.mockResolvedValue();
+    const added = await store.addReservation({ ...flight, tickets: [ticket] });
+    const before = await store.load();
+    protect.mockImplementation(async (url) => {
+      if (url === lists) throw new TripsPrivacyError("no", "shared");
+    });
+    await expect(store.updateReservation(added, flight)).rejects.toThrow(TripsPrivacyError);
+    expect(await store.load(before)).toMatchObject({
+      outdated: true,
+      reservations: [{ tickets: [ticket] }],
+    });
+    expect(await store.removeUnusedTickets([ticket.url])).toEqual([]);
+    expect(await (await store.readTicket(ticket.url)).text()).toBe(PDF);
+  });
+});
+
+it("refuses to use a ticket list that belongs to a different booking or is no longer readable", async () => {
+  const { store, original, storage } = await fixture();
+  const ticket = await store.addTicket(file());
+  const booking = await store.addReservation({ ...flight, tickets: [ticket] });
+  const parent = `${root}trips/ticket-lists/`;
+  const [list] = (await original.list(parent)).items;
+  if (!list) throw new Error("Missing private list");
+  storage.read = async (url, options) => {
+    if (url === list.url) throw new Error("connection lost");
+    return original.read(url, options);
+  };
+  await expect(store.removeReservation(booking)).rejects.toThrow("connection lost");
+  storage.read = original.read;
+  const wrong = await serializeReservation(`${root}another`, { ...flight, tickets: [ticket] });
+  await original.write(list.url, wrong, {
+    ifMatch: (await original.head(list.url)).etag as string,
+    contentType: "text/turtle",
+  });
+  await expect(store.removeReservation(booking)).rejects.toThrow("changed");
+  expect(await store.removeUnusedTickets([ticket.url])).toEqual([]);
+  expect((await original.list(parent)).items).toHaveLength(1);
+});
+
+it("requires a private ticket list at its exact, empty address and the version of that file", async () => {
+  const { store, storage, original } = await fixture();
+  const tickets = [await store.addTicket(file())];
+  const book = () => store.addReservation({ ...flight, tickets });
+  const parent = `${root}trips/ticket-lists/`;
+  storage.create = (container, body, options) =>
+    original.create(
+      container,
+      body,
+      options?.name === "ticket-lists" ? { ...options, name: "lists2" } : options,
+    );
+  await expect(book()).rejects.toThrow("another place");
+  storage.create = (container, body, options) =>
+    original.create(
+      container,
+      body,
+      container === parent ? { contentType: "text/turtle", name: "other.ttl" } : options,
+    );
+  await expect(book()).rejects.toThrow("another address");
+  storage.create = async (...args) => ({
+    ...(await original.create(...args)),
+    etagSource: "none" as never,
+  });
+  storage.read = async (url, options) => {
+    const read = await original.read(url, options);
+    return url.startsWith(parent) ? Object.assign(read, { etag: null }) : read;
+  };
+  await expect(book()).rejects.toThrow("changed");
+  storage.read = original.read;
+  storage.write = async (url, body, options) => ({
+    ...(await original.write(url, body, options)),
+    etagSource: "none" as never,
+  });
+  const added = await book();
+  expect((await store.load()).reservations).toEqual([expect.objectContaining({ tickets })]);
+  expect(added.etag).toBeNull();
+});
+
+it("moves tickets written by an older Trips into a private list before sharing the booking", async () => {
+  const { store, original } = await fixture();
+  const ticket = await store.addTicket(file());
+  const url = `${root}trips/reservations/older.ttl`;
+  const body = await serializeReservation(url, { ...flight, tickets: [ticket] });
+  await original.create(`${root}trips/reservations/`, body, {
+    exactUrl: url,
+    contentType: "text/turtle",
+  });
+  const [before] = (await store.load()).reservations;
+  if (!before) throw new Error("Missing booking");
+  await expect(
+    store.prepareBookingShare({ ...before, title: "A different booking" }),
+  ).rejects.toThrow("changed");
+  await store.prepareBookingShare(before);
+  const now = await original.read(url);
+  expect(await now.text()).not.toContain(ticket.name);
+  expect((await store.load()).reservations).toMatchObject([{ ...flight, tickets: [ticket] }]);
+  await store.prepareBookingShare(before);
+  expect((await original.head(url)).etag).toEqual(now.etag);
+  await expect(store.prepareBookingShare({ ...before, id: `${root}other#it` })).rejects.toThrow();
+});
+
+it("blocks sharing an incomplete or unversioned older document and leaves extra data alone", async () => {
+  const { store, storage, original } = await fixture();
+  const url = `${root}trips/reservations/old.ttl`;
+  const ticket = await store.addTicket(file());
+  const body = await serializeReservation(url, {
+    ...flight,
+    tickets: [ticket],
+    modified: "2025-04-03T09:40:00.000Z",
+  });
+  await original.create(`${root}trips/reservations/`, body, {
+    exactUrl: url,
+    contentType: "text/turtle",
+  });
+  const booking = (await store.load()).reservations[0]!;
+  for (const etag of [null, 'W/"1"']) {
+    storage.read = async (at, options) => ({ ...(await original.read(at, options)), etag });
+    await expect(store.prepareBookingShare(booking)).rejects.toThrow("changed");
+  }
+  storage.read = original.read;
+  const write = async (text: string) =>
+    original.write(url, text, {
+      contentType: "text/turtle",
+      ifMatch: (await original.head(url)).etag!,
+    });
+  const extra = await serializeReservation(`${root}trips/reservations/foreign.ttl`, flight);
+  for (const text of [body + extra, extra, ""]) {
+    await write(text);
+    await expect(store.prepareBookingShare(booking)).rejects.toThrow("changed");
+    expect(await (await original.read(url)).text()).toEqual(text);
+  }
+  await expect(store.removeReservation(booking)).rejects.toThrow("changed");
+  await write(body);
+  await store.prepareBookingShare(booking);
+  expect((await store.load()).reservations[0]).toMatchObject({
+    modified: booking.modified,
+    tickets: [ticket],
+  });
+});
+it("compensates only its own new booking with its private ticket list", async () => {
+  const { store, original } = await fixture();
+  const saved = await store.addReservation({ ...flight, tickets: [await store.addTicket(file())] });
+  await expect(
+    store.deleteReservation({ ...saved, id: `${root}trips/reservations/deeper/r#it` }),
+  ).rejects.toThrow("changed");
+  await store.deleteReservation(saved);
+  expect((await original.list(`${root}trips/ticket-lists/`)).items).toHaveLength(0);
 });

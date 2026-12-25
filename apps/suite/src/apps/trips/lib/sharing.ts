@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Sharing a trip with the people travelling. A trip and each of its bookings are documents of
@@ -13,6 +14,7 @@
  */
 import {
   both,
+  isTripsDocument as childOf,
   includes,
   isInline,
   NOBODY,
@@ -30,8 +32,6 @@ import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
 
 type Session = ConstructorParameters<typeof VerifiedWacSharingAdapter>[0];
 const documentOf = (id: string) => id.split("#")[0] as string;
-const childOf = (folder: string, url: string) =>
-  url !== folder && !url.endsWith("/") && new URL(".", url).href === folder;
 const signal = () => new AbortController().signal;
 
 /** What there is to say about who can open a trip and what is on it. */
@@ -155,11 +155,12 @@ export class TripSharingAdapter extends DependentSharingAdapter {
     session: Session & { storageUrl: string },
     private readonly trip: Pick<Trip, "id">,
     bookings: readonly Reservation[],
-    private readonly store: Pick<TripsStore, "sharedElsewhere">,
+    private readonly store: Pick<TripsStore, "sharedElsewhere" | "prepareBookingShare">,
     private readonly files: SharingAdapter = new VerifiedWacSharingAdapter(session),
     /** Whether the owner put this booking on the trip on this page. */
     added: (id: string) => boolean = () => false,
   ) {
+    const records = new Map(bookings.map((item) => [documentOf(item.id), item]));
     const addedHere = new Set(bookings.flatMap(({ id }) => (added(id) ? [documentOf(id)] : [])));
     const folder = new URL("trips/", session.storageUrl).href;
     const kept = new URL("reservations/", folder).href;
@@ -171,10 +172,16 @@ export class TripSharingAdapter extends DependentSharingAdapter {
         targetAllowed: (url) => childOf(folder, url),
         dependentAllowed: (url) => childOf(kept, url),
         noun: "Booking",
-        mayWiden: (url, { target, next, dependent }) =>
-          ![...target.people, ...next.people].some(({ role }) => role === "editor") ||
-          addedHere.has(url) ||
-          openToReaderOf(target, dependent),
+        mayWiden: async (url, { target, next, dependent }) => {
+          if (
+            [...target.people, ...next.people].some(({ role }) => role === "editor") &&
+            !addedHere.has(url) &&
+            !openToReaderOf(target, dependent)
+          )
+            return false;
+          await store.prepareBookingShare(records.get(url) as Reservation);
+          return true;
+        },
       },
       files,
     );

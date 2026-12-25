@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** A trip in someone else's pod. Everything in it is what another person wrote. */
 import { fetchRdf } from "@jeswr/fetch-rdf";
@@ -79,12 +80,21 @@ function clipped<T extends object>(record: T, ...long: string[]): T {
     }),
   ) as T;
 }
+/** A direct, canonical data document. Access and metadata documents are never travel records. */
+export function isTripsDocument(folder: string, url: string) {
+  if (!url.startsWith(folder) || !URL.canParse(url) || new URL(url).href !== url) return false;
+  try {
+    const name = decodeURIComponent(url.slice(folder.length));
+    return !!name && !/[/\\?#%]|\.(?:acl|acr|meta)$/i.test(name);
+  } catch {
+    return false;
+  }
+}
 /** The address of a booking kept beside a trip, by its file name in `reservations/`. */
 export function bookingBeside(trip: string, name: string): string | undefined {
   const folder = new URL("reservations/", trip).href;
-  if (!name || /[/\\?#]/.test(name) || !URL.canParse(name, folder)) return undefined;
-  const { href } = new URL(name, folder);
-  return href === folder + name ? href : undefined;
+  const href = folder + name;
+  return isTripsDocument(folder, href) && !name.includes(":") ? href : undefined;
 }
 /**
  * Read a trip by its address, and the bookings on it that are kept in the `reservations/` folder
@@ -142,7 +152,7 @@ export async function readSharedTrip(
   return {
     trip: clipped(trip, "notes", "checklist"),
     bookings: bookings.sort((a, b) => a.id.localeCompare(b.id)),
-    unread: unread.sort((a, b) => (order.get(a.url) ?? 0) - (order.get(b.url) ?? 0)),
+    unread: unread.sort((a, b) => (order.get(a.url) as number) - (order.get(b.url) as number)),
     elsewhere: new Set(trip.reservations).size - inside.size - asked.length,
     editable: wacAllowOf(headers)?.write === true,
   };
