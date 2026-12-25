@@ -437,6 +437,9 @@ replay. Adding an item checks that item. Replacing a document checks its resourc
 present descendant, including children with their own ACR. Other resources cannot consult that
 document. The browser runs review and replay in short slices with progress and cancellation.
 The tests compare this traversal with a full replay over generated policy trees.
+Review raises a structured `PlanBlock` with the path and failing condition. The UI distinguishes
+missing file or access versions, wider permissions, loss of owner access and an inconclusive
+proof. An unexpected failure does not imply that the choices would widen access.
 Existing paths kept by skip/overwrite and
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.

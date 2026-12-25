@@ -7,6 +7,7 @@ import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
 import { groupBy } from "../group-by.js";
 import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
+import { PlanBlock } from "./blocked.js";
 import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
 import {
@@ -605,7 +606,11 @@ async function buildPlan(opts: {
     destination !== target.root &&
     !(targetHeads.get(parent(destination, target.root) as string) as Response).ok
   )
-    throw new TypeError("Target container parent must already exist");
+    throw new PlanBlock(
+      "parent",
+      parent(destination, target.root) as string,
+      "Target container parent must already exist",
+    );
   // A receipt can identify a copy beside a clash. It cannot send requests to
   // an arbitrary saved URL, or take a sibling's new place in this plan.
   const besideCopies = new Map<string, string>();
@@ -1238,14 +1243,14 @@ function* review(
     throw new MigrationAborted("Migration aborted during review");
   const state = plans.get(plan);
   if (!state || JSON.stringify(plan) !== state.snapshot)
-    throw new TypeError("Plan is not an unmodified engine plan");
+    throw new PlanBlock("stale", "", "Plan is not an unmodified engine plan");
   for (const item of report) {
     const resolution = resolutions[item.id];
     if (
       (item.severity === "needs-decision" && !resolution) ||
       (resolution && !item.options.some((option) => option.id === resolution))
     )
-      throw new TypeError(`Resolve report item: ${item.id}`);
+      throw new PlanBlock("choice", item.resourceUrl, `Resolve report item: ${item.id}`);
   }
   const unknown = plan.sourceSystem === "unknown";
   // Take a private snapshot before yielding to the browser. Neither the caller's
@@ -1360,9 +1365,17 @@ function* review(
     const skip = kept || isOut || (resource.already === true && !shareOnly);
     if (!skip) {
       if (protectedDecision === "merge" && !strongTag(resourceState.targetDocument?.etag))
-        throw new TypeError("Root merge requires an access-document ETag");
+        throw new PlanBlock(
+          "access-version",
+          resource.targetUrl,
+          "Root merge requires an access-document ETag",
+        );
       if (existingDecision === "overwrite" && !strongTag(resourceState.targetEtag))
-        throw new TypeError("Overwrite requires a content ETag");
+        throw new PlanBlock(
+          "content-version",
+          resource.targetUrl,
+          "Overwrite requires a content ETag",
+        );
     }
     selected.push({
       state: resourceState,
@@ -1461,12 +1474,23 @@ export function* proveExecutionPhases(
     const actual = effectivePolicy(state.targetSystem, url, state.target.root, documents);
     // WAC inherited Read on a new, still empty item gives away only its name.
     const shown = state.targetSystem === "wac" && created && !documents.get(url);
-    assertNotWider(
-      entry.privateOnly ? owner : entry.state.sourceEffective,
-      shown ? changesOnly(actual) : actual,
-      context,
-    );
-    assertNotWider(actual, owner);
+    let reason: "permissions" | "control" = "permissions";
+    try {
+      assertNotWider(
+        entry.privateOnly ? owner : entry.state.sourceEffective,
+        shown ? changesOnly(actual) : actual,
+        context,
+      );
+      reason = "control";
+      assertNotWider(actual, owner);
+    } catch (error) {
+      const message = (error as TypeError).message;
+      throw new PlanBlock(
+        message === "Access proof is too complex" ? "complex" : reason,
+        url,
+        message,
+      );
+    }
   };
   const containers = active
     .filter((entry) => entry.state.resource.kind === "container")

@@ -100,6 +100,9 @@ it reads back the file and compares its media type and SHA-256 digest.
 
 The limit is 65,533 files and folders per pod, counting the top folder and the new pod's
 profile check. The selected copies must fit that limit too so a later plan can check them.
+If the checks block a start, the message gives the affected path and the reason when known.
+A file without a version that the new pod can check can still be left out or kept beside its copy.
+
 For large plans the app checks choices and sharing in small steps. Each change to a folder's
 rules rechecks the files and folders below it. The same checks run on fresh rules before any
 write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw

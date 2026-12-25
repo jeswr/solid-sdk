@@ -17,6 +17,7 @@ import {
 } from "./auth/account.js";
 import type { PodConnection } from "./auth/connections.js";
 import { deadline } from "./browser.js";
+import { PlanBlock } from "./engine/blocked.js";
 import {
   createPodHttp,
   executeMigration,
@@ -62,7 +63,7 @@ import { files, inside, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/
 import { type AccountOffer, NewAccountChoices } from "./ui/NewAccount.js";
 import { OldPodChoice } from "./ui/OldPod.js";
 import { PlanReport } from "./ui/Report.js";
-import { copyName, podPath } from "./ui/report-words.js";
+import { blockedStart, copyName, podPath } from "./ui/report-words.js";
 import { WhatMoves } from "./ui/WhatMoves.js";
 import { keepAwake } from "./ui/wake.js";
 
@@ -905,7 +906,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           setError(
             error instanceof InventoryLimitError
               ? error.message
-              : "The plan could not be made. Check that both accounts are still signed in, then try again.",
+              : error instanceof PlanBlock
+                ? blockedStart(error, source.root, target.root)
+                : "The plan could not be made. Check that both accounts are still signed in, then try again.",
           );
       }
     } finally {
@@ -1027,7 +1030,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           setError(
             error instanceof InventoryLimitError
               ? error.message
-              : "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
+              : blockedStart(error, source.root, target.root),
           );
       }
       return;

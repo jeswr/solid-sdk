@@ -6,6 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App.js";
+import { PlanBlock } from "../../src/engine/blocked.js";
 import {
   createPodHttp,
   executeMigration,
@@ -704,4 +705,27 @@ it("can sign in, group choices and check accounts without newer Safari helpers",
       else Reflect.deleteProperty(receiver as object, key);
     }
   }
+});
+
+it.each([
+  ["content-version", "can’t check whether"],
+  ["access-version", "can’t check the version of the sharing rules"],
+  ["permissions", "open to more people"],
+  ["control", "lock you out"],
+  ["complex", "too complex"],
+  ["choice", "Choose an answer"],
+] as const)("names the affected path and gives a specific reason on blocked start (%s)", async (reason, words) => {
+  await review();
+  chooseAll();
+  accept();
+  vi.mocked(finalizePlan).mockImplementationOnce(() => {
+    throw new PlanBlock(reason, `${targetRoot}my%20notes.txt`, "technical detail");
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("my notes.txt");
+  expect(alert).toHaveTextContent(words);
+  expect(alert).not.toHaveTextContent(/technical detail|ETag/);
+  if (reason !== "permissions") expect(alert).not.toHaveTextContent(/open to more people/);
+  expect(executeMigration).not.toHaveBeenCalled();
 });

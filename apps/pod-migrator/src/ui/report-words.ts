@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // What the plan says to a person. The engine's own explanations are precise but technical, so
 // they stay in each item's details; nothing here changes what a choice does.
+import { PlanBlock } from "../engine/blocked.js";
 import type { OptionId, ReportItem, ReportKind } from "../engine/types.js";
 
 interface Words {
@@ -263,6 +264,30 @@ export function podPath(url: string, root: string): string {
     return decodeURIComponent(path);
   } catch {
     return path;
+  }
+}
+
+export function blockedStart(error: unknown, source: string, target: string): string {
+  if (!(error instanceof PlanBlock))
+    return "We couldn’t finish checking the plan, so nothing was copied. Make a new plan.";
+  const name = `“${podPath(podPath(error.resourceUrl, target), source)}”`;
+  switch (error.reason) {
+    case "content-version":
+      return `The new pod can’t check whether ${name} has changed. Keep both files or leave this one out.`;
+    case "access-version":
+      return `The new pod can’t check the version of the sharing rules for ${name}. Keep its rules as they are.`;
+    case "permissions":
+      return `Your choices would leave ${name} open to more people. Choose a different folder or leave this item out.`;
+    case "control":
+      return `The rules for ${name} could lock you out. Choose a different folder.`;
+    case "complex":
+      return `The sharing rules for ${name} are too complex to check. Leave this item out.`;
+    case "choice":
+      return `Choose an answer for ${name} before you start.`;
+    case "stale":
+      return "The plan changed. Make a new plan before you start.";
+    case "parent":
+      return `The folder ${name} doesn’t exist in your new pod. Choose a folder inside one that exists.`;
   }
 }
 
