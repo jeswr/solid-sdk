@@ -4,8 +4,8 @@
 "use client";
 import { Button, Toaster, TooltipProvider } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { lazy, Suspense, useEffect } from "react";
-import { toastFailure } from "@/lib/load-failure";
+import { Suspense } from "react";
+import { lazyEditor } from "@/components/lazy-editor";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -17,25 +17,16 @@ const opening = (
     <DocumentSkeleton />
   </main>
 );
-const DocumentEditor = lazy(async () => {
-  try {
-    return { default: (await import("./document-editor")).DocumentEditor };
-  } catch (cause) {
-    const title = "We couldn't open the editor.";
-    return {
-      default: function MissingEditor() {
-        useEffect(() => toastFailure(cause, title), []);
-        return (
-          <main id="main-content">
-            <DocsError title={title}>
-              <Button onClick={() => location.reload()}>Reload</Button>
-            </DocsError>
-          </main>
-        );
-      },
-    };
-  }
-});
+const DocumentEditor = lazyEditor(
+  async () => (await import("./document-editor")).DocumentEditor,
+  ({ title }) => (
+    <main id="main-content">
+      <DocsError title={title}>
+        <Button onClick={() => location.reload()}>Reload</Button>
+      </DocsError>
+    </main>
+  ),
+);
 
 export function DocsWorkspace() {
   const state = usePodSessionState();

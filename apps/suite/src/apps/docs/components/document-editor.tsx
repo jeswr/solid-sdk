@@ -26,7 +26,7 @@ import { ArrowLeft, ImagePlus, Star, TableOfContents, Trash2 } from "lucide-reac
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";

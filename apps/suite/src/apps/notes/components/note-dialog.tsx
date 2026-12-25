@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -33,7 +34,7 @@ import { ImageUpload } from "@/apps/docs/components/image-upload";
 import { FindDecorations } from "@/apps/docs/editor/find-plugin";
 import { imageTransfer, type RichImageTransfer } from "@/apps/docs/editor/image-transfer";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
-import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";

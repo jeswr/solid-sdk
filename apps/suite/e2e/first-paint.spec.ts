@@ -122,6 +122,7 @@ for (const [path, budget] of Object.entries({
   "/home": 3_900,
   "/tasks": 4_400,
   "/docs": 4_000,
+  "/notes": 4_200,
 }))
   test(`${path} loads no more script than it needs, and one font`, async ({ page }) => {
     const { kb, fonts } = await firstLoad(page, path);
