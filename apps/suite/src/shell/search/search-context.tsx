@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { sharePodDescription } from "../../lib/session/pod-client";
 import { shellPodFetch, useShellPodCache } from "../../lib/session/use-shell-pod-cache";
 import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
@@ -156,19 +157,20 @@ function AccountSearchSource({
 }) {
   const currentFetch = useRef(fetch);
   currentFetch.current = fetch;
+  const currentAccount = useRef(account);
+  currentAccount.current = account;
   const storageUrl = account?.storageUrl;
   const webId = account?.webId;
   useEffect(() => {
     // A new account or session never sees the previous one's index.
-    if (!ready || !storageUrl) {
+    const owner = currentAccount.current;
+    if (!ready || !owner || !storageUrl) {
       setSource(createLocalSearchSource([]));
       return;
     }
-    const pod = createPodSearchSource(
-      storageUrl,
-      (input, init) => currentFetch.current(input, init),
-      webId,
-    );
+    const send: typeof globalThis.fetch = (input, init) => currentFetch.current(input, init);
+    sharePodDescription(send, owner);
+    const pod = createPodSearchSource(storageUrl, send, webId);
     setSource(pod);
     changed.current = pod.changed;
     // Changes saved while offline are sent by a queue above this provider.

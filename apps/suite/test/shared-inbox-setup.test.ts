@@ -82,6 +82,9 @@ it.each([
   const listener = heard();
   expect(await inboxState(session)).toBe("off");
   await setUpInbox(session);
+  // The other apps still know which rules this pod really has: they check for private folders.
+  const { features } = await openPodClient(session);
+  expect(features.accessControl.detail.model).toBe(acp ? "acp" : "wac");
   expect(listener).toHaveBeenCalledTimes(1);
   expect(await inboxState(session)).toBe("on");
   // The rest of the profile is as it was.
