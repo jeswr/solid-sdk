@@ -19,6 +19,7 @@ import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { moment } from "../lib/format";
 import {
   type Answers,
@@ -32,6 +33,13 @@ import {
   readAnswers,
   responseText,
 } from "../lib/invitations";
+import {
+  keepReplyDrafts,
+  type ReplyDraft,
+  type ReplyDrafts,
+  readReplyDrafts,
+  replyDraftKey,
+} from "../lib/reply-drafts";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -47,16 +55,6 @@ const needsAnotherLook = (shown: Invitation, now: Invitation) =>
   now.eventStatus !== shown.eventStatus ||
   now.publication !== shown.publication ||
   planChange(planOf(shown), now) !== undefined;
-
-/** An answer is about every date of an event that repeats, or about the picked one only. */
-type Scope = "every" | "one";
-interface Draft {
-  response: RsvpData["response"];
-  scope: Scope;
-  name: string;
-  extra: string;
-  comment: string;
-}
 
 export function RsvpPanel({
   event,
@@ -79,6 +77,7 @@ export function RsvpPanel({
   own?: boolean;
 }) {
   const id = useId();
+  const note = useRef<HTMLTextAreaElement>(null);
   const [sending, setSending] = useState(false);
   const date = useMemo(() => {
     const first = firstDate(event);
@@ -88,26 +87,36 @@ export function RsvpPanel({
   const guestKey = useRef<string>("");
   const revision = useRef(0);
   const [answers, setAnswers] = useState<Answers>({ all: undefined, dates: new Map() });
-  const [drafts, setDrafts] = useState(new Map<string | undefined, Draft>());
+  const draftKey = replyDraftKey(session?.webId, event.url);
+  const [drafts, setDrafts] = useState<ReplyDrafts>(new Map());
+  const latest = useRef(drafts);
+  const [temporary, setTemporary] = useState(false);
+  useEffect(() => {
+    if (sending || temporary) return warnBeforeLeaving();
+    if (drafts.size) return warnBeforeLeaving(undefined, { within: "/events" });
+  }, [sending, temporary, drafts.size]);
   useEffect(() => {
     const kept = readAnswers(session?.webId, event.url);
     setAnswers(kept);
-    setDrafts(new Map());
+    const old = readReplyDrafts(draftKey);
+    latest.current = old?.drafts ?? new Map();
+    setDrafts(latest.current);
+    setTemporary(false);
     setSending(false);
     // One guest has one key, whichever dates they answered.
     const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey);
-    guestKey.current = key?.guestKey ?? crypto.randomUUID();
+    guestKey.current = key?.guestKey ?? old?.guestKey ?? crypto.randomUUID();
     return () => {
       ++revision.current;
     };
-  }, [event.url, session?.webId]);
+  }, [draftKey, event.url, session?.webId]);
 
   // Keep the last confirmed answer separate from each date's unfinished edits.
   const receipt = answerOn(answers, day);
   const sent = receipt?.response;
   const answered = day && answers.dates.has(day) ? "one" : "every";
   const draft = drafts.get(day);
-  const values: Draft = draft ?? {
+  const initial: ReplyDraft = {
     response: sent ?? RSVP_RESPONSE.yes,
     scope: answered,
     name:
@@ -118,11 +127,30 @@ export function RsvpPanel({
     extra: String(receipt?.additionalGuests ?? 0),
     comment: receipt?.comment ?? "",
   };
-  const { response, scope, name, extra, comment } = values;
-  const edit = (patch: Partial<Draft>) =>
-    setDrafts((current) =>
-      new Map(current).set(day, { ...(current.get(day) ?? values), ...patch }),
-    );
+  const { response, scope, name, extra, comment } = draft ?? initial;
+  const remember = (next: ReplyDrafts) => {
+    latest.current = next;
+    setDrafts(next);
+    setTemporary(!keepReplyDrafts(draftKey, guestKey.current, next) && next.size > 0);
+  };
+  const edit = (patch: Partial<ReplyDraft>) => {
+    const next = new Map(latest.current);
+    const edited = { ...(next.get(day) ?? initial), ...patch };
+    // While a reply is in flight, even changing back can be a new, unsent edit.
+    if (
+      !sending &&
+      Object.entries(initial).every(([key, value]) => edited[key as keyof ReplyDraft] === value)
+    )
+      next.delete(day);
+    else next.set(day, edited);
+    remember(next);
+  };
+  const discard = () => {
+    if (!draft || latest.current.get(day) !== draft) return;
+    const next = new Map(latest.current);
+    next.delete(day);
+    remember(next);
+  };
   const closed = event.eventStatus !== EVENT_STATUS.scheduled || event.publication !== "published";
   const { endDate, startDate, rsvpDeadline } = date ? onDate(event, date) : event;
   const over = (endDate ?? startDate) < new Date();
@@ -206,12 +234,7 @@ export function RsvpPanel({
                     : { all: reply, dates: new Map() },
                 );
                 // The guest may have switched dates or kept typing while the host responded.
-                setDrafts((current) => {
-                  if (!draft || current.get(day) !== draft) return current;
-                  const next = new Map(current);
-                  next.delete(day);
-                  return next;
-                });
+                discard();
                 onReply(result);
                 toast.success(own ? "You're on the list" : "Your reply has been sent", notice);
               },
@@ -301,6 +324,7 @@ export function RsvpPanel({
               {own ? "Note (optional)" : "Note for the host (optional)"}
             </Label>
             <Textarea
+              ref={note}
               id={`${id}-comment`}
               maxLength={2000}
               rows={2}
@@ -336,6 +360,26 @@ export function RsvpPanel({
           <Button type="submit" className="ev-full" aria-disabled={sending}>
             {sending ? "Sending…" : sent ? "Update reply" : own ? "Add me" : "Send reply"}
           </Button>
+          {draft && !sending && (
+            <div className="ev-kept ev-muted">
+              <span role="status">
+                {temporary
+                  ? "Your changes will be lost if you leave this page."
+                  : "Your changes haven't been sent."}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  discard();
+                  note.current?.focus();
+                }}
+              >
+                Discard changes
+              </Button>
+            </div>
+          )}
         </form>
       )}
     </section>

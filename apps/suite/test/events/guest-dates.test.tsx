@@ -99,6 +99,7 @@ const web = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 });
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   posted = [];
   vi.clearAllMocks();
   vi.mocked(readInvitation).mockResolvedValue(event);
@@ -402,6 +403,60 @@ it("keeps unsent notes and choices separate as the guest moves between dates", a
   await view.render(panel("2027-01-28"));
   expect(noteOf(view.host).value).toBe("I will be away");
   expect(posted).toEqual([]);
+});
+it("restores just this guest's unsent reply on reload and forgets it after sending or discarding", async () => {
+  store(yes);
+  const panel = (url = event.url) =>
+    h(RsvpPanel, { event: { ...event, url }, day: "2027-01-21", fetch: web, onReply: vi.fn() });
+  const first = await mount(panel());
+  await click(radio(first.host, "one"));
+  await press(first.host, "Maybe");
+  await typeNote(first.host, "Checking the bus");
+  expect(window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }))).toBe(false);
+  await first.unmount();
+  const other = await mount(panel("https://else.example/events/next/index.ttl"));
+  expect(noteOf(other.host).value).toBe("");
+  await other.unmount();
+  const back = await mount(panel());
+  expect(noteOf(back.host).value).toBe("Checking the bus");
+  expect(radio(back.host, "one").checked).toBe(true);
+  expect(text(back)).toContain("You replied: Going");
+  expect(text(back)).toContain("haven't been sent");
+  expect(posted).toEqual([]);
+  await press(back.host, "Discard changes");
+  expect(noteOf(back.host).value).toBe("");
+  expect(document.activeElement).toBe(noteOf(back.host));
+  expect(radio(back.host, "every").checked).toBe(true);
+  expect(sessionStorage.length).toBe(0);
+  // Returning to the confirmed response leaves nothing waiting to send.
+  await press(back.host, "Maybe");
+  await press(back.host, "Going");
+  expect(sessionStorage.length).toBe(0);
+  expect(window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }))).toBe(true);
+  await typeNote(back.host, "Taking the train");
+  await submit(back.host);
+  await vi.waitFor(() => expect(sessionStorage.length).toBe(0));
+  expect(posted).toHaveLength(1);
+  expect(readAnswers(undefined, event.url).all?.comment).toBe("Taking the train");
+  expect(window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }))).toBe(true);
+});
+it("warns before leaving a reply that this tab could not keep", async () => {
+  const blocked = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  const view = await mount(h(RsvpPanel, { event, fetch: web, onReply: vi.fn() }));
+  try {
+    await typeNote(view.host, "Checking");
+    expect(text(view)).toContain("leave this page");
+    expect(window.dispatchEvent(new window.Event("beforeunload", { cancelable: true }))).toBe(
+      false,
+    );
+  } finally {
+    blocked.mockRestore();
+  }
+  await typeNote(view.host, "Checking now");
+  expect(text(view)).not.toContain("leave this page");
+  expect(noteOf(view.host).value).toBe("Checking now");
 });
 it("does not claim a pending answer, or overwrite what the guest typed while waiting", async () => {
   const pending = deferred<Response>();

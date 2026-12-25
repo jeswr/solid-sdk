@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -301,7 +302,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
   { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
-  { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // New event forms and unsent replies, including a guest's separate replies to individual dates.
+  {
+    prefix: "events:form:",
+    owns: byWebId,
+    signedOut: (rest) => rest.startsWith("anonymous\0"),
+    shared: true,
+    atSignOut: "delete",
+  },
   {
     prefix: "events:reply:",
     owns: byWebId,

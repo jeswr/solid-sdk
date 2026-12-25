@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { entryFor } from "@/lib/session/device-storage";
 import type { SuiteAccount } from "./types";
 
@@ -36,6 +37,7 @@ export function unsavedDrafts(accounts?: readonly SuiteAccount[]): string | unde
         const app = entry && WORK[entry.prefix];
         if (!app || !isWork(entry.prefix, storage.getItem(key))) continue;
         const rest = key.slice(entry.prefix.length);
+        if (entry.signedOut?.(rest)) continue;
         if (
           !accounts ||
           accounts.some((account) => entry.owns(rest, account, () => storage.getItem(key)))
