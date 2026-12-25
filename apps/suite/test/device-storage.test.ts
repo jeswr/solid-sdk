@@ -222,6 +222,19 @@ describe("purging and counting", () => {
     expect(Object.keys(localStorage).sort()).toEqual([...kept].sort());
   });
 
+  // The picture stayed on the device after sign-out without a word.
+  it("counts a new note that has only a picture", () => {
+    const draft = (images: object[]) =>
+      localStorage.setItem(
+        "notes-capture-draft:tab1",
+        JSON.stringify({ webId: alice.webId, title: "", body: "", images }),
+      );
+    draft([{ src: "", alt: "", picture: "p" }]);
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({ noteDrafts: 1 });
+    draft([]);
+    expect(countUnsavedKeys([alice.webId], localStorage)).toEqual({});
+  });
+
   it("counts each piece of unsaved work once and discards it with the apps told", () => {
     const note = (url: string) => JSON.stringify({ snapshot: { note: { url } } });
     const drafts = `suite.notes.pending-drafts.${alice.webId}`;

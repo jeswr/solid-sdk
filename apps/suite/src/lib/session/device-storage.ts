@@ -290,11 +290,14 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     atSignOut: "unsaved",
     counts: "noteDrafts",
     items: (rest, value) => {
-      const draft = parsed(value) as { title?: unknown; body?: unknown; items?: unknown } | null;
+      const draft = parsed(value) as Partial<Record<string, unknown>> | null;
       const typed = [draft?.title, draft?.body].some(
         (text) => typeof text === "string" && text.trim() !== "",
       );
-      return typed || (Array.isArray(draft?.items) && draft.items.length) ? [`capture${rest}`] : [];
+      const listed = [draft?.items, draft?.images].some(
+        (list) => Array.isArray(list) && list.length > 0,
+      );
+      return typed || listed ? [`capture${rest}`] : [];
     },
   },
   {
