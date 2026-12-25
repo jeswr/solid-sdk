@@ -46,7 +46,9 @@ export function containerVersions(
   const advance = (url: string, from: string, etag: string): void => {
     const versions = transitions.get(url);
     if (!versions) return;
-    for (const [original, latest] of versions) if (latest === from) versions.set(original, etag);
+    for (const [original, latest] of versions) {
+      if (latest === from) versions.set(original, etag);
+    }
     versions.set(from, etag);
   };
   return { track, current, identity, prepare, committed, advance };

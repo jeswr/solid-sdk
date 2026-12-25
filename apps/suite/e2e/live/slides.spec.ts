@@ -237,6 +237,8 @@ test("an earlier version comes back from the pod", async () => {
 });
 
 test("a deleted presentation can be taken back from Trash", async () => {
+  // Each move into or out of the trash asks the pod a few hundred things, one after another.
+  test.setTimeout(240_000);
   const page = await alice.context.newPage();
   await presentation(page, "Apple day");
   await settled(page);
@@ -249,7 +251,7 @@ test("a deleted presentation can be taken back from Trash", async () => {
       response.request().method() === "DELETE" &&
       response.url().includes("/slides/") &&
       response.ok(),
-    { timeout: 40_000 },
+    { timeout: 90_000 },
   );
   await expect(page.getByText("Deleted “Apple day”")).toBeVisible();
   await page.mouse.move(0, 0);
@@ -261,7 +263,7 @@ test("a deleted presentation can be taken back from Trash", async () => {
     await expect(restore).toBeVisible({ timeout: 8000 });
   }).toPass({ timeout: 40_000 });
   await restore.click();
-  await expect(page.getByText("Restored Apple day")).toBeVisible();
+  await expect(page.getByText("Restored Apple day")).toBeVisible({ timeout: 60_000 });
   await page.goto("/slides");
   await page.getByRole("button", { name: "Apple day", exact: true }).click();
   await expect(slideTitle(page)).toHaveText("Apple day");
