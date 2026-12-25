@@ -56,7 +56,9 @@ class ReadOrder {
   private readonly dropped = new Map<string, number>();
   private readonly written = new Map<string, number>();
   next = (): number => ++this.last;
-  drop = (url: string): unknown => this.dropped.set(url, this.next());
+  drop(url: string, asked = this.next()): void {
+    this.dropped.set(url, Math.max(asked, this.dropped.get(url) ?? 0));
+  }
   write(of: string, asked: number): void {
     this.written.set(of, Math.max(asked, this.written.get(of) ?? 0));
   }
@@ -161,9 +163,9 @@ export class MetadataStore {
     return this.order.overtaken(record, asked);
   }
 
-  /** The copies of `url` go: what was asked for before now is void. */
-  async dropping(url: string): Promise<void> {
-    this.order.drop(url);
+  /** The copies of `url` go: what was asked for before `asked`, or before now, is void. */
+  async dropping(url: string, asked?: number): Promise<void> {
+    this.order.drop(url, asked);
   }
 
   /** The answer to `asked` takes its place, under a whole address or one key: older ones are void. */
@@ -413,10 +415,30 @@ export class MetadataStore {
 
   /** Touch fetchedAt (used on a 304 — confirms provisional bytes are still fresh). */
   async touch(key: string, at: number = Date.now()): Promise<void> {
-    const existing = await this.get(key);
-    if (!existing) return;
-    existing.fetchedAt = at;
-    await this.put(existing);
+    await this.change(key, (row) => ({ ...row, fetchedAt: at }));
+  }
+
+  /**
+   * The server confirmed these copies. One that was dropped or replaced since it was read, by a
+   * refusal for example, stays as it is now.
+   */
+  async confirm(
+    records: CacheMetadata[],
+    news: Partial<Pick<CacheMetadata, 'fetchedAt' | 'lastState'>>,
+  ): Promise<void> {
+    for (const { key, etag, status } of records)
+      await this.change(key, (row) =>
+        row.etag === etag && row.status === status ? { ...row, ...news } : row,
+      );
+  }
+
+  private async change(key: string, to: (row: CacheMetadata) => CacheMetadata): Promise<void> {
+    const tx = this.transaction(STORE, 'readwrite');
+    const done = txDone(tx);
+    const store = tx.objectStore(STORE);
+    const row = await promisifyRequest<CacheMetadata | undefined>(store.get(key));
+    if (row) store.put(to(row));
+    await done;
   }
 
   async clear(): Promise<void> {

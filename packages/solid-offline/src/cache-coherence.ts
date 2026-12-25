@@ -178,7 +178,7 @@ export async function replaceCopies(
     const pages = await listingPages(rl.url, rows, deps, isWithinStorage);
     for (const page of pages) {
       deps.beforeChange?.(page.url);
-      await meta.dropping(page.url);
+      await meta.dropping(page.url, asked);
     }
     const old = [...(variants ? rows : []), ...pages.flatMap((page) => page.records)];
     // Their canonical key as well, whose bytes may have been left without their metadata.

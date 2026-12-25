@@ -103,6 +103,8 @@ async function invalidateResource(
   deps: InvalidateDeps,
   opts: { deleted: boolean },
 ): Promise<InvalidateOutcome> {
+  // Before the copies are looked up: a first one may be about to be written.
+  if (opts.deleted) await deps.meta.dropping(url);
   const records = await deps.meta.getByUrl(url);
   // THE ETAG SHORT-CIRCUIT: a self-caused change is free.
   if (!opts.deleted && state !== undefined && records.some((r) => r.etag === state)) {
@@ -113,7 +115,6 @@ async function invalidateResource(
 
   // Even an uncached resource may have an older read currently buffering.
   deps.beforeChange?.(url);
-  if (opts.deleted) await deps.meta.dropping(url);
   if (records.length === 0) return { kind: 'not-cached' };
 
   if (opts.deleted) {
@@ -213,12 +214,10 @@ async function readResource(
   if (fresh.status === 304) {
     // Unchanged after all (the notification ETag differed from ours but the
     // server says our copy is current — e.g. a racing intermediate state).
-    const now = deps.now();
-    for (const record of records) {
-      record.fetchedAt = now;
-      if (state !== undefined) record.lastState = state;
-      await deps.meta.put(record);
-    }
+    await deps.meta.confirm(records, {
+      fetchedAt: deps.now(),
+      ...(state !== undefined && { lastState: state }),
+    });
     return { kind: '304-confirmed' };
   }
 
@@ -367,10 +366,7 @@ export async function resyncSweep(
         // about whether GET remains readable, so let the conditional read decide.
         const head = await deps.storage.head(url, { revalidate: true }).catch(() => null);
         if (etag && head?.etag === etag) {
-          for (const record of records) {
-            record.fetchedAt = deps.now();
-            await deps.meta.put(record);
-          }
+          await deps.meta.confirm(records, { fetchedAt: deps.now() });
           return { kind: '304-confirmed' };
         }
         deps.beforeChange?.(url);

@@ -482,3 +482,43 @@ it('leaves the refusal that is kept when the copies from before it go', async ()
   const { bytes, rows } = await device.state();
   expect([bytes, rows]).toEqual([['refused', undefined, undefined], [refusal.key]]);
 });
+
+it('leaves a refusal alone when an older check then confirms the copies from before it', async () => {
+  const device = await kept();
+  const root = 'https://pod.example/alice/';
+  let confirm!: (response: Response) => void;
+  const storage = await createPolicyStorage(
+    (fetch) => createSolidBackend({ root, fetch }),
+    () =>
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+  );
+  const deps = { ...device, storage, broadcast: new MockBroadcaster(), now: () => 5 };
+  const done = handleNotification({ type: 'Update', object: url }, deps);
+  await settle();
+  const refusal = new Response('no', { status: 403, headers: { vary: 'Accept' } });
+  await handleFetch(makeGet(url), reading(device, refusal, { strategy: 'network-first' }));
+  const refused = await device.meta.getAll();
+  expect(refused.map(({ status }) => status)).toEqual([403]);
+  confirm(new Response(null, { status: 304 }));
+  expect((await done).kind).toBe('304-confirmed');
+  expect(await device.meta.getAll()).toEqual(refused);
+});
+
+it('leaves no first copy whose write began as the notice of deletion came', async () => {
+  // The write and the notice meet at another step each time.
+  for (let wait = 0; wait < 40; wait++) {
+    const meta = await MetadataStore.openNamed(`solid-offline:meet-${wait}`, new IDBFactory());
+    stores.push(meta);
+    const device = { meta, cache: meta.bytes as ByteCache };
+    const { deps } = await notified(device, 'Update', new Response(null, { status: 404 }));
+    const first = handleFetch(makeGet(url), reading(device, turtleResponse('v1')));
+    for (let step = 0; step < wait; step++) await new Promise((next) => setImmediate(next));
+    // Only an answer asked for before the notice is older than it.
+    if ((await meta.asking()) < 2) continue;
+    await handleNotification({ type: 'Delete', object: url }, deps);
+    await first;
+    expect(await meta.getAll()).toEqual([]);
+  }
+});
