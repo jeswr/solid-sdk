@@ -35,7 +35,7 @@ import type { Position } from "../lib/map";
 import { type Nearby, nearestPlaces } from "../lib/position";
 import type { PlacesController } from "../state/controller";
 import { CategoryIcon, DayPicker, useSubjects } from "./common";
-import { AddPlaceDialog, placeFrom } from "./place-form";
+import { AddPlaceDialog, type PlaceStart, placeFrom } from "./place-form";
 
 /** How far away "here" can be, when the device is sure of its own position. */
 const NEAR = 250;
@@ -104,7 +104,7 @@ export function VisitDialog({
   /** What is typed to find a place, which names a new one when nothing has that name. */
   const [query, setQuery] = useState("");
   /** The new place form stands over this one, which keeps everything in it. */
-  const [adding, setAdding] = useState<{ name?: string; position?: Position } | null>(null);
+  const [adding, setAdding] = useState<PlaceStart | null>(null);
   const [notes, setNotes] = useState(visit?.data.notes ?? "");
   const [opened] = useState({ place, times, notes });
   const dirty = place !== opened.place || times !== opened.times || notes !== opened.notes;
@@ -288,7 +288,7 @@ export function VisitDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setAdding({ name: query.trim() })}
+                    onClick={() => setAdding({ query: query.trim() })}
                   >
                     {choices.length ? "It’s a new place" : "Add the place you visited"}
                   </Button>

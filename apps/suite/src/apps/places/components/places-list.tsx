@@ -18,30 +18,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { LocateFixed, MapPinPlus, Star, X } from "lucide-react";
+import { LocateFixed, MapPinPlus, Search, Star, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import type { PlacesFilter } from "../lib/address";
 import { distance, plural, shortDate } from "../lib/format";
+import { inList, type PlaceList } from "../lib/lists";
 import { currentPosition } from "../lib/locate";
 import type { Position } from "../lib/map";
 import { formatPosition } from "../lib/position";
-import { allTags, hasTag } from "../lib/tags";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
+import { ListOptions, ListSelect } from "./place-lists";
 import { PlaceMap } from "./place-map";
-
-export interface PlacesFilter {
-  category: PlaceData["category"] | "all";
-  saved: boolean;
-  visited: "all" | "been" | "never";
-  /** In small letters, with its #. */
-  tag?: string | undefined;
-  sort: "name" | "visits" | "recent" | "added";
-}
-export const NO_FILTER: PlacesFilter = {
-  category: "all",
-  saved: false,
-  visited: "all",
-  sort: "name",
-};
 
 interface Row {
   place: RecordValue<PlaceData>;
@@ -51,7 +38,7 @@ interface Row {
 function useRows(
   snapshot: PlacesSnapshot,
   query: string,
-  { category, saved, visited, tag, sort }: PlacesFilter,
+  { category, saved, visited, list, sort }: PlacesFilter,
 ): Row[] {
   const index = useMemo(() => placeVisitIndex(snapshot), [snapshot]);
   return useMemo(() => {
@@ -63,7 +50,7 @@ function useRows(
         return (
           (category === "all" || data.category === category) &&
           (!saved || data.saved) &&
-          (!tag || hasTag(data.notes, tag)) &&
+          (!list || inList(data, list)) &&
           words.every((word) => text.includes(word))
         );
       })
@@ -81,22 +68,17 @@ function useRows(
               ? +(b.place.data.created ?? 0) - +(a.place.data.created ?? 0) || byName(a, b)
               : byName(a, b),
       );
-  }, [snapshot.places, index, query, category, saved, visited, tag, sort]);
+  }, [snapshot.places, index, query, category, saved, visited, list, sort]);
 }
 function FilterRow({
-  snapshot,
   query,
   search,
   filter,
+  lists,
   change,
-  sortable = false,
-}: Pick<ViewProps, "snapshot" | "query" | "search" | "filter"> & {
-  sortable?: boolean;
+}: Pick<ViewProps, "query" | "search" | "filter" | "lists"> & {
   change: (next: Partial<PlacesFilter>) => void;
 }) {
-  const used = useMemo(() => allTags(snapshot), [snapshot]);
-  // The last place with a tag can go while the list shows that tag.
-  const tags = filter.tag && !used.includes(filter.tag) ? [filter.tag, ...used] : used;
   return (
     // biome-ignore lint/a11y/useSemanticElements: these filter at once; there is no form to submit
     <div role="group" aria-label="Filters" className="pl-filters">
@@ -110,32 +92,7 @@ function FilterRow({
           <X size={16} aria-hidden="true" />
         </Button>
       )}
-      <Button
-        variant={filter.saved ? "secondary" : "outline"}
-        aria-pressed={filter.saved}
-        onClick={() => change({ saved: !filter.saved })}
-      >
-        <Star size={16} aria-hidden="true" fill={filter.saved ? "currentColor" : "none"} />
-        Saved
-      </Button>
-      {tags.length > 0 && (
-        <Select
-          value={filter.tag ?? "all"}
-          onValueChange={(tag) => change({ tag: tag === "all" ? undefined : tag })}
-        >
-          <SelectTrigger aria-label="Filter by tag">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All tags</SelectItem>
-            {tags.map((tag) => (
-              <SelectItem key={tag} value={tag}>
-                {tag}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
+      <ListSelect filter={filter} lists={lists} change={change} />
       <CategorySelect<PlacesFilter["category"]>
         value={filter.category}
         change={(category) => change({ category })}
@@ -155,15 +112,53 @@ function FilterRow({
           <SelectItem value="been">Visited</SelectItem>
         </SelectContent>
       </Select>
+    </div>
+  );
+}
+/** How many places there are, of what, with what can be done to all of them. */
+function Count({
+  count,
+  filter,
+  setFilter,
+  lists,
+  offline,
+  renameList,
+  deleteList,
+  sortable = false,
+}: Pick<ViewProps, "filter" | "setFilter" | "lists" | "offline" | "renameList" | "deleteList"> & {
+  count: number;
+  sortable?: boolean;
+}) {
+  const { list, sort } = filter;
+  return (
+    <div className="pl-count">
+      <p role="status">
+        {plural(count, "place")}
+        {list && (
+          <>
+            {" in "}
+            <strong>{list}</strong>
+          </>
+        )}
+      </p>
+      {list && (
+        <ListOptions
+          name={list}
+          lists={lists}
+          disabled={offline || !lists.some(({ name }) => name.toLowerCase() === list.toLowerCase())}
+          rename={(to) => renameList(list, to)}
+          remove={() => deleteList(list)}
+        />
+      )}
       {sortable && (
         <Select
-          value={filter.sort}
-          onValueChange={(sort) => change({ sort: sort as PlacesFilter["sort"] })}
+          value={sort}
+          onValueChange={(next) => setFilter({ ...filter, sort: next as PlacesFilter["sort"] })}
         >
           <SelectTrigger aria-label="Sort places">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent align="end">
             <SelectItem value="name">By name</SelectItem>
             <SelectItem value="visits">Most visited</SelectItem>
             <SelectItem value="recent">Recently visited</SelectItem>
@@ -228,32 +223,57 @@ interface ViewProps {
   search: (query: string) => void;
   filter: PlacesFilter;
   setFilter: (next: PlacesFilter) => void;
+  /** Take away every filter and the search. */
+  clear: () => void;
+  lists: readonly PlaceList[];
+  renameList: (from: string, to: string) => void;
+  deleteList: (name: string) => void;
   selected: string | undefined;
   select: (url: string) => void;
-  newPlace: (at?: Position) => void;
+  /** With words to search OpenStreetMap for, or where it is. */
+  newPlace: (start?: { query?: string; position?: Position }) => void;
   showImport: () => void;
   offline: boolean;
 }
 function Empty({
   snapshot,
-  search,
-  setFilter,
+  query,
+  clear,
   newPlace,
   showImport,
   offline,
-}: Pick<ViewProps, "snapshot" | "search" | "setFilter" | "newPlace" | "showImport" | "offline">) {
-  return snapshot.places.length ? (
-    <EmptyState
-      variant="filtered-empty"
-      headingLevel={2}
-      title="No places match"
-      body="Try another search, or clear the filters."
-      onClearFilters={() => {
-        setFilter(NO_FILTER);
-        search("");
-      }}
-    />
-  ) : (
+}: Pick<ViewProps, "snapshot" | "query" | "clear" | "newPlace" | "showImport" | "offline">) {
+  if (snapshot.places.length) {
+    const words = query.length > 40 ? `${query.slice(0, 40)}…` : query;
+    const elsewhere = !!query && !offline && !isNativeApp();
+    return (
+      <EmptyState
+        variant="filtered-empty"
+        headingLevel={2}
+        title={query ? `No places match “${words}”` : "No places match"}
+        body={
+          elsewhere
+            ? "It may be somewhere new. You see what is sent before anything is."
+            : "Try another search, or clear the filters."
+        }
+        onClearFilters={clear}
+        {...(elsewhere && {
+          primaryAction: (
+            <Button onClick={() => newPlace({ query })}>
+              <Search size={16} aria-hidden="true" />
+              <span className="pl-one-line">Look for “{words}” on OpenStreetMap</span>
+            </Button>
+          ),
+          secondaryAction: (
+            <Button variant="outline" onClick={clear}>
+              Clear filters
+            </Button>
+          ),
+        })}
+      />
+    );
+  }
+  return (
     <EmptyState
       headingLevel={2}
       title="No places yet"
@@ -282,10 +302,8 @@ export function PlacesList(props: ViewProps) {
     );
   return (
     <section aria-label="Your places">
-      <FilterRow {...props} sortable change={(next) => setFilter({ ...filter, ...next })} />
-      <p role="status" className="pl-count">
-        {plural(rows.length, "place")}
-      </p>
+      <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
+      <Count {...props} count={rows.length} sortable />
       {rows.length ? (
         <Rows rows={rows} selected={selected} select={select} />
       ) : (
@@ -361,7 +379,7 @@ export function MapView(props: ViewProps & { webId: string }) {
                       ? formatPosition(pin)
                       : `You are here, within ${distance(Math.max(1, pin.accuracy))}`}
                   </p>
-                  <Button size="sm" disabled={offline} onClick={() => newPlace(pin)}>
+                  <Button size="sm" disabled={offline} onClick={() => newPlace({ position: pin })}>
                     <MapPinPlus size={16} aria-hidden="true" />
                     New place here
                   </Button>
@@ -377,9 +395,7 @@ export function MapView(props: ViewProps & { webId: string }) {
               )}
             </div>
             <div className="pl-map-list">
-              <p role="status" className="pl-count">
-                {plural(rows.length, "place")}
-              </p>
+              <Count {...props} count={rows.length} />
               {rows.length ? (
                 <Rows rows={rows} selected={selected} select={select} />
               ) : (

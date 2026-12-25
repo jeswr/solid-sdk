@@ -1,12 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
 /** The days of a trip in order, for its owner and for whoever it is shared with. */
-import { bookingName, type Reservation, type Trip, tripDays } from "@jeswr/solid-trips";
+import {
+  bookingName,
+  type Reservation,
+  type Trip,
+  tripBookings,
+  tripDays,
+} from "@jeswr/solid-trips";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { ChevronDown, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { placeOf } from "../lib/calendar-entries";
-import { readNotes, writeNotes } from "../lib/packing";
+import { money, tripCost } from "../lib/cost";
+import { readWords, type Written } from "../lib/packing";
 import { clock, countdown, localDay, longDay, shortDay, upcoming } from "../lib/when";
 import { BookingCard, Confirmation, MapLink, NEXT_ID } from "./booking-card";
 import { PackingList } from "./packing-list";
@@ -20,6 +27,7 @@ export function Itinerary({
   actions,
   add,
   write,
+  addIdea,
   disabled = false,
 }: {
   trip: Trip;
@@ -30,8 +38,10 @@ export function Itinerary({
   actions?: (item: Reservation) => ReactNode;
   /** Add a booking on a day. */
   add?: (day: string) => void;
-  /** Change the notes, which hold the packing list. Hands over what makes them of the latest. */
-  write?: (change: (notes: string | undefined) => string | undefined) => void;
+  /** Change what is written on the trip. Hands over what makes the change to the latest of it. */
+  write?: (change: (now: Written) => Written) => void;
+  /** Add something that has no date yet. */
+  addIdea?: () => void;
   /** Nothing can be changed just now. */
   disabled?: boolean;
 }) {
@@ -52,22 +62,24 @@ export function Itinerary({
       actions={actions?.(moment.item)}
     />
   );
-  const { text, packing } = readNotes(trip.notes);
+  const { text } = readWords(trip);
+  const all = tripBookings(trip, bookings);
+  const { totals, priced, counted } = tripCost(all);
   const extras = (
     <>
       {text && <p className="tr-notes">{plainTextLinks(text)}</p>}
-      <PackingList
-        items={packing}
-        disabled={disabled}
-        change={
-          write &&
-          ((edit) =>
-            write((notes) => {
-              const now = readNotes(notes);
-              return writeNotes(now.text, edit(now.packing));
-            }))
-        }
-      />
+      {priced > 0 && (
+        <p className="tr-cost">
+          <span>Cost so far</span>{" "}
+          <strong>{totals.map(({ price, currency }) => money(price, currency)).join(" + ")}</strong>{" "}
+          {priced < counted && (
+            <span className="tr-muted">
+              for {priced} of {counted} bookings
+            </span>
+          )}
+        </p>
+      )}
+      <PackingList trip={trip} disabled={disabled} change={write} />
     </>
   );
   // Someone on their way looks for today. A journey that began yesterday is still under way.
@@ -154,6 +166,16 @@ export function Itinerary({
           <section className="tr-day" aria-label="No date yet">
             <div className="tr-day-head">
               <h2>No date yet</h2>
+              {addIdea && (
+                <IconButton
+                  variant="ghost"
+                  label="Add something without a date"
+                  disabled={disabled}
+                  onClick={addIdea}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                </IconButton>
+              )}
             </div>
             {undated.map((item) => card({ item, phase: "start" }))}
           </section>

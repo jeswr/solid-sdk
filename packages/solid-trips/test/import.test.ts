@@ -53,6 +53,23 @@ describe("bookings from schema.org markup", () => {
     });
     expect(prepareReservationInput(flight)).toBe(true);
   });
+  it("takes a price only as a plain amount with its currency", () => {
+    const priced = (properties: Record<string, unknown>) =>
+      bookingsFromMarkup([node("EventReservation", { reservationNumber: "A", ...properties })])[0];
+    expect(priced({ totalPrice: "48.50", priceCurrency: "GBP" })).toMatchObject({
+      price: 48.5,
+      currency: "GBP",
+    });
+    expect(priced({ price: 12, priceCurrency: "EUR" })).toMatchObject({ price: 12 });
+    for (const properties of [
+      { totalPrice: "48.50" },
+      { priceCurrency: "GBP" },
+      { totalPrice: "£48.50", priceCurrency: "GBP" },
+      { totalPrice: "1.234", priceCurrency: "EUR" },
+      { totalPrice: "12", priceCurrency: "euro" },
+    ])
+      expect(priced(properties)).toEqual({ kind: "EventReservation", reservationNumber: "A" });
+  });
   it("reads trains, buses, stays, tables, events and hire cars", () => {
     const found = bookingsFromMarkup([
       node("TrainReservation", {

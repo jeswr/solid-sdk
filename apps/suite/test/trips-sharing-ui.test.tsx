@@ -124,6 +124,20 @@ it("shares from the trip's page, naming each booking with its confirmation numbe
   expect(await screen.findByText("Anyone with the link can view it")).toBeDefined();
 });
 
+it("lists the cost and the notes that go along with each booking", async () => {
+  const [first] = kit.trip(id).reservations as [string];
+  kit.state.editBooking(first, {
+    ...stay,
+    price: 240.5,
+    currency: "EUR",
+    notes: "Door code 4471",
+  });
+  await vi.waitFor(() => expect(kit.state.getSnapshot().saving).toBe(0));
+  await openOwn();
+  await press("Share");
+  const listed = screen.getByRole("list", { name: "Bookings that are shared" });
+  expect(listed.textContent).toContain("costs €240.50, with your notes on it");
+});
 it("says which bookings aren't shared yet and shares them with one press", async () => {
   await shareWithAnna();
   kit.state.addBooking(id, dinner);

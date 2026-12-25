@@ -21,6 +21,7 @@ import {
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import type { Written as Words } from "../lib/packing";
 import type { TripAccess } from "../lib/sharing";
 
 class PartialMoveError extends Error {}
@@ -121,10 +122,21 @@ function explain(cause: unknown, restores: boolean, latest: boolean): string {
 const documentOf = (id: string) => id.split("#")[0] as string;
 const bookingName = ({ title, provider }: ReservationInput) =>
   ["booking", title ?? provider].filter(Boolean).join(" ");
+/** All that the form writes, so that it never saves over a newer version of any of it. */
+const written = {
+  name: true,
+  destination: true,
+  startDate: true,
+  endDate: true,
+  notes: true,
+  checklist: true,
+  cover: true,
+} satisfies Record<
+  keyof Omit<Trip, "id" | "reservations" | "created" | "modified" | "archived" | "etag">,
+  true
+>;
 const sameTrip = (a: Trip, b: Trip) =>
-  (["name", "destination", "startDate", "endDate", "notes", "cover"] as const).every(
-    (field) => a[field] === b[field],
-  );
+  (Object.keys(written) as (keyof typeof written)[]).every((field) => a[field] === b[field]);
 const sameBooking = (a: Reservation, b: Reservation) => a.trust === b.trust && sameDetails(a, b);
 /** What a person may change about a booking: everything but where it is kept. */
 export function bookingInput(item: Reservation): ReservationInput {
@@ -326,10 +338,74 @@ export function createTripsState(
       }),
       persist: (snapshot) => save(snapshot, patch, opened),
       again: async (snapshot) => {
+        // These words were made of ones without a change to them that has been saved since.
+        if (Object.keys(patch).some((field) => !newest(id, `${field} line`, at)))
+          throw new ChangedSinceOpenedError();
         const change = Object.fromEntries(
           Object.entries(patch).filter(([field]) => newest(id, field, at)),
         );
         return Object.keys(change).length ? save(snapshot, change, seen) : snapshot;
+      },
+    });
+  }
+  /**
+   * Changes part of a trip's notes or packing list. `change` is handed the trip that the pod holds
+   * when it is saved, so that whatever else was written there meanwhile stays.
+   */
+  function editWords(id: string, change: (now: Words) => Words) {
+    const at = ++order;
+    /** What was last sent, which may have arrived even if no answer did. */
+    let sent: Words | undefined;
+    let fields: (keyof Words)[] = [];
+    const next = (trip: Trip): Words => {
+      const { notes, checklist } = change({ notes: trip.notes, checklist: trip.checklist });
+      return { notes, checklist };
+    };
+    const differing = (a: Words, b: Words) =>
+      (["notes", "checklist"] as const).filter((field) => a[field] !== b[field]);
+    const save = async (snapshot: TripSnapshot) => {
+      const trip = snapshot.trips.find((trip) => trip.id === actual(id));
+      if (!trip) throw missing(id, "Trip no longer exists");
+      const words = next(trip);
+      const changed = differing(words, trip);
+      const arrived = sent && !differing(sent, trip).some((field) => fields.includes(field));
+      if (!changed.length || arrived) return snapshot;
+      sent = words;
+      fields = changed;
+      const written = await store.saveTrip({ ...trip, ...words });
+      wrote(
+        id,
+        changed.map((field) => `${field} line`),
+        at,
+      );
+      return {
+        ...snapshot,
+        trips: snapshot.trips.map((entry) => (entry === trip ? written : entry)),
+      };
+    };
+    enqueue({
+      of: { what: tripName(id) },
+      about: () => [id],
+      apply: (snapshot) => ({
+        ...snapshot,
+        trips: snapshot.trips.map((trip) => (is(trip, id) ? { ...trip, ...next(trip) } : trip)),
+      }),
+      persist: async (snapshot) => {
+        try {
+          return await save(snapshot);
+        } catch (cause) {
+          if (!overtaken(cause)) throw cause;
+          // Once more, on the words as they are now.
+          await reload();
+          return save(confirmed);
+        }
+      },
+      again: async (snapshot) => {
+        // The form saved its notes since, and they were made with this change in them.
+        if (fields.some((field) => !newest(id, field, at))) return snapshot;
+        if (fields.some((field) => !newest(id, `${field} line`, at)))
+          throw new ChangedSinceOpenedError();
+        return save(snapshot);
       },
     });
   }
@@ -621,31 +697,44 @@ export function createTripsState(
    * those who can open another trip that has them.
    */
   async function closeTo(from: string, items: readonly Reservation[], trips: readonly Trip[]) {
-    const left = access && store.readers(from);
-    if (!access || !left || !isShared(left)) return;
+    if (!access) return;
+    const left = store.readers(from);
+    const owned = items.filter((item) => store.owns(item));
+    if (!owned.length || (left && !isShared(left))) return;
+    // What was read before can be old, so nothing is taken for closed on the strength of it.
+    await store.look(owned.map(({ id }) => id));
     let failed = 0;
-    for (const item of items) {
-      if (!store.owns(item)) continue;
-      const gone = unlisted(left, item, trips);
+    let unsure = false;
+    for (const item of owned) {
+      const before = store.readers(item.id);
+      // Where it isn't known who could open the trip, anyone who can open only this may be one.
+      const from = left ?? before;
+      const gone = from && unlisted(from, item, trips);
+      const open = (now: Readers) => !gone || isShared(both(now, gone));
+      if (gone && (!isShared(gone) || (before && !open(before)))) continue;
+      if (left && gone)
+        try {
+          await access.take(documentOf(item.id), gone);
+        } catch {
+          // Told below, by who can open it.
+        }
+      await store.look([item.id]);
       const now = store.readers(item.id);
-      if (!isShared(gone) || (now && !isShared(both(now, gone)))) continue;
-      try {
-        await access.take(documentOf(item.id), gone);
-        await store.look([item.id]);
-      } catch {
-        failed++;
-      }
+      if (now && !open(now)) continue;
+      failed++;
+      if (!now || !left) unsure = true;
     }
     if (!failed) return;
     const what = failed === 1 ? "A booking" : `${failed} bookings`;
+    const can = unsure ? "may" : "can";
     const next = "Look at the sharing of trips/reservations in Drive.";
     if (alive)
-      onFailure(`${what} can still be opened by people this trip was shared with. ${next}`);
+      onFailure(`${what} ${can} still be opened by people this trip was shared with. ${next}`);
     else
       onLost({
         app: "Trips",
         what: failed === 1 ? "sharing of a booking" : `sharing of ${failed} bookings`,
-        detail: `People the trip was shared with can still open ${failed === 1 ? "it" : "them"}. ${next}`,
+        detail: `People the trip was shared with ${can} still open ${failed === 1 ? "it" : "them"}. ${next}`,
       });
   }
   /** Changes who can open the bookings on a trip. The itinerary stays as it is meanwhile. */
@@ -829,6 +918,7 @@ export function createTripsState(
       return opened === versionOf(id) ? undefined : "changed";
     },
     edit,
+    editWords,
     add(trip: Trip, onRefused?: Refused) {
       const lost: Deletion = { before: view, unsure: true };
       enqueue({

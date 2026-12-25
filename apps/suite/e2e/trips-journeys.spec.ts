@@ -74,8 +74,8 @@ async function newYork(page: Page) {
   // The next one starts on the day of the last.
   await fill(page, "Restaurant", { Restaurant: "Example Table", "Reservation at: time": "19:30" });
   await next("Example Table");
-  await fill(page, "Event", {
-    Event: "Example Museum",
+  await fill(page, "Activity", {
+    Activity: "Example Museum",
     "Starts: date": "2027-03-06",
     "Starts: time": "11:00",
   });
@@ -311,4 +311,120 @@ test("without a connection trips can be read and nothing offers to change them",
   await expect(page.getByRole("button", { name: /^Copy confirmation / }).first()).toBeEnabled();
   await context.setOffline(false);
   await expect(page.getByRole("button", { name: "Add bookings", exact: true })).toBeEnabled();
+});
+
+test("a booking keeps its cost and notes, and the trip says what it costs so far", async ({
+  page,
+}) => {
+  await newTrip(page, "Porto", "2035-05-01", "2035-05-04");
+  await choose(page, "Add bookings", "Enter the details");
+  const more = () => form(page).getByText("Cost, notes and more", { exact: true }).click();
+  const cost = form(page).getByLabel("Cost", { exact: true });
+  await fill(page, "Place to stay", {
+    "Name of the place": "Casa Example",
+    Address: "1 Rua Example",
+  });
+  await more();
+  await cost.fill("1,234");
+  await form(page).getByLabel("Notes", { exact: true }).fill("Ring twice\nhttps://example.org/map");
+  await press(form(page), "Save and add another");
+  // Nobody has to guess whether that was a thousand.
+  await expect(form(page).getByRole("alert")).toContainText("Is this 1234 or 1.23?");
+  await expect(cost).toBeFocused();
+  await cost.fill("240.50");
+  await press(form(page), "Save and add another");
+  await expect(form(page).getByRole("status")).toContainText("Added Casa Example.");
+  await fill(page, "Restaurant", { Restaurant: "Example Table", "Reservation at: time": "19:30" });
+  await more();
+  await cost.fill("60");
+  await press(form(page), "Add booking");
+  await expect(form(page)).toBeHidden();
+  const stay = booking(page, "Casa Example").first();
+  await expect(stay).toContainText("£240.50");
+  await expect(stay.getByRole("link", { name: "https://example.org/map" })).toBeVisible();
+  await expect(page.getByText("Cost so far £300.50", { exact: true })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await saved(page);
+  await page.reload();
+  await expect(page.getByText("Cost so far £300.50", { exact: true })).toBeVisible();
+  await press(stay, "Actions for Casa Example");
+  await page.getByRole("menuitem", { name: "Directions", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Google Maps", exact: true })).toHaveAttribute(
+    "href",
+    "https://www.google.com/maps/dir/?api=1&destination=1%20Rua%20Example",
+  );
+});
+
+test("something without a date waits on the trip until it gets one", async ({ page }) => {
+  await newTrip(page, "Porto", "2035-05-01", "2035-05-04");
+  await choose(page, "Add bookings", "Something without a date");
+  await expect(form(page).getByLabel("No date yet", { exact: true })).toBeChecked();
+  await fill(page, "Activity", { Activity: "Tile museum" });
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await press(form(page), "Add booking");
+  const waiting = page.getByRole("region", { name: "No date yet", exact: true });
+  await expect(waiting.getByRole("article", { name: "Tile museum" })).toBeVisible();
+  await press(waiting, "Add something without a date");
+  await fill(page, "Restaurant", { Restaurant: "Example Table" });
+  await press(form(page), "Add booking");
+  await expect(waiting.getByRole("article")).toHaveCount(2);
+  await saved(page);
+  await page.reload();
+  await expect(waiting.getByRole("article")).toHaveCount(2);
+  await press(waiting, "Actions for Tile museum");
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit booking", exact: true });
+  await edit.getByLabel("No date yet", { exact: true }).uncheck();
+  await edit.getByLabel("Starts: date", { exact: true }).fill("2035-05-02");
+  await press(edit, "Save changes");
+  await expect(
+    page.getByRole("region", { name: /2 May/ }).getByRole("article", { name: "Tile museum" }),
+  ).toBeVisible();
+  await expect(waiting.getByRole("article")).toHaveCount(1);
+});
+
+test("a trip is copied for other days with its packing list, and deleted without a wrong turn", async ({
+  page,
+}) => {
+  await newTrip(page, "Porto", "2035-05-01", "2035-05-04");
+  await page.getByText("Packing list", { exact: true }).click();
+  await page.getByLabel("Add to the packing list").fill("Passport");
+  await page.keyboard.press("Enter");
+  await page.getByRole("checkbox", { name: "Passport" }).check();
+  await choose(page, "More actions for this trip", "Copy to a new trip");
+  const copy = page.getByRole("dialog", { name: "Copy trip", exact: true });
+  await copy.getByLabel("Trip name", { exact: true }).fill("Porto again");
+  await press(copy, "Create trip");
+  await expect(copy.getByLabel("First day", { exact: true })).toBeFocused();
+  await copy.getByLabel("First day", { exact: true }).fill("2036-05-01");
+  await press(copy, "Create trip");
+  await expect(page.getByRole("heading", { level: 1, name: "Porto again" })).toBeVisible();
+  await page.getByText("Packing list", { exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Passport" })).not.toBeChecked();
+  await saved(page);
+  // For a moment the page of a deleted trip said that it wasn't there.
+  await page.evaluate(() => {
+    const seen = window as unknown as { missing?: boolean };
+    new MutationObserver(() => {
+      if (document.body.textContent?.includes("Trip not found")) seen.missing = true;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await choose(page, "More actions for this trip", "Delete");
+  await expect(page.getByRole("heading", { level: 1, name: "Upcoming trips" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Porto again", exact: true })).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { missing?: boolean }).missing),
+  ).toBeUndefined();
+  await press(page, "Undo");
+  await page.getByRole("link", { name: "Porto again", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Porto again" })).toBeVisible();
+});
+
+// Search knew no codes and no booking without a name, so neither found anything.
+test("a booking is found by the reference on its ticket", async ({ page }) => {
+  await newYork(page);
+  await page.goto("/search?q=QW3RTY");
+  await page.getByRole("link", { name: /Flight to New York/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Trip to New York" })).toBeVisible();
+  await expect(booking(page, "Flight to New York")).toBeVisible();
 });

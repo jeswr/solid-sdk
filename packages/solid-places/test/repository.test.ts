@@ -16,7 +16,7 @@ import {
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
-import { entities, type PlaceData, type PlacesSnapshot } from "../src/model.js";
+import { entities, missingLists, type PlaceData, type PlacesSnapshot } from "../src/model.js";
 import {
   createPlacesRepository,
   type DeletedRecord,
@@ -64,6 +64,9 @@ const input = parseGoogleTimeline(
       },
     ],
   }),
+);
+const waypoint = parsePlacesFile(
+  `<gpx><wpt lat="52.26" lon="1.59"><name>Heath bothy</name></wpt></gpx>`,
 );
 async function fixture(acpDialect?: AcpDialect, rel = "acl") {
   const suffix = acpDialect ? ".acr" : ".acl";
@@ -1286,19 +1289,85 @@ describe("documents name the server-assigned location (C18)", () => {
     expect(again.journeys.map((p) => p.url)).toEqual(first.journeys.map((p) => p.url));
     expect(again.skipped).toBe(0);
   });
-  // sst-e4d4: a place was recognised by its name, so one that had been given another came twice.
-  it("knows an imported place again after it was renamed and moved", async () => {
+  // sst-e4d4: the name and position were all that identified an imported place, so changing either
+  // made the next import of the same file add it a second time, with its visits.
+  it("finds an imported place again after it was renamed and moved", async () => {
     const f = await renamed();
-    const saved = parsePlacesFile(
-      `<gpx version="1.1"><wpt lat="52.26" lon="1.59"><name>Heath bothy</name></wpt></gpx>`,
-    );
-    await f.repo.importTimeline(saved);
-    const [place] = (await f.repo.load()).places;
-    if (!place) throw new Error("Missing place");
-    expect(place.data.externalId).toMatch(/^import:[0-9a-f]{64}$/);
-    await f.repo.savePlace(place, { name: "Our bothy", latitude: 52.27 });
-    await f.repo.importTimeline(saved);
-    expect((await f.repo.load()).places.map(({ data }) => data.name)).toEqual(["Our bothy"]);
+    await f.repo.importTimeline(waypoint);
+    const [before] = (await f.repo.load()).places;
+    await f.repo.savePlace(before!, { name: "Our hut", latitude: 51, longitude: 2 });
+    await f.repo.importTimeline(waypoint);
+    const { places } = await f.repo.load();
+    expect(places.map(({ url }) => url)).toEqual([before!.url]);
+    expect(places[0]!.data).toMatchObject({ name: "Our hut", latitude: 51, longitude: 2 });
+  });
+  // A place in two of Google's lists only ever joined the list that was imported first.
+  it("puts a place that is there already in the lists of the next file, and changes nothing else", async () => {
+    const listed = (...lists: string[]) => ({
+      ...waypoint,
+      places: waypoint.places.map(({ id, data }) => ({ id, data: { ...data, lists } })),
+    });
+    const named = await fixture();
+    await named.repo.initialize();
+    for (const f of [await renamed(), named]) {
+      await f.repo.importTimeline(waypoint);
+      await f.repo.importTimeline(listed("Favourites"));
+      const [before] = (await f.repo.load()).places;
+      const ours = await f.repo.savePlace(before!, {
+        name: "Our hut",
+        notes: "Key under the mat",
+        category: "home",
+        saved: false,
+        latitude: 51,
+      });
+      await f.repo.importTimeline(listed("Want to go", "favourites"));
+      const [after, ...others] = (await f.repo.load()).places;
+      expect(others).toEqual([]);
+      const { lists, modified, ...rest } = after!.data;
+      const { lists: _lists, modified: _modified, ...wanted } = ours.data;
+      expect(rest).toEqual(wanted);
+      expect([...lists!].sort()).toEqual(["Favourites", "Want to go"]);
+      // With nothing to add, it asks no more of the server than a file without lists.
+      const requests = async (file: typeof waypoint) => {
+        vi.mocked(f.storage.read).mockClear();
+        await f.repo.importTimeline(file);
+        return vi.mocked(f.storage.read).mock.calls.length;
+      };
+      expect(await requests(listed("want to go"))).toBe(await requests(waypoint));
+      expect((await f.repo.load()).places[0]!.etag).toBe(after!.etag);
+    }
+  });
+  it("knows a list by its name, however its letters are written, and stops at twenty", () => {
+    expect(missingLists(["A", "a", "Cafe\u0301"], ["Caf\u00e9", "b", "B", "A"])).toEqual(["B"]);
+    const many = Array.from({ length: 19 }, (_, index) => `${index}`);
+    expect(missingLists(many, ["x", "y"])).toEqual(["x"]);
+    expect(missingLists([...many, "x", "z"], ["y"])).toEqual([]);
+  });
+  it("adds a list on top of a change made elsewhere in the same moment, and gives up after two", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    await f.repo.importTimeline(waypoint);
+    const file = {
+      ...waypoint,
+      places: waypoint.places.map(({ id, data }) => ({ id, data: { ...data, lists: ["Tea"] } })),
+    };
+    const overtaken = async () => {
+      throw new StorageError("precondition-failed", { url: "", method: "PUT", status: 412 });
+    };
+    vi.mocked(f.storage.write).mockImplementationOnce(overtaken);
+    await f.repo.importTimeline(file);
+    expect((await f.repo.load()).places[0]!.data.lists).toEqual(["Tea"]);
+    file.places[0]!.data.lists = ["Coffee"];
+    vi.mocked(f.storage.write).mockImplementationOnce(overtaken).mockImplementationOnce(overtaken);
+    await expect(f.repo.importTimeline(file)).rejects.toThrow("precondition-failed");
+  });
+  it("still finds a place that was imported before keys were kept", async () => {
+    const f = await renamed();
+    const [{ data }] = waypoint.places as [(typeof waypoint.places)[0]];
+    const old = await f.repo.addPlace(data);
+    expect(old.data.importKey).toBeUndefined();
+    await f.repo.importTimeline(waypoint);
+    expect((await f.repo.load()).places.map(({ url }) => url)).toEqual([old.url]);
   });
   it("ignores unreadable and foreign files while looking for server-named records", async () => {
     const f = await renamed();
@@ -1917,18 +1986,18 @@ describe("sameImportedRecord (sst-5o1d)", () => {
       sameImportedRecord("Place", { ...place, externalId: "a" }, { ...place, externalId: "a" }),
     ).toBe(true);
     expect(sameImportedRecord("Place", { ...place, externalId: "a" }, place)).toBe(false);
-    const imported = { ...place, externalId: "import:a" };
-    expect(sameImportedRecord("Place", { ...imported, name: "Pond" }, imported)).toBe(true);
-    expect(sameImportedRecord("Place", { ...place, externalId: "import:b" }, imported)).toBe(false);
-    // Imported before places kept where they came from.
-    expect(sameImportedRecord("Place", place, imported)).toBe(true);
-    expect(sameImportedRecord("Place", { ...place, name: "Pond" }, imported)).toBe(false);
     expect(
       sameImportedRecord("Place", place, { ...place, name: "PARK", latitude: 50.100001 }),
     ).toBe(true);
     expect(sameImportedRecord("Place", place, { ...place, longitude: -1.3 })).toBe(false);
     expect(sameImportedRecord("Place", place, { ...place, latitude: 51 })).toBe(false);
     expect(sameImportedRecord("Place", place, { ...place, name: "Pond" })).toBe(false);
+  });
+  it("matches places by the key their import kept, when both have one", () => {
+    const kept = { ...place, importKey: "k", externalId: "a" };
+    expect(sameImportedRecord("Place", { ...kept, name: "Pond" }, kept)).toBe(true);
+    expect(sameImportedRecord("Place", { ...kept, importKey: "other" }, kept)).toBe(false);
+    expect(sameImportedRecord("Place", { ...place, externalId: "a" }, kept)).toBe(true);
   });
   it("matches visits and journeys by their import fields", () => {
     const visit = { place: "https://p/x#it", startTime: at, endTime: later, source: "manual" };
@@ -2044,6 +2113,18 @@ describe("adding, correcting and deleting by hand", () => {
     expect((await f.repo.load()).places).toEqual([]);
   });
   // An undo that wrote the known fields again would lose what other apps had added.
+  it("keeps the names of a place's lists, replaces them, and clears them", async () => {
+    const f = await fixture();
+    await f.repo.initialize();
+    const added = await f.repo.addPlace({ ...cafe, lists: ["Want to go", "Ghent"] });
+    expect(new Set(added.data.lists)).toEqual(new Set(["Want to go", "Ghent"]));
+    const fewer = await f.repo.savePlace(added, { lists: ["Ghent"] });
+    expect(fewer.data.lists).toEqual(["Ghent"]);
+    expect((await f.repo.load()).places[0]!.data.lists).toEqual(["Ghent"]);
+    const none = await f.repo.savePlace(fewer, { lists: undefined });
+    expect(none.data.lists ?? []).toEqual([]);
+    expect(none.data.name).toBe(cafe.name);
+  });
   it("puts deleted records back as they were, at the same addresses", async () => {
     const f = await fixture();
     await f.repo.initialize();

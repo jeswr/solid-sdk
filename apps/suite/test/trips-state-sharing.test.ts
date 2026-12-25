@@ -165,6 +165,63 @@ describe("a booking that leaves a shared trip", () => {
     await kit.settle();
     expect(kit.failure).toHaveBeenCalledOnce();
   });
+  it("is closed to someone who was let in since the page last looked", async () => {
+    const kit = await shared();
+    const plain = await kit.make("Bath", []);
+    const { id: item } = kit.at("Casa Azul");
+    await kit.allow(item, ANNA, null);
+    await kit.state.lookAgain(kit.id);
+    await kit.allow(item, ANNA);
+    kit.state.move(item, kit.id, plain);
+    await kit.settle();
+    expect(await kit.who(item)).toEqual([]);
+    expect(kit.failure).not.toHaveBeenCalled();
+  });
+  it("is said to be open when the pod leaves access in place or doesn't tell", async () => {
+    for (const [role, verb] of [
+      ["viewer", "can"],
+      ["editor", "may"],
+    ] as const) {
+      const kit = await shared();
+      const plain = await kit.make("Bath", []);
+      const { id: item } = kit.at("Casa Azul");
+      // Anyone with the link can open it still, whoever is taken off.
+      if (role === "viewer") await kit.open(item);
+      else await kit.allow(item, BEN, role);
+      kit.state.move(item, kit.id, plain);
+      await kit.settle();
+      expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+        `A booking ${verb} still be opened by people this trip was shared with. Look at the sharing of trips/reservations in Drive.`,
+      );
+    }
+  });
+  it("is said to be open to others when it isn't known who could open the trip", async () => {
+    const kit = await shared([stay, dinner]);
+    const plain = await kit.make("Bath", []);
+    const [one, two] = [kit.at("Casa Azul").id, kit.at("Marisol").id];
+    await kit.allow(two, ANNA, null);
+    const readers = kit.store.readers;
+    vi.spyOn(kit.store, "readers").mockImplementation((id) =>
+      id === kit.id ? undefined : readers(id),
+    );
+    kit.state.move(two, kit.id, plain);
+    await kit.settle();
+    expect(kit.failure).not.toHaveBeenCalled();
+    kit.state.move(one, kit.id, plain);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^A booking may still be opened/),
+    );
+    expect(await kit.who(one)).toEqual([ANNA]);
+    await kit.allow(one, BEN, "editor");
+    kit.state.move(one, plain, kit.id);
+    await kit.settle();
+    kit.state.move(one, kit.id, plain);
+    await kit.settle();
+    expect(kit.failure).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^A booking may still be opened/),
+    );
+  });
   it("tells someone who has left Trips that it is still open", async () => {
     for (const bookings of [[stay], [stay, dinner]]) {
       const kit = await shared(bookings);

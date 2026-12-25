@@ -42,6 +42,7 @@ export function TripPage({
   now,
   add,
   edit,
+  copy,
   book,
   leave,
 }: {
@@ -50,8 +51,10 @@ export function TripPage({
   /** The "Add bookings" menu; its choices are the same on every page. */
   add: ReactNode;
   edit: () => void;
+  /** Start another trip from this one. */
+  copy: () => void;
   /** Edit a booking, or add one on a day. */
-  book: (booking: { booking?: Reservation; day?: string }) => void;
+  book: (booking: { booking?: Reservation; day?: string; idea?: boolean }) => void;
   /** Go back to the list the trip was on, after deleting. */
   leave: (list: string) => void;
 }) {
@@ -125,6 +128,9 @@ export function TripPage({
               <DropdownMenuItem disabled={connection.disabled} onSelect={edit}>
                 Edit trip
               </DropdownMenuItem>
+              <DropdownMenuItem disabled={connection.disabled} onSelect={copy}>
+                Copy to a new trip
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!online} onSelect={() => setMapping(true)}>
                 Show on a map
               </DropdownMenuItem>
@@ -152,8 +158,8 @@ export function TripPage({
                 variant="destructive"
                 disabled={connection.disabled}
                 onSelect={() => {
-                  const undo = state.removeTrip(trip.id);
                   leave(viewHref(back));
+                  const undo = state.removeTrip(trip.id);
                   offerUndo(`Deleted '${trip.name}'`, trip.name, undo);
                 }}
               >
@@ -174,11 +180,9 @@ export function TripPage({
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}
         add={(day) => book({ day })}
+        addIdea={() => book({ idea: true })}
         disabled={connection.disabled}
-        write={(change) => {
-          const now = state.getSnapshot().trips.find(({ id }) => id === state.resolveId(trip.id));
-          state.edit(trip.id, { notes: change((now ?? trip).notes) });
-        }}
+        write={(change) => state.editWords(trip.id, change)}
       />
       {mapping && (
         <TripMap

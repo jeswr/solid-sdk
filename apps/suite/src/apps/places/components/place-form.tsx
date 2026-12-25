@@ -13,13 +13,13 @@ import {
   Textarea,
 } from "@jeswr/suite-ui";
 import { LocateFixed, MapPinned, Search } from "lucide-react";
-import { useId, useLayoutEffect, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { currentPosition } from "../lib/locate";
-import { type AddressMatch, lookup } from "../lib/lookup";
+import { type AddressMatch, lookup, matchTitle } from "../lib/lookup";
 import type { Position } from "../lib/map";
-import { formatPosition, parsePosition } from "../lib/position";
+import { formatPosition, isPositionText, nearestPlaces, parsePosition } from "../lib/position";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
 import { PlaceMap } from "./place-map";
 
@@ -30,10 +30,60 @@ type Fields = Pick<PlaceData, "name" | "category"> & {
 };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong. Try again.";
+const shortened = (text: string) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+/** How near, in metres, a place with the same name is taken to be the same place. */
+const SAME_PLACE = 75;
+const NO_LISTS: readonly string[] = [];
+const known = (snapshot: PlacesSnapshot, name: string, position: Position) =>
+  nearestPlaces(snapshot.places, position, SAME_PLACE).find(
+    ({ place }) => place.data.name.toLowerCase() === name.trim().toLowerCase(),
+  )?.place;
+
+/** What OpenStreetMap found, one to choose. */
+function Matches({
+  matches,
+  snapshot,
+  use,
+}: {
+  matches: readonly AddressMatch[];
+  snapshot: PlacesSnapshot;
+  use: (match: AddressMatch) => void;
+}) {
+  return (
+    <div>
+      <p role="status" className="pl-hint">
+        {matches.length === 0
+          ? "Nothing found. Try fewer words, such as the street and town."
+          : "Choose the right one. Results © OpenStreetMap contributors."}
+      </p>
+      {matches.length > 0 && (
+        <ul className="pl-matches" aria-label="Results">
+          {matches.map((match) => (
+            <li key={`${match.latitude},${match.longitude},${match.address}`}>
+              <Button type="button" variant="ghost" onClick={() => use(match)}>
+                <CategoryIcon category={match.category} />
+                <span className="pl-match">
+                  <strong>{matchTitle(match)}</strong>
+                  <span>{match.address}</span>
+                </span>
+                {known(snapshot, matchTitle(match), match) && (
+                  <span className="pl-muted">In your places</span>
+                )}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 type NewPlace = PlacePatch & Pick<PlaceData, "name" | "category" | "latitude" | "longitude">;
 /** What a new place's form held, as a record without empty fields. */
-export const placeFrom = ({ address, notes, ...data }: NewPlace, saved: boolean): PlaceData => ({
+export const placeFrom = (
+  { address, notes, lists, ...data }: NewPlace,
+  saved: boolean,
+): PlaceData => ({
   name: data.name,
   category: data.category,
   latitude: data.latitude,
@@ -41,17 +91,26 @@ export const placeFrom = ({ address, notes, ...data }: NewPlace, saved: boolean)
   saved,
   ...(address ? { address } : {}),
   ...(notes ? { notes } : {}),
+  ...(lists?.length ? { lists } : {}),
 });
+/** What is known of a new place already. */
+export interface PlaceStart {
+  position?: Position | undefined;
+  name?: string | undefined;
+  /** Words to search for. They are sent only when the person presses Search. */
+  query?: string | undefined;
+  notes?: string | undefined;
+  /** The lists it goes into. */
+  lists?: readonly string[] | undefined;
+}
 
-interface PlaceFormProps {
+interface PlaceFormProps extends PlaceStart {
   webId: string;
   snapshot: PlacesSnapshot;
   /** The place being changed; absent for a new one. */
   place?: PlaceData | undefined;
-  position?: Position | undefined;
-  /** What is known of a new place already. */
-  name?: string | undefined;
-  notes?: string | undefined;
+  /** Open a place that turns out to be there already. */
+  openPlace?: ((url: string) => void) | undefined;
   offline: boolean;
   submitLabel: string;
   submit: (data: NewPlace) => Promise<void>;
@@ -59,14 +118,21 @@ interface PlaceFormProps {
   /** Told whether closing the form would lose something. Must not change between renders. */
   onUnsaved: (unsaved: boolean) => void;
 }
-/** The fields of a new or existing place. `submit` receives only what is filled in. */
+/**
+ * The fields of a new or existing place. A new place starts with a search that fills them in; they
+ * show once there is a position, or when the person sets one in another way. `submit` receives
+ * only what is filled in.
+ */
 export function PlaceForm({
   webId,
   snapshot,
   place,
   position: initial,
   name: initialName = "",
+  query: sought = "",
   notes: initialNotes = "",
+  lists = NO_LISTS,
+  openPlace,
   offline,
   submitLabel,
   submit,
@@ -74,15 +140,23 @@ export function PlaceForm({
   onUnsaved,
 }: PlaceFormProps) {
   const id = useId();
+  const save = useRef<HTMLButtonElement>(null);
+  const ways = useRef<HTMLDivElement>(null);
+  // A native shell can't identify the app to these services, or ask for the location, yet.
+  const web = !isNativeApp();
   const [fields, setFields] = useState<Fields>({
-    name: place?.name ?? initialName,
+    name: place?.name ?? (initialName || (web ? "" : sought)),
     category: place?.category ?? "other",
     address: place?.address ?? "",
     notes: place?.notes ?? initialNotes,
     position: place ? { latitude: place.latitude, longitude: place.longitude } : initial,
   });
+  const adding = !place;
+  const [words, setWords] = useState(sought);
   const [picking, setPicking] = useState(false);
   const [pasted, setPasted] = useState("");
+  /** The other ways to set the position are in view. */
+  const [others, setOthers] = useState(adding && !web);
   // Every change makes another object.
   const [opened] = useState(fields);
   const dirty = fields !== opened || !!pasted;
@@ -99,28 +173,35 @@ export function PlaceForm({
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState<"locating" | "searching" | "saving" | null>(null);
   const [matches, setMatches] = useState<AddressMatch[] | null>(null);
-  // A native shell can't identify the app to these services, or ask for the location, yet.
-  const web = !isNativeApp();
+  /** The last result or link used. What it filled in gives way to the next; typed words stay. */
+  const filled = useRef<Partial<Fields>>({});
   const change = (next: Partial<Fields>) => setFields((before) => ({ ...before, ...next }));
   const { name, category, address, notes, position } = fields;
   const setPosition = (next: Position) => {
     change({ position: next });
     setProblem("");
   };
-  /** The link itself is never opened; only what it says is used. */
-  const paste = (text: string) => {
-    setPasted(text);
-    const parsed = parsePosition(text);
-    if (!("position" in parsed)) return;
-    setPosition(parsed.position);
-    const { name: called } = parsed;
-    if (called) setFields((before) => (before.name.trim() ? before : { ...before, name: called }));
+  const fill = (next: Partial<Fields>) => {
+    const last = filled.current;
+    filled.current = next;
+    setFields((before) => ({
+      ...before,
+      ...next,
+      name: !before.name.trim() || before.name === last.name ? (next.name ?? "") : before.name,
+      category:
+        next.category && (before.category === "other" || before.category === last.category)
+          ? next.category
+          : before.category,
+      address: next.address ?? (before.address === (last.address ?? "") ? "" : before.address),
+    }));
+    setMatches(null);
+    setProblem("");
   };
   const markers = useMemo(() => {
-    const others = place ? [] : snapshot.places.map(placeMarker);
+    const rest = place ? [] : snapshot.places.map(placeMarker);
     return position
       ? [
-          ...others,
+          ...rest,
           {
             id: "new",
             name: name.trim() || "New place",
@@ -128,7 +209,7 @@ export function PlaceForm({
             icon: <CategoryIcon category={category} size={16} />,
           },
         ]
-      : others;
+      : rest;
   }, [snapshot.places, place, position, name, category]);
   const run = async (kind: "locating" | "searching", work: () => Promise<void>) => {
     setBusy(kind);
@@ -138,21 +219,188 @@ export function PlaceForm({
       await work();
     } catch (error) {
       setProblem(message(error));
+      // Whatever went wrong, the place can still be added by hand.
+      if (adding) setOthers(true);
     } finally {
       setBusy(null);
     }
   };
-  const use = (match: AddressMatch) => {
-    setFields((before) => ({
-      ...before,
+  const use = (match: AddressMatch) =>
+    fill({
       position: { latitude: match.latitude, longitude: match.longitude },
+      name: matchTitle(match),
       address: match.address,
-      name: before.name.trim() ? before.name : match.name,
-      category: before.category === "other" ? match.category : before.category,
-    }));
-    setMatches(null);
+      category: match.category,
+    });
+  const find = (text: string) =>
+    void run("searching", async () => {
+      try {
+        const found = await lookup.search(text);
+        const [only, ...rest] = found;
+        if (only && !rest.length) use(only);
+        else setMatches(found);
+      } catch (error) {
+        // The words are most likely what the place is called.
+        if (adding && !name.trim()) fill({ name: text });
+        throw error;
+      }
+    });
+  /** Links and coordinates are read here and never sent. Returns whether the text was one. */
+  /** The position came from the words in the search field, so it goes when they are others. */
+  const fromWords = useRef<Position>(undefined);
+  const forget = () => {
+    const read = fromWords.current;
+    if (read) setFields((now) => (now.position === read ? { ...now, position: undefined } : now));
+    fromWords.current = undefined;
+  };
+  const readPosition = (text: string, complain: boolean) => {
+    // A space at the end changes nothing.
+    if (!complain && fromWords.current && text.trim() === words.trim()) return true;
+    // "24 7" may yet become the name of a gym, so two bare numbers wait for Enter or Search.
+    if (!isPositionText(text) || (!complain && /^\s*[+-]?\d+\s+[+-]?\d+\s*$/.test(text))) {
+      forget();
+      return false;
+    }
+    const parsed = parsePosition(text);
+    if ("position" in parsed) {
+      fromWords.current = parsed.position;
+      fill({ position: parsed.position, ...(parsed.name ? { name: parsed.name } : {}) });
+    } else {
+      forget();
+      if (complain) setProblem(parsed.problem);
+    }
+    return true;
+  };
+  const search = () => {
+    const text = words.trim();
+    if (busy || readPosition(text, true)) return;
+    if (!text) setProblem("Type the name of a place, or an address.");
+    else if (!offline) find(text);
   };
   const query = address.trim() || name.trim();
+  const ready = !adding || others || !!position;
+  const twin = adding && position ? known(snapshot, name, position) : undefined;
+  const findAddress = web && position && !address.trim() && (
+    <>
+      <div className="pl-actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={offline || !!busy}
+          aria-describedby={`${id}-reverse`}
+          onClick={() =>
+            void run("searching", async () => {
+              const found = await lookup.at(position);
+              if (!found) throw new Error("OpenStreetMap has no address for this position.");
+              // The person chose the position, so only the words are taken.
+              change({ address: found.address });
+            })
+          }
+        >
+          Find the address of this position
+        </Button>
+      </div>
+      <p id={`${id}-reverse`} className="pl-hint">
+        Sends this position to OpenStreetMap’s search, and nothing else.
+      </p>
+    </>
+  );
+  const where = (
+    <fieldset className="pl-field">
+      <legend className={position || others ? undefined : "sr-only"}>Position</legend>
+      {picking && (
+        <p className="pl-hint">
+          Click the map where the place is, or move the map and use its middle.
+        </p>
+      )}
+      {(picking || position) && (
+        <PlaceMap
+          webId={webId}
+          label={picking ? "Pick a position" : "Chosen position"}
+          markers={picking ? markers : markers.filter(({ id: marker }) => marker === "new")}
+          selected={position && "new"}
+          onPick={picking ? setPosition : undefined}
+          embedded
+        />
+      )}
+      {position ? (
+        <p className="pl-hint">{formatPosition(position)}</p>
+      ) : (
+        others && <p className="pl-hint">Not set yet</p>
+      )}
+      {others ? (
+        <>
+          <div className="pl-actions" ref={ways}>
+            {web && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!!busy}
+                onClick={() =>
+                  void run("locating", async () => setPosition(await currentPosition()))
+                }
+              >
+                <LocateFixed size={16} aria-hidden="true" />
+                {busy === "locating" ? "Finding you…" : "Use my location"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-pressed={picking}
+              onClick={() => setPicking((value) => !value)}
+            >
+              <MapPinned size={16} aria-hidden="true" />
+              {picking ? "Done picking" : "Pick on the map"}
+            </Button>
+          </div>
+          <Label htmlFor={`${id}-paste`}>Or paste coordinates or a map link</Label>
+          <Input
+            id={`${id}-paste`}
+            value={pasted}
+            placeholder="51.0543, 3.7205"
+            autoComplete="off"
+            onChange={(event) => {
+              setPasted(event.target.value);
+              const parsed = parsePosition(event.target.value);
+              if ("position" in parsed) setPosition(parsed.position);
+            }}
+            onBlur={() => {
+              const parsed = parsePosition(pasted);
+              if (pasted.trim() && "problem" in parsed) setProblem(parsed.problem);
+            }}
+          />
+        </>
+      ) : (
+        <div>
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="pl-quiet"
+            onClick={() => {
+              setOthers(true);
+              // What was typed to find it is most likely what it is called.
+              const typed = words.trim();
+              if (typed && !name.trim() && !isPositionText(typed)) change({ name: typed });
+              // This button goes; the first of the other ways takes its place.
+              setTimeout(() => ways.current?.querySelector("button")?.focus());
+            }}
+          >
+            Set the position another way
+          </Button>
+        </div>
+      )}
+    </fieldset>
+  );
+  const alert = problem && (
+    <p role="alert" className="pl-problem">
+      {problem}
+    </p>
+  );
   return (
     <form
       className="pl-form"
@@ -160,12 +408,13 @@ export function PlaceForm({
         event.preventDefault();
         // A dialog's form is inside the page's tree; its submission is its own.
         event.stopPropagation();
-        if (!position) {
-          setProblem(
-            "Choose where this place is: look up its address, or use one of the options below it.",
+        if (!name.trim()) return setProblem("Give the place a name.");
+        if (!position)
+          return setProblem(
+            web && adding
+              ? "Choose where this place is: search for it, or use one of the other ways."
+              : "Choose where this place is: pick it on the map, or paste its coordinates.",
           );
-          return;
-        }
         setBusy("saving");
         await submit({
           name: name.trim(),
@@ -174,214 +423,166 @@ export function PlaceForm({
           notes: notes.trim() || undefined,
           latitude: position.latitude,
           longitude: position.longitude,
+          ...(lists.length ? { lists: [...lists] } : {}),
         });
         setBusy(null);
       }}
     >
-      <div className="pl-field">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          required
-          maxLength={256}
-          autoComplete="off"
-          aria-describedby={place ? undefined : `${id}-quick`}
-          onChange={(event) => change({ name: event.target.value })}
-          // Anyone adding a place pastes its link in the first field they see.
-          onPaste={(event) => {
-            const text = event.clipboardData.getData("text");
-            if (!/https?:\/\/|^\s*geo:/i.test(text)) return;
-            event.preventDefault();
-            paste(text);
-            const parsed = parsePosition(text);
-            if ("problem" in parsed) setProblem(parsed.problem);
-          }}
-        />
-        {!place && (
-          <p id={`${id}-quick`} className="pl-hint">
-            Type a name, or paste a map link here.
-          </p>
-        )}
-      </div>
-      <div className="pl-field">
-        <Label htmlFor={`${id}-category`}>Category</Label>
-        <CategorySelect
-          id={`${id}-category`}
-          value={category}
-          change={(next) => change({ category: next })}
-        />
-      </div>
-      <div className="pl-field">
-        <Label htmlFor={`${id}-address`}>Address</Label>
-        <Textarea
-          id={`${id}-address`}
-          value={address}
-          maxLength={1000}
-          rows={2}
-          onChange={(event) => change({ address: event.target.value })}
-        />
-        {web && (
-          <>
-            <div className="pl-actions">
-              {(query || !position) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={offline || !!busy || !query}
-                  aria-describedby={`${id}-lookup`}
-                  onClick={() =>
-                    void run("searching", async () => {
-                      const found = await lookup.search(query);
-                      const [only, ...others] = found;
-                      if (only && !others.length) use(only);
-                      else setMatches(found);
-                    })
-                  }
-                >
-                  <Search size={16} aria-hidden="true" />
-                  {busy === "searching" ? "Looking…" : "Look up address"}
-                </Button>
-              )}
-              {position && !address.trim() && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={offline || !!busy}
-                  aria-describedby={`${id}-lookup`}
-                  onClick={() =>
-                    void run("searching", async () => {
-                      const found = await lookup.at(position);
-                      if (!found)
-                        throw new Error("OpenStreetMap has no address for this position.");
-                      // The person chose the position, so only the words are taken.
-                      change({ address: found.address });
-                    })
-                  }
-                >
-                  Find the address of this position
-                </Button>
-              )}
-            </div>
-            <p id={`${id}-lookup`} className="pl-hint">
-              Sends{" "}
-              {query && !(position && !address.trim())
-                ? `“${query.length > 60 ? `${query.slice(0, 60)}…` : query}”`
-                : "what you look up"}{" "}
-              to OpenStreetMap’s search, and nothing else.
-            </p>
-          </>
-        )}
-        {matches && (
-          <div role="status">
-            {matches.length === 0 ? (
-              <p className="pl-hint">
-                Nothing found. Try a shorter address, such as the street and town.
-              </p>
-            ) : (
-              <>
-                <p className="pl-hint">
-                  Choose the right one. Results © OpenStreetMap contributors.
-                </p>
-                <ul className="pl-matches">
-                  {matches.map((match) => (
-                    <li key={`${match.latitude},${match.longitude},${match.address}`}>
-                      <Button type="button" variant="ghost" onClick={() => use(match)}>
-                        {match.address}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-      <fieldset className="pl-field">
-        <legend>Position</legend>
-        <p className={position ? undefined : "pl-hint"}>
-          {position ? formatPosition(position) : "Not set yet"}
-        </p>
-        <div className="pl-actions">
-          {web && (
+      {adding && web && (
+        <div className="pl-field">
+          <Label htmlFor={`${id}-search`}>Search for a place or address</Label>
+          <div className="pl-search">
+            <Input
+              id={`${id}-search`}
+              type="search"
+              enterKeyHint="search"
+              value={words}
+              maxLength={4096}
+              autoComplete="off"
+              aria-describedby={`${id}-lookup`}
+              onChange={(event) => {
+                setWords(event.target.value);
+                setProblem("");
+                readPosition(event.target.value, false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                // Not the form's own answer to Enter, which is to save.
+                event.preventDefault();
+                search();
+              }}
+            />
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              disabled={!!busy}
-              onClick={() => void run("locating", async () => setPosition(await currentPosition()))}
+              disabled={!!busy || (offline && !isPositionText(words))}
+              onClick={search}
             >
-              <LocateFixed size={16} aria-hidden="true" />
-              {busy === "locating" ? "Finding you…" : "Use my location"}
+              <Search size={16} aria-hidden="true" />
+              {busy === "searching" ? "Searching…" : "Search"}
             </Button>
+          </div>
+          <p id={`${id}-lookup`} className="pl-hint">
+            {offline
+              ? "You’re offline, so there is no search. You can set the position another way."
+              : isPositionText(words)
+                ? "Read on this device. It isn’t sent anywhere."
+                : `Sends ${words.trim() ? `“${shortened(words.trim())}”` : "what you search for"} to OpenStreetMap’s search, and nothing else.`}
+          </p>
+          {!ready && alert}
+          {matches && (
+            <Matches
+              matches={matches}
+              snapshot={snapshot}
+              use={(match) => {
+                use(match);
+                // The person has decided, so what is left is to save.
+                setTimeout(() => save.current?.focus({ preventScroll: true }));
+              }}
+            />
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-pressed={picking}
-            onClick={() => setPicking((value) => !value)}
-          >
-            <MapPinned size={16} aria-hidden="true" />
-            {picking ? "Done picking" : "Pick on the map"}
-          </Button>
         </div>
-        <Label htmlFor={`${id}-paste`}>Or paste coordinates or a map link</Label>
-        <Input
-          id={`${id}-paste`}
-          value={pasted}
-          placeholder="51.0543, 3.7205"
-          autoComplete="off"
-          onChange={(event) => paste(event.target.value)}
-          onBlur={() => {
-            const parsed = parsePosition(pasted);
-            if (pasted.trim() && "problem" in parsed) setProblem(parsed.problem);
-          }}
-        />
-        {problem && (
-          <p role="alert" className="pl-problem">
-            {problem}
-          </p>
-        )}
-        {picking && (
-          <p className="pl-hint">
-            Click the map where the place is, or move the map and use its middle.
-          </p>
-        )}
-        {(picking || position) && (
-          <PlaceMap
-            webId={webId}
-            label={picking ? "Pick a position" : "Chosen position"}
-            markers={picking ? markers : markers.filter(({ id: marker }) => marker === "new")}
-            selected={position && "new"}
-            onPick={picking ? setPosition : undefined}
-            embedded
-          />
-        )}
-      </fieldset>
-      <div className="pl-field">
-        <Label htmlFor={`${id}-notes`}>Notes</Label>
-        <Textarea
-          id={`${id}-notes`}
-          value={notes}
-          rows={2}
-          maxLength={10000}
-          aria-describedby={`${id}-tags`}
-          onChange={(event) => change({ notes: event.target.value })}
-        />
-        <p id={`${id}-tags`} className="pl-hint">
-          A word that starts with #, such as #holiday, is a tag you can filter by.
-        </p>
-      </div>
+      )}
+      {adding && where}
+      {ready && (
+        <>
+          <div className="pl-field">
+            <Label htmlFor={`${id}-name`}>Name</Label>
+            <Input
+              id={`${id}-name`}
+              value={name}
+              required
+              maxLength={256}
+              autoComplete="off"
+              onChange={(event) => change({ name: event.target.value })}
+            />
+            {twin && (
+              <p role="status" className="pl-hint">
+                You already have “{twin.data.name}” here.{" "}
+                {openPlace && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="pl-quiet"
+                    onClick={() => openPlace(twin.url)}
+                  >
+                    Open it
+                  </Button>
+                )}
+              </p>
+            )}
+          </div>
+          <div className="pl-field">
+            <Label htmlFor={`${id}-category`}>Category</Label>
+            <CategorySelect
+              id={`${id}-category`}
+              value={category}
+              change={(next) => change({ category: next })}
+            />
+          </div>
+          <div className="pl-field">
+            <Label htmlFor={`${id}-address`}>Address</Label>
+            <Textarea
+              id={`${id}-address`}
+              value={address}
+              maxLength={1000}
+              rows={2}
+              onChange={(event) => change({ address: event.target.value })}
+            />
+            {!adding && web && !!address.trim() && (
+              <>
+                <div className="pl-actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={offline || !!busy}
+                    aria-describedby={`${id}-address-lookup`}
+                    onClick={() => find(query)}
+                  >
+                    <Search size={16} aria-hidden="true" />
+                    {busy === "searching" ? "Looking…" : "Look up address"}
+                  </Button>
+                </div>
+                <p id={`${id}-address-lookup`} className="pl-hint">
+                  Sends “{shortened(query)}” to OpenStreetMap’s search, and nothing else. The place
+                  moves to what you choose.
+                </p>
+              </>
+            )}
+            {!adding && matches && <Matches matches={matches} snapshot={snapshot} use={use} />}
+            {findAddress}
+          </div>
+          {!adding && where}
+          <div className="pl-field">
+            <Label htmlFor={`${id}-notes`}>Notes</Label>
+            <Textarea
+              id={`${id}-notes`}
+              data-notes=""
+              value={notes}
+              rows={2}
+              maxLength={10000}
+              onChange={(event) => change({ notes: event.target.value })}
+            />
+          </div>
+          {lists.length > 0 && (
+            <p className="pl-hint">
+              It goes into your {lists.length === 1 ? "list" : "lists"}{" "}
+              {lists.map((list) => `“${list}”`).join(", ")}.
+            </p>
+          )}
+          {alert}
+        </>
+      )}
       <div className="pl-form-end">
         <Button type="button" variant="outline" onClick={cancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={offline || !!busy || !name.trim()}>
-          {busy === "saving" ? "Saving…" : submitLabel}
-        </Button>
+        {ready && (
+          <Button ref={save} type="submit" disabled={offline || !!busy}>
+            {busy === "saving" ? "Saving…" : submitLabel}
+          </Button>
+        )}
       </div>
     </form>
   );

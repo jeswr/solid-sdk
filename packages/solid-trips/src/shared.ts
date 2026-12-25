@@ -38,10 +38,10 @@ async function read(fetch: typeof globalThis.fetch, url: string, signal: AbortSi
   return dataset;
 }
 /** Text of a length that can be shown. */
-function clipped<T extends object>(record: T, long?: string): T {
+function clipped<T extends object>(record: T, ...long: string[]): T {
   return Object.fromEntries(
     Object.entries(record).map(([field, value]) => {
-      const most = field === long ? LONG : SHORT;
+      const most = long.includes(field) ? LONG : SHORT;
       return [
         field,
         typeof value === "string" && field !== "id" && value.length > most
@@ -95,7 +95,7 @@ export async function readSharedTrip(
         }).find(({ id }) => id === `${document}#it`);
         if (!found) throw new TypeError("No booking");
         // Its own warning is passed on. Its word that it is right is not.
-        const { origin: _origin, source: _source, trust, ...rest } = clipped(found);
+        const { origin: _origin, source: _source, trust, ...rest } = clipped(found, "notes");
         bookings.push({ ...rest, ...(trust === "unverified" && { trust }) });
       } catch (error) {
         signal?.throwIfAborted();
@@ -107,7 +107,7 @@ export async function readSharedTrip(
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, asked.length) }, worker));
   const order = new Map(asked.map((document, at) => [document, at]));
   return {
-    trip: clipped(trip, "notes"),
+    trip: clipped(trip, "notes", "checklist"),
     bookings: bookings.sort((a, b) => a.id.localeCompare(b.id)),
     unread: unread.sort((a, b) => (order.get(a.url) ?? 0) - (order.get(b.url) ?? 0)),
     elsewhere: new Set(trip.reservations).size - asked.length,

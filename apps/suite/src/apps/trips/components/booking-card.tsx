@@ -4,8 +4,10 @@ import { bookingName, type Reservation, type TripMoment } from "@jeswr/solid-tri
 import { toast } from "@jeswr/suite-ui";
 import { Bus, Car, Copy, Hotel, MapPin, Plane, Ticket, TrainFront, Utensils } from "lucide-react";
 import type { ReactNode } from "react";
+import { plainTextLinks } from "@/lib/plain-text-links";
 import { endpoint, kindLabels } from "../lib/booking-form";
 import { placeOf } from "../lib/calendar-entries";
+import { money } from "../lib/cost";
 import { changesClocks, clock, daysLater, duration, nights, shortDay } from "../lib/when";
 
 export const kindIcons = {
@@ -174,6 +176,13 @@ export function BookingCard({
           <p>Booked under {item.underName}</p>
         )}
         {!brief && item.reservationNumber && <Confirmation value={item.reservationNumber} />}
+        {!brief && item.price !== undefined && item.currency && (
+          <p>
+            <span className="sr-only">Costs </span>
+            {money(item.price, item.currency)}
+          </p>
+        )}
+        {!brief && item.notes && <p className="tr-booking-notes">{plainTextLinks(item.notes)}</p>}
       </div>
       {!brief && actions}
     </article>

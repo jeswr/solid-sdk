@@ -7,6 +7,7 @@ export {
   buildReservation,
   entities,
   isAllDay,
+  isPrice,
   type ParseReservationsOptions,
   parseReservations,
   parseReservationTime,

@@ -62,7 +62,11 @@ test("a trip shared to view opens with its bookings for that person until access
   await people.fill(bob.person.webId);
   await people.press("Enter");
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  const row = dialog.getByRole("listitem").filter({ hasText: bob.person.name });
+  // Not the message that says access was removed, which names them too.
+  const row = dialog
+    .getByRole("region", { name: "People with access" })
+    .getByRole("listitem")
+    .filter({ hasText: bob.person.name });
   await expect(row.getByRole("combobox")).toContainText("Viewer");
   await dialog.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();

@@ -18,6 +18,8 @@ export interface Trip {
   endDate: string;
   destination?: string | undefined;
   notes?: string | undefined;
+  /** Things to pack or do, as Markdown task lines: "- [ ] Passport". */
+  checklist?: string | undefined;
   cover?: string | undefined;
   reservations: string[];
   created?: string | undefined;
@@ -44,6 +46,11 @@ export interface ReservationInput {
   start?: string | undefined;
   end?: string | undefined;
   modified?: string | undefined;
+  notes?: string | undefined;
+  /** What the whole booking costs. Always with a `currency`. */
+  price?: number | undefined;
+  /** An ISO 4217 code, such as "EUR". */
+  currency?: string | undefined;
   source?: string | undefined;
   trust?: "verified" | "unverified" | undefined;
 }

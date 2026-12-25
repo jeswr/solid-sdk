@@ -88,16 +88,16 @@ it("shows every day before the trip and after it", async () => {
   }
 });
 it("ticks, adds and removes what to pack without touching the other notes", async () => {
-  let notes = trip.notes;
+  let words: Pick<Trip, "notes" | "checklist"> = trip;
   function Editable() {
-    const [value, setValue] = useState(trip.notes);
-    notes = value;
+    const [value, setValue] = useState<typeof words>(trip);
+    words = value;
     return (
       <Itinerary
-        trip={{ ...trip, notes: value }}
+        trip={{ ...trip, ...value }}
         bookings={[]}
         now={now}
-        write={(change) => setValue(change(value))}
+        write={(change) => setValue(change({ ...trip, ...value }))}
       />
     );
   }
@@ -111,9 +111,13 @@ it("ticks, adds and removes what to pack without touching the other notes", asyn
   const paste = new Event("paste", { bubbles: true, cancelable: true });
   Object.assign(paste, { clipboardData: { getData: () => "Socks\nHat" } });
   await act(() => input.dispatchEvent(paste));
-  expect(notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat");
+  // This list is kept among the notes, and stays there.
+  expect(words.notes).toBe(
+    "Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Socks\n- [ ] Hat",
+  );
+  expect(words.checklist).toBeUndefined();
   await act(() => list.querySelector<HTMLButtonElement>('[aria-label="Remove Socks"]')?.click());
-  expect(notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Hat");
+  expect(words.notes).toBe("Bring cash\n\n- [x] Passport\n- [x] Charger\n- [ ] Hat");
 });
 it("lets a reader see the packing list and not change it", async () => {
   await show([flight]);
@@ -121,4 +125,42 @@ it("lets a reader see the packing list and not change it", async () => {
   expect(list.textContent).toContain("Passport");
   expect(list.querySelector("form")).toBeNull();
   expect(list.querySelector('[role="checkbox"]')?.hasAttribute("disabled")).toBe(true);
+});
+it("adds up what the trip costs, each currency by itself", async () => {
+  const priced = (item: Reservation, price: number, currency: string) => ({
+    ...item,
+    price,
+    currency,
+  });
+  await show([flight, hotel, dinner]);
+  expect(host.querySelector(".tr-cost")).toBeNull();
+  await show([
+    priced(flight, 120.1, "EUR"),
+    priced(hotel, 200.2, "EUR"),
+    priced(late, 30, "GBP"),
+    dinner,
+  ]);
+  const cost = host.querySelector(".tr-cost")?.textContent;
+  expect(cost).toMatch(/^Cost so far .*320\.30.* \+ .*30 for 3 of 4 bookings$/);
+});
+it("shows a booking's cost and notes, and what has no date yet with a way to add more", async () => {
+  const idea: Reservation = {
+    id: "h",
+    kind: "EventReservation",
+    title: "Tile museum",
+    price: 8,
+    currency: "EUR",
+    notes: "Free on Sundays: https://example.org/tiles",
+  };
+  let added = 0;
+  await show([idea], now, { addIdea: () => added++ });
+  const undated = host.querySelector('[aria-label="No date yet"]') as HTMLElement;
+  expect(undated.textContent).toContain("€8");
+  expect(undated.querySelector("a[href='https://example.org/tiles']")).not.toBeNull();
+  await act(() =>
+    undated
+      .querySelector<HTMLButtonElement>('[aria-label="Add something without a date"]')
+      ?.click(),
+  );
+  expect(added).toBe(1);
 });

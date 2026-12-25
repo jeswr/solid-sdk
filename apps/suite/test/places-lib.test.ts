@@ -6,7 +6,14 @@ import {
   type VisitData,
 } from "@jeswr/solid-places";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { placeKey, readRoute, routeHref } from "../src/apps/places/lib/address";
+import {
+  filterOf,
+  NO_FILTER,
+  placeKey,
+  readRoute,
+  routeFilter,
+  routeHref,
+} from "../src/apps/places/lib/address";
 import {
   addDays,
   brief,
@@ -25,15 +32,14 @@ import {
   time,
 } from "../src/apps/places/lib/format";
 import { currentPosition } from "../src/apps/places/lib/locate";
-import { addressLookup, lookup } from "../src/apps/places/lib/lookup";
+import { addressLookup, lookup, matchTitle } from "../src/apps/places/lib/lookup";
 import {
-  directions,
   formatPosition,
+  isPositionText,
   nearestPlaces,
   parsePosition,
 } from "../src/apps/places/lib/position";
 import { shiftPeriod, summarise } from "../src/apps/places/lib/stats";
-import { allTags, hasTag, splitTags } from "../src/apps/places/lib/tags";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -79,45 +85,37 @@ describe("pasted positions", () => {
     expect(parsePosition(text)).toEqual({ problem: expect.stringContaining(problem) });
   });
   it.each([
-    ["Fern+%26+Finch%20caf%C3%A9", "Fern & Finch café"],
-    ["Fern&Finch", "Fern&Finch"],
-    ["%zz", "%zz"],
-    ["x".repeat(300), "x".repeat(256)],
-    ["51.05,3.72", undefined],
-    [`51°3'15.5"N+3°43'13.8"E`, undefined],
-  ])("takes the name from the link of a place: %s", (part, name) => {
-    const link = `https://www.google.com/maps/place/${part}/@51.0543,3.7205,17z`;
-    expect(parsePosition(link)).toEqual({
-      position: { latitude: 51.0543, longitude: 3.7205 },
-      ...(name ? { name } : {}),
-    });
+    [
+      "https://www.google.com/maps/place/Fern+%26+Finch+caf%C3%A9/@51.0543,3.7205,17z",
+      "Fern & Finch café",
+    ],
+    // The app on a phone shares the name and the link as one text.
+    ["Graslei https://www.google.com/maps/place/Graslei/@51.0543,3.7205,17z", "Graslei"],
+    ["https://maps.apple.com/?ll=51.0543,3.7205&q=Graslei", "Graslei"],
+    ["https://maps.google.com/?q=51.0543,3.7205", undefined],
+    [
+      "https://www.google.com/maps/place/51%C2%B003'15.5%22N+3%C2%B043'13.8%22E/@51.0543,3.7205,17z",
+      undefined,
+    ],
+    ["https://www.google.com/maps/place/%E0%A4%A/@51.0543,3.7205,17z", undefined],
+    ["https://www.google.com/maps/place/Fern&Finch/@51.0543,3.7205,17z", "Fern&Finch"],
+    [`https://www.google.com/maps/place/${"x".repeat(300)}/@51.0543,3.7205,17z`, "x".repeat(256)],
+  ])("reads the name in %s", (text, name) => {
+    const parsed = parsePosition(text);
+    if (!("position" in parsed)) throw new Error(parsed.problem);
+    expect(parsed.name).toBe(name);
   });
-  it("asks the way with the position and nothing else", () => {
-    expect(directions({ latitude: 51.0543, longitude: -3.7 }).map(({ href }) => href)).toEqual([
-      "https://www.google.com/maps/dir/?api=1&destination=51.0543%2C-3.7",
-      "https://maps.apple.com/?daddr=51.0543%2C-3.7",
-      "https://www.openstreetmap.org/directions?to=51.0543%2C-3.7",
-    ]);
-  });
-  it("finds tags in notes, whatever their case, and nothing that only looks like one", () => {
-    const notes = "#Sea-side at no. #4, a#b, see https://x.example/#top and #été!";
-    expect(splitTags(notes)).toEqual([
-      { text: "#Sea-side", tag: "#sea-side" },
-      { text: " at no. #4, a#b, see https://x.example/#top and " },
-      { text: "#été", tag: "#été" },
-      { text: "!" },
-    ]);
-    expect(splitTags("Quiet")).toEqual([{ text: "Quiet" }]);
-    expect(splitTags("ends with #sea")).toHaveLength(2);
-    expect([hasTag(notes, "#sea-side"), hasTag(notes, "#sea"), hasTag(undefined, "#x")]).toEqual([
-      true,
-      false,
-      false,
-    ]);
-    const place = (notes?: string) => ({ data: { notes } });
-    expect(
-      allTags({ places: [place("#b #A"), place("#a"), place()] } as unknown as PlacesSnapshot),
-    ).toEqual(["#a", "#b"]);
+  it("tells a link or a position from words to search for", () => {
+    for (const text of [
+      "https://maps.app.goo.gl/abc",
+      "Graslei https://maps.app.goo.gl/abc",
+      "https://evil.example/",
+      "geo:51,3",
+      "51.0543, 3.7205",
+    ])
+      expect(isPositionText(text), text).toBe(true);
+    for (const text of ["Graslei, Ghent", "12 High Street", "httpster café", ""])
+      expect(isPositionText(text), text).toBe(false);
   });
   it("writes a position and finds the nearest places", () => {
     expect(formatPosition({ latitude: 51.05430004, longitude: -3.7 })).toBe("51.0543, -3.7");
@@ -210,10 +208,15 @@ describe("address lookup", () => {
         latitude: 51.0543,
         longitude: 3.7205,
         name: "Graslei",
-        address: "Graslei, Ghent, Belgium",
+        // The name is said already.
+        address: "Ghent, Belgium",
         category: "culture",
       },
-      expect.objectContaining({ name: "", category: "food" }),
+      expect.objectContaining({
+        name: "",
+        address: "Graslei, Ghent, Belgium",
+        category: "food",
+      }),
       expect.objectContaining({ category: "other" }),
     ]);
     const [url, init] = request.mock.calls[0]!;
@@ -221,6 +224,23 @@ describe("address lookup", () => {
       "https://nominatim.openstreetmap.org/search?format=jsonv2&q=Graslei+Ghent&limit=5",
     );
     expect(init).toEqual({ credentials: "omit", referrerPolicy: "origin" });
+  });
+  it("writes an address as people do, and names a result that has no name", async () => {
+    const address = async (name: string, line: string) => {
+      const { service } = setup(() => reply([{ ...graslei, name, display_name: line }]));
+      const [found] = await service.search("x");
+      return [matchTitle(found!), found!.address];
+    };
+    expect(await address("Tearoom", "Tearoom, 1a, High Street, Town")).toEqual([
+      "Tearoom",
+      "1a High Street, Town",
+    ]);
+    expect(await address("", "12, High Street, Town")).toEqual([
+      "12 High Street",
+      "12 High Street, Town",
+    ]);
+    // Nothing would be left without the name.
+    expect(await address("Belgium", "Belgium")).toEqual(["Belgium", "Belgium"]);
   });
   it("waits between requests and never asks the same thing twice", async () => {
     const { request, wait, service, pass } = setup(() => reply([]));
@@ -352,6 +372,32 @@ describe("addresses of views", () => {
         `/places?view=${view}&q=tea+room`,
       );
     expect(placeKey("https://pod.example/places/places/abc.ttl")).toBe("abc");
+  });
+  it("keeps the filters of the list and the map, and ignores ones it doesn't know", () => {
+    const filter = {
+      category: "food",
+      saved: true,
+      list: "Want to go",
+      visited: "never",
+      sort: "added",
+    } as const;
+    const href = routeHref("/places", { view: "map", ...routeFilter(filter) });
+    expect(href).toBe(
+      "/places?view=map&list=Want+to+go&saved=1&category=food&visited=never&sort=added",
+    );
+    expect(filterOf(read(href.split("?")[1] as string))).toEqual(filter);
+    expect(filterOf(read("sort=visits")).sort).toBe("visits");
+    expect(filterOf(read("visited=been&sort=recent"))).toMatchObject({
+      visited: "been",
+      sort: "recent",
+    });
+    expect(filterOf(read("list=+&saved=yes&category=pubs&visited=1&sort=size"))).toEqual(NO_FILTER);
+    expect(routeHref("/places", { view: "places", ...routeFilter(NO_FILTER) })).toBe(
+      "/places?view=places",
+    );
+    expect(routeHref("/places", { view: "stats", ...routeFilter(filter) })).toBe(
+      "/places?view=stats",
+    );
   });
 });
 

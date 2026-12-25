@@ -91,6 +91,31 @@ function setup(overrides: Partial<Record<keyof TripsStore, unknown>> = {}) {
   return { state, store, failure, linked, booking };
 }
 
+describe("a form that is open while the trip changes elsewhere", () => {
+  // The packing list was left out, so a form saved its older list over things ticked off since.
+  it.each([
+    "notes",
+    "checklist",
+    "cover",
+    "destination",
+  ] as const)("refuses to save over newer %s", async (field) => {
+    const { state } = setup({
+      load: vi.fn(async () => ({
+        trips: [{ ...a, [field]: "- [x] Passport" }, b],
+        reservations: [manual, mail, duplicate, other],
+      })),
+      updateReservation: vi.fn(async () => {
+        throw new BookingChangedError();
+      }),
+    });
+    const opened = state.version(a.id);
+    expect(state.refusal(a.id, opened)).toBeUndefined();
+    state.editBooking(manual.id, { ...bookingInput(manual), title: "Opera" });
+    await settle();
+    expect(state.refusal(a.id, opened)).toBe("changed");
+    expect(state.refusal(b.id, opened)).toBeUndefined();
+  });
+});
 describe("editing a booking", () => {
   it("shows the change at once and keeps what the store returns", async () => {
     const { state, store, booking, failure } = setup();

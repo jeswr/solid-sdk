@@ -24,6 +24,7 @@ test("a new account logs its first visit, and is warned about nothing", async ({
   await visit.getByLabel("Add the leaving time later").click();
   await visit.getByRole("button", { name: "Add the place you visited" }).click();
   const add = page.getByRole("dialog", { name: "New place" });
+  await add.getByRole("button", { name: "Set the position another way" }).click();
   await add.getByLabel("Name", { exact: true }).fill("The orchard");
   await add.getByLabel("Or paste coordinates or a map link").fill("51.5, -0.1");
   await add.getByRole("button", { name: "Save place" }).click();
@@ -66,4 +67,26 @@ test("a renamed place stays one place when its file is imported again", async ({
   await bring();
   await expect(rows(page).getByRole("button", { name: "Our bothy" })).toHaveCount(1);
   await expect(rows(page).getByRole("button", { name: "Heath bothy" })).toHaveCount(0);
+});
+
+test("a place in two of Google's lists is one place in both", async ({ page }) => {
+  for (const name of ["Want to go", "Favourites"]) {
+    await page.goto("/places?view=import");
+    await page.getByLabel("File to import").setInputFiles({
+      name: `${name}.csv`,
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        'Title,Note,URL\nSeal rock,,"https://www.google.com/maps/search/52.31,1.61"\n',
+      ),
+    });
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Imported" })).toBeVisible();
+    await settled(page);
+  }
+  await page.goto("/places?view=places");
+  for (const list of ["Want to go", "Favourites"]) {
+    await page.getByLabel("Filter by list").click();
+    await page.getByRole("option", { name: list }).click();
+    await expect(rows(page).getByRole("button", { name: "Seal rock" })).toHaveCount(1);
+  }
 });
