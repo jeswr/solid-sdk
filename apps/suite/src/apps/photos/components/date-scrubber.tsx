@@ -5,6 +5,7 @@ import {
   type PointerEvent,
   type RefObject,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -73,6 +74,24 @@ function Rail(props: ScrubberProps) {
   const current = sectionAt(flow, Math.max(0, top * drift + lead));
   const startOf = (section: FlowSection) =>
     Math.min(reach, Math.max(0, (section.top + 4 - lead) / drift + 1));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the layout and the window's height move the years, not each scroll
+  const years = useMemo(() => {
+    // A year is marked where it begins, unless the one before it would be underneath.
+    let marked = -1;
+    let year = "";
+    return flow.sections.flatMap((section) => {
+      const name = section.newest.slice(0, 4);
+      const at = startOf(section) / reach;
+      if (!/^\d{4}$/.test(name) || name === year || at - marked < 0.045) return [];
+      year = name;
+      marked = at;
+      return [
+        <span key={name} className="pho-scrub-year" style={{ top: `${at * 100}%` }}>
+          {name}
+        </span>,
+      ];
+    });
+  }, [flow, viewport.height]);
   const go = (y: number) => {
     const parent = scroller.current;
     if (!parent || !grid.current) return;
@@ -104,18 +123,7 @@ function Rail(props: ScrubberProps) {
     const last = next === flow.sections.length - 1;
     go(last ? reach : startOf(flow.sections[next] as FlowSection));
   };
-  // A year is marked where it begins, unless the one before it would be underneath.
-  let marked = -1;
-  let year = "";
-  const years = flow.sections.flatMap((section) => {
-    const name = section.newest.slice(0, 4);
-    const at = startOf(section) / reach;
-    if (!/^\d{4}$/.test(name) || name === year || at - marked < 0.045) return [];
-    year = name;
-    marked = at;
-    return [{ name, at }];
-  });
-  const section = flow.sections[current] as FlowSection;
+  const month = label(flow.sections[current] as FlowSection);
   const at = Math.min(1, Math.max(0, top / reach));
   return (
     <div
@@ -134,7 +142,7 @@ function Rail(props: ScrubberProps) {
         aria-valuemin={1}
         aria-valuemax={flow.sections.length}
         aria-valuenow={current + 1}
-        aria-valuetext={label(section)}
+        aria-valuetext={month}
         onKeyDown={key}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -147,13 +155,9 @@ function Rail(props: ScrubberProps) {
         onPointerUp={() => setDragging(false)}
         onPointerCancel={() => setDragging(false)}
       >
-        {years.map(({ name, at: place }) => (
-          <span key={name} className="pho-scrub-year" style={{ top: `${place * 100}%` }}>
-            {name}
-          </span>
-        ))}
+        {years}
         <span className="pho-scrub-thumb" style={{ top: `${at * 100}%` }}>
-          <span>{label(section)}</span>
+          <span>{month}</span>
         </span>
       </div>
     </div>

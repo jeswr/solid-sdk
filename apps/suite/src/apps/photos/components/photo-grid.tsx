@@ -1,26 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  Badge,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  IconButton,
-} from "@jeswr/suite-ui";
-import { CheckCircle2, Heart, MoreHorizontal } from "lucide-react";
-import Link from "next/link";
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { CheckCircle2 } from "lucide-react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { returnTo } from "../lib/browser/last-viewed";
 import type { StoredAlbum } from "../lib/data/albums";
@@ -41,11 +23,10 @@ import { getOrientationTransform } from "../lib/library/orientation";
 import { usePhotos } from "../state/photos-context";
 import { openPhoto, useViewing } from "./address";
 import { DateScrubber } from "./date-scrubber";
-import { PhotoImage } from "./photo-image";
+import { PhotoTile, type TileActions } from "./photo-tile";
 import { useDateLabels } from "./use-date-labels";
 import { type Sweep, useSweep } from "./use-sweep";
 import { useViewport } from "./use-viewport";
-import { mediaLabel, VideoBadge } from "./video-badge";
 
 export type Density = "comfortable" | "compact";
 
@@ -309,185 +290,99 @@ export function PhotoGrid({
     if (target.ref === photo.ref) claim.current = undefined;
   }
 
+  function edit(change: (album: StoredAlbum) => StoredAlbum, done: string) {
+    if (album) void state.editAlbum(album.url, change, done);
+  }
+  const handlers: TileActions = {
+    focus: setFocused,
+    key,
+    toggle,
+    reorder,
+    press(event, photo) {
+      longPressed.current = false;
+      if (event.pointerType === "touch" && onSelection)
+        longPress.current = setTimeout(() => actions.current.hold(photo), 450);
+    },
+    hold(photo) {
+      longPressed.current = true;
+      // Keeps the photo drawn, however far the page moves under the finger.
+      setFocused(photo.ref);
+      sweep({ from: photo.ref, before: selected, on: !selected.has(photo.ref) });
+      toggle(photo);
+    },
+    release: () => clearTimeout(longPress.current),
+    menu(event) {
+      // A long press selects; the browser's own menu would cover the photos.
+      if (longPressed.current) event.preventDefault();
+    },
+    click(event, photo) {
+      if (onSelection && (selecting || event.shiftKey || longPressed.current)) {
+        event.preventDefault();
+        if (!longPressed.current) toggle(photo, event.shiftKey);
+        longPressed.current = false;
+        return;
+      }
+      if (onOpen && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        onOpen(photo.ref);
+        return;
+      }
+      openPhoto(event, { from, ref: photo.ref, scrollTop: scroller.current?.scrollTop ?? 0 });
+    },
+    dragStart(event, photo) {
+      drag.current = photo.ref;
+      event.dataTransfer.setData("text/plain", photo.ref);
+    },
+    dragOver(event) {
+      if (album && drag.current) event.preventDefault();
+    },
+    drop(event, photo) {
+      if (!album || !drag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const ref = drag.current;
+      drag.current = null;
+      if (ref === photo.ref) return;
+      edit((current) => {
+        const members = current.members.filter((member) => member !== ref);
+        members.splice(Math.max(0, members.indexOf(photo.ref)), 0, ref);
+        return orderAlbum(current, members);
+      }, "Photo order updated");
+    },
+    dragEnd() {
+      drag.current = null;
+    },
+    cover: (photo) => edit((value) => coverAlbum(value, photo.ref), "Album cover updated"),
+    remove: (photo) =>
+      edit((value) => changeMembers(value, [photo.ref], false), "Photo removed from album"),
+  };
+  // Always the same object, so that a tile is drawn again only when it looks different.
+  const actions = useRef(handlers);
+  actions.current = handlers;
+  const cover = album && (album.coverUrl ?? album.members[0]);
+
   function tile(place: FlowTile, position: number, count: number) {
     const photo = photos[place.index] as LibraryPhoto;
-    const chosen = selected.has(photo.ref);
-    const style: CSSProperties = {
-      transform: `translate(${place.left}px, ${place.top}px)`,
-      width: place.width,
-      height: place.height,
-    };
-    const day = dayOf(photo);
     return (
-      <li
+      <PhotoTile
         key={photo.ref}
-        style={style}
-        className="pho-tile"
-        data-selected={chosen}
-        aria-setsize={count}
-        aria-posinset={position}
-        draggable={Boolean(album) && !phone}
-        onDragStart={(event) => {
-          drag.current = photo.ref;
-          event.dataTransfer.setData("text/plain", photo.ref);
-        }}
-        onDragOver={(event) => {
-          if (album && drag.current) event.preventDefault();
-        }}
-        onDrop={(event) => {
-          if (!album || !drag.current) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const ref = drag.current;
-          drag.current = null;
-          if (ref === photo.ref) return;
-          void state.editAlbum(
-            album.url,
-            (current) => {
-              const members = current.members.filter((member) => member !== ref);
-              members.splice(Math.max(0, members.indexOf(photo.ref)), 0, ref);
-              return orderAlbum(current, members);
-            },
-            "Photo order updated",
-          );
-        }}
-        onDragEnd={() => {
-          drag.current = null;
-        }}
-      >
-        <Link
-          href={photoHref(photo.ref, from)}
-          prefetch={false}
-          scroll={false}
-          data-photo-ref={photo.ref}
-          // Dragging on after a long press chooses more photos, rather than carrying the link away.
-          {...(onSelection && !album ? { draggable: false } : phone ? { draggable: false } : {})}
-          aria-label={`Open ${mediaLabel(photo)}${day === "undated" ? "" : `, ${labels.fullDay(day)}`}`}
-          tabIndex={place.index === tabStop ? 0 : -1}
-          onFocus={() => setFocused(photo.ref)}
-          onKeyDown={(event) => key(event, photo)}
-          onContextMenu={(event) => {
-            // A long press selects; the browser's own menu would cover the photos.
-            if (longPressed.current) event.preventDefault();
-          }}
-          onPointerDown={(event) => {
-            longPressed.current = false;
-            if (event.pointerType === "touch" && onSelection)
-              longPress.current = setTimeout(() => {
-                longPressed.current = true;
-                // Keeps the photo drawn, however far the page moves under the finger.
-                setFocused(photo.ref);
-                sweep({ from: photo.ref, before: selected, on: !selected.has(photo.ref) });
-                toggle(photo);
-              }, 450);
-          }}
-          onPointerUp={() => clearTimeout(longPress.current)}
-          onPointerCancel={() => clearTimeout(longPress.current)}
-          onPointerMove={(event) => {
-            if (Math.hypot(event.movementX, event.movementY) > 3) clearTimeout(longPress.current);
-          }}
-          onClick={(event) => {
-            if (onSelection && (selecting || event.shiftKey || longPressed.current)) {
-              event.preventDefault();
-              if (!longPressed.current) toggle(photo, event.shiftKey);
-              longPressed.current = false;
-              return;
-            }
-            if (onOpen && !event.metaKey && !event.ctrlKey) {
-              event.preventDefault();
-              onOpen(photo.ref);
-              return;
-            }
-            openPhoto(event, {
-              from,
-              ref: photo.ref,
-              scrollTop: scroller.current?.scrollTop ?? 0,
-            });
-          }}
-        >
-          <PhotoImage
-            key={photo.exif.orientation}
-            url={photo.thumbnailUrl ?? (photo.kind === "video" ? undefined : photo.contentUrl)}
-            name={photo.name}
-          />
-          <VideoBadge photo={photo} />
-          {!phone && (
-            <span className="pho-tile-caption" data-source={photo.source} aria-hidden="true">
-              <span className="pho-tile-name">{photo.name}</span>
-              {photo.source === "google-photos" && <Badge>From Google Photos</Badge>}
-            </span>
-          )}
-        </Link>
-        {onSelection && (
-          <label className="pho-select" data-visible={selecting || chosen}>
-            <input
-              type="checkbox"
-              aria-label={`Select ${photo.name}`}
-              checked={chosen}
-              tabIndex={place.index === tabStop && selecting ? 0 : -1}
-              onChange={(event) => toggle(photo, (event.nativeEvent as MouseEvent).shiftKey)}
-            />
-          </label>
-        )}
-        {hearts.has(photo.ref) && (
-          <span className="pho-favourite-mark" title="Favourite">
-            <Heart size={16} fill="currentColor" aria-label="Favourite" />
-          </span>
-        )}
-        {album && !selecting && (
-          <div className="pho-tile-menu">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  label={`Actions for ${photo.name}`}
-                  tabIndex={place.index === tabStop ? 0 : -1}
-                  variant="secondary"
-                >
-                  <MoreHorizontal size={18} />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  disabled={(album.coverUrl ?? album.members[0]) === photo.ref}
-                  onSelect={() => {
-                    void state.editAlbum(
-                      album.url,
-                      (value) => coverAlbum(value, photo.ref),
-                      "Album cover updated",
-                    );
-                  }}
-                >
-                  Set as cover
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={place.index === 0}
-                  onSelect={() => reorder(photo.ref, -1)}
-                >
-                  Move earlier
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={place.index === photos.length - 1}
-                  onSelect={() => reorder(photo.ref, 1)}
-                >
-                  Move later
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() => {
-                    void state.editAlbum(
-                      album.url,
-                      (value) => changeMembers(value, [photo.ref], false),
-                      "Photo removed from album",
-                    );
-                  }}
-                >
-                  Remove from album
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-      </li>
+        photo={photo}
+        href={photoHref(photo.ref, from)}
+        place={place}
+        position={position}
+        count={count}
+        labels={labels}
+        actions={actions}
+        phone={phone}
+        tabStop={place.index === tabStop}
+        selectable={Boolean(onSelection)}
+        selecting={selecting}
+        chosen={selected.has(photo.ref)}
+        favourite={hearts.has(photo.ref)}
+        inAlbum={Boolean(album)}
+        cover={cover === photo.ref}
+        last={place.index === photos.length - 1}
+      />
     );
   }
 

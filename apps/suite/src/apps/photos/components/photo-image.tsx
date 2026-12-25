@@ -161,29 +161,36 @@ export function useVideoUrl(url: string | undefined) {
     loadAnyway: () => setUnlimited(true),
   };
 }
+const waiting = new Map<Element, () => void>();
+let observer: IntersectionObserver | undefined;
+/** Calls `arrived` once `node` comes close to the window. All pictures share one observer. */
+function whenNear(node: Element, arrived: () => void) {
+  observer ??= new IntersectionObserver(
+    (entries) => {
+      for (const { isIntersecting, target } of entries) if (isIntersecting) waiting.get(target)?.();
+    },
+    { rootMargin: "400px" },
+  );
+  waiting.set(node, arrived);
+  observer.observe(node);
+  return () => {
+    waiting.delete(node);
+    observer?.unobserve(node);
+  };
+}
 export function PhotoImage({ url, name }: { url: string | undefined; name: string }) {
   const frame = useRef<HTMLSpanElement>(null);
   const source = useMediaSource();
   const [near, setNear] = useState(() => Boolean(url && mediaCache(source).peek(url)));
   useEffect(() => {
     const node = frame.current;
-    if (!node) return;
+    if (!node || near) return;
     if (typeof IntersectionObserver === "undefined") {
       setNear(true);
       return;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setNear(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "400px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    return whenNear(node, () => setNear(true));
+  }, [near]);
   const image = usePhotoUrl(near ? url : undefined);
   const [broken, setBroken] = useState<string>();
   const missing = !url || Boolean(image.error || broken);
