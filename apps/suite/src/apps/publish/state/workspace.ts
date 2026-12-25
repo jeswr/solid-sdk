@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
+  erasedAfter,
   type PageData,
   PublicationError,
   type PublishRepository,
@@ -16,25 +17,31 @@ import { mapConcurrent } from "@/lib/parallel";
 
 /** Each site's pages are themselves read a dozen at a time. */
 const SITE_CONCURRENCY = 4;
-/** How long a deleted draft can be brought back. */
-export const UNDO_TIME = 6000;
 
 export interface PublishData {
   sites: StoredSite[];
   pages: Record<string, StoredPage[]>;
   invalid: { url: string }[];
+  /** Deleted, and kept until its time is up or it is brought back. The last one deleted first. */
+  trash: { sites: StoredSite[]; pages: Record<string, StoredPage[]> };
 }
+/** The way back from a delete, straight after it: everything as it was. */
+export type Undo = () => Promise<boolean>;
 export interface PublishSnapshot extends PublishData {
   status: "loading" | "ready" | "error";
   pending: number;
   error: string | null;
   /** Public sites whose readers do not yet see everything that is saved. */
   outdated: readonly string[];
-  /** Sites with published pages that readers can't open, because they were closed in another app. */
+  /**
+   * Sites with published pages that readers can't open: closed in another app, or just out of the
+   * trash.
+   */
   closed: readonly string[];
 }
 type Change = (data: PublishData) => PublishData;
 export const CHANGED_ELSEWHERE = "This was changed in another tab or on another device.";
+const NOT_IN_TRASH = "This isn't in Trash any more. Reload to see where it is.";
 /** Shown instead of a failure from an account that is no longer signed in: it names no pod URLs. */
 export const STALE_ACCOUNT_FAILURE =
   "A Publish change from an account that is no longer signed in didn't finish saving. Switch back to that account and reload to check it.";
@@ -48,7 +55,12 @@ export function createPublishWorkspace(
   failure: (message: string) => void,
   isCurrent: () => boolean = () => true,
 ) {
-  let baseline: PublishData = { sites: [], pages: {}, invalid: [] };
+  let baseline: PublishData = {
+    sites: [],
+    pages: {},
+    invalid: [],
+    trash: { sites: [], pages: {} },
+  };
   let pending: { id: number; preview: Change }[] = [];
   let snapshot: PublishSnapshot = {
     ...baseline,
@@ -63,8 +75,6 @@ export function createPublishWorkspace(
   const outdated = new Set<string>();
   const closed = new Set<string>();
   const refreshing = new Set<string>();
-  /** Drafts out of sight that are deleted once there has been time to undo that. */
-  const leaving = new Map<string, () => void>();
   let uploads = 0;
   let generation = 0;
   let checking = 0;
@@ -74,17 +84,7 @@ export function createPublishWorkspace(
   const listeners = new Set<() => void>();
   function emit(status = snapshot.status, error = snapshot.error) {
     if (!active) return;
-    let visible = pending.reduce((value, change) => change.preview(value), baseline);
-    if (leaving.size)
-      visible = {
-        ...visible,
-        pages: Object.fromEntries(
-          Object.entries(visible.pages).map(([url, pages]) => [
-            url,
-            pages.filter((entry) => !leaving.has(entry.url)),
-          ]),
-        ),
-      };
+    const visible = pending.reduce((value, change) => change.preview(value), baseline);
     snapshot = {
       ...visible,
       status,
@@ -105,6 +105,16 @@ export function createPublishWorkspace(
     if (!found) throw new PublicationError("This page has not been saved. Reload and try again.");
     return found;
   };
+  const trashedSite = (url: string) => {
+    const found = baseline.trash.sites.find((entry) => entry.url === url);
+    if (!found) throw new PublicationError(NOT_IN_TRASH);
+    return found;
+  };
+  const trashedPage = (siteUrl: string, url: string) => {
+    const found = baseline.trash.pages[siteUrl]?.find((entry) => entry.url === url);
+    if (!found) throw new PublicationError(NOT_IN_TRASH);
+    return found;
+  };
   const replaceSite = (data: PublishData, value: StoredSite): PublishData => ({
     ...data,
     sites: [...data.sites.filter((s) => s.url !== value.url), value],
@@ -123,9 +133,11 @@ export function createPublishWorkspace(
     if (pending.length) return;
     const version = ++generation;
     try {
-      const { items: sites, invalid: siteInvalid } = await repository.listSites();
-      const invalid = [...siteInvalid];
+      const listed = await repository.listSites();
+      const sites = listed.items;
+      const invalid = [...listed.invalid];
       const pages: PublishData["pages"] = {};
+      const trash: PublishData["trash"] = { sites: listed.trash, pages: {} };
       const listings = await mapConcurrent(
         sites,
         async (value) => ({ url: value.url, listing: await repository.listPages(value) }),
@@ -133,13 +145,18 @@ export function createPublishWorkspace(
       );
       for (const { url, listing } of listings) {
         pages[url] = listing.items;
+        trash.pages[url] = listing.trash;
         invalid.push(...listing.invalid);
       }
       if (!active || version !== generation || pending.length) return;
-      baseline = { sites, pages, invalid };
+      baseline = { sites, pages, invalid, trash };
       outdated.clear();
+      // Out of the trash, or half way through a publish or a delete: only the files can say.
+      for (const { url, data } of sites) if (!data.publicUrl) await lookAgain(url);
+      if (!active) return;
       emit("ready", null);
       void catchUp();
+      emptyTrash();
     } catch (error) {
       if (active && version === generation)
         emit(
@@ -153,7 +170,9 @@ export function createPublishWorkspace(
   /** Whether readers are shut out of what this site has published. */
   async function isShut(siteUrl: string): Promise<boolean> {
     const published = baseline.pages[siteUrl]?.some((page) => page.data.status === "published");
-    return !!published && (await repository.isClosed(site(siteUrl)));
+    if (!published) return false;
+    const value = site(siteUrl);
+    return value.data.publicUrl ? repository.isClosed(value) : repository.isDown(value);
   }
   function setShut(siteUrl: string, shut: boolean) {
     if (shut) closed.add(siteUrl);
@@ -199,19 +218,27 @@ export function createPublishWorkspace(
    */
   async function reread(siteUrl: string) {
     try {
-      const { items: sites, invalid } = await repository.listSites();
-      const found = sites.find((entry) => entry.url === siteUrl);
-      if (found) baseline = replaceSite(baseline, found);
-      else if (!invalid.some((entry) => entry.url === siteUrl))
-        baseline = withoutSite(siteUrl)(baseline);
+      const { items: sites, invalid, trash } = await repository.listSites();
+      const named = (entry: { url: string }) => entry.url === siteUrl;
+      const found = sites.find(named);
+      if (!found && invalid.some(named)) return;
+      const kept = found ? baseline : withoutSite(siteUrl)(baseline);
+      baseline = { ...kept, trash: { ...kept.trash, sites: trash } };
+      if (!found) return;
+      baseline = replaceSite(baseline, found);
       await rereadPages(siteUrl);
+      await lookAgain(siteUrl);
     } catch {
       // Storage can't be reached at all, so what was last read still stands.
     }
   }
   async function rereadPages(siteUrl: string) {
-    const { items } = await repository.listPages(site(siteUrl));
-    baseline = { ...baseline, pages: { ...baseline.pages, [siteUrl]: items } };
+    const { items, trash } = await repository.listPages(site(siteUrl));
+    baseline = {
+      ...baseline,
+      pages: { ...baseline.pages, [siteUrl]: items },
+      trash: { ...baseline.trash, pages: { ...baseline.trash.pages, [siteUrl]: trash } },
+    };
   }
   /** Bring the public files up to date after the writes already queued. */
   function refresh(siteUrl: string, reopen = false): Promise<boolean> {
@@ -223,8 +250,14 @@ export function createPublishWorkspace(
       async () => {
         refreshing.delete(siteUrl);
         const current = site(siteUrl);
-        if (current.data.publicUrl) {
-          baseline = replaceSite(baseline, await repository.refreshPublic(current, reopen));
+        if (current.data.publicUrl || reopen) {
+          try {
+            baseline = replaceSite(baseline, await repository.refreshPublic(current, reopen));
+          } catch (error) {
+            // Some of it may be open to readers now.
+            if (reopen) await reread(siteUrl);
+            throw error;
+          }
           // It also finishes an unpublish that stopped, which makes that page a draft.
           await rereadPages(siteUrl).catch(() => {});
           if (reopen) setShut(siteUrl, false);
@@ -241,11 +274,11 @@ export function createPublishWorkspace(
   }
   /** Ask before the tab closes while anything is on its way. */
   function guardNavigation() {
-    if (pending.length || uploads || leaving.size)
-      navigation?.addEventListener("beforeunload", beforeUnload);
+    if (pending.length || uploads) navigation?.addEventListener("beforeunload", beforeUnload);
     else navigation?.removeEventListener("beforeunload", beforeUnload);
   }
-  function mutate(preview: Change, persist: () => Promise<void>): Promise<boolean> {
+  /** `quiet`: nobody asked for it, so nobody is told when it fails. */
+  function mutate(preview: Change, persist: () => Promise<void>, quiet = false): Promise<boolean> {
     const id = ++nextId;
     const owned = isCurrent();
     ++generation;
@@ -257,6 +290,7 @@ export function createPublishWorkspace(
         await persist();
         return true;
       } catch (error) {
+        if (quiet) return false;
         const message = !(owned && isCurrent())
           ? STALE_ACCOUNT_FAILURE
           : error instanceof PublicationError || error instanceof TypeError
@@ -277,32 +311,129 @@ export function createPublishWorkspace(
     queue = task.then(() => {});
     return task;
   }
+  const omit = <T>(all: Record<string, T>, key: string) =>
+    Object.fromEntries(Object.entries(all).filter(([url]) => url !== key));
+  /** Neither in use nor in the trash. */
   const withoutSite =
     (siteUrl: string): Change =>
     (value) => ({
       ...value,
       sites: value.sites.filter((s) => s.url !== siteUrl),
-      pages: Object.fromEntries(Object.entries(value.pages).filter(([url]) => url !== siteUrl)),
-    });
-  function deletePage(siteUrl: string, url: string) {
-    const without: Change = (value) => ({
-      ...value,
-      pages: {
-        ...value.pages,
-        [siteUrl]: (value.pages[siteUrl] ?? []).filter((p) => p.url !== url),
+      pages: omit(value.pages, siteUrl),
+      trash: {
+        sites: value.trash.sites.filter((s) => s.url !== siteUrl),
+        pages: omit(value.trash.pages, siteUrl),
       },
     });
-    return mutate(without, async () => {
-      const gone = page(siteUrl, url);
-      try {
+  const withoutPage =
+    (siteUrl: string, url: string): Change =>
+    (value) => {
+      const less = (all: Record<string, StoredPage[]>) => ({
+        ...all,
+        [siteUrl]: (all[siteUrl] ?? []).filter((p) => p.url !== url),
+      });
+      return {
+        ...value,
+        pages: less(value.pages),
+        trash: { ...value.trash, pages: less(value.trash.pages) },
+      };
+    };
+  /**
+   * A change that takes something out of sight until it is where it belongs. When it fails, what
+   * storage holds is shown instead.
+   */
+  function move(preview: Change, siteUrl: string, work: () => Promise<Change>, quiet = false) {
+    return mutate(
+      preview,
+      async () => {
+        try {
+          const placed = await work();
+          baseline = placed(preview(baseline));
+        } catch (error) {
+          await reread(siteUrl);
+          throw error;
+        }
+      },
+      quiet,
+    );
+  }
+  const intoTrash = (value: PublishData, siteUrl: string, page: StoredPage): PublishData => ({
+    ...value,
+    trash: {
+      ...value.trash,
+      pages: {
+        ...value.trash.pages,
+        [siteUrl]: [page, ...(value.trash.pages[siteUrl] as StoredPage[])],
+      },
+    },
+  });
+  function erasePage(siteUrl: string, url: string, timeUp = false) {
+    const without = withoutPage(siteUrl, url);
+    return move(
+      timeUp ? (value) => value : without,
+      siteUrl,
+      async () => {
+        let gone = trashedPage(siteUrl, url);
+        if (timeUp) {
+          const checked = await repository.expired(gone);
+          gone = checked.record;
+          if (!checked.over) return (value) => intoTrash(without(value), siteUrl, gone);
+        }
         const saved = await repository.deletePage(site(siteUrl), gone);
-        baseline = without(replaceSite(baseline, saved));
-      } catch (error) {
-        if (gone.data.status === "published") outdated.add(siteUrl);
-        await reread(siteUrl);
-        throw error;
-      }
+        return (value) => without(replaceSite(value, saved));
+      },
+      timeUp,
+    );
+  }
+  function eraseSite(url: string, timeUp = false) {
+    const without = withoutSite(url);
+    return move(
+      timeUp ? (value) => value : without,
+      url,
+      async () => {
+        let gone = trashedSite(url);
+        if (timeUp) {
+          const checked = await repository.expired(gone);
+          gone = checked.record;
+          if (!checked.over)
+            return (value) => ({
+              ...value,
+              trash: {
+                ...value.trash,
+                sites: value.trash.sites.map((entry) => (entry.url === url ? gone : entry)),
+              },
+            });
+        }
+        await repository.deleteSite(gone);
+        return without;
+      },
+      timeUp,
+    );
+  }
+  function bringSite(url: string, work: (site: StoredSite) => Promise<StoredSite>) {
+    return move(withoutSite(url), url, async () => {
+      const back = await work(trashedSite(url));
+      const { items, trash } = await repository.listPages(back);
+      baseline = {
+        ...replaceSite(withoutSite(url)(baseline), back),
+        pages: { ...baseline.pages, [url]: items },
+        trash: {
+          sites: baseline.trash.sites.filter((entry) => entry.url !== url),
+          pages: { ...baseline.trash.pages, [url]: trash },
+        },
+      };
+      await lookAgain(url);
+      const placed = baseline;
+      return () => placed;
     });
+  }
+  /** This device's clock only says when to ask: the storage's own decides. */
+  function emptyTrash() {
+    const due = ({ data }: StoredSite | StoredPage) =>
+      Date.now() >= Number(erasedAfter(data.deleted as Date));
+    for (const { url } of baseline.trash.sites.filter(due)) void eraseSite(url, true);
+    for (const [siteUrl, pages] of Object.entries(baseline.trash.pages))
+      for (const { url } of pages.filter(due)) void erasePage(siteUrl, url, true);
   }
   return {
     /** Editors that have closed with a save on its way, by page. */
@@ -316,8 +447,6 @@ export function createPublishWorkspace(
     },
     load,
     dispose() {
-      // Nobody is left to undo these.
-      for (const finish of [...leaving.values()]) finish();
       active = false;
       ++generation;
       listeners.clear();
@@ -448,47 +577,63 @@ export function createPublishWorkspace(
         },
       );
     },
-    deletePage,
-    /** Delete a draft that can still be brought back for a moment. */
-    deleteDraft(siteUrl: string, url: string) {
-      let settle!: (deleted: boolean | Promise<boolean>) => void;
-      const deleted = new Promise<boolean>((done) => {
-        settle = done;
+    /** Off the public site and into the trash. Answers with the way back, once it is there. */
+    async trashPage(siteUrl: string, url: string): Promise<Undo | undefined> {
+      let undo: Undo | undefined;
+      const without = withoutPage(siteUrl, url);
+      await move(without, siteUrl, async () => {
+        const current = page(siteUrl, url);
+        const published = current.data.status === "published";
+        const behind = outdated.has(siteUrl);
+        // Until it is done, readers may still see something of it.
+        if (published) outdated.add(siteUrl);
+        const gone = await repository.trashPage(site(siteUrl), current);
+        if (published) outdated.delete(siteUrl);
+        // It also finishes another page's unpublish if that stopped.
+        if (published && behind) await rereadPages(siteUrl).catch(() => {});
+        undo = () =>
+          move(without, siteUrl, async () => {
+            if (published) outdated.add(siteUrl);
+            const back = await repository.undoTrashPage(
+              site(siteUrl),
+              trashedPage(siteUrl, url),
+              gone.was,
+            );
+            if (published) outdated.delete(siteUrl);
+            return (value) => replacePage(replaceSite(value, back.site), siteUrl, back.page);
+          });
+        return (value) => intoTrash(replaceSite(value, gone.site), siteUrl, gone.page);
       });
-      const end = () => {
-        clearTimeout(timer);
-        return leaving.delete(url);
-      };
-      const finish = () => {
-        end();
-        settle(deletePage(siteUrl, url));
-      };
-      const timer = setTimeout(finish, UNDO_TIME);
-      leaving.set(url, finish);
-      guardNavigation();
-      emit();
-      return {
-        /** Whether it was really deleted, once that is known. */
-        deleted,
-        undo() {
-          if (!end()) return;
-          guardNavigation();
-          emit();
-          settle(false);
-        },
-      };
+      return undo;
     },
-    deleteSite(siteUrl: string) {
-      return mutate(withoutSite(siteUrl), async () => {
-        try {
-          await repository.deleteSite(site(siteUrl));
-          baseline = withoutSite(siteUrl)(baseline);
-        } catch (error) {
-          await reread(siteUrl);
-          throw error;
-        }
+    /** Out of the trash, as a private draft. */
+    restorePage: (siteUrl: string, url: string) =>
+      move(withoutPage(siteUrl, url), siteUrl, async () => {
+        const back = await repository.restorePage(site(siteUrl), trashedPage(siteUrl, url));
+        return (value) => replacePage(value, siteUrl, back);
+      }),
+    /** For good. */
+    erasePage: (siteUrl: string, url: string) => erasePage(siteUrl, url),
+    /** Take the whole site down and into the trash. Answers with the way back, once it is there. */
+    async trashSite(url: string): Promise<Undo | undefined> {
+      let undo: Undo | undefined;
+      const without = withoutSite(url);
+      await move(without, url, async () => {
+        const { site: gone, open } = await repository.trashSite(site(url));
+        setShut(url, false);
+        outdated.delete(url);
+        undo = () => bringSite(url, (value) => repository.undoTrashSite(value, open));
+        return (value) => ({
+          ...value,
+          trash: { ...value.trash, sites: [gone, ...value.trash.sites] },
+        });
       });
+      return undo;
     },
+    /** Out of the trash. Nobody else can open it until its author makes it public again. */
+    restoreSite: (url: string) => bringSite(url, repository.restoreSite),
+    /** For good, with everything in it. */
+    eraseSite: (url: string) => eraseSite(url),
     settings(url: string, data: SiteData) {
       return mutate(
         (value) => {

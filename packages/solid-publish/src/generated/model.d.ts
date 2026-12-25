@@ -5,10 +5,45 @@ import type { DataFactory, DatasetCore, Term } from "@rdfjs/types";
 import type { EntityWrapper, ModelManifest, ParseOptions } from "@jeswr/model-runtime";
 import type { Store } from "n3";
 
+export interface LookData {
+  "modified": Date;
+  "accent"?: "red" | "orange" | "green" | "teal" | "blue" | "purple" | "pink" | "grey";
+  "footerLinks"?: string;
+  "picture"?: string;
+}
+
+export interface LookWrapper extends EntityWrapper {
+  "modified"?: Date;
+  "accent"?: "red" | "orange" | "green" | "teal" | "blue" | "purple" | "pink" | "grey";
+  "footerLinks"?: string;
+  "picture"?: string;
+}
+
+export interface LookEntity {
+  readonly name: "Look";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => LookWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: LookData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): LookData | undefined;
+  serialize(resourceUrl: string, data: LookData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<LookData | undefined>;
+}
+
 export interface PageData {
   "slug": string;
   "summary": string;
   "status": "draft" | "published";
+  "deleted"?: Date;
   "modified": Date;
   "published"?: Date;
   "kind": "page" | "post";
@@ -23,6 +58,7 @@ export interface PageWrapper extends EntityWrapper {
   "slug"?: string;
   "summary"?: string;
   "status"?: "draft" | "published";
+  "deleted"?: Date;
   "modified"?: Date;
   "published"?: Date;
   "kind"?: "page" | "post";
@@ -58,6 +94,7 @@ export interface SiteData {
   "modified": Date;
   "theme": "paper" | "journal" | "garden";
   "author": string;
+  "deleted"?: Date;
   "description": string;
   "inLanguage": string;
   "name": string;
@@ -69,6 +106,7 @@ export interface SiteWrapper extends EntityWrapper {
   "modified"?: Date;
   "theme"?: "paper" | "journal" | "garden";
   "author"?: string;
+  "deleted"?: Date;
   "description"?: string;
   "inLanguage"?: string;
   "name"?: string;
@@ -101,6 +139,7 @@ export interface GeneratedModel {
   readonly manifest: ModelManifest;
   readonly prefixes: Record<string, string>;
   readonly entities: {
+  readonly Look: LookEntity;
   readonly Page: PageEntity;
   readonly Site: SiteEntity;
   };

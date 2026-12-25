@@ -61,6 +61,13 @@ describe("Publish session and demo seeding", () => {
     const other = { ...session, fetch: ((input, init) => pod.fetch(input, init)) as typeof fetch };
     await ensureSample(other, repo);
     expect((await repo.listSites()).items).toHaveLength(1);
+    // Nor does it come back once it is in the trash.
+    const [sample] = (await repo.listSites()).items;
+    if (!sample) throw new Error("Missing sample site");
+    const { site: gone } = await repo.trashSite(sample);
+    const third = { ...session, fetch: ((input, init) => pod.fetch(input, init)) as typeof fetch };
+    await ensureSample(third, repo);
+    expect(await repo.listSites()).toMatchObject({ items: [], trash: [gone] });
     const privateSource = await pod.fetch(`${root}publish/.acl`);
     expect(await privateSource.text()).not.toContain("foaf/0.1/Agent");
   });

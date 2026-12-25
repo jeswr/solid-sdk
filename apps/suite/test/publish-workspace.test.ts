@@ -15,7 +15,6 @@ import {
   CHANGED_ELSEWHERE,
   createPublishWorkspace,
   STALE_ACCOUNT_FAILURE,
-  UNDO_TIME,
 } from "../src/apps/publish/state/workspace";
 
 const root = "https://pod.example/";
@@ -59,8 +58,8 @@ function fixture() {
   const sites = [site];
   const pages = [first, second];
   const repo: PublishRepository = {
-    listSites: vi.fn(async () => ({ items: sites, invalid: [] })),
-    listPages: vi.fn(async () => ({ items: pages, invalid: [] })),
+    listSites: vi.fn(async () => ({ items: sites, invalid: [], trash: [] })),
+    listPages: vi.fn(async () => ({ items: pages, invalid: [], trash: [] })),
     createSite: vi.fn(async (key, data) => ({
       url: `${root}publish/${key}/site.ttl`,
       data,
@@ -94,6 +93,34 @@ function fixture() {
       changes: { url: `${page.url}#changes`, etag: `"changes-${++revision}"`, data },
     })),
     discardChanges: vi.fn(async (_site, { changes: _changes, ...page }) => page),
+    trashPage: vi.fn(async (site, page) => ({
+      site: { ...site, etag: `"site-${++revision}"` },
+      page: {
+        ...page,
+        data: { ...page.data, status: "draft", deleted: new Date() },
+        etag: `"page-${++revision}"`,
+      },
+      was: { page, open: true },
+    })),
+    undoTrashPage: vi.fn(async (site, _page, { page }) => ({ site, page })),
+    restorePage: vi.fn(async (_site, { data: { deleted: _deleted, ...data }, ...page }) => ({
+      ...page,
+      data,
+    })),
+    trashSite: vi.fn(async (site) => ({
+      site: { ...site, data: { ...site.data, publicUrl: undefined, deleted: new Date() } },
+      open: true,
+    })),
+    undoTrashSite: vi.fn(async () => site),
+    restoreSite: vi.fn(async ({ data: { deleted: _deleted, ...data }, ...site }) => ({
+      ...site,
+      data,
+    })),
+    expired: vi.fn(async (record) => ({
+      record: { ...record, etag: `"checked-${++revision}"` },
+      over: true,
+    })),
+    isDown: vi.fn(async () => false),
     deletePage: vi.fn(async (site) => ({ ...site, etag: `"site-${++revision}"` })),
     deleteSite: vi.fn(async () => {}),
     addPicture: vi.fn(async (site) => new URL("images/one.png", site.url).href),
@@ -190,6 +217,7 @@ describe("Publish optimistic workspace", () => {
       vi.mocked(repo.listPages).mockResolvedValueOnce({
         items: [],
         invalid: [{ url: `${root}publish/notes/pages/bad.ttl` }],
+        trash: [],
       });
       vi.mocked(repo.isCurrent).mockResolvedValue(false);
       await workspace.load();
@@ -260,7 +288,7 @@ describe("Publish optimistic workspace", () => {
       const first = deferred<boolean>();
       vi.mocked(repo.isCurrent).mockImplementationOnce(() => first.promise);
       await workspace.load();
-      await workspace.deleteSite(site.url);
+      await workspace.trashSite(site.url);
       first.resolve(false);
       await new Promise((r) => setTimeout(r));
       const second = deferred<boolean>();
@@ -337,25 +365,175 @@ describe("Publish optimistic workspace", () => {
     vi.mocked(repo.publish).mockRejectedValueOnce(new PublicationError("Half done"));
     await workspace.savePage(site.url, first.url, pageData, "publish", true);
     expect(workspace.getSnapshot().outdated).toEqual([site.url]);
-    vi.mocked(repo.deletePage).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(repo.trashPage).mockRejectedValueOnce(new Error("offline"));
     vi.mocked(repo.listPages).mockRejectedValueOnce(new Error("offline"));
-    expect(await workspace.deletePage(site.url, first.url)).toBe(false);
+    expect(await workspace.trashPage(site.url, first.url)).toBeUndefined();
     expect(workspace.getSnapshot().pages[site.url]?.[0]).toEqual(other);
   });
-  it("deletes pages and sites from view at once", async () => {
-    const { workspace, repo, site, first } = fixture();
-    await workspace.load();
-    const page = workspace.deletePage(site.url, first.url);
-    expect(workspace.getSnapshot().pages[site.url]).toHaveLength(1);
-    expect(await page).toBe(true);
-    expect(repo.deletePage).toHaveBeenCalledWith(site, first);
-    expect(workspace.getSnapshot().pages[site.url]).toHaveLength(1);
-    expect(await workspace.deletePage("missing", first.url)).toBe(false);
-    const all = workspace.deleteSite(site.url);
-    expect(workspace.getSnapshot()).toMatchObject({ sites: [], pages: {} });
-    expect(await all).toBe(true);
-    expect(repo.deleteSite).toHaveBeenCalledOnce();
-    expect(workspace.getSnapshot()).toMatchObject({ sites: [], pages: {} });
+  describe("deleting", () => {
+    const urls = (records: { url: string }[] | undefined) => records?.map(({ url }) => url);
+    const live = { ...pageData, status: "published" as const, published: at };
+    it("takes a page out of sight at once, keeps it in Trash, and brings it back", async () => {
+      const { workspace, repo, site, first, second, pages, failure } = fixture();
+      const kept = { ...second, data: { ...second.data, deleted: new Date() } };
+      vi.mocked(repo.listPages).mockResolvedValueOnce({ items: pages, invalid: [], trash: [kept] });
+      pages.splice(1, 1);
+      await workspace.load();
+      const shown = () => urls(workspace.getSnapshot().pages[site.url]);
+      const trash = () => urls(workspace.getSnapshot().trash.pages[site.url]);
+      const going = workspace.trashPage(site.url, first.url);
+      expect(shown()).toEqual([]);
+      const undo = await going;
+      expect(repo.trashPage).toHaveBeenCalledWith(site, first);
+      expect(trash()).toEqual([first.url, second.url]);
+      expect(await undo?.()).toBe(true);
+      expect(vi.mocked(repo.undoTrashPage).mock.calls[0]?.[2]).toEqual({ page: first, open: true });
+      expect([shown(), trash()]).toEqual([[first.url], [second.url]]);
+      expect(await workspace.restorePage(site.url, second.url)).toBe(true);
+      expect([shown(), trash()]).toEqual([[first.url, second.url], []]);
+      // Twice is once: it is no longer there.
+      expect(await workspace.restorePage(site.url, second.url)).toBe(false);
+      expect(failure).toHaveBeenLastCalledWith(expect.stringContaining("isn't in Trash"));
+      expect(await workspace.trashPage("missing", first.url)).toBeUndefined();
+      expect(repo.deletePage).not.toHaveBeenCalled();
+      await workspace.load();
+      await workspace.trashPage(site.url, first.url);
+      expect(await workspace.erasePage(site.url, first.url)).toBe(true);
+      expect(repo.deletePage).toHaveBeenCalledOnce();
+      expect(trash()).toEqual([]);
+    });
+    it("says that readers may still see a published page until it is gone or back", async () => {
+      const { workspace, repo, site, first, second, sites, pages } = fixture();
+      sites[0] = { ...site, data: { ...siteData, publicUrl: `${root}public/sites/notes/` } };
+      pages[0] = { ...first, data: live };
+      await workspace.load();
+      const outdated = () => workspace.getSnapshot().outdated;
+      vi.mocked(repo.trashPage).mockRejectedValueOnce(new PublicationError("Unfinished"));
+      expect(await workspace.trashPage(site.url, first.url)).toBeUndefined();
+      expect(outdated()).toEqual([site.url]);
+      vi.mocked(repo.listPages).mockRejectedValueOnce(new Error("offline"));
+      await (await workspace.trashPage(site.url, first.url))?.();
+      vi.mocked(repo.trashPage).mockRejectedValueOnce(new PublicationError("Unfinished"));
+      await workspace.trashPage(site.url, first.url);
+      // The delete that works also finishes what was behind, so that is read again.
+      pages[1] = { ...second, data: { ...second.data, title: "Finished" } };
+      const undo = await workspace.trashPage(site.url, first.url);
+      expect(outdated()).toEqual([]);
+      expect(workspace.getSnapshot().pages[site.url]?.map(({ data }) => data.title)).toEqual([
+        "Finished",
+      ]);
+      vi.mocked(repo.undoTrashPage).mockRejectedValueOnce(new PublicationError("Unfinished"));
+      expect(await undo?.()).toBe(false);
+      expect(outdated()).toEqual([site.url]);
+    });
+    it("puts a whole site in Trash, and brings it back closed until its author opens it", async () => {
+      const { workspace, repo, site, first, sites, pages, failure } = fixture();
+      sites[0] = { ...site, data: { ...siteData, publicUrl: `${root}public/sites/notes/` } };
+      pages[0] = { ...first, data: live };
+      await workspace.load();
+      const going = workspace.trashSite(site.url);
+      expect(workspace.getSnapshot()).toMatchObject({ sites: [], pages: {} });
+      const undo = await going;
+      expect(urls(workspace.getSnapshot().trash.sites)).toEqual([site.url]);
+      expect(await undo?.()).toBe(true);
+      expect(repo.undoTrashSite).toHaveBeenCalledWith(expect.anything(), true);
+      expect(workspace.getSnapshot()).toMatchObject({ sites: [site], trash: { sites: [] } });
+      expect(workspace.getSnapshot().pages[site.url]).toHaveLength(2);
+      await workspace.trashSite(site.url);
+      // Its files are gone, and its pages still say what was public.
+      vi.mocked(repo.isDown).mockResolvedValue(true);
+      expect(await workspace.restoreSite(site.url)).toBe(true);
+      expect(workspace.getSnapshot().closed).toEqual([site.url]);
+      sites[0] = site;
+      await workspace.load();
+      expect(workspace.getSnapshot().closed).toEqual([site.url]);
+      // Opening it stops half way, so it may be half open: what storage says is shown.
+      vi.mocked(repo.isDown).mockResolvedValue(false);
+      vi.mocked(repo.refreshPublic).mockRejectedValueOnce(new PublicationError("Half open"));
+      expect(await workspace.reopen(site.url)).toBe(false);
+      expect(failure).toHaveBeenLastCalledWith("Half open");
+      expect(workspace.getSnapshot().closed).toEqual([]);
+      expect(await workspace.reopen(site.url)).toBe(true);
+      await workspace.trashSite(site.url);
+      expect(await workspace.eraseSite(site.url)).toBe(true);
+      expect(repo.deleteSite).toHaveBeenCalledOnce();
+      expect(workspace.getSnapshot()).toMatchObject({ sites: [], pages: {}, trash: { sites: [] } });
+      expect(await workspace.eraseSite(site.url)).toBe(false);
+    });
+    it("deletes nothing by itself once Publish has closed", async () => {
+      const { workspace, repo, site } = fixture();
+      const gone = { ...site, data: { ...siteData, deleted: new Date(0) } };
+      vi.mocked(repo.listSites).mockResolvedValue({ items: [site], invalid: [], trash: [gone] });
+      const pages = [{ ...fixture().first, data: live }];
+      vi.mocked(repo.listPages).mockResolvedValue({ items: pages, invalid: [], trash: [] });
+      vi.mocked(repo.isDown).mockImplementation(async () => {
+        workspace.dispose();
+        return true;
+      });
+      await workspace.load();
+      await new Promise((done) => setTimeout(done));
+      expect(repo.expired).not.toHaveBeenCalled();
+    });
+    it("after a failure holds what storage holds, the site included", async () => {
+      const { workspace, repo, site, sites } = fixture();
+      await workspace.load();
+      // What the failed delete left behind: another version, no longer public.
+      sites[0] = { ...site, etag: '"closed"' };
+      vi.mocked(repo.trashSite).mockRejectedValue(new PublicationError("Unfinished"));
+      expect(await workspace.trashSite(site.url)).toBeUndefined();
+      expect(workspace.getSnapshot().sites).toEqual(sites);
+      // It may even have gone, or be unreadable, which is not the same.
+      const listed = { items: [], invalid: [{ url: site.url }], trash: [] };
+      vi.mocked(repo.listSites).mockResolvedValue(listed);
+      expect(await workspace.trashSite(site.url)).toBeUndefined();
+      expect(workspace.getSnapshot().sites).toHaveLength(1);
+      // Its answer was lost, but it reached Trash.
+      const gone = { ...site, data: { ...siteData, deleted: at } };
+      vi.mocked(repo.listSites).mockResolvedValue({ items: [], invalid: [], trash: [gone] });
+      expect(await workspace.trashSite(site.url)).toBeUndefined();
+      expect(workspace.getSnapshot()).toMatchObject({ sites: [], trash: { sites: [gone] } });
+    });
+    it("deletes for good what has been in Trash for 30 days, by the storage's clock", async () => {
+      const { workspace, repo, site, first, second, sites, pages, failure } = fixture();
+      const long = new Date(Date.now() - 31 * 86_400_000);
+      const old = { ...site, url: `${root}publish/old/site.ttl` };
+      const older = { ...site, url: `${root}publish/older/site.ttl` };
+      const gone = <T extends StoredSite | StoredPage>(record: T, deleted = long): T => ({
+        ...record,
+        data: { ...record.data, deleted },
+      });
+      const third = { ...first, url: `${root}publish/notes/pages/third.ttl` };
+      vi.mocked(repo.listSites).mockResolvedValue({
+        items: sites,
+        invalid: [],
+        trash: [gone(old), gone(older)],
+      });
+      vi.mocked(repo.listPages).mockResolvedValue({
+        items: pages.splice(0),
+        invalid: [],
+        trash: [gone(first), gone(second), gone(third, new Date())],
+      });
+      // This device's clock is ahead of the storage's: nothing goes yet.
+      const early = async <T>(record: T) => ({ record: { ...record, etag: '"new"' }, over: false });
+      vi.mocked(repo.expired).mockImplementationOnce(early).mockImplementationOnce(early);
+      vi.mocked(repo.expired).mockImplementationOnce(early).mockImplementationOnce(early);
+      await workspace.load();
+      const idle = () => vi.waitFor(() => expect(workspace.getSnapshot().pending).toBe(0));
+      await idle();
+      const { trash } = workspace.getSnapshot();
+      expect(trash.sites.map(({ etag }) => etag)).toEqual(['"new"', '"new"']);
+      expect(trash.pages[site.url]).toHaveLength(3);
+      expect(repo.deletePage).not.toHaveBeenCalled();
+      expect(repo.deleteSite).not.toHaveBeenCalled();
+      // One can't be deleted now. Nobody asked, so nothing is said, and it is tried next time.
+      vi.mocked(repo.deleteSite).mockRejectedValueOnce(new Error("offline"));
+      await workspace.load();
+      await idle();
+      expect(failure).not.toHaveBeenCalled();
+      expect(repo.deleteSite).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(repo.deletePage).mock.calls[0]?.[1].etag).toMatch(/checked/);
+      expect(urls(workspace.getSnapshot().trash.pages[site.url])).toEqual([third.url]);
+    });
   });
   it("adds pictures without holding up saves, and guards the tab until they arrive", async () => {
     vi.stubGlobal("window", new EventTarget());
@@ -401,6 +579,7 @@ describe("Publish optimistic workspace", () => {
     vi.mocked(repo.listPages).mockResolvedValue({
       items: [{ ...first, data: { ...pageData, status: "published" } }, second],
       invalid: [],
+      trash: [],
     });
     await workspace.savePage(site.url, first.url, pageData, "publish", true);
     expect([status(first.url), status(second.url)]).toEqual(["published", "draft"]);
@@ -429,6 +608,7 @@ describe("Publish optimistic workspace", () => {
     vi.mocked(repo.listPages).mockImplementation(async () => ({
       items: workspace.getSnapshot().pages[site.url] as StoredPage[],
       invalid: [],
+      trash: [],
     }));
     // Readers get new settings without another click.
     await vi.waitFor(() => expect(repo.refreshPublic).toHaveBeenCalledOnce());
@@ -449,59 +629,6 @@ describe("Publish optimistic workspace", () => {
     expect(
       workspace.getSnapshot().pages[site.url]?.find((p) => p.url === first.url)?.data.status,
     ).toBe("draft");
-  });
-  it("hides a deleted draft at once, and deletes it only when nobody brings it back", async () => {
-    vi.useFakeTimers();
-    try {
-      const { workspace, repo, site, first, second } = fixture();
-      const shown = () => workspace.getSnapshot().pages[site.url]?.map((entry) => entry.url);
-      await workspace.load();
-      const kept = workspace.deleteDraft(site.url, first.url);
-      expect(shown()).toEqual([second.url]);
-      await vi.advanceTimersByTimeAsync(UNDO_TIME - 1);
-      kept.undo();
-      expect(shown()).toEqual([first.url, second.url]);
-      expect(await kept.deleted).toBe(false);
-      await vi.advanceTimersByTimeAsync(UNDO_TIME);
-      expect(repo.deletePage).not.toHaveBeenCalled();
-
-      const gone = workspace.deleteDraft(site.url, first.url);
-      await vi.advanceTimersByTimeAsync(UNDO_TIME);
-      expect(await gone.deleted).toBe(true);
-      gone.undo();
-      expect(shown()).toEqual([second.url]);
-      expect(repo.deletePage).toHaveBeenCalledOnce();
-
-      // Leaving Publish leaves nobody to undo it.
-      const last = workspace.deleteDraft(site.url, second.url);
-      workspace.dispose();
-      expect(await last.deleted).toBe(true);
-      expect(repo.deletePage).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-  it("after a failed delete holds what storage holds, the site included", async () => {
-    const { workspace, repo, site, first, sites, pages } = fixture();
-    sites[0] = { ...site, data: { ...siteData, publicUrl: `${root}public/sites/notes/` } };
-    pages[0] = { ...first, data: { ...pageData, status: "published", published: at } };
-    await workspace.load();
-    vi.mocked(repo.deletePage).mockRejectedValueOnce(new PublicationError("Unfinished"));
-    expect(await workspace.deletePage(site.url, first.url)).toBe(false);
-    expect(workspace.getSnapshot().outdated).toEqual([site.url]);
-    // What the failed delete left behind: another version, no longer public.
-    sites[0] = { ...site, etag: '"closed"' };
-    vi.mocked(repo.deleteSite).mockRejectedValueOnce(new PublicationError("Unfinished"));
-    expect(await workspace.deleteSite(site.url)).toBe(false);
-    expect(workspace.getSnapshot().sites).toEqual(sites);
-    // It may even have gone, or be unreadable, which is not the same.
-    vi.mocked(repo.listSites).mockResolvedValue({ items: [], invalid: [{ url: site.url }] });
-    vi.mocked(repo.deleteSite).mockRejectedValue(new PublicationError("Unfinished"));
-    expect(await workspace.deleteSite(site.url)).toBe(false);
-    expect(workspace.getSnapshot().sites).toHaveLength(1);
-    vi.mocked(repo.listSites).mockResolvedValue({ items: [], invalid: [] });
-    expect(await workspace.deleteSite(site.url)).toBe(false);
-    expect(workspace.getSnapshot().sites).toEqual([]);
   });
   it("keeps what it has when the pages can't be read again after a finished update", async () => {
     const { workspace, repo, site, first } = fixture();
@@ -579,7 +706,11 @@ describe("Publish optimistic workspace", () => {
   });
   it("keeps unreadable-item diagnostics and specific unsupported-access errors", async () => {
     const { workspace, repo } = fixture();
-    vi.mocked(repo.listSites).mockResolvedValueOnce({ items: [], invalid: [{ url: "bad-site" }] });
+    vi.mocked(repo.listSites).mockResolvedValueOnce({
+      items: [],
+      invalid: [{ url: "bad-site" }],
+      trash: [],
+    });
     await workspace.load();
     expect(workspace.getSnapshot().invalid).toEqual([{ url: "bad-site" }]);
     vi.mocked(repo.listSites).mockRejectedValueOnce(
@@ -598,6 +729,7 @@ describe("Publish optimistic workspace", () => {
     vi.mocked(repo.listPages).mockResolvedValueOnce({
       items: [first, post, second],
       invalid: [{ url: "bad-page" }],
+      trash: [],
     });
     await workspace.load();
     expect(workspace.getSnapshot().invalid).toEqual([{ url: "bad-page" }]);
@@ -629,13 +761,17 @@ describe("Publish optimistic workspace", () => {
   });
   it("fences stale loads, retains loaded data on reconnect failures, and disposes safely", async () => {
     const { repo, workspace, site } = fixture();
-    const slow = deferred<{ items: StoredSite[]; invalid: { url: string }[] }>();
+    const slow = deferred<Awaited<ReturnType<PublishRepository["listSites"]>>>();
     vi.mocked(repo.listSites).mockImplementationOnce(() => slow.promise);
     const older = workspace.load();
     await workspace.load();
     const mutation = workspace.settings(site.url, { ...siteData, name: "New" });
     await workspace.load();
-    slow.resolve({ items: [{ ...site, data: { ...siteData, name: "Stale" } }], invalid: [] });
+    slow.resolve({
+      items: [{ ...site, data: { ...siteData, name: "Stale" } }],
+      invalid: [],
+      trash: [],
+    });
     await older;
     await mutation;
     expect(workspace.getSnapshot().sites[0]?.data.name).toBe("New");
@@ -654,7 +790,7 @@ describe("Publish optimistic workspace", () => {
     vi.mocked(fresh.repo.listSites).mockRejectedValueOnce(new Error("offline"));
     await fresh.workspace.load();
     expect(fresh.workspace.getSnapshot().status).toBe("error");
-    const pending = deferred<{ items: StoredSite[]; invalid: { url: string }[] }>();
+    const pending = deferred<Awaited<ReturnType<PublishRepository["listSites"]>>>();
     vi.mocked(fresh.repo.listSites).mockImplementationOnce(() => pending.promise);
     const reading = fresh.workspace.load();
     fresh.workspace.dispose();

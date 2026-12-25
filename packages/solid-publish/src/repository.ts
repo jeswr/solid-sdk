@@ -33,7 +33,7 @@ import {
   renderIndex,
   renderPage,
 } from "./render.js";
-import { assertSlug } from "./slugs.js";
+import { assertSlug, uniqueSlug } from "./slugs.js";
 
 export interface Stored<T> {
   url: string;
@@ -49,9 +49,28 @@ export interface PublishListing<T> {
   items: T[];
   invalid: { url: string }[];
 }
+export interface ListingWithTrash<T> extends PublishListing<T> {
+  /** Deleted, and kept for a while. Nothing here is public. The last one deleted comes first. */
+  trash: T[];
+}
+/** What it takes to put a page back exactly as it was before it was deleted. */
+export interface TrashedPage {
+  site: StoredSite;
+  page: StoredPage;
+  was: { page: StoredPage; open: boolean };
+}
+/** `open`: whether readers could open the site until now. */
+export interface TrashedSite {
+  site: StoredSite;
+  open: boolean;
+}
+/** How long something deleted can be brought back. */
+export const TRASH_DAYS = 30;
+/** When something in the trash is deleted for good. */
+export const erasedAfter = (deleted: Date) => new Date(deleted.getTime() + TRASH_DAYS * 86_400_000);
 export interface PublishRepository {
-  listSites(): Promise<PublishListing<StoredSite>>;
-  listPages(site: StoredSite): Promise<PublishListing<StoredPage>>;
+  listSites(): Promise<ListingWithTrash<StoredSite>>;
+  listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>>;
   createSite(key: string, data: SiteData): Promise<StoredSite>;
   saveSite(site: StoredSite, data: SiteData): Promise<StoredSite>;
   createPage(site: StoredSite, id: string, data: PageData): Promise<StoredPage>;
@@ -68,9 +87,34 @@ export interface PublishRepository {
   saveChanges(site: StoredSite, page: StoredPage, data: PageData): Promise<StoredPage>;
   /** Drop those edits, so the page reads as it was published. */
   discardChanges(site: StoredSite, page: StoredPage): Promise<StoredPage>;
-  /** Take the page off the public site, then delete its source, edits and unshared pictures. */
+  /**
+   * Take a page off the public site, then put it in the trash with its newest words and pictures.
+   * It is only in the trash once nobody else can open it.
+   */
+  trashPage(site: StoredSite, page: StoredPage): Promise<TrashedPage>;
+  /** Out of the trash, as a private draft. Its address changes if another page took it. */
+  restorePage(site: StoredSite, page: StoredPage): Promise<StoredPage>;
+  /** Straight after `trashPage`: back as it was, public again if it was public. */
+  undoTrashPage(
+    site: StoredSite,
+    page: StoredPage,
+    was: TrashedPage["was"],
+  ): Promise<{ site: StoredSite; page: StoredPage }>;
+  /** Take a whole site down, then put it in the trash with everything in it. */
+  trashSite(site: StoredSite): Promise<TrashedSite>;
+  /** Out of the trash. Nobody else can open it until `refreshPublic(site, true)`. */
+  restoreSite(site: StoredSite): Promise<StoredSite>;
+  /** Straight after `trashSite`: back as it was, public again if it was public. */
+  undoTrashSite(site: StoredSite, open: boolean): Promise<StoredSite>;
+  /**
+   * Whether something's time in the trash is over by the storage's own clock: a device's can be
+   * wrong, and nobody is asked before it is deleted. The storage only says so of a document that
+   * was just written, so this writes it again as it is and gives its new version.
+   */
+  expired<T extends StoredSite | StoredPage>(record: T): Promise<{ record: T; over: boolean }>;
+  /** For good: take the page off the public site, then delete its source, edits and pictures. */
   deletePage(site: StoredSite, page: StoredPage): Promise<StoredSite>;
-  /** Take the whole site down, then delete everything Publish stored for it. */
+  /** For good: take the whole site down, then delete everything Publish stored for it. */
   deleteSite(site: StoredSite): Promise<void>;
   /** Keep a picture privately beside the site's drafts. Publishing a page copies what it uses. */
   addPicture(site: StoredSite, picture: Blob): Promise<string>;
@@ -81,6 +125,9 @@ export interface PublishRepository {
    * another app. Nothing but `reopen` lets them in again.
    */
   isClosed(site: StoredSite): Promise<boolean>;
+  /** Whether a site that doesn't count as public has nothing left that a reader could open. */
+  isDown(site: StoredSite): Promise<boolean>;
+  /** `reopen`: let readers in, to every published page. */
   refreshPublic(site: StoredSite, reopen?: boolean): Promise<StoredSite>;
   publicUrl(site: StoredSite): string;
 }
@@ -128,6 +175,21 @@ const PICTURE_NAME = new RegExp(`^${PICTURE}$`);
 /** How many public files are compared at once. */
 const PARALLEL = 6;
 class InvalidDocumentError extends PublicationError {}
+/** What is in the trash is neither changed nor published, whoever still shows it. */
+function assertKept(...records: (StoredSite | StoredPage)[]) {
+  if (records.some(({ data }) => data.deleted))
+    throw new PublicationError("This is in Trash. Restore it first. Nothing was saved.");
+}
+/** Apart from what is in use, the last one deleted first. */
+function withTrash<T extends StoredSite | StoredPage>(listing: PublishListing<T>) {
+  const { items, invalid } = listing;
+  const when = ({ data }: T) => Number(data.deleted);
+  return {
+    items: items.filter(({ data }) => !data.deleted),
+    invalid,
+    trash: items.filter(({ data }) => data.deleted).sort((a, b) => when(b) - when(a)),
+  } satisfies ListingWithTrash<T>;
+}
 function changedElsewhere() {
   return new PublicationError(
     "This was changed in another tab or on another device. Reload to see it.",
@@ -463,7 +525,7 @@ export function publishRepository(
       return entries;
     });
   }
-  async function listSites(): Promise<PublishListing<StoredSite>> {
+  async function listSites(): Promise<ListingWithTrash<StoredSite>> {
     // Both only discover sites, so they are read together; a folder failure is reported first.
     const [folder, discovered] = await Promise.allSettled([
       sourceMembers(),
@@ -500,7 +562,10 @@ export function publishRepository(
       }
     }
     const { items, invalid } = await readAll<SiteData>([...urls], parseSite);
-    return { items: items.sort((a, b) => a.data.name.localeCompare(b.data.name)), invalid };
+    return withTrash({
+      items: items.sort((a, b) => a.data.name.localeCompare(b.data.name)),
+      invalid,
+    });
   }
   async function documentsIn(site: StoredSite, folder: "pages/" | "changes/"): Promise<string[]> {
     const entries = await members(new URL(folder, site.url).href, async () => []);
@@ -521,7 +586,7 @@ export function publishRepository(
       return undefined;
     }
   }
-  async function listPages(site: StoredSite): Promise<PublishListing<StoredPage>> {
+  async function listPages(site: StoredSite): Promise<ListingWithTrash<StoredPage>> {
     siteKey(site);
     const urls = await documentsIn(site, "pages/");
     for (const url of urls) pageScope(site, { url } as StoredPage);
@@ -552,12 +617,12 @@ export function publishRepository(
       if (page) items.push(page);
       else invalid.push({ url: (stored[position] as StoredPage).url });
     }
-    return {
+    return withTrash({
       items: items.sort(
         (a, b) => a.data.position - b.data.position || a.data.slug.localeCompare(b.data.slug),
       ),
       invalid,
-    };
+    });
   }
   async function createSite(key: string, data: SiteData): Promise<StoredSite> {
     assertSlug(key);
@@ -591,7 +656,8 @@ export function publishRepository(
     });
     return { url: site.url, etag: await writtenVersion(site.url, body, saved), data: valid };
   }
-  function saveSite(site: StoredSite, data: SiteData): Promise<StoredSite> {
+  async function saveSite(site: StoredSite, data: SiteData): Promise<StoredSite> {
+    assertKept(site);
     return writeSite(site, { ...data, publicUrl: site.data.publicUrl });
   }
   async function checkSlug(site: StoredSite, data: PageData, except?: string) {
@@ -601,6 +667,7 @@ export function publishRepository(
   }
   async function createPage(site: StoredSite, id: string, data: PageData): Promise<StoredPage> {
     assertSlug(id);
+    assertKept(site);
     validatePage(data);
     // A new page is always a private draft; only `publish` makes a page public.
     if (data.status === "published")
@@ -620,13 +687,11 @@ export function publishRepository(
     data: PageData,
   ): Promise<StoredPage> {
     const url = changesUrl(site, page);
+    assertKept(site, page);
     if (page.data.status !== "published")
       throw new PublicationError("Only a published page keeps separate changes. Save the draft.");
     // These words were written over the published ones, so those must still be the same.
     await requireCurrent(page);
-    const valid = validatePage({ ...data, status: "draft" });
-    // The page's own parser and builder: a private edit is a draft of the same page.
-    const body = await serializePage(url, valid);
     let etag = page.changes?.etag;
     if (!etag && (await exists(url))) {
       // Left behind by an interrupted publish, or written by another tab or device.
@@ -634,14 +699,24 @@ export function publishRepository(
       if (other && other.data.modified > page.data.modified) throw changedElsewhere();
       etag = validator((await storage.head(url)).etag);
     }
+    return { ...page, changes: await storeChanges(site, url, data, etag) };
+  }
+  async function storeChanges(
+    site: StoredSite,
+    url: string,
+    data: PageData,
+    etag: string | undefined,
+  ): Promise<Stored<PageData>> {
+    const valid = validatePage({ ...data, status: "draft" });
+    // The page's own parser and builder: a private edit is a draft of the same page.
+    const body = await serializePage(url, valid);
     if (!etag) {
       const root = await container(new URL("./", site.url).href, "changes", true);
       const made = await privateCreate(root, url.slice(root.length), body);
-      return { ...page, changes: { ...made, data: valid } };
+      return { ...made, data: valid };
     }
     const saved = await storage.write(url, body, { ifMatch: etag, contentType: "text/turtle" });
-    const version = await writtenVersion(url, body, saved);
-    return { ...page, changes: { url, etag: version, data: valid } };
+    return { url, etag: await writtenVersion(url, body, saved), data: valid };
   }
   /**
    * The stored edits of a page, refusing when they are not the ones the caller has seen: they were
@@ -676,6 +751,7 @@ export function publishRepository(
   async function assertDraftSave(page: StoredPage, data: PageData) {
     // Judge the stored page, never the caller's copy of it; a stale write still fails `If-Match`.
     const current = await read<PageData>(page.url, parsePage);
+    assertKept(current);
     if (current.data.status !== "published" && data.status !== "published") return;
     // The one change a published page accepts here is its position.
     if (current.data.status === "published" && data.status === "published") {
@@ -689,6 +765,7 @@ export function publishRepository(
   }
   async function savePage(site: StoredSite, page: StoredPage, data: PageData): Promise<StoredPage> {
     pageScope(site, page);
+    assertKept(site, { ...page, data });
     await assertDraftSave(page, validatePage(data));
     const saved = await writePage(site, page, data);
     return page.changes ? { ...saved, changes: page.changes } : saved;
@@ -990,8 +1067,18 @@ export function publishRepository(
       if (page.data.status === "published") await assertOwnerOnly(page.url);
     return listing;
   }
+  /** After a site came out of the trash its files are gone, but its pages still say what was public. */
+  async function isDown(site: StoredSite): Promise<boolean> {
+    const root = publicUrl(site);
+    for (const { kind, url } of await members(root, async () => [])) {
+      const file = kind === "container" ? new URL("index.html", url).href : url;
+      if (/\/(?:index\.html|feed\.xml)$/.test(file) && (await exists(file))) return false;
+    }
+    return true;
+  }
   async function refreshPublic(site: StoredSite, reopen = false): Promise<StoredSite> {
-    if (!site.data.publicUrl)
+    assertKept(site);
+    if (!site.data.publicUrl && !reopen)
       throw new PublicationError("Confirm publication before creating public files.");
     await requireCurrent(site);
     await verifySources(site);
@@ -1004,6 +1091,7 @@ export function publishRepository(
     confirmed: boolean | "reopen",
   ) {
     pageScope(site, page);
+    assertKept(site, page);
     if (!site.data.publicUrl && !confirmed)
       throw new PublicationError("Confirm that anyone may read this site before publishing.");
     const reopen = confirmed === "reopen";
@@ -1025,8 +1113,9 @@ export function publishRepository(
     // Refuse before the source is marked published or any public byte is written.
     await assertNoRetainedFiles([validatePage(next).slug], site, reopen);
     // Only this page was confirmed. Others marked as published in a site that isn't public were
-    // left so by a delete, or a first publish, that stopped: they become drafts.
-    if (!site.data.publicUrl)
+    // left so by a delete, or a first publish, that stopped: they become drafts. Opening the whole
+    // site again is a confirmation of them all.
+    if (!site.data.publicUrl && !reopen)
       for (const other of listing.items)
         if (other.data.status === "published" && other.url !== page.url)
           await unpublish(site, other);
@@ -1051,11 +1140,14 @@ export function publishRepository(
       );
     }
   }
+  /** `deleted`: it goes to the trash, in the very write that says it is no longer published. */
   async function unpublish(
     site: StoredSite,
     page: StoredPage,
+    deleted?: Date,
   ): Promise<{ page: StoredPage; site: StoredSite }> {
     pageScope(site, page);
+    assertKept(site, page);
     await requireCurrent(site);
     await requireCurrent(page);
     const listing = await listPages(site);
@@ -1067,7 +1159,7 @@ export function publishRepository(
     if (site.data.publicUrl) {
       // The front page can only say that one page is leaving, so an earlier one goes first.
       const left = await leavingPage(site, listing, page);
-      if (left) return unpublish((await unpublish(site, left)).site, page);
+      if (left) return unpublish((await unpublish(site, left)).site, page, deleted);
     }
     const others = listing.items.filter((p) => p.url !== page.url).map((p) => p.data);
     // The newest writing carries on as the draft, under its new address if that is still free.
@@ -1080,6 +1172,7 @@ export function publishRepository(
       status: "draft",
     };
     if (page.data.published) draft.published ??= page.data.published;
+    if (deleted) draft.deleted = deleted;
     try {
       if (!site.data.publicUrl) {
         // Never public, or closed by a delete that stopped: its other pages must not come back.
@@ -1117,7 +1210,8 @@ export function publishRepository(
     const used = new Set<string>();
     const sites = await listSites();
     if (sites.invalid.length) return undefined;
-    for (const site of sites.items)
+    // What is in the trash comes back with its pictures.
+    for (const site of [...sites.items, ...sites.trash])
       for (const folder of ["pages/", "changes/"] as const) {
         const { items, invalid } = await readAll<PageData>(
           await documentsIn(site, folder),
@@ -1135,18 +1229,119 @@ export function publishRepository(
     for (const url of pictures) if (used && !used.has(url)) await remove(url);
     return used !== undefined;
   }
+  /** Nothing of a draft should be public, but before it goes is the last chance to find out. */
+  async function assertDraftIsPrivate(site: StoredSite, page: StoredPage) {
+    await requireCurrent(page);
+    const { items, invalid } = await listPages(site);
+    const { slug } = page.data;
+    if (!invalid.length && !items.some((p) => p.url !== page.url && p.data.slug === slug))
+      await removePageOutput(site, slug);
+  }
+  async function trashPage(site: StoredSite, page: StoredPage): Promise<TrashedPage> {
+    pageScope(site, page);
+    assertKept(site, page);
+    const open = Boolean(site.data.publicUrl) && !(await isClosed(site));
+    const was = { page, open };
+    const deleted = new Date();
+    if (page.data.status === "published") return { ...(await unpublish(site, page, deleted)), was };
+    await assertDraftIsPrivate(site, page);
+    return { site, page: await writePage(site, page, { ...page.data, deleted }), was };
+  }
+  async function restorePage(site: StoredSite, page: StoredPage): Promise<StoredPage> {
+    pageScope(site, page);
+    assertKept(site);
+    const { deleted: _deleted, ...data } = page.data;
+    const taken = (await listPages(site)).items.flatMap((other) => [
+      other.data.slug,
+      ...(other.changes ? [other.changes.data.slug] : []),
+    ]);
+    return writePage(site, page, {
+      ...data,
+      slug: uniqueSlug(data.slug, taken),
+      status: "draft",
+    });
+  }
+  async function undoTrashPage(
+    site: StoredSite,
+    page: StoredPage,
+    { page: before, open }: TrashedPage["was"],
+  ) {
+    const { items, invalid } = await listPages(site);
+    // Only its own words, in a site that can be put together again.
+    if (
+      before.data.status !== "published" ||
+      invalid.length ||
+      items.some((other) => other.data.slug === before.data.slug)
+    )
+      return { site, page: await restorePage(site, page) };
+    pageScope(site, page);
+    assertKept(site);
+    await requireCurrent(site);
+    await verifySources(site);
+    await assertOwnerOnly(page.url);
+    await assertNoRetainedFiles([before.data.slug], site);
+    // Its unpublished changes first: until they are stored, the page in the trash is their only copy.
+    let changes: Stored<PageData> | undefined;
+    if (before.changes) {
+      const { url, data } = before.changes;
+      const left = (await exists(url)) ? validator((await storage.head(url)).etag) : undefined;
+      changes = await storeChanges(site, url, data, left);
+    }
+    const saved = await writePage(site, page, before.data);
+    // A site that its owner had closed stays closed.
+    const back = open || site.data.publicUrl ? await rebuild(site, { publishing: saved }) : site;
+    return { site: back, page: changes ? { ...saved, changes } : saved };
+  }
+  async function trashSite(given: StoredSite): Promise<TrashedSite> {
+    let site = given;
+    assertKept(site);
+    await requireCurrent(site);
+    const open = Boolean(site.data.publicUrl) && !(await isClosed(site));
+    let state = "so some of it may still be public";
+    try {
+      // Its front page is the only thing that knows of an unpublish that stopped.
+      const left = await leavingPage(site, await listPages(site));
+      if (left) site = (await unpublish(site, left)).site;
+      // From here on it doesn't count as public, so nothing is put back by itself.
+      if (site.data.publicUrl) site = await writeSite(site, { ...site.data, publicUrl: undefined });
+      if (await takeDown(site)) await removeFolder(publicUrl(site));
+      state = "but nothing of it is public any more";
+      return { site: await writeSite(site, { ...site.data, deleted: new Date() }), open };
+    } catch (cause) {
+      throw new PublicationError(
+        `Deleting this site didn't finish, ${state}. Delete it again to finish.`,
+        { cause },
+      );
+    }
+  }
+  function restoreSite(site: StoredSite): Promise<StoredSite> {
+    return writeSite(site, { ...site.data, publicUrl: undefined, deleted: undefined });
+  }
+  async function undoTrashSite(site: StoredSite, open: boolean): Promise<StoredSite> {
+    // Out of the trash first: what is in it is never public, wherever this stops.
+    const back = await restoreSite(site);
+    const { items } = await listPages(back);
+    return open && items.some(({ data }) => data.status === "published")
+      ? refreshPublic(back, true)
+      : back;
+  }
+  async function expired<T extends StoredSite | StoredPage>(record: T) {
+    const { url, data } = record;
+    const body = await (await storage.read(url, { accept: "text/turtle" })).text();
+    const saved = await storage.write(url, body, {
+      ifMatch: record.etag,
+      contentType: "text/turtle",
+    });
+    const etag = await writtenVersion(url, body, saved);
+    const { lastModified } = await storage.head(url);
+    const over = data.deleted && lastModified && lastModified >= erasedAfter(data.deleted);
+    return { record: { ...record, etag }, over: Boolean(over) };
+  }
   async function deletePage(site: StoredSite, page: StoredPage): Promise<StoredSite> {
     pageScope(site, page);
     let current = { site, page };
     if (page.data.status === "published") current = await unpublish(site, page);
-    else {
-      await requireCurrent(page);
-      // Nothing of a draft should be public, but this is the last chance to find out.
-      const { items, invalid } = await listPages(site);
-      const { slug } = page.data;
-      if (!invalid.length && !items.some((p) => p.url !== page.url && p.data.slug === slug))
-        await removePageOutput(site, slug);
-    }
+    else await assertDraftIsPrivate(site, page);
     await storage.delete(page.url, { ifMatch: current.page.etag });
     await remove(changesUrl(site, page));
     const own = new URL("images/", site.url).href;
@@ -1241,11 +1436,19 @@ export function publishRepository(
     unpublish,
     saveChanges,
     discardChanges,
+    trashPage,
+    restorePage,
+    undoTrashPage,
+    trashSite,
+    restoreSite,
+    undoTrashSite,
+    expired,
     deletePage,
     deleteSite,
     addPicture,
     isCurrent,
     isClosed,
+    isDown,
     refreshPublic,
     publicUrl,
   };

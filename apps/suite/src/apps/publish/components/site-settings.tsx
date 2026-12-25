@@ -92,7 +92,9 @@ export function SiteDialog({
                 void workspace.settings(site.url, data);
                 close();
               } else {
-                const used = snapshot.sites.map((entry) => siteKeyOf(entry.url));
+                const used = [...snapshot.sites, ...snapshot.trash.sites].map((entry) =>
+                  siteKeyOf(entry.url),
+                );
                 created?.(workspace.createSite(uniqueSlug(data.name, used), data).url);
               }
             }}
