@@ -276,6 +276,7 @@ describe('saving and undoing', () => {
     active = false;
     expect(await commit()).toEqual({
       error: 'That account is signed out. Sign in again, then save.',
+      signedOut: true,
     });
   });
   // Each of these used to say "try again", which makes a second copy.

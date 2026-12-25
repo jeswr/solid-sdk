@@ -14,7 +14,12 @@ import type {
 import { expectAccessible } from './permission-a11y';
 
 const HTML = '<img src=x onerror=alert(1)>';
-const account = (id: string, label = 'Alex') => ({ id, label, host: 'pod.example' });
+const account = (id: string, label = 'Alex') => ({
+  id,
+  label,
+  webId: `https://pod.example/${id}#me`,
+  host: 'pod.example',
+});
 let root: HTMLElement;
 let draft: SaveDraftResponse;
 let committed: SaveCommitResponse;
@@ -197,6 +202,39 @@ describe('the save form', () => {
     expect(commits()[0]).toMatchObject({ profileId: '2', item: { title: 'Mine' } });
   });
 
+  // The save window had no way to sign in again, so everything typed was lost.
+  it('signs in again from the form and carries on with the same save', async () => {
+    committed = { error: 'That account is signed out.', signedOut: true };
+    await show();
+    type('title', 'Mine');
+    await submit();
+    const signIn = [...root.querySelectorAll('button')].find(
+      ({ textContent }) => textContent === 'Sign in and save',
+    );
+    expect(document.activeElement).toBe(signIn);
+    await expectAccessible(document);
+    committed = { ok: true, openUrl: 'https://solid-suite.vercel.app/bookmarks' };
+    await press('Sign in and save');
+    expect(sent).toContainEqual({
+      type: 'SOLID_SIGN_IN',
+      address: 'https://pod.example/1#me',
+      account: true,
+    });
+    expect(commits()).toHaveLength(2);
+    expect(commits()[1]).toMatchObject({ profileId: '1', item: { title: 'Mine' } });
+    expect(root.textContent).toContain('Saved to your bookmarks');
+  });
+
+  it('starts in the title, unless the person is already somewhere else', async () => {
+    await show();
+    expect(document.activeElement).toBe(field('title'));
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    await show();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   // Back to the form used to start again: the first account, and the page's own words.
   it('goes back to the same account and edits after an undo', async () => {
     draft = { ...draft, accounts: [account('1'), account('2', 'Work')] };
@@ -214,7 +252,7 @@ describe('the save form', () => {
   });
 
   it('makes the person choose when only a website has vouched for an account', async () => {
-    const evil = { id: '9', label: 'Alex', host: 'evil.example', addedByPage: true };
+    const evil = { ...account('9'), host: 'evil.example', addedByPage: true };
     draft = { ...draft, accounts: [evil], profileId: null };
     await show();
     await expectAccessible(document);
@@ -436,5 +474,21 @@ describe('the sign-in form', () => {
     root.querySelector<HTMLButtonElement>('#sign-in-recent button')?.click();
     await settle();
     expect(signIn).toHaveBeenCalledWith('https://b.example/#me', true);
+  });
+  // A profile chooses its own name, so two accounts can look the same.
+  it('shows the full address where two accounts used before have the same name', () => {
+    const { form } = mount({ ok: true });
+    form.setRecent([
+      { webId: 'https://a.example/me#me', name: 'Alex Reed', photoUrl: null },
+      { webId: 'https://b.example/me#me', name: 'alex\u202e \n reed', photoUrl: null },
+      { webId: 'https://c.example/me#me', name: 'Sam', photoUrl: null },
+    ]);
+    expect(
+      [...root.querySelectorAll('#sign-in-recent button')].map((button) => button.textContent),
+    ).toEqual([
+      'Alex Reed https://a.example/me#me',
+      'alex reed https://b.example/me#me',
+      'Sam c.example',
+    ]);
   });
 });

@@ -30,6 +30,8 @@ export interface FetchRequest {
   readonly body?: string;
   /** Binary request bytes as standard base64 (at most 25 MiB raw), exclusive with body. */
   readonly bodyBase64?: string;
+  /** The page's cache mode, absent when it named none. */
+  readonly cache?: RequestCache;
   /**
    * The page-supplied requesting origin (`window.location.origin`), stamped by the content
    * script. ADVISORY ONLY — the worker cross-checks it against the browser-attested
@@ -76,7 +78,8 @@ export interface GetPendingLoginRequest {
 /** What the sign-in window shows before a site's request goes any further. */
 export interface PendingLoginView {
   readonly origin: string;
-  readonly webId: string;
+  /** Null when the site asked for access rather than for one account. */
+  readonly webId: string | null;
   /** What signing in changes in the extension. */
   readonly effect: 'first' | 'added' | 'known';
 }
@@ -317,6 +320,11 @@ export interface FormFillCheck {
   readonly nonce: string;
 }
 
+/** Nobody is signed in any more: take form filling out of the page. */
+export interface FormFillStop {
+  readonly type: 'SOLID_FORMFILL_STOP';
+}
+
 /** ISOLATED-only request: no page origin, DOM, or values are accepted. */
 export interface FormFillRequest {
   readonly type: 'SOLID_FORMFILL_REQUEST';
@@ -354,6 +362,8 @@ export interface FormFillPreview {
 export interface FormFillResponse {
   readonly origin?: string;
   readonly values: readonly FormFillValue[];
+  /** The person's details could not be read, so there was nothing to review. */
+  readonly failed?: true;
 }
 export interface FormFillReport {
   readonly type: 'SOLID_FORMFILL_REPORT';

@@ -6301,6 +6301,9 @@ importers:
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
+      '@jeswr/pod-access':
+        specifier: workspace:*
+        version: link:../pod-access
       '@jeswr/pod-type-index':
         specifier: workspace:*
         version: link:../pod-type-index
