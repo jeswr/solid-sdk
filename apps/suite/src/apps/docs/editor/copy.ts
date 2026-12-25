@@ -239,12 +239,14 @@ export async function copyDocument(
               if (!active || !sameIncarnation(stored, active))
                 return new Response(null, { status: 404 });
             } catch (error) {
-              if (error instanceof RdfFetchError && [404, 410].includes(error.status ?? 0))
+              if (error instanceof RdfFetchError && [403, 404, 410].includes(error.status ?? 0))
                 return new Response(null, { status: 404 });
               throw error;
             }
             // The opened document may be in someone else's pod: its own folder is in scope too.
-            return documentScopedFetch(session, () => stored.url)(asset);
+            const picture = await documentScopedFetch(session, () => stored.url)(asset);
+            // A picture that may no longer be read doesn't hold back the words around it.
+            return picture.status === 403 ? new Response(null, { status: 404 }) : picture;
           },
         }
       : {}),

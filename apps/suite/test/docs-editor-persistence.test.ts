@@ -1007,3 +1007,106 @@ it("notifies only locally added people after save, excluding loaded/imported/rem
   await runtime.flush();
   expect(recipients()).toEqual([cat]);
 });
+describe("a document that no longer takes its writer's changes", () => {
+  const words = async (runtime: DocumentPersistence, text: string) => {
+    const seed = prosemirrorJSONToYDoc(getSchema(baseExtensions(vi.fn())), json(text));
+    applyUpdate(runtime.doc, encodeStateAsUpdate(seed));
+    seed.destroy();
+    runtime.change(`<p>${text}</p>`, json(text));
+    await runtime.flush();
+  };
+  /** Refuses what `denied` names; everything else reaches the pod. */
+  const refusing =
+    (
+      pod: { fetch: typeof fetch },
+      asked: string[],
+      denied: (url: string, method: string) => boolean,
+    ) =>
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (input instanceof Request ? input.method : init?.method) ?? "GET";
+      if (!denied(url, method)) return pod.fetch(input, init);
+      asked.push(`${method} ${url}`);
+      return new Response(null, { status: 403 });
+    };
+  const open = async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = await fixture();
+    runtimes.push(f.runtime);
+    await f.runtime.open();
+    f.runtime.rename("Harbour plan");
+    await words(f.runtime, "First words");
+    expect(f.runtime.state).toBe("saved");
+    return { ...f, url: f.runtime.stored?.url as string };
+  };
+  afterEach(() => vi.useRealTimers());
+  const intoDocs = (url: string, method: string) =>
+    ["PUT", "POST", "PATCH"].includes(method) && url.includes("/docs/harbour-plan");
+
+  it("keeps the words on the device, asks only now and then, and saves once it may", async () => {
+    const { runtime, pod, intercept, url } = await open();
+    const asked: string[] = [];
+    intercept(refusing(pod, asked, intoDocs));
+    await words(runtime, "Words the pod refused");
+    expect(runtime).toMatchObject({ refused: true, state: "failed", localState: "saved" });
+    expect(runtime.hasUnsentChanges).toBe(true);
+    // Neither time nor more typing sends anything for a while.
+    const before = asked.length;
+    await words(runtime, "More words the pod refused");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked).toHaveLength(before);
+    expect(runtime).toMatchObject({ refused: true, localState: "saved" });
+    intercept(undefined);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await vi.waitFor(() => expect(runtime.state).toBe("saved"));
+    expect(runtime.refused).toBe(false);
+    expect((await runtime.store.read(url))?.data.body).toContain("More words the pod refused");
+  });
+
+  it("tells a refusal from a lost connection", async () => {
+    const { runtime, intercept } = await open();
+    intercept(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await words(runtime, "Words on a train");
+    expect(runtime).toMatchObject({ refused: false, state: "retrying", localState: "saved" });
+  });
+
+  it.each([
+    "writing",
+    "reading and writing",
+  ])("puts the changes in a copy when %s is refused, and leaves the document alone", async (what) => {
+    const { runtime, pod, session, intercept, url } = await open();
+    const denied = (address: string, method: string) =>
+      what === "writing"
+        ? intoDocs(address, method) && !address.includes("recovered") && !address.includes("copy")
+        : /\/docs\/harbour-plan(\.ttl|\/)/.test(address);
+    intercept(refusing(pod, [], denied));
+    await words(runtime, "Words to keep");
+    expect(runtime.refused).toBe(true);
+    const copy = (await runtime.keepChangesAsCopy()) as string;
+    expect(copy).toBeTruthy();
+    expect(copy).not.toBe(url);
+    expect(runtime).toMatchObject({ refused: false, readOnly: true });
+    expect((await new DocumentPersistence(session).store.read(copy))?.data.body).toContain(
+      "Words to keep",
+    );
+    intercept(undefined);
+    expect((await runtime.store.read(url))?.data.body).not.toContain("Words to keep");
+  });
+
+  it("still offers the changes when the document can't be opened again at all", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], (address) => /\/docs\/harbour-plan(\.ttl|\/)/.test(address)));
+    await words(runtime, "Words to keep");
+    await runtime.destroy();
+    const later = new DocumentPersistence(session);
+    runtimes.push(later);
+    await later.open(url);
+    expect(later).toMatchObject({ closedToReader: true, readOnly: true });
+    await later.resolveAccessConflict(true);
+    expect((await later.store.read(later.recoveredCopy as string))?.data.body).toContain(
+      "Words to keep",
+    );
+  });
+});

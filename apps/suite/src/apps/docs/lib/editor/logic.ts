@@ -25,9 +25,13 @@ export function saveStatus(
   timestamp: number,
   now: number,
   readOnly = false,
+  /** The pod said no: a connection that comes back would not change that. */
+  refused = false,
 ): string {
   if (readOnly) return "View only";
   if (!online) return `Offline. ${deviceSaveStatus(localState)}`;
+  if (refused)
+    return localState === "saved" ? "Not saved. Kept on this device" : deviceSaveStatus(localState);
   // Both at once is ordinary typing: one word for it, not two that alternate with each letter.
   if (state === "saving" && localState === "saving") return "Saving…";
   if (localState !== "saved") return deviceSaveStatus(localState);

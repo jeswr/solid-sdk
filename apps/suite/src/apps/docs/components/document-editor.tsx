@@ -121,7 +121,7 @@ export function DocumentEditor({
   /** True on `/docs/d/[ref]/history`: version history fills the page instead of a panel. */
   historyRoute?: boolean;
 }) {
-  const { runtime, error, recover } = useDocument(session, resource);
+  const { runtime, error, recover, reopen } = useDocument(session, resource);
   const [, reopened] = useState(0);
   const withAccount = () => {
     if (resource) openedWithAccount(session).add(resource);
@@ -179,7 +179,8 @@ export function DocumentEditor({
         <DocumentSkeleton message="Syncing…" />
       </AppFrame>
     );
-  if (runtime.accessConflict) return <AccessConflict key={runtime.doc.guid} runtime={runtime} />;
+  if (runtime.accessConflict)
+    return <AccessConflict key={runtime.doc.guid} runtime={runtime} reopen={reopen} />;
   const maybeEditor =
     runtime.readOnly &&
     session.mode === "solid" &&
@@ -209,9 +210,14 @@ function openedWithAccount(session: PodSession): Set<string> {
   }
   return opened;
 }
-function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
+function AccessConflict({ runtime, reopen }: { runtime: DocumentPersistence; reopen: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const { writableAgain, closedToReader } = runtime;
+  useEffect(() => {
+    // Its owner gave the access back: the changes go on being saved.
+    if (writableAgain && !busy) reopen();
+  }, [writableAgain, busy, reopen]);
   const resolve = async (copy: boolean) => {
     setBusy(true);
     setFailed(false);
@@ -226,17 +232,24 @@ function AccessConflict({ runtime }: { runtime: DocumentPersistence }) {
     <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
       <DocsError title="Your changes haven’t synced">
         <p>
-          You now have view-only access. Save your changes to “{runtime.title}” in a new document on
-          your pod, or view the original and keep your changes on this device.
+          {closedToReader
+            ? `You can no longer open this document. Your changes to “${runtime.title}” are still on this device: save them in a new document on your pod.`
+            : `You can no longer change this document. Save your changes to “${runtime.title}” in a new document on your pod, or view the original and keep your changes on this device.`}
         </p>
         {failed && <p>We couldn’t finish. Your changes are still on this device. Try again.</p>}
         {!runtime.online && <p>Reconnect to save a copy.</p>}
         <Button disabled={!runtime.online || busy} onClick={() => void resolve(true)}>
-          Save your changes as a copy
+          Keep my changes as a copy
         </Button>
-        <Button variant="outline" disabled={busy} onClick={() => void resolve(false)}>
-          View original
-        </Button>
+        {closedToReader ? (
+          <Button asChild variant="outline">
+            <Link href="/docs">Go to Documents</Link>
+          </Button>
+        ) : (
+          <Button variant="outline" disabled={busy} onClick={() => void resolve(false)}>
+            View original
+          </Button>
+        )}
       </DocsError>
     </AppFrame>
   );
@@ -608,6 +621,7 @@ function HydratedEditor({
     runtime.lastSaved,
     now ?? runtime.lastSaved,
     runtime.readOnly,
+    runtime.refused,
   );
   const commitTitle = (value: string) => {
     const committed = value.trim() || "Untitled document";
@@ -669,6 +683,16 @@ function HydratedEditor({
         );
         router.push(`/docs/d/${encodeRef(copy.url)}`);
       }),
+    keepCopy: () => {
+      setBusy(true);
+      void runtime
+        .keepChangesAsCopy()
+        .then(
+          (copy) => copy && router.push(`/docs/d/${encodeRef(copy)}`),
+          () => toast.error("Couldn't make the copy. Your changes are still on this device."),
+        )
+        .finally(() => setBusy(false));
+    },
     rename: () => {
       titleRef.current?.focus();
       titleRef.current?.select();
@@ -881,7 +905,7 @@ function HydratedEditor({
                 )}
               </>
             )}
-            {runtime.state === "failed" && !runtime.conflict && (
+            {runtime.state === "failed" && !runtime.conflict && !runtime.refused && (
               <Button variant="link" onClick={() => setWhy(true)}>
                 Why?
               </Button>
@@ -926,6 +950,19 @@ function HydratedEditor({
           />
         )}
         {!runtime.online && <p className="docs-view-only">{status}</p>}
+        {runtime.online && runtime.refused && (
+          <div className="docs-view-only" role="alert">
+            <p>
+              You can no longer change this document. What you write is kept on this device, and is
+              saved here if you are allowed to change it again.
+            </p>
+            {runtime.hasUnsentChanges && (
+              <Button size="sm" disabled={busy} onClick={controls.keepCopy}>
+                Keep my changes as a copy
+              </Button>
+            )}
+          </div>
+        )}
         {runtime.readOnly && (
           <div className="docs-view-only">
             <p>
