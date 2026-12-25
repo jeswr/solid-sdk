@@ -928,7 +928,10 @@ describe("codes, counters, rotas for days to come and timetables", () => {
       "Which volunteers are on Saturday, and how many hours are they doing?",
       "Hours 9, adding up two rows for Tom and Priya in “Festival volunteers”.",
     ],
-    ["What do I need to buy?", "One task about “buy” is still to do: “Buy candles”."],
+    [
+      "What do I need to buy?",
+      "You have no shopping list, but your tasks have “Buy candles” (with no date).",
+    ],
     ["How much do I need to pay Tom?", "I found no payment that mentions “Tom”."],
     ["What do I have to pay?", "“Trip payments” says: “Tom: Paid Yes, Amount 150.00”."],
     ["What did the freezer read on 22 December?", "I couldn't find an answer to that in your pod."],

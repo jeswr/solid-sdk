@@ -901,7 +901,7 @@
     display: none;
   }
 }
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
   .pub-workspace:has(~ .pub-fab) {
     padding-bottom: 88px;
   }
