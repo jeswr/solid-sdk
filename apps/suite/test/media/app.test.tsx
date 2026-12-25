@@ -291,7 +291,7 @@ it("keeps a stale review draft visible and retries it over the refreshed record"
   mocks.save.mockImplementation(repo.save);
   address.current = itemHref(original);
   render(<MediaApp />);
-  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Review");
   // The same field, changed on another device since this page was opened.
   const other = await repo.save({ ...original.data, review: "Hm." }, original);
   fireEvent.change(draft, { target: { value: "Loved the ending" } });
@@ -353,7 +353,7 @@ async function openItem(title: string, data: Partial<MediaEntry> = {}) {
   mocks.remove.mockImplementation(repo.remove);
   address.current = itemHref(original);
   const view = render(<MediaApp />);
-  const box = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  const box = await screen.findByLabelText<HTMLTextAreaElement>("Review");
   const stored = async () => (await repo.load()).records.map(({ data }) => data);
   return { repo, original, box, stored, ...view };
 }

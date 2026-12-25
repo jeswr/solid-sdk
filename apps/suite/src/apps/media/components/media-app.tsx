@@ -293,34 +293,44 @@ function Tracker({ session }: { session: PodSession }) {
   }, [offline, state.saving, store]);
   // Reviews being written stay when a page, or Media itself, is left.
   const drafts = reviewDraftsFor(accountOf(session));
+  const noteDrafts = reviewDraftsFor(accountOf(session), "privateNote");
   const nowOffline = useRef(offline);
   nowOffline.current = offline;
   useEffect(() => {
-    const close = drafts.open({
+    const library = {
       records: () => store.getSnapshot().records,
       loaded: () => {
         const { loading, error, incomplete } = store.getSnapshot();
         return !loading && !error && !incomplete;
       },
       offline: () => nowOffline.current,
-      change: (record, patch) => store.change(record.id, patch),
-      // No title: the message can outlast this account's session.
-      onUnsaved: ({ id, url }) =>
-        toast.error("A review in Media isn't saved yet. It is kept until you close this tab.", {
-          id: "media-review",
+      change: (record: MediaRecord, patch: Partial<MediaEntry>) => store.change(record.id, patch),
+    };
+    // No title: the message can outlast this account's session.
+    const unsaved =
+      (what: string) =>
+      ({ id, url }: Pick<MediaRecord, "id" | "url">) =>
+        void toast.error(`${what} in Media isn't saved yet. It is kept until you close this tab.`, {
+          id: `media-${what}`,
           duration: 30_000,
           action: { label: "Retry", onClick: () => router.push(itemHref({ id, url })) },
-        }),
+        });
+    const close = drafts.open({ ...library, onUnsaved: unsaved("A review") });
+    const closeNotes = noteDrafts.open({ ...library, onUnsaved: unsaved("A private note") });
+    const release = warnBeforeLeaving(() => drafts.hasUnsaved() || noteDrafts.hasUnsaved(), {
+      within: "/media",
     });
-    const release = warnBeforeLeaving(drafts.hasUnsaved, { within: "/media" });
     return () => {
       release();
       close();
+      closeNotes();
     };
-  }, [drafts, store, router]);
+  }, [drafts, noteDrafts, store, router]);
   useEffect(() => {
-    if (!offline && !state.loading && !state.error) drafts.saveAll();
-  }, [offline, state.loading, state.error, drafts]);
+    if (offline || state.loading || state.error) return;
+    drafts.saveAll();
+    noteDrafts.saveAll();
+  }, [offline, state.loading, state.error, drafts, noteDrafts]);
   const retry = () => {
     if (state.records.length) void store.load();
     else setAttempt((value) => value + 1);
@@ -427,17 +437,21 @@ function Tracker({ session }: { session: PodSession }) {
   const chosen =
     dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
   const remove = async (record: MediaRecord) => {
-    // A review still being written goes with its item, and comes back with it.
-    const draft = drafts.take(record);
+    // What is still being written goes with its item, and comes back with it.
+    const taken = [drafts, noteDrafts].map((kept) => ({ kept, draft: kept.take(record) }));
+    const putBack = () => {
+      for (const { kept, draft } of taken)
+        if (draft) void kept.putBack({ ...draft, focused: false });
+    };
     router.replace(shelfAddress.current);
     try {
       const deleted = await store.remove(record);
       offerUndo(`Deleted '${record.data.title}'`, async () => {
         await store.restore(deleted);
-        if (draft) void drafts.putBack({ ...draft, focused: false });
+        putBack();
       });
     } catch (error) {
-      if (draft) void drafts.putBack({ ...draft, focused: false });
+      putBack();
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
@@ -493,6 +507,7 @@ function Tracker({ session }: { session: PodSession }) {
     update,
     updateWithUndo,
     drafts,
+    noteDrafts,
     coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),
     finish: (record) => setDialog({ name: "finish", id: record.id }),
     lists,
@@ -545,6 +560,7 @@ function Tracker({ session }: { session: PodSession }) {
             </p>
           )}
           <UnsavedReviews drafts={drafts} offline={offline} except={shown} />
+          <UnsavedReviews drafts={noteDrafts} offline={offline} except={shown} />
           {job?.running && (
             <div className="media-notice" role="status">
               <p>

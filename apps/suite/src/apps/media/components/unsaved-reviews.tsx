@@ -38,6 +38,7 @@ function Unsaved({
   offline: boolean;
 }) {
   const name = `'${draft.title}'`;
+  const written = drafts.field === "review" ? "review of" : "private note about";
   const open = (
     <Button size="sm" variant="outline" asChild>
       <Link href={itemHref(draft)}>Open</Link>
@@ -46,7 +47,9 @@ function Unsaved({
   if (draft.state === "gone")
     return (
       <>
-        <p>{name} is no longer on your shelf, so your review of it wasn't saved.</p>
+        <p>
+          {name} is no longer on your shelf, so your {written} it wasn't saved.
+        </p>
         <KeepText text={draft.text} />
         <Button size="sm" variant="ghost" onClick={() => drafts.take(draft)}>
           Discard
@@ -56,20 +59,26 @@ function Unsaved({
   if (draft.state === "conflict")
     return (
       <>
-        <p>Your review of {name} was changed somewhere else, so your version isn't saved.</p>
+        <p>
+          Your {written} {name} was changed somewhere else, so your version isn't saved.
+        </p>
         {open}
       </>
     );
   if (offline)
     return (
       <>
-        <p>Your review of {name} will be saved when you're back online.</p>
+        <p>
+          Your {written} {name} will be saved when you're back online.
+        </p>
         {open}
       </>
     );
   return (
     <>
-      <p>Couldn't save your review of {name}. It is still here.</p>
+      <p>
+        Couldn't save your {written} {name}. It is still here.
+      </p>
       <Button size="sm" onClick={() => void drafts.retry(draft)}>
         Retry
       </Button>
@@ -77,7 +86,7 @@ function Unsaved({
     </>
   );
 }
-/** Reviews that didn't reach the pod before their page was left. */
+/** Reviews, or private notes, that didn't reach the pod before their page was left. */
 export function UnsavedReviews({
   drafts,
   offline,

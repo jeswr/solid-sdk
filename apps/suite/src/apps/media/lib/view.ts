@@ -268,6 +268,7 @@ export function filterMedia(records: readonly MediaRecord[], filters: MediaFilte
       data.creator,
       data.year,
       data.review,
+      data.privateNote,
       KIND_LABELS[data.kind],
       sourceName(data),
     ].join(" ");
@@ -317,7 +318,7 @@ export function entryPatch(before: MediaEntry, after: MediaEntry): Partial<Media
   }
   return patch;
 }
-/** What a saved change came to, for people who can't see it. A review says so where it is typed. */
+/** What a saved change came to, for people who can't see it. Reviews and notes say so where they are typed. */
 export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): string | undefined {
   const after = { ...data, ...patch };
   if (patch.progress !== undefined || patch.season !== undefined)
@@ -328,7 +329,9 @@ export function savedMessage(data: MediaEntry, patch: Partial<MediaEntry>): stri
     return patch.rating
       ? `${after.title}: ${patch.rating} ${patch.rating === 1 ? "star" : "stars"}`
       : `${after.title}: no rating`;
-  return Object.keys(patch).every((key) => key === "review") ? undefined : `Saved ${after.title}`;
+  return Object.keys(patch).every((key) => key === "review" || key === "privateNote")
+    ? undefined
+    : `Saved ${after.title}`;
 }
 /** The log that adding a title is about: one still open is carried on, else the latest of it. */
 export function sameTitle(

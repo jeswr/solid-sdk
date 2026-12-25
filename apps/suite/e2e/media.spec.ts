@@ -92,7 +92,7 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   if (!stars) throw new Error("No stars to tap");
   await rating.click({ position: { x: stars.width * 0.87, y: stars.height / 2 } });
   await expect(rating).toHaveAttribute("aria-valuenow", "4.5");
-  await page.getByLabel("Review and notes").fill("A beautiful fictional journey.");
+  await page.getByLabel("Review", { exact: true }).fill("A beautiful fictional journey.");
   await page
     .getByLabel("Finished", { exact: true })
     .and(page.locator("[type=date]"))
@@ -101,14 +101,14 @@ test("adds by keyboard, then rates, reviews, dates, deletes and undoes on the it
   await saved(page);
   await accessible(page);
   // Typed just before leaving, so it is saved on the way out.
-  await page.getByLabel("Review and notes").fill("A beautiful fictional journey, twice.");
+  await page.getByLabel("Review", { exact: true }).fill("A beautiful fictional journey, twice.");
   await page.getByRole("link", { name: "Back to your shelf" }).click();
   await saved(page);
 
   await shelf(page).getByRole("link", { name: "Lanterns over the Estuary" }).click();
-  await expect(page.getByLabel("Review and notes")).toBeVisible(opened);
+  await expect(page.getByLabel("Review", { exact: true })).toBeVisible(opened);
   await page.reload();
-  await expect(page.getByLabel("Review and notes")).toHaveValue(
+  await expect(page.getByLabel("Review", { exact: true })).toHaveValue(
     "A beautiful fictional journey, twice.",
     opened,
   );
@@ -132,7 +132,7 @@ test("a review keeps its last space, and a status can be undone with its dates",
   await open(page);
   await shelf(page).getByRole("link", { name: "Canal Street" }).click();
   // Each save used to trim the text in the box, so the next word joined the last.
-  const review = page.getByLabel("Review and notes");
+  const review = page.getByLabel("Review", { exact: true });
   await review.fill("Quiet, then loud. ");
   await expect(page.locator(".media-review [role=status]")).toHaveText("", opened);
   await saved(page);
@@ -456,7 +456,7 @@ test("the diary lists what was finished by day, and logs a film from the list as
   await page.getByRole("button", { name: "Watched After the Rain" }).click();
   const finish = page.getByRole("dialog", { name: "Finished After the Rain" });
   await finish.getByRole("slider", { name: "Rating" }).press("4");
-  await finish.getByLabel("Review and notes").fill("Worth the wait.");
+  await finish.getByLabel("Review", { exact: true }).fill("Worth the wait.");
   await finish.getByRole("button", { name: "Save", exact: true }).click();
   await expect(finish).toBeHidden(opened);
   await page.getByRole("link", { name: "Open the diary" }).click();

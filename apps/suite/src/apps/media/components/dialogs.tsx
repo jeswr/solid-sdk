@@ -20,6 +20,7 @@ import {
   Label,
   Textarea,
 } from "@jeswr/suite-ui";
+import { Lock } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, type Ref, useId, useMemo, useRef, useState } from "react";
 import { useBackLayer } from "@/shell/lib/back-layer";
@@ -161,18 +162,29 @@ export function FormDialog({
 function ReviewField({
   disabled,
   defaultValue,
+  note = false,
 }: {
   disabled: boolean;
   defaultValue?: string | undefined;
+  /** The note that is for the person alone, in place of the review. */
+  note?: boolean;
 }) {
   const id = useId();
   return (
     <div className="media-field">
-      <Label htmlFor={id}>Review and notes</Label>
+      <Label htmlFor={id}>
+        {note ? (
+          <>
+            <Lock size={14} aria-hidden="true" /> Private note
+          </>
+        ) : (
+          "Review"
+        )}
+      </Label>
       <Textarea
         id={id}
-        name="review"
-        rows={3}
+        name={note ? "privateNote" : "review"}
+        rows={note ? 2 : 3}
         maxLength={20000}
         disabled={disabled}
         defaultValue={defaultValue}
@@ -260,6 +272,7 @@ export function AddDialog({
           finished,
           rating: status === "want" ? undefined : rating,
           review: text("review"),
+          privateNote: text("privateNote"),
           ...counts,
           progressUnit: counted ? unit : undefined,
         };
@@ -284,6 +297,9 @@ export function AddDialog({
           const next = status === "want" ? data.status : status;
           if (data.origin) delete given.origin;
           if (data.started && !started) delete given.started;
+          // What was written before stays, with this after it.
+          for (const field of ["review", "privateNote"] as const)
+            if (given[field] && data[field]) given[field] = `${data[field]}\n\n${given[field]}`;
           entry = validateEntry({ ...data, ...given, status: next }, data);
           await change(updating, { ...given, status: next });
         } else {
@@ -451,6 +467,7 @@ export function AddDialog({
                 />
               )}
               {status !== "finished" && <ReviewField disabled={saving} />}
+              <ReviewField note disabled={saving} />
             </div>
           </details>
         </>

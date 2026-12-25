@@ -7,6 +7,7 @@ import {
   ExternalLink,
   ImageIcon,
   ListPlus,
+  Lock,
   Pencil,
   RotateCcw,
   Trash2,
@@ -15,6 +16,7 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
+import { localDay } from "../lib/added";
 import { itemHref, originLink } from "../lib/links";
 import { listHref, listsWith } from "../lib/lists";
 import {
@@ -30,15 +32,33 @@ import {
   statusPatch,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
-import { isUnsaved } from "../state/review-drafts";
+import { isUnsaved, type ReviewDrafts } from "../state/review-drafts";
 import { MediaCover } from "./cover";
 import { Choices, Field } from "./fields";
 import { Progress } from "./progress";
 import { StarInput, Stars } from "./stars";
 
 /** Text that saves itself when the typing stops. The draft outlives this page. */
-function Review({ record }: { record: MediaRecord }) {
-  const { drafts, offline } = useMediaApp();
+function Written({
+  record,
+  drafts,
+  label,
+  name,
+  placeholder,
+  hint,
+  autoFocus = false,
+}: {
+  record: MediaRecord;
+  drafts: ReviewDrafts;
+  label: ReactNode;
+  /** What it is called in a sentence. */
+  name: string;
+  placeholder?: string;
+  hint?: string;
+  autoFocus?: boolean;
+}) {
+  const { offline } = useMediaApp();
+  const saved = record.data[drafts.field];
   const id = useId();
   useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
   const draft = drafts.find(record);
@@ -47,26 +67,31 @@ function Review({ record }: { record: MediaRecord }) {
   useEffect(() => () => void drafts.leave(latest.current), [drafts]);
   return (
     <div className="media-field media-review">
-      <Label htmlFor={id}>Review and notes</Label>
+      <Label htmlFor={id}>{label}</Label>
       <Textarea
         id={id}
         rows={4}
         maxLength={20000}
-        value={draft?.text ?? record.data.review ?? ""}
-        placeholder="What do you want to remember about it?"
+        value={draft?.text ?? saved ?? ""}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        aria-describedby={hint ? `${id}-hint` : undefined}
         onFocus={() => drafts.focus(record)}
         onChange={(event) => drafts.type(record, event.target.value)}
         onBlur={() => void drafts.leave(record)}
       />
+      {hint && (
+        <p id={`${id}-hint`} className="media-small">
+          {hint}
+        </p>
+      )}
       {draft?.state === "conflict" ? (
         <div role="alert">
           <p className="media-form-error">
-            This review was changed somewhere else. Your version is above and has not been saved.
+            This {name} was changed somewhere else. Your version is above and has not been saved.
           </p>
           <p className="media-small">The other one:</p>
-          <blockquote className="media-other-review">
-            {record.data.review || "No review"}
-          </blockquote>
+          <blockquote className="media-other-review">{saved || `No ${name}`}</blockquote>
           <div className="media-actions">
             <Button size="sm" disabled={offline} onClick={() => void drafts.keepMine(record)}>
               Keep mine
@@ -78,7 +103,7 @@ function Review({ record }: { record: MediaRecord }) {
         </div>
       ) : draft?.state === "failed" || draft?.state === "gone" ? (
         <div role="alert" className="media-actions">
-          <p className="media-form-error">Couldn't save your review. It is still here.</p>
+          <p className="media-form-error">Couldn't save your {name}. It is still here.</p>
           <Button
             size="sm"
             variant="outline"
@@ -97,6 +122,37 @@ function Review({ record }: { record: MediaRecord }) {
               : "Saving…"}
         </p>
       )}
+    </div>
+  );
+}
+/** For the person alone. It is out of the way until there is one, or one is asked for. */
+function PrivateNote({ record }: { record: MediaRecord }) {
+  const { noteDrafts, offline } = useMediaApp();
+  const [asked, setAsked] = useState(false);
+  useSyncExternalStore(noteDrafts.subscribe, noteDrafts.getSnapshot, noteDrafts.getSnapshot);
+  if (!asked && !record.data.privateNote && !noteDrafts.find(record))
+    return (
+      <div>
+        <Button variant="ghost" size="sm" disabled={offline} onClick={() => setAsked(true)}>
+          <Lock size={16} aria-hidden="true" />
+          Add a private note
+        </Button>
+      </div>
+    );
+  return (
+    <div className="media-private">
+      <Written
+        record={record}
+        drafts={noteDrafts}
+        name="private note"
+        label={
+          <>
+            <Lock size={14} aria-hidden="true" /> Private note
+          </>
+        }
+        hint="Only for you. It stays out of your review, lists you copy and pictures you make."
+        autoFocus={asked}
+      />
     </div>
   );
 }
@@ -203,6 +259,7 @@ export function ItemView({
     shelfAddress,
     lists,
     addToLists,
+    drafts,
   } = useMediaApp();
   const on = listsWith(lists.lists, record, records);
   const { data } = record;
@@ -262,7 +319,15 @@ export function ItemView({
             />
           </div>
         )}
-        <Review key={record.id} record={record} />
+        <Written
+          key={record.id}
+          record={record}
+          drafts={drafts}
+          label="Review"
+          name="review"
+          placeholder="What do you want to remember about it?"
+        />
+        <PrivateNote key={`${record.id} note`} record={record} />
         {data.status !== "want" && (
           <div className="media-field-pair">
             <DateField record={record} name="started" label="Started" />
@@ -271,7 +336,12 @@ export function ItemView({
             )}
           </div>
         )}
-        {(history.length > 1 || !!data.repeatCount || source || link || on.length > 0) && (
+        {(history.length > 1 ||
+          !!data.repeatCount ||
+          source ||
+          link ||
+          on.length > 0 ||
+          data.added) && (
           <dl className="media-facts">
             {on.length > 0 && (
               <Fact name="On your lists">
@@ -313,6 +383,7 @@ export function ItemView({
                 </ul>
               </Fact>
             )}
+            {data.added && <Fact name="Added">{formatDay(localDay(data.added))}</Fact>}
             {(source || link) && (
               <Fact name="From">
                 {link ? (

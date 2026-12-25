@@ -22,6 +22,7 @@ export const record = (data: Partial<MediaEntry> = {}, id = "1"): MediaRecord =>
 });
 export function mediaContext(value: Partial<MediaContextValue> = {}): MediaContextValue {
   const drafts = new ReviewDrafts();
+  const noteDrafts = new ReviewDrafts("privateNote");
   const context: MediaContextValue = {
     records: [],
     webId: "https://pod.example/profile#me",
@@ -54,18 +55,20 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     addToLists: vi.fn(),
     addForList: vi.fn(),
     drafts,
+    noteDrafts,
     coverNeeded: () => false,
     finish: vi.fn(),
     shelfAddress: "/media",
     ...value,
   };
-  drafts.open({
-    records: () => context.records,
-    loaded: () => true,
-    offline: () => context.offline,
-    change: (item, patch) => context.change(item, patch),
-    onUnsaved: vi.fn(),
-  });
+  for (const kept of [drafts, noteDrafts])
+    kept.open({
+      records: () => context.records,
+      loaded: () => true,
+      offline: () => context.offline,
+      change: (item, patch) => context.change(item, patch),
+      onUnsaved: vi.fn(),
+    });
   return context;
 }
 export const within = (value: MediaContextValue, children: ReactNode) => (

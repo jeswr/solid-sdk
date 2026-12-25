@@ -193,7 +193,7 @@ describe("an item's page", () => {
     vi.useFakeTimers();
     const item = record({ status: "finished" });
     const { context, unmount } = show(item);
-    const review = screen.getByLabelText("Review and notes");
+    const review = screen.getByLabelText("Review");
     fireEvent.change(review, { target: { value: "Loved" } });
     expect(context.change).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -209,7 +209,7 @@ describe("an item's page", () => {
   it("leaves a trailing space or blank line in the box while it has focus", async () => {
     vi.useFakeTimers();
     const { context } = show(record({ status: "finished" }));
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.focus(review);
     fireEvent.change(review, { target: { value: "I loved it.\n\n" } });
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -226,7 +226,7 @@ describe("an item's page", () => {
     const context = mediaContext({ records: [item] });
     vi.mocked(context.change).mockRejectedValueOnce(new Error("Offline"));
     show(item, context);
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.change(review, { target: { value: "Loved it" } });
     fireEvent.blur(review);
     expect(await screen.findByText(/Couldn't save your review/)).toBeTruthy();

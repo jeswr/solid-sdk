@@ -26,7 +26,7 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
   await reached.press("Enter");
   await main.getByRole("button", { name: "Watched The Hidden Orchard" }).click();
   await dialog.getByRole("slider", { name: "Rating" }).press("4");
-  await dialog.getByLabel("Review and notes").fill("Quiet, with a good ending.");
+  await dialog.getByLabel("Review", { exact: true }).fill("Quiet, with a good ending.");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   await settled(page);

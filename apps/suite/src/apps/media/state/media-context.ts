@@ -28,6 +28,8 @@ export interface MediaContextValue {
   updateWithUndo: (record: MediaRecord, patch: Partial<MediaEntry>, label: string) => void;
   /** Reviews being written, which outlive the page they are written on. */
   drafts: ReviewDrafts;
+  /** The same for private notes. */
+  noteDrafts: ReviewDrafts;
   /** Whether another item, or a deleted one, may still need this cover. */
   coverNeeded: (cover: string, exceptId: string) => boolean;
   /** Ask for the date and rating, then finish it. */

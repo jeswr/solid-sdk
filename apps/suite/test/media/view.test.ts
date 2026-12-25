@@ -378,5 +378,6 @@ describe("finding and telling", () => {
     expect(savedMessage(data, { rating: undefined })).toBe("Tide: no rating");
     expect(savedMessage(data, { title: "Tides" })).toBe("Saved Tides");
     expect(savedMessage(data, { review: "x" })).toBeUndefined();
+    expect(savedMessage(data, { privateNote: "x" })).toBeUndefined();
   });
 });

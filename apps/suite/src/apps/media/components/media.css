@@ -628,6 +628,16 @@
 .media-item-rating .media-star-input {
   margin-left: -5px;
 }
+.media-private {
+  padding: var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+:is(.media-private, .media-form) label svg {
+  display: inline;
+  vertical-align: -1px;
+}
 .media-review textarea {
   /* The box grows with its text, from room for a few lines. */
   min-height: 7.5rem;
