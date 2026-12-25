@@ -58,14 +58,53 @@
   }
   document.addEventListener('ax:trace', function (e) { if (current === 'explore') renderEvidence(e.detail); });
 
+  // ---- Page title and reach by keyboard -------------------------------------------
+  function titleOf(id, params) {
+    var name = VIEWS.filter(function (v) { return v.id === id; })[0].label;
+    if (id === 'specs') {
+      var doc = (AX.data.specs || []).filter(function (s) { return s.id === params.doc; })[0];
+      if (doc) name = doc.title;
+    }
+    return (id === 'home' ? '' : name + ' · ') + 'Answerable Agent Explorer';
+  }
+  // The strip of views scrolls sideways on a narrow screen: keep the current one in sight.
+  function showInNav(a) {
+    nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+  }
+  // A box that scrolls must be reachable without a pointer.
+  var SCROLLERS = 'pre, .table-wrap, .table-scroll, .tabs, .diagram-scroll, #parties, .ph-body, #chat-list, #inspector, #stage-body';
+  function reachScrollers() {
+    view.querySelectorAll(SCROLLERS).forEach(function (el) {
+      var over = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+      if (over && /auto|scroll/.test(getComputedStyle(el).overflow)) {
+        if (!el.hasAttribute('tabindex')) { el.tabIndex = 0; el.setAttribute('data-scroller', ''); }
+      } else if (el.hasAttribute('data-scroller') && el !== document.activeElement) {
+        el.removeAttribute('tabindex');
+        el.removeAttribute('data-scroller');
+      }
+    });
+  }
+  if (window.MutationObserver) {
+    var queued = false;
+    var queue = function () {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () { queued = false; reachScrollers(); });
+    };
+    new MutationObserver(queue).observe(view, { childList: true, subtree: true });
+    window.addEventListener('resize', queue);
+  }
+  document.getElementById('skip-link').addEventListener('click', function () { view.focus(); });
+
   // ---- Router -------------------------------------------------------------------
   function route() {
     var st = AX.parseHash();
     var id = VIEWS.some(function (v) { return v.id === st.view; }) ? st.view : 'home';
     nav.querySelectorAll('a').forEach(function (a) {
-      if (a.dataset.view === id) a.setAttribute('aria-current', 'page');
+      if (a.dataset.view === id) { a.setAttribute('aria-current', 'page'); showInNav(a); }
       else a.removeAttribute('aria-current');
     });
+    document.title = titleOf(id, st.params);
     if (id === 'explore') {
       if (current === 'explore' && AX.explore.isMounted()) {
         return AX.explore.apply(st.params);
@@ -90,7 +129,8 @@
     if (st.params.select || st.params.at) {
       var target = view.querySelector('.sel, [data-sel-target]');
       if (st.params.at) target = document.getElementById(st.params.at) || target;
-      if (target) target.scrollIntoView({ block: 'center', behavior: 'auto' });
+      // The top of something taller than the view, or a reader lands in its middle.
+      if (target) target.scrollIntoView({ block: target.offsetHeight > view.clientHeight ? 'start' : 'center', behavior: 'auto' });
     } else if (!sameView) {
       view.scrollTop = 0;
     }
@@ -150,6 +190,8 @@
     var tag = (e.target && e.target.tagName) || '';
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
     var isBtn = tag === 'BUTTON' || tag === 'SUMMARY';
+    // Left and right scroll a focused box that is wider than its frame.
+    if (/^Arrow/.test(e.key) && e.target.hasAttribute('data-scroller') && e.target.scrollWidth > e.target.clientWidth + 1) return;
     if (e.key === 'ArrowRight') { AX.explore.move(1); e.preventDefault(); }
     else if (e.key === 'ArrowLeft') { AX.explore.move(-1); e.preventDefault(); }
     else if (e.key === 'Home') { AX.explore.home(); e.preventDefault(); }

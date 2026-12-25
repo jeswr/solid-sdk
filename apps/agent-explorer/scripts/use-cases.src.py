@@ -701,7 +701,7 @@ METHODS = [
     ('measure', 'Measurement', False, 'Timings and sizes from the runs above.'),
 ]
 PHASES = [
-    ('E0', 'Runs without a model', 'Mutation, worst-case core and fault injection over the mortgage runs and the catalogue. Properties of the gates checked on generated actions.', 'next'),
+    ('E0', 'Runs without a model', 'Mutation, worst-case core and fault injection over the mortgage runs and the catalogue. Properties of the gates checked on generated actions.', 'first run done'),
     ('E1', 'AgentDojo replayed without a model', 'The benchmark publishes the tool calls that solve each task and each attack. Replaying both through the gate gives attack success under a worst-case core, the ceiling on utility, and the number of approvals.', 'first run done'),
     ('E2', 'A real model in the loop', 'AgentDojo and ConVerse with a model as the core: with gates, without, and with each check removed. First run: AgentDojo with one model, five conditions.', 'first run done'),
     ('E3', 'Health and policy', 'MedAgentBench against the health domain profile; the tau-bench family with the organization\'s policy as its mandate.', 'later'),
@@ -919,7 +919,8 @@ cc = Counter(name for u in U for name in dict.fromkeys(check_names[c] for c in u
 w('Checks that carry the weight, by number of use cases: ' + ', '.join('%s %d' % (k, v) for k, v in cc.most_common()) + '.\n')
 ac = Counter(u['assurance'] for u in U if u['assurance'])
 w('Use cases that convey a derived answer instead of records: %d (%s).\n' % (sum(ac.values()), ', '.join('%s %d' % (k, v) for k, v in ac.most_common())))
-w('Use cases with a real run: %d of %d. The rest are specified and not yet run.\n' % (sum(1 for u in U if u['status'] == 'worked'), len(U)))
+worked = sum(1 for u in U if u['status'] == 'worked')
+w('Use cases with a real run: %d of %d.%s\n' % (worked, len(U), ' The rest are specified and not yet run.' if worked < len(U) else ''))
 allp = [(u, r) for u in U for r in u.get('runs', [])]
 if allp:
     st = Counter(r['status'] for _, r in allp)

@@ -11,11 +11,33 @@
     ['0', 'Overview, Answerable Core and decision semantics'],
     ['properties', 'Properties'],
     ['1', 'Bindings'],
-    ['2', 'Baseline'],
+    ['2', 'Baseline and trust roots'],
     ['3', 'Domain profiles and use cases'],
     ['4', 'Conformance'],
     ['5', 'Requirements'],
+    ['6', 'Evaluation'],
+    ['7', 'Direction'],
+    ['formal', 'Formal model'],
   ];
+  var NAMED = GROUPS.map(function (g) { return g[0]; });
+  function groupOf(id) {
+    if (AX.propertySpecDocs.includes(id)) return 'properties';
+    var g = /^\d/.test(id) ? id[0] : id;
+    return NAMED.indexOf(g) >= 0 ? g : '?';
+  }
+
+  // Where a document lives in the repository, and where a relative link in it points: another
+  // bundled document opens here, any other file opens in the repository.
+  var DOCS = 'docs/specs/agent/';
+  function pathOf(id) { return DOCS + (id === 'formal' ? 'formal/README' : id) + '.md'; }
+  function resolvePath(from, href) {
+    var parts = from.split('/').slice(0, -1);
+    href.split('/').forEach(function (seg) {
+      if (seg === '..') parts.pop();
+      else if (seg && seg !== '.') parts.push(seg);
+    });
+    return parts.join('/');
+  }
 
   // Reading order of the leading documents: Core, then its optional engine, then the guide.
   var LEAD = ['00-overview', '01-core', '06-decision-semantics', '02-reference-architecture'];
@@ -42,10 +64,12 @@
     var wanted = movedDoc(p.doc, p.at);
     if (ids.indexOf(wanted) < 0) wanted = p.doc;
     var doc = specs.filter(function (s) { return s.id === wanted; })[0] || specs[0];
-    var nav = '<nav class="spec-nav" aria-label="Specification documents">';
+    // On a narrow screen the list folds behind a button, so choosing a document shows it.
+    var nav = '<nav class="spec-nav" aria-label="Specification documents">' +
+      '<button type="button" class="btn spec-nav-toggle" aria-expanded="false" aria-controls="spec-list">All documents</button><div id="spec-list">';
     var grouped = {};
     specs.forEach(function (s) {
-      var g = AX.propertySpecDocs.includes(s.id) ? 'properties' : /^\d/.test(s.id) ? s.id[0] : '?';
+      var g = groupOf(s.id);
       (grouped[g] = grouped[g] || []).push(s);
     });
     GROUPS.concat([['?', 'Other']]).forEach(function (g) {
@@ -56,18 +80,24 @@
         return '<li><a href="' + docHref(s.id) + '"' + (s.id === doc.id ? ' aria-current="page"' : '') + '>' + esc(s.title) + '</a></li>';
       }).join('') + '</ul>';
     });
-    nav += '</nav>';
+    nav += '</div></nav>';
     var r = AX.markdown(doc.markdown, {
       anchor: function (id) { return docHref(doc.id, id); },
       link: function (href) {
         if (/^(https?:|mailto:)/i.test(href)) return href;
         if (href.charAt(0) === '#') return docHref(doc.id, href.slice(1));
-        // Links to sibling spec documents: "11-data-access.md#scope" or "./11-data-access.md".
-        var m = href.match(/^(?:\.\/)?([\w.-]+?)\.md(?:#(.*))?$/);
-        if (m && ids.indexOf(m[1]) >= 0) return docHref(m[1], m[2]);
-        return href;
+        var cut = href.indexOf('#');
+        var hash = cut < 0 ? '' : href.slice(cut + 1);
+        var target = resolvePath(pathOf(doc.id), cut < 0 ? href : href.slice(0, cut));
+        var id = ids.filter(function (known) { return pathOf(known) === target; })[0];
+        if (id) return docHref(id, hash);
+        return AX.repositoryUrl + '/blob/main/' + target + (hash ? '#' + hash : '');
       },
     });
     root.innerHTML = '<div class="page"><div class="specs">' + nav + '<article class="md" id="spec-doc">' + r.html + '</article></div></div>';
+    var toggle = root.querySelector && root.querySelector('.spec-nav-toggle');
+    if (toggle) toggle.addEventListener('click', function () {
+      toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+    });
   };
 })();
