@@ -39,8 +39,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `workouts/apple-<fingerprint>/route.gpx`. These folders have no per-workout index.
   The summary keeps Apple's distance and duration. Routes never contribute to the identity.
   The reader checks the track, byte count and checksum before uploading. An interrupted upload
-  can resume from an identical file. Deletion takes the route with the workout, with both kept
-  for Undo. Undoing an import checks that the file still matches before removing it.
+  can resume from an identical file. Deletion takes the route with the workout, including a
+  validated GPX at Health's exact address left by an interrupted update before linking.
+  Undo restores both as they were. Undoing an import checks the file still matches before removing it.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and

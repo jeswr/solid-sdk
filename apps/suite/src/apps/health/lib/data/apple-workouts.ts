@@ -33,7 +33,7 @@ import {
   removeRoute,
   routeFields,
 } from "./apple-routes";
-import { RouteRemovedError } from "./gpx";
+import { previewGpx, RouteRemovedError } from "./gpx";
 import { changeShard, type HealthStore, readShard } from "./metrics";
 import { UnansweredDeleteError } from "./unanswered-delete";
 
@@ -346,9 +346,14 @@ export async function deleteAppleWorkout(
     markDeleted(document, seen.iri);
     if (!removed) removed = { index, xml: "" };
     else removed.index = index;
-    if (seen.gpx && !routeGone) {
+    // A failed yearly PUT can leave a finished track with no link. Only look
+    // for it at Health's own complete fingerprint, with no other attachment.
+    const possibleUpload =
+      /^apple-[a-f0-9]{64}$/.test(route.key) && !routeFields(index, seen.iri).specified;
+    if (!routeGone && (seen.gpx || possibleUpload)) {
       const current = await store.readRoute(route.key);
       if (current) {
+        if (!seen.gpx) previewGpx(current.xml);
         removed.xml = current.xml;
         try {
           await removeRoute(store, seen.iri, current.etag);
@@ -394,9 +399,13 @@ export async function restoreAppleWorkout(
   const route = ownRoute(store, iri);
   await changeShard(store, pathOf(place), async (document) => {
     const present = mentions(document, iri) && !isDeleted(document, iri);
-    if (xml && routeFields(present ? document : taken, iri).gpx === route.gpx) {
-      await store.initialize();
-      await store.saveRoute(route.key, xml);
+    if (xml) {
+      const file = routeFields(present ? document : taken, iri);
+      // Restore an unlinked file as it was. Retrying the import can then link it.
+      if (file.gpx === route.gpx || (!file.specified && !routeFields(taken, iri).specified)) {
+        await store.initialize();
+        await store.saveRoute(route.key, xml);
+      }
     }
     if (present) return false;
     clearDeleted(document, iri);

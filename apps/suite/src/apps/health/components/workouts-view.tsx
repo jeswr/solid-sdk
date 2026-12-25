@@ -373,6 +373,7 @@ function DeleteWorkout({
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const own = ownWorkoutId(store, workout) !== undefined;
+  const route = workout.gpx || appleWorkoutPlace(store, workout.iri);
   const bringBack = async (restore: () => Promise<void>) => {
     try {
       await mutate(restore, `“${workoutName(workout)}” is back`);
@@ -431,15 +432,24 @@ function DeleteWorkout({
     });
   };
   return (
-    <Button
-      variant="outline"
-      disabled={deleting}
-      onClick={() => void remove()}
-      aria-describedby={!label && workout.gpx ? "hlt-delete-route" : undefined}
-    >
-      <Trash2 size={16} aria-hidden="true" />
-      {deleting ? "Deleting…" : (label ?? "Delete")}
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        disabled={deleting}
+        onClick={() => void remove()}
+        aria-describedby={
+          route ? (label ? "hlt-delete-other-route" : "hlt-delete-route") : undefined
+        }
+      >
+        <Trash2 size={16} aria-hidden="true" />
+        {deleting ? "Deleting…" : (label ?? "Delete")}
+      </Button>
+      {label && route && (
+        <p className="hlt-muted hlt-small" id="hlt-delete-other-route">
+          Deleting that workout also removes its route file, if any.
+        </p>
+      )}
+    </>
   );
 }
 export function WorkoutView({ reference }: { reference: string }) {
@@ -524,9 +534,11 @@ export function WorkoutView({ reference }: { reference: string }) {
               <WorkoutSheet editing={loaded.workout} onClose={() => setEditing(false)} />
             )}
           </header>
-          {mine && loaded.workout.gpx && (
+          {mine && (loaded.workout.gpx || apple) && (
             <p className="hlt-muted hlt-small" id="hlt-delete-route">
-              Deleting this workout also removes its route file.
+              {loaded.workout.gpx
+                ? "Deleting this workout also removes its route file."
+                : "Deleting this workout also removes any route file left by an interrupted import."}
             </p>
           )}
           <dl className="hlt-stats hlt-workout-stats">

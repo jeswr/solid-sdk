@@ -428,6 +428,36 @@ describe("linking Apple routes to their original workouts", () => {
 });
 
 describe("deleting and restoring an Apple workout with a route", () => {
+  it("removes an interrupted upload on deleting an older workout, even before its link was saved", async () => {
+    const { run, store, first, fetch, pod, calls } = setup();
+    await run();
+    const old = await first();
+    vi.spyOn(store, "write").mockRejectedValueOnce(new HealthIoError(503, "write"));
+    await expect(run(files())).rejects.toBeInstanceOf(PartialImportError);
+    expect(await first()).toEqual(old);
+    const route = await expected();
+    expect(pod.has(route)).toBe(true);
+    const gone = await deleteWorkout(store, old, fetch);
+    expect(pod.has(route)).toBe(false);
+    expect(gone.xml).toBe(xml);
+    expect(
+      calls.find((c) => c.method === "DELETE" && c.url === route)?.headers.get("if-match"),
+    ).toMatch(/^"/);
+    await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
+    expect(await first()).toEqual(old);
+    expect(await (await pod.fetch(route)).text()).toBe(xml);
+    expect((await run(files())).workouts.routes.linked).toBe(1);
+  });
+  it("never removes an unrecognised file in place of an interrupted upload", async () => {
+    const { run, store, first, fetch, pod, calls } = setup();
+    await run();
+    const old = await first();
+    await store.saveRoute(old.iri.split("#")[1] as string, "some other file");
+    await expect(deleteWorkout(store, old, fetch)).rejects.toThrow();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(await first()).toEqual(old);
+    expect(pod.has(await expected())).toBe(true);
+  });
   it("does not try to delete or restore an unversioned file", async () => {
     const { run, store, fetch, first, putFiles, calls } = setup();
     await run(files());

@@ -68,6 +68,11 @@ test("routes require a choice, and follow both import Undo and workout deletion"
   await save(page).click();
   await expect(page.getByText("3 workouts saved.", { exact: true })).toBeVisible();
   await openClimb(page);
+  await expect(
+    page.getByRole("button", { name: "Delete", exact: true }),
+  ).toHaveAccessibleDescription(
+    "Deleting this workout also removes any route file left by an interrupted import.",
+  );
   await page.getByRole("link", { name: "Import an Apple Health ZIP" }).click();
   const withRoute = async () => {
     await choose(page, zip, "export.zip");
