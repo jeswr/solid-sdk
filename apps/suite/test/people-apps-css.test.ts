@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
@@ -20,6 +21,18 @@ it("stretches a mail's link over its whole row, under the checkbox and the star"
   expect(rules(mail, ".mail-row-copy::after")).toMatch(/position: absolute;\s*inset: 0/);
   const above = mail.match(/\.mail-row :is\(\.mail-row-check, \.mail-row-star\)\s*\{([^}]*)\}/);
   expect(above?.[1]).toContain("z-index: 1");
+});
+
+it("lets a long description shrink within the event dialog and each nested form", () => {
+  const events = css("events/components/events.css");
+  for (const selector of [".ev-dialog.ev-form-dialog", ".ev-form"]) {
+    expect(rules(events, selector)).toContain("grid-template-columns: minmax(0, 1fr)");
+  }
+});
+
+it("gives dates and times the whole row on narrow phones so the year is visible", () => {
+  const events = css("events/components/events.css");
+  expect(rules(events, ".ev-when > span")).toContain("grid-column: 1 / -1");
 });
 
 it("keeps the buttons on an event apart", () => {
