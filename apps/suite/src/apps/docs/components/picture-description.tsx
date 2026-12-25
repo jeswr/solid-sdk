@@ -26,7 +26,11 @@ export function PictureDescription({
 }) {
   const id = useId();
   const [index, setIndex] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLFormElement>(null);
+  const returnToInput = useRef(false);
   const [alt, setAlt] = useState("");
+  const [describing, setDescribing] = useState(false);
   const [decorative, setDecorative] = useState(false);
   const [preview, setPreview] = useState<string>();
   const { src, file } = pictures[index] as UndescribedPicture;
@@ -62,7 +66,37 @@ export function PictureDescription({
       if (url) URL.revokeObjectURL(url);
     };
   }, [file]);
+  useEffect(() => {
+    // Keep the insertion point and the option to carry on writing. Capture Tab
+    // before the editor can use it to move to another cell or indent a list.
+    const dom = editor.view.dom;
+    const enter = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Tab" ||
+        event.altKey ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing
+      )
+        return;
+      const target = input.current?.disabled
+        ? card.current?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+        : input.current;
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.focus();
+    };
+    dom.addEventListener("keydown", enter, true);
+    return () => dom.removeEventListener("keydown", enter, true);
+  }, [editor]);
+  useEffect(() => {
+    if (returnToInput.current && input.current?.id === `${id}-${index}-alt`) input.current.focus();
+    returnToInput.current = false;
+  }, [index, id]);
   const next = () => {
+    returnToInput.current = !!card.current?.contains(document.activeElement);
     setAlt("");
     setDecorative(false);
     if (index + 1 < pictures.length) setIndex(index + 1);
@@ -113,15 +147,16 @@ export function PictureDescription({
         }}
       >
         <form
+          ref={card}
           className="docs-form"
           onSubmit={(event) => {
             event.preventDefault();
-            save();
+            if (decorative || text) save();
           }}
         >
           <div className="docs-picture-question-head">
             {preview && <img src={preview} alt="" />}
-            <label htmlFor={`${id}-alt`}>
+            <label htmlFor={`${id}-${index}-alt`}>
               {pictures.length > 1 && (
                 <span className="docs-form-note">
                   Picture {index + 1} of {pictures.length}
@@ -131,10 +166,13 @@ export function PictureDescription({
             </label>
           </div>
           <Input
-            id={`${id}-alt`}
+            ref={input}
+            id={`${id}-${index}-alt`}
             disabled={decorative}
             aria-describedby={`${id}-later`}
             value={alt}
+            onFocus={() => setDescribing(true)}
+            onBlur={() => setDescribing(false)}
             onChange={(event) => setAlt(event.target.value)}
           />
           <label className="docs-checkbox">
@@ -145,11 +183,13 @@ export function PictureDescription({
             />
             Decorative
           </label>
-          <p id={`${id}-later`} className="docs-form-note">
-            You can skip this. To add it later, select the picture and choose Alt text.
+          <p id={`${id}-later`} role="status" className="docs-form-note">
+            {describing
+              ? "Press Enter to save or Escape to skip. You can change the description later with Alt text."
+              : "Press Tab to add a description or keep typing to skip. You can add it later with Alt text."}
           </p>
           <div className="docs-picture-question-actions">
-            <Button variant="ghost" onClick={next}>
+            <Button type="button" variant="ghost" onClick={next}>
               Skip
             </Button>
             <Button type="submit" disabled={!decorative && !text}>

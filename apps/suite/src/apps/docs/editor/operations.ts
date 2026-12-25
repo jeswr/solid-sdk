@@ -9,7 +9,14 @@ import {
   trashItems,
 } from "../../drive/lib/operations/operations";
 import type { TrashEntry } from "../../drive/lib/operations/trash-index";
-import { docContainerUrls, isDirectChild } from "../lib/model";
+import {
+  DOCUMENT_BUDGET,
+  docContainerUrls,
+  isDirectChild,
+  parseDocument,
+  readRdf,
+} from "../lib/model";
+import { DocumentReplacedError } from "../lib/model/incarnation";
 import { compactDocumentLog } from "./compact";
 import { comparingVersions } from "./version-fetch";
 
@@ -42,7 +49,12 @@ function assertRecords(entries: readonly TrashEntry[], session: PodSession) {
  * One Drive batch durably records both intents before removing either source. Both records carry
  * the document's `title`, and name each other as their pair, so that Trash can show them as one.
  */
-export async function deleteDocument(url: string, session: PodSession, title?: string) {
+export async function deleteDocument(
+  url: string,
+  session: PodSession,
+  title?: string,
+  instanceId?: string,
+) {
   const layout = assertDocument(url, session);
   const client = clientFor(session);
   const [document, companion] = await Promise.all([
@@ -52,6 +64,16 @@ export async function deleteDocument(url: string, session: PodSession, title?: s
       throw error;
     }),
   ]);
+  // Check the actual document before compacting its updates or starting either
+  // move. Drive then pins the source versions as it copies and removes them.
+  if (instanceId !== undefined) {
+    const { dataset, etag } = await readRdf(url, podFetch(session), DOCUMENT_BUDGET);
+    if (
+      parseDocument(url, dataset)?.instanceId !== instanceId ||
+      (etag && document.etag && document.etag !== etag)
+    )
+      throw new DocumentReplacedError();
+  }
   const items = companion ? [document, companion] : [document];
   if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));
   // Trash lists what an app made by its title; the files keep their own names.

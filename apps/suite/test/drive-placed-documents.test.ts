@@ -60,7 +60,7 @@ import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
+const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -128,6 +128,68 @@ describe("a document in a folder", () => {
     const book = items.find(({ app }) => app === "sheets") as DriveItem;
     const third = await placeDocument(client, DRIVE, { url: book.url, title: " / " });
     expect(shortcutName(third.url)).toBe("Spreadsheet");
+  });
+
+  it("recognises another tab's completed shortcut when two saves arrive together", async () => {
+    const { client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const [a, b] = await Promise.all([
+      placeDocument(client, location, { url: BRIEF }),
+      placeDocument(client, location, { url: BRIEF }),
+    ]);
+    expect(a.url).toBe(b.url);
+    expect([a.already, b.already].sort()).toEqual([false, true]);
+    expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+  });
+
+  it("accepts an entry that another device made in the same folder", async () => {
+    const { client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const write = client.write.bind(client);
+    vi.spyOn(client, "write").mockImplementationOnce(async (url, ...args) => {
+      await write(url, ...args);
+      throw new DriveError("conflict", 412, url);
+    });
+    const result = await placeDocument(client, location, { url: BRIEF });
+    expect(result.already).toBe(true);
+    expect(await readShortcut(client, result.url)).toBe(BRIEF);
+    expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+  });
+
+  it("checks an earlier shortcut before retrying a folder entry after a lost reply", async () => {
+    const { session, client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const made = await placeDocument(client, location, { url: BRIEF });
+    const send: typeof fetch = async (input, init) => {
+      if (
+        (input instanceof Request ? input.url : String(input)) === made.url &&
+        (init?.method ?? "GET") === "GET"
+      )
+        return new Response(null, { status: 503 });
+      return session.fetch(input, init);
+    };
+    try {
+      expect(await placeNewDocument({ ...session, fetch: send }, encodeRef(location), BRIEF)).toBe(
+        "retry",
+      );
+      expect(await placeNewDocument(session, encodeRef(location), BRIEF)).toBe("added");
+      expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+    } finally {
+      toast.error.mockClear();
+    }
+  });
+
+  it("leaves an interrupted folder entry for the same account to finish", async () => {
+    const { session } = await story();
+    const send = vi.fn(session.fetch);
+    expect(
+      await placeNewDocument(
+        { ...session, fetch: send, active: () => false },
+        encodeRef(DRIVE),
+        BRIEF,
+      ),
+    ).toBe("retry");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("is only ever one of the person's own documents", async () => {
@@ -334,6 +396,30 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(sheet, DEMO_ROOT)).toBe("sheets");
     expect(await titleOf(client, sheet)).toBe("Untitled spreadsheet");
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
+  });
+
+  it("explains that a shared folder entry leaves document access unchanged", async () => {
+    const { session } = await story();
+    const send = vi.fn(session.fetch);
+    const account = { ...session, fetch: send };
+    const ref = encodeRef(at("drive/Lisbon/"));
+    toast.success.mockClear();
+    expect(await placeNewDocument(account, ref, BRIEF)).toBe("added");
+    await vi.waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Added to a shared folder",
+        expect.objectContaining({
+          description:
+            "People can see the link in the folder. Use Share to give them access to the document.",
+        }),
+      ),
+    );
+    expect(await placeNewDocument(account, ref, BRIEF)).toBe("added");
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    const writes = send.mock.calls.filter(
+      ([, init]) => !["HEAD", "GET", "OPTIONS"].includes(init?.method ?? "GET"),
+    );
+    expect(writes.map(([url]) => String(url))).toEqual([at("drive/Lisbon/Document.shortcut.ttl")]);
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

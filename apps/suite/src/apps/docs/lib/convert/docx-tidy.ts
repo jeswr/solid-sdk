@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { normaliseDestination } from "../editor/destination";
+import { takeFootnotes } from "../editor/footnotes";
 import { normaliseTableSpan } from "../editor/table-spans";
 import { CONTENTS_MARK, WIDTH_MARK } from "./docx-inspect";
 import { reportSkipped, type SkippedItem } from "./skipped";
@@ -28,32 +29,6 @@ export function reportMessage(
   const label =
     type === "error" ? PICTURES : MESSAGES.find(([pattern]) => pattern.test(message))?.[1];
   if (label) reportSkipped(skipped, label);
-}
-
-/** Footnotes become numbered references and a list of notes at the end of the document. */
-function notes(content: DocumentFragment) {
-  for (const reference of content.querySelectorAll('sup > a[id*="note-ref-"]'))
-    reference.replaceWith(reference.textContent as string);
-  const list = [...content.children].findLast(
-    (element) =>
-      element.tagName === "OL" &&
-      element.querySelector(':scope > li[id^="footnote-"], :scope > li[id^="endnote-"]'),
-  );
-  if (!list) return;
-  for (const back of list.querySelectorAll('a[href*="note-ref-"]')) {
-    // mammoth ends each note with a space and an arrow back to the text, in a paragraph.
-    const space = back.previousSibling as Text;
-    const paragraph = back.parentElement as Element;
-    space.data = space.data.trimEnd();
-    back.remove();
-    if (!paragraph.innerHTML) paragraph.remove();
-  }
-  for (const item of list.children) item.removeAttribute("id");
-  const document = content.ownerDocument;
-  const heading = document.createElement("p");
-  heading.append(document.createElement("strong"));
-  (heading.firstElementChild as Element).textContent = "Notes";
-  list.before(document.createElement("hr"), heading);
 }
 
 export const PAGE_BREAK_CLASS = "suite-page-break";
@@ -102,11 +77,16 @@ function tableWidths(table: HTMLTableElement) {
 }
 
 /** Turn mammoth's own HTML into what the editor keeps, before anything is sanitised away. */
-export function tidyDocx(html: string, skipped: SkippedItem[]): string {
+export function tidyDocx(
+  html: string,
+  skipped: SkippedItem[],
+  room = PAGE_WIDTH,
+  notes?: Map<string, string>,
+): string {
   const template = document.createElement("template");
   template.innerHTML = html;
   const { content } = template;
-  notes(content);
+  if (notes) for (const [id, note] of takeFootnotes(content)) notes.set(id, note);
   pageBreaks(content);
   for (const paragraph of content.querySelectorAll("p")) {
     if (paragraph.textContent !== CONTENTS_MARK) continue;
@@ -138,7 +118,7 @@ export function tidyDocx(html: string, skipped: SkippedItem[]): string {
     const text = alt.replace(WIDTH_MARK, "");
     if (text) image.setAttribute("alt", text);
     else image.removeAttribute("alt");
-    if (width > 0 && width < PAGE_WIDTH) image.setAttribute("width", String(width));
+    if (width > 0 && width < room) image.setAttribute("width", String(width));
   }
   return template.innerHTML;
 }

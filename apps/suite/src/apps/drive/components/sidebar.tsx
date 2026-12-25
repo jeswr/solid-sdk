@@ -42,6 +42,7 @@ import { hrefFor } from "../lib/files/urls";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
+import { startInFolder } from "../state/start-document";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { SmallAppIcon } from "./item-icon";
 
@@ -68,6 +69,31 @@ const NEW_DOCUMENTS = [
   { app: "sheets", label: "Spreadsheet" },
   { app: "slides", label: "Presentation" },
 ] as const;
+
+/** The menu content mounts anew each time it opens, so a second document
+ * starts a separate draft. Only its opaque identity appears in the address. */
+function NewDocumentItem() {
+  const { currentFolder } = useDriveUi();
+  const { session } = useDrive();
+  const [draft] = useState(() => crypto.randomUUID());
+  const choose = () => {
+    if (currentFolder) startInFolder(session, draft, currentFolder);
+  };
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        href={currentFolder ? `/docs/new?draft=${draft}` : "/docs/new"}
+        onClick={choose}
+        onAuxClick={(event) => {
+          if (event.button === 1) choose();
+        }}
+        onContextMenu={choose}
+      >
+        <SmallAppIcon app="docs" size={20} /> Document
+      </Link>
+    </DropdownMenuItem>
+  );
+}
 
 export function NewMenu({
   fab = false,
@@ -116,15 +142,7 @@ export function NewMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Docs saves a document once something is written, and puts it in this folder then. */}
-        <DropdownMenuItem asChild>
-          <Link
-            href={
-              ui.currentFolder ? `/docs/new?folder=${encodeRef(ui.currentFolder)}` : "/docs/new"
-            }
-          >
-            <SmallAppIcon app="docs" size={20} /> Document
-          </Link>
-        </DropdownMenuItem>
+        <NewDocumentItem />
         {NEW_DOCUMENTS.map(({ app, label }) => (
           <DropdownMenuItem
             key={app}

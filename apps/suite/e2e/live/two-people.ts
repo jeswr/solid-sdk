@@ -7,7 +7,7 @@ export interface TwoPeople {
   alice: SignedIn;
   bob: SignedIn;
   /** Give Bob a role in an open share dialog, where he then appears by name. */
-  shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Editor"): Promise<void>;
+  shareWithBob(page: Page, dialog: Locator, role: "Viewer" | "Commenter" | "Editor"): Promise<void>;
   /** Bob in the list of people, not the toast that names him. */
   bobIn(dialog: Locator): Locator;
   /** Bob opens a link; his account goes to another person's pod only once he agrees. */

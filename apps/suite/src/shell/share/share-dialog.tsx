@@ -58,13 +58,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { emailAppLink } from "@/apps/mail/lib/client/handoff";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
-import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
+import { type GroupPart, GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import {
   generalAccessNote,
   generalAccessOptions,
@@ -119,6 +120,7 @@ export interface ShareDialogProps {
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
+  groupPart?: GroupPart | undefined;
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
@@ -289,6 +291,7 @@ function SharingContent({
   contacts: suppliedContacts,
   groupSession,
   groupTargets,
+  groupPart,
   groupsRemoveOnly = false,
   useProfile,
   mobile,
@@ -554,6 +557,10 @@ function SharingContent({
     while (!guard.busy() && waiting.current.length) waiting.current.shift()?.();
   }, [saving, blocked, loaded, guard]);
   const app = openingApp(suiteHref);
+  const showReminder = !!(quiet.length || untold.length || noticesFailed);
+  const draft = (subject: string) => emailAppLink({ to: [], cc: [], subject, text: suiteHref });
+  const email = showReminder ? draft([...name].slice(0, 80).join("")) : undefined;
+  const shortEmail = email?.paste.length ? draft("") : email;
   const Title = mobile ? SheetTitle : DialogTitle;
   const Description = mobile ? SheetDescription : DialogDescription;
 
@@ -932,7 +939,7 @@ function SharingContent({
       );
     }
   }
-  return (
+  const heading = (
     <>
       {/* Plain containers: a <header>/<footer> here is a second banner/contentinfo landmark,
           and the page's own stays exposed while the modal is open (aria-hidden keeps any
@@ -962,8 +969,8 @@ function SharingContent({
       </div>
       {/* The dialog's own region, inside the modal: the page's region is inert while it is
           open, so an Undo there could not be reached. Its own label keeps the two
-          regions distinguishable. On phones it hangs below the title and stays at the top of the
-          sheet as that scrolls, clear of the title, Close and Done. Elsewhere it stands above the buttons. */}
+          regions distinguishable. It has its own space below the title so Undo
+          never covers a role or the buttons. */}
       {/* Leaving a toast gives focus back to where it was before (Sonner). Here that is Close, the
           last control before the toasts, so Tab went round the two and never reached the rest. */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Nothing to operate: it follows focus. */}
@@ -977,15 +984,13 @@ function SharingContent({
         <Toaster
           id={SHARE_TOASTER}
           containerAriaLabel="Sharing notifications"
-          position={mobile ? "top-center" : "bottom-right"}
-          offset={{ bottom: 88 }}
+          position="top-center"
         />
       </div>
-      {noticesFailed && (
-        <p role="alert">
-          Access was saved, but people couldn't be notified. Copy the link and send it to them.
-        </p>
-      )}
+    </>
+  );
+  const controls = (
+    <div className={styles.body}>
       {(error || warning) && <p role="alert">{error || warning}</p>}
       <InsideNotices
         entries={inside.entries}
@@ -1314,6 +1319,7 @@ function SharingContent({
               session={groupSession}
               url={url}
               targets={groupTargets}
+              part={groupPart}
               removeOnly={groupsRemoveOnly}
               disabled={disabled}
               ref={groupSharing}
@@ -1463,75 +1469,102 @@ function SharingContent({
           {additionalAction.label}
         </Button>
       )}
-      {untold.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
-        </p>
-      )}
-      {quiet.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
-        </p>
-      )}
       {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
       {copied && session && state?.canManage && (
         <Suspense fallback={null}>
           <NoticesOffer session={session} title="Hear when someone asks for access" />
         </Suspense>
       )}
-      <div className={styles.footer}>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(suiteHref);
-              if (alive.current) setCopied(true);
-            } catch {
-              if (alive.current) setError("Couldn't copy the link. Try again.");
-            }
-          }}
-        >
-          Copy link
-        </Button>
-        <span role="status">{copied ? "Link copied" : ""}</span>
-        <span role="status" className="suite-sr-only">
-          {announcement}
-        </span>
-        {/* A save in flight must finish (or fail) before the dialog can close. */}
-        {pending ? (
-          <RequiresOnline>
-            <Button
-              key="share"
-              disabled={grantsDisabled}
-              onClick={(event) => {
-                // Closes the box's list, or it would now cover the place that was pressed.
-                event.currentTarget.focus();
-                void add();
-              }}
-              // Focus stays in the box until the click, or its list would close and move this
-              // button away from the pointer first.
-              onMouseDown={(event) => event.preventDefault()}
-              // A held Enter is one press: the next one confirms an address just shown.
-              onKeyDown={(event) => {
-                if (event.repeat) event.preventDefault();
-              }}
-            >
-              {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
-            </Button>
-          </RequiresOnline>
-        ) : (
+    </div>
+  );
+  return (
+    <>
+      {heading}
+      {controls}
+      <section aria-label="Sharing actions" className={styles.footer}>
+        {showReminder && (
+          <div className={styles.reminder}>
+            {noticesFailed && (
+              <p role="alert">
+                Access was saved, but people couldn't be notified. Copy the link and send it to
+                them.
+              </p>
+            )}
+            {untold.length > 0 && (
+              <p role="status">
+                {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
+              </p>
+            )}
+            {quiet.length > 0 && (
+              <p role="status">
+                {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
+              </p>
+            )}
+          </div>
+        )}
+        <div className={styles.actions}>
           <Button
-            key="done"
-            disabled={!!saving || blocked}
-            onClick={(event) => {
-              // It takes the place of Share: the second half of a double-click isn't meant for it.
-              if (event.detail < 2) onOpenChange(false);
+            variant="outline"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(suiteHref);
+                if (alive.current) setCopied(true);
+              } catch {
+                if (alive.current) setError("Couldn't copy the link. Try again.");
+              }
             }}
           >
-            Done
+            Copy link
           </Button>
-        )}
-      </div>
+          {shortEmail && !shortEmail.paste.length && (
+            <Button variant="outline" asChild>
+              <a href={shortEmail.href} aria-label="Email link">
+                Email
+              </a>
+            </Button>
+          )}
+          <span className={styles.copyStatus} role="status">
+            {copied ? "Link copied" : ""}
+          </span>
+          <span role="status" className="suite-sr-only">
+            {announcement}
+          </span>
+          {/* A save in flight must finish (or fail) before the dialog can close. */}
+          {pending ? (
+            <RequiresOnline>
+              <Button
+                key="share"
+                disabled={grantsDisabled}
+                onClick={(event) => {
+                  // Closes the box's list, or it would now cover the place that was pressed.
+                  event.currentTarget.focus();
+                  void add();
+                }}
+                // Focus stays in the box until the click, or its list would close and move this
+                // button away from the pointer first.
+                onMouseDown={(event) => event.preventDefault()}
+                // A held Enter is one press: the next one confirms an address just shown.
+                onKeyDown={(event) => {
+                  if (event.repeat) event.preventDefault();
+                }}
+              >
+                {accounts.missing.length && !query.trim() ? "Share anyway" : "Share"}
+              </Button>
+            </RequiresOnline>
+          ) : (
+            <Button
+              key="done"
+              disabled={!!saving || blocked}
+              onClick={(event) => {
+                // It takes the place of Share: the second half of a double-click isn't meant for it.
+                if (event.detail < 2) onOpenChange(false);
+              }}
+            >
+              Done
+            </Button>
+          )}
+        </div>
+      </section>
     </>
   );
 }

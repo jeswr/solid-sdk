@@ -1,13 +1,10 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { createNotifications, type NotificationsClient } from "@jeswr/pod-notifications";
-import { createPodClient } from "@jeswr/storage-client";
-import { deriveSuiteCaps } from "@jeswr/suite-sdk/react";
-import { LiveError, type LogItem, type YSolidOptions } from "@jeswr/y-solid";
+// AUTHORED-BY GPT-6.3 Astra
+import type { LogItem } from "@jeswr/y-solid";
 import { YSolidProvider } from "@jeswr/y-solid/provider";
-import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
-import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
-import type { PodSession } from "@/lib/session/pod-session";
-import type { SuiteEnv } from "@/shell/lib/env";
+import { Doc, encodeStateAsUpdate } from "yjs";
+import { LiveRoom } from "@/lib/live/room";
+import type { Services } from "@/lib/live/services";
 import { DocumentReplacedError } from "../lib/model/incarnation";
 import {
   assertUpdateIdentities,
@@ -15,49 +12,11 @@ import {
   InactiveLogError,
 } from "../lib/model/update-store";
 
-export type CollabMode = "live" | "reconnecting" | "updates" | "poll";
-export type Services = Pick<YSolidOptions, "storage" | "fetch" | "live" | "mode"> & {
-  notifyAgents?: boolean;
-  notifications?: Pick<NotificationsClient, "subscribe">;
-};
-
-/** The services of the storage that holds `document`, which may be another person's pod. */
-export async function documentServices(
-  session: PodSession,
-  caps: SuiteEnv["SUITE_TEST_CAPS"],
-  document = session.storageUrl,
-): Promise<Services> {
-  const own = document.startsWith(session.storageUrl);
-  // Another pod's description chooses the addresses used below, such as where to subscribe. The
-  // reader's credentials go only to the server that holds the document, never to the reader's
-  // own storage or to a third site.
-  const http: typeof fetch = own
-    ? session.fetch
-    : async (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input, document).href;
-        if (url.startsWith(session.storageUrl))
-          throw new TypeError("Another storage's services cannot use your own storage.");
-        if (new URL(url).origin !== new URL(document).origin)
-          throw new TypeError(
-            "Another storage's services can only use the server that holds the document.",
-          );
-        return session.fetch(input, init);
-      };
-  const { storage, features } = await createPodClient({
-    storage: own ? session.storageUrl : document,
-    fetch: http,
-    capabilities: await sessionCapabilitiesCache(session),
-  });
-  const available = deriveSuiteCaps(features);
-  const push = caps.liveUpdates !== false && available.liveUpdates;
-  return {
-    storage,
-    notifyAgents: caps.notifyAgents !== false && available.notifyAgents,
-    fetch: http,
-    mode: caps.realtimeCollab === false ? "log" : "auto",
-    ...(push && { notifications: createNotifications({ storage, fetch: http }) }),
-  };
-}
+export {
+  type LiveMode as CollabMode,
+  liveServices as documentServices,
+  type Services,
+} from "@/lib/live/services";
 
 /**
  * The SDK normally tolerates corrupt members and merges each pass during a
@@ -153,138 +112,32 @@ function guardLog(
   };
 }
 
-/** A single SDK writer. Keep incoming relay updates off the editor until their
- * identity has been checked, including identities assembled from several deltas. */
-export class CollaborativeProvider {
-  readonly provider: YSolidProvider;
-  readonly whenSynced: Promise<void>;
-  private readonly replica = new Doc();
-  private subscribed = false;
-  private reconnecting = false;
-  private released = false;
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private readonly listeners = new Set<(error: Error) => void>();
-  private readonly subscription = new AbortController();
-  private readonly stop = new AbortController();
+/** The active update log and its document identity are checked before each merge. */
+export class CollaborativeProvider extends LiveRoom {
   private compacting: Promise<{ url: string } | undefined> | undefined;
-  private readonly local = (update: Uint8Array, origin: unknown) => {
-    if (origin !== this) applyUpdate(this.replica, update, this);
-  };
   constructor(
-    readonly doc: Doc,
+    doc: Doc,
     readonly store: DocumentUpdateStore,
     private readonly services: Services,
     private readonly check: () => Promise<void>,
     allowEmpty: boolean,
     private readonly instanceId: string | undefined,
-    private readonly changed: () => void,
+    changed: () => void,
   ) {
-    applyUpdate(this.replica, encodeStateAsUpdate(doc));
-    const notifications = services.notifications;
-    const provider = new YSolidProvider({
-      ...services,
-      doc: this.replica,
+    super({
       container: store.container,
-      connect: false,
-      compaction: false,
-      ...(notifications && {
-        notifications: {
-          subscribe: async (topics, options) => {
-            const { signal } = this.subscription;
-            signal.throwIfAborted();
-            const sub = await notifications.subscribe(topics, {
-              ...options,
-              pollIntervalMs: 0,
-              signal,
-            });
-            if (signal.aborted) {
-              await sub.close();
-              signal.throwIfAborted();
-            }
-            const state = (value: string) => {
-              if (this.destroyed) return;
-              this.subscribed = value === "live";
-              if (this.subscribed) void provider.sync().catch((error) => this.fail(error));
-              this.changed();
-            };
-            const off = sub.on("state", state);
-            state(sub.state);
-            signal.addEventListener("abort", off, { once: true });
-            return sub;
-          },
-        },
-      }),
-    });
-    this.provider = provider;
-    guardLog(provider, this.stop.signal, check, allowEmpty, instanceId, store.written);
-    this.replica.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin === this || this.destroyed) return;
-      try {
-        const recorded = this.replica.getMap("document").get("instanceId");
+      doc,
+      services,
+      changed,
+      prepare: (provider, signal) =>
+        guardLog(provider, signal, check, allowEmpty, instanceId, store.written),
+      validate: (replica, update) => {
+        const recorded = replica.getMap("document").get("instanceId");
         if (recorded !== undefined && instanceId !== undefined && recorded !== instanceId)
           throw Error("The update log belongs to a different document");
         assertUpdateIdentities([update], instanceId);
-        applyUpdate(doc, update, this);
-      } catch (error) {
-        this.fail(error);
-        this.destroy();
-      }
+      },
     });
-    doc.on("update", this.local);
-    provider.on("status", () => {
-      if (this.released) return;
-      if (provider.status === "connected" || provider.mode === "log") {
-        clearTimeout(this.timer);
-        this.timer = undefined;
-        this.reconnecting = false;
-      } else if (!this.timer) {
-        this.timer = setTimeout(() => {
-          this.reconnecting = true;
-          this.changed();
-        }, 10000);
-      }
-      this.changed();
-    });
-    provider.on("error", (error) => {
-      if (!(error instanceof LiveError) && !(this.released && error.name === "AbortError"))
-        this.fail(error);
-    });
-    this.whenSynced = provider
-      .connect()
-      .then(() => this.stop.signal.throwIfAborted())
-      .catch((error) => {
-        this.destroy();
-        throw error;
-      });
-  }
-  get mode(): CollabMode {
-    if (this.destroyed || this.released) return "poll";
-    if (this.provider.status === "connected") return "live";
-    if (this.reconnecting) return "reconnecting";
-    return this.subscribed ? "updates" : "poll";
-  }
-  get shouldPoll() {
-    return this.destroyed || (!this.subscribed && this.provider.status !== "connected");
-  }
-  get synced() {
-    return !this.destroyed && this.provider.synced;
-  }
-  get destroyed() {
-    return this.provider.destroyed;
-  }
-  on(_event: "error", listener: (error: Error) => void) {
-    this.listeners.add(listener);
-  }
-  private fail(error: unknown) {
-    if (!this.destroyed)
-      for (const listener of this.listeners)
-        listener(error instanceof Error ? error : new Error("Sync failed"));
-  }
-  sync() {
-    return this.provider.sync();
-  }
-  flush() {
-    return this.provider.flush();
   }
   compact() {
     this.compacting ??= this.compactLog().finally(() => {
@@ -328,24 +181,5 @@ export class CollaborativeProvider {
     return {
       url: await this.provider.store.append(encodeStateAsUpdate(this.doc), this.stop.signal),
     };
-  }
-  leave() {
-    if (this.destroyed || this.released) return;
-    this.released = true;
-    this.subscription.abort();
-    this.provider.awareness.setLocalState(null);
-    clearTimeout(this.timer);
-    void this.provider.disconnect().catch(() => {});
-  }
-  destroy() {
-    if (this.destroyed) return;
-    this.provider.awareness.setLocalState(null);
-    this.subscription.abort();
-    this.stop.abort();
-    clearTimeout(this.timer);
-    this.doc.off("update", this.local);
-    this.listeners.clear();
-    void this.provider.destroy({ flush: false });
-    this.replica.destroy();
   }
 }

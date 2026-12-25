@@ -378,3 +378,26 @@ it("aborts a repair's requests through the dialog's signal (L5)", async () => {
   expect(requests).toHaveLength(1);
   expect(requests[0]?.aborted).toBe(true);
 });
+
+it("enables commenting only for the one item whose coordinator confirmed the comments folder", async () => {
+  const ready = snapshot({}, { supportsCommenter: true });
+  const adapter = new DriveSharingAdapter(session, { load: async () => ready, apply });
+  expect(adapter.supportsCommenter).toBe(false);
+  await adapter.load(FILE, signal());
+  expect(adapter.supportsCommenter).toBe(true);
+  await expect(
+    adapter.setPerson(FILE, BOB, "commenter", { narrowOnly: true }),
+  ).rejects.toMatchObject({ code: "would-grant" });
+  await expect(adapter.setGeneral(FILE, { mode: "link", role: "commenter" })).rejects.toMatchObject(
+    { code: "unsupported" },
+  );
+  await adapter.setPerson(FILE, BOB, "commenter");
+  expect(apply).toHaveBeenCalledWith(
+    session,
+    ready,
+    expect.objectContaining({
+      people: expect.arrayContaining([{ webId: BOB, role: "commenter" }]),
+    }),
+  );
+  expect(adapter.supportsCommenter).toBe(false);
+});

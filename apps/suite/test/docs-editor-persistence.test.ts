@@ -5,17 +5,23 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
-import { getSchema, type JSONContent } from "@tiptap/react";
+import { Editor, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
 import { copyDocument } from "../src/apps/docs/editor/copy";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
-import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
+import { pictureOwner } from "../src/apps/docs/editor/picture-queue";
 import { savePicture } from "../src/apps/docs/editor/picture-uploads";
-import { embeddedPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import {
+  embeddedPageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../src/apps/docs/lib/editor/page-setup";
+import { newPaper } from "../src/apps/docs/lib/editor/paper";
 import { docContainerUrls } from "../src/apps/docs/lib/model/layout";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, restoreItems } from "../src/apps/drive/lib/operations/operations";
@@ -90,7 +96,7 @@ const json = (text: string) => ({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
-async function fixture() {
+async function fixture(paper?: ReturnType<typeof newPaper>) {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
   const writes: string[] = [];
   let failSnapshot = false;
@@ -112,7 +118,12 @@ async function fixture() {
     subscribe: pod.subscribe,
     reset: async () => {},
   };
-  const runtime = new DocumentPersistence(session);
+  const runtime = new DocumentPersistence(
+    session,
+    undefined,
+    undefined,
+    paper ? { paper } : undefined,
+  );
   return {
     pod,
     session,
@@ -127,6 +138,25 @@ async function fixture() {
   };
 }
 const runtimes: DocumentPersistence[] = [];
+it("saves an existing document during continuous typing", async () => {
+  const { runtime } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Minutes");
+  await runtime.flush();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const save = vi.spyOn(runtime, "flush");
+    for (let key = 0; key < 8; key++) {
+      runtime.change(`<p>Line ${key}</p>`, json(`Line ${key}`));
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(save).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // Every key wrote the whole document out as HTML twice over and read it back to look for people,
 // which was slow to type against in a long report.
 it("works out what to save when it saves, not at every key", async () => {
@@ -269,6 +299,65 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("Docs pod and local mirror lifecycle", () => {
+  it("previews the local paper and saves it with the first edit", async () => {
+    const paper = newPaper("GB");
+    const { runtime, writes, session } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    expect(runtime.blankPaper).toEqual(paper);
+    expect(readPageSetup(runtime.doc)).toEqual({});
+    runtime.setPage(paper, paper);
+    await runtime.flush();
+    expect(writes).toEqual([]);
+    runtime.rename("Minutes");
+    await runtime.flush();
+    expect(runtime.blankPaper).toBeUndefined();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    const other = new DocumentPersistence(session, undefined, undefined, { paper: newPaper("US") });
+    runtimes.push(other);
+    await other.open(runtime.stored?.url);
+    expect(other.blankPaper).toBeUndefined();
+    expect(readPageSetup(other.doc)).toEqual(paper);
+  });
+  it("keeps a header chosen before writing the first line with the selected paper", async () => {
+    const paper = newPaper("US");
+    const { runtime } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    runtime.setPage({ ...paper, header: "Report" }, paper);
+    await runtime.flush();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual({
+      ...paper,
+      header: "Report",
+    });
+  });
+  it("undoing only a page change saves that choice and keeps the words", async () => {
+    const { runtime, session } = await fixture();
+    runtimes.push(runtime);
+    await runtime.open();
+    const editor = new Editor({
+      extensions: editorExtensions(runtime.doc, session.fetch),
+      onUpdate: ({ editor }) => runtime.draw(editor.state.doc),
+    });
+    try {
+      editor.commands.setContent("<p>Signature</p>");
+      await runtime.flush();
+      const paper = { ...newPaper("GB"), landscape: true as const };
+      runtime.setPage(paper, {}, editor);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+      expect(editor.commands.undo()).toBe(true);
+      expect(editor.getText()).toBe("Signature");
+      expect(readPageSetup(runtime.doc)).toEqual({});
+      await runtime.flush();
+      expect(runtime.stored?.data.body).toBe("<p>Signature</p>");
+      expect(editor.commands.redo()).toBe(true);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    } finally {
+      editor.destroy();
+    }
+  });
   it("keeps an untouched draft off the pod and serializes edits during creation", async () => {
     const { runtime, writes, session } = await fixture();
     runtimes.push(runtime);
@@ -1123,9 +1212,14 @@ describe("a document that no longer takes its writer's changes", () => {
     intercept(refusing(pod, [], intoDocsOf(url)));
     const src = `${docContainerUrls(url).assets}quay.png`;
     const picture = new NodeBlob(["pixels"], { type: "image/png" }) as Blob;
-    savePicture(src, picture, async () => {
-      throw new Error("Upload failed");
-    });
+    savePicture(
+      src,
+      picture,
+      async () => {
+        throw new Error("Upload failed");
+      },
+      pictureOwner(session, runtime.stored),
+    );
     const content = {
       type: "doc",
       content: [...json("Words to keep").content, { type: "image", attrs: { src } }],

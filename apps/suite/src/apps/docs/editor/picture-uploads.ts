@@ -1,88 +1,193 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import { registerOpenCopy } from "@/lib/session/open-copies";
+import { forgetPicture, keepPicture, type PictureOwner, pictureKey } from "./picture-queue";
 
 /** A picture that is in a document while its bytes are still on their way to the pod. */
 export interface PictureUpload {
   readonly file: Blob;
   readonly failed: boolean;
+  readonly kept: boolean;
   /** Send it again. Does nothing while it is being sent. */
   send(): void;
 }
-const uploads = new Map<string, PictureUpload>();
-/** Pictures that were taken out of their document again. Undo and redo can bring them back. */
-const removed = new Set<string>();
-/** The pictures on the page, by address. */
+interface Task extends PictureUpload {
+  readonly src: string;
+  readonly removed: boolean;
+  present(there: boolean): void;
+  finish(): Promise<void>;
+}
+const uploads = new Map<string, Task>();
 const watchers = new Map<string, Set<() => void>>();
-
-/** When a picture that couldn't be saved is sent again without being asked to. */
 const SEND_AGAIN = [5_000, 30_000, 120_000, 300_000];
 
-export const pictureUpload = (src: string) => uploads.get(src);
+export const pictureUpload = (src: string, owner?: PictureOwner): PictureUpload | undefined =>
+  uploads.get(pictureKey(src, owner));
 
-/** Says whether the picture is still in its document. One that isn't may be lost. */
-export function pictureInDocument(src: string, there: boolean): void {
-  if (there) removed.delete(src);
-  else if (uploads.has(src)) removed.add(src);
+/** An undone picture may come back with Redo. Closing an editor is not a removal. */
+export function pictureInDocument(src: string, there: boolean, owner?: PictureOwner): void {
+  uploads.get(pictureKey(src, owner))?.present(there);
 }
-/** What is in `folder` has been saved somewhere else. */
-export function letGoOfPictures(folder: string): void {
-  for (const src of uploads.keys()) if (src.startsWith(folder)) removed.add(src);
+
+/** A recovery copy owns the pictures that went into it. */
+export async function letGoOfPictures(addresses: Iterable<string>, owner?: PictureOwner) {
+  for (const src of addresses) {
+    const task = uploads.get(pictureKey(src, owner));
+    if (task) await task.finish();
+    else if (owner) await forgetPicture(owner, src);
+  }
 }
 
 /** Calls `changed` when the picture is saved, or couldn't be. */
-export function watchPictureUpload(src: string, changed: () => void): () => void {
-  const watching = watchers.get(src) ?? new Set();
-  watchers.set(src, watching.add(changed));
+export function watchPictureUpload(
+  src: string,
+  changed: () => void,
+  owner?: PictureOwner,
+): () => void {
+  const key = pictureKey(src, owner);
+  const watching = watchers.get(key) ?? new Set();
+  watchers.set(key, watching.add(changed));
   return () => {
     watching.delete(changed);
-    if (!watching.size && watchers.get(src) === watching) watchers.delete(src);
+    if (!watching.size && watchers.get(key) === watching) watchers.delete(key);
   };
 }
-
 const sendAgain = () => {
   for (const upload of [...uploads.values()]) upload.send();
 };
-/** The browser asks before closing a page that holds the only copy of a picture. */
 const askBeforeLeaving = (event: BeforeUnloadEvent) => {
-  if ([...uploads].some(([src, { failed }]) => !failed || !removed.has(src)))
-    event.preventDefault();
+  if ([...uploads.values()].some((task) => !task.kept && !task.removed)) event.preventDefault();
 };
 
-/**
- * Keep the picture at `src` on this device until `save` has stored it. It is sent again when the
- * connection returns, now and then, and when the person asks for that.
- */
-export function savePicture(src: string, file: Blob, save: () => Promise<unknown>): void {
+export function savePicture(
+  src: string,
+  file: Blob,
+  save: (signal: AbortSignal) => Promise<unknown>,
+  owner?: PictureOwner,
+  kept = false,
+): void {
+  const key = pictureKey(src, owner);
+  if (uploads.has(key)) return;
   if (!uploads.size) {
     window.addEventListener("online", sendAgain);
     window.addEventListener("beforeunload", askBeforeLeaving);
   }
-  const report = (upload?: PictureUpload) => {
-    if (upload) uploads.set(src, upload);
-    else {
-      uploads.delete(src);
-      removed.delete(src);
-    }
+  const changed = () => {
+    for (const listener of [...(watchers.get(key) ?? [])]) listener();
+  };
+  let again: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let requested = false;
+  let failed = false;
+  let removed = false;
+  let sending: AbortController | undefined;
+  let writing = Promise.resolve();
+  const stop = () => {
+    clearTimeout(again);
+    requested = false;
+    sending?.abort();
+    sending = undefined;
+  };
+  const close = async () => {
+    stop();
+    unregister?.();
+    uploads.delete(key);
     if (!uploads.size) {
       window.removeEventListener("online", sendAgain);
       window.removeEventListener("beforeunload", askBeforeLeaving);
     }
-    for (const changed of [...(watchers.get(src) ?? [])]) changed();
+    changed();
+    await writing;
   };
-  let failures = 0;
-  let again: ReturnType<typeof setTimeout> | undefined;
-  const send = (quietly: boolean) => {
+  const unregister = owner && registerOpenCopy(owner.webId, close);
+  const finish = async () => {
+    await close();
+    if (owner) await forgetPicture(owner, src);
+  };
+  const send = (quiet = false) => {
+    if (removed || uploads.get(key) !== task) return;
+    // A connection can return while the interrupted request is still settling.
+    if (sending) {
+      requested = true;
+      return;
+    }
     clearTimeout(again);
-    // What is tried without being asked for isn't announced a second time when it fails.
-    report({ file, failed: quietly, send: () => {} });
-    save().then(
-      () => report(),
+    sending = new AbortController();
+    const { signal } = sending;
+    if (failed !== quiet) {
+      failed = quiet;
+      changed();
+    }
+    // The preview can appear immediately. The network request must wait
+    // for the durable copy, including on Redo. If storage is full, keep
+    // the close warning and try the upload with the original file.
+    const upload = owner
+      ? writing.then(() => {
+          signal.throwIfAborted();
+          requested = false;
+          return save(signal);
+        })
+      : save(signal);
+    void upload.then(
+      async () => {
+        if (!signal.aborted) await finish();
+      },
       () => {
-        report({ file, failed: true, send: () => send(false) });
-        again = setTimeout(() => {
-          if (!removed.has(src)) send(true);
-        }, SEND_AGAIN[failures++] ?? SEND_AGAIN.at(-1));
+        if (signal.aborted) return;
+        sending = undefined;
+        if (requested) {
+          requested = false;
+          send(quiet);
+          return;
+        }
+        if (!failed) {
+          failed = true;
+          changed();
+        }
+        again = setTimeout(() => send(true), SEND_AGAIN[failures++] ?? SEND_AGAIN.at(-1));
       },
     );
   };
-  send(false);
+  const task: Task = {
+    file,
+    src,
+    get failed() {
+      return failed;
+    },
+    get kept() {
+      return kept;
+    },
+    get removed() {
+      return removed;
+    },
+    send: () => send(),
+    finish,
+    present(there) {
+      if (there === !removed) return;
+      removed = !there;
+      stop();
+      if (owner) {
+        kept = false;
+        // Keep Undo and Redo in order, including when the previous write is still committing.
+        writing = writing.then(async () => {
+          if (!there) return forgetPicture(owner, src);
+          kept = await keepPicture(owner, src, file);
+          changed();
+        });
+      }
+      if (there) send();
+    },
+  };
+  uploads.set(key, task);
+  if (owner && !kept) {
+    // Make the picture visible straight away. Until the bytes really are safe the
+    // beforeunload handler stays in place, even when the browser refuses storage.
+    writing = keepPicture(owner, src, file).then((saved) => {
+      if (!removed && uploads.get(key) === task) {
+        kept = saved;
+        changed();
+      }
+    });
+  }
+  send();
 }

@@ -25,3 +25,10 @@ account is used. It is then listed under "Shared with you" in Slides, or "Opened
 people" in Sheets, but not in Drive's Shared with me. Anything else at such an address stays in
 Drive, or comes back from Slides through **Open in Drive** (`?as=file`). To hand over another
 kind of document, describe it there as a `ForeignKind`.
+
+In a folder, **New > Document** gives Docs a short-lived choice of destination
+for one account, storage and draft. Only the draft ID appears in the address.
+Docs keeps the destination with the draft before typing starts. Opening the
+folder while online can finish filing an interrupted save. A shortcut does
+not change access to its target. In a shared folder people can see the link,
+including its file name. The person creating it can use Share to grant access.

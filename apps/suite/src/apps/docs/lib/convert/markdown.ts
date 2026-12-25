@@ -18,6 +18,22 @@ import sanitizeHtml from "sanitize-html";
 import { baseExtensions } from "../../editor/extensions";
 import { protectiveLinkRel } from "../../editor/link-rel";
 import { normaliseDestination, normaliseImageDestination } from "../editor/destination";
+import {
+  EMPTY_NOTE,
+  type Footnotes,
+  footnoteHref,
+  footnoteNumbers,
+  footnotesOf,
+  jsonFootnote,
+  jsonFootnotes,
+  jsonWords,
+  newFootnoteId,
+  normaliseNote,
+  noteDocument,
+  noteIn,
+  SIGN,
+  tidySigns,
+} from "../editor/footnotes";
 import { normaliseHtmlLists } from "../editor/html-lists";
 import { parseHtmlDocument } from "../editor/parse-html";
 import { normaliseHtmlTableSpans } from "../editor/table-spans";
@@ -927,6 +943,60 @@ const extensions = flattenExtensions(baseExtensions(globalThis.fetch))
   });
 // MarkdownManager parses synchronously; this report belongs to the current import.
 let mappingSkipped: SkippedItem[] = [];
+/** Our names for the footnotes of the current import, by the names they have in it. */
+let noteLabels: ReadonlyMap<string, string> = new Map();
+/** The Markdown of each note, as the containers around it were read. */
+let noteSources = new Map<string, string>();
+const FOOTNOTE = /\[\^((?:\\.|[^\]\\\s[])+)\]/;
+const FOOTNOTE_START = new RegExp(`^${FOOTNOTE.source}`);
+const FOOTNOTE_NOTE = new RegExp(`^ {0,3}${FOOTNOTE.source}:[ \\t]*([^\\n]*)(?:\\n|$)`);
+/** Starts something that isn't the rest of the line before it. */
+const NEW_BLOCK =
+  /^ {0,3}(?:\[\^|#{1,6}(?:[ \t]|$)|>|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|`{3}|~{3}|\||<)/;
+const footnoteSign = (label: string): JSONContent => ({
+  type: "text",
+  text: SIGN,
+  marks: [{ type: "link", attrs: { href: footnoteHref(noteLabels.get(label) as string) } }],
+});
+
+/** A note goes on in lines that are indented, and in the ones that follow without a gap. */
+function footnoteNote(source: string): { label: string; raw: string; text: string } | undefined {
+  const opening = FOOTNOTE_NOTE.exec(source);
+  if (!opening) return;
+  const lines = source.slice(opening[0].length).split("\n");
+  const text = [opening[2] as string];
+  let used = 0;
+  let gap = 0;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) {
+      gap++;
+      continue;
+    }
+    const inside = /^(?: {4}|\t)/.test(line);
+    if (!inside && (gap || NEW_BLOCK.test(line))) break;
+    text.push(...Array<string>(gap).fill(""), line.replace(/^(?: {4}|\t)/, ""));
+    gap = 0;
+    used = index + 1;
+  }
+  const rest = lines.slice(0, used).join("\n");
+  return {
+    label: opening[1] as string,
+    raw: opening[0] + rest + (used && used < lines.length ? "\n" : ""),
+    text: text.join("\n"),
+  };
+}
+
+/** HTML holds the text of a sign as it is. */
+function signsInHtml(node: JSONContent): JSONContent[] {
+  if (node.type === "codeBlock" || node.marks?.some(({ type }) => type === "code")) return [node];
+  if (node.content) return [{ ...node, content: node.content.flatMap(signsInHtml) }];
+  // Every second part is a name.
+  return (node.text ?? "").split(new RegExp(FOOTNOTE, "g")).flatMap((part, index) => {
+    const text = index % 2 ? `[^${part}]` : part;
+    if (index % 2 && noteLabels.has(part)) return [footnoteSign(part)];
+    return node.text === undefined ? [node] : text ? [{ ...node, text }] : [];
+  });
+}
 function parseHtml(token: MarkdownToken): JSONContent[] {
   if (typeof window === "undefined") return [];
   const dom = parseHtmlDocument((token.text as string).trimEnd());
@@ -1011,7 +1081,9 @@ function parseHtml(token: MarkdownToken): JSONContent[] {
     for (const child of node.content ?? []) restore(child);
   };
   restore(parsed);
-  const content = parsed.content as JSONContent[];
+  const content = noteLabels.size
+    ? (parsed.content as JSONContent[]).flatMap(signsInHtml)
+    : (parsed.content as JSONContent[]);
   return token.block
     ? content
     : content.flatMap((node) => (node.type === "paragraph" ? (node.content ?? []) : [node]));
@@ -1149,6 +1221,20 @@ const markdown = new MarkdownManager({
       },
       parseMarkdown: (token, helpers) => helpers.createTextNode(token.text as string),
     }),
+    Extension.create({
+      name: "docsFootnote",
+      markdownTokenizer: {
+        name: "docsFootnote",
+        level: "inline",
+        start: (source) => source.indexOf("[^"),
+        tokenize(source) {
+          const match = FOOTNOTE_START.exec(source);
+          if (!match || !noteLabels.has(match[1] as string)) return;
+          return { type: "docsFootnote", raw: match[0], label: match[1] as string };
+        },
+      },
+      parseMarkdown: (token) => footnoteSign(token.label as string),
+    }),
     inlineHtml,
     Extension.create({
       name: "docsBlockHtml",
@@ -1230,9 +1316,13 @@ markdown.instance.use({
       return token;
     },
     def(source) {
-      // Footnotes are outside the schema. Preserve their markers and complete
-      // bodies as prose instead of consuming a link definition and losing text.
       // This runs in every block container, after literal code has been handled.
+      const note = footnoteNote(source);
+      if (note && noteLabels.has(note.label)) {
+        if (!noteSources.has(note.label)) noteSources.set(note.label, note.text);
+        return { type: "def", raw: note.raw, tag: `^${note.label}`, href: "", title: "" };
+      }
+      // A note that nothing refers to stays as text; it isn't a link's address.
       if (/^ {0,3}\[\^(?:\\[^\n]|[^\]\\\n])+\]:/.test(source)) {
         reportSkipped(mappingSkipped, "Footnotes preserved as text");
         return;
@@ -1429,7 +1519,40 @@ function containerPrefix(content: string, first: string, continuation: string): 
     .join("\n");
 }
 
+/** Footnotes as GitHub, Pandoc and most editors write them: `[^1]`, and the notes at the end. */
 export function exportMarkdown(json: JSONContent, dropHighlights = false): string {
+  const tidied = tidySigns(json);
+  const numbers = footnoteNumbers(jsonFootnotes(tidied));
+  if (!numbers.size) return exportBlocks(json, dropHighlights);
+  const source = JSON.stringify(json);
+  let name = "DOCSFOOTNOTE";
+  while (source.includes(name)) name += "X";
+  // Between symbols, so that formatting before and after it closes as it does beside a bracket.
+  const placed = (node: JSONContent): JSONContent => {
+    const id = jsonFootnote(node);
+    if (id)
+      return {
+        ...node,
+        text: `${SIGN}${name}${numbers.get(id)}END${SIGN}`,
+        marks: (node.marks as NonNullable<JSONContent["marks"]>).filter(
+          ({ type }) => type !== "link",
+        ),
+      };
+    return node.content ? { ...node, content: node.content.map(placed) } : node;
+  };
+  const symbol = `(?:${SIGN}|&#${SIGN.codePointAt(0)};)`;
+  const text = exportBlocks(placed(tidied), dropHighlights).replace(
+    new RegExp(`${symbol}${name}(\\d+)END${symbol}`, "g"),
+    "[^$1]",
+  );
+  const notes = [...numbers].map(([id, number]) => {
+    const note = noteDocument(noteIn(footnotesOf(json), id) ?? EMPTY_NOTE);
+    const written = jsonWords(note) ? exportBlocks(note, dropHighlights) : "";
+    return containerPrefix(written, `[^${number}]: `, "    ").trimEnd();
+  });
+  return `${text}\n\n${notes.join("\n\n")}`;
+}
+function exportBlocks(json: JSONContent, dropHighlights: boolean): string {
   // The upstream serializer escapes inline delimiters but leaves block syntax
   // and edge whitespace literal. Protect text before serializing, then restore
   // its escapes afterwards so the serializer cannot double-escape them or
@@ -1559,6 +1682,43 @@ function frontMatterMapping(source: string): Map<string, unknown> | undefined {
   return entries.size ? entries : undefined;
 }
 
+/** Each sign and its note, however far apart. What has only one of the two stays as text. */
+function parseWithFootnotes(source: string) {
+  const parse = (text: string) => clean(markdown.parse(text), false, mappingSkipped);
+  const found = (pattern: string) =>
+    Array.from(source.matchAll(new RegExp(pattern, "gm")), (match) => match[1] as string);
+  const noted = new Set(found(`${FOOTNOTE.source}:`));
+  let labels = new Map(
+    found(`${FOOTNOTE.source}(?!:)`)
+      .filter((label) => noted.has(label))
+      .map((label) => [label, newFootnoteId()]),
+  );
+  for (;;) {
+    mappingSkipped = [];
+    if (/\r/.test(source))
+      reportSkipped(mappingSkipped, "Carriage returns converted to line feeds");
+    noteLabels = labels;
+    noteSources = new Map();
+    const json = parse(source);
+    noteLabels = new Map();
+    const used = new Set(jsonFootnotes(json));
+    const whole = [...labels].filter(([label, id]) => used.has(id) && noteSources.has(label));
+    if (whole.length === labels.size) {
+      const notes = whole.map(([label, id]) => [
+        id,
+        normaliseNote(parse(noteSources.get(label) as string).content ?? []),
+      ]);
+      return {
+        json,
+        notes: whole.length ? (Object.fromEntries(notes) as Footnotes) : undefined,
+        skipped: mappingSkipped,
+      };
+    }
+    // The sign or the note was in a piece of code: that name is only text.
+    labels = new Map(whole);
+  }
+}
+
 export function importMarkdown(source: string, fileName: string) {
   if (new TextEncoder().encode(source).byteLength > MAX_IMPORT_BYTES)
     throw new Error("Choose a file of 50 MB or less");
@@ -1573,9 +1733,9 @@ export function importMarkdown(source: string, fileName: string) {
   }
   // Parse into the schema's inert nodes, then sanitize URLs and strip unsupported attrs.
   // Sanitizing the Markdown source as HTML would destroy code samples and autolinks.
-  mappingSkipped = [];
-  if (/\r/.test(body)) reportSkipped(mappingSkipped, "Carriage returns converted to line feeds");
-  const json = clean(markdown.parse(body), false, mappingSkipped);
+  const { json, notes, skipped } = parseWithFootnotes(body);
   if (!json.content?.length) json.content = [{ type: "paragraph" }];
-  return { title: title.slice(0, 200), ...normaliseImport(json, mappingSkipped) };
+  const result = normaliseImport(json, skipped);
+  if (notes) result.json.footnotes = notes;
+  return { title: title.slice(0, 200), ...result };
 }

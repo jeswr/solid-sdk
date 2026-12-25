@@ -22,6 +22,7 @@ vi.mock("../src/apps/docs/editor/operations", () => ({
 }));
 
 import { trashDocumentsWithUndo } from "../src/apps/docs/components/trash-actions";
+import { DocumentReplacedError } from "../src/apps/docs/lib/model/incarnation";
 
 const session = {} as PodSession;
 const documents = (...urls: string[]) => urls.map((url) => ({ url, title: `Plan ${url}` }));
@@ -52,6 +53,16 @@ describe("Docs trash feedback", () => {
     await trashDocumentsWithUndo(documents(original), session, onRestored);
     await mocks.toast.mock.calls[0]?.[1].action.onClick();
     expect(onRestored).toHaveBeenCalledExactlyOnceWith(new Map([[original, url]]));
+  });
+
+  it("asks to reopen a replacement before a new choice", async () => {
+    const instanceId = crypto.randomUUID();
+    const document = { url: "a", title: "Plan", instanceId };
+    mocks.remove.mockRejectedValue(new DocumentReplacedError());
+    expect(await trashDocumentsWithUndo([document], session, vi.fn())).toEqual([]);
+    expect(mocks.remove).toHaveBeenCalledWith("a", session, "Plan", instanceId);
+    expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringMatching(/open.*again/i));
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it("offers Undo by name only for a complete batch, and restores both records", async () => {
@@ -179,5 +190,52 @@ describe("Docs trash feedback", () => {
     expect(await trashDocumentsWithUndo(documents("a"), session, vi.fn())).toEqual([]);
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalled();
+  });
+});
+
+describe("keeping a move to Trash together", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const closing = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    Object.defineProperty(event, "returnValue", { writable: true, value: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  it("asks before closing while Delete or Undo is still moving the document", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const deletion = Promise.withResolvers<BatchResult<TrashEntry>>();
+    const undo = Promise.withResolvers<{ done: never[]; failed: never[] }>();
+    mocks.remove.mockReturnValue(deletion.promise);
+    mocks.restore.mockReturnValue(undo.promise);
+    expect(closing()).toBe(false);
+    const work = trashDocumentsWithUndo(documents("a"), session, vi.fn());
+    const held = closing();
+    deletion.resolve({ done: entries, failed: [] });
+    await work;
+    expect(held).toBe(true);
+    expect(closing()).toBe(false);
+    const back = mocks.toast.mock.calls[0]?.[1].action.onClick();
+    const restoring = closing();
+    undo.resolve({ done: [], failed: [] });
+    await back;
+    expect(restoring).toBe(true);
+    expect(closing()).toBe(false);
+  });
+  it("runs a requested Undo once and leaves another signed-in account alone", async () => {
+    mocks.remove.mockResolvedValue({ done: entries, failed: [] });
+    mocks.restore.mockResolvedValue({
+      done: [{ entry: entries[0], url: "a", renamed: false }],
+      failed: [],
+    });
+    let active = true;
+    const original = { ...session, active: () => active };
+    await trashDocumentsWithUndo(documents("a"), original, vi.fn());
+    const undo = mocks.toast.mock.calls[0]?.[1].action.onClick;
+    await Promise.all([undo(), undo()]);
+    expect(mocks.restore).toHaveBeenCalledOnce();
+    await trashDocumentsWithUndo(documents("b"), original, vi.fn());
+    active = false;
+    await mocks.toast.mock.calls[1]?.[1].action.onClick();
+    expect(mocks.restore).toHaveBeenCalledOnce();
   });
 });

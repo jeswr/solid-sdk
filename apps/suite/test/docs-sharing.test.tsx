@@ -197,10 +197,12 @@ it("updates the open share dialog when live co-editing becomes available", async
   fireEvent.click(header());
   await loaded();
   // It used to say that co-editing isn't available, on storage where it only takes a few seconds.
-  const slower = /edit at the same time\. Changes appear within a few seconds/;
+  const slower = /Editors can work together\. Saved changes can take a few seconds to appear\./;
   expect(screen.getByText(slower)).toBeTruthy();
   view.rerender(<Harness live />);
-  expect(screen.getByText(/People you share with can edit at the same time\./)).toBeTruthy();
+  expect(
+    screen.getByText(/Editors can work together\. This tab is connected for live editing\./),
+  ).toBeTruthy();
   // Taking words out before sharing doesn't take them out of the versions that are shared too.
   expect(screen.getByText(/can also see earlier versions of this document/)).toBeTruthy();
   expect(screen.queryByText(slower)).toBeNull();
@@ -330,6 +332,12 @@ it.each([
   vi.mocked(loadSharing).mockRejectedValue(error);
   render(<Harness title="" />);
   await enabled();
+  const label = document.querySelector(".docs-shared-with");
+  expect(label?.textContent).toContain("Unknown");
+  expect(label?.getAttribute("data-shared")).toBe("unknown");
+  expect(await screen.findByRole("button", { name: "Share", description: "Sharing Unknown" })).toBe(
+    header(),
+  );
   // A detached invoking element must not break close-focus restoration.
   vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
   act(() => sharing.open());

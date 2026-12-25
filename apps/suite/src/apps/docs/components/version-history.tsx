@@ -12,11 +12,12 @@ import {
 } from "@jeswr/suite-ui";
 import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
-import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
+import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
+import { prepareReplacement } from "../editor/document-edit";
 import {
   documentImageConsent,
   documentScopedFetch,
@@ -26,12 +27,14 @@ import { baseExtensions } from "../editor/extensions";
 import type { DocumentPersistence } from "../editor/persistence";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import type { DocumentNode } from "../lib/diff";
-import { suggestionAction } from "../lib/editor/suggestions";
+import { footnotesAsList, withFootnotes } from "../lib/editor/footnotes";
+import { type PageSetup, readPageSetup } from "../lib/editor/page-setup";
 import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
 import { groupVersions } from "../lib/editor/version-groups";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { type DocumentVersion, DocumentVersionStore, versionError } from "../lib/model/versions";
 import { PageCanvas } from "./page-canvas";
+import { PageSetupStyle } from "./page-setup";
 import { VersionAction } from "./version-action";
 
 export { VersionAction };
@@ -45,7 +48,7 @@ const PREVIEW_ATTRIBUTES = {
 
 /** With `compare`, marks what changed from this version to that (current) document. */
 export function VersionPreview({
-  json,
+  json: version,
   http,
   images,
   compare,
@@ -55,6 +58,8 @@ export function VersionPreview({
   images: ImageConsent;
   compare?: JSONContent | undefined;
 }) {
+  // Notes are compared like the rest of the text, so they are part of it here.
+  const json = useMemo(() => footnotesAsList(version), [version]);
   const preview = useEditor(
     {
       immediatelyRender: false,
@@ -72,7 +77,7 @@ export function VersionPreview({
     let message: string | undefined;
     if (compare) {
       try {
-        const marks = versionDiffMarks(preview.state.doc, compare as DocumentNode);
+        const marks = versionDiffMarks(preview.state.doc, footnotesAsList(compare) as DocumentNode);
         decorations = versionDiffDecorations(preview.state.doc, marks);
         message =
           marks.length === 0
@@ -108,8 +113,11 @@ export function VersionHistory({
   editor,
   title,
   zoom,
+  setup,
+  pages = false,
   lightPage = false,
   open,
+  moving = false,
   close,
   naming,
   closeNaming,
@@ -119,14 +127,21 @@ export function VersionHistory({
   initialVersion,
   onSelect,
   nameVersion,
+  footnotes,
 }: {
   runtime: DocumentPersistence;
   editor: Editor;
+  /** The notes under the text of the current version. */
+  footnotes?: ReactNode;
   title: string;
   zoom: number;
+  /** The paper the document is on, and whether it shows as separate sheets. */
+  setup?: PageSetup | undefined;
+  pages?: boolean;
   /** Keep the page light where the suite is dark. */
   lightPage?: boolean;
   open: boolean;
+  moving?: boolean;
   close: () => void;
   naming: boolean;
   closeNaming: () => void;
@@ -161,7 +176,8 @@ export function VersionHistory({
     runtime.session,
   );
   const [selected, setSelected] = useState<DocumentVersion>();
-  const [preview, setPreview] = useState<JSONContent>();
+  const [preview, setPreview] = useState<{ content: JSONContent; page: PageSetup }>();
+  const displayedPage = open && preview ? preview.page : setup;
   const [error, setError] = useState<string>();
   const [nameError, setNameError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -171,8 +187,8 @@ export function VersionHistory({
   const [showChanges, setShowChanges] = useState(false);
   // The current document as it was when the comparison was requested.
   const compare = useMemo(
-    () => (showChanges && preview ? editor.getJSON() : undefined),
-    [showChanges, preview, editor],
+    () => (showChanges && preview ? withFootnotes(editor.getJSON(), runtime.doc) : undefined),
+    [showChanges, preview, editor, runtime.doc],
   );
   const groups = useMemo(() => groupVersions(versions, Date.now()), [versions]);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -233,11 +249,11 @@ export function VersionHistory({
   }, [store, open]);
   // Hide editing controls' target while history is open, including the current-version view.
   useEffect(() => {
-    editor.setEditable(!runtime.readOnly && !open, false);
+    editor.setEditable(!runtime.readOnly && !open && !moving, false);
     return () => {
       if (!editor.isDestroyed) editor.setEditable(!runtime.readOnly, false);
     };
-  }, [editor, open, runtime.readOnly]);
+  }, [editor, open, moving, runtime.readOnly]);
   const choose = async (version: DocumentVersion) => {
     const sequence = ++request.current;
     pending.current = undefined;
@@ -253,11 +269,13 @@ export function VersionHistory({
         );
       const snapshot = await store.load(version, runtime.stored.data.instanceId);
       try {
-        const json = yXmlFragmentToProsemirrorJSON(
-          snapshot.getXmlFragment("prosemirror"),
-        ) as JSONContent;
+        const json = withFootnotes(
+          yXmlFragmentToProsemirrorJSON(snapshot.getXmlFragment("prosemirror")) as JSONContent,
+          snapshot,
+        );
         editor.schema.nodeFromJSON(json).check();
-        if (sequence === request.current) setPreview(json);
+        if (sequence === request.current)
+          setPreview({ content: json, page: readPageSetup(snapshot) });
       } finally {
         snapshot.destroy();
       }
@@ -291,11 +309,14 @@ export function VersionHistory({
       setBusy(false);
     }
   };
-  const copyVersion = async (source: NonNullable<typeof runtime.stored>, content: JSONContent) => {
+  const copyVersion = async (
+    source: NonNullable<typeof runtime.stored>,
+    { content, page }: NonNullable<typeof preview>,
+  ) => {
     setBusy(true);
     setError(undefined);
     try {
-      const copy = await copyDocument(runtime.store, source, runtime.session, content);
+      const copy = await copyDocument(runtime.store, source, runtime.session, content, { page });
       openCopy?.(copy.url);
     } catch {
       setError("We couldn't copy this version. Please try again.");
@@ -303,10 +324,14 @@ export function VersionHistory({
       setBusy(false);
     }
   };
-  const restore = async (versions: DocumentVersionStore, content: JSONContent) => {
+  const restore = async (
+    versions: DocumentVersionStore,
+    { content, page }: NonNullable<typeof preview>,
+  ) => {
     setBusy(true);
     setError(undefined);
     try {
+      const replace = prepareReplacement(runtime, editor);
       // A failed safety snapshot aborts restore without changing the live document.
       await versions.create(runtime.doc, {
         kind: "automatic",
@@ -316,16 +341,7 @@ export function VersionHistory({
       // Recheck permissions/connectivity after the asynchronous write.
       if (versionDisabledReason(!!runtime.stored, runtime.readOnly, runtime.online))
         throw new Error("Reconnect with edit access before restoring this version.");
-      // One Yjs transaction, so collaborators receive the restore atomically. It
-      // carries ySyncPluginKey, the origin Collaboration's undo manager tracks
-      // (an untagged outer transaction would retag the edit and leave it out of
-      // the undo stack). stopCapturing keeps the restore its own undo step.
-      yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
-      // Tagged so suggesting mode neither blocks nor rewrites a restore.
-      runtime.doc.transact(
-        () => editor.chain().setMeta(suggestionAction, true).setContent(content).run(),
-        ySyncPluginKey,
-      );
+      replace(content, page);
       await runtime.flush();
       setConfirm(false);
       close();
@@ -338,15 +354,23 @@ export function VersionHistory({
   };
   return (
     <>
-      <PageCanvas zoom={zoom} title={title} light={lightPage}>
+      {displayedPage && <PageSetupStyle setup={displayedPage} />}
+      <PageCanvas
+        zoom={zoom}
+        title={title}
+        light={lightPage}
+        pages={pages}
+        {...(displayedPage ? { setup: displayedPage } : {})}
+      >
         <div hidden={open && !!selected}>
           <EditorContent editor={editor} />
+          {footnotes}
         </div>
         {open &&
           selected &&
           (preview ? (
             <VersionPreview
-              json={preview}
+              json={preview.content}
               http={http}
               images={documentImageConsent(runtime)}
               compare={compare}

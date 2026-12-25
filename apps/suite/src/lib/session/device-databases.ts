@@ -65,6 +65,8 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: "suite.docs.comments:", holds: "queue", as: "edits", read: webIdFirst },
+  { prefix: "suite.docs.pictures:", holds: "queue", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {
@@ -155,6 +157,14 @@ async function opened<T>(
   }
 }
 
+/** Inspect a mirror without replaying a document's entire edit history. */
+export async function mirrorFields(name: string, fields: string[]): Promise<unknown[]> {
+  return opened(indexedDB, name, async (db) => {
+    const custom = db.transaction("custom", "readonly").objectStore("custom");
+    return Promise.all(fields.map((field) => settled(custom.get(field))));
+  });
+}
+
 const bytes = (value: unknown): Uint8Array | undefined =>
   Object.prototype.toString.call(value) === "[object ArrayBuffer]"
     ? new Uint8Array(value as ArrayBuffer)
@@ -174,15 +184,17 @@ async function inspect(
       if (!stores.length) return { updates: [] };
       const transaction = db.transaction(stores, "readonly");
       const custom = stores.includes("custom") ? transaction.objectStore("custom") : undefined;
-      const [updates, pending, confirmed, promoted] = await Promise.all([
+      const [updates, pending, confirmed, promoted, folder] = await Promise.all([
         stores.includes("updates")
           ? settled(transaction.objectStore("updates").getAll() as IDBRequest<Uint8Array[]>)
           : [],
         custom && settled(custom.get("pending")),
         custom && settled(custom.get("confirmed")),
         custom && settled(custom.get("promoted")),
+        name.startsWith("suite.docs.draft:") && custom && settled(custom.get("startFolder")),
       ]);
-      return { updates, pending, confirmed, promoted };
+      // A saved document may still need its shortcut in the chosen Drive folder.
+      return { updates, pending: pending || (promoted && folder), confirmed, promoted };
     });
     const as = typeof promoted === "string" ? { promoted } : {};
     if (pending) return { unsaved: true, ...as };
@@ -297,7 +309,7 @@ export async function settleCopies(
     if (!found || (owners && !owners.some((owner) => isOf(found.of, owner)))) continue;
     // A document's databases link to one another, so they are judged as one.
     const key =
-      found.entry.as === "copy"
+      found.entry.as === "copy" || found.entry.holds === "queue"
         ? name
         : JSON.stringify([found.entry.holds, found.of.webId ?? "", found.of.item]);
     const group = groups.get(key) ?? { ...found, names: [] };

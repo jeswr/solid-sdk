@@ -152,6 +152,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       suiteHref={new URL(link, window.location.href).href}
       // Group grants cover every target of the loaded snapshot, so they wait for one.
       groupSession={snapshot ? session : undefined}
+      groupPart={snapshot?.groupPart}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
       // People, general access and repairs refresh through the adapter's `onChanged`; a group
       // grant is written by the shell's GroupSharing, which reports it here (sst-c92e).

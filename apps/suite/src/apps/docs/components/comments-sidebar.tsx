@@ -7,8 +7,19 @@ import { Button, DropdownMenuItem, PeoplePicker, type SharingPerson } from "@jes
 import { Check, MessageSquareText, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
+import { SIGN } from "../lib/editor/footnote-signs";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
 import { ActionsMenu } from "./actions-menu";
+import {
+  CommentDraftContext,
+  type Drafts,
+  key as draftKey,
+  MissingConversations,
+  SavedComments,
+  type Target,
+  useCommentField,
+  useOpenEdit,
+} from "./comment-drafts";
 import { ModifiedTime } from "./modified-time";
 import { VersionAction } from "./version-action";
 
@@ -67,6 +78,7 @@ function MentionPicker({
 
 export function CommentComposer({
   label,
+  target = { kind: "new" },
   initial = "",
   search,
   quote,
@@ -75,6 +87,7 @@ export function CommentComposer({
   cancel,
 }: {
   label: string;
+  target?: Target;
   initial?: string;
   search?: MentionSearch | undefined;
   quote?: string | undefined;
@@ -82,11 +95,17 @@ export function CommentComposer({
   submit: (text: string, mentions?: string[]) => Promise<boolean>;
   cancel: () => void;
 }) {
-  const [picking, setPicking] = useState<"typed" | "button">();
-  const [mentions, setMentions] = useState<SharingPerson[]>([]);
-  const [text, setText] = useState(initial);
+  const { text, mentions, change, dismiss, discard, posting, post } = useCommentField(
+    initial,
+    target,
+    cancel,
+  );
+  const [picking, setPicking] = useState<"typed" | "button" | undefined>(() =>
+    mentions.length ? "button" : undefined,
+  );
   const typedTrigger = picking === "typed" && /(?:^|\s)@$/.test(text);
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
+  const busy = !!posting || saving;
   const pending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
@@ -95,17 +114,19 @@ export function CommentComposer({
   }, []);
   const save = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (!text.trim() || reason || pending.current) return;
+    if (!text.trim() || reason || pending.current || posting) return;
     pending.current = true;
     setBusy(true);
     try {
       if (
-        await (mentions.length
-          ? submit(
-              text.trim(),
-              mentions.map((p) => p.webId),
-            )
-          : submit(text.trim()))
+        await post(() =>
+          mentions.length
+            ? submit(
+                text.trim(),
+                mentions.map((p) => p.webId),
+              )
+            : submit(text.trim()),
+        )
       )
         cancel();
     } finally {
@@ -120,7 +141,7 @@ export function CommentComposer({
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-          if (!busy) cancel();
+          if (!busy) dismiss();
         }
         // As in other editors; Enter alone starts a new line.
         if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -129,7 +150,7 @@ export function CommentComposer({
         }
       }}
     >
-      {quote && <blockquote>{quote}</blockquote>}
+      {quote && <blockquote>{quote.replaceAll(SIGN, "")}</blockquote>}
       <label htmlFor={id}>{label}</label>
       <textarea
         id={id}
@@ -137,7 +158,7 @@ export function CommentComposer({
         value={text}
         onChange={(event) => {
           const value = event.target.value;
-          setText(value);
+          change(value);
           if (search && /(?:^|\s)@$/.test(value)) setPicking("typed");
         }}
         disabled={busy}
@@ -148,16 +169,20 @@ export function CommentComposer({
         </span>
       )}
       {search && picking && (
-        <MentionPicker
-          focus={picking === "button"}
-          search={search}
-          value={mentions}
-          onChange={(people) => {
-            if (typedTrigger && people.length > mentions.length) setText(text.slice(0, -1));
-            setMentions(people);
-            input.current?.focus();
-          }}
-        />
+        <fieldset disabled={busy} className="docs-comment-mentions">
+          <MentionPicker
+            focus={picking === "button"}
+            search={search}
+            value={mentions}
+            onChange={(people) => {
+              change(
+                typedTrigger && people.length > mentions.length ? text.slice(0, -1) : text,
+                people,
+              );
+              input.current?.focus();
+            }}
+          />
+        </fieldset>
       )}
       {search && !picking && (
         <Button type="button" variant="ghost" disabled={busy} onClick={() => setPicking("button")}>
@@ -168,7 +193,7 @@ export function CommentComposer({
         <VersionAction reason={reason} busy={busy || !text.trim()} run={() => void save()}>
           {label === "Edit comment" ? "Save" : label === "Reply" ? "Reply" : "Comment"}
         </VersionAction>
-        <Button type="button" variant="ghost" disabled={busy} onClick={cancel}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={discard}>
           Cancel
         </Button>
       </div>
@@ -202,11 +227,12 @@ function CommentMessage({
   actions: CommentActions;
 }) {
   const changes = (own || actions.owner) && actions.change !== false;
-  const [editing, setEditing] = useState(false);
+  // Keep the validator the writer saw. A refreshed thread may have a newer one.
+  const { editing, review, stop } = useOpenEdit(comment);
   const message = useRef<HTMLDivElement>(null);
   const reasonId = useId();
   const closeEdit = () => {
-    setEditing(false);
+    stop();
     message.current?.querySelector<HTMLElement>("header button")?.focus();
   };
   const item = (label: ReactNode, onSelect: () => void) => (
@@ -235,10 +261,8 @@ function CommentMessage({
                     Copy link
                   </DropdownMenuItem>
                 )}
-                {changes && own && (
-                  <DropdownMenuItem onSelect={choose(() => setEditing(true))}>
-                    Edit
-                  </DropdownMenuItem>
+                {changes && own && !editing && (
+                  <DropdownMenuItem onSelect={choose(review)}>Edit</DropdownMenuItem>
                 )}
                 {changes &&
                   item(
@@ -263,13 +287,25 @@ function CommentMessage({
         )}
       </header>
       {editing ? (
-        <CommentComposer
-          label="Edit comment"
-          initial={comment.text}
-          reason={reason}
-          submit={(text) => actions.edit(comment, text)}
-          cancel={closeEdit}
-        />
+        <>
+          {editing.etag !== comment.etag && (
+            <div role="status">
+              <p>This comment has changed. Here is the latest version.</p>
+              <p>{comment.text}</p>
+              <Button type="button" variant="outline" size="sm" onClick={review}>
+                I have checked this version
+              </Button>
+            </div>
+          )}
+          <CommentComposer
+            label="Edit comment"
+            target={{ kind: "edit", comment: editing }}
+            initial={editing.text}
+            reason={reason}
+            submit={(text) => actions.edit(editing, text)}
+            cancel={closeEdit}
+          />
+        </>
       ) : (
         <p>{comment.text}</p>
       )}
@@ -299,6 +335,7 @@ export function CommentsSidebar({
   search,
   actions,
   orphan,
+  drafts,
   onReplying,
   orphanNote = "The text these comments were about has changed or been removed.",
 }: {
@@ -321,6 +358,7 @@ export function CommentsSidebar({
   actions: CommentActions;
   orphan: (comment: DocumentComment) => boolean;
   /** Told which conversation a reply is being written in. */
+  drafts?: Drafts;
   onReplying?: ((root: string | undefined) => void) | undefined;
   orphanNote?: string;
 }) {
@@ -368,7 +406,7 @@ export function CommentsSidebar({
     };
     return (
       <article
-        key={root.url}
+        key={draftKey({ kind: "reply", comment: root })}
         data-thread={root.url}
         onClickCapture={(event) => {
           // The quote button provides the keyboard action; clicking a message
@@ -382,10 +420,10 @@ export function CommentsSidebar({
             ? "docs-comment-thread docs-comment-thread-active"
             : "docs-comment-thread"
         }
-        aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
+        aria-label={`${authorName(root.creator)}: ${root.anchor?.exact.replaceAll(SIGN, "")}`}
       >
         <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
-          {root.anchor?.exact}
+          {root.anchor?.exact.replaceAll(SIGN, "")}
         </Button>
         {root.resolved && <p>Resolved</p>}
         <CommentMessage
@@ -398,7 +436,7 @@ export function CommentsSidebar({
         />
         {replies.map((reply) => (
           <CommentMessage
-            key={reply.url}
+            key={draftKey({ kind: "edit", comment: reply })}
             comment={reply}
             authorName={authorName}
             root={false}
@@ -423,9 +461,10 @@ export function CommentsSidebar({
             </VersionAction>
           </div>
         )}
-        {replying === root.url && (
+        {(replying === root.url || drafts?.get({ kind: "reply", comment: root })) && (
           <CommentComposer
             label="Reply"
+            target={{ kind: "reply", comment: root }}
             reason={reason}
             search={search}
             submit={(text, mentions) => actions.reply(root, text, mentions)}
@@ -439,68 +478,72 @@ export function CommentsSidebar({
     );
   };
   return (
-    <aside
-      ref={panel}
-      className="docs-comments-sidebar"
-      aria-label="Comments"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
-          event.preventDefault();
-          if (composer) cancel();
-          else close();
-        }
-      }}
-    >
-      <header>
-        <h2 ref={heading} tabIndex={-1}>
-          Comments
-        </h2>
-        <Button variant="ghost" aria-label="Close comments" onClick={close}>
-          <X aria-hidden="true" />
-        </Button>
-      </header>
-      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to toggle chips */}
-      <div className="docs-comment-filters" role="group" aria-label="Filter comments">
-        {COMMENT_FILTERS.map(([value, label]) => (
-          <Button
-            key={value}
-            variant={filter === value ? "secondary" : "ghost"}
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-          >
-            {label}
+    <CommentDraftContext.Provider value={drafts ? { drafts, close } : undefined}>
+      <aside
+        ref={panel}
+        className="docs-comments-sidebar"
+        aria-label="Comments"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            if (composer && !drafts?.get({ kind: "new" })) cancel();
+            else close();
+          }
+        }}
+      >
+        <header>
+          <h2 ref={heading} tabIndex={-1}>
+            Comments
+          </h2>
+          <Button variant="ghost" aria-label="Close comments" onClick={close}>
+            <X aria-hidden="true" />
           </Button>
-        ))}
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {composer && (
-        <CommentComposer
-          label="Add comment"
-          quote={composer.exact}
-          reason={reason}
-          search={search}
-          submit={create}
-          cancel={cancel}
-        />
-      )}
-      {threads.length === 0 && (
-        <p>
-          {filter === "resolved"
-            ? "No resolved comments"
-            : filter === "open"
-              ? "No open comments"
-              : "No comments yet"}
-        </p>
-      )}
-      {anchored.map(renderThread)}
-      {unanchored.length > 0 && (
-        <section className="docs-comment-unanchored" aria-labelledby={unanchoredId}>
-          <h3 id={unanchoredId}>Unanchored</h3>
-          <p>{orphanNote}</p>
-          {unanchored.map(renderThread)}
-        </section>
-      )}
-    </aside>
+        </header>
+        {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to toggle chips */}
+        <div className="docs-comment-filters" role="group" aria-label="Filter comments">
+          {COMMENT_FILTERS.map(([value, label]) => (
+            <Button
+              key={value}
+              variant={filter === value ? "secondary" : "ghost"}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <SavedComments afterDiscard={() => heading.current?.focus()} />
+        <MissingConversations threads={threads} />
+        {composer && (
+          <CommentComposer
+            label="Add comment"
+            quote={composer.exact}
+            reason={reason}
+            search={search}
+            submit={create}
+            cancel={cancel}
+          />
+        )}
+        {threads.length === 0 && (
+          <p>
+            {filter === "resolved"
+              ? "No resolved comments"
+              : filter === "open"
+                ? "No open comments"
+                : "No comments yet"}
+          </p>
+        )}
+        {anchored.map(renderThread)}
+        {unanchored.length > 0 && (
+          <section className="docs-comment-unanchored" aria-labelledby={unanchoredId}>
+            <h3 id={unanchoredId}>Unanchored</h3>
+            <p>{orphanNote}</p>
+            {unanchored.map(renderThread)}
+          </section>
+        )}
+      </aside>
+    </CommentDraftContext.Provider>
   );
 }
 /** Opens and closes the comments panel, with the number still open. */

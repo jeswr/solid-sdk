@@ -54,7 +54,8 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await upload(page, fileURLToPath(new URL("./fixtures/docs-import.docx", import.meta.url)));
   const skipped = page.getByRole("dialog", { name: "Document imported", exact: true });
   await expect(skipped).toBeVisible();
-  await expect(skipped).toContainText("Footnotes moved to the end (1)");
+  await expect(skipped).toContainText("Some formatting may differ from the original");
+  await expect(skipped).not.toContainText("Footnotes");
   await audit(page);
   await skipped.getByRole("button", { name: "Open document", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
@@ -62,10 +63,16 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await expect(body.locator("ul")).toContainText("Prepare launch");
   await expect(body.locator("table")).toContainText("Alice");
   await expect(body.getByRole("img", { name: "Fixture image", exact: true })).toBeVisible();
-  // The footnote used to be dropped; it now follows the text, under its own heading.
-  await expect(body).toContainText("Source[1]");
-  await expect(body).toContainText("Notes");
-  await expect(body.locator("ol")).toContainText("This footnote must be reported");
+  await expect(body).toContainText("Source");
+  const sign = body.locator('[role="doc-noteref"]');
+  await expect(sign).toHaveAttribute("data-number", "1");
+  await expect(sign).toHaveAccessibleName(/Footnote 1: This footnote must be reported/);
+  const note = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  await expect(note).toHaveText("This footnote must be reported and omitted.");
+  await sign.click();
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
   await audit(page);
 });
 

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Where a document is kept, who can open it, and what happens when the pod says no. */
 import { expect, type Page, test } from "@playwright/test";
-import { decodeRef } from "../../src/lib/refs";
+import { decodeRef, encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(async ({ page }) => {
@@ -28,6 +28,24 @@ async function refusable(page: Page) {
         const send = next.fetch;
         const asked: typeof fetch = async (input, init) => {
           const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          const url = input instanceof Request ? input.url : String(input);
+          if (
+            method === "PUT" &&
+            url.includes("/assets/") &&
+            sessionStorage.getItem("pause-picture")
+          ) {
+            sessionStorage.setItem("picture-address", url);
+            return new Promise<Response>(() => {});
+          }
+          if (
+            method === "PUT" &&
+            url.includes("/docs/") &&
+            url.endsWith(".ttl") &&
+            sessionStorage.getItem("pause-save")
+          ) {
+            sessionStorage.setItem("saving-address", url);
+            return new Promise<Response>(() => {});
+          }
           return sessionStorage.getItem("refuse") && !["GET", "HEAD"].includes(method)
             ? new Response(null, { status: 403 })
             : send(input, init);
@@ -135,4 +153,178 @@ test("changes a document no longer takes stay on the device, can be kept as a co
     .click();
   await expect(page).not.toHaveURL(original);
   await expect(body).toHaveText("Rota for June and July too");
+});
+
+test("keeps a picture and its keyboard description when the tab closes during upload", async ({
+  page,
+  context,
+}, info) => {
+  await refusable(page);
+  await page.goto("/docs/new");
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20_000 });
+  await page.keyboard.type("Summer walk");
+  await saved(page);
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const where = page.url();
+  await page.evaluate(() => sessionStorage.setItem("pause-picture", "1"));
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="108"><rect width="256" height="108" fill="lightblue"/><circle cx="184" cy="46" r="22" fill="gold"/><path fill="seagreen" d="M0 52Q110 108 256 64V108H0Z"/></svg>';
+  await page
+    .getByLabel("Upload image", { exact: true })
+    .setInputFiles({ name: "walk.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) });
+  const card = page.getByRole("dialog", { name: "Describe the picture", exact: true });
+  await expect(card).toBeVisible();
+  await expect(body).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(card.getByLabel(/Describe this picture/)).toBeFocused();
+  await expect(card.getByRole("status")).toContainText("Press Enter to save");
+  await page.keyboard.type("Sun over the green hills");
+  await page.screenshot({
+    path: `e2e/screenshots/docs-picture-description-${info.project.name}.png`,
+  });
+  await page.keyboard.press("Enter");
+  await expect(card).toBeHidden();
+  await expect(body).toBeFocused();
+  await page.keyboard.type("A clear day");
+  await expect(body).toContainText("A clear day");
+  await saved(page);
+  const address = await page.evaluate(() => sessionStorage.getItem("picture-address"));
+  expect(address).toMatch(/\/assets\/.*\.svg$/);
+  const count = () =>
+    page.evaluate(async () => {
+      const entry = (await indexedDB.databases()).find(({ name }) =>
+        name?.startsWith("suite.docs.pictures:"),
+      );
+      if (!entry?.name) return 0;
+      return new Promise<number>((resolve, reject) => {
+        const db = indexedDB.open(entry.name as string);
+        db.onerror = () => reject(db.error);
+        db.onsuccess = () => {
+          const request = db.result.transaction("items").objectStore("items").count();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+          db.result.close();
+        };
+      });
+    });
+  await expect.poll(count).toBe(1);
+  await page.close();
+  const back = await context.newPage();
+  await seedDemoSession(back, { story: true });
+  await back.goto(where);
+  const reopened = bodyOf(back);
+  await expect(reopened).toContainText("A clear day", { timeout: 20_000 });
+  const picture = reopened.getByRole("img", { name: "Sun over the green hills" });
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
+  await expect
+    .poll(() =>
+      back.evaluate(
+        async (url) => (await window.__suiteDemoPod?.fetch(url))?.text(),
+        address as string,
+      ),
+    )
+    .toBe(svg);
+  await back.reload();
+  await expect(picture).toHaveAttribute("data-docs-image-state", "loaded");
+});
+
+function driveFolder(page: Page) {
+  const row = (name: string) =>
+    page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
+  const open = async () => {
+    await page.goto("/drive/my");
+    if ((page.viewportSize()?.width ?? 0) < 768) await row("Lisbon").click();
+    else await row("Lisbon").dblclick();
+    await expect(page.getByRole("heading", { name: "Lisbon", exact: true })).toBeVisible();
+  };
+  return { row, open };
+}
+
+async function newInFolder(page: Page) {
+  const { row, open } = driveFolder(page);
+  await open();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+  const body = bodyOf(page);
+  await expect(body).toBeFocused({ timeout: 20_000 });
+  return { row, open };
+}
+
+test("files a new document in the open Drive folder when leaving before the first save", async ({
+  page,
+}) => {
+  const { row, open } = await newInFolder(page);
+  const title = "Hillside directions";
+  await page.keyboard.insertText(title);
+  await expect(page).toHaveURL(/\/docs\/new\?/);
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(page.getByRole("link", { name: new RegExp(title) }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await open();
+  await expect(row(title)).toHaveCount(1);
+});
+
+test("explains access when the document is added to a shared folder", async ({ page }, info) => {
+  await newInFolder(page);
+  await page.keyboard.insertText("Afternoon walks");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const message = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: "Added to a shared folder" });
+  await expect(message).toBeVisible();
+  await expect(message).toContainText("Use Share to give them access");
+  await page.screenshot({ path: `e2e/screenshots/docs-in-folder-${info.project.name}.png` });
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Afternoon walks" });
+  await expect(dialog.getByRole("combobox", { name: "General access", exact: true })).toContainText(
+    "Restricted",
+  );
+  await expect(
+    dialog.getByRole("region", { name: "People with access" }).getByRole("listitem"),
+  ).toHaveCount(1);
+});
+
+test("returning to Drive finishes filing the first page after the tab closes", async ({
+  page,
+  context,
+}) => {
+  await refusable(page);
+  await newInFolder(page);
+  await page.evaluate(() => sessionStorage.setItem("pause-save", "1"));
+  const title = "Bus timetable";
+  await page.keyboard.insertText(title);
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("saving-address")))
+    .toMatch(/\/docs\/bus-timetable[^/]*\.ttl$/);
+  await page.close();
+
+  const back = await context.newPage();
+  await seedDemoSession(back, { story: true });
+  const { row, open } = driveFolder(back);
+  await open();
+  await expect(row(title)).toHaveCount(1, { timeout: 20000 });
+  await back.reload();
+  await expect(row(title)).toHaveCount(1);
+  if ((back.viewportSize()?.width ?? 0) < 768) await row(title).click();
+  else await row(title).dblclick();
+  await expect(bodyOf(back)).toContainText(title);
+});
+
+test("opening a supplied address cannot put a new document in a shared folder", async ({
+  page,
+}) => {
+  const { row, open } = driveFolder(page);
+  await open();
+  const ref = new URL(page.url()).pathname.split("/drive/f/")[1];
+  if (!ref) throw Error("Expected the open folder");
+  await page.goto(`/docs/new?folder=${encodeRef(decodeRef(ref))}`);
+  await expect(bodyOf(page)).toBeFocused();
+  await page.keyboard.insertText("Private journey");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await saved(page);
+  await open();
+  await expect(row("Private journey")).toHaveCount(0);
 });

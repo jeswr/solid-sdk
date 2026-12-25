@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Node } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
+import { wordsOf } from "../lib/editor/footnote-signs";
 import { focusDocument } from "./focus";
 
 export interface DocumentHeading {
@@ -16,7 +17,7 @@ export function documentHeadings(doc: Node): DocumentHeading[] {
   doc.descendants((node) => {
     if (node.type.name === "heading")
       found.push({
-        text: node.textContent.trim(),
+        text: wordsOf(node).trim(),
         level: Number(node.attrs.level),
         index: found.length,
       });

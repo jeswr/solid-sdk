@@ -11,17 +11,31 @@ import Superscript from "@tiptap/extension-superscript";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import { DOMSerializer } from "@tiptap/pm/model";
 import { Plugin } from "@tiptap/pm/state";
-import { type Attribute, Extension, type Node } from "@tiptap/react";
+import {
+  type Attribute,
+  Extension,
+  type Mark,
+  type MarkViewRenderer,
+  type Node,
+} from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import type { Doc } from "yjs";
 import { codeWhitespaceTextblocks, compatibleCodeExtensions } from "../lib/editor/code-mark";
 import { CommentDecorations, CommentMark } from "../lib/editor/comment-decorations";
 import { normaliseDestination, normaliseImageDestination } from "../lib/editor/destination";
+import {
+  footnoteId,
+  footnotesFromHtml,
+  noteExtensions,
+  takeFootnotes,
+} from "../lib/editor/footnotes";
 import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { itemName } from "../lib/editor/item-name";
 import { editorShortcut, validLink } from "../lib/editor/logic";
 import { insertPagePart, withPageParts } from "../lib/editor/page-parts";
+import { parseDocumentHtml } from "../lib/editor/parse-html";
 import { normalisePastedHtml } from "../lib/editor/paste-html";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
@@ -29,6 +43,7 @@ import { Autoformat } from "./autoformat";
 import { caretKeys } from "./caret-keys";
 import type { ImageConsent } from "./document-fetch";
 import { FindDecorations } from "./find-plugin";
+import { Footnotes, footnoteStorage } from "./footnotes";
 import { clearFormatting, indentDocument, stepFontSize } from "./formatting";
 import { lastParagraph } from "./last-paragraph";
 import { protectiveLinkRel } from "./link-rel";
@@ -64,7 +79,20 @@ const SafeStarterKit = StarterKit.extend({
             : extension.name === "codeBlock"
               ? extension.extend({ marks: "suggestionInsert suggestionDelete" })
               : extension.name === "link"
-                ? extension.extend({
+                ? (extension as Mark).extend({
+                    // Register alongside the node views. Adding this through a later plugin
+                    // redraws every node on startup, including pictures already loading.
+                    addMarkView(): MarkViewRenderer {
+                      return ({ mark, view, inline }) => {
+                        const id = footnoteId(mark.attrs.href);
+                        const doc = view.dom.ownerDocument;
+                        if (!id && mark.type.spec.toDOM)
+                          return DOMSerializer.renderSpec(doc, mark.type.spec.toDOM(mark, inline));
+                        const dom = doc.createElement("span");
+                        if (id) dom.dataset.footnote = id;
+                        return { dom };
+                      };
+                    },
                     addAttributes(this: { parent: (() => Record<string, Attribute>) | undefined }) {
                       const attrs = this.parent?.() ?? {};
                       return {
@@ -88,6 +116,7 @@ const SafeStarterKit = StarterKit.extend({
 const PasteDestinations = Extension.create({
   name: "docsPasteDestinations",
   addProseMirrorPlugins() {
+    const { editor } = this;
     return [
       new Plugin({
         props: {
@@ -96,6 +125,11 @@ const PasteDestinations = Extension.create({
             // keeps pasted images inert until the editor's node view handles them.
             const fragment = document.createElement("template");
             fragment.innerHTML = html;
+            // Their links to each other would be lost with the other addresses inside the page.
+            footnoteStorage(editor).pasted = footnotesFromHtml(
+              takeFootnotes(fragment.content),
+              (note) => parseDocumentHtml(note, noteExtensions),
+            );
             normalisePastedHtml(fragment.content);
             normaliseHtmlLists(fragment.content);
             for (const element of fragment.content.querySelectorAll("ins, del")) {
@@ -273,7 +307,7 @@ const AccessibleTaskItem = TaskItem.extend({
 });
 
 /** Pass `images` wherever the document is shown; without it, every image loads. */
-export function baseExtensions(fetchImpl: typeof fetch, images?: ImageConsent) {
+export function baseExtensions(fetchImpl: typeof fetch, images?: ImageConsent, doc?: Doc) {
   return [
     createChipExtension(),
     SafeStarterKit.configure({
@@ -322,11 +356,12 @@ export function baseExtensions(fetchImpl: typeof fetch, images?: ImageConsent) {
     SuggestionInsert,
     SuggestionDelete,
     Suggestions,
+    Footnotes.configure({ document: doc ?? null }),
   ];
 }
 export function editorExtensions(doc: Doc, fetchImpl: typeof fetch, images?: ImageConsent) {
   return [
-    ...baseExtensions(fetchImpl, images),
+    ...baseExtensions(fetchImpl, images, doc),
     Collaboration.configure({ document: doc, field: "prosemirror" }),
   ];
 }

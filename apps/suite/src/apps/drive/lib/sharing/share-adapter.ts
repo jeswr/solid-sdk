@@ -93,8 +93,14 @@ export function toShellState(snapshot: SharingSnapshot): ShellSharingState {
 }
 
 export class DriveSharingAdapter implements SharingAdapter {
-  /** Drive items have no comments resource, so Commenter is never offered (A-11). */
-  readonly supportsCommenter = false;
+  /** Only an application coordinating a checked comments container may offer this. */
+  get supportsCommenter() {
+    return (
+      !!this.options.apply &&
+      this.snapshots.size === 1 &&
+      this.snapshots.values().next().value?.supportsCommenter === true
+    );
+  }
   readonly supportsGeneralCommenter = false;
   private readonly snapshots = new Map<string, SharingSnapshot>();
   private writes = 0;
@@ -153,7 +159,13 @@ export class DriveSharingAdapter implements SharingAdapter {
     role: ShareRole | null,
     opts: ShareWriteOptions & { expires?: Date; purpose?: string } = {},
   ): Promise<void> {
-    if (opts.expires || opts.purpose || role === "manager" || role === "commenter")
+    if (
+      opts.expires ||
+      opts.purpose ||
+      role === "manager" ||
+      (role === "commenter" &&
+        (!this.supportsCommenter || !this.snapshots.get(url)?.supportsCommenter))
+    )
       throw new ShareError("unsupported");
     const snapshot = this.current(url);
     const before = snapshot.state.people.find((person) => person.webId === webId);

@@ -449,8 +449,21 @@ export function PeoplePicker({
             }
             if (event.key === "Enter") {
               event.preventDefault();
-              if (open && activeOption) choose(activeOption);
-              else addEntry();
+              if (open && activeOption) return choose(activeOption);
+              // Enter can choose the one name shown. A former highlight may
+              // have disappeared as a profile arrived. Never substitute the
+              // remaining person for it, or guess a partial account or email.
+              const only = options.length === 1 ? options[0]?.person : undefined;
+              if (
+                expanded &&
+                activeKey === null &&
+                only &&
+                sought &&
+                !/[:/@.#]/.test(sought) &&
+                personName(only, profiles[only.webId]).toLowerCase().includes(sought)
+              ) {
+                add(only);
+              } else addEntry();
             }
           }}
         />

@@ -492,14 +492,12 @@ describe("imports and Markdown", () => {
     expect(result.html).toContain("<ul>");
     expect(result.html).toContain("<table>");
     expect(result.html).toContain('src="https://pod.test/docs/plan/assets/image.png"');
-    // The note is kept, under a heading at the end.
     expect(result.html).toMatch(
-      /Source<sup>.*\[1\].*<hr \/><p><strong>Notes<\/strong><\/p><ol><li><p>This footnote/,
+      /Source<sup><a id="fnref-(\w+)" href="#fn-\1" role="doc-noteref">1<\/a><\/sup><\/p><section data-footnotes="" role="doc-endnotes"><hr><ol><li id="fn-\1"><p>This footnote.*href="#fnref-\1" role="doc-backlink"/,
     );
     expect(result.html).not.toContain("↑");
     expect(result.html).not.toContain("footnote-ref");
     expect(result.skipped).toEqual([
-      { label: "Footnotes moved to the end", count: 1, kept: true },
       { label: "Some formatting may differ from the original", count: 1 },
     ]);
     expect(progress.mock.calls.map(([value]) => value)).toEqual([
@@ -515,10 +513,11 @@ describe("imports and Markdown", () => {
     expect(result.skipped).toEqual([
       { label: "Tracked changes accepted", count: 4, kept: true },
       { label: "Text boxes moved into the text", count: 1, kept: true },
-      { label: "Footnotes moved to the end", count: 2, kept: true },
-      { label: "Endnotes moved to the end", count: 1, kept: true },
+      { label: "Endnotes turned into footnotes", count: 1, kept: true },
       { label: "Comments", count: 1 },
     ]);
+    expect(result.xml.match(/<x:footnoteReference/g)).toHaveLength(2);
+    expect(result.xml.match(/<x:endnoteReference/g)).toHaveLength(1);
     // A tracked insertion is part of the document until somebody rejects it.
     expect(result.xml).toContain(">inserted<");
     expect(result.xml).not.toContain("removed");

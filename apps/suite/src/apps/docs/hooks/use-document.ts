@@ -8,8 +8,10 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { takeStartFolder } from "../../drive/state/start-document";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
+import { newPaper } from "../lib/editor/paper";
 import { startPollMerge } from "../lib/editor/poll-merge";
 
 /**
@@ -44,7 +46,8 @@ function shown(runtime: DocumentPersistence): readonly unknown[] {
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
-  const draft = useSearchParams().get("draft");
+  const params = useSearchParams();
+  const draft = params.get("draft");
   const current = useRef<DocumentPersistence | null>(null);
   const [runtime, setRuntime] = useState<DocumentPersistence | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -77,7 +80,13 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       !recovering
     )
       return;
-    const next = new DocumentPersistence(session, resource ? undefined : currentDraftId(), caps);
+    const folder = !resource && draft ? takeStartFolder(session, draft) : undefined;
+    const next = new DocumentPersistence(
+      session,
+      resource ? undefined : currentDraftId(),
+      caps,
+      resource ? undefined : { paper: newPaper(), ...(folder && { folder }) },
+    );
     const previous = current.current;
     current.current = next;
     if (previous) {
@@ -96,12 +105,6 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       render((n) => n + 1);
     };
     next.onCreated = (url) => {
-      // Started from a Drive folder, which shows it from now on.
-      const folder = new URL(window.location.href).searchParams.get("folder");
-      if (folder)
-        void import("../../drive/state/place-new").then(({ placeNewDocument }) =>
-          placeNewDocument(session, folder, url),
-        );
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
     void next.open(resource, recovering && request.repair).then(
@@ -121,7 +124,9 @@ export function useDocument(session: PodSession, resource: string | undefined) {
   const stored = runtime?.session === session ? runtime.stored?.url : undefined;
   const readOnly = !!runtime?.readOnly;
   const log = runtime?.collaboration?.store.container;
-  const topic = readOnly ? stored : log;
+  // What tells the editor itself of changes needs no second watch.
+  const watched = runtime?.collaboration?.shouldPoll ? log : undefined;
+  const topic = readOnly ? stored : watched;
   useEffect(() => {
     if (!topic || !runtime || session.mode === "demo") return;
     let ended = false;
@@ -179,13 +184,14 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     addEventListener("offline", offline);
     addEventListener("online", online);
     document.addEventListener("visibilitychange", visibility);
-    // Poll-based merge (DOC-06 §6.1): one run at a time, only while visible and online.
+    // Even a healthy subscription can miss a change to access or an entire new log.
+    // Recheck the document itself one run at a time, only while visible and online.
     const stopPolling = startPollMerge(() => current.current?.reconnect(), {
       visible: () => document.visibilityState === "visible",
       online: () =>
         !!current.current?.online &&
         navigator.onLine !== false &&
-        (current.current.collaboration?.shouldPoll ?? true),
+        current.current.session.active?.() !== false,
       tick: () => current.current?.notify(),
       onVisible: (listener) => {
         const changed = () => {

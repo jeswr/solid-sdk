@@ -39,6 +39,7 @@ import { copyDocument } from "../editor/copy";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
 import { downloadDocument, rowExport } from "../editor/export-document";
 import { importDocument } from "../editor/import-document";
+import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
@@ -141,6 +142,7 @@ export function DocumentList({ session }: { session: PodSession }) {
       keepListed(session, next);
       if (generation === loadGeneration.current) {
         setEntries(next);
+        void resumeListedPictures(session, store, next);
         setSettled(true);
       }
     } catch {
@@ -156,7 +158,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   }, [session]);
   useEffect(() => {
     let active = true;
-    void listLocalDrafts(session.webId).then(
+    void listLocalDrafts(session.webId, { session, store }).then(
       (local) => {
         if (active) setLocalDrafts({ webId: session.webId, entries: local });
       },
@@ -167,7 +169,7 @@ export function DocumentList({ session }: { session: PodSession }) {
     return () => {
       active = false;
     };
-  }, [session.webId]);
+  }, [session, store]);
   useEffect(() => {
     void reload();
     const online = () => void reload();

@@ -48,6 +48,15 @@ const memberCount = ({ members }: SharedGroup) =>
   members.length === 1 ? "1 member" : `${members.length} members`;
 /** Roles a group can hold. */
 export type GroupRole = "viewer" | "editor";
+
+/** A companion with its own verified access rules. Only that target uses
+ * the app's handler. Group membership and suitability still go through
+ * the directory, and every other target uses the normal SDK path. */
+export interface GroupPart {
+  resource: string;
+  read(signal?: AbortSignal): Promise<readonly RoleGrant[]>;
+  change(id: string, role: GroupRole | null, signal: AbortSignal): Promise<void>;
+}
 /** The dialog's one Add button shares with the groups that were picked through this. */
 export interface GroupSharingHandle {
   /**
@@ -74,6 +83,7 @@ export function GroupSharing({
   hold,
   removeOnly = false,
   targets = [url],
+  part,
   onChoices,
   ref,
 }: {
@@ -101,6 +111,7 @@ export function GroupSharing({
    */
   removeOnly?: boolean;
   targets?: string[] | undefined;
+  part?: GroupPart | undefined;
   /**
    * Told which groups can be added, including those that an unfinished save left with access to
    * only part of the item, and which already have access to all of it. Both are empty until the
@@ -134,8 +145,21 @@ export function GroupSharing({
   }, []);
   const writing = useRef(false);
   const [revision, setRevision] = useState(0);
-  const targetKey = targets.join("\n");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads grants after a mutation; targetKey stands for the targets array.
+  // A successful share reloads both the dialog and this list. A new handler
+  // for the same session and target must not start a second, overlapping
+  // reload just as the group becomes available for removal.
+  const targetKey = [part?.resource, ...targets].join("\n");
+  async function readTarget(target: string, signal?: AbortSignal) {
+    if (target === part?.resource) return part.read(signal);
+    const { grants } = await readGrants(target, {
+      fetch: signal ? (input, init) => session.fetch(input, { ...init, signal }) : session.fetch,
+      root: session.storageUrl,
+      model: "wac",
+      kind: target.endsWith("/") ? "folder" : "resource",
+    });
+    return grants;
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads grants after a mutation; targetKey covers the targets and companion read by readTarget.
   useEffect(() => {
     let live = true;
     setReady(false);
@@ -150,14 +174,9 @@ export function GroupSharing({
       const wanted = new Set(targets);
       const counts = new Map<string, number>();
       for (const target of new Set([url, ...targets])) {
-        const snapshot = await readGrants(target, {
-          fetch: session.fetch,
-          root: session.storageUrl,
-          model: "wac",
-          kind: target.endsWith("/") ? "folder" : "resource",
-        });
+        const grants = await readTarget(target);
         const here = new Set<string>();
-        for (const grant of snapshot.grants) {
+        for (const grant of grants) {
           if (grant.agent.type !== "group") continue;
           here.add(grant.agent.id);
           const prior = held.get(grant.agent.id);
@@ -299,12 +318,7 @@ export function GroupSharing({
       return await bounded(
         async (signal) => {
           for (const target of targets) {
-            const { grants } = await readGrants(target, {
-              fetch: (input, init) => session.fetch(input, { ...init, signal }),
-              root: session.storageUrl,
-              model: "wac",
-              kind: target.endsWith("/") ? "folder" : "resource",
-            });
+            const grants = await readTarget(target, signal);
             if (!grants.some(({ agent }) => agent.type === "group" && agent.id === id))
               return false;
           }
@@ -326,7 +340,12 @@ export function GroupSharing({
     const directory = await groupDirectory(session);
     for (const id of ids) {
       signal.throwIfAborted();
-      await directory.share(id, targets, role, { signal, notify: false });
+      const companion = part && targets.includes(part.resource) ? part : undefined;
+      const ordinary = companion
+        ? targets.filter((target) => target !== companion.resource)
+        : targets;
+      await directory.share(id, ordinary, role, { signal, notify: false });
+      await companion?.change(id, role, signal);
       shared(id, members);
     }
   }
@@ -340,6 +359,10 @@ export function GroupSharing({
     // Data first, the item last: if a later removal fails, the item still lists the group.
     for (const target of [...targets].reverse()) {
       signal.throwIfAborted();
+      if (target === part?.resource) {
+        await part.change(id, null, signal);
+        continue;
+      }
       const result = await removeGrant(
         [target],
         { type: "group", id },
@@ -404,7 +427,7 @@ export function GroupSharing({
                 variant="outline"
                 size="sm"
                 aria-describedby={`${rowId}-${index}`}
-                disabled={disabled || saving || grant.inherited || connection.disabled}
+                disabled={disabled || !ready || saving || grant.inherited || connection.disabled}
                 onClick={() =>
                   void save((signal, onGone) => remove(signal, groupId, onGone), {
                     removing: groupId,

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 
+import { toast } from "@jeswr/suite-ui";
 import { TextSelection } from "@tiptap/pm/state";
 import type { ChainedCommands, Editor } from "@tiptap/react";
 import {
@@ -7,6 +8,7 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  Asterisk,
   AtSign,
   Bold,
   CheckSquare,
@@ -40,6 +42,7 @@ import {
 import { pickItem } from "@/components/chips";
 import type { SlashItem } from "../lib/editor/logic";
 import { insertPagePart } from "../lib/editor/page-parts";
+import { insertFootnote } from "./footnotes";
 import { clearFormatting } from "./formatting";
 export interface EditorAction {
   label: string;
@@ -96,6 +99,40 @@ export function insertLabelledTable(chain: ChainedCommands) {
     })
     .run();
 }
+export function addFootnote(editor: Editor) {
+  if (!insertFootnote(editor)) toast.info("Put the caret in some text to add a footnote.");
+}
+/** The commands that a footnote takes: basic formatting and links. */
+const NOTE_COMMANDS = new Set([
+  "Bold",
+  "Italic",
+  "Underline",
+  "Strikethrough",
+  "Highlight",
+  "Link",
+  "Subscript",
+  "Superscript",
+  "Inline code",
+  "Find and replace",
+  "Word count",
+]);
+/** The same actions on the note that is being written. Undo is the document's own. */
+export function noteActions(
+  note: Editor,
+  editor: Editor,
+  open: Parameters<typeof editorActions>[1],
+): EditorAction[] {
+  const run = (label: string, command: () => void) => (action: EditorAction) =>
+    action.label === label ? { ...action, run: command } : action;
+  return editorActions(note, open)
+    .filter(
+      ({ label }) =>
+        ["Undo", "Redo", "Clear formatting"].includes(label) || NOTE_COMMANDS.has(label),
+    )
+    .map(run("Undo", () => editor.commands.undo()))
+    .map(run("Redo", () => editor.commands.redo()))
+    .map(run("Clear formatting", () => note.chain().focus().unsetAllMarks().run()));
+}
 export function runSlash(editor: Editor, item: SlashItem, image: () => void) {
   const c = editor.chain().focus();
   switch (item) {
@@ -131,6 +168,9 @@ export function runSlash(editor: Editor, item: SlashItem, image: () => void) {
       break;
     case "Link to an item":
       pickItem(editor);
+      break;
+    case "Footnote":
+      addFootnote(editor);
       break;
     case "Horizontal rule":
       c.setHorizontalRule().run();
@@ -258,6 +298,7 @@ export function editorActions(
     action("Horizontal rule", Minus, "", () => e.chain().focus().setHorizontalRule().run()),
     action("Page break", SeparatorHorizontal, "Mod+Enter", () => insertPagePart(e, "page-break")),
     action("Table of contents", TableOfContents, "", () => insertPagePart(e, "contents")),
+    action("Footnote", Asterisk, "Mod+Alt+F", () => addFootnote(e)),
     control("Find and replace", Search, "Mod+F", open.find),
     control("Word count", WholeWord, "Mod+Shift+C", open.count),
     action("Normal text", Pilcrow, "Mod+Alt+0", () => e.chain().focus().setParagraph().run()),

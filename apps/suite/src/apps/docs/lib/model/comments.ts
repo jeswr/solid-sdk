@@ -47,6 +47,7 @@ export class DocumentCommentStore {
   }
   async list(
     position: (comment: DocumentComment) => number | undefined = () => undefined,
+    posting?: (canPost: boolean) => void,
   ): Promise<CommentThread[]> {
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
@@ -55,6 +56,10 @@ export class DocumentCommentStore {
       if (error instanceof RdfFetchError && error.status === 404) return [];
       throw error;
     }
+    // The folder advertises who may add a comment. The document can be read-only.
+    // Check again on posting, as access may change while somebody writes.
+    const allow = wacAllowOf(listing.headers);
+    if (allow) posting?.(allow.write || allow.append);
     const entries: DocumentComment[] = [];
     for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {
       const url = child.id;
@@ -106,6 +111,7 @@ export class DocumentCommentStore {
     const current = (await this.read(root.url)).comment;
     if (current.kind !== "root" || current.target !== this.document)
       throw new Error("Invalid reply target");
+    if (root.creator !== current.creator || root.created !== current.created) throw changed();
     return this.publish(text, creator, root.url, undefined, now, mentions);
   }
   private async publish(
@@ -161,7 +167,19 @@ export class DocumentCommentStore {
     const dataset = buildComment(comment);
     // POST needs only Append on the comments container; commenters cannot PUT-create.
     // A missing container (the first comment) is created by PUT, which needs Write.
-    const create = () => createRdfChild(this.container, slug, dataset, this.http);
+    const create = async () => {
+      try {
+        return await createRdfChild(this.container, slug, dataset, this.http);
+      } catch (error) {
+        if (error instanceof ResourceWriteError && error.status < 500) throw error;
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        // The server can store a post and lose its answer. Only the exact annotation
+        // at this post's freshly chosen address can confirm it. Never repeat a POST.
+        const found = await this.read(comment.url).catch(() => undefined);
+        if (!found || !dataset.equals(found.dataset)) throw error;
+        return { etag: found.etag };
+      }
+    };
     const { etag } = await create().catch(async (error: unknown) => {
       if (!(error instanceof ResourceWriteError && error.status === 404)) throw error;
       await writeRdf(this.container, new Store(), { fetchImpl: this.http, createOnly: true }).catch(

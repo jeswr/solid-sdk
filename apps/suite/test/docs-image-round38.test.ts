@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex
 import { Editor } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { documentImageConsent } from "../src/apps/docs/editor/document-fetch";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -65,4 +66,35 @@ it.each([
   const requests = fetchImage.mock.calls.length;
   window.dispatchEvent(new Event("online"));
   expect(fetchImage).toHaveBeenCalledTimes(requests);
+});
+
+it("keeps checking an open document’s own pictures after a long interruption", async () => {
+  vi.useFakeTimers();
+  const fetchImage = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+  const images = documentImageConsent({
+    session: { storageUrl: "https://pod.test/", webId: "https://pod.test/#me" },
+    stored: { url: "https://pod.test/docs/plan.ttl", data: { instanceId: "ours" } },
+  });
+  const editor = new Editor({
+    extensions: baseExtensions(fetchImage, images),
+    content: {
+      type: "doc",
+      content: [
+        {
+          type: "image",
+          attrs: { src: "https://pod.test/docs/plan/assets/a.png", alt: "Drawing" },
+        },
+      ],
+    },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(530_000);
+    const requests = fetchImage.mock.calls.length;
+    expect(requests).toBeGreaterThan(1);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fetchImage.mock.calls.length).toBeGreaterThan(requests);
+  } finally {
+    editor.destroy();
+    vi.useRealTimers();
+  }
 });

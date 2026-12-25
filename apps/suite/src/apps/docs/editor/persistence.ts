@@ -12,20 +12,47 @@ import {
 } from "@jeswr/suite-sdk/chips";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
-import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
+import {
+  type Editor,
+  generateHTML,
+  getHTMLFromFragment,
+  getSchema,
+  type JSONContent,
+} from "@tiptap/react";
+import {
+  prosemirrorJSONToYDoc,
+  updateYFragment,
+  yDocToProsemirrorJSON,
+  ySyncPluginKey,
+} from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import {
+  applyUpdate,
+  Doc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+  mergeUpdates,
+  UndoManager,
+} from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { chipPeople } from "../lib/editor/chip-people";
+import {
+  embedFootnotes,
+  footnoteMap,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
 import {
   embeddedPageSetup,
   embedPageSetup,
   type PageSetup,
+  pageMap,
+  pageSetup,
   readPageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
@@ -41,10 +68,12 @@ import {
 import { AutomaticVersions } from "../lib/editor/versions";
 import {
   type BuildDocumentInput,
+  type CreatePreparation,
   createDocsStore,
   type DocsStore,
   docContainerUrls,
   documentUpdateLocation,
+  isDirectChild,
   ResourceReadError,
   ResourceWriteError,
   type StoredDocument,
@@ -58,8 +87,9 @@ import {
 import { DocumentVersionStore } from "../lib/model/versions";
 import { CollaborativeProvider, documentServices, type Services } from "./collaboration";
 import { copyDocument } from "./copy";
+import { documentEdit } from "./document-edit";
 import { documentScopedFetch } from "./document-fetch";
-import { draftMirrorName, withDraftLock } from "./drafts";
+import { draftMirrorName, placeDraft, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -70,6 +100,8 @@ import {
   pendingEditMetadata,
   pendingEdits,
 } from "./pending-edits";
+import { imageAddresses, resumePictures } from "./pending-pictures";
+import { pictureOwner } from "./picture-queue";
 import { letGoOfPictures } from "./picture-uploads";
 import { DocumentProvider } from "./provider";
 import { DocumentUpdateStore, InactiveLogError } from "./update-store";
@@ -211,6 +243,7 @@ export class DocumentPersistence {
     return this.version !== this.savedVersion;
   }
   private draftedAt: number | undefined;
+  private dirtySince: number | undefined;
   /** A new document whose title is still being typed: nothing but a pause or the person saves it. */
   private naming = false;
   private invalidVersion: number | undefined;
@@ -233,6 +266,7 @@ export class DocumentPersistence {
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
     private readonly capabilities?: Parameters<typeof documentServices>[1],
+    private readonly draftDefaults?: { paper: PageSetup; folder?: string },
   ) {
     const keepaliveFetch: typeof fetch = (input, init) => {
       const body = init?.body;
@@ -256,6 +290,20 @@ export class DocumentPersistence {
       this.updates++;
       this.compactionUpdates++;
       this.bytes += update.byteLength;
+    });
+    // A page-only edit, including Undo or Redo, does not change the editor's text.
+    pageMap(this.doc).observe((_event, transaction) => {
+      if (
+        transaction.local &&
+        this.opened &&
+        !this.readOnly &&
+        (transaction.origin === ySyncPluginKey || transaction.origin instanceof UndoManager)
+      )
+        this.markDirty();
+    });
+    // The editor reports what changes in the text. A note is written beside it.
+    footnoteMap(this.doc).observeDeep((_events, transaction) => {
+      if (transaction.local && this.opened && !this.readOnly) this.markDirty();
     });
   }
   private createMirror(name: string) {
@@ -743,13 +791,16 @@ export class DocumentPersistence {
     }
     return pending;
   }
+  private wholeJson() {
+    return withFootnotes(yDocToProsemirrorJSON(this.doc) as JSONContent, this.doc);
+  }
   private async preserveRetiredEdits(remote: StoredDocument) {
     await this.refreshLocalState();
     while (this.version !== this.savedVersion) {
       await this.refreshLocalState();
       const version = this.version;
       const source = this.stored ?? remote;
-      const json = yDocToProsemirrorJSON(this.doc) as JSONContent;
+      const json = this.wholeJson();
       const confirmed = encodeStateAsUpdate(this.doc);
       // A reservation carries its title. A late rename needs a new copy or
       // we would acknowledge an intent that the first copy never included.
@@ -798,8 +849,7 @@ export class DocumentPersistence {
       await this.refreshLocalState();
       if (this.version !== version) continue;
       if (this.title !== recovery.title) continue;
-      if (JSON.stringify(yDocToProsemirrorJSON(this.doc)) !== JSON.stringify(recovery.json))
-        continue;
+      if (JSON.stringify(this.wholeJson()) !== JSON.stringify(recovery.json)) continue;
       if (JSON.stringify(readPageSetup(this.doc)) !== JSON.stringify(recovery.page)) continue;
       // Compare the persisted updates and clear the marker in one transaction;
       // a closed tab's late write must stay pending until it too is recovered.
@@ -811,7 +861,7 @@ export class DocumentPersistence {
       if (this.version !== version) continue;
       this.pendingRecovery = undefined;
       // The copy has its own of every picture that never got here.
-      letGoOfPictures(docContainerUrls(source.url).assets);
+      await letGoOfPictures(imageAddresses(recovery.json), pictureOwner(this.session, source));
       await this.withMirror(async (mirror) => {
         await mirror.set(recovery.key, "");
         await mirror.set("activeRecovery", "");
@@ -915,6 +965,13 @@ export class DocumentPersistence {
   }
   /** Signing out closes this document before it looks at the copies on the device. */
   private closed = () => {};
+  // A paper preview on a new, blank page is not an edit, even in another tab.
+  private initialPaper: PageSetup | undefined;
+  get blankPaper() {
+    return this.initialPaper && this.creation === "draft" && !pageMap(this.doc).size
+      ? this.initialPaper
+      : undefined;
+  }
   async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
     this.address = url;
@@ -980,10 +1037,21 @@ export class DocumentPersistence {
       if (!url) {
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
+        if (
+          !creating &&
+          !pending &&
+          this.draftDefaults?.folder &&
+          (await this.local.get("startFolder")) === undefined
+        ) {
+          await this.local.set("startStorage", this.session.storageUrl);
+          await this.local.set("startFolder", this.draftDefaults.folder);
+          this.assertActive();
+        }
         if (creating) {
           this.stored = creating;
           this.creation = "creating";
-        }
+        } else if (!pending && !this.doc.getXmlFragment("prosemirror").length)
+          this.initialPaper = this.draftDefaults?.paper;
         this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
         this.body = generateHTML(this.json, baseExtensions(this.session.fetch));
         await this.writePending();
@@ -1173,6 +1241,15 @@ export class DocumentPersistence {
     this.openedUpdates = this.updates;
     this.opened = true;
     void this.confirmSynced();
+    if (!this.readOnly && !this.accessConflict && !this.trashed && !this.refused) {
+      await resumePictures(
+        this.session,
+        this.store,
+        this.stored,
+        imageAddresses(yDocToProsemirrorJSON(this.doc) as JSONContent),
+        () => this.stopped,
+      );
+    }
   }
   private async showReadOnlySnapshot(remote: StoredDocument) {
     await this.local?.destroy();
@@ -1209,7 +1286,9 @@ export class DocumentPersistence {
     this.title = remote.data.title;
     this.body = remote.data.body;
     const extensions = baseExtensions(this.session.fetch);
-    const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
+    const content = parseDocumentHtml(this.body, extensions);
+    const next = getSchema(extensions).nodeFromJSON(content);
+    writeFootnotes(this.doc, footnotesOf(content));
     this.doc.transact(() =>
       updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
         mapping: new Map(),
@@ -1263,11 +1342,9 @@ export class DocumentPersistence {
   }
   private seedSnapshot() {
     const extensions = baseExtensions(this.session.fetch);
-    const seed = prosemirrorJSONToYDoc(
-      getSchema(extensions),
-      parseDocumentHtml(this.body || "<p></p>", extensions),
-      "prosemirror",
-    );
+    const content = parseDocumentHtml(this.body || "<p></p>", extensions);
+    const seed = prosemirrorJSONToYDoc(getSchema(extensions), content, "prosemirror");
+    writeFootnotes(seed, footnotesOf(content));
     applyUpdate(this.doc, encodeStateAsUpdate(seed));
     seed.destroy();
     writePageSetup(this.doc, embeddedPageSetup(this.body));
@@ -1496,10 +1573,15 @@ export class DocumentPersistence {
     }, localMentions);
   }
   /** `before` is what the person saw: only what they changed is written. */
-  setPage(next: PageSetup, before: PageSetup) {
-    if (this.readOnly || !writePageSetup(this.doc, next, before)) return;
-    this.markDirty();
-    void this.flush();
+  setPage(next: PageSetup, before: PageSetup, editor?: Editor | null) {
+    if (this.readOnly) return;
+    if (this.blankPaper && JSON.stringify(pageSetup(next)) === JSON.stringify(before)) return;
+    if (
+      documentEdit(this.doc, editor, () =>
+        writePageSetup(this.doc, next, this.blankPaper ? {} : before),
+      )
+    )
+      void this.flush();
   }
   private people(): readonly ChipRef[] {
     return this.drawn ? chipPeople(this.drawn) : htmlChipRefs(this.body);
@@ -1581,6 +1663,9 @@ export class DocumentPersistence {
     }
   }
   private markDirty(titleOwner = this.pendingEdit?.owner ?? this.editOwner) {
+    const paper = this.blankPaper;
+    this.initialPaper = undefined;
+    if (paper) writePageSetup(this.doc, paper);
     const state = this.currentTitleState();
     // Direct title assignment is used when seeding drafts; body edits preserve title intent.
     this.titleState = this.title === mergeTitle(state).title ? state : editTitle(state, this.title);
@@ -1612,10 +1697,13 @@ export class DocumentPersistence {
       // Words from a time without a connection go to the pod as soon as it is back.
       this.naming = this.online;
     }
-    const wait =
+    // Continuous typing must also reach people who only see snapshots.
+    this.dirtySince ??= Date.now();
+    const by =
       this.creation === "draft" && this.draftedAt !== undefined
-        ? Math.min(2000, Math.max(0, this.draftedAt + LONGEST_DRAFT_MS - Date.now()))
-        : 2000;
+        ? this.draftedAt + LONGEST_DRAFT_MS
+        : this.dirtySince + 3000;
+    const wait = Math.min(2000, Math.max(0, by - Date.now()));
     this.timer = setTimeout(() => void this.flush(), wait);
   }
   async forceSave() {
@@ -1623,7 +1711,8 @@ export class DocumentPersistence {
     this.markDirty();
     await (this.refused ? this.reconnect() : this.flush());
   }
-  async flush(): Promise<void> {
+  async flush(need?: "picture"): Promise<void> {
+    this.dirtySince = undefined;
     const held = this.refused && !this.asking;
     this.naming = false;
     if (this.timer && !held) clearTimeout(this.timer);
@@ -1636,10 +1725,10 @@ export class DocumentPersistence {
       this.notify();
       return;
     }
-    if (!this.online || held || this.keeping) return;
+    if (!this.online || held || this.keeping || this.session.active?.() === false) return;
     if (this.tail) return this.tail;
     if (this.invalidVersion === this.version) return;
-    const write = () => this.write();
+    const write = () => this.write(0, need === "picture");
     this.tail = (
       this.creation === "created"
         ? write()
@@ -1649,6 +1738,51 @@ export class DocumentPersistence {
     });
     return this.tail;
   }
+  /** Keep the exact address before the first PUT. The next attempt may have a
+   * different title, a different first line or a different choice of free names.
+   * Only a matching document identity can acknowledge the earlier write. */
+  private async createDraft(input: BuildDocumentInput) {
+    const address = await this.metadata<string>("allocatedUrl");
+    if (address && input.instanceId && isDirectChild(address, this.store.container)) {
+      try {
+        const saved = await this.store.read(address);
+        if (saved?.data.instanceId === input.instanceId) {
+          if (saved.readOnly) throw new ResourceWriteError(address, 403);
+          return saved;
+        }
+      } catch (error) {
+        if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      }
+    }
+    const generation = this.mirrorGeneration;
+    const preparation: CreatePreparation = {
+      prepare: async () => {
+        // Closing an opened editor still drains the active account's pending save.
+        if (this.session.active?.() === false)
+          throw new DOMException("Account closed", "AbortError");
+        const reserved = preparation.reservation;
+        if (this.local && reserved) {
+          const kept = await this.withMirror((mirror) =>
+            updateMirrorMetadata(
+              mirror,
+              () => ({ allocatedUrl: JSON.stringify(reserved.url) }),
+              () => generation === this.mirrorGeneration,
+            ),
+          );
+          if (!kept) throw new Error("The draft changed while reserving its address");
+        }
+        if (this.session.active?.() === false)
+          throw new DOMException("Account closed", "AbortError");
+        return {
+          body: input.body ?? "",
+          format: input.format ?? "text/html",
+          wordCount: input.wordCount,
+        };
+      },
+    };
+    return this.store.create(input, this.fileName(input.title), preparation);
+  }
+
   /** The title may still be behind its line; the file is named after what the line says now. */
   private fileName(title: string): string {
     try {
@@ -1664,9 +1798,9 @@ export class DocumentPersistence {
       (wordCount(json).words > 0 || /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body))
     );
   }
-  /** What is saved for readers: the words, and how the pages are printed. */
+  /** What is saved for readers: the words and their footnotes, and how the pages are printed. */
   private get wholeBody() {
-    return embedPageSetup(this.body, readPageSetup(this.doc));
+    return embedPageSetup(embedFootnotes(this.body, this.doc), readPageSetup(this.doc));
   }
   private snapshot() {
     try {
@@ -1692,13 +1826,18 @@ export class DocumentPersistence {
       );
     }
   }
-  private async write(replacements = 0): Promise<void> {
+  private async write(replacements = 0, needsAddress = false): Promise<void> {
     let writingSnapshot = false;
     try {
       await this.mirrorRestart;
       await this.refreshLocalState();
-      // Typing that began while this was being prepared waits for its own pause.
-      if (this.creation === "draft" && (this.naming || this.version === this.savedVersion)) return;
+      // Normally wait until the writer has finished the title. A picture needs
+      // an address now, including while keystrokes keep postponing that pause.
+      if (
+        this.creation === "draft" &&
+        ((this.naming && !needsAddress) || this.version === this.savedVersion)
+      )
+        return;
       if (this.creation === "created") await this.reconcileProvider(this.stopped);
       if (this.readOnly) return;
       await this.recoverRetiredMirrors();
@@ -1738,7 +1877,7 @@ export class DocumentPersistence {
               );
             }
             const creating = await this.metadata<StoredDocument>("creating");
-            this.stored = creating ?? (await this.store.create(allocation, this.fileName(title)));
+            this.stored = creating ?? (await this.createDraft(allocation));
             if (!creating) await this.recordTitleSave(this.stored, writtenTitle, titleSequence);
             this.creation = "creating";
             if (creating) {
@@ -1773,6 +1912,8 @@ export class DocumentPersistence {
           await this.persistFullState();
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
+          if (this.draftMirror)
+            await placeDraft(this.session, this.store, this.draftMirror, stored.url);
           this.onCreated(stored.url);
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;
@@ -2013,6 +2154,9 @@ export class DocumentPersistence {
     this.reconnecting = flight;
     return flight.run;
   }
+  get log(): string | undefined {
+    return this.stored && this.creation === "created" ? this.updateContainer() : undefined;
+  }
   /** Whether this page added this entry to the update log. */
   wrote(url: string): boolean {
     return this.collaboration?.store.written.has(url) ?? false;
@@ -2160,7 +2304,7 @@ export async function loadDocument(
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();
     return {
-      json: yDocToProsemirrorJSON(runtime.doc) as JSONContent,
+      json: withFootnotes(yDocToProsemirrorJSON(runtime.doc) as JSONContent, runtime.doc),
       page: readPageSetup(runtime.doc),
     };
   } finally {

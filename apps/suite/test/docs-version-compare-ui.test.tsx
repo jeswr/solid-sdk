@@ -181,6 +181,7 @@ it("makes a copy of the previewed version and reports a failed copy", async () =
     runtime.stored,
     runtime.session,
     expect.objectContaining({ type: "doc" }),
+    { page: {} },
   );
   expect(JSON.stringify(copyDocument.mock.calls[0]?.[3])).toContain("Hello old world");
   copyDocument.mockRejectedValueOnce(new Error("quota"));

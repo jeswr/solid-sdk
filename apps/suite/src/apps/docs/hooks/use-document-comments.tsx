@@ -13,12 +13,14 @@ import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { useLeftUnsaved } from "@/shell/unsaved/use-left-unsaved";
+import { useCommentDrafts } from "../components/comment-drafts";
 import {
   CommentsSidebar,
   CommentsToggle,
   type MentionSearch,
 } from "../components/comments-sidebar";
 import { documentScopedFetch } from "../editor/document-fetch";
+import { pendingDocument } from "../editor/pending-items";
 import type { DocumentPersistence } from "../editor/persistence";
 import { captureCommentAnchor, resolveCommentAnchor } from "../lib/editor/comment-anchors";
 import {
@@ -48,7 +50,7 @@ import {
 import { afterCommentPosted, controlsDocument } from "../lib/sharing/comment-access";
 import { useCommentAuthors } from "./use-comment-authors";
 
-/** The words are kept nowhere else, so the message has them to copy. */
+/** The device copy can fail, so include the words in the message. */
 const wrote = (what: string, text: string) => ({ what, detail: `You wrote: ${text.trim()}` });
 
 export function useDocumentComments(runtime: DocumentPersistence, editor: Editor | null) {
@@ -78,6 +80,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
         : undefined,
     [resource, runtime.session, canManage],
   );
+  const drafts = useCommentDrafts(store, pendingDocument(runtime.session, runtime.stored));
   const [open, setOpen] = useState(false);
   const [owner, setOwner] = useState(false);
   useEffect(() => {
@@ -92,6 +95,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     };
   }, [canManage, open, runtime.session, runtime.online]);
   const [threads, setThreads] = useState<CommentThread[]>([]);
+  const [canPost, setCanPost] = useState<boolean>();
   const authorName = useCommentAuthors(runtime.session, threads);
   const [active, setActive] = useState<string>();
   // A new object per highlight click, so re-clicking the active thread refocuses it.
@@ -99,6 +103,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   // The `#comment=<uuid>` deep link still waiting for its thread to load.
   const [linked, setLinked] = useState<{ id: string }>();
   const [composer, setComposer] = useState<CommentAnchor>();
+  const [replying, setReplying] = useState<string>();
   const [error, setError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [filter, setFilter] = useState<CommentFilter>("open");
@@ -115,7 +120,10 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     runtime.trashed ||
     (runtime.readOnly && runtime.store && resource?.startsWith(runtime.store.legacyContainer))
       ? "This document is read-only."
-      : commentDisabledReason(!!resource, runtime.online);
+      : (commentDisabledReason(!!resource, runtime.online) ??
+        (runtime.readOnly && canPost === false
+          ? "Ask the owner for permission to comment."
+          : undefined));
   const search = useCallback<MentionSearch>(
     async (query, signal) => {
       const matches = await searchPeople(query, signal).catch(() => []);
@@ -150,25 +158,33 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     const sequence = ++request.current;
     if (!store || !editor) return;
     try {
-      const rows = await store.list((comment) =>
-        comment.anchor
-          ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
-          : undefined,
+      let posting: boolean | undefined;
+      const rows = await store.list(
+        (comment) =>
+          comment.anchor
+            ? resolveCommentAnchor(editor.state, comment.anchor, comment.url)?.from
+            : undefined,
+        (allowed) => {
+          posting = allowed;
+        },
       );
       if (sequence > settled.current) {
         settled.current = sequence;
+        setCanPost(posting);
         setThreads(rows);
         setLoadError(undefined);
       }
     } catch (cause) {
       if (sequence > settled.current) {
         settled.current = sequence;
+        setCanPost(undefined);
         setLoadError(commentsLoadError(cause));
       }
     }
   }, [store, editor]);
   useEffect(() => {
     setThreads([]);
+    setCanPost(undefined);
     setComposer(undefined);
     setActive(undefined);
     void refresh();
@@ -288,9 +304,15 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
       if (range) anchors.set(root, range.from);
     }
   const position = (comment: DocumentComment) => anchors.get(comment) ?? Number.MAX_SAFE_INTEGER;
-  const visible = filterThreads(threads, filter).sort(
-    (a, b) => position(a.root) - position(b.root),
-  );
+  // A newly resolved conversation stays on screen until the writer finishes the reply.
+  const visible = threads
+    .filter(
+      (thread) =>
+        thread.root.url === replying ||
+        drafts.has(thread) ||
+        filterThreads([thread], filter).length,
+    )
+    .sort((a, b) => position(a.root) - position(b.root));
   useEffect(() => {
     if (!editor) return;
     const decorate = () => {
@@ -340,10 +362,12 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   }, [editor]);
   const close = () => {
     setOpen(false);
-    setComposer(undefined);
+    setReplying(undefined);
+    if (!drafts.get({ kind: "new" })) setComposer(undefined);
     origin.current?.focus();
   };
   const cancel = () => {
+    drafts.discard({ kind: "new" });
     setComposer(undefined);
     editor?.view.focus();
   };
@@ -352,7 +376,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     try {
       const anchor = captureCommentAnchor(editor.state);
       origin.current = document.activeElement as HTMLElement;
-      setComposer(anchor);
+      if (!drafts.get({ kind: "new" })) setComposer(anchor);
       setOpen(true);
       setError(undefined);
     } catch (cause) {
@@ -445,6 +469,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     add,
     toggle,
     step,
+    canPost,
     reason: selectionReason,
     controls: (
       <CommentsToggle
@@ -456,7 +481,9 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     ),
     sidebar: open ? (
       <CommentsSidebar
+        drafts={drafts}
         threads={visible}
+        onReplying={setReplying}
         authorName={authorName}
         active={active}
         focusRequest={focusRequest}

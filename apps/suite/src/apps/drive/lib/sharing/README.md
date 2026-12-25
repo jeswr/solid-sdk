@@ -147,8 +147,9 @@ over `loadSharing` / `applySharing` (or an app's own pair, as Docs passes):
 - `setPerson` / `setGeneral` / `repair` turn each change into the full selection the snapshot
   showed, applied conditionally on that snapshot, so conflict detection and post-write
   verification are unchanged. `narrowOnly` refuses any change that would widen access
-  (`would-grant`). Commenter, Manager, signed-in access, expiry and purpose are refused
-  (`unsupported`): a Drive item has no comments resource and WAC holds none of the others.
+  (`would-grant`). Manager, signed-in access, expiry and purpose are refused.
+  Only a single document with a verified comments container and its own coordinator
+  can offer Commenter. General and group access never offer this role.
 - Drive's errors keep their copy (`DriveShareError`): a conflict stores the reloaded
   snapshot, an incomplete save stores the verified access, and an unconfirmed save drops the
   snapshot until access reloads.
@@ -194,8 +195,19 @@ members fails closed, except that entries of `updates/` and `updates-*/` logs co
 a separate cap of 20000, so a long-lived document keeps its sharing. The Share button
 checks only that the caller owns the `.ttl` and the companion root; the tree is walked
 when the dialog opens. Every target goes through Drive's SDK adapter and independent
-`verify.ts` checks. Unsupported rules and `partial-scope` still fail closed; this coordinator
-never writes access RDF itself or changes permissions outside this document's tree.
+`verify.ts` checks. Unsupported rules and unequal access to a folder and its
+contents fail closed, with one exception for the document's comments folder.
+
+A named commenter has Viewer access throughout the document and Append only on
+the WAC comments container. A child comment never inherits Append. The coordinator
+checks the SDK's combined document role against both scopes of the comments policy.
+The two must agree for named readers. Extra editing rights on the folder require the
+normal repair step. The SDK writes the change to Append against the combined version.
+Where an existing commenter makes the scopes differ, a change to a different person,
+public access or a group uses the shell's typed WAC rule editor on that folder only,
+with a strong If-Match and a full check of both scopes afterwards. The group directory
+still checks the group and handles the other targets. ACP and documents without an
+existing comments container keep the ordinary roles.
 
 The dialog shows the main document's roles. Effective roles are compared without source
 or inherited/explicit presentation differences. A mismatch displays “Some parts of this

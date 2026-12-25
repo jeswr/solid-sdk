@@ -51,6 +51,25 @@ async function fixture(companion = true) {
 }
 
 describe("Docs uses Drive trash records", () => {
+  it("moves only the document selected before its address was reused", async () => {
+    const { pod, session, client } = await fixture();
+    const current = crypto.randomUUID();
+    await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTurtle(
+        buildDocument(DOC, { title: "Plan", instanceId: current, updateLog: `${TREE}updates/` }),
+      ),
+    });
+    await expect(deleteDocument(DOC, session, "Plan", crypto.randomUUID())).rejects.toThrow(
+      /replaced/,
+    );
+    expect((await pod.fetch(DOC)).ok).toBe(true);
+    expect((await pod.fetch(`${TREE}assets/chart.png`)).ok).toBe(true);
+    expect(await listTrash(client, DRIVE)).toEqual([]);
+    expect((await deleteDocument(DOC, session, "Plan", current)).done).toHaveLength(2);
+  });
+
   it("round43 retains a lone rewritten snapshot if its destination cannot be recorded", async () => {
     const { pod, session, client } = await fixture(false);
     const trashed = await deleteDocument(DOC, session);

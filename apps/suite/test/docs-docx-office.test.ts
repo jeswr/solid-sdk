@@ -9,6 +9,13 @@ import { stripUnsupported } from "../src/apps/docs/lib/convert/docx-inspect";
 import { importHtml } from "../src/apps/docs/lib/convert/schema";
 import { DOCX_FORMATTING_WARNING } from "../src/apps/docs/lib/convert/skipped";
 
+import {
+  footnoteNumbers,
+  footnotesAsList,
+  footnotesOf,
+  jsonFootnotes,
+} from "../src/apps/docs/lib/editor/footnotes";
+
 const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const NAMESPACES = `xmlns:w="${WORD}" xmlns:r="${OFFICE_REL}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"`;
@@ -111,10 +118,10 @@ it("keeps the text of fields, phonetic guides and simple equations", async () =>
   expect(notes).toEqual(["-Equations 1"]);
 });
 
-it("keeps footnotes and endnotes, numbered, in a list at the end", async () => {
+it("keeps footnotes and endnotes editable and numbered at the end", async () => {
   const note = (kind: string, text: string) =>
     `<w:${kind}s ${NAMESPACES}><w:${kind} w:id="2">${p(`<w:r><w:${kind}Ref/></w:r>${text}`)}</w:${kind}></w:${kind}s>`;
-  const { json, notes } = await read(
+  const { html, json, notes } = await read(
     word(
       p(
         `${run("Sales rose")}<w:r><w:footnoteReference w:id="2"/></w:r>${run(" again")}<w:r><w:endnoteReference w:id="2"/></w:r>`,
@@ -131,17 +138,28 @@ it("keeps footnotes and endnotes, numbered, in a list at the end", async () => {
       },
     ),
   );
-  expect(notes).toEqual(["+Footnotes moved to the end 1", "+Endnotes moved to the end 1"]);
-  const text = JSON.stringify(json);
-  expect(text).toContain('"[1]"');
-  expect(text).toContain('"[2]"');
-  expect(json.content?.map((node) => node.type)).toEqual([
+  expect(notes).toEqual(["+Endnotes turned into footnotes 1"]);
+  const ids = jsonFootnotes(json);
+  expect(ids).toHaveLength(2);
+  expect([...footnoteNumbers(ids).values()]).toEqual([1, 2]);
+  expect(Object.keys(footnotesOf(json))).toEqual(ids);
+  expect(footnotesOf(json)[ids[0] as string]).toEqual([
+    { type: "paragraph", content: [{ type: "text", text: "Audited figures" }] },
+  ]);
+  expect(footnotesOf(json)[ids[1] as string]).toEqual([{ type: "paragraph" }]);
+  ids.forEach((id, i) => {
+    expect(html).toContain(`<a id="fnref-${id}" href="#fn-${id}" role="doc-noteref">${i + 1}</a>`);
+    expect(html).toContain(`<li id="fn-${id}">`);
+    expect(html).toContain(`href="#fnref-${id}" role="doc-backlink"`);
+  });
+  const listed = footnotesAsList(json);
+  expect(listed.content?.map((node) => node.type)).toEqual([
     "paragraph",
     "horizontalRule",
-    "paragraph",
     "orderedList",
   ]);
-  expect(json.content?.at(-1)?.content).toHaveLength(2);
+  expect(listed.content?.at(-1)?.content).toHaveLength(2);
+  const text = JSON.stringify(json);
   expect(text).toContain('"Audited figures"');
   expect(text).not.toContain("↑");
 });
