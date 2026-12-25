@@ -153,8 +153,11 @@ const PICTURES = "https://jeswr.org/ns/recipe#PictureCollection";
 const SHOPPING = "https://jeswr.org/ns/recipe#ShoppingCollection";
 /** How often a change is applied again after another device saved first. */
 const CHANGE_ATTEMPTS = 6;
-/** Most documents a recipe box can hold and still be listed: recipes, meal plans and any others. */
+/** Most documents this adds to a recipe box: recipes, meal plans and any others. */
 export const MAX_BOX_DOCUMENTS = 2000;
+/** Most it can list. Other devices, other apps and saves whose answer was lost can pass the number
+ * above, and a box that didn't open could never be made smaller. */
+export const MAX_LISTED_DOCUMENTS = 2500;
 /** One more document and the box couldn't be listed again. Nothing was saved. */
 export class RecipeBoxFullError extends RangeError {
   constructor() {
@@ -573,7 +576,7 @@ export function recipeStore(
           try {
             for await (const entry of storage.listAll(location, { maxBytes: MAX_LIST_BYTES })) {
               if (entry.kind === "container") continue;
-              if (++count > MAX_BOX_DOCUMENTS)
+              if (++count > MAX_LISTED_DOCUMENTS)
                 throw new Error("This recipe box is too large to load in one view");
               all.push(entry.url);
               if (safeDocument(storage, entry.url)) urls.push(entry.url);
@@ -632,10 +635,13 @@ export function recipeStore(
             name,
             links: [{ rel: "type", target: RECIPE_CLASS }],
           })
+          .then((created) => {
+            noteChange(created.url, true);
+            return created;
+          })
           .finally(release);
         reservation = { url: created.url, etag: receipt(created) };
         reservations.set(key, reservation);
-        noteChange(created.url, true);
       }
       const { url, attemptedBody } = reservation;
       await checkWrite(url, [container]);

@@ -143,23 +143,21 @@ const LABELS = [
 /** Whether the numbered steps go on after a line such as "Notes": what counts on from the step
  * before it is the method, and notes with numbers of their own start again at 1. */
 function goesOn(lines: readonly string[], at: number): boolean {
-  const bare = /^\d+$/.test(
-    lines
-      .slice(0, at)
-      .filter((line) => STEP.test(line))
-      .at(-1) ?? "",
-  );
+  // A number by itself may be a rating or a count, unless the steps are numbered that way.
+  const alone = /^(?:step\s*)?\d+$/i;
+  const before = lines.slice(0, at).filter((line) => STEP.test(line));
+  const bare = alone.test(before.at(-1) ?? "");
   const numbers = (part: readonly string[]) =>
     part.flatMap((line) => {
       const step = STEP.exec(line)?.[0];
-      // A number by itself may be a rating or a count, unless the steps are numbered that way.
       return step && (bare || !/^\d+$/.test(line)) ? [Number(step.match(/\d+/)?.[0])] : [];
     });
-  const last = numbers(lines.slice(0, at)).at(-1);
+  const last = numbers(before).at(-1);
   if (last === undefined) return false;
-  return numbers(lines.slice(at + 1)).some(
-    (number, index, after) => number === last + 1 && after[index - 1] !== last,
-  );
+  const after = numbers(lines.slice(at + 1));
+  // Counting up from the notes' own numbers, or down from a higher one, isn't going on.
+  const next = after.findIndex((number) => number > last);
+  return after[next] === last + 1 && after[next - 1] !== last;
 }
 
 /**

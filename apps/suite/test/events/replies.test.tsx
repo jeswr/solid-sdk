@@ -220,4 +220,8 @@ it("never shows a deleted reply again, even from a reading that began before", a
   await act(async () => at("party").loadMore());
   await act(async () => more.resolve(page({ replies: [reply("mallory"), reply("cleo")] })));
   expect(names()).toEqual(["bo", "cleo"]);
+  // What guests see is checked again, also after one that wasn't loaded.
+  const before = at("party").state.replies;
+  await act(async () => at("party").remove(reply("elsewhere")));
+  expect(at("party").state.replies).not.toBe(before);
 });
