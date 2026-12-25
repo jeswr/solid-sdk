@@ -20,7 +20,7 @@ import {
   toSlug,
 } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
-import { wacAllowOf } from "@jeswr/storage-client";
+import { wacAllowOf, withWriteAccess } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { OptionalFrom } from "@rdfjs/wrapper";
 import { Container, type Resource } from "@solid/object";
@@ -134,7 +134,14 @@ export class DocsStore {
   ) {
     // Account requests, including copy adapters and profile reads, must never
     // follow a server-selected destination with the caller's credentials.
-    this.fetchImpl = refuseRedirects(fetchImpl);
+    const own = refuseRedirects(fetchImpl);
+    // A server that doesn't say so is asked whether the reader may change someone else's document.
+    const theirs = withWriteAccess(own);
+    this.fetchImpl = (input, init) =>
+      (String(input) === this.opened() && !String(input).startsWith(podRoot) ? theirs : own)(
+        input,
+        init,
+      );
     this.container = new URL(DOCS_SLUG, podRoot).href;
     this.legacyContainer = new URL(LEGACY_DOCS_SLUG, podRoot).href;
   }
