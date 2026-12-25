@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
-import { LoadingSkeleton } from "@jeswr/suite-ui";
+
 import { Suspense } from "react";
 import { SharedListRoute } from "@/apps/music/components/native-routes";
+import { LoadingSkeleton } from "@/components/page-skeleton";
 
 // Staging sets this literal to false; the web target retains on-demand routes.
 export const dynamicParams = true;
