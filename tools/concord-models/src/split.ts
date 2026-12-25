@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Concord writes one property shape for each message and each strength, so a property can have
@@ -57,7 +58,7 @@ export function conjoin(store: Store, shapes: Term[], lists: Record<string, Term
       const [x, y] = [Number(before.value), Number(object.value)];
       if (["minCount", "minLength"].includes(name)) {
         if (y > x) whole.set(name, quad);
-      } else if (name === "maxCount") {
+      } else if (name === "maxCount" || name === "maxLength") {
         if (y < x) whole.set(name, quad);
       } else if (name === "in") {
         const [mine, theirs] = [lists[before.value] ?? [], lists[object.value] ?? []];

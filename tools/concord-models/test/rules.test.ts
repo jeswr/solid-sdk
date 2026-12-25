@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** The kinds of rules Concord has had since 0.71 and 0.72, from files it wrote (test/fixtures). */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -86,6 +87,20 @@ const property = (rules: string) =>
   `sh:property [ sh:path x:p ; sh:codeIdentifier "p" ; ${rules} ]`;
 
 describe("rules of one property in several shapes", () => {
+  it("keeps the shortest maximum length when Concord splits text rules by message", () => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 2000");
+    expect(shape(text)).toContain("sh:maxLength 2000");
+    const short = property('sh:maxLength 0 ; sh:message "Leave empty."');
+    for (const rules of [
+      [text, short],
+      [short, text],
+    ]) {
+      const made = shape(rules.join(" ; "));
+      expect(made).toContain("sh:maxLength 0");
+      expect(made).not.toContain("sh:maxLength 2000");
+    }
+  });
+
   it("puts the musts together, taking the narrower of two", () => {
     const made = shape(
       [
