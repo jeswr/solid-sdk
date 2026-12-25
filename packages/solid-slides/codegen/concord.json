@@ -4,6 +4,9 @@
       "http://schema.org/name": "name",
       "http://schema.org/description": "description",
       "https://jeswr.org/ns/slides#theme": "theme",
+      "https://jeswr.org/ns/slides#fonts": "fonts",
+      "https://jeswr.org/ns/slides#accentColour": "accent",
+      "https://jeswr.org/ns/slides#transition": "transition",
       "https://jeswr.org/ns/slides#aspectRatio": "aspectRatio",
       "http://purl.org/dc/terms/created": "created",
       "http://purl.org/dc/terms/modified": "modified",
@@ -60,10 +63,10 @@
   },
   "release": {
     "ontology": "https://jeswr.org/ns/slides",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "sha256": {
-      "ontology.ttl": "ee56f124b6a4260cfb0a04e9dd3574e1df964eac901ea944c6583f4ea413e7af",
-      "ontology.shacl.ttl": "eeaebb1a50d3e555e264ae960b8f31a71e011f228b364d05fe4e9f7e34f8aade"
+      "ontology.ttl": "21f99ba8da4fd64d905ad09b197413336b7bd2b03127972664e539fc65ad6a01",
+      "ontology.shacl.ttl": "40240d30c3ece115a848a5dd3cac1a318e7341d436c98967cdbcb18b2470ebbf"
     }
   }
 }

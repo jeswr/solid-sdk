@@ -3,7 +3,7 @@
 
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DriveItem } from "../src/apps/drive/lib/client/client";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -57,6 +57,10 @@ const item: DriveItem = {
 };
 const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
 const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+// The test DOM names Safari's maker; these tests mean Chromium unless they say otherwise.
+beforeEach(() => {
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
+});
 
 it.each([
   "Download",
@@ -159,12 +163,13 @@ it.each([
   await view.unmount();
 });
 
+// A button or link has no use for the arrow keys, so the preview goes on stepping from one.
 it.each([
-  "slider",
-  "spinbutton",
-  "button",
-  "link",
-])("preview keeps arrow protection but dismisses on Escape from %s", async (kind) => {
+  ["slider", 0],
+  ["spinbutton", 0],
+  ["button", 2],
+  ["link", 2],
+] as const)("preview dismisses on Escape from a %s, and arrows there step %i times", async (kind, steps) => {
   client.read.mockResolvedValue(new Blob(["plain"], { type: "text/plain" }));
   const setPreview = vi.fn();
   ui.mockReturnValue({
@@ -185,15 +190,15 @@ it.each([
     await act(async () => {
       control.dispatchEvent(event);
     });
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(steps > 0);
   }
-  expect(setPreview).not.toHaveBeenCalled();
+  expect(setPreview).toHaveBeenCalledTimes(steps);
   await act(async () => {
     control.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
   });
-  expect(setPreview).toHaveBeenCalledWith(undefined);
+  expect(setPreview).toHaveBeenLastCalledWith(undefined);
   await view.unmount();
 });
 
@@ -463,4 +468,39 @@ it("round 56: unrelated uploads preserve a video player and its playback positio
   expect(client.read).toHaveBeenCalledTimes(2);
   await view.unmount();
   client.stat.mockRejectedValue(new Error("Metadata unavailable"));
+});
+
+// A picture the browser can't decode used to show as a tiny broken mark with zoom buttons.
+it("offers the download when the browser can't draw a picture", async () => {
+  client.read.mockResolvedValue(new Blob(["heic"], { type: "image/heic" }));
+  const view = await mount(
+    h(PreviewBody, { item: { ...item, name: "IMG_1.heic", contentType: "image/heic" } }),
+  );
+  const picture = view.host.querySelector("img.drv-stage-image");
+  await act(async () => {
+    picture?.dispatchEvent(new Event("error"));
+  });
+  expect(view.host.textContent).toContain("Can't preview this file");
+  expect(view.host.textContent).toContain("This browser can't show the picture.");
+  expect(view.host.querySelector("img.drv-stage-image")).toBeNull();
+  expect(
+    [...view.host.querySelectorAll("button")].map((button) => button.textContent?.trim()),
+  ).toEqual(["Download"]);
+  await view.unmount();
+});
+
+// WebKit left every PDF preview blank: a blob frame inherits the site's ban on being framed.
+it.each([
+  ["Apple Computer, Inc.", false],
+  ["Google Inc.", true],
+])("offers to open a PDF where the frame would stay blank: %s", async (vendor, framed) => {
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue(vendor);
+  client.read.mockResolvedValue(new Blob(["%PDF-1.7"], { type: "application/pdf" }));
+  const view = await mount(h(PreviewBody, { item }));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(framed ? "iframe" : 'a[href="blob:preview"]')).not.toBeNull(),
+  );
+  expect(view.host.querySelector("iframe") !== null).toBe(framed);
+  if (!framed) expect(view.host.textContent).toContain("Open PDF");
+  await view.unmount();
 });

@@ -5,6 +5,8 @@
 import type { Deck } from "@jeswr/solid-slides";
 import { useMemo } from "react";
 import { ShareDialog, wacShareCapabilities } from "../../../shell/share";
+import { CommentSharingAdapter } from "../lib/comment-sharing";
+import { CommentAccess } from "../lib/data/comment-access";
 import { deckHref } from "../lib/deck-link";
 import { DeckSharingAdapter, deckDrawings, deckImages } from "../lib/sharing";
 import { useSlides } from "../state/slides-context";
@@ -61,6 +63,10 @@ export function ShareDeck({
     () => new DeckSharingAdapter(session, url, deck, () => repository.pictures(url)),
     [session, url, repository],
   );
+  const sharing = useMemo(
+    () => new CommentSharingAdapter(adapter, new CommentAccess(session, url)),
+    [adapter, session, url],
+  );
   const { pictures } = adapter;
   const elsewhere = deckImages(deck, session.storageUrl).filter(
     (image) => !pictures.includes(image),
@@ -74,7 +80,7 @@ export function ShareDeck({
       url={url}
       name={deck.name || "Untitled presentation"}
       kind="document"
-      adapter={adapter}
+      adapter={sharing}
       caps={wacShareCapabilities}
       groupSession={session}
       groupsRemoveOnly

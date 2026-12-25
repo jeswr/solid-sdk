@@ -21,9 +21,9 @@ import {
   PALETTES,
   type Slide,
   type SlideObject,
-  THEMES,
 } from "@jeswr/solid-slides";
 import { type Box, SLIDE_WIDTH, slideHeight } from "../design";
+import { readLookName } from "../look";
 import { lineBetween, type Point, SHAPES, type Shape, type ThemeColour, whole } from "../objects";
 import { PICTURE_LIMIT } from "../picture-files";
 import { THEME_SLOTS } from "../pptx";
@@ -1054,7 +1054,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
     const size = { w: number(sizes, "cx", 12192000), h: number(sizes, "cy", 6858000) };
     const theme = [...relations.values()].find(({ type }) => type === "theme");
     const own = theme && file.xml(resolvePart(path, theme.target)).getAttribute("name");
-    const look = THEMES.find((value) => own === `Suite ${value}`);
+    const look = readLookName(own || "");
     const reader = new PresentationReader(file, look !== undefined);
     const slides = listed.map((entry, position) => {
       const relation = relations.get(String(reference(entry, "id")));
@@ -1069,7 +1069,7 @@ export function readPptx(data: Uint8Array, name: string, now = new Date()): Impo
           .slice(0, 200) || UNTITLED,
         now,
       ),
-      theme: look ?? "light",
+      ...look,
       aspectRatio: aspectOf(size),
       slides,
     };

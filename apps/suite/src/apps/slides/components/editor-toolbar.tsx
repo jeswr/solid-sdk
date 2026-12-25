@@ -43,6 +43,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { deckPalette } from "../lib/design";
 import type { Shape } from "../lib/objects";
 import {
   insertTable,
@@ -54,10 +55,17 @@ import {
   type TextStyle,
   textStyle,
 } from "../lib/text/formatting";
-import type { SlideActions } from "./filmstrip";
+import { type SlideActions, slidesLabel } from "./filmstrip";
 import { ObjectTools, ShapeTool } from "./object-tools";
 import { shortcutKeys } from "./shortcut-keys";
-import { LayoutChoices, ThemeChoices } from "./slide-choices";
+import {
+  AccentChoices,
+  FontChoices,
+  LayoutChoices,
+  type LookChange,
+  ThemeChoices,
+  TransitionChoice,
+} from "./slide-choices";
 import type { ObjectEditing } from "./use-objects";
 
 /** Pressing a toolbar button leaves the cursor where it is in the text. */
@@ -100,6 +108,7 @@ function Choices({
   setOpen,
   children,
   compact,
+  wide,
 }: {
   label: string;
   icon: LucideIcon;
@@ -108,6 +117,7 @@ function Choices({
   setOpen: (open: boolean) => void;
   children: ReactNode;
   compact?: boolean;
+  wide?: boolean;
 }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -118,7 +128,12 @@ function Choices({
           {compact ? null : <span className="sld-tool-label">{label}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="sld-popover" aria-label={label}>
+      <PopoverContent
+        align="start"
+        className="sld-popover"
+        data-wide={wide || undefined}
+        aria-label={label}
+      >
         {children}
       </PopoverContent>
     </Popover>
@@ -381,18 +396,20 @@ export function EditorToolbar({
   onStep,
   onNewSlide,
   onLayout,
-  onTheme,
+  onLook,
   onAspectRatio,
   onUploadPicture,
   onLinkPicture,
   onMarkdown,
   actions,
+  picked,
   onTextBox,
   onShape,
   editing,
   describing,
   setDescribing,
   onReplacePicture,
+  onCropPicture,
 }: {
   deck: Deck;
   slide: Slide | undefined;
@@ -404,12 +421,14 @@ export function EditorToolbar({
   onStep: (direction: "undo" | "redo") => void;
   onNewSlide: (layout?: Slide["layout"]) => void;
   onLayout: (layout: Slide["layout"]) => void;
-  onTheme: (theme: Deck["theme"]) => void;
+  onLook: (change: LookChange) => void;
   onAspectRatio: (ratio: Deck["aspectRatio"]) => void;
   onUploadPicture: () => void;
   onLinkPicture: () => void;
   onMarkdown: () => void;
   actions: SlideActions;
+  /** Every slide chosen in the strip, which the slide options apply to. */
+  picked: ReadonlySet<string>;
   onTextBox: () => void;
   onShape: (shape: Shape) => void;
   /** What is chosen on the slide; the toolbar's tools are for that. */
@@ -417,6 +436,8 @@ export function EditorToolbar({
   describing: boolean;
   setDescribing: (open: boolean) => void;
   onReplacePicture: () => void;
+  /** Absent for a picture that can't be cropped here. */
+  onCropPicture: (() => void) | undefined;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const some = editing.chosen.length > 0;
@@ -497,8 +518,11 @@ export function EditorToolbar({
           }}
         />
       </Choices>
-      <Choices label="Theme" icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
-        <ThemeChoices value={deck.theme} onChoose={onTheme} />
+      <Choices label="Theme" wide icon={Palette} open={open === "theme"} setOpen={toggle("theme")}>
+        <ThemeChoices deck={deck} onLook={onLook} />
+        <FontChoices deck={deck} onLook={onLook} />
+        <AccentChoices deck={deck} onLook={onLook} />
+        <TransitionChoice value={deck.transition} onLook={onLook} />
         <fieldset className="sld-ratio">
           <legend>Slide shape</legend>
           <RadioGroup
@@ -558,10 +582,11 @@ export function EditorToolbar({
         <div className="sld-object-tools">
           <ObjectTools
             editing={editing}
-            theme={deck.theme}
+            palette={deckPalette(deck)}
             describing={describing}
             setDescribing={setDescribing}
             onReplace={onReplacePicture}
+            onCrop={onCropPicture}
           />
           {editing.writing && (
             <TextTools editor={editor} linking={linking} setLinking={setLinking} />
@@ -579,19 +604,24 @@ export function EditorToolbar({
         </DropdownMenuTrigger>
         {slide && (
           <DropdownMenuContent align="end" onCloseAutoFocus={afterMenu}>
+            {deck.slides.length > 1 && (
+              <DropdownMenuItem onSelect={() => actions.pickSeveral(true)}>
+                Choose several slides
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => actions.duplicate(slide.id)}>
-              Duplicate slide
+              {slidesLabel(picked.size, "Duplicate slide", (many) => `Duplicate ${many} slides`)}
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === 0}
-              onSelect={() => actions.move(slide.id, slide.position - 1)}
+              disabled={picked.has(deck.slides[0]?.id as string)}
+              onSelect={() => actions.nudge(slide.id, -1)}
             >
               Move earlier
               <DropdownMenuShortcut>{shortcutKeys("Alt ↑")}</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={slide.position === deck.slides.length - 1}
-              onSelect={() => actions.move(slide.id, slide.position + 1)}
+              disabled={picked.has(deck.slides.at(-1)?.id as string)}
+              onSelect={() => actions.nudge(slide.id, 1)}
             >
               Move later
               <DropdownMenuShortcut>{shortcutKeys("Alt ↓")}</DropdownMenuShortcut>
@@ -612,7 +642,7 @@ export function EditorToolbar({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={() => actions.remove(slide.id)}>
-              Delete slide
+              {slidesLabel(picked.size, "Delete slide", (many) => `Delete ${many} slides`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         )}

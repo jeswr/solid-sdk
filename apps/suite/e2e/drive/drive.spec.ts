@@ -222,9 +222,9 @@ test("creates Reports 2026 and F2 rename confirms a changed extension", async ({
   await expect(row(page, "Reports 2026")).toHaveAttribute("data-url", `${DRIVE}Reports%202026/`);
   await row(page, "notes.md").focus();
   await page.keyboard.press("F2");
-  const rename = page.getByRole("dialog", { name: "Rename", exact: true });
-  await rename.getByRole("textbox", { name: "Name", exact: true }).fill("notes.txt");
-  await rename.getByRole("button", { name: "Rename", exact: true }).click();
+  // A phone has a dialog, a wider screen the name in its row.
+  await page.getByRole("textbox", { name: /^(Name|New name for notes\.md)$/ }).fill("notes.txt");
+  await page.keyboard.press("Enter");
   const extension = page.getByRole("alertdialog", {
     name: "Change the file type to .txt?",
     exact: true,
@@ -343,7 +343,7 @@ test("trashes two items, confirms the count, restores one and deletes the other 
   await expect(deletion).toContainText("This can't be undone.");
   await deletion.getByRole("button", { name: "Delete for ever", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Trash is empty", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Empty trash", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Empty trash", exact: true })).toHaveCount(0);
   await navigate(page, "My Drive");
   await expect(row(page, "notes.md")).toBeVisible();
   await expect(row(page, "data.ttl")).toHaveCount(0);

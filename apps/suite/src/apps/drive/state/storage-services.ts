@@ -40,11 +40,12 @@ const discoveries = new WeakMap<
 
 export function discoverStorageServices(session: Session): Promise<StorageServices> {
   if (session.mode === "demo" || typeof session.fetch !== "function") return Promise.resolve(NONE);
-  if (!navigator.onLine) return Promise.resolve(FAILED);
   const { fetch } = session;
   const identity = `${session.webId}\u0000${session.storageUrl}`;
   const hit = discoveries.get(fetch);
+  // What the storage offers doesn't change with the connection: an answer from before still holds.
   if (hit?.identity === identity) return hit.value;
+  if (!navigator.onLine) return Promise.resolve(FAILED);
   const value: Promise<StorageServices> = createPodClient({
     storage: session.storageUrl,
     fetch,

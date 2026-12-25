@@ -105,13 +105,14 @@ vi.mock("../../src/apps/slides/components/deck-library", () => ({
   },
 }));
 vi.mock("../../src/apps/slides/components/editor-toolbar", () => ({
-  EditorToolbar: ({ onStep, canUndo, canRedo, onLinkPicture }: EditorToolbarProps) =>
+  EditorToolbar: ({ onStep, canUndo, canRedo, onLinkPicture, onMarkdown }: EditorToolbarProps) =>
     h(
       "div",
       null,
       h("button", { "aria-label": "Undo", disabled: !canUndo, onClick: () => onStep("undo") }),
       h("button", { "aria-label": "Redo", disabled: !canRedo, onClick: () => onStep("redo") }),
       h("button", { "aria-label": "Picture address", onClick: onLinkPicture }),
+      h("button", { "aria-label": "Markdown", onClick: onMarkdown }),
     ),
 }));
 // Typing into the slide itself is covered in the browser (e2e/slides.spec.ts).
@@ -124,6 +125,7 @@ vi.mock("../../src/apps/slides/components/slide-stage", () => ({
       onChange: (event: { target: HTMLInputElement }) =>
         update({ title: event.target.value }, "title"),
     }),
+  ViewedSlide: ({ slide }: { slide: Slide }) => h("p", null, `Picture of ${slide.title}`),
 }));
 vi.mock("../../src/apps/slides/components/share-deck", () => ({
   ShareDeck: (props: Record<string, unknown>) => {
@@ -174,7 +176,20 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
     remove: vi.fn(),
   } as unknown as DeckRepository;
   const store = new SlidesStore(repository, [stored()], vi.fn());
-  const session = { mode: "demo", webId: "https://pod.example/me", storageUrl: container };
+  const session = {
+    mode: "demo",
+    webId: "https://pod.example/me",
+    storageUrl: container,
+    fetch: async () => new Response(null, { status: 404 }),
+    subscribe: () => () => {},
+  };
+  const earlier = { ...stored().deck, name: "Before", slides: stored().deck.slides.slice(0, 1) };
+  const versions = {
+    covers: (address: string) => address.startsWith(container),
+    list: vi.fn(async () => [{ url: "v1", createdAt: new Date(Date.now() - 3 * 3_600_000) }]),
+    open: vi.fn(async () => earlier),
+    keep: vi.fn(async () => {}),
+  };
   const view = await mount(
     h(
       SlidesContext,
@@ -182,6 +197,7 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
         value: {
           store,
           repository,
+          versions,
           session,
           sharedKey: "shared",
           device: () => localStorage,
@@ -227,7 +243,7 @@ async function open(search = `?deck=${encodeURIComponent(url)}`, elsewhere?: Sto
     return event.defaultPrevented;
   };
   const titles = () => store.getSnapshot().decks[0]?.deck.slides.map((slide) => slide.title);
-  return { view, store, labelled, off, button, field, type, press, titles };
+  return { view, store, versions, labelled, off, button, field, type, press, titles };
 }
 afterEach(() => {
   window.history.replaceState(null, "", "/slides");
@@ -251,7 +267,7 @@ it("keeps the header's search while presentations load", async () => {
   const value = { store, repository: { container }, session: {}, sharedKey: "shared" } as never;
   const page = (opening?: SlidesOpening) =>
     h(SlidesContext, { value }, h(SlidesWorkspace, { opening }));
-  const view = await mount(page({ error: false, retry: () => {} }));
+  const view = await mount(page({ error: undefined, retry: () => {} }));
   const search = view.host.querySelector("input[type='search']");
   expect(search).toBeTruthy();
   await view.render(page());
@@ -373,6 +389,96 @@ it("says so when a link names a presentation that is no longer there", async () 
   store.dispose();
   await view.unmount();
 });
+/** What another person saved arrives as the store's new deck. */
+const meanwhile = (store: SlidesStore, change: (slides: Slide[]) => Slide[]) =>
+  act(async () => {
+    const deck = store.getSnapshot().decks[0]?.deck as StoredDeck["deck"];
+    store.edit(url, {
+      ...deck,
+      slides: change(deck.slides).map((slide, position) => ({ ...slide, position })),
+    });
+  });
+const dialogText = () =>
+  document.querySelector<HTMLTextAreaElement>("[role='dialog'] textarea") as HTMLTextAreaElement;
+const dialogButton = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")].find(
+    (entry) => entry.textContent === text,
+  ) as HTMLButtonElement;
+const write = (field: HTMLTextAreaElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const bodies = (store: SlidesStore) =>
+  store.getSnapshot().decks[0]?.deck.slides.map(({ body }) => body ?? "");
+
+// What was meant for the deleted slide used to be written on the one beside it.
+it("never writes on another slide when someone deletes the one being worked on", async () => {
+  const { view, labelled, field, store } = await open();
+  await click(labelled("Markdown"));
+  await write(dialogText(), "Mine");
+  await meanwhile(store, (slides) => slides.slice(1));
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual([""]);
+  expect(document.querySelector("[role='dialog'] [role='alert']")?.textContent).toContain(
+    "deleted",
+  );
+  expect(dialogText().value).toBe("Mine");
+  await click(dialogButton("Cancel"));
+  expect(fixtures.toast.info).toHaveBeenCalledExactlyOnceWith(
+    "The slide you were on has been deleted.",
+  );
+  await meanwhile(store, (slides) => [...slides, { ...newSlide("c"), title: "Third" }]);
+  const notes = field("notes");
+  await act(async () => notes.focus());
+  await meanwhile(store, (slides) => slides.slice(1));
+  expect(field("notes")).not.toBe(notes);
+  expect(document.activeElement).not.toBe(field("notes"));
+  store.dispose();
+  await view.unmount();
+});
+it("asks before Markdown replaces what someone else wrote meanwhile", async () => {
+  const { view, labelled, store } = await open();
+  const theirs = () =>
+    meanwhile(store, ([first, ...rest]) => [{ ...(first as Slide), body: "Theirs" }, ...rest]);
+  await click(labelled("Markdown"));
+  await theirs();
+  // Nothing was written, so theirs stays without a question.
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual(["Theirs", ""]);
+  await click(labelled("Markdown"));
+  await write(dialogText(), "Mine");
+  await meanwhile(store, ([first, ...rest]) => [{ ...(first as Slide), body: "Newer" }, ...rest]);
+  await click(dialogButton("Update slide"));
+  expect(bodies(store)).toEqual(["Newer", ""]);
+  await click(dialogButton("Replace their text"));
+  expect(bodies(store)).toEqual(["Mine", ""]);
+  expect(dialogText()).toBeNull();
+  store.dispose();
+  await view.unmount();
+});
+it("keeps the focus among the slides when someone deletes the focused one", async () => {
+  const { view, labelled, store } = await open();
+  await act(async () => labelled("Slide 1: First").focus());
+  await meanwhile(store, (slides) => slides.slice(1));
+  await act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
+  expect(document.activeElement).toBe(labelled("Slide 1: Second"));
+  store.dispose();
+  await view.unmount();
+});
+it("undoes a new slide without saying that someone deleted it", async () => {
+  const { view, labelled, press, titles, store } = await open();
+  await press(labelled("Slide 2: Second"), { key: "d", ctrlKey: true });
+  expect(titles()).toHaveLength(3);
+  await click(labelled("Undo"));
+  expect(titles()).toHaveLength(2);
+  expect(fixtures.toast.info).not.toHaveBeenCalled();
+  expect(
+    view.host.querySelector(".sld-editor > [role='status'][aria-live='polite']")?.textContent,
+  ).toBe("Undid change to the presentation");
+  store.dispose();
+  await view.unmount();
+});
 it("announces what undo and redo changed through a polite live region (review L6)", async () => {
   const { view, labelled, type, press, store } = await open();
   const live = () =>
@@ -478,6 +584,60 @@ it("prints each slide with its speaker notes, or the slides alone", async () => 
   expect(notes()).toEqual([]);
 });
 
+it("goes back to an earlier version as one undoable change, keeping the present one first", async () => {
+  const { store, versions, button } = await open();
+  await click(button("Version history"));
+  await click(button("Close"));
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  const inside = (text: string) =>
+    [...dialog().querySelectorAll("button")].find((entry) => entry.textContent?.includes(text));
+  expect(dialog().textContent).toContain("Picture of Second");
+  await click(inside("Before changes made") as HTMLElement);
+  expect(dialog().textContent).toContain("Since this version: 1 slide added, renamed.");
+  expect(dialog().textContent).not.toContain("Picture of Second");
+  await click(inside("Restore this version") as HTMLElement);
+  expect(versions.keep).toHaveBeenCalledWith(url, { now: true });
+  expect(dialog()).toBeNull();
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Before");
+  await act(async () => void store.undoEdit(url));
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck");
+});
+
+it("changes nothing when the present version can't be kept first", async () => {
+  const { store, versions, button } = await open();
+  versions.keep.mockRejectedValue(new Error("offline"));
+  await click(button("Version history"));
+  await click(button("Close"));
+  const inside = (text: string) =>
+    [...document.querySelectorAll('[role="dialog"] button')].find((entry) =>
+      entry.textContent?.includes(text),
+    ) as HTMLElement;
+  await click(inside("Before changes"));
+  await click(inside("Restore this version"));
+  expect(fixtures.toast.error).toHaveBeenCalledWith(expect.stringContaining("nothing was changed"));
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Deck");
+});
+
+it("offers to try again when the versions or one of them can't be loaded", async () => {
+  const { versions, button } = await open();
+  versions.list.mockRejectedValueOnce(new Error("offline"));
+  versions.open.mockRejectedValueOnce(new Error("offline"));
+  await click(button("Version history"));
+  await click(button("Close"));
+  const inside = (text: string) =>
+    [...document.querySelectorAll('[role="dialog"] button')].find((entry) =>
+      entry.textContent?.includes(text),
+    ) as HTMLElement;
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toBe(
+    "Couldn't load earlier versions.",
+  );
+  await click(inside("Try again"));
+  await click(inside("Before changes"));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "This version couldn't be opened",
+  );
+  expect(inside("Restore this version")).toBeUndefined();
+});
 // The copy used to go on showing the other presentation's picture files.
 it("gives a version kept as a copy its own pictures", async () => {
   const { view, store } = await open();

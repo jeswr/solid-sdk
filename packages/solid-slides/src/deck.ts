@@ -3,7 +3,20 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { PresentationData, SlideData, SlideObjectData } from "./generated/model.js";
 
-export const THEMES = ["light", "dark", "contrast", "warm"] as const;
+export const THEMES = [
+  "light",
+  "dark",
+  "contrast",
+  "warm",
+  "forest",
+  "ocean",
+  "berry",
+  "slate",
+  "citrus",
+  "dusk",
+] as const;
+export const FONTS = ["modern", "editorial", "classic", "plain", "technical"] as const;
+export const TRANSITIONS = ["fade", "slide", "rise"] as const;
 export const LAYOUTS = [
   "title",
   "title-and-body",
@@ -13,6 +26,8 @@ export const LAYOUTS = [
   "blank",
 ] as const;
 export type Theme = (typeof THEMES)[number];
+export type Fonts = (typeof FONTS)[number];
+export type Transition = (typeof TRANSITIONS)[number];
 export type Layout = (typeof LAYOUTS)[number];
 /**
  * A picture, text box or shape placed anywhere on a slide. Places and sizes are whole numbers on a
@@ -117,6 +132,38 @@ export function duplicateSlide(
 export function deleteSlide(slides: readonly Slide[], index: number): Slide[] {
   indexIn(slides, index);
   return renumber(slides.filter((_, position) => position !== index));
+}
+/**
+ * Moves slides together, in the order they are in, to where the slide at `to` is now: after it
+ * when they come from before it, and in front of it when they come from behind.
+ */
+export function moveSlides(
+  slides: readonly Slide[],
+  ids: ReadonlySet<string>,
+  to: number,
+): Slide[] {
+  indexIn(slides, to);
+  const moved = slides.filter(({ id }) => ids.has(id));
+  const later = slides.findIndex(({ id }) => ids.has(id)) < to;
+  const before = slides.filter(
+    ({ id }, position) => !ids.has(id) && (later ? position <= to : position < to),
+  );
+  const after = slides.filter(({ id }) => !ids.has(id)).slice(before.length);
+  return renumber([...before, ...moved, ...after]);
+}
+/** Copies slides, all after the last of them. `copyOf` names each copy. */
+export function duplicateSlides(
+  slides: readonly Slide[],
+  ids: ReadonlySet<string>,
+  copyOf: (id: string) => string = () => crypto.randomUUID(),
+): Slide[] {
+  const copies = slides.filter(({ id }) => ids.has(id));
+  const last = slides.findLastIndex(({ id }) => ids.has(id));
+  return renumber([
+    ...slides.slice(0, last + 1),
+    ...copies.map((slide) => ({ ...slide, id: copyOf(slide.id) })),
+    ...slides.slice(last + 1),
+  ]);
 }
 export function deckOutline(deck: Deck): string[] {
   return [...deck.slides]

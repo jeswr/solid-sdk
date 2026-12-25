@@ -179,11 +179,18 @@ function DateTaken({ photo }: { photo: LibraryPhoto }) {
   const labels = useDateLabels();
   const taken = takenAt(photo);
   const [value, setValue] = useState<string>();
+  const change = useRef<HTMLButtonElement>(null);
+  const leave = () => {
+    setValue(undefined);
+    // The field goes, so the focus returns to the button that opened it.
+    requestAnimationFrame(() => change.current?.focus());
+  };
   if (value === undefined)
     return (
       <div className="pho-date">
         <p>{taken ? labels.moment(taken) : "No date"}</p>
         <Button
+          ref={change}
           variant="ghost"
           size="sm"
           aria-label="Change date"
@@ -196,12 +203,18 @@ function DateTaken({ photo }: { photo: LibraryPhoto }) {
   return (
     <form
       className="pho-date"
+      data-own-escape
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        leave();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (!value) return;
         void editPhoto(photo, {
           exif: { ...photo.exif, dateTimeOriginal: `${value.slice(0, 16)}:00.000Z` },
-        }).then((ok) => ok && setValue(undefined));
+        }).then((ok) => ok && leave());
       }}
     >
       <Input
@@ -216,7 +229,7 @@ function DateTaken({ photo }: { photo: LibraryPhoto }) {
         <Button type="submit" size="sm" disabled={!value}>
           Save
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setValue(undefined)}>
+        <Button type="button" variant="ghost" size="sm" onClick={leave}>
           Cancel
         </Button>
       </div>

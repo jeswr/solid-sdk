@@ -42,10 +42,12 @@ import {
   type MoveResult,
   nameOf,
   parentOf,
+  type TransferWatch,
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
+import { isCheckedTag } from "../lib/client/server-gaps";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
 import { documentApp, documentHref } from "../lib/documents/documents";
 import { foreignHrefFor, hrefFor } from "../lib/files/urls";
@@ -81,6 +83,7 @@ import { accessSummary } from "./access";
 import { copyDriveItems } from "./clipboard";
 import { useDrive } from "./drive-context";
 import { claimNativeSave, releaseNativeSave } from "./native-save";
+import { useOfferUndo } from "./offer-undo";
 import { useDriveOutbox } from "./outbox";
 import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
 import { useDriveRules } from "./rules";
@@ -92,7 +95,8 @@ import { startZipDownload } from "./zip-downloads";
 export type DriveDialog =
   | { kind: "share"; item: DriveItem }
   | { kind: "new-folder"; parent: string }
-  | { kind: "rename"; item: DriveItem }
+  /** With a `name`, that name was typed in the listing and changes the file's type: ask. */
+  | { kind: "rename"; item: DriveItem; name?: string }
   | { kind: "move"; items: DriveItem[] }
   | { kind: "delete-source"; items: DriveItem[] }
   | {
@@ -112,6 +116,10 @@ interface DriveUiValue {
   readonly openDialog: (dialog: DriveDialog) => void;
   readonly closeDialog: () => void;
   readonly restoreDialogFocus: (event: Event) => void;
+  /** Edit the name in the listing where that is possible, otherwise in a dialog. */
+  readonly startRename: (item: DriveItem) => void;
+  /** A listing takes on renaming the items it shows; it answers false for the others. */
+  readonly registerRename: (inPlace: (item: DriveItem) => boolean) => () => void;
   readonly preview: PreviewState | undefined;
   readonly setPreview: (preview: PreviewState | undefined) => void;
   /** Editors register their dismissal check for dialog and page navigation. */
@@ -309,6 +317,21 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
     dialogOpen.current = id;
     setDialog({ ...next, id });
   }, []);
+  const renameInPlace = useRef<((item: DriveItem) => boolean) | undefined>(undefined);
+  const registerRename = useCallback((inPlace: (item: DriveItem) => boolean) => {
+    renameInPlace.current = inPlace;
+    return () => {
+      if (renameInPlace.current === inPlace) renameInPlace.current = undefined;
+    };
+  }, []);
+  const startRename = useCallback(
+    (item: DriveItem) => {
+      // A preview covers the listing.
+      if (activePreview.current || !renameInPlace.current?.(item))
+        openDialog({ kind: "rename", item });
+    },
+    [openDialog],
+  );
   const closeDialog = useCallback(() => {
     // Async submissions retain the close callback of their own opening.
     if (dialogOpen.current !== dialog?.id) return;
@@ -328,6 +351,8 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       openDialog,
       closeDialog,
       restoreDialogFocus,
+      startRename,
+      registerRename,
       preview,
       setPreview,
       registerPreviewGuard,
@@ -357,6 +382,8 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       openDialog,
       closeDialog,
       restoreDialogFocus,
+      startRename,
+      registerRename,
       setDetailsOpen,
     ],
   );
@@ -510,6 +537,7 @@ async function refreshAfter<T>(
   urls: Iterable<string>,
   operation: (client: DriveClient) => Promise<T>,
   onSuccess?: (result: T) => void,
+  watch?: TransferWatch,
 ): Promise<T> {
   const touched = new Set(urls);
   const tracked: DriveClient = {
@@ -517,12 +545,12 @@ async function refreshAfter<T>(
     copy(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.copy.call(this, from, to, policy, options);
+      return client.copy.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     move(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.move.call(this, from, to, policy, options);
+      return client.move.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     mergeContainer(from, to, policy, options) {
       touched.add(from);
@@ -555,6 +583,70 @@ const canReverse = (identity: MoveResult) =>
   !identity.etag?.startsWith("W/") &&
   (!identity.url.endsWith("/") || identity.tree !== undefined);
 
+interface TransferProgress {
+  readonly watch: TransferWatch;
+  /** Stopped by the person: what isn't done yet is no failure. */
+  readonly cancelled: () => boolean;
+  readonly end: () => void;
+}
+/**
+ * One message that counts as items are copied or moved, with a way to stop it. A single file is
+ * usually done before anybody needs to be told, so its message waits.
+ */
+function showTransfer(label: string, wait = 0): TransferProgress {
+  const stop = new AbortController();
+  let id: string | number | undefined;
+  let text = `${label}…`;
+  let stoppable = true;
+  const show = () => {
+    id = toast.loading(text, {
+      ...(id === undefined ? {} : { id }),
+      action: stoppable ? { label: "Cancel", onClick: cancel } : undefined,
+    });
+  };
+  const say = (next: string, canStop: boolean) => {
+    if (text === next) return;
+    text = next;
+    stoppable = canStop;
+    if (id !== undefined) show();
+  };
+  const cancel = (event: { preventDefault: () => void }) => {
+    // The message stays until what was copied has been taken away again.
+    event.preventDefault();
+    stop.abort();
+    say(`${label}: stopping…`, false);
+  };
+  const timer = wait > 0 ? setTimeout(show, wait) : undefined;
+  if (!timer) show();
+  return {
+    watch: {
+      signal: stop.signal,
+      onProgress: ({ done, total, removing }) => {
+        if (stop.signal.aborted) return;
+        if (removing) say(`${label}: finishing…`, false);
+        else if (total > 1) say(`${label}… ${done} of ${total}`, true);
+      },
+    },
+    cancelled: () => stop.signal.aborted,
+    end: () => {
+      clearTimeout(timer);
+      if (id !== undefined) toast.dismiss(id);
+    },
+  };
+}
+const QUIET_MS = 1000;
+/** What the person stopped before its turn came. */
+const countWasnt = (count: number) => (count === 1 ? "1 item wasn't" : `${count} items weren't`);
+const wasCancelled = (error: unknown) => error instanceof Error && error.name === "AbortError";
+
+let checkedMoveExplained = false;
+/** Said the first time: what is, and what can't be, promised on a server with weak ETags. */
+function explainCheckedMove(): string | undefined {
+  if (checkedMoveExplained) return undefined;
+  checkedMoveExplained = true;
+  return "Your storage can't hold a file still while it is moved. Drive compared the copy with the original before removing it, but could miss a change made at that very moment.";
+}
+
 export function useDriveActions() {
   const { openDialog, setDetailsItems, mayLeavePreview } = useDriveUi();
   const retargetDetails = useCallback(
@@ -586,6 +678,7 @@ export function useDriveActions() {
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
 
   /** App-managed version history follows its file, or goes when the file goes (DRV-13). */
+  const offerUndo = useOfferUndo();
   const followHistory = useCallback(
     async (moves: readonly { from: string; to: string }[]) => {
       const failed = await carryHistory({ client, driveRoot, webId: session.webId }, moves);
@@ -829,6 +922,7 @@ export function useDriveActions() {
             ? accessError.message
             : `This ${what} cannot be safely undone: ${failed.join(", ")}`,
         );
+      return failed.length === 0;
     },
     [client, invalidate, session, updatePrefs, retargetDetails, followHistory],
   );
@@ -841,8 +935,8 @@ export function useDriveActions() {
     ) => {
       if (!rules.canMove(items)) return void toast.error(rules.whyNotMove(items));
       if (!rules.canAddTo(target)) return void toast.error("Items can't be moved here from Drive");
-      const pending = toast.loading(
-        items.length === 1 ? `Moving ${items[0]?.name}…` : `Moving ${items.length} items…`,
+      const transfer = showTransfer(
+        items.length === 1 ? `Moving ${items[0]?.name}` : `Moving ${items.length} items`,
       );
       const urls = items.map((item) => item.url);
       const result = await refreshAfter(
@@ -852,21 +946,24 @@ export function useDriveActions() {
           ...urls,
           ...items.map((item) => childUrl(target, nameOf(item.url), item.kind === "folder")),
         ],
-        (tracked) => moveItems(tracked, items, target, { keepBoth }),
+        (tracked) => moveItems(tracked, items, target, { keepBoth, signal: transfer.watch.signal }),
         (result) => retargetDetails(result.done),
-      );
-      toast.dismiss(pending);
+        transfer.watch,
+      ).finally(transfer.end);
+      const failures = result.failed.filter(({ error }) => !wasCancelled(error));
+      if (transfer.cancelled() && result.done.length === 0 && failures.length === 0)
+        toast("Nothing was moved");
       await followHistory(result.done);
       // A star follows the item; leaving it on the old URL would star a replacement.
       updatePrefs((current) => repointPrefs(current, result.done));
       const label = folderLabel(target, driveRoot);
-      if (result.failed.length > 0) {
+      if (failures.length > 0) {
         if (result.done.length > 0)
           toast.error(`Moved ${result.done.length} of ${items.length} items`);
-        const taken = result.failed.filter(({ url, error }) =>
+        const taken = failures.filter(({ url, error }) =>
           isNameTaken(error, childUrl(target, nameOf(url), url.endsWith("/"))),
         );
-        for (const failure of result.failed)
+        for (const failure of failures)
           if (!taken.includes(failure))
             reportFailure(failure.error, "Couldn't move", client, invalidate);
         // Nothing was moved or replaced: the person chooses whether to keep both.
@@ -894,12 +991,27 @@ export function useDriveActions() {
         result.done.length === 1 && first
           ? `Moved ${nameOf(first.from)} to ${label}`
           : `Moved ${result.done.length} items to ${label}`;
-      toast.success(message, {
-        ...(canUndo ? { action: { label: "Undo", onClick: () => undoMoves(undo, "move") } } : {}),
-      });
+      const stopped = result.failed.length - failures.length;
+      offerUndo(
+        stopped ? `${message}. ${countWasnt(stopped)} moved` : message,
+        canUndo ? () => undoMoves(undo, "move") : undefined,
+        {
+          show: toast.success,
+        },
+      );
       return result;
     },
-    [client, driveRoot, invalidate, rules, updatePrefs, retargetDetails, followHistory, undoMoves],
+    [
+      client,
+      driveRoot,
+      invalidate,
+      rules,
+      updatePrefs,
+      retargetDetails,
+      followHistory,
+      undoMoves,
+      offerUndo,
+    ],
   );
   const moveRef = useRef<typeof move>(undefined);
   useLayoutEffect(() => {
@@ -907,10 +1019,12 @@ export function useDriveActions() {
   }, [move]);
 
   const rename = useCallback(
-    async (item: DriveItem, name: string) => {
+    async (item: DriveItem, name: string, onTaken: (message: string) => void = toast.error) => {
       if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
+      let transfer: TransferProgress | undefined;
       try {
         let identity: MoveResult | undefined;
+        transfer = item.kind === "folder" ? showTransfer(`Renaming ${item.name}`) : undefined;
         const url = await refreshAfter(
           client,
           invalidate,
@@ -920,6 +1034,7 @@ export function useDriveActions() {
               identity = moved;
             }),
           (url) => retargetDetails([{ from: item.url, to: url }]),
+          transfer?.watch,
         );
         if (url !== item.url) {
           await followHistory([{ from: item.url, to: url }]);
@@ -927,24 +1042,29 @@ export function useDriveActions() {
           const undo = identity && canReverse(identity) ? identity : undefined;
           const message = `Renamed to ${nameOf(url)}`;
           if (undo)
-            toast.success(message, {
-              action: {
-                label: "Undo",
-                onClick: () => undoMoves([{ from: item.url, to: url, identity: undo }], "rename"),
-              },
-            });
+            offerUndo(
+              message,
+              () => undoMoves([{ from: item.url, to: url, identity: undo }], "rename"),
+              { show: toast.success },
+            );
           else toast.success(message);
         }
         return url;
       } catch (error) {
         const parent = parentOf(item.url);
-        if (parent && isNameTaken(error, childUrl(parent, name.trim(), item.kind === "folder")))
-          toast.error(`There is already an item named ${name.trim()} here`);
+        if (wasCancelled(error)) toast(`${item.name} keeps its name`);
+        else if (
+          parent &&
+          isNameTaken(error, childUrl(parent, name.trim(), item.kind === "folder"))
+        )
+          onTaken(`There is already an item named ${name.trim()} here`);
         else reportFailure(error, "Couldn't rename", client, invalidate);
         return undefined;
+      } finally {
+        transfer?.end();
       }
     },
-    [client, invalidate, updatePrefs, rules, retargetDetails, followHistory, undoMoves],
+    [client, invalidate, updatePrefs, rules, retargetDetails, followHistory, undoMoves, offerUndo],
   );
 
   const copyItems = useCallback(
@@ -999,10 +1119,15 @@ export function useDriveActions() {
       if (folder && !rules.canAddTo(folder))
         return void toast.error("Items can't be pasted here from Drive");
       // A folder is copied file by file, which can take a while.
-      const pending = item.kind === "folder" ? toast.loading(`Copying ${item.name}…`) : undefined;
+      const transfer = showTransfer(`Copying ${item.name}`, item.kind === "folder" ? 0 : QUIET_MS);
       try {
-        const url = await refreshAfter(client, invalidate, [item.url], (tracked) =>
-          folder ? copyItem(tracked, item, folder) : copyItem(tracked, item),
+        const url = await refreshAfter(
+          client,
+          invalidate,
+          [item.url],
+          (tracked) => (folder ? copyItem(tracked, item, folder) : copyItem(tracked, item)),
+          undefined,
+          transfer.watch,
         );
         if (!quiet) {
           toast.success(`Created ${nameOf(url)}`);
@@ -1010,10 +1135,11 @@ export function useDriveActions() {
         }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't make a copy", client, invalidate);
+        if (wasCancelled(error)) toast(`${item.name} wasn't copied`);
+        else reportFailure(error, "Couldn't make a copy", client, invalidate);
         return undefined;
       } finally {
-        if (pending !== undefined) toast.dismiss(pending);
+        transfer.end();
       }
     },
     [client, invalidate, rules, noteSharedCopies],
@@ -1084,7 +1210,7 @@ export function useDriveActions() {
   );
 
   const restore = useCallback(
-    async (entries: readonly TrashEntry[]) => {
+    async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
       try {
         const result = await refreshAfter(
@@ -1117,6 +1243,9 @@ export function useDriveActions() {
         const first = result.done[0];
         for (const { error } of result.failed)
           reportFailure(error, "Couldn't restore", client, invalidate);
+        // Quiet: who asked says so itself, except that something has another name now.
+        const said = quiet && !result.done.some(({ renamed }) => renamed);
+        if (said) return result;
         if (first && result.done.length === 1) {
           const message = first.renamed
             ? `Restored as ${nameOf(first.url)}`
@@ -1147,23 +1276,43 @@ export function useDriveActions() {
             item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
           ),
         );
+        const transfer = showTransfer(
+          items.length === 1 ? `Deleting ${items[0]?.name}` : `Deleting ${items.length} items`,
+          QUIET_MS,
+        );
         const result = await refreshAfter(
           client,
           invalidate,
           [...items.map((item) => item.url), trashFolderOf(driveRoot)],
           async (tracked) => {
             // The storage's own TrashService when it has one (04-drive §6 `trash`).
-            const { trash: server } = await discoverStorageServices(session);
+            const services = await discoverStorageServices(session);
+            // Before keeping the item itself, Drive asks once more about a trash it couldn't reach.
+            const { trash: server } = services.failed
+              ? await discoverStorageServices(session)
+              : services;
             return server
               ? trashOnServer(tracked, server, items, { webId: session.webId })
-              : trashItems(tracked, driveRoot, items, { webId: session.webId });
+              : trashItems(tracked, driveRoot, items, {
+                  webId: session.webId,
+                  signal: transfer.watch.signal,
+                });
           },
-        );
+          undefined,
+          transfer.watch,
+        ).finally(transfer.end);
         // A new file at the old URL must not inherit this history; it stays with the trashed copy.
         await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
         for (const warning of result.warnings ?? [])
           toast.error(errorMessage(warning, warning.message));
+        const stopped = result.failed.filter(({ error }) => wasCancelled(error));
+        const first = result.done[0];
+        if (!first && stopped[0])
+          toast(
+            `${stopped.length === 1 ? `${nameOf(stopped[0].url)} wasn't` : countWasnt(stopped.length)} deleted`,
+          );
         for (const { url, error: failure } of result.failed) {
+          if (wasCancelled(failure)) continue;
           if (failure instanceof DriveAccessError && !deletionPending(failure)) {
             toast.error(errorMessage(failure), {
               action: {
@@ -1177,24 +1326,30 @@ export function useDriveActions() {
             });
           } else reportFailure(failure, "Couldn't delete", client, invalidate);
         }
-        const first = result.done[0];
         if (!first) return;
-        toast(
+        const message =
           result.done.length === 1
             ? `Deleted '${first.name}'`
-            : `Deleted ${result.done.length} items`,
+            : `Deleted ${result.done.length} items`;
+        offerUndo(
+          stopped.length ? `${message}. ${countWasnt(stopped.length)} deleted` : message,
+          result.warnings?.length
+            ? undefined
+            : async ({ quiet }) => {
+                const back = await restore(result.done, quiet);
+                return back?.failed.length === 0;
+              },
           {
-            duration: 8000,
-            ...(!result.warnings?.length
-              ? { action: { label: "Undo", onClick: () => void restore(result.done) } }
-              : {}),
+            description: items.some((item) => isCheckedTag(item.etag))
+              ? explainCheckedMove()
+              : undefined,
           },
         );
       } catch (error) {
         toast.error(errorMessage(error, "Couldn't delete"));
       }
     },
-    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, rules],
+    [client, driveRoot, invalidate, restore, session, openDialog, followHistory, rules, offerUndo],
   );
 
   const removeForever = useCallback(

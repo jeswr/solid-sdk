@@ -23,7 +23,9 @@ import {
   useState,
 } from "react";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { boundedRead } from "../../../lib/session/bounded-read";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { ResourceWriteError } from "../../docs/lib/model/errors";
@@ -48,6 +50,8 @@ import { foreignPreviewFetch } from "../lib/preview/foreign";
 import { useAccessConfirmation } from "./access-confirmation";
 import { useDriveReplay } from "./outbox";
 import { type DrivePreferences, useDrivePreferences } from "./prefs";
+import { useReconnect } from "./reconnect";
+import { isUnreachable, keepListings, listingsOf, SavedListings } from "./saved-listings";
 import { forgetThumbnails } from "./thumbnails";
 import { type UploadQueue, useUploadQueue } from "./uploads";
 import {
@@ -218,6 +222,8 @@ export function DriveProvider({
   const { confirmAccess, dialog } = useAccessConfirmation();
   const [driveRoot, setDriveRoot] = useState<string>();
   const [rootError, setRootError] = useState<unknown>();
+  /** The Drive folder has to be looked up again once there is a connection. */
+  const [rootWaiting, setRootWaiting] = useState(false);
   const [rootAttempt, setRootAttempt] = useState(0);
   const retryRoot = useCallback(() => setRootAttempt((attempt) => attempt + 1), []);
   const [prefs, updatePrefs] = useDrivePreferences(session.webId);
@@ -294,6 +300,30 @@ export function DriveProvider({
     [session, confirmAccess, invalidate, provision],
   );
 
+  const settings = useOptionalPreferences();
+  // Settings > Offline governs this copy too; until the settings are read nothing is written.
+  const keepOffline = !settings || (settings.ready ? settings.preferences.offline : null);
+  const listings = useMemo(() => {
+    let storage: Storage | undefined;
+    try {
+      storage = globalThis.localStorage;
+    } catch {
+      // Blocked storage: Drive works without a copy.
+    }
+    return new SavedListings(session, session.mode === "demo" ? undefined : storage, null);
+  }, [session]);
+  keepListings(client, listings);
+  useEffect(() => {
+    if (keepOffline !== null) listings.setEnabled(keepOffline);
+  }, [listings, keepOffline]);
+  useEffect(() => {
+    const settled = registerOpenCopy(session.webId, async () => listings.close());
+    return () => {
+      listings.flush();
+      settled();
+    };
+  }, [listings, session.webId]);
+
   // Pictures of private files do not outlive the session they were read with.
   useEffect(() => () => forgetThumbnails(client), [client]);
   useEffect(() => session.subscribe((url) => invalidate(url)), [session, invalidate]);
@@ -335,27 +365,39 @@ export function DriveProvider({
     const controller = new AbortController();
     setDriveRoot(undefined);
     setRootError(undefined);
+    setRootWaiting(false);
     let ready = false;
+    const opened = (root: string) => {
+      listings.root = root;
+      setDriveRoot(root);
+    };
     resolveDriveRoot(client, session, controller.signal, provision, (root) => {
       ready = true;
-      if (live) setDriveRoot(root);
+      if (live) opened(root);
     }).then(
-      (root) => live && setDriveRoot(root),
+      (root) => {
+        if (live) opened(root);
+      },
       (error: unknown) => {
         if (!live) return;
         // Files can be saved without the registration, and the next visit registers again.
         // Never work on in a pod whose own files would be written over its access rules.
         if (ready && !(error instanceof DriveAccessDestinationError))
           return void warnRegistrationFailed("Your files");
-        setDriveRoot(undefined);
-        setRootError(error);
+        // Without a connection Drive opens where it was last time, to look around.
+        const unreachable = isUnreachable(error);
+        setRootWaiting(unreachable);
+        const last = unreachable ? listings.root : undefined;
+        setDriveRoot(last);
+        if (!last) setRootError(error);
       },
     );
     return () => {
       live = false;
       controller.abort();
     };
-  }, [client, session, rootAttempt, provision]);
+  }, [client, session, listings, rootAttempt, provision]);
+  useReconnect(rootWaiting, retryRoot);
 
   const keepVersion = useCallback(
     async (url: string) => {
@@ -464,7 +506,13 @@ export function useDrive(): DriveContextValue {
 
 export type FolderState =
   | { status: "loading" }
-  | { status: "ready"; items: DriveItem[]; refreshing: boolean }
+  | {
+      status: "ready";
+      items: DriveItem[];
+      refreshing: boolean;
+      /** When it was read, if there is no connection and it comes from this device. */
+      saved?: Date | undefined;
+    }
   | { status: "error"; error: unknown };
 
 /** A live listing of a folder: reloads when anything inside it changes. */
@@ -495,16 +543,24 @@ export function useFolder(url: string | undefined): FolderState & { reload: () =
           ? { ...current.state, refreshing: true }
           : { status: "loading" },
     }));
-    client.list(url, { signal: controller.signal }).then(
-      (items) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ url, client, state: { status: "ready", items, refreshing: false } });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted && request === generation.current)
-          setSnapshot({ url, client, state: { status: "error", error } });
-      },
-    );
+    const listings = listingsOf(client);
+    listings
+      .reading(client, { opened: true })
+      .list(url, { signal: controller.signal })
+      .then(
+        (items) => {
+          if (!controller.signal.aborted && request === generation.current)
+            setSnapshot({
+              url,
+              client,
+              state: { status: "ready", items, refreshing: false, saved: listings.savedAt(items) },
+            });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted && request === generation.current)
+            setSnapshot({ url, client, state: { status: "error", error } });
+        },
+      );
     return () => controller.abort();
   }, [url, client, tick]);
   // Hide the preceding folder during the render before effect cleanup/setup runs.
@@ -512,5 +568,9 @@ export function useFolder(url: string | undefined): FolderState & { reload: () =
     snapshot.url === url && snapshot.client === client && url
       ? snapshot.state
       : { status: "loading" };
+  useReconnect(
+    state.status === "error" || (state.status === "ready" && state.saved !== undefined),
+    reload,
+  );
   return { ...state, reload };
 }

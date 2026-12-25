@@ -15,7 +15,10 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
 

@@ -32,7 +32,7 @@ import {
   Label,
   toast,
 } from "@jeswr/suite-ui";
-import { ChevronRight, Folder, HardDrive } from "lucide-react";
+import { ChevronRight, Folder, FolderPlus, HardDrive } from "lucide-react";
 import {
   type FormEvent,
   Fragment,
@@ -126,7 +126,8 @@ function NameDialog({
   const input = useRef<HTMLInputElement>(null);
   const rename = dialog?.kind === "rename" ? dialog.item : undefined;
   const parent = dialog?.kind === "new-folder" ? dialog.parent : undefined;
-  const initial = rename?.name ?? "Untitled folder";
+  const typed = dialog?.kind === "rename" ? dialog.name : undefined;
+  const initial = typed ?? rename?.name ?? "Untitled folder";
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -136,7 +137,10 @@ function NameDialog({
     if (!open) return;
     setValue(initial);
     setError(undefined);
-    setConfirmExt(undefined);
+    // A name typed in the listing only needs the question about its type.
+    const change = typed && rename ? extensionChange(rename.name, typed) : undefined;
+    setConfirmExt(change);
+    if (change) return;
     // Select the stem so typing replaces the name but keeps the extension (§2.9).
     requestAnimationFrame(() => {
       const element = input.current;
@@ -145,23 +149,24 @@ function NameDialog({
       const dot = rename?.kind === "file" ? initial.lastIndexOf(".") : -1;
       element.setSelectionRange(0, dot > 0 ? dot : initial.length);
     });
-  }, [open, initial, rename?.kind]);
+  }, [open, initial, typed, rename]);
 
   const commit = async (name: string) => {
     setBusy(true);
-    if (rename) await actions.rename(rename, name);
-    else if (parent) {
-      let taken = "";
-      await actions.newFolder(parent, name, (message) => {
-        taken = message;
-      });
-      if (taken) {
-        // The name stays, ready to be changed.
-        setBusy(false);
-        setError(taken);
-        input.current?.focus();
-        return;
-      }
+    let taken = "";
+    const onTaken = (message: string) => {
+      taken = message;
+    };
+    if (rename) await actions.rename(rename, name, onTaken);
+    else if (parent) await actions.newFolder(parent, name, onTaken);
+    if (taken) {
+      // The name stays, ready to be changed.
+      setBusy(false);
+      setConfirmExt(undefined);
+      setValue(name);
+      setError(taken);
+      input.current?.focus();
+      return;
     }
     setBusy(false);
     closeDialog();
@@ -280,6 +285,11 @@ function MoveDialog({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [target, setTarget] = useState(driveRoot);
   const [busy, setBusy] = useState(false);
+  /** The name of a folder being made in the chosen one, while its field is open. */
+  const [newName, setNewName] = useState<string>();
+  const [nameError, setNameError] = useState<string>();
+  const nameId = useId();
+  const nameInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLDivElement>(null);
   const treeId = useId();
   const generation = useRef(0);
@@ -316,6 +326,8 @@ function MoveDialog({
     setNodes({});
     setExpanded(new Set([driveRoot]));
     setTarget(driveRoot);
+    setNewName(undefined);
+    setNameError(undefined);
     void readNodes(driveRoot, request);
     return () => {
       ++generation.current;
@@ -474,6 +486,34 @@ function MoveDialog({
     );
   };
 
+  const startNaming = () => {
+    setNewName("");
+    setNameError(undefined);
+    requestAnimationFrame(() => nameInput.current?.focus());
+  };
+  const stopNaming = () => {
+    setNewName(undefined);
+    if (target) focusTarget(target);
+  };
+  const createHere = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!target || newName === undefined) return;
+    const problem = validateName(newName);
+    if (problem) return setNameError(problem);
+    setBusy(true);
+    let taken: string | undefined;
+    const url = await actions.newFolder(target, newName, (message) => {
+      taken = message;
+    });
+    setBusy(false);
+    if (taken) return setNameError(taken);
+    if (!url) return;
+    setNewName(undefined);
+    setExpanded((current) => new Set(current).add(target));
+    await readNodes(target, generation.current);
+    focusTarget(url);
+  };
+
   const submit = async () => {
     if (!target || !canMove) return;
     setBusy(true);
@@ -484,7 +524,16 @@ function MoveDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="drv-dialog-md" onCloseAutoFocus={restoreDialogFocus}>
+      <DialogContent
+        className="drv-dialog-md"
+        onCloseAutoFocus={restoreDialogFocus}
+        onEscapeKeyDown={(event) => {
+          if (newName === undefined) return;
+          // Closes the name's field, not the whole dialog.
+          event.preventDefault();
+          stopNaming();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             Move {items.length === 1 ? `"${items[0]?.name}"` : `${items.length} items`}
@@ -506,16 +555,61 @@ function MoveDialog({
             {renderNode(driveRoot, "My Drive", 1)}
           </div>
         ) : null}
-        {targetValidity && !targetValidity.valid ? (
-          <p className="drv-field-error" role="status">
+        {newName !== undefined ? (
+          <form className="drv-tree-new" onSubmit={createHere}>
+            <Label htmlFor={nameId}>
+              New folder in {target === driveRoot || !target ? "My Drive" : nameOf(target)}
+            </Label>
+            <div>
+              <Input
+                id={nameId}
+                ref={nameInput}
+                value={newName}
+                autoComplete="off"
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? `${nameId}-error` : undefined}
+                onChange={(event) => {
+                  setNewName(event.target.value);
+                  setNameError(undefined);
+                }}
+              />
+              <Button type="submit" variant="outline" disabled={busy}>
+                Create
+              </Button>
+            </div>
+            {nameError ? (
+              <p id={`${nameId}-error`} className="drv-field-error" role="alert">
+                {nameError}
+              </p>
+            ) : null}
+          </form>
+        ) : targetValidity && !targetValidity.valid ? (
+          // Where they are is where the choice starts: a hint, not a mistake.
+          <p
+            className={targetValidity.reason === "same-parent" ? "drv-hint" : "drv-field-error"}
+            role="status"
+          >
             {targetValidity.reason === "same-parent"
-              ? "The items are already in this folder"
+              ? items.length === 1
+                ? "It's in this folder now. Choose another."
+                : "They're in this folder now. Choose another."
               : targetValidity.reason === "unsupported"
                 ? "These items can't be moved here"
                 : "A folder can't be moved into itself"}
           </p>
         ) : null}
         <DialogFooter>
+          {newName === undefined && target ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="drv-tree-add"
+              disabled={busy}
+              onClick={startNaming}
+            >
+              <FolderPlus aria-hidden="true" size={16} /> New folder
+            </Button>
+          ) : null}
           <Button type="button" variant="ghost" onClick={closeDialog}>
             Cancel
           </Button>

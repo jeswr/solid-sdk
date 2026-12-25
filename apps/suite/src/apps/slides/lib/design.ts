@@ -1,12 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * How a slide looks: one set of colours, sizes and positions for the editor, thumbnails,
- * presenting, print and PowerPoint. The colours belong to the presentation (`PALETTES` in
+ * presenting, print and PowerPoint. The colours belong to the presentation (`deckPalette` in
  * `@jeswr/solid-slides`), so it looks the same to everyone, whichever theme they browse in.
  */
-import type { Deck, Slide } from "@jeswr/solid-slides";
+import type { Deck, Fonts, Slide, Transition } from "@jeswr/solid-slides";
 
-export { PALETTES } from "@jeswr/solid-slides";
+export { deckFonts, deckPalette } from "@jeswr/solid-slides";
 
 export interface Box {
   x: number;
@@ -118,7 +118,32 @@ export const THEME_LABELS: Record<Deck["theme"], string> = {
   dark: "Dark",
   contrast: "High contrast",
   warm: "Warm",
+  forest: "Forest",
+  ocean: "Ocean",
+  berry: "Berry",
+  slate: "Slate",
+  citrus: "Citrus",
+  dusk: "Dusk",
 };
+export const FONTS_LABELS: Record<Fonts, string> = {
+  modern: "Modern",
+  editorial: "Editorial",
+  classic: "Classic",
+  plain: "Plain",
+  technical: "Technical",
+};
+export const TRANSITION_LABELS: Record<Transition, string> = {
+  fade: "Fade",
+  slide: "Slide across",
+  rise: "Rise",
+};
+/** What decides how every slide of a presentation looks. */
+export type Look = Pick<Deck, "theme" | "aspectRatio" | "fonts" | "accent">;
+export const sameLook = (a: Look, b: Look) =>
+  a.theme === b.theme &&
+  a.aspectRatio === b.aspectRatio &&
+  a.fonts === b.fonts &&
+  a.accent === b.accent;
 export const LAYOUT_LABELS: Record<Slide["layout"], string> = {
   title: "Title",
   "title-and-body": "Title and text",

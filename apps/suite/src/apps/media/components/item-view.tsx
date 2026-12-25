@@ -1,17 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { type MediaEntry, type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
-import { Button, IconButton, Label, Textarea } from "@jeswr/suite-ui";
-import {
-  ChevronLeft,
-  ExternalLink,
-  ImageIcon,
-  Minus,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Trash2,
-} from "lucide-react";
+import { type MediaRecord, STATUSES, validateEntry } from "@jeswr/solid-media-log";
+import { Button, Label, Textarea } from "@jeswr/suite-ui";
+import { ChevronLeft, ExternalLink, ImageIcon, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { formatDay } from "@/lib/dates";
@@ -24,8 +15,7 @@ import {
   historyOf,
   KIND_LABELS,
   localMediaDate,
-  progressStep,
-  progressUnitFor,
+  shelfHref,
   sourceName,
   statusLabel,
   statusPatch,
@@ -34,6 +24,7 @@ import { useMediaApp } from "../state/media-context";
 import { isUnsaved } from "../state/review-drafts";
 import { MediaCover } from "./cover";
 import { Choices, Field } from "./fields";
+import { Progress } from "./progress";
 import { StarInput, Stars } from "./stars";
 
 /** Text that saves itself when the typing stops. The draft outlives this page. */
@@ -126,56 +117,6 @@ function Status({ record }: { record: MediaRecord }) {
     />
   );
 }
-/** The page or episode reached: typed, or moved on by one tap. */
-function Progress({ record }: { record: MediaRecord }) {
-  const { update, offline } = useMediaApp();
-  const { data } = record;
-  const id = useId();
-  const unit = progressUnitFor(data.kind);
-  const [draft, setDraft] = useState<string>();
-  const step = progressStep(data.kind);
-  const current = data.progress ?? 0;
-  const set = (progress: number) =>
-    update(record, { progress: Math.max(0, progress), progressUnit: unit });
-  const settle = () => {
-    if (draft === undefined) return;
-    setDraft(undefined);
-    if (/^\d{1,6}$/.test(draft) && Number(draft) !== data.progress) set(Number(draft));
-  };
-  if (!unit) return null;
-  return (
-    <div className="media-progress">
-      <Label htmlFor={id}>{unit === "page" ? "Page" : "Episode"}</Label>
-      <IconButton
-        variant="outline"
-        label={unit === "page" ? "10 pages back" : "One episode back"}
-        disabled={offline || !current}
-        onClick={() => set(current - step)}
-      >
-        <Minus size={18} aria-hidden="true" />
-      </IconButton>
-      <input
-        id={id}
-        inputMode="numeric"
-        pattern="[0-9]*"
-        disabled={offline}
-        value={draft ?? String(current)}
-        onFocus={(event) => event.target.select()}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={settle}
-        onKeyDown={(event) => event.key === "Enter" && settle()}
-      />
-      <IconButton
-        variant="outline"
-        label={unit === "page" ? "10 pages on" : "Next episode"}
-        disabled={offline}
-        onClick={() => set(current + step)}
-      >
-        <Plus size={18} aria-hidden="true" />
-      </IconButton>
-    </div>
-  );
-}
 function DateField({
   record,
   name,
@@ -240,7 +181,7 @@ export function ItemView({
   record: MediaRecord;
   onEdit: () => void;
   onCover: () => void;
-  onAgain: (entry: MediaEntry) => void;
+  onAgain: () => void;
   onRemove: () => void;
 }) {
   const { records, update, offline, storageUrl, allowed, allowCover, shelfAddress } = useMediaApp();
@@ -274,7 +215,13 @@ export function ItemView({
           {[KIND_LABELS[data.kind], data.year].filter(Boolean).join(" · ")}
         </p>
         <AppHeading>{data.title}</AppHeading>
-        {data.creator && <p className="media-item-creator">{data.creator}</p>}
+        {data.creator && (
+          <p className="media-item-creator">
+            <Link href={shelfHref({ query: data.creator })} title={`Everything by ${data.creator}`}>
+              {data.creator}
+            </Link>
+          </p>
+        )}
       </header>
       <div className="media-item-body">
         <Status record={record} />
@@ -349,25 +296,7 @@ export function ItemView({
             Edit details
           </Button>
           {data.status === "finished" && (
-            <Button
-              variant="outline"
-              disabled={offline}
-              onClick={() =>
-                onAgain({
-                  title: data.title,
-                  kind: data.kind,
-                  creator: data.creator,
-                  year: data.year,
-                  cover: data.cover,
-                  source: "Manual",
-                  ...statusPatch(
-                    { title: data.title, kind: data.kind, status: "want" },
-                    "in-progress",
-                  ),
-                  status: "in-progress",
-                })
-              }
-            >
+            <Button variant="outline" disabled={offline} onClick={onAgain}>
               <RotateCcw size={16} aria-hidden="true" />
               {againLabel(data.kind)}
             </Button>

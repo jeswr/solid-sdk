@@ -30,9 +30,12 @@ async function openFile(page: Page, name: string) {
 
 test("the first page offers recent files, and the grid shows what is in them", async ({ page }) => {
   await page.goto("/drive/my");
-  await expect(
-    page.getByRole("region", { name: "Recently changed" }).getByRole("button").first(),
-  ).toBeVisible();
+  // The first visit also fills the demo pod with its story.
+  await page
+    .getByRole("region", { name: "Recently changed" })
+    .getByRole("button")
+    .first()
+    .waitFor();
   await page.getByRole("button", { name: "Grid view" }).click();
   const cat = page.locator(".drv-card").filter({ hasText: "Cat on the bed.jpg" });
   await cat.scrollIntoViewIfNeeded();
@@ -63,6 +66,7 @@ test("previews zoom pictures, format Markdown and list a ZIP", async ({ page }) 
   await page.keyboard.press("Escape");
   await openFile(page, "Interview notes.md");
   await expect(dialog.getByRole("heading", { name: "What they said" })).toBeVisible();
+  const steps = await page.evaluate(() => history.state);
   await page.keyboard.press("Escape");
   // Closing takes the preview's own history entry away, which would cut a page load short.
   await expect(dialog).toHaveCount(0);
@@ -86,10 +90,12 @@ test("a box selects files, and they paste into another folder", async ({ page })
   test.skip(!desktop(page), "Needs a mouse, and the sidebar beside the list.");
   await openFolder(page, "Receipts");
   const area = await listing(page).boundingBox();
-  const first = await page.locator("tr[data-url]").nth(0).boundingBox();
-  if (!area || !first) throw new Error("No listing");
+  const first = await page.locator("tr[data-url]").first().boundingBox();
+  const last = await page.locator("tr[data-url]").last().boundingBox();
+  if (!area || !first || !last) throw new Error("No listing");
   const count = await page.locator("tr[data-url]").count();
-  const below = area.y + area.height - 6;
+  // The empty page under the last row belongs to the listing.
+  const below = last.y + last.height + 40;
   await page.mouse.move(area.x + 200, below);
   await page.mouse.down();
   await page.mouse.move(area.x + 100, first.y + first.height * 1.5, { steps: 5 });
@@ -133,9 +139,10 @@ test("a rename can be undone, and a taken name is kept beside the other", async 
   await row(page, "notes.md").click();
   await page.keyboard.press("F2");
   await page.getByRole("textbox", { name: "Name" }).fill("Cat on the bed.jpg");
-  await page.getByRole("button", { name: "Rename", exact: true }).click();
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.keyboard.press("Enter");
   await expect(page.getByText("already an item named Cat on the bed.jpg")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row(page, "notes.md")).toBeFocused();
 
   // The same name again in another folder.
   await row(page, "notes.md").press("ControlOrMeta+c");
@@ -151,6 +158,43 @@ test("a rename can be undone, and a taken name is kept beside the other", async 
   await myDrive(page).click();
   await expect(row(page, "notes (1).md")).toBeVisible();
   await expect(row(page, "notes.md")).toBeVisible();
+});
+
+test("a name is edited where it stands, in the list and on a card", async ({ page }) => {
+  test.skip(!desktop(page), "A phone's keyboard needs the room: it has a dialog.");
+  await page.goto("/drive/my");
+  const field = page.getByRole("textbox", { name: "New name for notes.md" });
+  // From the menu, whose closing must not take the keyboard away again.
+  await row(page, "notes.md").getByRole("button", { name: "More actions for notes.md" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await expect(field).toBeFocused();
+  // Only the name is selected: the type stays.
+  await page.keyboard.type("ideas");
+  await expect(field).toHaveValue("ideas.md");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "notes.md")).toBeFocused();
+  await page.keyboard.press("F2");
+  await field.fill("a/b");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  // Leaving the field with a good name keeps it.
+  await field.fill("plans.md");
+  await page.getByRole("heading", { name: "My Drive", exact: true }).click();
+  await expect(row(page, "plans.md")).toBeVisible();
+  await expect(row(page, "notes.md")).toHaveCount(0);
+  // The new name shows at once; the storage has it when the address follows.
+  await expect(listing(page).locator('[data-url$="/plans.md"]')).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await row(page, "plans.md").focus();
+  await page.keyboard.press("v");
+  await expect(listing(page).locator(".drv-card").first()).toBeVisible();
+  await page.keyboard.press("F2");
+  await page.getByRole("textbox", { name: "New name for plans.md" }).fill("notes.md");
+  await page.keyboard.press("Enter");
+  const card = listing(page).locator('[data-url$="/notes.md"]');
+  await expect(card).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toBeFocused();
 });
 
 test("column headings sort, and details name who has access", async ({ page }) => {
@@ -174,7 +218,7 @@ test("documents from other apps are listed by title, and the whole pod can be br
 }) => {
   await page.goto("/drive/documents");
   const brief = row(page, "Harbour Map brief");
-  await expect(brief).toBeVisible();
+  await brief.waitFor();
   await page.getByRole("button", { name: "Sheets", exact: true }).click();
   await expect(brief).toHaveCount(0);
   await expect(row(page, "Lisbon costs")).toBeVisible();

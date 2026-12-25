@@ -44,6 +44,21 @@ describe("account undo history", () => {
       status: "done",
     });
   });
+  it("corrects or takes back an entry whose change ended differently", async () => {
+    const stack = createUndoStack();
+    const a = entry("Deleted 3");
+    const b = entry("Deleted 1");
+    const first = stack.push(a);
+    const second = stack.push(b);
+    expect(stack.amend(first, "Deleted 2 of 3")).toBe(true);
+    expect(stack.amend(second, undefined)).toBe(true);
+    expect(stack.entries().map((item) => item.label)).toEqual(["Deleted 2 of 3"]);
+    expect(await stack.undo("tasks")).toMatchObject({ status: "done", label: "Deleted 2 of 3" });
+    expect(b.undo).not.toHaveBeenCalled();
+    // Undone meanwhile, or never there.
+    expect(stack.amend(first, "Late")).toBe(false);
+    expect(stack.amend("missing", undefined)).toBe(false);
+  });
   it("consumes undo-only entries and clears redo only for the pushed scope", async () => {
     const stack = createUndoStack();
     const a = entry("A"),

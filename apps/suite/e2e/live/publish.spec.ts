@@ -126,6 +126,7 @@ test("a visitor can read a post and its picture only while it is published", asy
   await expect(page.getByText("Unpublished. It is a private draft again.")).toBeVisible({
     timeout: 45_000,
   });
+  await expect(button(page, "Publish")).toBeEnabled();
   await settled(page);
   for (const url of [address, copy, `${root}index.html`, `${root}feed.xml`, source, original])
     expect(GONE, url).toContain(await status(visitor, url));

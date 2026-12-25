@@ -22,7 +22,7 @@ import {
 import { photosFolder } from "../lib/data/shared-link";
 import { usePhotos } from "../state/photos-context";
 import { DensityControl, useDensity } from "./collections";
-import { downloadPhoto, fileName } from "./lightbox";
+import { downloadPhoto, fileName } from "./download";
 import { MediaSourceProvider } from "./media-source";
 import { PhotoGrid } from "./photo-grid";
 import { PhotoFacts } from "./photo-info";

@@ -8,13 +8,24 @@
 /** Drive's route bodies: folder, Recent, Starred, Shared, Search, Trash and preview. */
 
 import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
-import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
+import { Alert, AlertDescription, Button, EmptyState, IconButton } from "@jeswr/suite-ui";
 import { OnlineGate } from "@jeswr/suite-ui/sync";
-import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
+import {
+  Clock,
+  FolderOpen,
+  FolderX,
+  HardDrive,
+  Search,
+  Star,
+  Trash2,
+  Users,
+  WifiOff,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound, useSearchParams } from "next/navigation";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OpenSharedLink, sharedLinkGrant } from "@/components/open-shared-link";
+import { formatDateTime } from "@/lib/dates";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
 import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
@@ -45,7 +56,9 @@ import {
 } from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
+import { useReconnect } from "../state/reconnect";
 import { withHydratedMetadata } from "../state/resource";
+import { isUnreachable, listingsOf } from "../state/saved-listings";
 import { latestShared, sharedContentType, useRecordSharedOpen } from "../state/shared";
 import { useSharedInbox } from "../state/shared-inbox";
 import { type AllTrash, listAllTrash } from "../state/storage-services";
@@ -54,6 +67,7 @@ import { Breadcrumbs } from "./breadcrumbs";
 import { KeptBanner } from "./documents-view";
 import { type BrowserItem, FileBrowser } from "./file-browser";
 import { ForeignDocument, WorkbookRedirect } from "./foreign-document";
+import { ItemIcon } from "./item-icon";
 import { trashMenu } from "./item-menu";
 import { PreviewPage } from "./preview";
 import { RecentTiles } from "./recent-tiles";
@@ -105,12 +119,17 @@ export function FolderView({ url }: { url?: string }) {
   if (folder && grant) return <PrivateItem grant={grant} url={folder} onGranted={consent} />;
   return (
     <>
-      {folder && driveRoot && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
+      {folder && !isRoot && !isPod ? <Breadcrumbs folder={folder} /> : null}
       <FileBrowser
         title={!folder || isRoot ? "My Drive" : isPod ? "All files" : nameOf(folder)}
         items={items}
         {...(isRoot ? { lead: <RecentTiles /> } : {})}
-        {...(keeper ? { banner: <KeptBanner keeper={keeper} /> } : {})}
+        banner={
+          <>
+            <SavedListingNotice at={listing.status === "ready" ? listing.saved : undefined} />
+            {keeper ? <KeptBanner keeper={keeper} /> : null}
+          </>
+        }
         error={listing.status === "error" ? listing.error : undefined}
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
@@ -197,6 +216,10 @@ function useTreeFiles(query?: string) {
     checking?: boolean;
     /** Documents whose titles could not be compared with the search. */
     unread?: number;
+    /** Folders left out of the scan. */
+    left?: readonly LeftOut[];
+    /** When the oldest listing that came from this device was read, without a connection. */
+    saved?: Date | undefined;
   }>();
   const [tick, setTick] = useState(0);
   const generation = useRef(0);
@@ -222,16 +245,19 @@ function useTreeFiles(query?: string) {
       previous.root === driveRoot &&
       previous.query === query &&
       previous.items
-        ? { items: previous.items }
+        ? { items: previous.items, ...(previous.left ? { left: previous.left } : {}) }
         : {}),
     }));
     // The operations' scan API does not expose cancellation. Bind its list seam to
     // this request so aborted scans stop issuing IO, even if a transport ignores abort.
+    const listings = listingsOf(client);
+    const reading = listings.reading(client);
+    let saved: Date | undefined;
     const scoped: DriveClient = {
       ...client,
       list: async (url, options) => {
         controller.signal.throwIfAborted();
-        const items = await client
+        const items = await reading
           .list(url, { ...options, signal: controller.signal })
           .catch((error: unknown) => {
             controller.signal.throwIfAborted();
@@ -240,6 +266,8 @@ function useTreeFiles(query?: string) {
             throw error;
           });
         controller.signal.throwIfAborted();
+        const at = listings.savedAt(items);
+        if (at && (!saved || at < saved)) saved = at;
         return items;
       },
     };
@@ -253,6 +281,11 @@ function useTreeFiles(query?: string) {
     let settled = needle === "";
     let failure: unknown;
     let unread = 0;
+    const left: LeftOut[] = [];
+    const onUnread = (url: string, error: unknown) => {
+      controller.signal.throwIfAborted();
+      left.push({ url, refused: error instanceof DriveError && error.kind === "forbidden" });
+    };
     const show = () => {
       if (!own || !isLive()) return;
       const urls = new Set(own.map((item) => item.url));
@@ -273,14 +306,17 @@ function useTreeFiles(query?: string) {
         items,
         checking: !settled,
         unread,
-        ...(failure ? { error: failure } : {}),
+        left,
+        saved,
+        // Without a connection the notice says it all.
+        ...(failure && !saved ? { error: failure } : {}),
       });
     };
     const readDocuments = async () => {
       // An app that was never used has no folder, which is no reason to touch preferences.
       const { items, failed } = await listDocuments({
         ...client,
-        list: (url, options) => client.list(url, { ...options, signal: controller.signal }),
+        list: (url, options) => reading.list(url, { ...options, signal: controller.signal }),
       });
       if (!isLive()) return;
       failure = failed[0]?.error;
@@ -306,8 +342,8 @@ function useTreeFiles(query?: string) {
           show();
         });
     (query === undefined
-      ? recentFiles(scoped, [driveRoot])
-      : searchByName(scoped, driveRoot, query)
+      ? recentFiles(scoped, [driveRoot], { onUnread })
+      : searchByName(scoped, driveRoot, query, { onUnread })
     ).then(
       (items) => {
         own = items;
@@ -319,6 +355,7 @@ function useTreeFiles(query?: string) {
     );
     return () => controller.abort();
   }, [client, driveRoot, query, tick, updatePrefs]);
+  useReconnect(Boolean(snapshot?.saved ?? snapshot?.error), load);
   useEffect(
     () => (driveRoot ? changes.subscribeSubtree(driveRoot, load) : undefined),
     [driveRoot, changes, load],
@@ -332,8 +369,59 @@ function useTreeFiles(query?: string) {
     error: current?.error,
     checking: current?.checking === true,
     unread: current?.unread ?? 0,
+    left: current?.left ?? [],
+    saved: current?.saved,
     load,
   };
+}
+
+/** Says that a list comes from this device, and how old it is. */
+function SavedListingNotice({ at }: { at: Date | undefined }) {
+  if (!at) return null;
+  return (
+    <Alert className="drv-banner">
+      <WifiOff aria-hidden="true" size={16} />
+      <AlertDescription role="status">
+        You're offline. This list is from {formatDateTime(at)}. Files you made available offline
+        still open; everything else needs a connection.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+interface LeftOut {
+  readonly url: string;
+  /** The storage refused; otherwise reading failed and may work next time. */
+  readonly refused: boolean;
+}
+
+/** Says which folders a scan of Drive left out, so a short list is not taken for all there is. */
+function LeftOutFolders({
+  folders,
+  onRetry,
+}: {
+  folders: readonly LeftOut[];
+  onRetry: () => void;
+}) {
+  const [first] = folders;
+  if (!first) return null;
+  const refused = folders.every((folder) => folder.refused);
+  const many = folders.length > 1;
+  const which = many ? `${folders.length} folders` : `"${nameOf(first.url)}"`;
+  return (
+    <Alert className="drv-banner">
+      <FolderX aria-hidden="true" size={16} />
+      <AlertDescription role="status">
+        {refused ? `You don't have access to ${which}` : `${which} couldn't be read`}, so{" "}
+        {many ? "their" : "its"} files aren't listed here.
+        {refused ? null : (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 /** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
@@ -342,10 +430,16 @@ function groupByDay(items: readonly BrowserItem[]) {
 }
 
 export function RecentView() {
-  const { items, error, load } = useTreeFiles();
+  const { items, error, left, saved, load } = useTreeFiles();
   return (
     <FileBrowser
       title="Recent"
+      banner={
+        <>
+          <SavedListingNotice at={saved} />
+          <LeftOutFolders folders={left} onRetry={load} />
+        </>
+      }
       items={items}
       error={error}
       onRetry={load}
@@ -353,7 +447,7 @@ export function RecentView() {
       fixedOrder
       groupBy={groupByDay}
       empty={{
-        title: "Nothing recent yet",
+        title: left.length > 0 ? "No recent files to show" : "Nothing recent yet",
         body: "Files you open or change will show up here",
         icon: <Clock size={32} />,
       }}
@@ -394,10 +488,17 @@ export function StarredView() {
     const urls = JSON.parse(starred) as string[];
     Promise.allSettled(
       urls.map((url) =>
-        client.stat(url).then((item): BrowserItem => {
-          const parent = parentOf(url);
-          return parent ? { ...item, folder: parent } : item;
-        }),
+        client
+          .stat(url)
+          .catch((error: unknown) => {
+            const saved = isUnreachable(error) ? listingsOf(client).find(url) : undefined;
+            if (!saved) throw error;
+            return saved;
+          })
+          .then((item): BrowserItem => {
+            const parent = parentOf(url);
+            return parent ? { ...item, folder: parent } : item;
+          }),
       ),
     ).then((results) => {
       if (!live) return;
@@ -562,16 +663,26 @@ export function SharedView() {
 
 export function SearchView() {
   const query = useSearchParams().get("q") ?? "";
-  const { items, error, checking, unread, load } = useTreeFiles(query);
+  const { items, error, checking, unread, left, saved, load } = useTreeFiles(query);
   return (
     <FileBrowser
       title={query ? `Results for "${query}"` : "Search"}
+      banner={
+        <>
+          <SavedListingNotice at={saved} />
+          <LeftOutFolders folders={left} onRetry={load} />
+        </>
+      }
       items={items}
       error={error}
       onRetry={load}
       columns={["location", "modified", "size"]}
       empty={{
-        title: query ? "No results" : "Search your Drive",
+        title: !query
+          ? "Search your Drive"
+          : left.length > 0
+            ? "Nothing found in the folders that could be read"
+            : "No results",
         body: query ? "Try another name" : "Type a name in the search box",
         icon: <Search size={32} />,
       }}
@@ -748,10 +859,15 @@ export function TrashView() {
     () => (driveRoot ? changes.subscribeSubtree(trashFolderOf(driveRoot), load) : undefined),
     [driveRoot, changes, load],
   );
+  useReconnect(Boolean(current?.failed || current?.serverFailed), load);
   const chosen = (entries ?? []).filter((entry) => selected.has(entry.url));
   const { restore } = useDriveActions();
   const listing = useRef<HTMLDivElement>(null);
-  const listingFocus = useDriveListingFocus(entries?.map((entry) => entry.url) ?? [], listing);
+  const listingFocus = useDriveListingFocus(
+    entries?.map((entry) => entry.url) ?? [],
+    listing,
+    "Trash",
+  );
   const focusAfterRemoval = (removedUrls: readonly string[]) => {
     const removed = new Set(removedUrls);
     if (removed.size === 0) return;
@@ -775,50 +891,53 @@ export function TrashView() {
       <div className="drv-heading">
         <AppHeading>Trash</AppHeading>
       </div>
-      <Alert className="drv-banner">
-        <Trash2 aria-hidden="true" size={16} />
-        <AlertDescription>
-          {current?.server
-            ? "Your storage decides how long items stay in the trash."
-            : current?.serverFailed
-              ? "Items Drive moved to the trash are deleted for ever after 30 days."
-              : "Items in the trash are deleted for ever after 30 days."}
-        </AlertDescription>
-      </Alert>
-      <div
-        className="drv-toolbar"
-        role="toolbar"
-        aria-label="Trash actions"
-        onFocusCapture={(event) => listingFocus.onFocusCapture(event, chosen[0]?.url)}
-        onBlurCapture={listingFocus.onBlurCapture}
-      >
-        {chosen.length > 0 ? (
-          <>
-            <span className="drv-selection-count">{chosen.length} selected</span>
-            <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
-              Restore
-            </Button>
-            <OnlineGate online={online}>
-              <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
-                Delete for ever
-              </Button>
-            </OnlineGate>
-          </>
-        ) : null}
-        <div className="drv-toolbar-end">
-          {/* 04-drive §6: Empty trash is requiresOnline. */}
-          <OnlineGate online={online}>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={!entries || entries.length === 0}
-              onClick={() => entries && confirmDelete(entries, true)}
-            >
-              Empty trash
-            </Button>
-          </OnlineGate>
-        </div>
-      </div>
+      {entries?.length ? (
+        <>
+          <Alert className="drv-banner">
+            <Trash2 aria-hidden="true" size={16} />
+            <AlertDescription>
+              {current?.server
+                ? "Your storage decides how long items stay in the trash."
+                : current?.serverFailed
+                  ? "Items Drive moved to the trash are deleted for ever after 30 days."
+                  : "Items in the trash are deleted for ever after 30 days."}
+            </AlertDescription>
+          </Alert>
+          <div
+            className="drv-toolbar"
+            role="toolbar"
+            aria-label="Trash actions"
+            onFocusCapture={(event) => listingFocus.onFocusCapture(event, chosen[0]?.url)}
+            onBlurCapture={listingFocus.onBlurCapture}
+          >
+            {chosen.length > 0 ? (
+              <>
+                <span className="drv-selection-count">{chosen.length} selected</span>
+                <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
+                  Restore
+                </Button>
+                <OnlineGate online={online}>
+                  <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
+                    Delete for ever
+                  </Button>
+                </OnlineGate>
+              </>
+            ) : null}
+            <div className="drv-toolbar-end">
+              {/* 04-drive §6: Empty trash is requiresOnline. */}
+              <OnlineGate online={online}>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => entries && confirmDelete(entries, true)}
+                >
+                  Empty trash
+                </Button>
+              </OnlineGate>
+            </div>
+          </div>
+        </>
+      ) : null}
       <div
         className="drv-content"
         ref={listing}
@@ -827,14 +946,18 @@ export function TrashView() {
         onFocusCapture={listingFocus.onFocusCapture}
         onBlurCapture={listingFocus.onBlurCapture}
       >
-        {current?.failed ? (
+        {current?.failed && !online ? (
+          <p role="status">
+            You're offline. Your trash needs a connection; everything in it is kept.
+          </p>
+        ) : current?.failed ? (
           <div role="alert">
             <p>Couldn't refresh Trash. Your recovery items are kept. Try again.</p>
             <Button variant="outline" onClick={load}>
               Retry
             </Button>
           </div>
-        ) : current?.serverFailed ? (
+        ) : current?.serverFailed && online ? (
           <div role="alert">
             <p>Couldn't check your storage's trash. Items it keeps may be missing here.</p>
             <Button variant="outline" onClick={load}>
@@ -849,12 +972,16 @@ export function TrashView() {
             </div>
           )
         ) : entries.length === 0 && !current?.failed ? (
-          <div className="drv-state">
-            <div className="drv-state-icon" aria-hidden="true">
-              <Trash2 size={32} />
-            </div>
-            <h2>Trash is empty</h2>
-          </div>
+          <EmptyState
+            icon={<Trash2 size={24} />}
+            title="Trash is empty"
+            body="Files and folders that you delete appear here."
+            primaryAction={
+              <Button asChild>
+                <Link href="/drive/my">Go to My Drive</Link>
+              </Button>
+            }
+          />
         ) : entries.length === 0 ? null : (
           <table
             className="drv-table"
@@ -917,11 +1044,13 @@ export function TrashView() {
                     </td>
                     <td>
                       <div className="drv-cell-name">
-                        <FileTypeIcon
-                          {...(entry.contentType ? { contentType: entry.contentType } : {})}
-                          name={entry.name}
+                        <ItemIcon
+                          item={{
+                            kind: entry.original.endsWith("/") ? "folder" : "file",
+                            name: entry.name,
+                            ...(entry.contentType ? { contentType: entry.contentType } : {}),
+                          }}
                           size={24}
-                          decorative
                         />
                         <span className="drv-name">{entry.name}</span>
                         {entry.status === "partial" ? (

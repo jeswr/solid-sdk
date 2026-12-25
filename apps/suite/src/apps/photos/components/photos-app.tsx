@@ -14,7 +14,6 @@ import {
   ErrorState,
   LoadingSkeleton,
   Toaster,
-  UploadDock,
 } from "@jeswr/suite-ui";
 import {
   Album,
@@ -28,6 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -37,12 +37,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { useRoutePathname } from "@/lib/route-params";
+import { decodeRef } from "@/lib/refs";
+import { normalizePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading, AppSessionGuard } from "@/shell/app-frame";
+import { setDocumentTitle } from "@/shell/lib/document-title";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { REMOVE_LOCATION_HELP } from "../lib/model/location-copy";
 import { PhotosProvider, usePhotos } from "../state/photos-context";
+import { usePhotosSearchItems } from "../state/use-search-items";
+import { usePageAddress, ViewingProvider } from "./address";
 import { AlbumDialog } from "./album-dialogs";
+import { LightboxScreen } from "./lightbox";
+import { UploadPanel } from "./upload-panel";
 
 const UploadContext = createContext<{ request: () => void; stripLocation: boolean }>({
   request: () => {},
@@ -60,9 +67,40 @@ export function useUploadChoice() {
 function active(pathname: string) {
   return pathname.startsWith("/photos/a/") ? "/photos/albums" : pathname;
 }
+const SECTIONS: Record<string, string> = {
+  "/photos/albums": "Albums",
+  "/photos/favourites": "Favourites",
+  "/photos/places": "Places",
+  "/photos/trash": "Trash",
+  "/photos/storage": "Storage",
+  "/photos/import": "Import",
+  "/photos/search": "Search",
+};
+/** The tab and the history say which photo, album or section is open. */
+function usePageName({ photos, albums }: Pick<ReturnType<typeof usePhotos>, "photos" | "albums">) {
+  const pathname = normalizePathname(usePathname() ?? "/");
+  const name = useMemo(() => {
+    const [, kind, ref] = /^\/photos\/([ap])\/([^/]+)$/.exec(pathname) ?? [];
+    if (!ref) return SECTIONS[pathname];
+    try {
+      const url = decodeRef(ref);
+      return kind === "p"
+        ? photos.find((photo) => photo.ref === url)?.name
+        : albums.find((album) => album.url === url)?.name;
+    } catch {
+      return undefined; // The page itself says that the address is no good.
+    }
+  }, [pathname, photos, albums]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each address has its own title
+  useEffect(() => {
+    setDocumentTitle([...(name ? [name] : []), "Photos", "Solid Suite"].join(" · "));
+  }, [name, pathname]);
+}
 function Chrome({ children }: { children: ReactNode }) {
   const photos = usePhotos();
-  const pathname = useRoutePathname();
+  const { pathname } = usePageAddress();
+  usePageName(photos);
+  usePhotosSearchItems(photos);
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const [strip, setStrip] = useState(true);
@@ -82,7 +120,10 @@ function Chrome({ children }: { children: ReactNode }) {
         <DropdownMenuTrigger asChild>
           {floating ? (
             <Button aria-label="Upload" title="Upload">
-              <Plus size={24} aria-hidden="true" />
+              {/* In a span: the top bar makes its icon buttons smaller than this one. */}
+              <span className="flex">
+                <Plus size={24} aria-hidden="true" />
+              </span>
             </Button>
           ) : (
             <Button>
@@ -121,7 +162,7 @@ function Chrome({ children }: { children: ReactNode }) {
     </div>
   );
   /** What has just been uploaded and is in the library, to put in an album together. */
-  const uploaded = photos.uploads
+  const uploaded = photos.uploads.items
     .filter(({ status }) => status === "done")
     .map(({ id }) => `${photos.io.root}items/${id}.ttl#it`)
     .filter((ref) => photos.photos.some((photo) => photo.ref === ref));
@@ -171,6 +212,7 @@ function Chrome({ children }: { children: ReactNode }) {
           placeholder: "Search in Photos",
           action: "/photos/search",
           scopeLabel: "in Photos",
+          suggest: true,
         }}
         actions={uploadMenu("pho-upload-mobile", true)}
       >
@@ -214,35 +256,22 @@ function Chrome({ children }: { children: ReactNode }) {
           {photos.accessProgress
             ? `Updating who can open your photos: ${photos.accessProgress.done} of ${photos.accessProgress.total}`
             : photos.saving
-              ? "Saving…"
+              ? photos.counted || "Saving…"
               : photos.announcement}
         </div>
-        {photos.uploads.length > 0 && (
-          <div className="pho-dock">
-            <UploadDock
-              inline
-              items={photos.uploads}
-              canPause={false}
-              onPause={() => {}}
-              onResume={() => {}}
-              onCancel={photos.cancelUpload}
-              onRetry={photos.retryUpload}
+        {photos.uploads.items.length > 0 && (
+          <div className="pho-dock" ref={measureDock}>
+            <UploadPanel
+              uploads={photos.uploads}
+              onPause={photos.pauseUploads}
+              onResume={photos.resumeUploads}
+              onStop={photos.stopUploads}
+              onRetry={() => photos.retryUploads(strip)}
+              onDuplicates={photos.uploadDuplicates}
+              onChoose={request}
+              onDismiss={photos.dismissUploads}
+              onAddToAlbum={uploaded.length ? () => setFiling(uploaded) : undefined}
             />
-            {photos.uploads.every((item) =>
-              ["done", "skipped", "failed"].includes(item.status),
-            ) && (
-              <div className="pho-dock-actions">
-                {uploaded.length > 0 && (
-                  <Button onClick={() => setFiling(uploaded)}>
-                    <Plus size={18} aria-hidden="true" />
-                    Add to album
-                  </Button>
-                )}
-                <Button variant="outline" onClick={photos.dismissUploads}>
-                  Dismiss
-                </Button>
-              </div>
-            )}
           </div>
         )}
         <AlbumDialog
@@ -255,8 +284,24 @@ function Chrome({ children }: { children: ReactNode }) {
     </UploadContext>
   );
 }
+/** Messages stay above the uploads on a phone, however much of them is open. */
+function measureDock(dock: HTMLElement | null) {
+  if (!dock || typeof ResizeObserver === "undefined") return;
+  const { style } = document.documentElement;
+  const observer = new ResizeObserver(() =>
+    style.setProperty("--pho-dock-h", `${dock.offsetHeight}px`),
+  );
+  observer.observe(dock);
+  return () => {
+    observer.disconnect();
+    style.removeProperty("--pho-dock-h");
+  };
+}
 function SessionGate({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
+  // Settings > Offline governs this device's copy; unknown (null) while the settings load.
+  const settings = useOptionalPreferences();
+  const keep = !settings ? true : settings.ready ? settings.preferences.offline : null;
   if (session.status === "loading")
     return <LoadingSkeleton preset="grid" label="Opening Photos…" />;
   // Native builds start signed out until native sign-in lands.
@@ -282,8 +327,11 @@ function SessionGate({ children }: { children: ReactNode }) {
         session.session.storageUrl,
       ])}
       session={session.session}
+      keep={keep}
     >
-      <Chrome>{children}</Chrome>
+      <ViewingProvider viewer={<LightboxScreen />}>
+        <Chrome>{children}</Chrome>
+      </ViewingProvider>
     </PhotosProvider>
   );
 }

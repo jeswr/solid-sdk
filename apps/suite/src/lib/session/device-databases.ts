@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
- * workbooks, and the queue of changes made offline. A copy whose edits all reached the pod is
+ * workbooks, the queue of changes made offline and photos still to upload. A copy whose edits all reached the pod is
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
 import { NOTES_COPIES_PREFIX } from "@/apps/notes/lib/offline/keys";
@@ -16,7 +16,7 @@ interface Named {
 }
 interface DatabaseEntry {
   prefix: string;
-  holds: "document" | "spreadsheet" | "queue";
+  holds: "document" | "spreadsheet" | "queue" | "uploads";
   /** "copy": never holds an edit the pod lacks. "edits": may. */
   as: "copy" | "edits";
   read: (rest: string) => Named | undefined;
@@ -45,6 +45,12 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite-sheets-offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.offline:", holds: "spreadsheet", as: "copy", read: webIdFirst },
   { prefix: "suite.sheets.workbook:", holds: "spreadsheet", as: "edits", read: webIdFirst },
+  // Files on their way to Photos, which the pod does not have yet.
+  { prefix: "suite.photos.uploads:", holds: "uploads", as: "edits", read: webIdFirst },
+  // What Photos last showed, without the pictures.
+  { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
+  // Songs kept to play without a connection, with a copy of Music's documents.
+  { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {
@@ -97,6 +103,8 @@ export interface UnsavedCopies {
   spreadsheets: number;
   /** Changes in the offline queue. */
   queued: number;
+  /** Photos and videos chosen for upload that are not in the pod; absent when there are none. */
+  photos?: number;
 }
 export interface CopiesResult extends UnsavedCopies {
   /** The browser cannot list its databases, so no copy could be found or removed. */
@@ -177,11 +185,12 @@ async function inspect(
   }
 }
 
-async function queuedChanges(factory: Factory, name: string): Promise<number> {
+/** What waits in a queue; one that can't be read may hold something. */
+async function queuedChanges(factory: Factory, name: string, store = "items"): Promise<number> {
   try {
     return await opened(factory, name, async (db) =>
-      db.objectStoreNames.contains("items")
-        ? await settled(db.transaction("items", "readonly").objectStore("items").count())
+      db.objectStoreNames.contains(store)
+        ? await settled(db.transaction(store, "readonly").objectStore(store).count())
         : 0,
     );
   } catch {
@@ -249,7 +258,8 @@ export async function settleCopies(
     factory = browserFactory(),
   }: {
     remove: boolean;
-    /** Whether an empty offline queue goes too: not while its account is signed in. */
+    /** Whether an empty queue (offline changes, uploads) goes too: not while its account is
+     * signed in, which may be about to use it. */
     queues?: boolean;
     wanted?: () => boolean;
     /** Called with what is unsaved, which is known before any deletion has finished. */
@@ -288,6 +298,12 @@ export async function settleCopies(
         const queued = await queuedChanges(factory, names[0] as string);
         result.queued += queued;
         if (queued) return;
+      } else if (entry.holds === "uploads") {
+        const photos = await queuedChanges(factory, names[0] as string, "files");
+        if (photos) {
+          result.photos = (result.photos ?? 0) + photos;
+          return;
+        }
       } else if (entry.as === "edits") {
         const found = await Promise.all(names.map((name) => inspect(factory, name)));
         if (found.some((mirror) => mirror.unsaved)) {
@@ -305,7 +321,7 @@ export async function settleCopies(
   if (!remove) return result;
   await Promise.all(
     saved.map(async ({ entry, names }) => {
-      if (wanted() || (entry.holds === "queue" && !queues)) return;
+      if (wanted() || ((entry.holds === "queue" || entry.holds === "uploads") && !queues)) return;
       const deleted = await Promise.all(
         names.map((name) =>
           entry.holds === "queue" ? deleteEmptyQueue(factory, name) : deleteDatabase(name, factory),

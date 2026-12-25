@@ -98,6 +98,7 @@ it("starts blank presentations and templates as ordinary decks", () => {
   for (const template of TEMPLATES) {
     const deck = deckFromTemplate(template, now);
     expect(deck).toMatchObject({ name: template.name, theme: template.theme, modified: now });
+    expect(deck).toMatchObject(template.look ?? {});
     expect(deck.slides.map((slide) => slide.position)).toEqual(template.slides.map((_, at) => at));
     expect(new Set(deck.slides.map((slide) => slide.id)).size).toBe(deck.slides.length);
     expect(templateCover(template).title).toBe(deck.slides[0]?.title);

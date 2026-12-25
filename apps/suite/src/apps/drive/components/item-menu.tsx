@@ -12,6 +12,7 @@
 import {
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
@@ -19,6 +20,7 @@ import {
   ContextMenuSubTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
@@ -53,6 +55,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
+import { type MouseEvent, type PointerEvent, useRef } from "react";
 import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
@@ -244,7 +247,7 @@ export function useItemMenu(
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
-        onSelect: () => ui.openDialog({ kind: "rename", item: first }),
+        onSelect: () => ui.startRename(first),
       });
   }
   // A workbook is a container of Sheets' internal files: as for one, never zipped.
@@ -446,9 +449,36 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function DropdownEntries({ entries }: { entries: readonly MenuEntry[] }) {
+/**
+ * For the button of a menu that comes up as a sheet. A menu opens as soon as it is pressed, and
+ * here that puts an action under the finger that is still on the glass: letting go would choose it.
+ * So a touch opens the menu once it has ended.
+ */
+export function useSheetTrigger(open: () => void) {
+  const touched = useRef(false);
+  return {
+    onPointerDown: (event: PointerEvent) => {
+      touched.current = event.pointerType === "touch";
+      if (touched.current) event.preventDefault();
+    },
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      if (touched.current) open();
+      touched.current = false;
+    },
+  };
+}
+
+interface ItemEntries {
+  entries: readonly MenuEntry[];
+  /** What the actions are for: on a phone the menu covers the row it came from. */
+  title?: string;
+}
+
+export function DropdownEntries({ entries, title }: ItemEntries) {
   return (
-    <DropdownMenuContent align="end" className="drv-menu">
+    <DropdownMenuContent align="end" className="drv-menu drv-menu-sheet">
+      {title ? <DropdownMenuLabel className="drv-menu-title">{title}</DropdownMenuLabel> : null}
       <DropdownItems entries={entries} />
     </DropdownMenuContent>
   );
@@ -488,9 +518,10 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function ContextEntries({ entries }: { entries: readonly MenuEntry[] }) {
+export function ContextEntries({ entries, title }: ItemEntries) {
   return (
-    <ContextMenuContent className="drv-menu">
+    <ContextMenuContent className="drv-menu drv-menu-sheet">
+      {title ? <ContextMenuLabel className="drv-menu-title">{title}</ContextMenuLabel> : null}
       <ContextItems entries={entries} />
     </ContextMenuContent>
   );

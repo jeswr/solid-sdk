@@ -35,6 +35,7 @@ import {
 import { SlideTextField, SlideTitleField } from "./slide-fields";
 import { DRAWING_ALT, SlidePicture } from "./slide-picture";
 import { FitText } from "./slide-text";
+import { useCoarsePointer } from "./use-coarse-pointer";
 import type { ObjectEditing } from "./use-objects";
 
 /** `object` is the text box or shape someone is writing in. */
@@ -123,6 +124,7 @@ export function SlideStage({
     event.dataTransfer.dropEffect = "copy";
     setDragging(true);
   };
+  const touch = useCoarsePointer() ? "Tap" : "Click";
   const onPointerDownCapture = (event: PointerEvent) => {
     const target = event.target as Element;
     // Menus open outside the slide, though React passes their events through here.
@@ -159,13 +161,9 @@ export function SlideStage({
       <SlideTextField
         value={value}
         label={label}
-        placeholder={
-          layout === "title"
-            ? "Click to add a subtitle"
-            : field === "secondBody"
-              ? "Click to add a second column"
-              : "Click to add text"
-        }
+        placeholder={`${touch} to add ${
+          layout === "title" ? "a subtitle" : field === "secondBody" ? "a second column" : "text"
+        }`}
         onChange={(markdown) => update({ [field]: markdown }, field)}
         onEditor={(editor, focused) => onEditor(field, editor, focused)}
         onLink={onLink}

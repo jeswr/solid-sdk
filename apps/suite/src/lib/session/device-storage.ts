@@ -14,6 +14,7 @@
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
+import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
@@ -184,6 +185,13 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   {
     prefix: HOME_TODAY_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: DRIVE_LISTINGS_PREFIX,
     owns: byWebId,
     shared: "storage",
     atSignOut: "delete",
@@ -388,6 +396,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
         "boards deleted but still in the pod, so the next visit finishes it",
       ],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
+      ["suite.media.book-lookup.v1:", byEncodedWebId, "whether Media may look up books"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
       ["solid-suite:contacts:starred:", byWebId, "stars not yet saved to the address book"],

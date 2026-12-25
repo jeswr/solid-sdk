@@ -378,8 +378,13 @@ it.each([
     return response;
   });
   const result = await restoreItems(f.client, DRIVE, [snapshot]);
-  if (mode === "lost-payload-ack") {
-    expect(lost).toBe(true);
+  // Without a version in the answer, Drive reads the copy back and goes on once it matches.
+  if (mode === "lost-payload-ack" || mode === "missing-payload-validator") {
+    if (mode === "lost-payload-ack") expect(lost).toBe(true);
+    else {
+      expect(written && !readBack).toBe(true);
+      expect(await (await f.pod.fetch(TARGET)).text()).toContain("Private plan");
+    }
     expect(result.failed).toEqual([]);
     expect(f.pod.has(snapshot.url)).toBe(false);
     expect((await f.anonymous(TARGET)).status).toBe(403);

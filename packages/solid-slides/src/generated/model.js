@@ -76,6 +76,14 @@ const manifest = {
           }
         },
         {
+          "name": "accent",
+          "predicate": "https://jeswr.org/ns/slides#accentColour",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "aspectRatio",
           "predicate": "https://jeswr.org/ns/slides#aspectRatio",
           "kind": "literal",
@@ -91,6 +99,21 @@ const manifest = {
           }
         },
         {
+          "name": "fonts",
+          "predicate": "https://jeswr.org/ns/slides#fonts",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "modern",
+            "editorial",
+            "classic",
+            "plain",
+            "technical"
+          ],
+          "guards": {}
+        },
+        {
           "name": "theme",
           "predicate": "https://jeswr.org/ns/slides#theme",
           "kind": "literal",
@@ -101,11 +124,30 @@ const manifest = {
             "light",
             "dark",
             "contrast",
-            "warm"
+            "warm",
+            "forest",
+            "ocean",
+            "berry",
+            "slate",
+            "citrus",
+            "dusk"
           ],
           "guards": {
             "requiredFailClosed": true
           }
+        },
+        {
+          "name": "transition",
+          "predicate": "https://jeswr.org/ns/slides#transition",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "in": [
+            "fade",
+            "slide",
+            "rise"
+          ],
+          "guards": {}
         }
       ]
     },

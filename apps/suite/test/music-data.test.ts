@@ -121,10 +121,29 @@ describe("Music library on the demo pod", () => {
     expect(search(library, " APPLE ").map((t) => t.id)).toEqual([tracks[1]?.value]);
     expect(search(library, "unknown")).toEqual([]);
     expect(search(library, "")).toHaveLength(3);
-    for (const key of ["title", "artist", "albumTitle"] as const)
+    // The same title by two artists: listed by artist. A word inside a title comes after its start.
+    const twin = { ...(library.tracks[0] as MusicTrack), title: "Same", id: "x" };
+    const twins = [
+      { ...twin, artist: "Zed" },
+      { ...twin, artist: "Abe" },
+      { ...twin, title: "All the same", artist: "Abe" },
+    ];
+    expect(sortTracks(twins, "title").map((t) => t.artist)).toEqual(["Abe", "Abe", "Zed"]);
+    expect(
+      search({ ...library, tracks: [twins[2] as MusicTrack, ...twins] }, "same").map(
+        (t) => t.title,
+      ),
+    ).toEqual(["Same", "Same", "All the same", "All the same"]);
+    expect(sortTracks(library.tracks, "title").map((t) => t.title)).toEqual([
+      "Apple",
+      "Moon",
+      "Zebra",
+    ]);
+    // By artist or album, the songs of an album stay in its order.
+    for (const key of ["artist", "albumTitle"] as const)
       expect(sortTracks(library.tracks, key).map((t) => t.title)).toEqual([
-        "Apple",
         "Moon",
+        "Apple",
         "Zebra",
       ]);
     expect(sortTracks(library.tracks, "added").map((t) => t.title)).toEqual([
@@ -137,7 +156,7 @@ describe("Music library on the demo pod", () => {
         library.tracks.map((t) => ({ ...t, added: "" })),
         "added",
       )[0]?.title,
-    ).toBe("Apple");
+    ).toBe("Moon");
   });
   it("keeps unknown and literal metadata, reads nested documents and ignores non RDF", async () => {
     const pod = createDemoPod({ root });
@@ -343,6 +362,29 @@ describe("Playlists and likes", () => {
     await deletePlaylist(pod.fetch, root, playlist);
     expect(await current()).toBeUndefined();
     await expect(createPlaylist(pod.fetch, root, "bad", "  ", "")).rejects.toThrow();
+  });
+  it("is created with songs, loses several at once and gets them back in their places", async () => {
+    const { pod, tracks } = await fixture();
+    const [a, b, c] = tracks.map((t) => t.value) as [string, string, string];
+    let playlist = await createPlaylist(pod.fetch, root, "a", "Mix", "", [a, b, c, a]);
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, { kind: "remove", position: [3, 1] });
+    expect(playlist.tracks).toEqual([a, c]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [
+        { position: 3, track: a },
+        { position: 1, track: b },
+      ],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    expect(listPlaylists(await loadLibrary(pod.fetch, root))[0]?.tracks).toEqual([a, b, c, a]);
+    // A place past the end of a playlist that is shorter by now is its end.
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [{ position: 9, track: b }],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a, b]);
   });
   it("surfaces conflicts, read failures and delete errors without overwriting", async () => {
     const { pod } = await fixture();
@@ -695,4 +737,21 @@ describe("Music preferences and history", () => {
       ),
     ).rejects.toMatchObject({ status: 412 });
   });
+});
+
+it("skips a document that has just gone, and reports a Spotify import that can't be read", async () => {
+  const { pod, tracks } = await fixture();
+  const song = (tracks[0] as Track).value.split("#")[0] as string;
+  const answers = (url: string, status: number): typeof fetch => {
+    return async (input, init) =>
+      String(input) === url ? new Response(null, { status }) : pod.fetch(input, init);
+  };
+  const { tracks: left } = await loadLibrary(answers(song, 404), root);
+  expect(left.map(({ id }) => id)).not.toContain(tracks[0]?.value);
+  const spotify = `${root}integrations/spotify/music/`;
+  await expect(loadLibrary(answers(spotify, 500), root)).rejects.toThrow();
+  const unread: string[] = [];
+  const library = await loadLibrary(answers(spotify, 500), root, ({ url }) => unread.push(url));
+  expect(unread).toEqual([spotify]);
+  expect(library.tracks).toHaveLength(tracks.length);
 });

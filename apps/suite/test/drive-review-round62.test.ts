@@ -17,7 +17,7 @@ import {
 import { rdfPod } from "./drive-rdf-pod";
 import { aclBody, DRIVE, OWNER, PRIVATE, PUBLIC, ROOT } from "./drive-wac-pod";
 
-it("round 62: a binding rejects inconsistent resource and default ACL validators", async () => {
+it("round 62: a binding uses one reading for resource and default access, and refuses once it changed", async () => {
   const f = await rdfPod();
   let changed = false;
   f.after(async (url, method, response) => {
@@ -27,7 +27,9 @@ it("round 62: a binding rejects inconsistent resource and default ACL validators
     }
     return response;
   });
-  await expect(bindAccess(accessControl(f.fetch, ROOT), PRIVATE, PRIVATE)).rejects.toMatchObject({
+  // The policy changes right after its first reading, so no write may rely on that reading.
+  const bound = bindAccess(accessControl(f.fetch, ROOT), PRIVATE, PRIVATE);
+  await expect(bound.then((binding) => binding.recheck())).rejects.toMatchObject({
     kind: "private-access-unavailable",
   });
   expect(changed).toBe(true);
@@ -122,7 +124,6 @@ it.each(
   f.after(async (target, method, response) => {
     // sst-2vvz: the read-back of the written file offers no strong validator either.
     if (readBack && target === url && method === "GET") {
-      readBack = false;
       if (receipt === "missing") response.headers.delete("etag");
       else response.headers.set("etag", 'W/"weak"');
     }

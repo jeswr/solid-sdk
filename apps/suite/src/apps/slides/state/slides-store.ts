@@ -56,6 +56,8 @@ const turnedAway = (error: unknown) =>
   error instanceof Error &&
   "code" in error &&
   (error.code === "unauthenticated" || error.code === "forbidden");
+const isGone = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "not-found";
 /** Deck-specific serial autosave; failed snapshots remain editable and retryable. */
 export class SlidesStore {
   private state: SlidesSnapshot;
@@ -339,6 +341,13 @@ export class SlidesStore {
     // The first round may join a save that started before this presentation was added.
     for (let round = 0; round < 2 && !this.isSaved(url); round++) await this.flush();
     return this.isSaved(url) ? this.resolveUrl(url) : undefined;
+  }
+  /** Saves everything done to a presentation so far; false if the pod doesn't have it all. */
+  async settle(url: string): Promise<boolean> {
+    const left = () => this.dirty.has(this.resolveUrl(url));
+    // The first round may join a save that started before the latest edit.
+    for (let round = 0; round < 2 && left(); round++) await this.flush();
+    return !left();
   }
   /** Points slides at copies of the same pictures. Nothing changes to look at, so no undo step. */
   replacePictures(url: string, copies: ReadonlyMap<string, string>) {
@@ -636,8 +645,15 @@ export class SlidesStore {
         if (this.dirty.has(removed.item.url)) {
           const { deck } = removed.item;
           this.remember(removed.item.url, deck);
-          removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          try {
+            removed.item = { ...(await this.repository.save(removed.item, deck)), deck };
+          } catch (error) {
+            // It is in Trash already if the page closed during an earlier attempt.
+            if (!isGone(error)) throw error;
+          }
           this.dirty.delete(removed.item.url);
+          // If the page closes now, the next visit has nothing to save before it carries on.
+          this.publish({});
         }
         await this.repository.remove(removed.item);
       }
