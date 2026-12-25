@@ -29,9 +29,14 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   fragment `apple-<fingerprint>` (`../data/apple-workouts.ts`). A deleted one leaves the same mark
   as a deleted reading. Their calories (active energy) are `schema:calories`, as the Garmin and
   Fitbit imports write them ("312.5 kcal"). A workout that was saved without them gets them when a
-  file that has them is imported again, and nothing else of it changes. Undo removes just the
-  calories added to an earlier workout if the value still matches. Their routes are not
-  imported.
+  file that has them is imported again. Undo removes those calories if the value still matches.
+  Location tracks require a separate choice on each ZIP import. The first GPX reference on a
+  workout can supply its missing `schema:encoding` and `schema:encodingFormat`. The address is
+  `workouts/apple-<fingerprint>/route.gpx`. These folders have no per-workout index.
+  The summary keeps Apple's distance and duration. Routes never contribute to the identity.
+  The reader checks the track, byte count and checksum before uploading. An interrupted upload
+  can resume from an identical file. Deletion takes the route with the workout, with both kept
+  for Undo. Undoing an import checks that the file still matches before removing it.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and
@@ -116,6 +121,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `importGpx` accepts an optional `onRouteSaved` callback after a route is saved or an identical
   existing route is verified, before writing its index. The data layer uses it to report partial
   imports; retrying with the same ID resumes that route without creating another resource.
+  `saveRoute(id, xml)` writes only the file after the caller initialises Health. The destination
+  checks run before upload and the private write is confirmed afterwards. `readRoute(id)` returns
+  bounded text and a version for conditional deletion, or null if the file is missing.
   `migrate` rewrites vocabulary in an explicitly supplied existing resource once; repeat calls
   perform no PUT. Discovery of resources to migrate stays with the caller.
 

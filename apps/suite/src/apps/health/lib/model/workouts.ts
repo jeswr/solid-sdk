@@ -39,6 +39,12 @@ class ConnectorDocument extends DatasetWrapper {
   }
 }
 export class WorkoutFile extends HealthTerm {
+  /** Even a file or format stored as an unfamiliar term belongs to the other writer. */
+  get specified(): boolean {
+    return ["encoding", "encodingFormat"].some(
+      (key) => OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}${key}`, TermAs.term) !== undefined,
+    );
+  }
   get gpx(): string | undefined {
     return OptionalFrom.subjectPredicate(this, `${NS.SCHEMA}encoding`, NamedNodeAs.string);
   }

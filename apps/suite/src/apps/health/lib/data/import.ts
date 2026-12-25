@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+
+import type { AppleRoutes } from "../browser/apple-export";
 import {
   type AppleWorkout,
   addMeasurement,
@@ -17,7 +19,6 @@ import {
   type Precondition,
   type Range,
   storedReading,
-  type WorkoutSummary,
 } from "../model";
 import { pause } from "../pause";
 import {
@@ -27,7 +28,13 @@ import {
   type Given,
   sameValue,
 } from "./apple-readings";
-import { type SavedYear, saveAppleWorkouts, type WorkoutFill } from "./apple-workouts";
+import type { RouteCounts } from "./apple-routes";
+import {
+  type SavedWorkout,
+  type SavedYear,
+  saveAppleWorkouts,
+  type WorkoutFill,
+} from "./apple-workouts";
 import {
   changeShard,
   type HealthStore,
@@ -66,7 +73,8 @@ export interface WorkoutProgress {
   leftOut: number;
   tooMany: number;
   /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
-  saved: readonly WorkoutSummary[];
+  saved: readonly SavedWorkout[];
+  routes: RouteCounts;
   /** Confirmed updates, and fields to undo including any whose reply was lost. */
   updated: number;
   filled: readonly WorkoutFill[];
@@ -400,6 +408,9 @@ export async function importHealth(
     measurements?: boolean;
     /** Whether to save the workouts, which is what happens by default. */
     workouts?: boolean;
+    /** Present only with explicit permission to save the location tracks in this ZIP. */
+    routes?: AppleRoutes;
+    onRoutes?: (done: number) => void;
     /**
      * The workouts a preview found in this file. An export has them after all of its readings, so
      * only with these can they be saved first, and without reading the file when that is all.
@@ -438,6 +449,7 @@ export async function importHealth(
       saved: [],
       updated: 0,
       filled: [],
+      routes: { linked: 0, known: 0, leftOut: 0 },
     },
   };
   // Unlike the readings these are all kept: they are few, and a year is written once.
@@ -459,7 +471,7 @@ export async function importHealth(
     ...progress,
     counts: { ...progress.counts },
     tooManyOf: { ...progress.tooManyOf },
-    workouts: { ...count },
+    workouts: { ...count, routes: { ...count.routes } },
   });
   const result = (cancelled: boolean): ImportResult => ({
     ...current(),
@@ -475,7 +487,10 @@ export async function importHealth(
         owner,
         [...workouts.values()],
         options.fingerprint,
-        ({ added, filled, known, leftOut, tooMany }) => {
+        ({ added, filled, known, leftOut, tooMany, routes }) => {
+          count.routes.linked += routes.linked;
+          count.routes.known += routes.known;
+          count.routes.leftOut += routes.leftOut;
           count.saved = [...count.saved, ...added];
           count.filled = [...count.filled, ...filled];
           count.updated = count.filled.length;
@@ -490,6 +505,7 @@ export async function importHealth(
         (year) => {
           trying = year;
         },
+        options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : undefined,
       );
     } catch (error) {
       if (trying) {
