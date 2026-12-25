@@ -430,3 +430,30 @@ it("asks for a title beside the title, until there is one", async () => {
   await write("Tides");
   expect(host.querySelector("[role=alert]")).toBeNull();
 });
+it("takes the last words into Trash with the page, or deletes nothing", async () => {
+  await open();
+  await write("One");
+  await flush();
+  await saved();
+  const recover = failWrites((address) => address.includes("/pages/"));
+  await write("One, two");
+  await choose("Delete");
+  await vi.waitFor(async () => {
+    await settle();
+    expect(state()).toBe("Not saved");
+  });
+  expect(title().value).toBe("One, two");
+  recover();
+  await choose("Delete");
+  const trash = async () => {
+    const { items, trash: gone } = await repository.listPages(
+      (await repository.listSites()).items[0] as never,
+    );
+    return [items.length, gone.map(({ data }) => data.title)];
+  };
+  await vi.waitFor(async () => {
+    await settle();
+    expect(await trash()).toEqual([0, ["One, two"]]);
+  });
+  expect(localStorage.getItem(key())).toBeNull();
+});

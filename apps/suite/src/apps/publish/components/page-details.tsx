@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import type { PageData } from "@jeswr/solid-publish";
@@ -122,7 +123,7 @@ function CoverPicture({
   const { loaded, failed } = usePictures(session, own ? [draft.image] : []);
   const [state, setState] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const shown = own ? loaded.get(draft.image) : draft.image;
+  const shown = loaded.get(draft.image);
   return (
     <div className="pub-field">
       <span className="pub-label" id="pub-cover-label">
@@ -134,7 +135,13 @@ function CoverPicture({
             // biome-ignore lint/performance/noImgElement: private bytes read as their owner
             <img src={shown} alt="The cover" referrerPolicy="no-referrer" />
           ) : (
-            <p role="status">{failed ? "This picture couldn't be loaded." : "Loading picture…"}</p>
+            <p role="status">
+              {!own
+                ? "Picture from another site. Its address is kept."
+                : failed
+                  ? "This picture couldn't be loaded."
+                  : "Loading picture…"}
+            </p>
           )}
           <div className="pub-actions">
             <Button size="sm" variant="outline" onClick={() => input.current?.click()}>

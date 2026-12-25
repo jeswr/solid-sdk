@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   LiteralAs,
@@ -14,12 +15,14 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { type FileKind, fileKinds } from "../files";
+import { PICTURE_NAME } from "../form-url";
 import {
   ANSWERS,
   type Condition,
   type FieldDescriptor,
   type FormModel,
   MAX_MARKS,
+  type Picture,
   rightAnswers,
   rowPath,
 } from "../questions";
@@ -149,6 +152,20 @@ class Typed extends Said {
     this.setNode(RDF_TYPE, value);
   }
 }
+/** The choices have no fixed order for people answering. The SHACL list
+ * still carries the order the author chose while editing. */
+class Choices extends Typed {
+  get unordered() {
+    return (
+      this.type === `${SCHEMA}ItemList` &&
+      this.node(`${SCHEMA}itemListOrder`) === `${SCHEMA}ItemListUnordered`
+    );
+  }
+  shuffle() {
+    this.type = `${SCHEMA}ItemList`;
+    this.setNode(`${SCHEMA}itemListOrder`, `${SCHEMA}ItemListUnordered`);
+  }
+}
 class RightAnswer extends Typed {
   get words(): string | undefined {
     return this.text(`${SCHEMA}text`);
@@ -175,6 +192,36 @@ class Question extends Typed {
     );
   }
 }
+/**
+ * A picture the form shows. It says what the file is called and never where it is: the reader works
+ * that out from the form's own address.
+ */
+class Shown extends Typed {
+  private number(predicate: string): number | undefined {
+    return OptionalFrom.subjectPredicate(this, predicate, LiteralAs.number);
+  }
+  get picture(): Picture | undefined {
+    const name = this.text(`${SCHEMA}identifier`);
+    const [width, height] = [this.number(`${SCHEMA}width`), this.number(`${SCHEMA}height`)];
+    const pixels = (side: number | undefined): side is number =>
+      Number.isInteger(side) && (side as number) > 0 && (side as number) <= MAX_SIDE;
+    if (!name || !PICTURE_NAME.test(name) || !pixels(width) || !pixels(height)) return undefined;
+    const description = attempt(() => this.text(`${SCHEMA}description`))?.slice(0, MAX_WORDS);
+    return { name, width, height, ...(description?.trim() ? { description } : {}) };
+  }
+  set picture({ name, width, height, description }: Picture) {
+    this.type = `${SCHEMA}ImageObject`;
+    this.setText(`${SCHEMA}identifier`, name);
+    this.setText(`${SCHEMA}description`, description);
+    OptionalAs.object(this, `${SCHEMA}width`, width, LiteralFrom.integer);
+    OptionalAs.object(this, `${SCHEMA}height`, height, LiteralFrom.integer);
+  }
+  set about(value: string) {
+    this.setNode(`${SCHEMA}about`, value);
+  }
+}
+/** Far more than a picture that was made smaller has, and few enough to lay out. */
+const MAX_SIDE = 20_000;
 const documentOf = (shape: string) => shape.split("#")[0] as string;
 const replyOf = (shape: string) => `${documentOf(shape)}#sent`;
 const optionsOf = (section: string) => `${section}-when`;
@@ -183,8 +230,12 @@ const optionsOf = (section: string) => `${section}-when`;
 const pathId = (path: string) =>
   path.startsWith(ANSWERS) ? path.slice(ANSWERS.length) : encodeURIComponent(path);
 /** Something said in `document` about the question at `path`. */
-const besides = (document: string, path: string, what: "grid" | "files" | "marks" | "right") =>
-  `${document}#${pathId(path)}-${what}`;
+const besides = (
+  document: string,
+  path: string,
+  what: "grid" | "files" | "marks" | "right" | "picture" | "choices",
+) => `${document}#${pathId(path)}-${what}`;
+const topOf = (shape: string) => `${documentOf(shape)}#picture`;
 const quizOf = (shape: string) => `${documentOf(shape)}#quiz`;
 const markingOf = (shape: string) => `${documentOf(shape)}#marking`;
 /** Parts and answers are named by number, which is the order they were written in. */
@@ -243,8 +294,15 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
       addRightAnswers(dataset, documentOf(form.shape), form);
     }
   }
-  for (const { path, label, rows, files, marks } of form.fields) {
-    const name = (what: "grid" | "files" | "marks") => besides(documentOf(form.shape), path, what);
+  const show = (name: string, about: string, picture: Picture) => {
+    const shown = new Shown(name, dataset, DataFactory);
+    shown.picture = picture;
+    shown.about = about;
+  };
+  if (form.picture) show(topOf(form.shape), form.shape, form.picture);
+  for (const { path, label, rows, files, marks, picture, shuffle } of form.fields) {
+    const name = (what: "grid" | "files" | "marks" | "picture" | "choices") =>
+      besides(documentOf(form.shape), path, what);
     if (rows) {
       const grid = new Grid(name("grid"), dataset, DataFactory);
       grid.asGroup();
@@ -255,6 +313,8 @@ export function addExtras(dataset: DatasetCore, form: FormModel): void {
         grid.parts.add(row);
       }
     }
+    if (picture) show(name("picture"), path, picture);
+    if (shuffle) new Choices(name("choices"), dataset, DataFactory).shuffle();
     if (files) new Sample(name("files"), dataset, DataFactory).format = fileKinds[files].accept;
     if (form.quiz && marks !== undefined) {
       const worth = new Worth(name("marks"), dataset, DataFactory);
@@ -293,6 +353,10 @@ export interface Extras {
   files: Map<string, FileKind>;
   marks: Map<string, number>;
   right: Map<string, string[]>;
+  pictures: Map<string, Picture>;
+  shuffled?: Set<string>;
+  /** The one at the top of the form. */
+  picture?: Picture;
 }
 export function readExtras(
   dataset: DatasetCore,
@@ -329,8 +393,20 @@ export function readExtras(
   const grids: Extras["grids"] = new Map();
   const files: Extras["files"] = new Map();
   const marks: Extras["marks"] = new Map();
+  const pictures: Extras["pictures"] = new Map();
+  const shuffled = new Set<string>();
+  const shown = (name: string) => attempt(() => new Shown(name, dataset, DataFactory).picture);
   for (const path of paths) {
     const base = path.replace(/-row-[\w-]+$/, "");
+    // A grid's picture is beside the grid, not beside each of its rows.
+    for (const at of new Set([path, base])) {
+      const picture = pictures.has(at) ? undefined : shown(besides(document, at, "picture"));
+      if (picture) pictures.set(at, picture);
+      if (
+        attempt(() => new Choices(besides(document, at, "choices"), dataset, DataFactory).unordered)
+      )
+        shuffled.add(at);
+    }
     if (base !== path && !grids.has(base)) {
       const grid = new Grid(besides(document, base, "grid"), dataset, DataFactory);
       const parts = [...grid.parts];
@@ -355,15 +431,19 @@ export function readExtras(
   const quiz = typed(quizOf(shape), "Quiz")
     ? { shown: typed(markingOf(shape), "AssessAction") }
     : undefined;
+  const picture = shown(topOf(shape));
   return {
     ...(thanks?.trim() ? { thanks: thanks.slice(0, MAX_WORDS) } : {}),
     ...(closes && /^\d{4}-\d{2}-\d{2}$/.test(closes) ? { closes } : {}),
     ...(deleted ? { deleted } : {}),
     ...(quiz ? { quiz } : {}),
+    ...(picture ? { picture } : {}),
     when,
     grids,
     files,
     marks,
+    pictures,
+    ...(shuffled.size ? { shuffled } : {}),
     right: quiz?.shown ? readRightAnswers(dataset, document, paths) : new Map(),
   };
 }

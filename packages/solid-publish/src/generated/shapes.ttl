@@ -21,20 +21,38 @@ shapes:055fc2f05d0b0f1a06d7e28b48fda42912c5787045fb356b29917f21a062431b-WebSite-
     sh:minCount 1;
     sh:name "created";
     sh:path dct:created.
+shapes:1292a4ca7937d285222480a0182fe625f09cd6a3188759a45b50a6c570738615-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "teal";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:5935b5abc1614e8e30ffebd04d9fc254f537fc1dd46e49a4e16751ac12896ec4-n4.
 shapes:1457b418bb9ec9b12f539247a9784298bd96aee7339440f45809dbeb27a0960d-WebPage-creativeWorkStatus sh:datatype xsd:string;
-    sh:in shapes:8bc4ccaa09999ae3c61a61f0a2a1976075beb71ec407164dbe325186407988f8-n4;
+    sh:in shapes:92a1931fed72659f1431e97d6c11f06577ca35d644383b2eca1713dd502b8a7e-n8;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "status";
     sh:path schema:creativeWorkStatus.
-shapes:2f461857bd934935736d6dbe1941b515990b79aff70e688b796d5a60a763aba2-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "page";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f961d2ee7f47ba9900bb0326e98871adcc04b609677eb5b0593d230ded787eec-n3.
+shapes:2fc10b059e7d520151e659c4b0cb4dd7f54ba54b551795f6ff75b4f5a4ce4332-WebSite-dateDeleted sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "deleted";
+    sh:path schema:dateDeleted.
+shapes:317acaa62ca48c95407e399a059251c05a84e8625ce74a4c9c122a64723d4e9e-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "green";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:1292a4ca7937d285222480a0182fe625f09cd6a3188759a45b50a6c570738615-n2.
+shapes:35317577b6cdfe150784129b8ede8a0988b866d77a3fffaf6fca7da21922369c-SiteLook-footerLinks sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "footerLinks";
+    sh:path pub:footerLinks.
 shapes:458c6ec4778cc9f427b30ab32d2edabb59b8ba6c53382e01fffeb7d9029e0aae-WebPage-headline sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "title";
     sh:path schema:headline;
     sh:pattern "\\S".
+shapes:4bbdef02b026b100d65312c10c07bceaffd0c85191df1ce744cdb24d814732aa-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "paper";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:541782bee7e65cd603f5aff25a0c114d5e50a34a09b2317a3adbf3fd5eac8d4e-n9.
+shapes:541782bee7e65cd603f5aff25a0c114d5e50a34a09b2317a3adbf3fd5eac8d4e-n9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "journal";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:8e1decd036e090cbd01e67c30385ef685e0f1c93293ed7756d3fa63428d8cab3-n6.
+shapes:5863d441561191f893721a8592df7aa873231cd9f66a60b7b1c21e56e5e54dc6-n13 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "red";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a267c39a86ee0dd90a6b7c45efcc6dd9c6b19618abfb3718e4a5aed39eea4d58-n0.
+shapes:5935b5abc1614e8e30ffebd04d9fc254f537fc1dd46e49a4e16751ac12896ec4-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "blue";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:8f9cb1f4d1adb1d5713cc4bb2bbc3b3dd0489a8585065e459780ee01bfde0792-n12.
 shapes:5a1107ca9b8a1fb7ba47179109e328c561384c415357209998615b1e4a13a18c-WebPage-text sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -46,7 +64,7 @@ shapes:66d8716be7eb3b994e91445c444335ae910f1521ec9bf0337cd1af0958f77188-WebSite-
     sh:path schema:url;
     sh:pattern "^https?://".
 shapes:67325e026d2f24cd4608ba1b6dceb6989a2fad861fe91350fc3bb5a5e3dfbd93-WebPage-genre sh:datatype xsd:string;
-    sh:in shapes:2f461857bd934935736d6dbe1941b515990b79aff70e688b796d5a60a763aba2-n5;
+    sh:in shapes:9e63eb69c22c6589203ecddde05f310fdd057e12ff54f6997a5d45863e97cc61-n7;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "kind";
@@ -60,6 +78,12 @@ shapes:785a42006e2b1cd317ab54a88165ea71afda1aa4b42965bac28e692a24ddd996-WebPage-
     sh:minCount 1;
     sh:name "modified";
     sh:path schema:dateModified.
+shapes:7a132e8d85976fa3a72b91c3c9c8d77890d65e6ab2dd62502aa1793c0a875fa4-WebPage-dateDeleted sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:name "deleted";
+    sh:path schema:dateDeleted.
+shapes:7a7aef22fa78453caec0eaaa195380aa2fa6dcc3746140e3d12b39adbcbee118-n10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "published";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:7b306b2aa2c81321a265d1bc97a12626294151a5159123a24b818eb194888b84-WebSite-name sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
@@ -71,58 +95,80 @@ shapes:80468281452a0720d0bd7ad037e0855436ba9cc9797ab8880798e6bd823c56b4-WebPage-
     sh:minCount 1;
     sh:name "summary";
     sh:path schema:abstract.
-shapes:8bc4ccaa09999ae3c61a61f0a2a1976075beb71ec407164dbe325186407988f8-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "draft";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f34448b65ebc65315f40994f70b338f31d76834f3a64980de142384af27f3a2a-n2.
+shapes:8b048a14c2640f8028f9f3d90bf942ab183eccfd8315b93dfed0b3343b98ca56-n11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "grey";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:8e1decd036e090cbd01e67c30385ef685e0f1c93293ed7756d3fa63428d8cab3-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "garden";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:8f9cb1f4d1adb1d5713cc4bb2bbc3b3dd0489a8585065e459780ee01bfde0792-n12 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "purple";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:a9a7b20ec48cc144fea2832716c427d593744e4be14b2100359b0c7ea48f3af5-n3.
+shapes:92a1931fed72659f1431e97d6c11f06577ca35d644383b2eca1713dd502b8a7e-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "draft";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:7a7aef22fa78453caec0eaaa195380aa2fa6dcc3746140e3d12b39adbcbee118-n10.
 shapes:9944fe123d428f380f9503feb7b489ed3c7b56bb3e9470c9c67993897ed01019-WebPage-position sh:datatype xsd:integer;
     sh:maxCount 1;
     sh:minCount 1;
     sh:minInclusive 0;
     sh:name "position";
     sh:path schema:position.
+shapes:9e63eb69c22c6589203ecddde05f310fdd057e12ff54f6997a5d45863e97cc61-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "page";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:cceb3a9613221bce0600dcab2def97aafd73218f930029c6904e91bc22d48c70-n14.
+shapes:SiteLookShape a sh:NodeShape;
+    sh:property shapes:35317577b6cdfe150784129b8ede8a0988b866d77a3fffaf6fca7da21922369c-SiteLook-footerLinks, shapes:b534122a351b88ee095ed1f68ec87c199c93a6ae1f1465a9a3ce80b56b2e9c78-SiteLook-image, shapes:d70639b3b56a3577b2e8dc6aeed740fe978a829065635b6a94edb56fff49c7ee-SiteLook-accent, shapes:dae10dc5e47f256c85ae0108c82bd0b078a7fb5c8e04c7897fa430922ed425d3-SiteLook-modified;
+    sh:targetClass pub:SiteLook.
 shapes:WebPageShape a sh:NodeShape;
-    sh:property shapes:0441f2a970c2d36837165affe70fde857a9835e4d4a520ce6a9c130f4992a1e5-WebPage-image, shapes:05365f2b645cb25f2ca53af32aabbea46e6de868c8987d0da7fedf46a3bc1d44-WebPage-slug, shapes:1457b418bb9ec9b12f539247a9784298bd96aee7339440f45809dbeb27a0960d-WebPage-creativeWorkStatus, shapes:458c6ec4778cc9f427b30ab32d2edabb59b8ba6c53382e01fffeb7d9029e0aae-WebPage-headline, shapes:5a1107ca9b8a1fb7ba47179109e328c561384c415357209998615b1e4a13a18c-WebPage-text, shapes:67325e026d2f24cd4608ba1b6dceb6989a2fad861fe91350fc3bb5a5e3dfbd93-WebPage-genre, shapes:700e10640eb8789714f00847acb3a2b5f4b9618db3c19204a3c65841d35fb39f-WebPage-datePublished, shapes:785a42006e2b1cd317ab54a88165ea71afda1aa4b42965bac28e692a24ddd996-WebPage-dateModified, shapes:80468281452a0720d0bd7ad037e0855436ba9cc9797ab8880798e6bd823c56b4-WebPage-abstract, shapes:9944fe123d428f380f9503feb7b489ed3c7b56bb3e9470c9c67993897ed01019-WebPage-position, shapes:af3896309b49ddcb1f2d2cfa3ae275955965f38951a7224c9d0cd2c9b0cec406-WebPage-keywords;
+    sh:property shapes:0441f2a970c2d36837165affe70fde857a9835e4d4a520ce6a9c130f4992a1e5-WebPage-image, shapes:05365f2b645cb25f2ca53af32aabbea46e6de868c8987d0da7fedf46a3bc1d44-WebPage-slug, shapes:1457b418bb9ec9b12f539247a9784298bd96aee7339440f45809dbeb27a0960d-WebPage-creativeWorkStatus, shapes:458c6ec4778cc9f427b30ab32d2edabb59b8ba6c53382e01fffeb7d9029e0aae-WebPage-headline, shapes:5a1107ca9b8a1fb7ba47179109e328c561384c415357209998615b1e4a13a18c-WebPage-text, shapes:67325e026d2f24cd4608ba1b6dceb6989a2fad861fe91350fc3bb5a5e3dfbd93-WebPage-genre, shapes:700e10640eb8789714f00847acb3a2b5f4b9618db3c19204a3c65841d35fb39f-WebPage-datePublished, shapes:785a42006e2b1cd317ab54a88165ea71afda1aa4b42965bac28e692a24ddd996-WebPage-dateModified, shapes:7a132e8d85976fa3a72b91c3c9c8d77890d65e6ab2dd62502aa1793c0a875fa4-WebPage-dateDeleted, shapes:80468281452a0720d0bd7ad037e0855436ba9cc9797ab8880798e6bd823c56b4-WebPage-abstract, shapes:9944fe123d428f380f9503feb7b489ed3c7b56bb3e9470c9c67993897ed01019-WebPage-position, shapes:af3896309b49ddcb1f2d2cfa3ae275955965f38951a7224c9d0cd2c9b0cec406-WebPage-keywords;
     sh:targetClass schema:WebPage.
 shapes:WebSiteShape a sh:NodeShape;
-    sh:property shapes:055fc2f05d0b0f1a06d7e28b48fda42912c5787045fb356b29917f21a062431b-WebSite-created, shapes:66d8716be7eb3b994e91445c444335ae910f1521ec9bf0337cd1af0958f77188-WebSite-url, shapes:7b306b2aa2c81321a265d1bc97a12626294151a5159123a24b818eb194888b84-WebSite-name, shapes:a21256ce348c3c4fb7d6bc14a570211be2daeb51b2adc972af215e088ef58668-WebSite-modified, shapes:a3297ce7c50baa84c95f77671cc68ee48c900180e4a475cfdb4ceaca1b59e789-WebSite-inLanguage, shapes:c6839346d015b3cc290ed680b25586f369feb470d21bf9779b18b3f56b72d360-WebSite-author, shapes:d45493ad6f9d9e260423ff542534a9f8bfc769a001dc6d0c7208fefaf045a3c6-WebSite-theme, shapes:f9a19b845f1d9d598616d364dc7754953cfbe0fc2ac84c7e5464a7cd01dce76c-WebSite-description;
+    sh:property shapes:055fc2f05d0b0f1a06d7e28b48fda42912c5787045fb356b29917f21a062431b-WebSite-created, shapes:2fc10b059e7d520151e659c4b0cb4dd7f54ba54b551795f6ff75b4f5a4ce4332-WebSite-dateDeleted, shapes:66d8716be7eb3b994e91445c444335ae910f1521ec9bf0337cd1af0958f77188-WebSite-url, shapes:7b306b2aa2c81321a265d1bc97a12626294151a5159123a24b818eb194888b84-WebSite-name, shapes:a21256ce348c3c4fb7d6bc14a570211be2daeb51b2adc972af215e088ef58668-WebSite-modified, shapes:a3297ce7c50baa84c95f77671cc68ee48c900180e4a475cfdb4ceaca1b59e789-WebSite-inLanguage, shapes:c6839346d015b3cc290ed680b25586f369feb470d21bf9779b18b3f56b72d360-WebSite-author, shapes:d45493ad6f9d9e260423ff542534a9f8bfc769a001dc6d0c7208fefaf045a3c6-WebSite-theme, shapes:f9a19b845f1d9d598616d364dc7754953cfbe0fc2ac84c7e5464a7cd01dce76c-WebSite-description;
     sh:targetClass schema:WebSite.
 shapes:a21256ce348c3c4fb7d6bc14a570211be2daeb51b2adc972af215e088ef58668-WebSite-modified sh:datatype xsd:dateTime;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "modified";
     sh:path dct:modified.
+shapes:a267c39a86ee0dd90a6b7c45efcc6dd9c6b19618abfb3718e4a5aed39eea4d58-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "orange";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:317acaa62ca48c95407e399a059251c05a84e8625ce74a4c9c122a64723d4e9e-n5.
 shapes:a3297ce7c50baa84c95f77671cc68ee48c900180e4a475cfdb4ceaca1b59e789-WebSite-inLanguage sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "inLanguage";
     sh:path schema:inLanguage;
     sh:pattern "\\S".
+shapes:a9a7b20ec48cc144fea2832716c427d593744e4be14b2100359b0c7ea48f3af5-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "pink";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:8b048a14c2640f8028f9f3d90bf942ab183eccfd8315b93dfed0b3343b98ca56-n11.
 shapes:af3896309b49ddcb1f2d2cfa3ae275955965f38951a7224c9d0cd2c9b0cec406-WebPage-keywords sh:datatype xsd:string;
     sh:name "keywords";
     sh:path schema:keywords.
-shapes:b39ad6bc6d330885bcfddf36233a6451429b21f10e937d50db5e69926499beff-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "garden";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:b534122a351b88ee095ed1f68ec87c199c93a6ae1f1465a9a3ce80b56b2e9c78-SiteLook-image sh:maxCount 1;
+    sh:name "picture";
+    sh:nodeKind sh:IRI;
+    sh:path schema:image;
+    sh:pattern "^https?://".
 shapes:c6839346d015b3cc290ed680b25586f369feb470d21bf9779b18b3f56b72d360-WebSite-author sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "author";
     sh:path schema:author;
     sh:pattern "\\S".
-shapes:d42574b46255e60ae67b25d17ac776594fa0395e6c5c0c4080f40ff9809b7715-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "journal";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:b39ad6bc6d330885bcfddf36233a6451429b21f10e937d50db5e69926499beff-n0.
+shapes:cceb3a9613221bce0600dcab2def97aafd73218f930029c6904e91bc22d48c70-n14 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "post";
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
 shapes:d45493ad6f9d9e260423ff542534a9f8bfc769a001dc6d0c7208fefaf045a3c6-WebSite-theme sh:datatype xsd:string;
-    sh:in shapes:fedbca822d26e2728012abe3ef92358416fd43e5ce18c9bedb7014b622e5858d-n1;
+    sh:in shapes:4bbdef02b026b100d65312c10c07bceaffd0c85191df1ce744cdb24d814732aa-n1;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "theme";
     sh:path pub:theme.
-shapes:f34448b65ebc65315f40994f70b338f31d76834f3a64980de142384af27f3a2a-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "published";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:f961d2ee7f47ba9900bb0326e98871adcc04b609677eb5b0593d230ded787eec-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "post";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:d70639b3b56a3577b2e8dc6aeed740fe978a829065635b6a94edb56fff49c7ee-SiteLook-accent sh:datatype xsd:string;
+    sh:in shapes:5863d441561191f893721a8592df7aa873231cd9f66a60b7b1c21e56e5e54dc6-n13;
+    sh:maxCount 1;
+    sh:name "accent";
+    sh:path pub:accent.
+shapes:dae10dc5e47f256c85ae0108c82bd0b078a7fb5c8e04c7897fa430922ed425d3-SiteLook-modified sh:datatype xsd:dateTime;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "modified";
+    sh:path dct:modified.
 shapes:f9a19b845f1d9d598616d364dc7754953cfbe0fc2ac84c7e5464a7cd01dce76c-WebSite-description sh:datatype xsd:string;
     sh:maxCount 1;
     sh:minCount 1;
     sh:name "description";
     sh:path schema:description.
-shapes:fedbca822d26e2728012abe3ef92358416fd43e5ce18c9bedb7014b622e5858d-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "paper";
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:d42574b46255e60ae67b25d17ac776594fa0395e6c5c0c4080f40ff9809b7715-n6.

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { openPublishRepository } from "@jeswr/solid-publish";
 import { toast } from "@jeswr/suite-ui";
 import { lendFirstLoad } from "@/lib/lend-first-load";
@@ -10,6 +11,7 @@ import { ensureSample } from "../../demo/sample";
 export async function connectPublish(session: PodSession) {
   const opened = await openPublishRepository(session.fetch, session.storageUrl, session.webId, {
     protocol: "solid",
+    keepVersions: true,
     onWarning: (message) => toast.warning(message),
   });
   const { store: repository, take } = lendFirstLoad(opened, "listSites");

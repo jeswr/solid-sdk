@@ -416,7 +416,7 @@ describe("pod source, Type Index and public artifacts", () => {
       ifMatch: version.etag as string,
       contentType: "text/turtle",
     });
-    expect(await repo.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
+    expect(await repo.listSites()).toEqual({ items: [], trash: [], invalid: [{ url: site.url }] });
   });
   it("refuses unsupported protocols and unavailable/changed access controls without source content", async () => {
     expect(() =>
@@ -452,7 +452,11 @@ describe("pod source, Type Index and public artifacts", () => {
     );
     const repo = publishRepository(pod.storage, pod.fetch, owner);
     const site = await repo.createSite("field", siteData);
-    expect(await noVersions.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
+    expect(await noVersions.listSites()).toEqual({
+      items: [],
+      trash: [],
+      invalid: [{ url: site.url }],
+    });
     const weakVersions = publishRepository(
       pod.wrap({
         readRdf: async (url, options) => ({
@@ -463,8 +467,12 @@ describe("pod source, Type Index and public artifacts", () => {
       pod.fetch,
       owner,
     );
-    expect(await weakVersions.listSites()).toEqual({ items: [], invalid: [{ url: site.url }] });
-    await expect(repo.listPages(site)).resolves.toEqual({ items: [], invalid: [] });
+    expect(await weakVersions.listSites()).toEqual({
+      items: [],
+      trash: [],
+      invalid: [{ url: site.url }],
+    });
+    await expect(repo.listPages(site)).resolves.toEqual({ items: [], trash: [], invalid: [] });
     await pod.storage.create(`${root}publish/`, "ignored", {
       name: "not-a-site.txt",
       contentType: "text/plain",

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { containerExists } from "@/lib/existing-container";
@@ -33,13 +34,21 @@ function privateFolders(session: PodSession) {
     return { url, created: response.ok };
   };
 }
-async function openStorage(session: PodSession): Promise<StorageClient> {
+export type FormReaderSession = Pick<PodSession, "mode" | "storageUrl" | "webId" | "fetch">;
+async function openStorage(session: FormReaderSession): Promise<StorageClient> {
   const { storage } = await createPodClient({
     fetch: session.fetch,
     storage: session.storageUrl,
     capabilities: await sessionCapabilitiesCache(session),
   });
   return storage;
+}
+
+/** Read-only callers need no setup writes, sample data, or access to quiz keys. */
+export async function formReader(session: FormReaderSession) {
+  const viewed = { ...session, fetch: wacView(session.fetch, session.storageUrl) };
+  const storage = await openStorage(viewed);
+  return { storage, access: createFormAccess(storage, viewed) };
 }
 
 /** One opening per session: a second screen must not see a folder that is still being set up. */
@@ -63,15 +72,13 @@ async function openLibrary(session: PodSession): Promise<FormsLibrary> {
   const ensure = privateFolders(session);
   const { url: formsFolder, created } = await ensure("forms/");
   // On a pod with ACP, its access rules are read and written as Web Access Control.
-  const viewed = { ...session, fetch: wacView(session.fetch, session.storageUrl) };
-  const storage = await openStorage(viewed);
+  const { storage, access } = await formReader(session);
   const store = createFormsStore({
     storage,
     formsFolder,
     copiesFolder: async () => (await ensure("forms/responses/")).url,
     keysFolder: async () => (await ensure("forms/marks/")).url,
   });
-  const access = createFormAccess(storage, viewed);
   if (session.mode === "demo") {
     const { seedForms } = await import("../../demo/sample");
     await seedForms({ storage, store, access, fresh: created });

@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { StorageError } from "@jeswr/storage-client";
 import { answersFolder } from "../form-url";
+import { hasClosed } from "../questions";
 import { type FormAccess, FormAccessError } from "./access";
 import type { FormsLibrary } from "./open-store";
 import { FormChangedError, type StoredForm } from "./store";
@@ -48,22 +50,23 @@ const accessTo = ({ access }: FormsLibrary, { model }: StoredForm): Promise<Acce
 
 /** Open a form again to the people who could answer it before. */
 async function reopen(library: FormsLibrary, form: StoredForm, was?: Access) {
-  if (typeof was === "object" && was.status === "open")
+  if (typeof was !== "object" || was.status !== "open" || hasClosed(form.model)) return;
+  const access = await accessTo(library, form);
+  if (access === "unknown" || access.status !== "closed") return;
+  const current = await library.store.read(form.url).catch(() => undefined);
+  if (current?.etag === form.etag)
     await library.access.open(form.model.shape, was.audience).catch(() => {});
 }
 
-/** Say in the form's own document that it is in the trash, or no longer is. */
-async function mark({ store }: FormsLibrary, form: StoredForm, deleted?: string) {
-  const save = (read: StoredForm) => {
-    const { deleted: _deleted, ...model } = read.model;
-    return store.save(read, deleted ? { ...model, deleted } : model);
-  };
+/** Put it in Trash without replacing a newer edit or restarting the clock on an earlier deletion. */
+async function mark({ store }: FormsLibrary, form: StoredForm, deleted: string) {
+  const save = (read: StoredForm) => store.save(read, { ...read.model, deleted });
   try {
     return await save(form);
   } catch (error) {
     // Changed somewhere else since the list was read. The words there are the ones to keep.
     if (!(error instanceof FormChangedError)) throw error;
-    return save(error.latest);
+    return error.latest.model.deleted ? error.latest : save(error.latest);
   }
 }
 
@@ -86,7 +89,7 @@ export async function trashForm(
     // the trash takes answers again.
     const found = await library.store.read(form.url).catch(() => undefined);
     if (found?.model.deleted) return gone(found);
-    if (found) await reopen(library, found, was);
+    if (found && found.etag === form.etag) await reopen(library, found, was);
     throw error;
   }
 }
@@ -97,9 +100,25 @@ export async function restoreForm(
   form: StoredForm,
   was?: Access,
 ): Promise<Moved> {
-  const stored = await mark(library, form);
-  await reopen(library, stored, was);
-  return { stored, access: await accessTo(library, stored) };
+  const current = form.model.deleted ? form : await library.store.read(form.url);
+  const result = async (stored: StoredForm) => ({
+    stored,
+    access: await accessTo(library, stored),
+  });
+  const { deleted, ...model } = current.model;
+  if (!deleted) return result(current);
+  let stored: StoredForm;
+  try {
+    stored = await library.store.save(current, model);
+  } catch (error) {
+    // Another tab may have restored the form, or only the reply was lost.
+    // Keep its access exactly as found, even for an identical copy of the form.
+    const latest = await library.store.read(form.url).catch(() => undefined);
+    if (latest && !latest.model.deleted) return result(latest);
+    throw error;
+  }
+  if (form.model.deleted) await reopen(library, stored, was);
+  return result(stored);
 }
 
 /**
@@ -115,7 +134,7 @@ export async function eraseForm(
     if (error instanceof StorageError && error.code === "not-found") return undefined;
     throw error;
   });
-  if (!now?.model.deleted) return now;
+  if (!now?.model.deleted || now.model.deleted !== form.model.deleted) return now;
   await close(library, now);
   await library.store.remove(now);
   return undefined;
@@ -135,7 +154,7 @@ export async function eraseExpired(
   const { deleted } = form.model;
   if (!deleted || deleted !== listed.model.deleted) return form;
   const now = await library.store.storageTime(form);
-  if (!now || now < erasedAfter(deleted)) return form;
+  if (!now || !hasExpired(listed, now)) return form;
   going();
   return eraseForm(library, form);
 }

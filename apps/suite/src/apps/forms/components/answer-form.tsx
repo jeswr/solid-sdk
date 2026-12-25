@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -26,6 +27,7 @@ import {
   type FieldDescriptor,
   type FormModel,
   type FormValues,
+  inAnswerOrder,
   offered,
   otherKey,
   questionType,
@@ -34,6 +36,7 @@ import {
 } from "../lib/questions";
 import { marksText } from "../lib/quiz";
 import { FileAnswer } from "./file-answer";
+import { FormPicture, type LoadPicture } from "./form-picture";
 import { GridAnswer } from "./grid-answer";
 
 /** Past this many choices, a menu is easier to use than a list of buttons. */
@@ -173,6 +176,7 @@ function Control({
 
 /** A form as the people answering it see it. The caller keeps what they type. */
 export function AnswerForm({
+  answerId,
   form,
   inputs,
   chosen,
@@ -181,8 +185,11 @@ export function AnswerForm({
   submitLabel,
   disabled = false,
   heading: Heading = "h1",
+  picture,
   children,
 }: {
+  /** The same id follows a draft through a reload. A preview has one of its own. */
+  answerId?: string;
   form: FormModel;
   inputs: Inputs;
   /** The files that answers name, which can't be kept with what is typed. */
@@ -193,10 +200,12 @@ export function AnswerForm({
   submitLabel: string;
   disabled?: boolean;
   heading?: "h1" | "h2";
+  picture: LoadPicture;
   /** Shown between the last questions and the button. */
   children?: ReactNode;
 }) {
   const prefix = useId();
+  const [order] = useState(() => answerId ?? crypto.randomUUID());
   const [found, setFound] = useState<Record<string, string>>({});
   const [at, setAt] = useState(0);
   /** What to put the cursor in after the next change of page: a question, or the page itself. */
@@ -240,6 +249,7 @@ export function AnswerForm({
     setAt(next);
   };
   const question = (field: FieldDescriptor) => {
+    const shown = inAnswerOrder(field, order);
     const id = idOf(field);
     const type = questionType(field);
     const grouped =
@@ -301,8 +311,9 @@ export function AnswerForm({
             {field.description}
           </p>
         )}
+        {field.picture && <FormPicture picture={field.picture} load={picture} />}
         {field.rows ? (
-          <GridAnswer {...about} field={field} inputs={inputs} change={answers} />
+          <GridAnswer {...about} field={shown} inputs={inputs} change={answers} />
         ) : field.files ? (
           <FileAnswer
             {...about}
@@ -314,7 +325,7 @@ export function AnswerForm({
         ) : (
           <Control
             {...about}
-            field={field}
+            field={shown}
             value={given}
             change={(value) => answer(field.key, value)}
             own={
@@ -376,6 +387,7 @@ export function AnswerForm({
           : {})}
       >
         <header className="fm-answer-head">
+          {place === 0 && form.picture && <FormPicture picture={form.picture} load={picture} />}
           <Heading>{form.label ?? "Untitled form"}</Heading>
           {place === 0 && form.description && <p className="fm-description">{form.description}</p>}
           {required && (

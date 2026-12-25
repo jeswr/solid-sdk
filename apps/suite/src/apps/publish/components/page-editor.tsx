@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   homePage,
@@ -54,8 +55,9 @@ import { type Autosave, createAutosave, type SaveState } from "../state/autosave
 import { usePublish } from "../state/publish-context";
 import { BodyEditor, type BodyEditorHandle } from "./body-editor";
 import { Confirm, type Question, questions } from "./confirm";
-import { deleteDraft } from "./delete-draft";
+import { deletePage } from "./deleting";
 import { PageDetails } from "./page-details";
+import { PageHistory } from "./page-history";
 import { goTo } from "./place";
 import { preparePicture } from "./prepare-picture";
 import { rememberPicture } from "./private-pictures";
@@ -126,6 +128,8 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const [conflict, setConflict] = useState(start.conflict);
   const [details, setDetails] = useState(false);
   const [preview, setPreview] = useState<PageData[]>();
+  const [history, setHistory] = useState<StoredPage>();
+  const moreButton = useRef<HTMLButtonElement>(null);
   const [publishing, setPublishing] = useState<"ask" | "working" | "done">();
   const [question, setQuestion] = useState<Question>();
   const [untitled, setUntitled] = useState(false);
@@ -326,6 +330,63 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
       });
     else setPublishing("done");
   }
+  async function openHistory() {
+    const saved = await autosave.current?.flush();
+    const latest = current();
+    if (
+      !saved ||
+      !latest ||
+      changedElsewhere() ||
+      working(latest).slug !== now.current.draft.slug
+    ) {
+      toast.error("Save the current draft before opening version history.");
+      return;
+    }
+    setHistory(latest);
+  }
+  async function restoreVersion(version: PageData) {
+    const latest = current();
+    if (
+      !online ||
+      !history ||
+      !latest ||
+      changedElsewhere() ||
+      latest.etag !== history.etag ||
+      latest.changes?.etag !== history.changes?.etag
+    )
+      return false;
+    // Bring back the writing and pictures. The public address, publication
+    // date, kind of page and place in the menu stay as the author left them.
+    const from = working(latest);
+    const { image: _image, keywords: _keywords, ...currentPage } = from;
+    const { title, body, summary, image, keywords } = version;
+    const saved = await workspace.savePage(
+      site.url,
+      url,
+      {
+        ...currentPage,
+        title,
+        body,
+        summary,
+        ...(image !== undefined && { image }),
+        ...(keywords !== undefined && { keywords }),
+        status: "draft",
+        modified: versionTime(from),
+      },
+      "draft",
+    );
+    const after = current();
+    if (!saved || !after) {
+      changedElsewhere();
+      return false;
+    }
+    show(working(after), stamp(after));
+    setHistory(undefined);
+    toast.success("Restored as a draft", {
+      description: "Your previous version is in version history.",
+    });
+    return true;
+  }
   /** The page as it is written now, on the site as it is. */
   function openPreview() {
     const words = { ...draft, title: draft.title || UNTITLED[page.kind] };
@@ -346,18 +407,13 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     toast.success("Your changes were dropped.");
   }
   async function remove() {
-    // This device keeps its copy of the last words until the page is really gone.
-    autosave.current?.settle();
-    goTo({ site: siteKey }, "replace");
+    // The last words go to Trash with the page. Without them nothing is deleted, unless another
+    // version was saved elsewhere: then this device keeps its own for when the page comes back.
+    const saved = await autosave.current?.flush();
+    if (!saved && !now.current.conflict) return;
     const last = current();
-    const gone =
-      !last ||
-      // Either lets a save already on its way finish first, or it would find its page gone.
-      (last.data.status === "draft"
-        ? await deleteDraft(workspace, site.url, last)
-        : await workspace.deletePage(site.url, url));
-    if (last?.data.status === "published" && gone) toast.success(`Deleted “${last.data.title}”`);
-    if (gone) forgetDraft(deviceStorage(), key);
+    goTo({ site: siteKey }, "replace");
+    if (last) await deletePage(workspace, site.url, last);
   }
 
   const status = conflict
@@ -426,12 +482,18 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
           </IconButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <IconButton variant="ghost" label="More">
+              <IconButton ref={moreButton} variant="ghost" label="More">
                 <Ellipsis size={18} aria-hidden="true" />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => openPreview()}>Preview</DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!online || conflict || !exists}
+                onSelect={() => void openHistory()}
+              >
+                Version history
+              </DropdownMenuItem>
               {published && (
                 <>
                   {session.mode !== "demo" && (
@@ -471,11 +533,7 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
               <DropdownMenuItem
                 variant="destructive"
                 disabled={!online}
-                onSelect={() =>
-                  published
-                    ? setQuestion(questions.deletePublished(page.title, () => void remove()))
-                    : void remove()
-                }
+                onSelect={() => void remove()}
               >
                 Delete
               </DropdownMenuItem>
@@ -573,12 +631,21 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
         />
       </div>
       <Confirm question={question} close={() => setQuestion(undefined)} />
+      {history && (
+        <PageHistory
+          site={site}
+          page={history}
+          close={() => setHistory(undefined)}
+          returnFocus={() => moreButton.current?.focus()}
+          restore={restoreVersion}
+        />
+      )}
       <PreviewDialog
         open={preview !== undefined}
         onClose={() => setPreview(undefined)}
         siteUrl={site.url}
         publicUrl={root}
-        site={site.data}
+        site={{ ...site.data, look: site.look?.data }}
         pages={preview ?? []}
         start={preview?.at(-1)?.slug ?? page.slug}
         note="Only you can see this. It is how the page will look once published."
@@ -640,8 +707,10 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
               </ul>
               {closed && (
                 <p className="pub-notice">
-                  This site was made private outside Publish. Publishing opens it again, with every
-                  page that was on it.
+                  {site.data.publicUrl
+                    ? "This site was made private outside Publish. "
+                    : "Nobody else can read this site now. "}
+                  Publishing opens it again, with every page that was on it.
                 </p>
               )}
               <p className="pub-muted">

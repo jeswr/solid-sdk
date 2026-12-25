@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 
 // The kind a browser has: jsdom's own can't be sent.
@@ -417,6 +418,66 @@ describe("quizzes", () => {
     const { key: _old, ...before } = again;
     expect(rightAnswers(first((await store.save(before, change("Mary"))).model))).toEqual(["Mary"]);
   });
+  it.each([
+    false,
+    true,
+  ])("checks private answers before turning a quiz off, including on exit (%s)", async (leaving) => {
+    const { store, pod } = await setup();
+    const made = await store.create({
+      ...form(["text", "Colour?", { right: ["Red"] }]),
+      quiz: { shown: false },
+    });
+    const current = await store.save(made, {
+      ...made.model,
+      fields: [withRight(first(made.model), ["Green"])],
+    });
+    const stale = { ...made, etag: current.etag };
+    const key = made.url.replace("/forms/", "/forms/marks/");
+    const saved = await (await pod.fetch(key)).text();
+    const { quiz: _quiz, ...off } = made.model;
+    await expect(store.save(stale, off, leaving)).rejects.toBeInstanceOf(FormChangedError);
+    expect(await (await pod.fetch(key)).text()).toBe(saved);
+    const retained = await store.read(made.url);
+    expect(retained.model.quiz).toEqual({ shown: false });
+    expect(rightAnswers(first(retained.model))).toEqual(["Green"]);
+  });
+
+  it("keeps a private answer another tab has already set for the same question", async () => {
+    const { store } = await setup();
+    const made = await store.create({
+      ...form(["text", "Colour?", { right: ["Red"] }]),
+      quiz: { shown: false },
+    });
+    const change = (right: string) => ({
+      ...made.model,
+      fields: [withRight(first(made.model), [right])],
+    });
+    const current = await store.save(made, change("Blue"));
+    // The public form is identical. An old tab doesn't know the version of the answer key.
+    const { key: _key, ...before } = made;
+    await expect(
+      store.save({ ...before, etag: current.etag }, change("Green")),
+    ).rejects.toBeInstanceOf(FormChangedError);
+    expect(rightAnswers(first((await store.read(made.url)).model))).toEqual(["Blue"]);
+  });
+
+  it("checks for newer private answers before sending marks to people", async () => {
+    const { store, pod } = await setup();
+    const made = await store.create({
+      ...form(["text", "Colour?", { right: ["Red"] }]),
+      quiz: { shown: false },
+    });
+    const current = await store.save(made, {
+      ...made.model,
+      fields: [withRight(first(made.model), ["Green"])],
+    });
+    const stale = { ...made, etag: current.etag };
+    await expect(
+      store.save(stale, { ...made.model, quiz: { shown: true } }),
+    ).rejects.toBeInstanceOf(FormChangedError);
+    expect(await (await pod.fetch(made.url)).text()).not.toMatch(/acceptedAnswer|Red|Green/);
+  });
+
   it("say so when the right answers can't be read or saved", async () => {
     const { store, pod } = await setup();
     const made = await store.create({
@@ -787,4 +848,140 @@ it("makes every kind of question with what it needs", () => {
   expect(newQuestion("1", "ticks")).toMatchObject({ kind: "choice", rows: [{ label: "Row 1" }] });
   expect(newQuestion("1", "ticks")).not.toHaveProperty("maxCount");
   expect(newQuestion("1", "file")).toMatchObject({ kind: "iri", files: "any", maxCount: 1 });
+});
+
+it("keeps an existing private key separate from a new quiz using the same address", async () => {
+  const { store, pod } = await setup();
+  const question = (answer: string) => ({
+    ...form(["text", "Colour?", { right: [answer] }]),
+    quiz: { shown: false },
+  });
+  const old = await store.create(question("Red"), "colour");
+  const key = old.url.replace("/forms/", "/forms/marks/");
+  const previous = await (await pod.fetch(key)).text();
+  await pod.fetch(old.url, { method: "DELETE" });
+  await expect(store.create(question("Blue"), "colour")).rejects.toThrow();
+  expect(await (await pod.fetch(key)).text()).toBe(previous);
+  expect(pod.has(old.url)).toBe(false);
+  const real = pod.fetch;
+  vi.spyOn(pod, "fetch").mockImplementation(async (input, init) =>
+    String(input) === key && init?.method === "HEAD"
+      ? new Response(null, { status: 404 })
+      : real(input, init),
+  );
+  await expect(store.create(question("Blue"), "colour")).rejects.toBeInstanceOf(FormChangedError);
+  expect(await (await pod.fetch(key)).text()).toBe(previous);
+});
+
+it("distinguishes a newer, missing and unavailable key while disabling marking", async () => {
+  for (const status of [412, 404, 503]) {
+    const { store, pod } = await setup();
+    const made = await store.create({
+      ...form(["text", "Colour?", { right: ["Red"] }]),
+      quiz: { shown: false },
+    });
+    const real = pod.fetch;
+    const at = made.url.replace("/forms/", "/forms/marks/");
+    const spy = vi
+      .spyOn(pod, "fetch")
+      .mockImplementation(async (input, init) =>
+        String(input) === at && init?.method === "DELETE"
+          ? new Response(null, { status })
+          : real(input, init),
+      );
+    const { quiz: _quiz, ...off } = made.model;
+    const work = store.save(made, off);
+    if (status === 404) expect((await work).model.quiz).toBeUndefined();
+    else
+      await expect(work).rejects.toBeInstanceOf(status === 412 ? FormChangedError : StorageError);
+    spy.mockRestore();
+  }
+});
+
+it("keeps marking private when another device has taken the key away", async () => {
+  const { store, pod } = await setup();
+  const made = await store.create({
+    ...form(["text", "Colour?", { right: ["Blue"] }]),
+    quiz: { shown: false },
+  });
+  const key = made.url.replace("/forms/", "/forms/marks/");
+  await pod.fetch(key, { method: "DELETE" });
+  await expect(store.save(made, { ...made.model, quiz: { shown: true } })).rejects.toBeInstanceOf(
+    FormChangedError,
+  );
+  const { quiz: _quiz, ...off } = made.model;
+  expect((await store.save(made, off)).model.quiz).toBeUndefined();
+});
+
+it("can keep editing after creating a key when the last read was interrupted", async () => {
+  const { store, pod } = await setup();
+  const made = await store.create({ ...form(["text", "Colour?"]), quiz: { shown: false } });
+  const change = (right: string) => ({
+    ...made.model,
+    fields: [withRight(first(made.model), [right])],
+  });
+  const real = pod.fetch;
+  const key = made.url.replace("/forms/", "/forms/marks/");
+  const unavailable = vi
+    .spyOn(pod, "fetch")
+    .mockImplementation(async (input, init) =>
+      String(input) === made.url && (init?.method ?? "GET") === "GET" && pod.has(key)
+        ? new Response(null, { status: 503 })
+        : real(input, init),
+    );
+  await expect(store.save(made, change("Blue"))).rejects.toThrow();
+  unavailable.mockRestore();
+  const latest = await store.save(made, change("Red"));
+  expect(rightAnswers(first(latest.model))).toEqual(["Red"]);
+});
+
+it("leaves private answers in place if the storage refuses the read", async () => {
+  const { store, pod } = await setup();
+  const made = await store.create({
+    ...form(["text", "Colour?", { right: ["Blue"] }]),
+    quiz: { shown: false },
+  });
+  const key = made.url.replace("/forms/", "/forms/marks/");
+  const previous = await (await pod.fetch(key)).text();
+  const real = pod.fetch;
+  const spy = vi
+    .spyOn(pod, "fetch")
+    .mockImplementation(async (input, init) =>
+      String(input) === key && (init?.method ?? "GET") === "GET"
+        ? new Response(null, { status: 403 })
+        : real(input, init),
+    );
+  const { key: _key, ...before } = made;
+  await expect(
+    store.save(before, { ...made.model, fields: [withRight(first(made.model), ["Red"])] }),
+  ).rejects.toThrow();
+  spy.mockRestore();
+  expect(await (await pod.fetch(key)).text()).toBe(previous);
+});
+
+it.each([
+  true,
+  false,
+])("only repairs a damaged answer key after verifying the same file again (%s)", async (recovers) => {
+  const { store, pod } = await setup();
+  const made = await store.create({
+    ...form(["text", "Colour?", { right: ["Blue"] }]),
+    quiz: { shown: true },
+  });
+  const key = made.url.replace("/forms/", "/forms/marks/");
+  const previous = await (await pod.fetch(key)).text();
+  const real = pod.fetch;
+  let reads = 0;
+  const fault = vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
+    if (String(input) === key && (init?.method ?? "GET") === "GET" && (++reads === 1 || !recovers))
+      return new Response(null, { status: 403 });
+    return real(input, init);
+  });
+  const { key: _key, ...before } = made;
+  const edit = { ...made.model, fields: [withRight(first(made.model), ["Red"])] };
+  await expect(store.save(before, edit)).rejects.toBeInstanceOf(
+    recovers ? FormChangedError : StorageError,
+  );
+  fault.mockRestore();
+  expect(await (await pod.fetch(key)).text()).toBe(previous);
 });

@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /**
  * What a post may contain. Every node and mark here has a Markdown spelling, because Markdown is
  * what a page stores; anything else in a page is kept as a block of its own Markdown.
  */
 
+import { linkPresentation, linkTitle } from "@jeswr/solid-publish";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import {
@@ -287,7 +289,18 @@ const Kit = StarterKit.configure({
       // Only what Markdown can say about a link; `rel` and `target` are the published page's job.
       if (extension.name === "link")
         return extension.extend({
-          addAttributes: () => ({ href: { default: null }, title: { default: null } }),
+          addAttributes: () => ({
+            href: { default: null },
+            title: {
+              default: null,
+              parseHTML: (node: HTMLElement) =>
+                linkTitle(node.hasAttribute("data-button"), node.getAttribute("title") ?? ""),
+              renderHTML: (attrs: Record<string, string>) => {
+                const { button, title } = linkPresentation(attrs.title);
+                return { ...(title ? { title } : {}), ...(button ? { "data-button": "" } : {}) };
+              },
+            },
+          }),
         });
       if (extension.name === "doc")
         return extension.extend({ content: "(block | table | columns)+" });

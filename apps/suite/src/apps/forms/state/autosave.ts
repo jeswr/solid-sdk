@@ -26,7 +26,7 @@ function placeOf(before: FormModel, after: FormModel): string | undefined {
     ...after.groups.flatMap((group, at) =>
       group === before.groups[at] || follows(group.when?.question) ? [] : [`section ${group.iri}`],
     ),
-    ...(["label", "description", "thanks", "closes"] as const).filter(
+    ...(["label", "description", "picture", "thanks", "closes"] as const).filter(
       (name) => before[name] !== after[name],
     ),
   ];

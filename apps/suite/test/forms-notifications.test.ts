@@ -1,0 +1,172 @@
+// AUTHORED-BY GPT-6.3 Astra
+// @vitest-environment jsdom
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { answersFolder } from "../src/apps/forms/lib/form-url";
+import { countNew, markSeen, signalAnswers } from "../src/apps/forms/lib/seen";
+import { buildForm } from "../src/apps/forms/lib/templates";
+import { immediateDesktopNotification } from "../src/shell/notifications/digest";
+import { createFormNotificationSource } from "../src/shell/notifications/form-source";
+import { ALICE, BOB, createWacPod, ROOT } from "./forms-pod";
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.215.14", family: 4 }] as never);
+  syncBuiltinESMExports();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
+  localStorage.clear();
+});
+const signal = () => new AbortController().signal;
+async function fixture() {
+  const wac = createWacPod();
+  await wac.ready;
+  const session = wac.session();
+  const source = createFormNotificationSource(session);
+  const library = await openForms(session);
+  const form = await library.store.create(
+    buildForm("https://example.org/new.ttl#form", { label: "Meetup" }, [
+      ["text", "What would you like?"],
+    ]),
+    "ideas",
+  );
+  const { shape } = form.model;
+  await library.access.open(shape, { kind: "anyone" });
+  const folder = answersFolder(shape);
+  const receive = async (name: string) => {
+    const res = await wac.pod.fetch(folder + name, {
+      method: "PUT",
+      body: "Content that must stay private",
+      headers: { "content-type": "text/plain" },
+    });
+    expect(res.ok).toBe(true);
+  };
+  return { ...wac, session, source, library, form, receive, folder };
+}
+it("starts quietly, reads only arrival times and takes the author straight to Answers", async () => {
+  const { source, form, requests, receive, folder, library } = await fixture();
+  await receive("first.ttl");
+  requests.length = 0;
+  expect(await source.list(signal())).toEqual([]);
+  expect(requests).toEqual([]);
+  markSeen(ALICE, form.url, []);
+  await receive("second.ttl");
+  await receive("second-file-00000000-0000-0000-0000-000000000001");
+  requests.length = 0;
+  const [alert] = await source.list(signal());
+  expect(alert).toMatchObject({
+    app: "forms",
+    title: "2 new answers to “Meetup”",
+    href: "/forms?form=ideas.ttl&view=answers",
+    read: false,
+  });
+  expect(JSON.stringify(alert)).not.toContain("Content that");
+  expect(requests.filter(({ url }) => url.startsWith(folder) && url !== folder)).toEqual([]);
+  expect(requests.filter(({ method }) => !["GET", "HEAD", "OPTIONS"].includes(method))).toEqual([]);
+  expect(requests.filter(({ url }) => url.includes("/marks/"))).toEqual([]);
+  if (!alert) throw new Error("Expected one notice");
+  expect(immediateDesktopNotification(alert)).toMatchObject({
+    title: "You have new answers in Forms",
+  });
+  expect(await source.list(signal())).toEqual([alert]);
+  await receive("third.ttl");
+  const [next] = await source.list(signal());
+  expect(next?.id).not.toEqual(alert?.id);
+  expect(next?.title).toBe("3 new answers to “Meetup”");
+  markSeen(ALICE, form.url, await library.store.arrivals(form.model));
+  expect(await source.list(signal())).toEqual([]);
+});
+it("shows new answers even after closing and removes the notice when the form goes to Trash", async () => {
+  const { source, form, receive, library } = await fixture();
+  markSeen(ALICE, form.url, []);
+  await receive("one.ttl");
+  await library.access.close(form.model.shape);
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  await library.store.save(form, { ...form.model, deleted: new Date().toISOString() });
+  expect(await source.list(signal())).toEqual([]);
+});
+it("ignores other accounts and untrusted stored addresses and stops on sign-out", async () => {
+  const { source, requests, form, receive } = await fixture();
+  markSeen(BOB, form.url, []);
+  markSeen(ALICE, "https://bad.example/elsewhere.ttl", []);
+  markSeen(ALICE, `${ROOT}forms/../../elsewhere.ttl`, []);
+  requests.length = 0;
+  expect(await source.list(signal())).toEqual([]);
+  expect(requests).toEqual([]);
+  await receive("answer.ttl");
+  markSeen(ALICE, form.url, []);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(source.list(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(requests).toEqual([]);
+});
+it("refreshes on this device and in other tabs and stops listening when closed", async () => {
+  const { source, form } = await fixture();
+  const refresh = vi.fn();
+  if (!source.subscribe) throw new Error("Expected a subscription");
+  const stop = source.subscribe(refresh);
+  signalAnswers();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  markSeen(ALICE, form.url, []);
+  markSeen(ALICE, form.url, [new Date()]);
+  expect(refresh).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new StorageEvent("storage", { key: `forms:seen:1:${BOB}` }));
+  expect(refresh).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new StorageEvent("storage", { key: `forms:seen:1:${ALICE}` }));
+  expect(refresh).toHaveBeenCalledTimes(3);
+  stop();
+  signalAnswers();
+  expect(refresh).toHaveBeenCalledTimes(3);
+});
+
+it("counts a second answer that arrives in the same storage clock tick", async () => {
+  const { form, source, library, receive } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await receive("one.ttl");
+    const arrived = () => library.store.arrivals(form.model);
+    const initial = await arrived();
+    markSeen(ALICE, form.url, initial);
+    await receive("two.ttl");
+    const next = await arrived();
+    expect(next).toEqual([initial[0], initial[0]]);
+    expect(countNew(ALICE, form.url, next)).toBe(1);
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+    markSeen(ALICE, form.url, next);
+    expect(await source.list(signal())).toEqual([]);
+    const all = await library.store.answers(form.model);
+    expect(all).toMatchObject({ newest: initial[0], newestCount: 2 });
+    await receive("three.ttl");
+    expect(countNew(ALICE, form.url, await arrived())).toBe(1);
+    expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the seen times saved by an earlier tab and counts only later arrivals", () => {
+  const form = `${ROOT}forms/old.ttl`;
+  localStorage.setItem(`forms:seen:1:${ALICE}`, JSON.stringify({ [form]: 1 }));
+  expect(countNew(ALICE, form, [new Date(2), new Date(1), new Date(1)])).toBe(1);
+  markSeen(ALICE, form, [new Date(3), new Date(3)]);
+  markSeen(ALICE, form, [new Date(3)]);
+  expect(countNew(ALICE, form, [new Date(4), new Date(3), new Date(3)])).toBe(1);
+});
+
+it("keeps an empty access check out of arrival notifications", async () => {
+  const { form, source, pod, folder, receive } = await fixture();
+  markSeen(ALICE, form.url, []);
+  const name = `check-${crypto.randomUUID()}.ttl`;
+  await pod.fetch(folder + name, {
+    method: "PUT",
+    body: "",
+    headers: { "content-type": "text/turtle" },
+  });
+  expect(await source.list(signal())).toEqual([]);
+  await receive(name);
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+});

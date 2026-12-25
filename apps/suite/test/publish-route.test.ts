@@ -13,6 +13,7 @@ const read = (query: string) => readPlace(new URLSearchParams(query));
 it("names the open site and page in the address and reads them back", () => {
   for (const place of [
     {},
+    { view: "trash" as const },
     { site: "journal" },
     { site: "journal", page: "abc-1" },
     { site: "journal", page: "abc-1", fresh: "post" as const },
@@ -28,6 +29,7 @@ it("ignores names Publish could not have given", () => {
   expect(read("site=a&page=../../x")).toEqual({ site: "a" });
   expect(read("site=a&page=b&new=site")).toEqual({ site: "a", page: "b" });
   expect(read("page=b")).toEqual({});
+  expect(read("view=other")).toEqual({});
 });
 it("turns names into addresses and back", () => {
   const root = "https://ada.example/pod/";

@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import type { FormAccess } from "../lib/data/access";
 import { restoreForm, trashForm } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
+import { signalAnswers } from "../lib/seen";
 import { type FormEntry, useForms } from "./forms-context";
 
 const nameOf = ({ model }: StoredForm) => `“${model.label ?? "Untitled form"}”`;
@@ -19,6 +21,7 @@ export function useDeleteForm(done: () => void) {
     try {
       const { stored, access } = await restoreForm(library, form, was);
       restore({ ...form, ...stored, access });
+      signalAnswers();
       const name = nameOf(form);
       if (typeof access === "object" && access.status === "open")
         toast.success(`${name} is back`, { description: "People can answer it again." });
@@ -50,6 +53,7 @@ export function useDeleteForm(done: () => void) {
         const { was, ...moved } = await trashForm(library, form);
         const gone = { ...form, ...moved.stored, access: moved.access };
         restore(gone);
+        signalAnswers();
         done();
         toast(`Deleted ${nameOf(form)}`, {
           description: "It is in Trash for 30 days, with its answers.",

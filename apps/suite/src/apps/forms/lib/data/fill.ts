@@ -2,8 +2,9 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createGuardedFetch, readBoundedText, refuseRedirects } from "@jeswr/guarded-fetch";
 import type { PodSession } from "@/lib/session/pod-session";
-import type { ChosenFiles } from "../files";
-import { answersFolder, formDocument, newFileName } from "../form-url";
+import { boundedBlob } from "../../../drive/lib/preview/image-resolver";
+import { type ChosenFiles, MAX_FILE_BYTES, pictureType } from "../files";
+import { answersFolder, formDocument, newFileName, pictureUrl } from "../form-url";
 import { type FormModel, type FormValues, formFrom } from "../questions";
 import { MAX_ANSWER_BYTES, writeAnswer } from "./store";
 
@@ -45,13 +46,18 @@ const FILE_TIMEOUT_MS = 10 * 60_000;
 const webFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, { ...init, credentials: "omit" });
 /** Requests to a stranger's address carry no credentials and never follow a redirect. */
-function visitorFetch(session: PodSession | undefined, timeoutMs = TIMEOUT_MS): typeof fetch {
+function visitorFetch(
+  session: PodSession | undefined,
+  timeoutMs = TIMEOUT_MS,
+  maxBytes = MAX_FORM_BYTES,
+): typeof fetch {
   const guarded = createGuardedFetch({
     fetch: session && "publicFetch" in session ? session.publicFetch : webFetch,
     allowLoopback: process.env.NODE_ENV === "development",
     // This runs in the browser, which looks names up itself and offers no way to pin an address.
     requireDnsPinning: false,
     timeoutMs,
+    maxBytes,
   });
   return (input, init) => guarded(input, { ...init, credentials: "omit", redirect: "error" });
 }
@@ -62,8 +68,9 @@ function transport(
   session: PodSession | undefined,
   route: Route,
   timeoutMs?: number,
+  maxBytes?: number,
 ): typeof fetch {
-  if (route === "visitor") return visitorFetch(session, timeoutMs);
+  if (route === "visitor") return visitorFetch(session, timeoutMs, maxBytes);
   if (!session) throw new FillError("needs-account", 401);
   return refuseRedirects(session.fetch);
 }
@@ -104,6 +111,24 @@ export async function openForm(
   } catch {
     throw new FillError("unreadable");
   }
+}
+
+/**
+ * A picture of a form, for someone answering it. It is asked for beside the form and nowhere else,
+ * the same way the form was, and shown as the kind of picture its name says, whatever arrives.
+ */
+export async function openPicture(
+  form: Pick<FormModel, "shape">,
+  name: string,
+  { route, session }: { route: Route; session: PodSession | undefined },
+): Promise<Blob> {
+  const url = pictureUrl(form.shape, name);
+  const signal = AbortSignal.timeout(FILE_TIMEOUT_MS);
+  const fetch = transport(session, route, FILE_TIMEOUT_MS, MAX_FILE_BYTES);
+  const response = await fetch(url, { signal });
+  const body = response.ok && (await boundedBlob(response, MAX_FILE_BYTES, signal));
+  if (!body) throw new FillError("missing");
+  return new Blob([body], { type: pictureType(name) as string });
 }
 
 /** Kinds of file that a storage keeps as they are. Anything else could be taken for a document. */

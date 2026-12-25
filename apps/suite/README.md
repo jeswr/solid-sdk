@@ -1,8 +1,30 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # Solid Suite
 
 The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm workspace.
+
+## Forms and Publish
+
+- In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.
+  Shuffle choices or grid columns for each answer. Share offers a link, QR code and email.
+  New answers appear in Notifications for forms the account has visited on this device.
+  Opening a notice takes you to Answers. Open in Sheets makes an independent copy.
+- In Publish, select a site and open Settings to change its theme, accent colour, header
+  picture and footer links. Save settings updates an open site. A site made private in
+  Permissions stays closed until you choose to make it public again.
+- In the editor, use Link or Button to add a web address or choose one of your forms that
+  anyone can already answer. More opens Version history. Restoring an earlier version
+  saves a private draft. Update is a separate action.
+- Deleted pages and sites stay in Trash for 30 days. Restore brings back pages as drafts and
+  sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
+  See [the publishing package](../../packages/solid-publish/README.md) for storage, version
+  and access rules.
+
+The browser journeys are `e2e/forms.spec.ts` and `e2e/publish.spec.ts`. Set
+`SUITE_E2E_SHOTS=1` to keep screen captures in `artifacts/screens/forms-publish/` at the
+workspace root. The live counterparts under `e2e/live/` check access as other people.
 
 ## Assistants
 

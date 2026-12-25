@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type Capabilities, useCapabilities } from "@jeswr/suite-ui/sync";
 import {
@@ -33,6 +34,7 @@ import { storyNotifications } from "./demo-story";
 import { accountPreferences, showDesktopNotification } from "./desktop";
 import { immediateDesktopNotification, notifyImmediately } from "./digest";
 import type { StoredDigest } from "./digest-store";
+import { createFormNotificationSource } from "./form-source";
 import { localNotificationSource } from "./local-store";
 import { createPodNotificationSource } from "./pod-source";
 import {
@@ -51,6 +53,7 @@ type AccountPodSource = {
   source: NotificationSource | null;
   agent?: NotificationSource | undefined;
   requests?: NotificationSource | undefined;
+  forms?: NotificationSource | undefined;
 };
 
 /** Reading requests takes much of what answering them does, so it loads with the first listing. */
@@ -129,6 +132,15 @@ function PodNotificationSource({
     onSource({
       key: sessionKey,
       source: pod ?? null,
+      forms:
+        ready && account?.webId && account.storageUrl
+          ? createFormNotificationSource({
+              fetch,
+              webId: account.webId,
+              storageUrl: account.storageUrl,
+              mode: account.kind,
+            })
+          : undefined,
       agent:
         pod && account
           ? {
@@ -256,6 +268,7 @@ function AccountNotifications({
   // Hide the retired source synchronously, before the new producer's effect runs.
   const agentSource = pod?.key === sessionKey ? pod.agent : undefined;
   const podSource = pod?.key === sessionKey ? pod.source : null;
+  const formsSource = pod?.key === sessionKey ? pod.forms : undefined;
   const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
     demo
@@ -270,11 +283,12 @@ function AccountNotifications({
         ...(synthetic ? [synthetic] : []),
         ...(podSource ? [podSource] : []),
         ...(agentSource ? [agentSource] : []),
+        ...(formsSource ? [formsSource] : []),
         ...(requestSource ? [requestSource] : []),
       ],
       decider: decider ?? synthetic,
     };
-  }, [sources, decider, synthetic, accountId, podSource, agentSource, requestSource]);
+  }, [sources, decider, synthetic, accountId, podSource, agentSource, formsSource, requestSource]);
   return (
     <>
       <PodNotificationSource

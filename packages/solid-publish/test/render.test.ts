@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +10,7 @@ import {
   excerpt,
   homePage,
   isSlug,
+  linkTitle,
   pageUrl,
   publicationFingerprint,
   readFingerprint,
@@ -497,4 +499,33 @@ describe("URL slugs", () => {
     expect(uniqueSlug("A title", ["a-title", "a-title-2"])).toBe("a-title-3");
     expect(uniqueSlug("a".repeat(80), ["a".repeat(80)])).toHaveLength(72);
   });
+});
+
+it("renders a button as a safe link with readable text and the site's own accent", () => {
+  expect(linkTitle(true, "Details")).toBe("{.button} Details");
+  expect(linkTitle(true, "")).toBe("{.button}");
+  expect(linkTitle(false, "")).toBeNull();
+  expect(linkTitle(false, "Details")).toBe("Details");
+  const html = renderMarkdown(
+    '[Apply now](https://example.org/apply "{.button}") and [Read more](../more "{.button} Details")',
+    site.publicUrl,
+  );
+  expect(html).toContain('class="button"');
+  expect(html).toContain('href="https://example.org/apply"');
+  expect(html).toContain('rel="noopener noreferrer"');
+  expect(html).toContain('title="Details"');
+  expect(html).not.toContain("{.button}");
+  expect(html).toContain('href="../more"');
+  expect(renderMarkdown('[Apply](javascript:alert "{.button}")', site.publicUrl)).not.toContain(
+    "button",
+  );
+  expect(renderMarkdown('[A](https://example.org "{.button}again")', site.publicUrl)).toContain(
+    'title="{.button}again"',
+  );
+  expect(
+    renderMarkdown(
+      '<a href="https://example.org" class="button" style="visibility:hidden">Plain</a>',
+      site.publicUrl,
+    ),
+  ).not.toContain("class=");
 });

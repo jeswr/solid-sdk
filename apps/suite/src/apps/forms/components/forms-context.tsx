@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   createContext,
@@ -92,7 +93,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       const opened = await openForms(session);
       if (!live) return;
       setLibrary(opened);
-      const { forms, skipped } = await opened.store.list();
+      const { forms, skipped, pictured } = await opened.store.list();
       if (!live) return;
       const newest = forms.sort(
         (a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0),
@@ -132,6 +133,11 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           ),
         }));
       }
+      for (const form of newest) {
+        if (!live) return;
+        // Tried again the next time Forms opens.
+        if (pictured.has(form.url)) await opened.store.tidyPictures(form).catch(() => {});
+      }
       // One that can't be deleted now stays in the trash, and is tried again another time.
       for (const form of newest) {
         if (!live) return;
@@ -146,8 +152,8 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           }));
         };
         const kept = await eraseExpired(opened, form, hide).catch(() =>
-          // Some of it may be gone: it stays out of sight, and is tried again another time.
-          hidden ? undefined : form,
+          // A partial deletion can only be finished. Recheck before offering Restore.
+          hidden ? opened.store.read(form.url).catch(() => undefined) : form,
         );
         // What the person did here in the meantime is newer than a form that was only looked at.
         if (kept && (hidden || !kept.model.deleted)) put(kept);

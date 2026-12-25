@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -46,6 +47,7 @@ import { asked, cellsOf, type FormModel, rightAnswers } from "../lib/questions";
 import { type Scores, score, scores } from "../lib/quiz";
 import { markSeen } from "../lib/seen";
 import { answersWorkbook } from "../state/answers-workbook";
+import { FormPicture } from "./form-picture";
 import { type FormEntry, useForms, useLibrary } from "./forms-context";
 import { Mark, rightText } from "./marks";
 import { SentFile } from "./sent-file";
@@ -78,7 +80,8 @@ function useAnswers(entry: FormEntry, page: number) {
       if (read !== reads.current) return;
       setReceived(next);
       setStatus("ready");
-      if (next.page === 0) markSeen(session.webId, latest.current.url, [next.newest]);
+      if (next.page === 0)
+        markSeen(session.webId, latest.current.url, [next.newest], next.newestCount);
       put({
         ...latest.current,
         answers: next.pages > 1 ? next.total : next.answers.length,
@@ -300,6 +303,7 @@ export function AnswersView({
             {summarise(form, answers).map((summary) => (
               <SummaryCard
                 key={summary.field.key}
+                shape={form.shape}
                 summary={summary}
                 total={answers.length}
                 right={marks?.right.get(summary.field.key)}
@@ -617,15 +621,18 @@ function GridCounts({
 }
 
 function SummaryCard({
+  shape,
   summary,
   total,
   right,
 }: {
+  shape: string;
   summary: Summary;
   total: number;
   /** In a quiz, how many people answered it right. */
   right: number | undefined;
 }) {
+  const { store } = useLibrary();
   const { field, answered } = summary;
   return (
     <section className="fm-card" aria-label={field.label ?? "Question"}>
@@ -645,6 +652,13 @@ function SummaryCard({
           )}
         </p>
       </div>
+      {field.picture && (
+        <FormPicture
+          picture={field.picture}
+          load={(name) => store.picture({ shape }, name)}
+          small
+        />
+      )}
       {answered === 0 ? null : summary.kind === "bars" ? (
         <>
           {summary.average !== undefined && (

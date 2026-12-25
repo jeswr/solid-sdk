@@ -13,11 +13,34 @@
 
 <https://jeswr.org/ns/publish/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Website publishing"@en ;
-    dcterms:source <https://jeswr.org/ns/publish/0.1.0> .
+    dcterms:source <https://jeswr.org/ns/publish/1.0.0> .
 
 #################################################################
 ### Shapes
 #################################################################
+
+pubsh:SiteLookShape a sh:NodeShape ;
+    sh:codeIdentifier "SiteLook" ;
+    sh:name "Site look"@en ;
+    sh:property [ sh:codeIdentifier "accent" ;
+            sh:datatype xsd:string ;
+            sh:in ( "red" "orange" "green" "teal" "blue" "purple" "pink" "grey" ) ;
+            sh:maxCount 1 ;
+            sh:path pub:accent ] ,
+        [ sh:codeIdentifier "footerLinks" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path pub:footerLinks ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:image ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ;
+    sh:targetClass pub:SiteLook .
 
 pubsh:WebPageShape a sh:NodeShape ;
     sh:codeIdentifier "WebPage" ;
@@ -33,6 +56,10 @@ pubsh:WebPageShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:path schema:creativeWorkStatus ] ,
+        [ sh:codeIdentifier "dateDeleted" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateDeleted ] ,
         [ sh:codeIdentifier "dateModified" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
@@ -110,6 +137,10 @@ pubsh:WebSiteShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
             sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "dateDeleted" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateDeleted ] ,
         [ sh:codeIdentifier "description" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;

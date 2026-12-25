@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { DatasetCore } from "@jeswr/fetch-rdf";
 import {
   build,
@@ -15,14 +16,15 @@ import { Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
-import { fileName, MAX_FILE_BYTES } from "../files";
-import { answersFolder, fileOwner } from "../form-url";
+import { fileName, MAX_FILE_BYTES, pictureType } from "../files";
+import { answersFolder, fileOwner, PICTURE_NAME, picturesFolder, pictureUrl } from "../form-url";
 import {
   atAddress,
   type FormModel,
   type FormValues,
   formFrom,
   otherField,
+  picturesOf,
   rightAnswers,
   shapeOf,
   storable,
@@ -48,6 +50,8 @@ export interface StoredForm {
   etag: string | null;
   modified: Date | null;
   model: FormModel;
+  /** The form is reserved for permanent deletion. Only finishing it is safe. */
+  erasing?: true;
   /**
    * A quiz has its right answers in a document of their own, which only the author can open. This
    * is that document as it was read.
@@ -65,6 +69,8 @@ export interface ReceivedAnswers {
   pages: number;
   /** When the newest document arrived, whether or not it can be read. */
   newest: Date | undefined;
+  /** Used by storage with a resolution of one second. */
+  newestCount?: number;
   /** How many answers there are on all pages, before any is read. */
   total: number;
 }
@@ -91,8 +97,8 @@ export const ANSWERS_PER_PAGE = 500;
 const MAX_LISTED = 50_000;
 /** Files are sent before the answer they belong to, so one without an answer may still get it. */
 const FILE_WAITS_MS = 86_400_000;
-const MAX_LISTING_BYTES = 8 * 1024 * 1024;
-const MAX_FORM_BYTES = 1024 * 1024;
+export const MAX_LISTING_BYTES = 8 * 1024 * 1024;
+export const MAX_FORM_BYTES = 1024 * 1024;
 /** Browsers refuse a request that outlives its page when its body is larger than this. */
 const MAX_KEEPALIVE_BYTES = 60 * 1024;
 
@@ -109,6 +115,53 @@ export async function discard(storage: StorageClient, url: string, recursive = f
   } catch (error) {
     if (!missing(error)) throw error;
   }
+}
+/** Only a file of the expected picture type can be shared or taken away with a form. */
+export function isPictureFile(name: string, contentType: string | null) {
+  return PICTURE_NAME.test(name) && contentType?.split(";")[0] === pictureType(name);
+}
+
+async function discardPicture(storage: StorageClient, url: string) {
+  try {
+    const { contentType, etag } = await storage.head(url, { revalidate: true });
+    if (!isPictureFile(url.slice(url.lastIndexOf("/") + 1), contentType)) return false;
+    if (!etag) throw new Error("This picture has no version to delete.");
+    await storage.delete(url, { ifMatch: etag });
+  } catch (error) {
+    if (!missing(error)) throw error;
+  }
+  return true;
+}
+
+/** Never recursively remove a folder that another app may also have written to. */
+async function discardPictures(storage: StorageClient, shape: string, names: ReadonlySet<string>) {
+  const folder = picturesFolder(shape);
+  if (!(await exists(storage, folder))) return;
+  let empty = true;
+  const pictures: string[] = [];
+  for await (const { kind, url } of storage.listAll(folder, { revalidate: true })) {
+    const name = url.slice(folder.length);
+    if (kind === "resource" && url.startsWith(folder) && names.has(name)) pictures.push(url);
+    else empty = false;
+  }
+  for (const url of pictures) if (!(await discardPicture(storage, url))) empty = false;
+  if (empty) await discard(storage, folder);
+}
+export async function exists(storage: StorageClient, url: string): Promise<boolean> {
+  try {
+    await storage.head(url, { revalidate: true });
+    return true;
+  } catch (error) {
+    if (missing(error)) return false;
+    throw error;
+  }
+}
+/** Make a folder unless it is there. A new one is as private as the folder it is in. */
+export async function makeFolder(storage: StorageClient, url: string): Promise<void> {
+  if (await exists(storage, url)) return;
+  const parent = new URL("..", url).href;
+  const name = decodeURIComponent(url.slice(parent.length, -1));
+  await storage.create(parent, null, { kind: "container", name });
 }
 /** A failure of the connection or the sign-in, not of the one document that was asked for. */
 const interrupted = (error: unknown) =>
@@ -187,15 +240,33 @@ export async function writeAnswer(
 
 export interface FormsStore {
   readonly formsFolder: string;
-  list(): Promise<{ forms: StoredForm[]; skipped: string[] }>;
+  /** `pictured`: the forms with a folder for pictures, whether or not they show any now. */
+  list(): Promise<{ forms: StoredForm[]; skipped: string[]; pictured: ReadonlySet<string> }>;
   read(url: string): Promise<StoredForm>;
-  create(draft: FormModel, name?: string): Promise<StoredForm>;
+  /** `pictures` are the ones the draft shows, when they are not in the new form's folder yet. */
+  create(
+    draft: FormModel,
+    name?: string,
+    pictures?: ReadonlyMap<string, Blob>,
+  ): Promise<StoredForm>;
+  /**
+   * Save over what was read. A picture that is no longer shown is deleted with it, and one that is
+   * shown again is put back.
+   */
   save(stored: StoredForm, model: FormModel, keepalive?: boolean): Promise<StoredForm>;
   /**
    * What time the storage says it is: the form is written again as it is, and the storage notes
    * when. Null when it doesn't say.
    */
   storageTime(stored: StoredForm): Promise<Date | null>;
+  /** A picture of the form, from the form's own folder. */
+  picture(form: Pick<FormModel, "shape">, name: string): Promise<Blob>;
+  /** Every picture the form shows, by name, except one that is gone. */
+  pictures(form: FormModel): Promise<Map<string, Blob>>;
+  /** Keep a picture beside the form. Its folder has to be ready (`FormAccessControl.pictures`). */
+  addPicture(form: Pick<FormModel, "shape">, name: string, picture: Blob): Promise<void>;
+  /** Delete pictures that were left behind when a page closed before the form named them. */
+  tidyPictures(stored: StoredForm): Promise<void>;
   /** Deletes the form and every answer to it. Close it first. */
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
@@ -224,6 +295,41 @@ export function createFormsStore(options: {
   const attempts = new Map<string, Store>();
   /** What an answer said does not change, so refreshing reads only the new ones. */
   const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
+  /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
+  const held = new Map<string, Blob>();
+  const picture = async ({ shape }: Pick<FormModel, "shape">, name: string) => {
+    const url = pictureUrl(shape, name);
+    let found = held.get(url);
+    if (!found) {
+      const blob = await (await storage.read(url, { maxBytes: MAX_FILE_BYTES })).blob();
+      found = new Blob([blob], { type: pictureType(name) as string });
+      held.set(url, found);
+    }
+    return found;
+  };
+  const addPicture = async ({ shape }: Pick<FormModel, "shape">, name: string, blob: Blob) => {
+    const url = pictureUrl(shape, name);
+    if (blob.type !== pictureType(name) || !blob.size || blob.size > MAX_FILE_BYTES)
+      throw new Error("Choose a picture under 10 MB.");
+    try {
+      await storage.create(picturesFolder(shape), blob, { name, contentType: blob.type });
+    } catch (error) {
+      if (!clash(error)) throw error;
+      // A lost reply is only a success if these exact bytes were stored.
+      const file = await storage.read(url, { maxBytes: MAX_FILE_BYTES, revalidate: true });
+      if (!isPictureFile(name, file.contentType)) throw error;
+      const existing = await file.bytes();
+      const chosen = new Uint8Array(await blob.arrayBuffer());
+      if (chosen.length !== existing.length || !chosen.every((byte, i) => byte === existing[i]))
+        throw error;
+    }
+    held.set(url, blob);
+  };
+  /** The pictures that one version of a form shows and another doesn't. */
+  const onlyIn = (form: FormModel, other: FormModel) => {
+    const shown = picturesOf(other);
+    return [...picturesOf(form)].filter((name) => !shown.has(name));
+  };
   const same = (graph: Store, dataset: DatasetCore) => isomorphic([...graph], [...dataset]);
 
   /** Where a quiz keeps its right answers: the same name, in a folder that is never opened. */
@@ -244,7 +350,17 @@ export function createFormsStore(options: {
   };
   const readForm = async (url: string) => {
     const result = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
-    const model = formFrom(result.dataset, `${url}#form`);
+    const shape = `${url}#form`;
+    let model: FormModel;
+    let erasing = false;
+    try {
+      model = formFrom(result.dataset, shape);
+    } catch (error) {
+      const claim = formFrom(result.dataset, `${url}#deleting`);
+      if (!claim.deleted) throw error;
+      model = { ...claim, shape };
+      erasing = true;
+    }
     const found = model.quiz && (await readKey(url));
     // A form that shows people their marks holds the right answers itself.
     if (model.quiz && found === "unread" && !model.fields.some((one) => rightAnswers(one).length))
@@ -260,6 +376,7 @@ export function createFormsStore(options: {
     const stored: StoredForm = {
       url,
       etag: result.etag,
+      ...(erasing && { erasing: true as const }),
       modified: null,
       model: right
         ? { ...model, fields: model.fields.map((one) => withRight(one, right.get(one.path))) }
@@ -280,14 +397,22 @@ export function createFormsStore(options: {
    * Write over what was read, unless somebody else has changed it since. Resolves with whether it
    * was written or was there already.
    */
-  const putOver = async (url: string, etag: string | null, graph: Store, keepalive: boolean) => {
+  const putOver = async (
+    url: string,
+    etag: string | null,
+    graph: Store,
+    keepalive: boolean,
+    retry = true,
+  ) => {
     const body = await serialize(graph);
+    // Only the tab that actually restored this version may undo its previous access change.
     const previous = attempts.get(url);
-    attempts.set(url, graph);
+    if (retry) attempts.set(url, graph);
     try {
       await put(url, etag, body, keepalive);
     } catch (error) {
       if (!clash(error)) throw error;
+      if (!retry) return false;
       const latest = await storage.readRdf(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
       if (same(graph, latest.dataset)) return true;
       // Only this tab's own earlier save, whose reply was lost, may be written over.
@@ -305,9 +430,16 @@ export function createFormsStore(options: {
     const at = keyUrl(url);
     if (model.quiz?.unread) return true;
     if (!model.quiz) {
-      if (key) await discard(storage, at);
-      // Turning the quiz off is how to start again when they can't be read.
-      else if (before?.quiz?.unread) await discard(storage, at).catch(() => {});
+      // Only the version seen before the author turned off marking. An unreadable
+      // key stays private until the author sets up a new one.
+      if (key) {
+        try {
+          await storage.delete(at, { ifMatch: key.etag as string });
+        } catch (error) {
+          if (clash(error)) return false;
+          if (!missing(error)) throw error;
+        }
+      }
       return true;
     }
     const graph = new Store();
@@ -316,6 +448,7 @@ export function createFormsStore(options: {
     if (key) return putOver(at, key.etag, graph, keepalive);
     const folder = await options.keysFolder();
     const body = await serialize(graph);
+    const previous = attempts.get(at);
     const create = async () => {
       await storage.create(folder, body, {
         name: at.slice(folder.length),
@@ -332,49 +465,42 @@ export function createFormsStore(options: {
       // Its own, from a save whose reply was lost or from before the quiz was turned off.
       const left = await readKey(url);
       if (left === "unread") {
-        // Nobody can use what is there, and here are the right answers to put in its place.
-        await discard(storage, at);
-        return create();
+        // A form that showed marks still has a complete copy. Repair only the
+        // same damaged file, never a refused read or a concurrent replacement.
+        if (!before?.quiz?.shown) return false;
+        const { etag } = await storage.head(at, { revalidate: true });
+        try {
+          await storage.readRdf(at, { maxBytes: MAX_FORM_BYTES, revalidate: true });
+          return false;
+        } catch (cause) {
+          if (!(cause instanceof StorageError && cause.code === "not-rdf")) throw cause;
+        }
+        return putOver(at, etag, graph, keepalive, false);
       }
-      return !!left && (same(graph, left.graph) || putOver(at, left.etag, graph, keepalive));
+      if (!left) return false;
+      if (same(graph, left.graph)) return true;
+      const original = new Store();
+      if (before) addRightAnswers(original, at, storable(before));
+      if (
+        !before?.quiz?.unread &&
+        !same(original, left.graph) &&
+        !(previous && same(previous, left.graph))
+      )
+        return false;
+      return putOver(at, left.etag, graph, keepalive);
     }
-  };
-  const listAnswers = async (form: FormModel) => {
-    const folder = answersFolder(form.shape);
-    const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
-    try {
-      for await (const entry of storage.listAll(folder, {
-        maxBytes: MAX_LISTING_BYTES,
-        revalidate: true,
-      })) {
-        // An answer is a document of its own, directly in the folder.
-        if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
-        entries.push({
-          url: entry.url,
-          sent: entry.modified ?? undefined,
-          stamp: `${entry.modified?.getTime()}:${entry.size}`,
-          size: entry.size ?? 0,
-        });
-        // Stopping part way would leave out some answers without saying which.
-        if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
-      }
-    } catch (error) {
-      if (error instanceof StorageError && error.code === "payload-too-large")
-        throw new TooManyAnswersError({ cause: error });
-      // The folder is made when the form is first opened.
-      if (!missing(error)) throw error;
-    }
-    entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
-    const files = entries.filter(({ url }) => fileOwner(url));
-    return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
   };
 
   return {
     formsFolder,
     async list() {
       const entries = [];
+      const pictured = new Set<string>();
       for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
-        if (entry.kind === "resource" && !isAuxiliaryResource(entry.url)) entries.push(entry);
+        if (entry.kind !== "resource") {
+          const form = entry.url.replace(/-pictures\/$/, ".ttl");
+          if (form !== entry.url) pictured.add(form);
+        } else if (!isAuxiliaryResource(entry.url)) entries.push(entry);
       const skipped: string[] = [];
       const forms = await mapConcurrent(entries, async ({ url, modified }) => {
         try {
@@ -385,11 +511,37 @@ export function createFormsStore(options: {
           return undefined;
         }
       });
-      return { forms: forms.filter((form) => form !== undefined), skipped };
+      return { forms: forms.filter((form) => form !== undefined), skipped, pictured };
     },
     read: async (url) => (await readForm(url)).stored,
-    async create(draft, name = crypto.randomUUID()) {
+    async create(draft, name = crypto.randomUUID(), pictures = new Map()) {
       let url = new URL(`${name}.ttl`, formsFolder).href;
+      const shape = `${url}#form`;
+      if (draft.quiz && storage.protocol === "solid" && (await exists(storage, keyUrl(url))))
+        throw new Error("Another quiz already uses these answers.");
+      let ours = false;
+      const giveUp = async (error: unknown): Promise<never> => {
+        if (ours) await discardPictures(storage, shape, new Set(pictures.keys())).catch(() => {});
+        throw error;
+      };
+      if (pictures.size)
+        // Before the form, which is private when it is made and so are they.
+        try {
+          // Reserve a new folder. A name collision must never borrow another form's
+          // permissions or remove its pictures when a copy fails.
+          const folder = picturesFolder(shape);
+          if (await exists(storage, new URL(`${name}.ttl`, formsFolder).href))
+            throw new Error("This form already exists.");
+          const made = await storage.create(formsFolder, null, {
+            name: `${name}-pictures`,
+            kind: "container",
+          });
+          if (made.url !== folder) throw new Error("The picture folder has a different address.");
+          ours = true;
+          for (const [name, blob] of pictures) await addPicture({ shape }, name, blob);
+        } catch (error) {
+          await giveUp(error);
+        }
       const graphAt = (address: string) => documentOf(atAddress(draft, `${address}#form`));
       let graph = graphAt(url);
       if (storage.protocol === "solid") {
@@ -400,7 +552,7 @@ export function createFormsStore(options: {
           });
         } catch (error) {
           // The reply may have been lost after the form was saved. The read below decides.
-          if (!interrupted(error)) throw error;
+          if (!interrupted(error)) await giveUp(error);
         }
       } else {
         // This kind of storage chooses the address, which the form then has to name.
@@ -409,49 +561,146 @@ export function createFormsStore(options: {
         graph = graphAt(url);
         await put(url, reserved.etag, await serialize(graph), false);
       }
-      await saveKey({ url }, draft);
+      if (!(await saveKey({ url }, draft)))
+        throw new FormChangedError((await readForm(url)).stored);
       const { stored, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new Error("The form was not saved as it was written");
+      attempts.delete(keyUrl(url));
       return { ...stored, modified: new Date() };
     },
     async save(stored, model, keepalive = false) {
       const { url } = stored;
+      if (stored.erasing) throw new FormChangedError(stored);
+      // The form can still have the same bytes while the key has changed.
+      // Check it before disabling marking or disclosing answers in the form.
+      let keyGone = false;
+      if ((stored.key && !model.quiz) || (model.quiz?.shown && !stored.model.quiz?.shown)) {
+        const latest = await readKey(url);
+        if (
+          latest === "unread" ||
+          (latest && (!latest.etag || latest.etag !== stored.key?.etag)) ||
+          (!latest && stored.key && model.quiz)
+        )
+          throw new FormChangedError((await readForm(url)).stored);
+        keyGone = !latest && !model.quiz;
+      }
       const graph = documentOf(model);
-      const form = putOver(url, stored.etag, graph, keepalive);
-      // On the way out there is no time to wait for one before the other.
-      const key = keepalive ? saveKey(stored, model, true) : undefined;
+      const back = (async () => {
+        for (const name of onlyIn(model, stored.model)) {
+          const address = pictureUrl(model.shape, name);
+          const blob = held.get(address);
+          if (blob && !(await exists(storage, address))) await addPicture(model, name, blob);
+        }
+      })();
+      // Nobody should see the form before its pictures, but the last words can't wait for them.
+      back.catch(() => {});
+      if (!keepalive) await back;
+      const form = putOver(
+        url,
+        stored.etag,
+        graph,
+        keepalive,
+        stored.model.deleted === model.deleted,
+      );
+      // On the way out there is no time to wait for one save before the other.
+      // Deleting a key always waits for the change to the form to arrive first.
+      const key = keepalive && model.quiz ? saveKey(stored, model, true) : undefined;
       key?.catch(() => {});
-      if (!(await form) || !(await (key ?? saveKey(stored, model))))
+      if (!(await form) || (!keyGone && !(await (key ?? saveKey(stored, model, keepalive)))))
         throw new FormChangedError((await readForm(url)).stored);
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
+      await back;
+      // Until they are gone the form doesn't count as saved, so that this is tried again.
+      for (const name of onlyIn(stored.model, model)) {
+        // Undo may want it back, also when it was never on screen here.
+        if (!keepalive) await picture(model, name).catch(() => {});
+        if ((await storage.head(url, { revalidate: true })).etag !== saved.etag)
+          throw new FormChangedError((await readForm(url)).stored);
+        await discardPicture(storage, pictureUrl(model.shape, name));
+      }
       // This save is known to have arrived. A later clash is with somebody else.
       attempts.delete(url);
       attempts.delete(keyUrl(url));
       return { ...saved, modified: new Date() };
     },
-    async storageTime({ url, etag, model }) {
-      await put(url, etag, await serialize(documentOf(model)), false);
+    async storageTime({ url, etag }) {
+      // Keep any fields added by another version of Forms byte for byte.
+      const file = await storage.read(url, { maxBytes: MAX_FORM_BYTES, revalidate: true });
+      await put(url, etag, await file.text(), false);
       let time: Date | null = null;
       for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
         if (entry.url === url) time = entry.modified;
       return time;
     },
-    async remove({ url, model }) {
+    picture,
+    addPicture,
+    async pictures(form) {
+      const found = new Map<string, Blob>();
+      for (const name of picturesOf(form))
+        try {
+          found.set(name, await picture(form, name));
+        } catch (error) {
+          if (!missing(error)) throw error;
+        }
+      return found;
+    },
+    async tidyPictures({ url, model }) {
+      const left: string[] = [];
+      const waited = Date.now() - FILE_WAITS_MS;
+      const folder = picturesFolder(model.shape);
+      for await (const entry of storage.listAll(folder, { revalidate: true }))
+        if (
+          entry.kind === "resource" &&
+          entry.url.startsWith(folder) &&
+          PICTURE_NAME.test(entry.url.slice(folder.length)) &&
+          entry.modified &&
+          Number(entry.modified) < waited
+        )
+          left.push(entry.url);
+      const loose = (form: FormModel) => {
+        const shown = new Set([...picturesOf(form)].map((name) => pictureUrl(form.shape, name)));
+        return left.filter((address) => !shown.has(address));
+      };
+      if (!loose(model).length) return;
+      // The form as it is now decides: it may have changed since it was listed.
+      for (const address of loose((await readForm(url)).stored.model))
+        await discardPicture(storage, address);
+    },
+    async remove({ url, model, etag, erasing }) {
+      // Claim the exact deletion before the first answer or picture goes. A stale
+      // Restore fails its version check. A reader can resume this operation by name.
+      if (model.deleted) {
+        if (!erasing)
+          await put(
+            url,
+            etag,
+            await serialize(documentOf({ ...model, shape: `${url}#deleting` })),
+            false,
+          );
+        const { stored } = await readForm(url);
+        if (!stored.erasing || stored.model.deleted !== model.deleted || !stored.etag)
+          throw new FormChangedError(stored);
+        etag = stored.etag;
+      }
       let folder: string | undefined;
       try {
         folder = answersFolder(model.shape);
       } catch {
         // A form that could never be opened has no answers.
       }
-      if (folder) await discard(storage, folder, true);
+      if (folder) {
+        await discard(storage, folder, true);
+        await discardPictures(storage, model.shape, picturesOf(model));
+      }
       if (model.quiz) await discard(storage, keyUrl(url));
-      await discard(storage, url);
+      if (model.deleted) await storage.delete(url, { ifMatch: etag as string });
+      else await discard(storage, url);
     },
-    count: async (form) => (await listAnswers(form)).answers.length,
-    arrivals: async (form) => (await listAnswers(form)).answers.map(({ sent }) => sent),
+    count: async (form) => (await listAnswers(storage, form)).answers.length,
+    arrivals: (form) => answerTimes(storage, form.shape),
     async answers(form, asked = 0) {
-      const { answers: listed, files } = await listAnswers(form);
+      const { answers: listed, files } = await listAnswers(storage, form);
       const filesOf = Map.groupBy(files, ({ url }) => fileOwner(url));
       const model = readingModel(form);
       const once = onceOther(form);
@@ -524,6 +773,8 @@ export function createFormsStore(options: {
         pages,
         total: possible.length,
         newest: listed[0]?.sent,
+        newestCount: listed.filter(({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime())
+          .length,
       };
     },
     async deleteAnswers(urls, form) {
@@ -548,4 +799,47 @@ export function createFormsStore(options: {
       await storage.create(folder, body, { name, contentType: "text/turtle" });
     },
   };
+}
+
+async function listAnswers(storage: StorageClient, form: Pick<FormModel, "shape">) {
+  const folder = answersFolder(form.shape);
+  const entries: { url: string; sent: Date | undefined; stamp: string; size: number }[] = [];
+  try {
+    for await (const entry of storage.listAll(folder, {
+      maxBytes: MAX_LISTING_BYTES,
+      revalidate: true,
+    })) {
+      // An answer is a document of its own, directly in the folder.
+      if (entry.kind !== "resource" || !entry.url.startsWith(folder)) continue;
+      // Opening a form makes a temporary, empty document to check privacy.
+      // An answer with actual contents still counts whatever it is called.
+      if (
+        entry.size === 0 &&
+        /^check-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.ttl$/.test(entry.url.slice(folder.length))
+      )
+        continue;
+      entries.push({
+        url: entry.url,
+        sent: entry.modified ?? undefined,
+        stamp: `${entry.modified?.getTime()}:${entry.size}`,
+        size: entry.size ?? 0,
+      });
+      // Stopping part way would leave out some answers without saying which.
+      if (entries.length > MAX_LISTED) throw new TooManyAnswersError();
+    }
+  } catch (error) {
+    if (error instanceof StorageError && error.code === "payload-too-large")
+      throw new TooManyAnswersError({ cause: error });
+    // The folder is made when the form is first opened.
+    if (!missing(error)) throw error;
+  }
+  entries.sort((a, b) => Number(b.sent ?? 0) - Number(a.sent ?? 0));
+  const files = entries.filter(({ url }) => fileOwner(url));
+  return { answers: entries.filter(({ url }) => !fileOwner(url)), files };
+}
+
+/** Folder metadata alone tells the notifications tray what has arrived. */
+export async function answerTimes(storage: StorageClient, shape: string) {
+  const { answers } = await listAnswers(storage, { shape });
+  return answers.map(({ sent }) => sent);
 }

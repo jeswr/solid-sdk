@@ -157,7 +157,11 @@ describe("storage boundary and private Type Index adapter", () => {
       ifMatch: current.etag as string,
       contentType: "text/turtle",
     });
-    expect(await repo.listPages(site)).toEqual({ items: [], invalid: [{ url: page.url }] });
+    expect(await repo.listPages(site)).toEqual({
+      items: [],
+      trash: [],
+      invalid: [{ url: page.url }],
+    });
   });
   it.each([
     undefined,
