@@ -176,9 +176,13 @@ export function createSharedTripState(
       // version the pod accepted, including other people's changes.
       await reading;
       const before = found;
+      if (message === undefined && written) device?.remember(written);
       await refresh();
       if (message === undefined && written && found === before) found = { ...found, trip: written };
-      if (denied) found = { ...found, editable: false };
+      if (denied) {
+        device?.revoke();
+        found = { ...found, editable: false };
+      }
       writing = false;
       pending = pending.slice(1);
       publish();

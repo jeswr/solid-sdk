@@ -202,3 +202,41 @@ it("does not queue invalid dates even when keeping offline copies", async () => 
   expect(failed).toHaveBeenCalledWith(expect.stringContaining("dates"));
   expect(edits.changes.read()).toBeUndefined();
 });
+
+it.each([
+  "connected",
+  "queued",
+])("keeps the accepted %s change if the next read fails", async (kind) => {
+  const { kit, state, id, flags, edits, open, fetch, settled } = await fixture();
+  let written = false;
+  kit.wire.refuse = (method, url) => {
+    if (method === "PUT") written = true;
+    else if (written && url === documentOf(id)) throw new TypeError("Disconnected after the write");
+    return undefined;
+  };
+  flags.offline = kind === "queued";
+  state.edit(id, { name: "Already there" });
+  if (flags.offline) {
+    flags.offline = false;
+    await state.refresh();
+  }
+  await settled();
+  expect(written).toBe(true);
+  expect(edits.changes.read()).toBeUndefined();
+  expect(state.getSnapshot().found.trip.name).toBe("Already there");
+  flags.offline = true;
+  expect((await open().open(fetch)).trip.name).toBe("Already there");
+});
+
+it("drops the editable copy when the writer is refused even if a read still advertises editing", async () => {
+  const { kit, state, id, flags, open, fetch, settled } = await fixture();
+  kit.wire.refuse = (method) =>
+    method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+  const refused = vi.fn();
+  state.edit(id, { name: "Keep this" }, undefined, refused);
+  await settled();
+  expect(refused).toHaveBeenCalledWith(expect.stringContaining("can't change"));
+  expect(state.getSnapshot().found.editable).toBe(false);
+  flags.offline = true;
+  await expect(open().open(fetch)).rejects.toThrow("Offline");
+});

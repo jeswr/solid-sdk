@@ -78,6 +78,10 @@ export function sharedChanges(
   const changes = keptChanges(device, tripChangesKey(webId, storageUrl) + "\u0000" + url);
   let disconnected = false;
   const forget = () => forgetTrips(device, key);
+  const remember = (trip: Trip) => {
+    if (mode().keep && mode().active)
+      keepTrips(device, key, { trips: [trip], reservations: [] }, Date.now());
+  };
   const revoke = () => {
     forget();
     changes.pause("access");
@@ -97,12 +101,18 @@ export function sharedChanges(
     if (waiting && (!waiting.paused || retry) && mode().active) {
       try {
         // changeSharedTrip rechecks write access and the document version on every attempt.
+        let accepted: Trip;
         await changeSharedTrip(
           fetch,
           url,
-          (now) => merge(now, waiting, retry && waiting.paused === "conflict"),
+          (now) => {
+            accepted = merge(now, waiting, retry && waiting.paused === "conflict");
+            return accepted;
+          },
           signal,
         );
+        // A successful change has always run the callback. The next read might fail.
+        remember(accepted!);
         for (const op of differences(waiting.base, waiting.now)) changes.settle(op);
       } catch (cause) {
         signal?.throwIfAborted();
@@ -121,8 +131,7 @@ export function sharedChanges(
         revoke();
         return { ...shared, editable: false };
       }
-      if (mode().keep && mode().active)
-        keepTrips(device, key, { trips: [shared.trip], reservations: [] }, Date.now());
+      remember(shared.trip);
       return shared;
     } catch (cause) {
       signal?.throwIfAborted();
@@ -136,6 +145,8 @@ export function sharedChanges(
     offline,
     changes,
     forget,
+    remember,
+    revoke,
     add(before: Trip, after: Trip) {
       if (!mode().active || !mode().keep) return false;
       return changes.add(records(before), records(after));
