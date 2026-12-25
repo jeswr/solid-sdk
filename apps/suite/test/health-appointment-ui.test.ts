@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDiaryStore } from "../src/apps/health/lib/data/diary";
 import { logDoses } from "../src/apps/health/lib/data/doses";
@@ -13,6 +14,13 @@ import { act, click, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
 
 vi.mock("../src/apps/health/components/health-app", () => ({ useMeasurement: () => vi.fn() }));
+const phone = vi.hoisted(() => ({
+  canShare: vi.fn(async () => ({ value: true })),
+  share: vi.fn(),
+  save: vi.fn(),
+}));
+vi.mock("@jeswr/suite-native/capacitor", () => ({ sharePlugin: phone }));
+vi.mock("@/lib/native/save-file", () => ({ saveNatively: phone.save }));
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(""),
   usePathname: () => "/health/export",
@@ -35,6 +43,8 @@ const print = vi.fn();
 beforeEach(() => {
   vi.stubGlobal("matchMedia", window.matchMedia);
   print.mockClear();
+  phone.share.mockReset();
+  phone.save.mockReset();
   window.print = print;
 });
 afterEach(() => {
@@ -230,6 +240,72 @@ it("offers no Print in the phone app, which can't, and says where it can be done
   expect(document.querySelector(".hlt-visit-actions")?.textContent).toContain(
     "To print this or save it as a PDF, open the suite in a browser.",
   );
+});
+
+it("shares only the current appointment preview as text, retaining labels and line breaks", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  await setup();
+  await eventually(() => expect(text()).toContain("Health summary for Alice Example"));
+  await click(labelled("Conditions"));
+  await type("Things I want to ask (optional)", "My question?\nAnd another?");
+  expect(phone.share).not.toHaveBeenCalled();
+  phone.share.mockResolvedValue({});
+  await click(button("Share summary"));
+  await eventually(() => expect(phone.share).toHaveBeenCalledOnce());
+  const sent = phone.share.mock.calls[0]?.[0];
+  expect(sent).toEqual({ title: "Health summary", text: expect.any(String) });
+  for (const included of [
+    "Health summary for Alice Example",
+    "Dose and times",
+    "Influenza vaccine",
+    "120/80",
+    "My question?\nAnd another?",
+  ])
+    expect(sent.text).toContain(included);
+  for (const absent of ["Hay fever", "Private remark", OWNER, "Choose dates", "Share summary"])
+    expect(sent.text).not.toContain(absent);
+  expect(phone.save).not.toHaveBeenCalled();
+  await click(labelled("My notes on medicines, conditions and immunisations"));
+  await click(button("Share summary"));
+  await eventually(() => expect(phone.share.mock.calls[1]?.[0]?.text).toContain("Private remark"));
+  expect(phone.share.mock.calls[1]?.[0]?.text).not.toContain("Hay fever");
+});
+
+it("keeps the questions on cancellation or failure and never echoes a plugin error", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  await setup({ fill: false });
+  await eventually(() => expect(text()).toContain("Health summary"));
+  await type("Things I want to ask (optional)", "Keep this");
+  phone.share
+    .mockRejectedValueOnce(new Error("Share cancelled"))
+    .mockRejectedValueOnce(new Error("private error"));
+  await click(button("Share summary"));
+  await eventually(() => expect(document.body.textContent).toContain("Sharing cancelled."));
+  await click(button("Share summary"));
+  await eventually(() =>
+    expect(document.body.textContent).toContain("Couldn’t open the share sheet"),
+  );
+  expect(document.body.textContent).not.toContain("private error");
+  expect(labelled("Things I want to ask (optional)").value).toBe("Keep this");
+});
+
+it("offers long summaries as a complete text file only after an explicit choice", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  await setup({ fill: false });
+  await eventually(() => expect(text()).toContain("Health summary"));
+  const question = `${"Question? ".repeat(1100)}The end`;
+  await type("Things I want to ask (optional)", question);
+  await click(button("Share summary"));
+  await eventually(() => expect(document.body.textContent).toContain("temporary copy"));
+  expect(phone.share).not.toHaveBeenCalled();
+  expect(phone.save).not.toHaveBeenCalled();
+  phone.save.mockResolvedValueOnce(false);
+  await click(button("Share summary as a file"));
+  await eventually(() => expect(document.body.textContent).toContain("Sharing cancelled."));
+  const [file, name, typeName] = phone.save.mock.calls[0] as [Blob, string, string];
+  expect(name).toBe("Health summary.txt");
+  expect(typeName).toBe("text/plain");
+  expect(await file.text()).toContain(question);
 });
 
 it("says in words what the numbers can't: changed times, no time, two sources, other units", async () => {

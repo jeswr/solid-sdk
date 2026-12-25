@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -10,6 +11,47 @@ test.beforeEach(async ({ page }) => {
   await resetHealthDemo(page);
 });
 const summary = (page: Page) => page.getByRole("region", { name: /^Health summary/ });
+
+test("sharing offers just the selected appointment summary and keeps a cancelled question", async ({
+  page,
+}) => {
+  const shared: ShareData[] = [];
+  await page.exposeFunction("heardSummary", (message: ShareData) => {
+    shared.push(message);
+  });
+  await page.addInitScript(() => {
+    type TestWindow = Window & { heardSummary: (data: ShareData) => Promise<void> };
+    let first = true;
+    Object.defineProperty(navigator, "share", {
+      value: async (data: ShareData) => {
+        if (first) {
+          first = false;
+          throw new DOMException("Cancel", "AbortError");
+        }
+        await (window as unknown as TestWindow).heardSummary(data);
+      },
+    });
+  });
+  await ready(page, "/health/export", "Export");
+  await expect(summary(page)).toContainText("Hay fever");
+  await page.getByRole("checkbox", { name: "Conditions", exact: true }).uncheck();
+  const question = page.getByLabel("Things I want to ask (optional)");
+  await question.fill("What next?\nWhen?");
+  const share = page.getByRole("button", { name: "Share summary", exact: true });
+  await share.press("Enter");
+  await expect(page.getByText("Sharing cancelled.")).toBeVisible();
+  await expect(question).toHaveValue("What next?\nWhen?");
+  await share.click();
+  await expect(page.getByText("Share sheet closed.")).toBeVisible();
+  expect(shared).toEqual([
+    { title: "Health summary", text: expect.stringContaining("What next?\nWhen?") },
+  ]);
+  expect(shared[0]?.text).toContain("Vitamin D");
+  expect(shared[0]?.text).toContain("Doses taken");
+  expect(shared[0]?.text).not.toContain("Hay fever");
+  expect(shared[0]?.text).not.toContain("For hay fever.");
+  await accessible(page);
+});
 
 test("a summary for an appointment is read on screen, narrowed and printed alone", async ({
   page,

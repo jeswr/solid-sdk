@@ -3,7 +3,7 @@
 "use client";
 import { Button, ErrorState, Input, LoadingSkeleton, Textarea } from "@jeswr/suite-ui";
 import { Printer } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { nativeTarget } from "@/components/native-offline-notice";
 import { formatDays } from "@/lib/dates";
 import { lookUpAccount } from "@/lib/profile/display-name";
@@ -20,6 +20,7 @@ import { localZone } from "../lib/diary-time";
 import type { Range } from "../lib/model";
 import { useDiary } from "../state/diary-context";
 import { useHealth, useHealthResource } from "../state/health-context";
+import { AppointmentShare } from "./appointment-share";
 import { AppointmentSheet, emptyParts, PARTS, type Part } from "./appointment-sheet";
 
 const PRESETS = [
@@ -76,6 +77,7 @@ function Preview({
   questions: string;
 }) {
   const { store, clock, invalidate } = useHealth();
+  const sheet = useRef<HTMLElement>(null);
   const name = useOwnName();
   const start = range.start.getTime();
   const end = range.end.getTime();
@@ -120,6 +122,7 @@ function Preview({
   return (
     <>
       <div className="hlt-visit-actions">
+        <AppointmentShare sheet={sheet} />
         {nativeTarget() ? (
           <p>To print this or save it as a PDF, open the suite in a browser.</p>
         ) : (
@@ -134,6 +137,7 @@ function Preview({
         </p>
       </div>
       <AppointmentSheet
+        sheetRef={sheet}
         data={data}
         symptoms={symptoms}
         unreadDiary={diary.failures.length}
