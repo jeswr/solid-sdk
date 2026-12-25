@@ -428,6 +428,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.tasks.favourites:", byEncodedWebId, "favourite projects"],
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
+      ["suite.places.map-images-declined.v1:", byEncodedWebId, "that map images were turned down"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
       ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
       ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
