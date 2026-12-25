@@ -12,6 +12,7 @@ import {
   searchBox,
   test,
 } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 /** A 2 by 2 red PNG, which every browser can draw. */
 function photo() {
@@ -80,6 +81,7 @@ test.describe("on a phone or tablet", () => {
     await page.getByRole("textbox", { name: "Description of image 1" }).fill("Level 3, bay 12");
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await expect(card(page, "Parking spot")).toHaveAttribute("aria-busy", "false");
+    await historySettled(page);
     await page.reload();
     await drawn(page, ".notes-card .notes-card-cover");
     const dialog = await openNote(page, "Parking spot");
