@@ -321,7 +321,7 @@ describe("adding and finishing", () => {
     render(
       within(
         mediaContext(),
-        <AddDialog initialKind="book" onClose={close} onSave={async () => {}} />,
+        <AddDialog initialKind="book" onClose={close} onSave={savedRecord} />,
       ),
     );
     const title = screen.getByLabelText<HTMLInputElement>("Title");
