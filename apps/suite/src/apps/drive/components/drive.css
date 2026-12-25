@@ -822,6 +822,15 @@ tr:focus .drv-star {
   color: var(--muted-foreground);
   white-space: normal;
 }
+/* A long name wraps before it reaches the button that closes the dialog. */
+.drv-dialog-head {
+  padding-inline: var(--space-6, 24px);
+}
+@media (min-width: 640px) {
+  .drv-dialog-head {
+    padding-inline: 0 var(--space-6, 24px);
+  }
+}
 .drv-dialog-sm {
   max-width: 420px;
 }

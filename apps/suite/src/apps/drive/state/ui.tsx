@@ -1283,7 +1283,7 @@ export function useDriveActions() {
       const transfer = showTransfer(`Copying ${item.name}`, 0, { stoppable: false });
       try {
         const work = await import("./document-work");
-        const { url, missing } = await work.copyDocument(
+        const { url, title, missing } = await work.copyDocument(
           session,
           app,
           subjectOf(item).url,
@@ -1292,7 +1292,7 @@ export function useDriveActions() {
         invalidate(url);
         const folder = item.target ? parentOf(item.url) : undefined;
         if (folder)
-          await place([{ url, name: `${item.name} (copy)`, kind: "file", app }], folder, {
+          await place([{ url, name: title, kind: "file", app }], folder, {
             quiet: true,
           });
         toast.success(`Copied ${item.name}`, {

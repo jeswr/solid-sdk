@@ -104,6 +104,13 @@ afterEach(() => {
 
 describe("withInboxShares", () => {
   const opened = new Date("2026-12-01T10:00:00Z");
+  it("keeps the name an item was shared under when it is opened", () => {
+    // Opening records the file's name, and "Launch plan" used to turn into "launch.ttl".
+    const row = (name: string) => ({ url: `${SENDER}launch.ttl`, name, kind: "file" as const });
+    const shared = [share(`${SENDER}launch.ttl`, { name: "Launch plan" })];
+    expect(withInboxShares([row("launch.ttl")], shared)[0]?.name).toBe("Launch plan");
+    expect(withInboxShares([row("Its own title")], shared)[0]?.name).toBe("Its own title");
+  });
   it("marks opened rows with their notification and adds the ones never opened", () => {
     const rows = withInboxShares(
       [

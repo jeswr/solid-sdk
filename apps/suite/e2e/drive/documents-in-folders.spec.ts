@@ -1,0 +1,127 @@
+// AUTHORED-BY Claude Opus 5.6
+// Documents from Docs, Sheets and Slides, handled in Drive like any other file: in folders, with
+// the everyday actions, and as one thing in Trash.
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+test.beforeEach(({ page }) => seedDemoSession(page, { story: true }));
+
+const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+const row = (page: Page, name: string): Locator =>
+  page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
+const said = (page: Page, text: string) =>
+  page.locator("[data-sonner-toast]").filter({ hasText: text });
+async function choose(page: Page, name: string, action: string | RegExp) {
+  await row(page, name).press("Shift+F10");
+  await page
+    .getByRole(
+      "menuitem",
+      typeof action === "string" ? { name: action, exact: true } : { name: action },
+    )
+    .click();
+}
+async function addTo(page: Page, name: string, folder: string) {
+  await page.goto("/drive/documents");
+  await expect(row(page, name)).toBeVisible();
+  await choose(page, name, "Add to folder…");
+  const dialog = page.getByRole("dialog", { name: `Add "${name}" to a folder` });
+  await dialog.getByRole("treeitem", { name: folder }).first().click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(said(page, `Added ${name} to ${folder}`)).toBeVisible();
+}
+async function openFolder(page: Page, name: string) {
+  await page.goto("/drive/my");
+  if (phone(page)) await row(page, name).click();
+  else await row(page, name).dblclick();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+}
+async function rename(page: Page, from: string, to: string) {
+  await choose(page, from, /^Rename/);
+  const field = phone(page)
+    ? page.getByRole("dialog").getByLabel("Name")
+    : page.getByLabel(`New name for ${from}`);
+  await field.fill(to);
+  await field.press("Enter");
+}
+
+test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
+  await addTo(page, "Harbour Map brief", "Lisbon");
+  await openFolder(page, "Lisbon");
+  await expect(row(page, "Harbour Map brief")).toBeVisible();
+  await rename(page, "Harbour Map brief", "The brief");
+  await expect(said(page, "Renamed to The brief")).toBeVisible();
+  await expect(row(page, "The brief")).toBeVisible();
+  // It is the document itself: Docs has the new title too.
+  await page.goto("/docs");
+  await expect(page.getByText("The brief", { exact: true }).first()).toBeVisible();
+  await openFolder(page, "Lisbon");
+  await choose(page, "The brief", "Remove from folder");
+  await expect(row(page, "The brief")).toHaveCount(0);
+  await said(page, "Removed The brief from Lisbon").getByRole("button", { name: "Undo" }).click();
+  await expect(row(page, "The brief")).toBeVisible();
+  await row(page, "The brief").press("Enter");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+});
+
+test("a document deleted from a folder is one row in Trash, and comes back to the folder", async ({
+  page,
+}) => {
+  await addTo(page, "Open day plan", "Lisbon");
+  await openFolder(page, "Lisbon");
+  await choose(page, "Open day plan", /^Delete/);
+  await expect(said(page, "Deleted 'Open day plan'")).toBeVisible();
+  await expect(row(page, "Open day plan")).toHaveCount(0);
+  await page.goto("/drive/trash");
+  await expect(row(page, "Open day plan")).toHaveCount(1);
+  await expect(page.locator("tr[data-url]")).toHaveCount(1);
+  if (!phone(page)) await expect(row(page, "Open day plan")).toContainText("Docs");
+  await page.getByRole("button", { name: "Restore: Open day plan" }).click();
+  await expect(said(page, "Restored Open day plan")).toBeVisible();
+  await openFolder(page, "Lisbon");
+  await expect(row(page, "Open day plan")).toBeVisible();
+});
+
+test("a copy of a document stands beside it, and a new spreadsheet in the open folder", async ({
+  page,
+}) => {
+  await addTo(page, "Harbour Map brief", "Lisbon");
+  await openFolder(page, "Lisbon");
+  await choose(page, "Harbour Map brief", "Make a copy");
+  await expect(row(page, "Copy of Harbour Map brief")).toBeVisible();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Spreadsheet" }).click();
+  await expect(page).toHaveURL(/\/sheets\/s\//);
+  await openFolder(page, "Lisbon");
+  await expect(row(page, "Untitled spreadsheet")).toBeVisible();
+});
+
+test("the search box suggests documents by title, once each", async ({ page }) => {
+  await addTo(page, "Harbour Map brief", "Lisbon");
+  if (phone(page)) await page.getByRole("button", { name: "Search in Drive" }).click();
+  const box = page.getByRole("searchbox", { name: "Search in Drive" });
+  await box.click();
+  await box.pressSequentially("harbour map br");
+  const matches = page.getByRole("list", { name: "Matches in Drive" });
+  await expect(matches.getByRole("link", { name: /Harbour Map brief/ })).toHaveCount(1);
+  await expect(matches.getByRole("link", { name: /Harbour Map brief/ })).toContainText("Docs");
+});
+
+test("a link to something that is gone stays in Drive and leads back", async ({ page }) => {
+  await page.goto("/drive/f/nothing-here");
+  await expect(page.getByRole("heading", { name: "Nothing at this link" })).toBeVisible();
+  await page.getByRole("link", { name: "Go to My Drive" }).click();
+  await expect(page.getByRole("heading", { name: "My Drive", level: 1 })).toBeVisible();
+});
+
+test("an item shared with me keeps its name after it is opened", async ({ page }) => {
+  await page.goto("/shared");
+  const item = page.getByRole("main").getByRole("listitem").filter({ hasText: "Launch plan" });
+  await expect(item).toHaveCount(1);
+  const link = item.getByRole("link").first();
+  await link.click();
+  await expect(page).toHaveURL(/\/(drive|docs)\//);
+  await page.waitForTimeout(1500);
+  await page.goto("/shared");
+  await expect(item).toHaveCount(1);
+  await expect(page.getByRole("main").getByText("launch.ttl")).toHaveCount(0);
+});

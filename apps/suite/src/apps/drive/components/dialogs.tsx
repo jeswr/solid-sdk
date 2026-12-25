@@ -636,7 +636,7 @@ function MoveDialog({
           else stopNaming();
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="drv-dialog-head">
           <DialogTitle>
             {placing ? "Add" : "Move"}{" "}
             {items.length === 1

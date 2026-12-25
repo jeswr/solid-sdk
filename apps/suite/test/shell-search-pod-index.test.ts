@@ -123,6 +123,7 @@ describe("the pod index", () => {
       ".well-known/x",
       "drive/.acl",
       "drive/a.csv.acl",
+      "drive/Trip/Lisbon plan.shortcut.ttl",
       "settings/prefs.ttl",
       "groups/team.ttl",
       "wallet/credentials/a.json",

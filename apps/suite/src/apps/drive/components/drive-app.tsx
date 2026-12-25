@@ -30,7 +30,6 @@ import { DriveFocusBoundary } from "../state/app-focus";
 import { DriveProvider, DriveRootDiscoveryError, useDrive } from "../state/drive-context";
 import { useUndoOfLeaving } from "../state/leaving";
 import { PHONE, useMedia } from "../state/media";
-import { ownBytes } from "../state/own-bytes";
 import { claimPurge } from "../state/purge-marker";
 import { listingsOf } from "../state/saved-listings";
 import { DriveSurvey } from "../state/survey";
@@ -124,18 +123,16 @@ function DriveChrome({ children }: { children: ReactNode }) {
     const measure = () => {
       const request = ++generation;
       // Reads every folder, so this is also what makes them all there to look around offline.
-      void surveyTree(listingsOf(client).reading(client), driveRoot)
-        .then(async (found) => ({ ...found, bytes: await ownBytes(driveRoot, found.bytes) }))
-        .then(
-          (found) => {
-            if (!live || request !== generation) return;
-            setSurvey(found);
-            setUsageFailed(false);
-          },
-          () => {
-            if (live && request === generation) setUsageFailed(true);
-          },
-        );
+      void surveyTree(listingsOf(client).reading(client), driveRoot).then(
+        (found) => {
+          if (!live || request !== generation) return;
+          setSurvey(found);
+          setUsageFailed(false);
+        },
+        () => {
+          if (live && request === generation) setUsageFailed(true);
+        },
+      );
     };
     const unsubscribe = changes.subscribeSubtree(driveRoot, () => {
       // Invalidate pending measurements immediately and coalesce mutation bursts.

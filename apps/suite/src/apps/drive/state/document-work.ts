@@ -59,17 +59,20 @@ export async function copyDocument(
   app: ManagedApp,
   url: string,
   title: string,
-): Promise<{ url: string; missing: number }> {
+): Promise<{ url: string; title: string; missing: number }> {
   if (app === "docs") {
     const store = await docs(session);
     const stored = await store.read(url);
     if (!stored) throw gone(url);
     const { copyDocument } = await import("../../docs/editor/copy");
-    return { url: (await copyDocument(store, stored, session)).url, missing: 0 };
+    const copy = await copyDocument(store, stored, session);
+    return { url: copy.url, title: copy.data.title ?? title, missing: 0 };
   }
+  const named = `${title} (copy)`;
   if (app === "sheets")
     return {
-      url: (await (await sheets(session)).copy(url, `${title} (copy)`)).container,
+      url: (await (await sheets(session)).copy(url, named)).container,
+      title: named,
       missing: 0,
     };
   const repository = await slides(session);
@@ -78,7 +81,7 @@ export async function copyDocument(
   const now = new Date();
   let copy = await repository.create({
     ...deck,
-    name: `${title} (copy)`,
+    name: named,
     created: now,
     modified: now,
   });
@@ -88,7 +91,7 @@ export async function copyDocument(
     url,
     deck.slides.map((slide) => slide.image),
   );
-  if (pictures.length === 0) return { url: copy.url, missing: 0 };
+  if (pictures.length === 0) return { url: copy.url, title: named, missing: 0 };
   let replaced: ReadonlyMap<string, string> = new Map();
   const missing = await copyPictures(
     {
@@ -113,7 +116,7 @@ export async function copyDocument(
         ...(slide.image ? { image: replaced.get(slide.image) ?? slide.image } : {}),
       })),
     });
-  return { url: copy.url, missing };
+  return { url: copy.url, title: named, missing };
 }
 
 /** Make an empty spreadsheet or presentation. Docs makes its own once something is written. */

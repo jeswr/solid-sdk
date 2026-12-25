@@ -155,6 +155,9 @@ function UnreadMark({ item }: { item: BrowserItem }) {
   ) : null;
 }
 
+/** How long a new title stands in for a listing that is still being read again. */
+const TITLE_WAIT_MS = 6000;
+
 export type BrowserItem = DriveItem &
   InboxShareFields & {
     readonly folder?: string;
@@ -352,7 +355,8 @@ export function FileBrowser(props: FileBrowserProps) {
   const sections = useMemo<readonly BrowserSection[]>(() => {
     // Until the old address is gone, a renamed item can be listed under both: it is shown once.
     const twice = new Set(
-      folder ? items?.flatMap((item) => saving.get(item.url) ?? []) : undefined,
+      // A document keeps its address, and any number of them can have the same title.
+      folder ? items?.flatMap((item) => (item.app ? [] : (saving.get(item.url) ?? []))) : undefined,
     );
     const listed = items?.filter(
       (item) =>
@@ -548,6 +552,16 @@ export function FileBrowser(props: FileBrowserProps) {
     };
   }, [place]);
 
+  const latestItems = useRef(items);
+  latestItems.current = items;
+  /** Wait, a few seconds at most, until this listing shows an item under a name. */
+  const listedAs = async (url: string, name: string) => {
+    for (let waited = 0; waited < TITLE_WAIT_MS; waited += 100) {
+      if (latestItems.current?.find((each) => each.url === url)?.name === name) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
   /** Take on a new name, or say what is wrong with it. */
   const submitName = (item: BrowserItem, typed: string, leaving: boolean): string | undefined => {
     const name = typed.trim();
@@ -572,7 +586,12 @@ export function FileBrowser(props: FileBrowserProps) {
         if (shown.current === place) setRenaming({ url: item.url, value: name, error });
         else toast.error(error);
       })
-      .then((url) => url && folder && setAwaited([url]))
+      .then((url) => {
+        if (url && folder) setAwaited([url]);
+        return Boolean(url);
+      })
+      // The listing still says the old title until it has been read again.
+      .then((done) => (done && item.app ? listedAs(item.url, name) : undefined))
       .finally(() =>
         setSaving((current) => new Map([...current].filter(([url]) => url !== item.url))),
       );
