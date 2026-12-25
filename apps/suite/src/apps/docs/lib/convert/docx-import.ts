@@ -5,6 +5,7 @@ import mammoth from "mammoth/mammoth.browser";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
 import { imageAlignment } from "../editor/image-figure";
+import { sheetPixels } from "../editor/paper";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
 import { DocxImportError, stripUnsupported } from "./docx-inspect";
 import { readMargins } from "./docx-margins";
@@ -269,11 +270,13 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
       skipped: embedded.skipped,
     };
   }
-  const { inspected, identified, page } = await readable(async () => {
+  const { inspected, identified, page, room } = await readable(async () => {
     const parts = await docxParts(archive);
     const document = await readWordPart(archive, parts.document);
     const inspected = stripUnsupported(document);
     const page = await readMargins(archive, parts, document, inspected.skipped);
+    const paper = page.paper && sheetPixels(page);
+    const room = paper ? paper.width - paper.left - paper.right : undefined;
     reportSkipped(inspected.skipped, DOCX_FORMATTING_WARNING);
     const styles = archive.exists(parts.styles) ? await readWordPart(archive, parts.styles) : "";
     const numbering = readNumbering(
@@ -283,10 +286,10 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
         : `<w:numbering xmlns:w="${WORD}"/>`,
       styles,
     );
-    const identified = identifyDocxBlocks(inspected.xml, styles, numbering);
+    const identified = identifyDocxBlocks(inspected.xml, styles, numbering, room && room * 15);
     archive.write(parts.document, identified.xml);
     archive.write(parts.styles, identified.styles);
-    return { inspected, identified, page };
+    return { inspected, identified, page, room };
   });
   const { images, take } = pictures();
   const styleMap = [...DOCX_STYLE_MAP];
@@ -325,7 +328,10 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     options.progress({ completed: index + 1, total: images.length });
   }
   return {
-    html: sanitiseImport(figures(tidyDocx(html, inspected.skipped)), inspected.skipped),
+    html: sanitiseImport(
+      figures(tidyDocx(html, inspected.skipped, room && room * 0.99)),
+      inspected.skipped,
+    ),
     skipped: inspected.skipped,
     page,
   };

@@ -20,6 +20,25 @@ import {
   pageSetupCss,
   readPageSetup,
 } from "../lib/editor/page-setup";
+import {
+  formatLength,
+  leavesRoom,
+  MARGIN_PRESETS,
+  type MarginPreset,
+  type Margins,
+  marginPreset,
+  PAPERS,
+  type PaperSettings,
+  paperSettings,
+  paperSize,
+  parseLength,
+  region,
+  SIDES,
+  type Side,
+  sheetOf,
+  type Unit,
+  unitFor,
+} from "../lib/editor/paper";
 import { DocsSelect } from "./docs-select";
 
 const PLACES = [
@@ -48,9 +67,125 @@ export function usePageSetup(doc: Doc): PageSetup {
 }
 
 /** Printing from the browser's own menu shows the margins too. */
-export function PageSetupStyle({ doc }: { doc: Doc }) {
-  const css = pageSetupCss(usePageSetup(doc));
+export function PageSetupStyle({ setup }: { setup: PageSetup }) {
+  const css = pageSetupCss(setup);
   return css ? <style>{css}</style> : null;
+}
+
+const size = (paper: string, unit: Unit) => {
+  const { width, height } = paperSize(paper) ?? PAPERS.a4;
+  return `${formatLength(width, unit)} × ${formatLength(height, unit)} ${unit.label}`;
+};
+const OWN = "own";
+
+/** The paper, which way round it is, and its margins. */
+function PaperFields({
+  settings,
+  change,
+  typed,
+  setTyped,
+  error,
+  unit,
+}: {
+  settings: PaperSettings;
+  change: (next: Partial<PaperSettings>) => void;
+  /** What is in the fields for margins of one's own, once somebody types in them. */
+  typed: Partial<Record<Side, string>>;
+  setTyped: (next: Partial<Record<Side, string>>) => void;
+  error: string | undefined;
+  unit: Unit;
+}) {
+  const id = useId();
+  const [own, setOwn] = useState(false);
+  const preset = own ? undefined : marginPreset(settings);
+  const margins = Object.entries(MARGIN_PRESETS).map(([value, { label, margins }]) => ({
+    value,
+    label: `${label} (${formatLength(margins.marginLeft, unit)} ${unit.label}${
+      margins.marginLeft === margins.marginTop ? "" : " at the sides"
+    })`,
+  }));
+  const papers = Object.entries(PAPERS).map(([value, { label }]) => ({
+    value,
+    label: `${label} (${size(value, unit)})`,
+  }));
+  if (!Object.hasOwn(PAPERS, settings.paper))
+    papers.push({ value: settings.paper, label: `Own size (${size(settings.paper, unit)})` });
+  return (
+    <>
+      <div className="docs-page-setup-row">
+        <span aria-hidden="true">Paper size</span>
+        <DocsSelect
+          label="Paper size"
+          value={settings.paper}
+          options={papers}
+          change={(paper) => change({ paper })}
+        />
+      </div>
+      <fieldset className="docs-page-setup-row">
+        <legend>Orientation</legend>
+        <span aria-hidden="true">Orientation</span>
+        <div className="docs-page-setup-turn">
+          {(["Portrait", "Landscape"] as const).map((label) => (
+            <label key={label}>
+              <input
+                type="radio"
+                name={`${id}-turn`}
+                checked={!!settings.landscape === (label === "Landscape")}
+                onChange={() =>
+                  change({ landscape: label === "Landscape" ? true : undefined } as PaperSettings)
+                }
+              />
+              <i data-turn={label} aria-hidden="true" />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="docs-page-setup-row">
+        <span aria-hidden="true">Margins</span>
+        <DocsSelect
+          label="Margins"
+          value={preset ?? OWN}
+          options={[...margins, { value: OWN, label: "Your own" }]}
+          change={(value) => {
+            setOwn(value === OWN);
+            setTyped({});
+            if (value !== OWN) change(MARGIN_PRESETS[value as MarginPreset].margins);
+          }}
+        />
+      </div>
+      {!preset && (
+        <div className="docs-page-setup-margins">
+          {SIDES.map((side) => (
+            <div key={side}>
+              <label htmlFor={`${id}-${side}`}>
+                {side} ({unit.label})
+              </label>
+              <Input
+                id={`${id}-${side}`}
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={!!error}
+                aria-describedby={error ? `${id}-error` : undefined}
+                value={typed[side] ?? formatLength(settings[`margin${side}`], unit)}
+                onChange={(event) => {
+                  setTyped({ ...typed, [side]: event.target.value });
+                  const length = parseLength(event.target.value, unit);
+                  if (length !== undefined)
+                    change({ [`margin${side}`]: length } as Partial<Margins>);
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="docs-page-setup-error">
+          {error}
+        </p>
+      )}
+    </>
+  );
 }
 
 export function PageSetupDialog({
@@ -67,13 +202,24 @@ export function PageSetupDialog({
 }) {
   const id = useId();
   const [before] = useState(() => readPageSetup(doc));
-  const [draft, setDraft] = useState({ header: "", footer: "", ...before });
+  const [draft, setDraft] = useState<PageSetup>({ header: "", footer: "", ...before });
+  const [typed, setTyped] = useState<Partial<Record<Side, string>>>({});
+  const [unit] = useState(() => unitFor(region()));
+  const settings = paperSettings(draft);
+  const error = Object.values(typed).some((text) => parseLength(text, unit) === undefined)
+    ? `Type each margin as a number, such as ${formatLength(20, unit)}.`
+    : leavesRoom(settings)
+      ? undefined
+      : "These margins leave no room for the text. Make them smaller.";
   const shown = pageSetup(draft);
+  const sheet = sheetOf(shown);
   const number = shown.total ? "1 of 3" : "1";
   const numberAt = (place: NumberPlace) => shown.numbers === place && number;
+  const part = (length: number) => `${(length / sheet.width) * 100}cqw`;
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
+        className="docs-page-setup-dialog"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           done();
@@ -81,30 +227,53 @@ export function PageSetupDialog({
       >
         <DialogTitle>Page setup</DialogTitle>
         <DialogDescription>
-          Printed on every page, for everyone who has this document.
+          How the pages of this document look, for everyone who has it.
         </DialogDescription>
         <form
           className="docs-form docs-page-setup"
           onSubmit={(event) => {
             event.preventDefault();
+            if (error) return;
             save(draft, before);
             close();
           }}
         >
-          <div className="docs-page-setup-sheet" aria-hidden="true">
-            <p>
-              <span>{shown.header}</span>
-              <span>{numberAt("top-right")}</span>
-            </p>
-            <i />
-            <i />
-            <i />
-            <p>
-              <span>{shown.footer}</span>
-              <span>{numberAt("bottom-center")}</span>
-              <span>{numberAt("bottom-right")}</span>
-            </p>
+          <div className="docs-page-setup-preview" aria-hidden="true">
+            <div
+              style={{
+                aspectRatio: `${sheet.width} / ${sheet.height}`,
+                ...(sheet.width > sheet.height ? { width: 180 } : { height: 180 }),
+              }}
+            >
+              <div
+                className="docs-page-setup-sheet"
+                style={{
+                  gridTemplateRows: `${part(sheet.marginTop)} minmax(0, 1fr) ${part(sheet.marginBottom)}`,
+                  paddingInline: `${part(sheet.marginLeft)} ${part(sheet.marginRight)}`,
+                }}
+              >
+                <p>
+                  <span>{shown.header}</span>
+                  <span>{numberAt("top-right")}</span>
+                </p>
+                <div />
+                <p>
+                  <span>{shown.footer}</span>
+                  <span>{numberAt("bottom-center")}</span>
+                  <span>{numberAt("bottom-right")}</span>
+                </p>
+              </div>
+            </div>
           </div>
+          <PaperFields
+            settings={settings}
+            // What a document from before there was a choice prints with is kept beside the change.
+            change={(next) => setDraft({ ...draft, ...settings, ...next } as PageSetup)}
+            typed={typed}
+            setTyped={setTyped}
+            error={error}
+            unit={unit}
+          />
           <label htmlFor={`${id}-header`}>Header</label>
           <Input
             id={`${id}-header`}
@@ -119,7 +288,7 @@ export function PageSetupDialog({
             value={draft.footer}
             onChange={(event) => setDraft({ ...draft, footer: event.target.value })}
           />
-          <div className="docs-page-setup-numbers">
+          <div className="docs-page-setup-row">
             <span aria-hidden="true">Page numbers</span>
             <DocsSelect
               label="Page numbers"

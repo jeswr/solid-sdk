@@ -102,7 +102,7 @@ function tableWidths(table: HTMLTableElement) {
 }
 
 /** Turn mammoth's own HTML into what the editor keeps, before anything is sanitised away. */
-export function tidyDocx(html: string, skipped: SkippedItem[]): string {
+export function tidyDocx(html: string, skipped: SkippedItem[], room = PAGE_WIDTH): string {
   const template = document.createElement("template");
   template.innerHTML = html;
   const { content } = template;
@@ -138,7 +138,7 @@ export function tidyDocx(html: string, skipped: SkippedItem[]): string {
     const text = alt.replace(WIDTH_MARK, "");
     if (text) image.setAttribute("alt", text);
     else image.removeAttribute("alt");
-    if (width > 0 && width < PAGE_WIDTH) image.setAttribute("width", String(width));
+    if (width > 0 && width < room) image.setAttribute("width", String(width));
   }
   return template.innerHTML;
 }

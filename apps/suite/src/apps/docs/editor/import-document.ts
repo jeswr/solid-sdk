@@ -18,6 +18,7 @@ import {
   type PageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
+import { newPaper } from "../lib/editor/paper";
 import { createDocsStore, docContainerUrls, type StoredDocument } from "../lib/model";
 import {
   DocumentReplacedError,
@@ -139,7 +140,7 @@ export async function importDocument(
       );
       result.html = generateHTML(result.json, baseExtensions(session.fetch));
     }
-    const page = result.page ?? {};
+    const page = result.page?.paper ? result.page : { ...newPaper(), ...result.page };
     const snapshot = {
       body: embedPageSetup(result.html, page),
       format: "text/html",

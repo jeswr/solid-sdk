@@ -24,6 +24,7 @@ import {
   readPageSetup,
   writePageSetup,
 } from "../src/apps/docs/lib/editor/page-setup";
+import { marginsOf } from "../src/apps/docs/lib/editor/paper";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -34,6 +35,8 @@ const full: PageSetup = {
   numbers: "bottom-right",
   total: true,
 };
+/** What a Word file says about the paper of a document that has none of its own. */
+const wordPaper: PageSetup = { paper: "a4", ...marginsOf(25.4) };
 const json = {
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text: "Words" }] }],
@@ -120,8 +123,10 @@ it.each<PageSetup>([
   { footer: "Draft", numbers: "bottom-center", total: true },
   { header: "Report", numbers: "top-right" },
   { footer: "Draft", numbers: "top-right", total: true },
+  { ...full, paper: "a5", landscape: true, ...marginsOf(12.7, 19.05, 0, 31.75) },
+  { paper: "120.5x200", ...marginsOf(20) },
 ])("goes to Word and back: %o", async (page) => {
-  expect(await back(await packed(page))).toEqual({ page, lost: [] });
+  expect(await back(await packed(page))).toEqual({ page: { ...wordPaper, ...page }, lost: [] });
 });
 
 /** A Word file with these header and footer parts in place of ours. */
@@ -149,8 +154,12 @@ const field = (instruction: string, result: string) =>
   `${mark("begin")}<w:r><w:instrText> ${instruction} </w:instrText></w:r>${mark("separate")}${t(result)}${mark("end")}`;
 
 it("reads headers and footers as other word processors write them", async () => {
-  const words = async (footer: string) =>
-    (await back(await edited({ "header1.xml": "<w:p/>", "footer1.xml": footer }))).page;
+  const words = async (footer: string) => {
+    const { page } = await back(await edited({ "header1.xml": "<w:p/>", "footer1.xml": footer }));
+    expect(page).toMatchObject(wordPaper);
+    const { footer: text, numbers, total } = page as PageSetup;
+    return JSON.parse(JSON.stringify({ footer: text, numbers, total }));
+  };
   expect(
     await words(
       `<w:p><w:pPr><w:jc w:val="right"/><w:tabs><w:tab/></w:tabs></w:pPr>${t("Page ")}${field("PAGE \\* MERGEFORMAT", "7")}${t(" of ")}${field("NUMPAGES", "9")}</w:p>`,
@@ -181,7 +190,7 @@ it("takes the header of ordinary pages, and says when others or pictures are lef
   // A part nothing points to by name is still the only one there is. The first page's own header
   // used to be printed on every page.
   expect(result).toEqual({
-    page: { footer: "Logo" },
+    page: { ...wordPaper, footer: "Logo" },
     lost: [{ label: "Headers and footers", count: 2 }],
   });
 });
@@ -242,7 +251,7 @@ it("is saved for everyone who opens the document, readers and copies included, a
   });
   const { url } = await importDocument(file, session, vi.fn());
   const writer = await open(url);
-  expect(readPageSetup(writer.doc)).toEqual({ footer: "From Word" });
+  expect(readPageSetup(writer.doc)).toEqual({ ...wordPaper, footer: "From Word" });
   writer.setPage(full, readPageSetup(writer.doc));
   expect(writer.hasUnsavedChanges).toBe(true);
   await writer.flush();

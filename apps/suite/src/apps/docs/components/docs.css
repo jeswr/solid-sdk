@@ -1161,32 +1161,104 @@
 .docs-link-items small {
   color: var(--foreground-muted);
 }
-.docs-page-setup-numbers {
+.docs-page-setup-dialog[data-slot] {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+.docs-page-setup-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.docs-page-setup-row > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.docs-page-setup-turn {
+  display: flex;
+  gap: 4px;
+}
+.docs-page-setup-turn label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: max(36px, var(--control-h));
+  padding-inline: 10px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.docs-page-setup-turn label:has(:checked) {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+.docs-page-setup-turn label:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.docs-page-setup-turn input {
+  position: absolute;
+  opacity: 0;
+}
+.docs-page-setup-turn i {
+  width: 11px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.docs-page-setup-turn i[data-turn="Landscape"] {
+  width: 15px;
+  height: 11px;
+}
+.docs-page-setup-margins {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+.docs-page-setup-margins label {
+  display: block;
+  margin-bottom: 4px;
+}
+.docs-page-setup-error {
+  color: var(--destructive);
   font-size: 13px;
 }
 /* A small sheet of paper that shows where the words and numbers go. */
+.docs-page-setup-preview {
+  display: grid;
+  place-items: center;
+  height: 188px;
+}
+.docs-page-setup-preview > div {
+  container-type: size;
+  max-width: 100%;
+}
 .docs-page-setup-sheet {
   display: grid;
-  gap: 8px;
-  width: min(100%, 260px);
-  margin-inline: auto;
-  padding: 10px 14px;
+  width: 100%;
+  height: 100%;
   background: white;
   border: 1px solid var(--border);
   box-shadow: var(--shadow-1);
   color: dimgray;
-  font-size: 10px;
+  font-size: 7px;
+}
+.docs-page-setup-sheet > div {
+  background: repeating-linear-gradient(gainsboro 0 3px, transparent 3px 9px);
 }
 .docs-page-setup-sheet p {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 6px;
-  min-height: 15px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
 }
 .docs-page-setup-sheet p:first-child {
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1198,13 +1270,6 @@
 }
 .docs-page-setup-sheet p > span:last-child {
   text-align: end;
-}
-.docs-page-setup-sheet i {
-  height: 5px;
-  background: gainsboro;
-}
-.docs-page-setup-sheet i:nth-of-type(3) {
-  width: 60%;
 }
 .docs-form-note {
   color: var(--foreground-muted);
@@ -1724,6 +1789,194 @@
   }
   .docs-page tr {
     break-inside: avoid;
+  }
+}
+
+/* AUTHORED-BY Claude Opus 5.6 */
+.docs-sheets {
+  display: none;
+}
+@media screen {
+  /* A document with paper of its own, on one endless page as wide as that paper. */
+  .docs-page-scale[data-paper]:not([data-pages]) {
+    width: auto;
+    height: auto;
+  }
+  .docs-page-scale[data-paper]:not([data-pages]) > .docs-page {
+    position: static;
+    transform: none;
+    zoom: var(--docs-zoom);
+    width: 100%;
+    max-width: var(--docs-sheet-width);
+    min-height: var(--docs-sheet-height);
+    margin-inline: auto;
+    padding: var(--docs-sheet-top) var(--docs-sheet-right) var(--docs-sheet-bottom)
+      var(--docs-sheet-left);
+  }
+  @container docs-canvas (max-width: 639.98px) {
+    .docs-page-scale[data-paper]:not([data-pages]) > .docs-page {
+      padding: clamp(24px, 9cqi, 96px);
+    }
+  }
+  @media (max-width: 767px) {
+    .docs-page-scale[data-paper]:not([data-pages]) > .docs-page {
+      max-width: none;
+      min-height: 0;
+      padding: 24px 20px;
+    }
+  }
+  /* Separate sheets. The text is one column as high as the room on a sheet, and columns wrap below
+     each other, so the browser breaks it by the same rules as in print. A column is filled before
+     the next one starts: evening them out takes a second for each key in a long document. */
+  .docs-page-scale[data-pages] {
+    --docs-scale: calc(var(--docs-zoom) * min(1, 100cqi / var(--docs-sheet-width)));
+    width: calc(var(--docs-sheet-width) * var(--docs-scale));
+    height: calc(var(--docs-page-height) * var(--docs-scale));
+  }
+  .docs-page-scale[data-pages] > .docs-page {
+    position: absolute;
+    transform: scale(var(--docs-scale));
+    zoom: normal;
+    width: var(--docs-sheet-width);
+    min-height: var(--docs-sheet-height);
+    padding: var(--docs-sheet-top) var(--docs-sheet-right) var(--docs-sheet-bottom)
+      var(--docs-sheet-left);
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .docs-page-scale[data-pages] .tiptap {
+    min-height: 0;
+    column-count: 1;
+    column-fill: auto;
+    column-gap: 0;
+    /* biome-ignore lint/correctness/noUnknownProperty: newer than the linter's list */
+    column-height: calc(
+      var(--docs-sheet-height) -
+      var(--docs-sheet-top) -
+      var(--docs-sheet-bottom)
+    );
+    /* biome-ignore lint/correctness/noUnknownProperty: newer than the linter's list */
+    column-wrap: wrap;
+    row-gap: calc(var(--docs-sheet-bottom) + var(--docs-sheet-gap) + var(--docs-sheet-top));
+  }
+  .docs-page-scale[data-pages] .docs-sheets {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+  .docs-sheet {
+    position: relative;
+    height: var(--docs-sheet-height);
+    margin-bottom: var(--docs-sheet-gap);
+    background: var(--surface);
+    box-shadow:
+      0 0 0 1px var(--border),
+      var(--shadow-1);
+    color: var(--foreground-muted);
+    font-family: var(--font-ui, sans-serif);
+    font-size: 9pt;
+    line-height: 1.2;
+  }
+  .docs-sheet > p {
+    position: absolute;
+    left: var(--docs-sheet-left);
+    right: var(--docs-sheet-right);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+  }
+  .docs-sheet > p:first-child {
+    top: 0;
+    height: var(--docs-sheet-top);
+  }
+  .docs-sheet > p:last-child {
+    bottom: 0;
+    height: var(--docs-sheet-bottom);
+  }
+  /* What print does, so that the breaks agree. */
+  .docs-page-scale[data-pages] .docs-page-break {
+    position: relative;
+    height: 0;
+    margin-top: 0;
+    break-after: column;
+  }
+  .docs-page-scale[data-pages] .docs-page-break::before {
+    position: absolute;
+    right: 0;
+    top: 0;
+    font-size: 11px;
+    opacity: 0.7;
+  }
+  .docs-page-scale[data-pages] .docs-page-break::after {
+    display: none;
+  }
+  .docs-page-scale[data-pages] .docs-contents {
+    padding: 0;
+    border: 0;
+  }
+  .docs-page-scale[data-pages] .tableWrapper {
+    overflow: visible;
+  }
+  .docs-page-scale[data-pages] :is(h1, h2, h3) {
+    break-after: avoid;
+  }
+  .docs-page-scale[data-pages] tr {
+    break-inside: avoid;
+  }
+}
+/* A picture taller than the paper would be cut in two. */
+@media print {
+  .docs-page-scale[data-paper="chosen"] .docs-private-image {
+    max-height: calc(var(--docs-sheet-height) - var(--docs-sheet-top) - var(--docs-sheet-bottom));
+  }
+}
+.docs-page-scale[data-paper="chosen"][data-pages] .docs-private-image {
+  max-height: calc(var(--docs-sheet-height) - var(--docs-sheet-top) - var(--docs-sheet-bottom));
+}
+.docs-page-scale[data-paper="chosen"] .docs-private-image {
+  object-fit: contain;
+}
+/* Room for the page numbers, whether they are there yet or not, so that they move nothing. */
+.docs-page-scale[data-pages] .docs-contents li {
+  position: relative;
+  padding-inline-end: 48px;
+}
+.docs-contents li[data-page]::after {
+  content: attr(data-page);
+  position: absolute;
+  inset: 4px 6px auto auto;
+  font-variant-numeric: tabular-nums;
+}
+.docs-page-count {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  margin-inline-end: 16px;
+  pointer-events: none;
+}
+.docs-page-count > span {
+  align-self: flex-end;
+  padding: 4px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  color: var(--foreground-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.docs-writing-area:has(.docs-comments-sidebar) ~ .docs-page-count {
+  margin-inline-end: 336px;
+}
+@media print {
+  .docs-page-count {
+    display: none;
   }
 }
 

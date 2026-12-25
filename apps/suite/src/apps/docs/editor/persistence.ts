@@ -26,9 +26,11 @@ import {
   embeddedPageSetup,
   embedPageSetup,
   type PageSetup,
+  pageMap,
   readPageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
+import { newPaper } from "../lib/editor/paper";
 import { parseDocumentHtml } from "../lib/editor/parse-html";
 import {
   acknowledgeTitle,
@@ -983,7 +985,8 @@ export class DocumentPersistence {
         if (creating) {
           this.stored = creating;
           this.creation = "creating";
-        }
+        } else if (!this.doc.getXmlFragment("prosemirror").length && !pageMap(this.doc).size)
+          writePageSetup(this.doc, newPaper());
         this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
         this.body = generateHTML(this.json, baseExtensions(this.session.fetch));
         await this.writePending();
