@@ -208,6 +208,40 @@ test("a long playlist is still copied in another app, which shows how far it is"
   });
 });
 
+test("Stop sharing closes the list at once, also while its songs are still being copied", async ({
+  page,
+}) => {
+  await page.goto("/music/playlists");
+  await page
+    .locator(".mus-content")
+    .getByRole("list", { name: "Your playlists", exact: true })
+    .getByRole("link")
+    .first()
+    .click({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Share / }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share/ });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("listitem", { name: /carol/i })).toBeVisible();
+  // The songs are never composed, so the copying can't get on.
+  await page.evaluate(() => {
+    Worker.prototype.postMessage = () => {};
+  });
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sharing(page)).toContainText("Copying the songs.");
+  const [folder] = await sharedFolders(page);
+  // It used to wait for the copying first.
+  await sharing(page).getByRole("button", { name: "Stop sharing", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: /^Stop sharing / })
+    .getByRole("button", { name: "Stop sharing", exact: true })
+    .click();
+  await expect(page.getByText(/^“.+” is no longer shared$/).first()).toBeVisible();
+  await expect(sharing(page)).toHaveCount(0);
+  expect(await status(page, folder as string)).toBe(404);
+  expect(await sharedFolders(page)).toEqual([]);
+});
+
 test("closing the dialog without choosing anyone shares and copies nothing", async ({ page }) => {
   await page.goto("/music/albums");
   await page
