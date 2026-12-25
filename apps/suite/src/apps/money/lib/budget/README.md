@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Money budgets and reports
 
@@ -12,6 +13,17 @@ rounding or locale inference. Multiplication accepts integer factors only. `addM
 `MINOR_UNITS` is a frozen ISO 4217 subset: AUD/CAD/CHF/EUR/GBP/USD = 2, JPY = 0, KWD = 3.
 Source: [SIX ISO 4217 List One XML](https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml),
 verified 2026-10-26. Unsupported codes, including historical currencies, fail closed.
+
+## Targets
+
+`targetProgress` in `./targets` works in whole minor units. Monthly targets set aside
+the same amount each month. For a deadline, the remaining balance is the target less
+signed rollover. Divide this by the months left including this one, round up to a minor
+unit and subtract the current assignment. The next month uses the actual rollover, so
+pennies from rounding count towards the goal. Yearly targets use this calculation in
+successive twelve-month periods starting in the chosen month. Current spending counts
+once through the next rollover. The amount offered is at most the positive ready pool.
+Outside the target period there is no funding action.
 
 ## Envelopes
 
