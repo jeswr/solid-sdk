@@ -13,6 +13,7 @@ const snapshot = z.object({
   note: stored,
   draft,
   status: z.enum(["saving", "failed", "conflict", "read-only"]),
+  base: draft.pick({ title: true, body: true, labels: true }).optional(),
 });
 type RegistryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 interface RegistrySeams {

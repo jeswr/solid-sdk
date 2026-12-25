@@ -1,13 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, type SharingAdapter, wacShareCapabilities } from "../../../shell/share";
 import { noteImages } from "../lib/images";
 import type { StoredNote } from "../lib/model/store";
 import { noteHref } from "../lib/shared-note";
 import { NoteSharingAdapter } from "../lib/sharing";
+import { useNotesContext } from "../state/notes-context";
+import { picturesShared } from "../state/share-pictures";
 
 export function ShareNote({
   note,
@@ -20,11 +22,29 @@ export function ShareNote({
   onClose: () => void;
   adapter?: SharingAdapter;
 }) {
-  const { url, body } = note;
-  const adapter = useMemo(
-    () => new NoteSharingAdapter({ url, body }, session, supplied),
-    [url, body, session, supplied],
-  );
+  const { url, body, revisions } = note;
+  const { notes = [] } = useNotesContext();
+  const all = useRef(notes);
+  all.current = notes;
+  /** What the last look at the pictures said about who can't see them, once there was one. */
+  const [looked, setLooked] = useState<{ unseen: number | undefined }>();
+  const adapter = useMemo(() => {
+    const sharing = new NoteSharingAdapter(
+      { url, body, revisions },
+      session,
+      supplied,
+      () => all.current,
+    );
+    const load = sharing.load.bind(sharing);
+    sharing.load = async (...args) => {
+      // A picture just added is being shared: what is shown and changed here comes after that.
+      await picturesShared(url);
+      const state = await load(...args);
+      setLooked({ unseen: sharing.unseenBy(state) });
+      return state;
+    };
+    return sharing;
+  }, [url, body, revisions, session, supplied]);
   const pictures = adapter.images.length;
   const shown = new Set(noteImages(body, session.storageUrl).map(({ src }) => src));
   const unshared = shown.size - pictures;
@@ -45,8 +65,15 @@ export function ShareNote({
           {pictures > 0 && (
             <p>
               {pictures === 1 ? "The picture" : `The ${pictures} pictures`} in this note{" "}
-              {pictures === 1 ? "is" : "are"} shared along with it, to look at only. If another note
-              shows the same picture, removing someone here takes it from them there too.
+              {pictures === 1 ? "is" : "are"} shared along with it, to look at only. Someone removed
+              here can't open {pictures === 1 ? "it" : "them"} any more, unless another note shared
+              with them shows the same picture.
+            </p>
+          )}
+          {!!looked?.unseen && (
+            <p>
+              {looked.unseen === 1 ? "1 picture" : `${looked.unseen} pictures`} can't be seen by
+              everyone here yet. Choose Share pictures to change that.
             </p>
           )}
           {unshared > 0 && (
@@ -56,14 +83,17 @@ export function ShareNote({
             </p>
           )}
           <p>
-            A picture you add later isn't shared until you choose Share pictures here. Everyone with
-            access sees the labels, reminder and earlier versions, including words deleted since.
-            Pin and colour stay yours.
+            A picture you add to this note later is shared with the same people, and with nobody
+            else. One pasted from another note waits until you choose Share pictures here.
+          </p>
+          <p>
+            Everyone with access sees the labels, reminder and earlier versions, including words
+            deleted since. Pin and colour stay yours.
           </p>
           <p>People who can edit may tick and write while you do: both changes are kept.</p>
         </>
       }
-      {...(adapter.images.length
+      {...(pictures > 0 && looked && looked.unseen !== 0
         ? {
             additionalAction: {
               label: "Share pictures",

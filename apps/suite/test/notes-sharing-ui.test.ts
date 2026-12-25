@@ -218,7 +218,9 @@ it("lists only the owner's Notes images and shares them only after the owner's e
   await loaded();
   expect(document.body.textContent).toContain("The picture in this note is shared along with it");
   expect(document.body.textContent).toContain("1 picture belongs to a document in Docs and isn't");
-  expect(document.body.textContent).toContain("A picture you add later isn't shared");
+  expect(document.body.textContent).toContain(
+    "A picture you add to this note later is shared with",
+  );
   expect(change).not.toHaveBeenCalled();
   await click(button("Share pictures"));
   await vi.waitFor(async () =>
@@ -646,4 +648,222 @@ it("counts the pictures that are shared with a note, and those that are not", as
   await loaded();
   expect(document.body.textContent).toContain("The 2 pictures in this note are shared along");
   expect(document.body.textContent).toContain("2 pictures belong to a document in Docs and aren't");
+});
+
+/** Somebody else's note, whose answers the test changes while it is open. */
+async function followed(access = 'user="read",public="read"') {
+  const url = "https://pod.example/bob/notes/followed.ttl";
+  const at = { title: "Trip", lines: ["Tent", "Boat"], etag: '"1"', status: 200, access, by: "" };
+  const answer = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    if (at.status !== 200) return new Response(null, { status: at.status });
+    const body = await serializeTurtle(
+      buildNote(url, {
+        title: at.title,
+        body: at.lines.map((line) => `<p>${line}</p>`).join(""),
+        ...(at.by
+          ? {
+              editor: at.by,
+              priorRevisions: [
+                {
+                  id: `${url}#rev-0`,
+                  body: "<p>Before</p>",
+                  format: "text/html",
+                  generatedAt: new Date(0).toISOString(),
+                },
+              ],
+            }
+          : {}),
+      } as Parameters<typeof buildNote>[1]),
+    );
+    return new Response(init?.method === "HEAD" ? null : body, {
+      headers: {
+        "content-type": "text/turtle",
+        ...(at.etag ? { etag: at.etag } : {}),
+        "wac-allow": at.access,
+      },
+    });
+  });
+  const look = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  const text = () => document.querySelector(".notes-shared-view .ProseMirror")?.textContent;
+  const reads = () => answer.mock.calls.filter(([, init]) => init?.method !== "HEAD").length;
+  return { url, at, answer, look, text, reads };
+}
+
+it("shows a public note's changes to someone reading it, and says that they came in", async () => {
+  const { url, at, answer, look, text, reads } = await followed();
+  vi.stubGlobal("fetch", answer);
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl }));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  const body = document.querySelector(".ProseMirror");
+  const first = reads();
+  await look();
+  await vi.waitFor(() => expect(answer.mock.calls.at(-1)?.[1]?.method).toBe("HEAD"));
+  // The note is not read again while it is the same one.
+  expect(reads()).toBe(first);
+  expect(document.querySelector(".notes-news")?.textContent).toBe("");
+  Object.assign(at, { lines: ["Tent", "Boat", "Rope"], etag: '"2"' });
+  await look();
+  await vi.waitFor(() => expect(text()).toBe("TentBoatRope"));
+  expect(document.querySelector(".ProseMirror")).toBe(body);
+  expect(document.querySelector(".notes-news")?.textContent).toBe("New changes came in");
+  expect(document.querySelector(".notes-news")?.getAttribute("aria-live")).toBe("polite");
+  // Everything goes without a sign-in, to this note's server alone.
+  for (const [target, init] of answer.mock.calls) {
+    expect(String(target)).toContain("https://pod.example/bob/");
+    expect(init).toMatchObject({ credentials: "omit" });
+  }
+});
+
+it("reads a note again where the server gives no versions, and shows only real changes", async () => {
+  const { url, at, answer, look, text, reads } = await followed();
+  at.etag = "";
+  vi.stubGlobal("fetch", answer);
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl }));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  const first = reads();
+  await look();
+  await vi.waitFor(() => expect(reads()).toBe(first + 1));
+  expect(document.querySelector(".notes-news")?.textContent).toBe("");
+  Object.assign(at, { etag: '"3"', access: 'user="read"' });
+  await look();
+  await vi.waitFor(() => expect(reads()).toBe(first + 2));
+  expect(document.querySelector(".notes-news")?.textContent).toBe("");
+});
+
+it.each([
+  [401, "This note is private"],
+  [403, "This note is private"],
+  [404, "Its owner moved or deleted this note."],
+])("closes an open note that answers %i, and says why", async (status, words) => {
+  const { url, at, answer, look, text } = await followed();
+  vi.stubGlobal("fetch", answer);
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl }));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  at.status = status;
+  await look();
+  await vi.waitFor(() => expect(document.body.textContent).toContain(words));
+  expect(text()).toBeUndefined();
+});
+
+it("follows a private note with the account, up to becoming its editor and losing it", async () => {
+  const { url, at, answer, look, text } = await followed('user="read",public=""');
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 401 })),
+  );
+  const revoke = vi.fn();
+  const account = {
+    id: "alice",
+    session: { ...session, mode: "solid", fetch: answer } as unknown as PodSession,
+    grant: vi.fn(async () => ({ revoke })),
+    fetch: answer as typeof fetch,
+  };
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl, account }));
+  await click(button("Open with your account"));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  expect(document.body.textContent).toContain("View only");
+  at.access = 'user="read write",public=""';
+  await look();
+  await vi.waitFor(() =>
+    expect(document.querySelector('.ProseMirror[contenteditable="true"]')).toBeTruthy(),
+  );
+  expect(document.querySelector("textarea")?.value).toBe("Trip");
+  at.status = 403;
+  await look();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Ask its owner"));
+  expect(revoke).toHaveBeenCalledTimes(2);
+});
+
+it("names the person whose change came in, where the note says who", async () => {
+  const { url, at, answer, look, text } = await followed();
+  vi.stubGlobal("fetch", answer);
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl }));
+  await vi.waitFor(() => expect(text()).toBe("TentBoat"));
+  Object.assign(at, { lines: ["Tent"], etag: '"2"', by: "https://carol.example/#me" });
+  await look();
+  await vi.waitFor(() => expect(text()).toBe("Tent"));
+  expect(document.querySelector(".notes-news")?.textContent).toMatch(/carol.* changed this note$/i);
+});
+
+it("lets a look that answers late change nothing once the account has opened the note", async () => {
+  const { url, answer, look } = await followed('user="read write",public="read"');
+  const late = deferred<Response>();
+  const outside = vi.fn(async (target: unknown, init?: RequestInit) =>
+    init?.method === "HEAD" ? late.promise : answer(target, init),
+  );
+  vi.stubGlobal("fetch", outside);
+  const revoke = vi.fn();
+  const account = {
+    id: "alice",
+    session: { ...session, mode: "solid", fetch: answer } as unknown as PodSession,
+    grant: vi.fn(async () => ({ revoke })),
+    fetch: answer as typeof fetch,
+  };
+  await mount(h(SharedNote, { reference: encodeRef(url), podRoot: session.storageUrl, account }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Boat"));
+  await look();
+  await click(button("Open with your account"));
+  await vi.waitFor(() => expect(document.querySelector("textarea")?.value).toBe("Trip"));
+  await act(async () => late.resolve(new Response(null, { status: 404 })));
+  expect(document.querySelector("textarea")?.value).toBe("Trip");
+  expect(revoke).not.toHaveBeenCalled();
+});
+
+it("counts the pictures that wait for Share pictures", async () => {
+  const adapter = memory();
+  await adapter.setPerson(note.url, "https://pod.example/bob/#me", "viewer");
+  const src = (name: string) => `${session.storageUrl}notes/media/${name}.png`;
+  await mount(
+    h(ShareNote, {
+      note: { ...note, body: `<img src="${src("a")}"><img src="${src("b")}">` },
+      session,
+      adapter,
+      onClose: vi.fn(),
+    }),
+  );
+  await loaded();
+  expect(document.body.textContent).toContain("2 pictures can't be seen by everyone here yet");
+});
+
+it("asks the other notes with the same picture before taking it away from someone", async () => {
+  const adapter = memory();
+  const bob = "https://pod.example/bob/#me";
+  const image = `${session.storageUrl}notes/media/both.png`;
+  const body = `<img src="${image}">`;
+  const other = { ...note, url: "https://pod.example/alice/notes/other.ttl", body };
+  mock.context.notes = [other];
+  for (const url of [note.url, other.url, image]) await adapter.setPerson(url, bob, "viewer");
+  const acl = vi.fn(async () => new Response(null, { status: 404 }));
+  await mount(
+    h(ShareNote, {
+      note: { ...note, body },
+      session: { ...session, fetch: acl } as unknown as PodSession,
+      adapter,
+      onClose: vi.fn(),
+    }),
+  );
+  await loaded();
+  // Everyone here sees the picture, so there is nothing to share.
+  expect(document.body.textContent).not.toContain("Share pictures to change that");
+  expect([...document.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
+    "Share pictures",
+  );
+  const label = [...document.querySelectorAll("label")].find(
+    (item) => item.textContent === `Role for ${bob}`,
+  );
+  await act(() =>
+    document
+      .getElementById(label?.htmlFor ?? "")
+      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
+  );
+  await click(
+    [...document.querySelectorAll('[role="option"]')].find(
+      (item) => item.textContent === "Remove access",
+    ) as Element,
+  );
+  await vi.waitFor(() => expect(document.querySelector(`li[aria-label="${bob}"]`)).toBeNull());
+  // The other note's rules were asked for. They were none, so the picture goes too.
+  await vi.waitFor(() => expect(acl).toHaveBeenCalledWith(`${other.url}.acl`, expect.anything()));
+  const { people } = await adapter.load(image, new AbortController().signal);
+  expect(people.map((person) => person.webId)).not.toContain(bob);
 });

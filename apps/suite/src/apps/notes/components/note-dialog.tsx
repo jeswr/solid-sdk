@@ -42,6 +42,7 @@ import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer } from "../lib/images";
 import { movedNote, notesLinkingTo } from "../lib/links";
+import { noticesFetch } from "../lib/live-note";
 import { NoteMoveBlockedError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
 import type { StoredNote } from "../lib/model/store";
@@ -55,12 +56,15 @@ import { downloadFile } from "../lib/ui/download";
 import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
+import { sharePictureOnceSaved } from "../state/share-pictures";
 import { type NoteMove, useMoveWithUndo } from "../state/undo-move";
+import { lookAtNote, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
 import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, ConfirmDialog, LabelChips, LabelPicker } from "./controls";
 import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
+import { NoteNews, NotePeople } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
@@ -88,15 +92,38 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     refreshSharing,
     reportError,
     offlineChanges,
+    sharedNotes,
+    collaborators,
+    wantSharing,
   } = useNotesContext();
   const { moveWithUndo } = useMoveWithUndo();
   const connection = useConnectionState();
-  const { draft, change, flush, resolve, accept, status, modified, viewOnly } = useNoteDraft(
-    note,
-    store,
-    (saved) => commit(undefined, saved),
-    getPendingDrafts(session.webId),
-  );
+  const shared = sharedNotes?.[note.url] === true;
+  const { draft, change, flush, resolve, accept, status, modified, viewOnly, arrival } =
+    useNoteDraft(
+      note,
+      store,
+      (saved) => commit(undefined, saved),
+      getPendingDrafts(session.webId),
+      undefined,
+      shared,
+    );
+  useEffect(() => wantSharing?.([note.url]), [wantSharing, note.url]);
+  // The demo pod tells of its changes itself.
+  useLiveNote({
+    url: note.url,
+    enabled: shared && session.mode !== "demo",
+    notices: noticesFetch(note.url, session.storageUrl, session.fetch),
+    look: () =>
+      lookAtNote({
+        note,
+        http: session.fetch,
+        store,
+        pending: getPendingDrafts(session.webId),
+        flush,
+        found: (latest) => commit(undefined, latest),
+      }),
+  });
   const [busy, setBusy] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -452,6 +479,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
               )}
             </span>
             <span className="notes-dialog-edited">Edited {relative}</span>
+            {shared && <NotePeople webIds={collaborators?.[note.url] ?? []} session={session} />}
+            <NoteNews arrival={arrival} session={session} />
           </p>
           {!viewOnly && !trashed && (
             <IconButton
@@ -511,7 +540,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             className="notes-image-upload"
             file={image.file}
             transfer={image.transfer}
-            uploadFile={(file) => store.uploadImage(file)}
+            uploadFile={async (file) => {
+              const added = await store.uploadImage(file);
+              sharePictureOnceSaved(note.url, added, session);
+              return added;
+            }}
             close={() => setImage(undefined)}
           />
         )}
@@ -557,7 +590,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         </div>
         {status === "conflict" && !viewOnly && (
           <div role="alert" className="notes-conflict">
-            <p>This note changed somewhere else</p>
+            <p>
+              This note changed somewhere else, in the same words as yours. Keep mine keeps your
+              words there and all other changes. Load latest drops what isn't saved here.
+            </p>
             <Button
               ref={reviewChoice}
               variant="outline"

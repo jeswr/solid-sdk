@@ -41,6 +41,24 @@ export const sharedImageFetch =
       ? account(input, init)
       : stranger(input, init);
 
+/** How long a picture that is refused is asked for again, in ms from one answer to the next. */
+const PICTURE_WAITS = [1500, 3000, 6000];
+/**
+ * A picture its owner has just added is shared a moment after the text that shows it, so a
+ * refusal isn't final until it has been given for a few seconds.
+ */
+export const patientImageFetch =
+  (http: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    for (const wait of PICTURE_WAITS) {
+      const response = await http(input, init);
+      if (![401, 403, 404].includes(response.status)) return response;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      init?.signal?.throwIfAborted();
+    }
+    return http(input, init);
+  };
+
 /** DOMParser keeps hostile HTML inert; never project an unvalidated src into the UI. */
 export function noteImages(html: string, podRoot: string): { src: string; alt: string }[] {
   if (typeof window === "undefined") return [];
@@ -49,6 +67,14 @@ export function noteImages(html: string, podRoot: string): { src: string; alt: s
     const src = noteImageSource(image.getAttribute("src") ?? "", podRoot);
     return src ? [{ src, alt: image.getAttribute("alt") ?? "" }] : [];
   });
+}
+
+/** The text of someone else's note for a note of one's own, which can't show their pictures. */
+export function withoutPictures(html: string): { html: string; pictures: number } {
+  const { body } = new window.DOMParser().parseFromString(html, "text/html");
+  const images = [...body.querySelectorAll("img")];
+  for (const image of images) image.remove();
+  return { html: images.length ? body.innerHTML : html, pictures: images.length };
 }
 
 export function firstNoteImage(html: string, podRoot: string) {
