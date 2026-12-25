@@ -26,11 +26,16 @@ import {
   wholeOf,
   wholesIn,
 } from "@/apps/drive/lib/documents/trashed";
+import { planZip } from "@/apps/drive/lib/download/zip";
 import { isShortcut } from "@/apps/drive/lib/files/paths";
 import { hrefFor } from "@/apps/drive/lib/files/urls";
 import {
+  copyItem,
+  createFolder,
   listTrash,
+  moveItems,
   recentFiles,
+  renameItem,
   restoreItems,
   searchByName,
   surveyTree,
@@ -149,6 +154,38 @@ describe("a document in a folder", () => {
     expect([...(await findPlaced(client, [file])).gone]).toEqual([url]);
   });
 
+  it("still stands for the document after its folder, or the file itself, is moved or copied", async () => {
+    // The file names itself by its first address, and used to turn into a raw file.
+    const { client } = await story();
+    const folder = await createFolder(client, DRIVE, "Trip");
+    const { url } = await placeDocument(client, folder, { url: BRIEF, title: "Brief" });
+    const move = async (from: string, to: string) =>
+      (await moveItems(client, [from], to)).done[0]?.to as string;
+    const moved = await move(url, DRIVE);
+    expect(moved).toBe(at("drive/Brief.shortcut.ttl"));
+    expect(await readShortcut(client, moved)).toBe(BRIEF);
+    expect(await move(moved, folder)).toBe(url);
+    const trip: DriveItem = { url: folder, name: "Trip", kind: "folder" };
+    const renamed = await renameItem(client, trip, "Holiday");
+    const [shortcut] = await client.list(renamed);
+    expect(await readShortcut(client, shortcut?.url as string)).toBe(BRIEF);
+    const copy = await copyItem(client, renamed);
+    const [copied] = await client.list(copy);
+    expect(copied?.url).not.toBe(shortcut?.url);
+    expect(await readShortcut(client, copied?.url as string)).toBe(BRIEF);
+  });
+
+  it("is left out of a ZIP, which says how many documents it leaves out", async () => {
+    const { client } = await story();
+    const folder = await createFolder(client, DRIVE, "Trip");
+    await placeDocument(client, folder, { url: BRIEF, title: "Brief" });
+    const onDocument = vi.fn();
+    const trip: DriveItem = { url: folder, name: "Trip", kind: "folder" };
+    expect(await planZip(client, [trip], { onDocument })).toEqual([]);
+    expect(onDocument).toHaveBeenCalledOnce();
+    expect(await planZip(client, [trip])).toEqual([]);
+  });
+
   it("is not counted among the files changed last, nor found under its file's name", async () => {
     const { client } = await story();
     const { url } = await placeDocument(client, DRIVE, { url: BRIEF, title: "Zebra crossing" });
@@ -222,7 +259,12 @@ describe("what Drive's menu does to a document", () => {
     const shortcuts = (await client.list(DRIVE)).filter(({ url }) => isShortcut(url));
     expect(shortcuts).toHaveLength(1);
     expect(toast.error).not.toHaveBeenCalled();
-    for (const ref of [encodeRef(at("settings/")), encodeRef(at("drive/a.txt")), "%%"]) {
+    for (const ref of [
+      encodeRef(at("settings/")),
+      encodeRef(at("drive/a.txt")),
+      encodeRef(at("drive/.trash/")),
+      "%%",
+    ]) {
       toast.error.mockClear();
       await placeNewDocument(session, ref, BRIEF);
       expect(toast.error).toHaveBeenCalledOnce();

@@ -6,7 +6,7 @@
 import type { DocumentApp, DriveClient } from "../client/client";
 import { nameOf } from "../files/paths";
 import type { TrashEntry } from "../operations/trash-index";
-import { asDocument, documentText } from "./documents";
+import { asDocument, documentText, isTooLargeToRead } from "./documents";
 import { appOfDocument } from "./shortcuts";
 
 export interface TrashRow extends TrashEntry {
@@ -73,6 +73,7 @@ export async function trashedTitle(
   client: DriveClient,
   row: TrashRow,
 ): Promise<string | undefined> {
+  if (isTooLargeToRead(row)) return undefined;
   const read = await client.readRdf(row.url);
   if (!read) return undefined;
   // The copy still speaks of its first address, or of its own when it was written relative.

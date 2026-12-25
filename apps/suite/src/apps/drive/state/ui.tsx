@@ -723,27 +723,19 @@ export function useDriveActions() {
       // unasked, and nothing of the sender's written.
       const app = item.app ?? documentApp(item, session.storageUrl);
       const foreign = !isOwnStorage(item.url, session.storageUrl);
-      if (isShortcut(item.url) && !item.target) {
-        // It isn't known yet, or somebody else's. Drive's own page takes any other address, as
-        // carefully as a link that was pasted.
+      const { announced } = item as { announced?: boolean };
+      if (!foreign && !announced && isShortcut(item.url) && !item.target) {
+        // It isn't known yet which document this stands for.
         void readShortcut(client, item.url)
           .catch(() => undefined)
           .then((target) => {
             if (!mayLeavePreview()) return;
             const own = target && appOfDocument(target, session.storageUrl);
-            if (target && own) router.push(documentHref(own, target));
-            else
-              router.push(
-                foreignHrefFor(
-                  foreign && target && new URL(target).origin === new URL(item.url).origin
-                    ? { url: target, kind: target.endsWith("/") ? "folder" : "file" }
-                    : item,
-                ),
-              );
+            router.push(own ? documentHref(own, target) : hrefFor(item));
           });
         return;
       }
-      if ((item as { announced?: boolean }).announced || (foreign && app)) {
+      if (announced || (foreign && app)) {
         if (!mayLeavePreview()) return;
         router.push(foreignHrefFor(item));
         return;
@@ -819,6 +811,16 @@ export function useDriveActions() {
           job.skipped === 1
             ? "1 file couldn't be added to the download"
             : `${job.skipped} files couldn't be added to the download`,
+        );
+      if (job.status === "done" && job.documents)
+        toast(
+          job.documents === 1
+            ? "1 document isn't in this download"
+            : `${job.documents} documents aren't in this download`,
+          {
+            description: "Documents, spreadsheets and presentations are downloaded in their apps.",
+            duration: 8000,
+          },
         );
       return job;
     },
@@ -1193,6 +1195,7 @@ export function useDriveActions() {
       }
       if (failure !== undefined)
         toast.error(errorMessage(failure, `Couldn't add to ${folderLabel(folder, driveRoot)}`));
+      if (failure !== undefined && placed.length + already === 0) return undefined;
       const [first] = items;
       const label = folderLabel(folder, driveRoot);
       if (quiet || !first || placed.length + already === 0) return placed;
@@ -1204,9 +1207,20 @@ export function useDriveActions() {
             ? `Added ${first.name} to ${label}`
             : `Added ${placed.length} documents to ${label}`,
         );
+      // The folder's own people see that it is there, which is easily taken for sharing it.
+      if (placed.length > 0)
+        void loadSharing(session, folder)
+          .then(({ state, contentsDiffer }) => {
+            if (contentsDiffer || !isPrivate(state, session.webId))
+              toast(`${label} is shared`, {
+                description: `People who can open the folder see ${items.length === 1 ? "this title" : "these titles"}, but can't open ${items.length === 1 ? "the document" : "the documents"} until you share ${items.length === 1 ? "it" : "them"}.`,
+                duration: 8000,
+              });
+          })
+          .catch(() => undefined);
       return placed;
     },
-    [client, rules, driveRoot, invalidate],
+    [client, rules, driveRoot, invalidate, session],
   );
 
   /** A new spreadsheet or presentation, in this folder when there is one. Answers its page. */
@@ -1279,7 +1293,7 @@ export function useDriveActions() {
   );
 
   const copyManaged = useCallback(
-    async (item: DriveItem, app: ManagedApp) => {
+    async (item: DriveItem, app: ManagedApp, into?: string) => {
       const transfer = showTransfer(`Copying ${item.name}`, 0, { stoppable: false });
       try {
         const work = await import("./document-work");
@@ -1290,7 +1304,7 @@ export function useDriveActions() {
           item.name,
         );
         invalidate(url);
-        const folder = item.target ? parentOf(item.url) : undefined;
+        const folder = into ?? (item.target ? parentOf(item.url) : undefined);
         if (folder)
           await place([{ url, name: title, kind: "file", app }], folder, {
             quiet: true,
@@ -1317,11 +1331,12 @@ export function useDriveActions() {
   const makeCopy = useCallback(
     async (item: DriveItem, folder?: string, { quiet = false } = {}) => {
       const app = managedBy(item, session.storageUrl);
-      // Pasted into a folder, a document that stands in one stands in that one too.
-      if (app && !folder) return copyManaged(item, app);
-      if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
       if (folder && !rules.canAddTo(folder))
         return void toast.error("Items can't be pasted here from Drive");
+      if (app) return copyManaged(item, app, folder);
+      // A note is copied in Notes. Here the other folder shows it too.
+      if (item.target && folder) return (await place([item], folder))?.[0];
+      if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
       // A folder is copied file by file, which can take a while.
       const transfer = showTransfer(`Copying ${item.name}`, item.kind === "folder" ? 0 : QUIET_MS);
       try {
@@ -1348,7 +1363,7 @@ export function useDriveActions() {
         transfer.end();
       }
     },
-    [client, session.storageUrl, invalidate, rules, noteSharedCopies, copyManaged],
+    [client, session.storageUrl, invalidate, rules, noteSharedCopies, copyManaged, place],
   );
 
   /**
@@ -1416,10 +1431,14 @@ export function useDriveActions() {
     [client, invalidate, rules, storage],
   );
 
+  /** By a deleted document's address, the shortcuts that showed it where it was deleted. */
+  const standIns = useRef(new Map<string, Set<string>>());
   const restore = useCallback(
     async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
-      leavingOf(client).back(entries.map((entry) => entry.original));
+      // What shows a document in the folders comes back with it.
+      const shown = entries.flatMap(({ original }) => [...(standIns.current.get(original) ?? [])]);
+      leavingOf(client).back([...entries.map((entry) => entry.original), ...shown]);
       const transfer = showTransfer(
         wholesIn(entries).length === 1
           ? `Restoring ${wholesIn(entries)[0]?.name}`
@@ -1452,6 +1471,7 @@ export function useDriveActions() {
         );
         // On LWS the server restores under a new identifier: refresh where it landed (L7).
         for (const { entry, url } of result.done) if (url !== entry.original) invalidate(url);
+        for (const url of shown) invalidate(url);
         tellWarnings(result);
         await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
         // Restoring half of a document brings the other half, which is no second item.
@@ -1605,6 +1625,9 @@ export function useDriveActions() {
         ).values(),
       ];
       const shortcuts = rows.filter((row) => !items.some(({ url }) => url === row.url));
+      for (const { url, target } of shortcuts)
+        if (target)
+          standIns.current.set(target, (standIns.current.get(target) ?? new Set()).add(url));
       await leavingOf(client).run(
         [...items, ...shortcuts],
         (filed) => trashListed(items, filed),
@@ -1613,8 +1636,10 @@ export function useDriveActions() {
           ...shortcuts.flatMap(({ url, target }) => (target && gone.includes(target) ? [url] : [])),
         ],
       );
+      // Their folder has to notice that what they stand for is gone.
+      for (const { url } of shortcuts) invalidate(url);
     },
-    [client, driveRoot, session.storageUrl, rules, trashListed],
+    [client, driveRoot, session.storageUrl, rules, trashListed, invalidate],
   );
 
   /** Take a document out of a folder. It stays in its app, and in any other folder. */
@@ -1624,10 +1649,10 @@ export function useDriveActions() {
       const [first] = placed;
       if (!first) return;
       const folder = folderLabel(parentOf(first.url) ?? first.url, driveRoot);
-      const what = placed.length === 1 ? first.name : `${placed.length} documents`;
+      const removed: DriveItem[] = [];
       const back = async () => {
         const results = await Promise.all(
-          placed.map((item) => place([item], parentOf(item.url) as string, { quiet: true })),
+          removed.map((item) => place([item], parentOf(item.url) as string, { quiet: true })),
         );
         return results.every((made) => made !== undefined);
       };
@@ -1643,6 +1668,7 @@ export function useDriveActions() {
                 ...(verifyHeaders ? { verifyHeaders } : {}),
               });
               gone.push(item.url);
+              removed.push(item);
             } catch (error) {
               reportFailure(error, `Couldn't remove ${item.name}`, client, invalidate);
             } finally {
@@ -1650,6 +1676,7 @@ export function useDriveActions() {
             }
           }
           if (gone.length > 0) {
+            const what = removed.length === 1 ? removed[0]?.name : `${removed.length} documents`;
             offerUndo(`Removed ${what} from ${folder}`, back);
             filed();
           }

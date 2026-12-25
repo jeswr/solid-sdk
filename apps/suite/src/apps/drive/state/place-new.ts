@@ -16,10 +16,13 @@ export async function placeNewDocument(
   try {
     const folder = decodeRef(folderRef);
     const { storageUrl, webId } = session;
+    const driveRoot = new URL("drive/", storageUrl).href;
     // The address of a page can be written by anyone.
     if (
       !folder.endsWith("/") ||
-      !mayAddTo(folder, { storageUrl, driveRoot: new URL("drive/", storageUrl).href })
+      !mayAddTo(folder, { storageUrl, driveRoot }) ||
+      // Drive's own working folders, such as Trash.
+      new URL(folder).pathname.includes("/.")
     )
       throw new TypeError("Not a folder of this Drive");
     const client = createSolidDriveClient({

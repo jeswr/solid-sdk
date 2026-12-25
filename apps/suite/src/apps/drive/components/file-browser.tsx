@@ -1472,7 +1472,7 @@ export function FileBrowser(props: FileBrowserProps) {
               {columns.includes("size") ? (
                 <td className="drv-col-size">{formatSize(item)}</td>
               ) : null}
-              {columns.includes("shared") ? <SharedCell url={item.url} /> : null}
+              {columns.includes("shared") ? <SharedCell url={item.target ?? item.url} /> : null}
               <td className="drv-cell-menu">{menuButton}</td>
             </tr>
           )}

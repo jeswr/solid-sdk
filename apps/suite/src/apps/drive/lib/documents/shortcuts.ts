@@ -5,6 +5,7 @@
  * apps can read too. Drive shows the document in its place, and moves only that file.
  */
 import { isDirectChild } from "@jeswr/suite-sdk/shared";
+import { NS } from "@jeswr/suite-vocab";
 import { type DocumentApp, type DriveClient, DriveError, type DriveItem } from "../client/client";
 import { isOwnStorage } from "../client/ownership";
 import { isShortcut, nameOf, SHORTCUT_ENDING } from "../files/paths";
@@ -46,7 +47,15 @@ export async function readShortcut(client: DriveClient, url: string): Promise<st
   const read = await client.readRdf(url);
   if (!read) return undefined;
   const { parseBookmark } = await import("@jeswr/solid-bookmark");
-  return parseBookmark(url, read.dataset)?.url;
+  // The file names itself by the address it was written at, and it may have been moved since.
+  const [named, ...others] = new Set(
+    [...read.dataset]
+      .filter(({ predicate }) => predicate.value === `${NS.RDF}type`)
+      .map(({ subject }) => subject)
+      .filter(({ termType }) => termType === "NamedNode")
+      .map(({ value }) => value.replace(/#.*$/s, "")),
+  );
+  return parseBookmark(others.length === 0 && named ? named : url, read.dataset)?.url;
 }
 
 /** A file name that says what the document is called. */
