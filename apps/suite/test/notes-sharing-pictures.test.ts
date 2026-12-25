@@ -153,6 +153,52 @@ it("leaves a picture with the people who also have it from another note", async 
   expect(await at.readers(src)).toEqual([]);
 });
 
+it("names the notes through which someone removed still has a picture", async () => {
+  const at = await setup();
+  const src = await at.picture();
+  const one = await at.write("One", src);
+  const two = await at.write("Two", src);
+  const three = await at.write("Three", src);
+  const notes = [one, two, three];
+  await at.share(one, BOB);
+  await at.share(one, CAROL);
+  // Bob may edit these, and wrote the address of the picture into them.
+  await at.share(two, BOB);
+  await at.share(three, BOB);
+  const adapter = await at.take(one, BOB, notes);
+  expect(adapter.kept).toEqual({ webId: BOB, notes: [two, three] });
+  await adapter.setPerson(one.url, CAROL, null);
+  expect(adapter.kept).toBeUndefined();
+  await at.share(one, "link");
+  await at.share(two, "link");
+  expect((await at.take(one, "link", notes)).kept).toEqual({ webId: undefined, notes: [two] });
+});
+
+// Bob may edit the note, and wrote the address of another of Alice's pictures into it. Adding
+// Carol used to give that picture to both of them.
+it("leaves a picture that the note's people can't see out of what someone new is given", async () => {
+  for (const who of [CAROL, "link"]) {
+    const at = await setup();
+    const [secret, src] = [await at.picture(), await at.picture()];
+    const note = await at.write("Patio", src);
+    await at.share(note, BOB);
+    const named = await at.add(note, secret);
+    await at.share(named, who);
+    expect(await at.readers(secret)).toEqual([]);
+    const seen = who === CAROL ? `${CAROL} viewer` : "anyone viewer";
+    expect(await at.readers(src)).toEqual([`${BOB} viewer`, seen]);
+    const adapter = new NoteSharingAdapter(named, at.session);
+    expect(adapter.unseenBy(await adapter.load(note.url, signal))).toBe(1);
+    // Changing what somebody may do gives nothing away either.
+    await adapter.setPerson(note.url, BOB, "viewer");
+    await adapter.setPerson(note.url, BOB, "editor");
+    expect(await at.readers(secret)).toEqual([]);
+    await adapter.shareImages(signal);
+    expect(await at.readers(secret)).toEqual([`${BOB} viewer`, seen]);
+    expect(adapter.unseenBy(await adapter.load(note.url, signal))).toBe(0);
+  }
+});
+
 it("says so, and leaves the picture, when another note's access can't be read", async () => {
   const at = await setup();
   const src = await at.picture();

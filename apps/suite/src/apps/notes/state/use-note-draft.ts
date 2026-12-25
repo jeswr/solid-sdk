@@ -163,14 +163,16 @@ export function useNoteDraft(
   /**
    * `shown` is the text an editor held before this edit. When a save has just brought in someone
    * else's words and the editor doesn't show them yet, they are kept beside the edit: sent as it
-   * is, the edit would say that they were deleted.
+   * is, the edit would say that they were deleted. Where both changed the same words, those being
+   * typed stay, and everything else of the other person's does too.
    */
   const change = (patch: Partial<NoteDraft>, shown?: string) => {
     if (note.readOnly || status === "read-only") return;
     const latest = current.current;
     const body =
       patch.body !== undefined && shown !== undefined && shown !== latest.body
-        ? mergeNotes({ ...latest, body: shown }, { ...latest, body: patch.body }, latest)?.body
+        ? mergeNotes({ ...latest, body: shown }, { ...latest, body: patch.body }, latest, true)
+            ?.body
         : undefined;
     const next = {
       ...latest,

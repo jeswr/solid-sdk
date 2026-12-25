@@ -55,6 +55,7 @@ import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
 import { useNotesOfflineChanges } from "./offline-changes";
 import { useNotesPreferences } from "./prefs";
+import { notePicturesChanged, type PictureWork, resumePictures } from "./share-pictures";
 import { useNoteShares } from "./use-note-shares";
 import { useNotes } from "./use-notes";
 import { useWaitingElsewhere } from "./waiting-elsewhere";
@@ -77,6 +78,16 @@ function useNotesValue(session: PodSession) {
     [session],
   );
   const [prefs, updatePrefs] = useNotesPreferences(session.webId, session);
+  // Who sees a picture follows the note it is in (see share-pictures.ts).
+  const picturesRef = useRef<Pick<PictureWork, "read" | "notes">>(undefined);
+  const pictures = useMemo<PictureWork>(
+    () => ({
+      session,
+      read: async (url) => picturesRef.current?.read(url),
+      notes: () => picturesRef.current?.notes(),
+    }),
+    [session],
+  );
   const store = useMemo(
     () =>
       createNotesStore({
@@ -85,9 +96,10 @@ function useNotesValue(session: PodSession) {
         webId: session.webId,
         ...(copies ? { copies } : {}),
         saved: (url, from, to) => rebaseRef.current(url, from, to),
+        changed: (before, after, sent) => notePicturesChanged(pictures, before, after, sent),
         deleted: (url) => updatePrefs((value) => forgetPreferences(value, url)),
       }),
-    [session, copies, updatePrefs],
+    [session, copies, updatePrefs, pictures],
   );
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
@@ -169,15 +181,17 @@ function useNotesValue(session: PodSession) {
       Object.values(store.containers).some((container) => isDirectChild(url, container)),
     [store],
   );
+  /** Everything in this storage was read from the pod, which can be reached. */
+  const ready =
+    connection === "online" &&
+    loadedActive.data !== undefined &&
+    loadedActive.error === undefined &&
+    loadedArchived.error === undefined &&
+    loadedTrashed.error === undefined;
   const changes = useNotesOfflineChanges({
     webId: session.webId,
     here,
-    ready:
-      connection === "online" &&
-      loadedActive.data !== undefined &&
-      loadedActive.error === undefined &&
-      loadedArchived.error === undefined &&
-      loadedTrashed.error === undefined,
+    ready,
     read: async (url) => {
       // Save this device's own unsaved edit of the note first, so the change follows it.
       const draft = pending.get(url);
@@ -246,6 +260,14 @@ function useNotesValue(session: PodSession) {
     ],
     changes.changes,
   );
+  const allRead = ready && loadedArchived.data !== undefined && loadedTrashed.data !== undefined;
+  picturesRef.current = {
+    read: (url) => store.read(url),
+    notes: () => (allRead ? notes : undefined),
+  };
+  useEffect(() => {
+    if (allRead) resumePictures(pictures, here);
+  }, [allRead, pictures, here]);
   const elsewhere = useWaitingElsewhere({ session, here, offline, changes });
   const shares = useNoteShares(
     session,

@@ -6,6 +6,7 @@ import { draftSettled, submittingDrafts } from "../src/apps/notes/lib/offline/ca
 import { enqueueCapture, listQueuedCaptures } from "../src/apps/notes/lib/offline/capture-queue";
 import { createNoteCopies } from "../src/apps/notes/lib/offline/copies";
 import { notesSnapshotKey, writeNotesSnapshot } from "../src/apps/notes/lib/offline/snapshot";
+import { rememberNote } from "../src/apps/notes/lib/opened-notes";
 import { getPendingDrafts } from "../src/apps/notes/state/draft-registry";
 import { NotesProvider, useNotesContext } from "../src/apps/notes/state/notes-context";
 import { CAPTURE_RETRY_MAX_MS, CAPTURE_RETRY_MS } from "../src/apps/notes/state/offline";
@@ -925,6 +926,49 @@ it("keeps unsaved words of a note in another storage, from a tab that closed too
   });
   expect(s.value.elsewhere).toEqual([]);
   expect(Object.keys(localStorage).filter((key) => key.includes(url))).toEqual([]);
+});
+
+// The editor of someone else's note handles its own words, but it isn't shown any more once the
+// owner took the access back: the words were still stored, and nothing said so.
+it("lists the words of someone else's note once they can't go into it any more", async () => {
+  const words = (name: string, status: string) => {
+    const url = `${OTHER}notes/${name}.ttl`;
+    rememberNote(WEBID, url, name);
+    localStorage.setItem(
+      `suite.notes.pending-drafts.${WEBID}:${url}:closed-tab`,
+      JSON.stringify({
+        version: 3,
+        webId: WEBID,
+        tabId: "closed-tab",
+        updatedAt: 1,
+        revision: name,
+        snapshot: {
+          note: {
+            url,
+            title: name,
+            body: "",
+            labels: [],
+            format: "text/html",
+            location: "active",
+            revisions: [],
+            etag: '"1"',
+          },
+          draft: { title: name, body: "<p>Words</p>", labels: [] },
+          status,
+        },
+      }),
+    );
+  };
+  words("Refused", "read-only");
+  words("Going", "failed");
+  const s = fixture();
+  await s.mount();
+  expect(s.value.elsewhere).toMatchObject([{ title: "Refused", kind: "words", refused: true }]);
+  await act(async () => {
+    await s.value.elsewhere[0]?.saveHere?.();
+  });
+  expect(s.value.elsewhere).toEqual([]);
+  expect(s.value.notes.map((note) => note.title)).toContain("Refused");
 });
 
 it("sends a picture kept on this device with its note once the connection is back", async () => {

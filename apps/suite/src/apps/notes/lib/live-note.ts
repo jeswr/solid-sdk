@@ -6,6 +6,7 @@
 import { createNotifications } from "@jeswr/pod-notifications";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, wacAllowOf } from "@jeswr/storage-client";
+import type { StoredNote } from "./model/store";
 
 /** A server that has not let this account listen by then is asked in the ordinary way instead. */
 export const LISTEN_WITHIN = 20_000;
@@ -17,11 +18,24 @@ export interface NoteVersion {
   write: boolean | undefined;
 }
 
+/** Whether two reads gave the same note. A server that names no version leaves only its text. */
+export function sameVersion(a: StoredNote, b: StoredNote): boolean {
+  if (a.etag !== null || b.etag !== null) return a.etag === b.etag;
+  const text = ({ title, body, labels, reminder, repeat }: StoredNote) =>
+    JSON.stringify([title, body, [...labels].sort(), reminder, repeat]);
+  return text(a) === text(b);
+}
+
 /** What the pod has now, without its text: a long note with its history is megabytes. */
-export async function noteVersion(url: string, http: typeof fetch): Promise<NoteVersion> {
+export async function noteVersion(
+  url: string,
+  http: typeof fetch,
+  signal?: AbortSignal,
+): Promise<NoteVersion> {
   const { status, headers } = await http(url, {
     method: "HEAD",
     cache: "no-store",
+    ...(signal ? { signal } : {}),
     // The answer to a read of the note names its version for this same choice of formats.
     headers: { accept: "text/turtle, application/ld+json;q=0.9" },
   });

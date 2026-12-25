@@ -627,6 +627,62 @@ test.describe("two people", () => {
     await page.close();
   });
 
+  // No kept version of the note showed the picture, so taking Bob off the note left it open to him.
+  test("a picture put in a shared note by mistake is closed to that person once it is out", async () => {
+    const { page, dialog } = await newNote("Seed order", "Beans and peas");
+    const link = await shareNote(page, "Viewer");
+    const upload = page.waitForResponse(
+      (response) =>
+        response.url().includes("/notes/media/") && response.request().method() === "PUT",
+    );
+    await dialog
+      .getByLabel("Choose note image", { exact: true })
+      .setInputFiles(fileURLToPath(new URL("../fixtures/notes-image.svg", import.meta.url)));
+    await page
+      .getByRole("textbox", { name: "Describe this image for people who can't see it" })
+      .fill("The wrong one");
+    await page.getByRole("button", { name: "Insert image", exact: true }).click();
+    const file = (await upload).url().replace(/\.(acl|meta)$/, "");
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+    const theirs = await openShared(link);
+    const picture = theirs.getByRole("img", { name: "The wrong one", exact: true });
+    await expect
+      .poll(() =>
+        picture.evaluate((image) => (image as HTMLImageElement).naturalWidth).catch(() => 0),
+      )
+      .toBeGreaterThan(0);
+    // A second window of Bob's, which goes on asking for the picture.
+    const left = await bob.context.newPage();
+    await left.route(file, (route) => route.abort());
+    await left.goto(link);
+    await left.getByRole("button", { name: "Open with your account", exact: true }).click();
+    await expect(left.locator('[data-docs-image-state="error"]')).toBeAttached();
+    await left.route(/\/notes\/[^/]+\.ttl$/, (route) => route.abort());
+
+    await dialog.getByRole("img", { name: "The wrong one", exact: true }).click();
+    await page.keyboard.press("Backspace");
+    await expect(dialog.getByRole("img", { name: "The wrong one", exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await settled(page);
+    await expect(picture).toHaveCount(0);
+    await page.getByRole("button", { name: "Share note", exact: true }).click();
+    const share = page.getByRole("dialog", { name: /^Share / });
+    await personIn(share).getByRole("combobox").click();
+    await page.getByRole("option", { name: /Remove/ }).click();
+    await expect(personIn(share)).toHaveCount(0);
+    await settled(page);
+    const refused = left.waitForResponse(
+      (response) => response.url() === file && response.request().method() === "GET",
+    );
+    await left.unroute(file);
+    await left.evaluate(() => window.dispatchEvent(new Event("online")));
+    expect([401, 403]).toContain((await refused).status());
+    await left.close();
+    await theirs.close();
+    await page.close();
+  });
+
   test("a picture added after sharing opens for that person, until access is taken back", async () => {
     const { page, dialog } = await newNote("Greenhouse", "Panes to order");
     const link = await shareNote(page, "Viewer");

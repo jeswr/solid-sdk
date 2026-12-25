@@ -461,7 +461,10 @@ export function NoteCard({
                       const saved = await getPendingDrafts(session.webId).flush(note, (...args) =>
                         store.save(...args),
                       );
-                      setSharing(saved);
+                      // The list's copy can lack what another device added since, a picture say.
+                      const latest = await store.read(saved.url);
+                      if (!latest) throw new Error("This note isn't here any more");
+                      setSharing(latest);
                     })
                   }
                 >

@@ -28,6 +28,8 @@ export interface WaitingItem {
   storage: string | undefined;
   /** It shows pictures that are in the other storage and stay there. */
   pictures: boolean;
+  /** The note doesn't take this person's words any more, so only they can decide. */
+  refused?: boolean;
   /** Put it in the storage open now. Absent for changes to notes that are not there. */
   saveHere?: () => Promise<unknown>;
   discard: () => Promise<unknown>;
@@ -77,9 +79,17 @@ export function useWaitingElsewhere({
     } catch {
       // Blocked storage keeps no drafts.
     }
-    // Other people's notes are saved from "Shared with me", in whatever storage they are.
+    // Other people's notes are saved from "Shared with me", in whatever storage they are, for as
+    // long as they take this person's words.
     const shared = new Set(openedNotes(webId).map((note) => note.url));
-    return { captures, words: pending.outside((url) => here(url) || shared.has(url)) };
+    const words = pending
+      .outside(here)
+      .map((entry) => ({
+        ...entry,
+        refused: entry.status === "read-only" && shared.has(entry.note.url),
+      }))
+      .filter(({ note, refused }) => refused || !shared.has(note.url));
+    return { captures, words };
   }, [webId, storageUrl, pending, here]);
   const [found, setFound] = useState(read);
   const reload = useCallback(() => setFound(read()), [read]);
@@ -145,7 +155,7 @@ export function useWaitingElsewhere({
         },
       ];
     }),
-    ...found.words.map(({ note, draft }): WaitingItem => {
+    ...found.words.map(({ note, draft, refused }): WaitingItem => {
       const save = (input: Parameters<typeof capture>[0]) => capture(input, false, "default");
       return {
         id: note.url,
@@ -153,6 +163,7 @@ export function useWaitingElsewhere({
         kind: "words",
         storage: storageOf(note.url),
         pictures: hasPictures(draft.body),
+        ...(refused ? { refused } : {}),
         saveHere: settle(async () => {
           // Different words from several tabs become a note each, as they do in their own storage.
           await pending.recover(note, save);

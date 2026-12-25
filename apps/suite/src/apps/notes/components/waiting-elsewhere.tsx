@@ -17,7 +17,8 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
   const [discarding, setDiscarding] = useState<WaitingItem>();
   if (!waiting.length) return null;
   const unknown = waiting.some((item) => item.storage === undefined);
-  const known = waiting.some((item) => item.storage !== undefined);
+  const refused = waiting.some((item) => item.refused);
+  const known = waiting.some((item) => item.storage !== undefined && !item.refused);
   return (
     <section
       className="notes-availability notes-device-status notes-elsewhere"
@@ -28,6 +29,8 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
         not saved here.
         {known &&
           " What was written for another storage is saved when you open that storage again."}
+        {refused &&
+          " Words that can't be saved in someone else's note any more wait until you choose."}
         {unknown && " An earlier version of Notes didn't record which storage a note was for."}
       </p>
       <ul>

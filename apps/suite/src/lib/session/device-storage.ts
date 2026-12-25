@@ -349,6 +349,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite:notification-reads:", byId, "notifications already read, so they stay read"],
       ["suite:notification-dismissals:", byId, "notifications cleared, so they stay cleared"],
       ["suite.notes.prefs.", byWebId, "Notes view settings"],
+      ["suite.notes.picture-access.v1:", byWebId, "pictures whose access is still to be changed"],
       ["suite.notes.reminders.prompted.", byWebId, "whether Notes asked about reminders"],
       ["suite.notes.docs-reservations.", byJson, "unfinished copies to Docs to tidy up later"],
       ["suite.drive.prefs.saved.", byJson, "pinned files, which `purgeDrivePins` removes"],

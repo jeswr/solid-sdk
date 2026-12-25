@@ -219,3 +219,58 @@ test("the lists are read again until they answer, long after the connection came
   await expect(copy).toHaveCount(0, { timeout: 15_000 });
   await expect(card(page, "Packing list")).toBeVisible();
 });
+
+test("words that someone else's note refused are not lost once its editor is closed", async ({
+  page,
+}) => {
+  // They stayed on this device, and nothing in Notes said so or let anyone at them.
+  const url = "https://bea.example/notes/shop.ttl";
+  await page.addInitScript(
+    ([webId, note]) => {
+      if (sessionStorage.getItem("seeded")) return;
+      sessionStorage.setItem("seeded", "1");
+      localStorage.setItem(
+        `suite.notes.opened.v1:${webId}`,
+        JSON.stringify([{ url: note, title: "Shop", opened: 1 }]),
+      );
+      localStorage.setItem(
+        `suite.notes.pending-drafts.${webId}:${note}:closed-tab`,
+        JSON.stringify({
+          version: 3,
+          webId,
+          tabId: "closed-tab",
+          updatedAt: 1,
+          revision: "one",
+          snapshot: {
+            note: {
+              url: note,
+              title: "Shop",
+              body: "<p>Milk</p>",
+              labels: [],
+              format: "text/html",
+              location: "active",
+              revisions: [],
+              etag: '"1"',
+              readOnly: true,
+            },
+            draft: { title: "Shop", body: "<p>Milk and honey</p>", labels: [] },
+            status: "read-only",
+          },
+        }),
+      );
+    },
+    [DEMO_WEBID, url] as const,
+  );
+  await page.goto("/notes");
+  const waiting = page.getByRole("region", { name: "Kept for another storage", exact: true });
+  await expect(waiting).toContainText("can't be saved in someone else's note any more");
+  await expect(waiting).toContainText("Shop");
+  await page.screenshot({ path: test.info().outputPath("refused.png") });
+  await audit(page, "refused-words");
+  await waiting.getByRole("button", { name: "Save here: Shop", exact: true }).click();
+  await expect(card(page, "Shop")).toContainText("Milk and honey");
+  await expect(waiting).toHaveCount(0);
+  await page.reload();
+  await expect(card(page, "Shop")).toContainText("Milk and honey");
+  await expect(waiting).toHaveCount(0);
+});

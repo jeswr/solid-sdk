@@ -150,7 +150,10 @@ function looking(
     found: vi.fn(),
     gone: vi.fn(),
   };
-  return { ...parts, look: (at = note()) => lookAtNote({ note: at, ...parts }) };
+  return {
+    ...parts,
+    look: (at = note(), signal?: AbortSignal) => lookAtNote({ note: at, signal, ...parts }),
+  };
 }
 
 it("reads a note again only when its version or the right to change it is another", async () => {
@@ -171,6 +174,31 @@ it("reads a note again only when its version or the right to change it is anothe
   narrowed.store.read.mockResolvedValueOnce(note({ readOnly: true }));
   await narrowed.look();
   expect(narrowed.found).toHaveBeenCalledOnce();
+});
+
+// No version on both sides used to count as the same version, so a change never showed.
+it("shows a change on a server that names no version", async () => {
+  const silent = looking({});
+  const changed = note({ etag: null, body: "<p>Other words</p>" });
+  silent.store.read.mockResolvedValueOnce(changed);
+  expect(await silent.look(note({ etag: null }))).toBe(true);
+  expect(silent.found).toHaveBeenCalledExactlyOnceWith(changed);
+  silent.store.read.mockResolvedValueOnce(note({ etag: null }));
+  expect(await silent.look(note({ etag: null }))).toBe(false);
+  expect(silent.found).toHaveBeenCalledOnce();
+});
+
+it("changes nothing when its answer comes after the look was given up", async () => {
+  const at = looking({ etag: '"2"' });
+  const stop = new AbortController();
+  at.store.read.mockImplementationOnce(async () => {
+    stop.abort();
+    return note({ etag: '"2"' });
+  });
+  await at.look(note(), stop.signal);
+  expect(at.found).not.toHaveBeenCalled();
+  await at.look(note(), stop.signal);
+  expect(at.gone).toHaveBeenCalledOnce();
 });
 
 it("saves waiting words when the pod has moved on, which brings the other words in", async () => {

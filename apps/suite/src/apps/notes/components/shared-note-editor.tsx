@@ -4,23 +4,20 @@ import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Button, toast } from "@jeswr/suite-ui";
 import { EditorContent, useEditor } from "@tiptap/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { appFolderFetch } from "@/lib/app-folder";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
-import { withoutPictures } from "../lib/images";
 import { noticesFetch } from "../lib/live-note";
 import { createNotesStore, type StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
-import { noteHref } from "../lib/shared-note";
 import { getPendingDrafts } from "../state/draft-registry";
 import { lookAtNote, type NoteGone, useLiveNote } from "../state/use-live-note";
 import { useNoteDraft } from "../state/use-note-draft";
+import { KeptWordsChoice, ownNotes, useRescue } from "./kept-words";
 import { LinkPopover } from "./link-popover";
 import { NoteNews } from "./note-news";
 import { NoteToolbar } from "./note-toolbar";
@@ -58,15 +55,7 @@ export function SharedNoteEditor({
       }),
     [session, ownerRoot],
   );
-  const own = useMemo(
-    () =>
-      createNotesStore({
-        fetch: appFolderFetch(session, "notes"),
-        podRoot: session.storageUrl,
-        webId: session.webId,
-      }),
-    [session],
-  );
+  const own = useMemo(() => ownNotes(session), [session]);
   const pending = getPendingDrafts(session.webId);
   const { draft, change, flush, resolve, status, viewOnly, arrival } = useNoteDraft(
     note,
@@ -87,27 +76,7 @@ export function SharedNoteEditor({
     pending.discard(note.url);
     if (viewOnly) setNote((current) => ({ ...current, readOnly: true }));
   };
-  const [rescuing, setRescuing] = useState(false);
-  /** Words that can't go into their note any more become a note of one's own. */
-  const rescue = async () => {
-    setRescuing(true);
-    try {
-      const { html, pictures } = withoutPictures(draft.body);
-      const saved = await own.create({ title: draft.title, body: html, labels: draft.labels });
-      letGo();
-      toast.success(
-        pictures
-          ? "Saved in your notes, without the pictures. Those belong to the other note."
-          : "Saved in your notes",
-        { action: { label: "Open", onClick: () => router.push(noteHref(saved.url)) } },
-      );
-    } catch {
-      toast.error("Couldn't save a note of your own. Your words are still here.");
-    } finally {
-      setRescuing(false);
-    }
-  };
-  const router = useRouter();
+  const { rescuing, rescue } = useRescue(session);
   const connection = useConnectionState();
   const [announcement, announce] = useState("");
   const [linking, setLinking] = useState(false);
@@ -168,7 +137,8 @@ export function SharedNoteEditor({
     url: note.url,
     enabled: true,
     notices: noticesFetch(note.url, session.storageUrl, session.fetch),
-    look: () => lookAtNote({ note, http, store, pending, flush, found: setNote, gone: setGone }),
+    look: (signal) =>
+      lookAtNote({ note, http, store, pending, flush, found: setNote, gone: setGone, signal }),
   });
   const tries = useRef(0);
   useEffect(() => {
@@ -224,18 +194,16 @@ export function SharedNoteEditor({
         onChange={(event) => change({ title: event.target.value.replace(/[\r\n]+/g, " ") })}
       />
       {stuck && (
-        <div role="alert" className="notes-conflict">
-          <p>
-            Your last changes can't be saved in this note. They are kept in this browser until you
-            choose.
-          </p>
-          <Button disabled={rescuing} onClick={() => void rescue()}>
-            Save as my own note
-          </Button>
-          <Button variant="outline" disabled={rescuing} onClick={letGo}>
-            Discard
-          </Button>
-        </div>
+        <KeptWordsChoice
+          busy={rescuing}
+          onSave={() =>
+            void rescue(async (create) => {
+              await create({ title: draft.title, body: draft.body, labels: draft.labels });
+              letGo();
+            })
+          }
+          onDiscard={letGo}
+        />
       )}
       {status === "conflict" && !stuck && (
         <div role="alert" className="notes-conflict">

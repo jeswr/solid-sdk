@@ -93,6 +93,11 @@ export interface NotesStoreOptions {
   copies?: NoteCopies;
   /** Told after this store saved version `from` of a note as version `to` (null: unknown). */
   saved?: (url: string, from: string, to: string | null) => void;
+  /**
+   * Told when the pod has `after` where this store knew `before`: after a save from here, which
+   * sent the text `sent`, or when a list finds a note changed.
+   */
+  changed?: (before: Note, after: StoredNote, sent?: string) => void;
   /** Told after a note was deleted for good. */
   deleted?: (url: string) => void;
 }
@@ -133,6 +138,7 @@ export class NotesStore {
   private readonly fired: FiredReminderStore | undefined;
   private readonly onSaved: NotesStoreOptions["saved"];
   private readonly onDeleted: NotesStoreOptions["deleted"];
+  private readonly onChanged: NotesStoreOptions["changed"];
   private readonly copies: NoteCopies | undefined;
   private known?: Promise<Map<string, NoteCopy>>;
 
@@ -142,6 +148,7 @@ export class NotesStore {
     this.fired = options.fired;
     this.onSaved = options.saved;
     this.onDeleted = options.deleted;
+    this.onChanged = options.changed;
     this.copies = options.copies;
     this.fetchImpl = refuseRedirects(markUnreachable(options.fetch));
     this.now = options.now ?? (() => new Date());
@@ -227,6 +234,7 @@ export class NotesStore {
         if (stamp && copy?.stamp === stamp) return copy.note;
         try {
           const note = await this.read(url);
+          if (note && copy) this.onChanged?.(copy.note, note);
           // Access can change without the note's own time changing.
           if (note && stamp && !note.readOnly) {
             const entry = { url, stamp, note };
@@ -446,6 +454,7 @@ export class NotesStore {
     this.recordOverdueIdentity(note, saved);
     // A save always sends the version it replaces (writeRdf refuses one without).
     this.onSaved?.(note.url, from as string, saved.etag);
+    this.onChanged?.(note, saved, input.body);
     return saved;
   }
 

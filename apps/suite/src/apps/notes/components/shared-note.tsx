@@ -11,12 +11,13 @@ import type { SessionResourceGrant } from "@/shell/session/types";
 import { notesExtensions } from "../editor/extensions";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer, patientImageFetch, sharedImageFetch } from "../lib/images";
-import { noteVersion, noticesFetch } from "../lib/live-note";
+import { noteVersion, noticesFetch, sameVersion } from "../lib/live-note";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
 import { NoteLinkError, noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
 import { goneFrom, type NoteGone, useLiveNote } from "../state/use-live-note";
 import type { NoteArrival } from "../state/use-note-draft";
+import { closedTo, KeptWords } from "./kept-words";
 import { NoteNews } from "./note-news";
 import { SharedNoteEditor } from "./shared-note-editor";
 
@@ -141,9 +142,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     url,
     enabled: !!shown && !editing,
     notices: noticesFetch(url, podRoot, http),
-    look: async () => {
+    look: async (signal) => {
       const { note } = shown as NonNullable<typeof shown>;
-      const at = await noteVersion(url, http);
+      const at = await noteVersion(url, http, signal);
       const why = at.status === 401 && !grant ? "denied" : goneFrom(at);
       if (why) {
         lose(why);
@@ -152,7 +153,7 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       const mayWrite = !!grant && at.write === true && note.location !== "trashed";
       if (at.etag !== null && at.etag === note.etag && !mayWrite) return false;
       const result = await readSharedNote(reference, podRoot, undefined, grant?.fetch);
-      if (result.note.etag === note.etag && !mayWrite) return false;
+      if (signal.aborted || (sameVersion(result.note, note) && !mayWrite)) return false;
       settle(result);
       return true;
     },
@@ -177,13 +178,19 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       }}
     />
   );
+  // This person's own words may still wait for a note they can't write in, or open, any more.
+  const waiting = (closed: boolean) =>
+    account && <KeptWords session={account.session} url={url} closed={closed} />;
   if ("error" in state.result) {
     const { error } = state.result;
     return (
-      <div role="alert">
-        <p>{error.message}</p>
-        {error instanceof PrivateNoteError && error.reason === "private" && consent}
-      </div>
+      <>
+        <div role="alert">
+          <p>{error.message}</p>
+          {error instanceof PrivateNoteError && error.reason === "private" && consent}
+        </div>
+        {waiting(closedTo(error))}
+      </>
     );
   }
   // With the account the owner's rules decide. A server that doesn't say who may write is asked
@@ -202,6 +209,7 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       session={account?.session}
       {...(images ? { images } : {})}
     >
+      {waiting(!!grant)}
       {!grant && consent && (
         <details>
           <summary>Were you asked to change this note?</summary>

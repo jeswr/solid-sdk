@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useMemo, useRef, useState } from "react";
+import { useDisplayNames } from "@/lib/profile/use-display-names";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, type SharingAdapter, wacShareCapabilities } from "../../../shell/share";
 import { noteImages } from "../lib/images";
@@ -9,7 +10,7 @@ import type { StoredNote } from "../lib/model/store";
 import { noteHref } from "../lib/shared-note";
 import { NoteSharingAdapter } from "../lib/sharing";
 import { useNotesContext } from "../state/notes-context";
-import { picturesShared } from "../state/share-pictures";
+import { picturesShared, picturesToClose } from "../state/share-pictures";
 
 export function ShareNote({
   note,
@@ -27,10 +28,22 @@ export function ShareNote({
   const all = useRef(notes);
   all.current = notes;
   /** What the last look at the pictures said about who can't see them, once there was one. */
-  const [looked, setLooked] = useState<{ unseen: number | undefined }>();
+  const [looked, setLooked] = useState<{
+    unseen: number | undefined;
+    kept: NoteSharingAdapter["kept"];
+  }>();
+  const nameOf = useDisplayNames([looked?.kept?.webId], session);
   const adapter = useMemo(() => {
     const sharing = new NoteSharingAdapter(
-      { url, body, revisions },
+      {
+        url,
+        body,
+        // A picture that just left the note, if it couldn't be taken back from its people yet.
+        revisions: [
+          ...revisions,
+          ...picturesToClose(session.webId, url).map((src) => ({ body: `<img src="${src}">` })),
+        ],
+      },
       session,
       supplied,
       () => all.current,
@@ -40,7 +53,7 @@ export function ShareNote({
       // A picture just added is being shared: what is shown and changed here comes after that.
       await picturesShared(url);
       const state = await load(...args);
-      setLooked({ unseen: sharing.unseenBy(state) });
+      setLooked({ unseen: sharing.unseenBy(state), kept: sharing.kept });
       return state;
     };
     return sharing;
@@ -70,6 +83,16 @@ export function ShareNote({
               with them shows the same picture.
             </p>
           )}
+          {looked?.kept && (
+            <p role="status">
+              {looked.kept.webId ? nameOf(looked.kept.webId) : "Anyone with a link"} can still open
+              a picture of this note, because{" "}
+              {looked.kept.notes.map(({ title }) => `“${title || "Untitled note"}”`).join(", ")}{" "}
+              {looked.kept.notes.length === 1 ? "shows" : "show"} it too. Take that access away
+              there as well, or take the picture out of{" "}
+              {looked.kept.notes.length === 1 ? "that note" : "those notes"}.
+            </p>
+          )}
           {!!looked?.unseen && (
             <p>
               {looked.unseen === 1 ? "1 picture" : `${looked.unseen} pictures`} can't be seen by
@@ -84,7 +107,9 @@ export function ShareNote({
           )}
           <p>
             A picture you add to this note later is shared with the same people, and with nobody
-            else. One pasted from another note waits until you choose Share pictures here.
+            else. While people have this note, any other picture put in it waits until you choose
+            Share pictures here. One you take out stays open to them only while an earlier version,
+            or another note they have, shows it.
           </p>
           <p>
             Everyone with access sees the labels, reminder and earlier versions, including words
