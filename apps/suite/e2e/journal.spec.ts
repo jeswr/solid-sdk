@@ -657,6 +657,8 @@ test("a link reached with the keyboard is never behind the bar of a long entry",
   await saved(page);
   await page.getByRole("button", { name: "Things to read", exact: true }).click();
   const reader = page.locator(".jn-reader");
+  // It takes the focus itself as it opens.
+  await expect(reader).toBeFocused();
   await reader.getByRole("link", { name: "Page 40", exact: true }).focus();
   const bar = await reader.locator(".jn-reader-bar").boundingBox();
   for (let link = 39; link > 20; link--) {
