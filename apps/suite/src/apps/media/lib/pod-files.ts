@@ -36,27 +36,33 @@ function goalsIn(file: Readonly<Record<string, unknown>>): Record<string, number
   );
 }
 
+/** Each of these folders inside the one before it: made, and proven to be the owner's alone. */
+export async function privateFolder(
+  storage: StorageClient,
+  requirePrivate: RequirePrivate,
+  path: readonly string[],
+): Promise<string> {
+  let parent = storage.root;
+  for (const step of path) {
+    const url = `${parent}${step}/`;
+    let created = false;
+    try {
+      await storage.head(url);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      await storage.create(parent, null, { kind: "container", name: step });
+      created = true;
+    }
+    await requirePrivate(url, created);
+    parent = url;
+  }
+  return parent;
+}
 export function mediaFiles(storage: StorageClient, requirePrivate: RequirePrivate) {
   const media = new URL("media/", storage.root).href;
   const goalsUrl = `${media}settings/goals.json`;
   const images = new Map<string, Promise<Blob>>();
-  async function folder(name: string): Promise<string> {
-    let parent = storage.root;
-    for (const step of ["media", name]) {
-      const url = `${parent}${step}/`;
-      let created = false;
-      try {
-        await storage.head(url);
-      } catch (error) {
-        if (!missing(error)) throw error;
-        await storage.create(parent, null, { kind: "container", name: step });
-        created = true;
-      }
-      await requirePrivate(url, created);
-      parent = url;
-    }
-    return parent;
-  }
+  const folder = (name: string) => privateFolder(storage, requirePrivate, ["media", name]);
   async function readSettings() {
     try {
       const file = await storage.read(goalsUrl, { maxBytes: MAX_SETTINGS_BYTES });

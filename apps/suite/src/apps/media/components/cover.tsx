@@ -17,7 +17,7 @@ const fetchCover = createGuardedFetch({
   maxBytes: 2 * 1024 * 1024,
   allowedContentTypes: ["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"],
 });
-async function webCover(url: string, signal: AbortSignal): Promise<Blob> {
+export async function webCover(url: string, signal: AbortSignal): Promise<Blob> {
   const response = await fetchCover(url, {
     signal,
     credentials: "omit",

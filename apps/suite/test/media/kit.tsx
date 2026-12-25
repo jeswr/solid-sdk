@@ -60,6 +60,9 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     noteDrafts,
     coverNeeded: () => false,
     finish: vi.fn(),
+    shared: {},
+    share: vi.fn(async () => {}),
+    stopSharing: vi.fn(async () => true),
     shelfAddress: "/media",
     ...value,
   };

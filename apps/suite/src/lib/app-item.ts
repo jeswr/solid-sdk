@@ -144,6 +144,10 @@ const SHARED_PAGES: readonly (readonly [layout: RegExp, page: (url: string) => s
   [/\/photos\/albums\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/a/${encodeRef(url)}`],
   [/\/photos\/items\/[A-Za-z0-9][\w-]*\.ttl$/, (url) => `/photos/p/${encodeRef(`${url}#it`)}`],
   [/\/music\/shared\/[A-Za-z0-9-]{16,64}\/$/, (url) => `/music/shared/${encodeRef(url)}`],
+  [
+    /\/media\/shared\/[A-Za-z0-9-]{16,64}\/$/,
+    (url) => query("/media/shared", "list", encodeRef(url)),
+  ],
   // Forms names every form it makes `#form` in its own file.
   [/\/forms\/[^/]+\.ttl$/, (url) => query("/forms/f", "form", `${url}#form`)],
 ];

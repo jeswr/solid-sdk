@@ -19,6 +19,7 @@ import {
   ListOrdered,
   Pencil,
   Plus,
+  Share2,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +47,7 @@ import { Arrange } from "./arrange";
 import { MediaCover } from "./cover";
 import { AddByTyping } from "./list-add";
 import { ListNoteDialog } from "./list-dialogs";
+import { Confirm, isOpenToOthers, SharingPanel } from "./list-sharing";
 import { ProgressText } from "./progress";
 import { Stars } from "./stars";
 
@@ -101,8 +103,17 @@ function ListsError({ some = false, onRetry }: { some?: boolean; onRetry: () => 
     </ErrorState>
   );
 }
-export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () => void }) {
-  const { records, lists, offline } = useMediaApp();
+export function ListsView({
+  onNew,
+  onRetry,
+  children,
+}: {
+  onNew: () => void;
+  onRetry: () => void;
+  /** Lists of other people. */
+  children?: ReactNode;
+}) {
+  const { records, lists, offline, shared } = useMediaApp();
   const shown = useMemo(
     () => collections(lists.lists).map((list) => ({ list, view: viewList(list.data, records) })),
     [lists.lists, records],
@@ -158,7 +169,9 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
             <ListCard
               href={listHref(list)}
               title={list.data.title}
-              facts={listCount(view)}
+              facts={[listCount(view), isOpenToOthers(shared[list.url]) && "Shared"]
+                .filter(Boolean)
+                .join(" · ")}
               description={list.data.description}
               items={view.items}
             />
@@ -179,6 +192,7 @@ export function ListsView({ onNew, onRetry }: { onNew: () => void; onRetry: () =
           }
         />
       )}
+      {children}
     </div>
   );
 }
@@ -288,8 +302,11 @@ export function ListPage({
   onEdit: (list: MediaList) => void;
   onRetry: () => void;
 }) {
-  const { records, lists, listActions, offline, finish } = useMediaApp();
+  const { records, lists, listActions, offline, finish, shared, share, stopSharing } =
+    useMediaApp();
   const router = useRouter();
+  const [preparing, setPreparing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [noting, setNoting] = useState<string>();
   const view = useMemo(
     () => (list ? viewList(list.data, records) : { items: [], finished: 0 }),
@@ -310,6 +327,9 @@ export function ListPage({
         }
       />
     );
+  const remove = async () => {
+    if (await listActions.remove(list)) router.replace(LISTS_HREF);
+  };
   const noted = view.items.find(({ id }) => id === noting);
   const copy = () =>
     void (async () => navigator.clipboard.writeText(listText(list.data, view)))().then(
@@ -349,6 +369,19 @@ export function ListPage({
           )}
           <IconButton
             variant="ghost"
+            label="Share list"
+            aria-busy={preparing}
+            disabled={offline || lists.unavailable}
+            onClick={() => {
+              if (preparing) return;
+              setPreparing(true);
+              void share(list).finally(() => setPreparing(false));
+            }}
+          >
+            <Share2 size={18} aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            variant="ghost"
             label="Edit name and description"
             disabled={offline}
             onClick={() => onEdit(list)}
@@ -359,17 +392,14 @@ export function ListPage({
             variant="ghost"
             label="Delete list"
             disabled={offline}
-            onClick={() => {
-              void listActions.remove(list).then((deleted) => {
-                if (deleted) router.replace(LISTS_HREF);
-              });
-            }}
+            onClick={() => (isOpenToOthers(shared[list.url]) ? setDeleting(true) : void remove())}
           >
             <Trash2 size={18} aria-hidden="true" />
           </IconButton>
         </div>
       </div>
       {list.data.description && <p className="media-list-intro">{list.data.description}</p>}
+      <SharingPanel list={list} />
       <Finished view={view} />
       <AddByTyping list={list} />
       {view.items.length ? (
@@ -411,6 +441,19 @@ export function ListPage({
               <Link href="/media#shelf">Go to your shelf</Link>
             </Button>
           }
+        />
+      )}
+      {deleting && (
+        <Confirm
+          title={`Delete '${list.data.title}'?`}
+          body="The people you shared it with can't open it any more. You can undo deleting the list, but not the end of its sharing. Its titles stay on your shelf."
+          action="Delete"
+          busy="Deleting…"
+          run={async () => {
+            // First the others: a list that is gone could no longer say that they still see it.
+            if (await stopSharing(list)) await remove();
+          }}
+          onClose={() => setDeleting(false)}
         />
       )}
       {noted && (

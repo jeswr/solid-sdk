@@ -1,0 +1,331 @@
+// AUTHORED-BY Claude Opus 5.6
+// @vitest-environment jsdom
+import { type SharedMediaTitle, serializeSharedMediaList } from "@jeswr/solid-media-log";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PodSession } from "../../src/lib/session/pod-session";
+import type { SharingAdapter } from "../../src/shell/share/types";
+import { countedPod } from "../open-round-trips";
+import { address } from "./address";
+
+const mocks = vi.hoisted(() => ({
+  session: undefined as unknown,
+  status: "ready",
+  sam: "https://sam.example/profile#me",
+  success: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const { address } = await import("./address");
+  const useAddress = () =>
+    useSyncExternalStore(
+      address.subscribe,
+      () => address.current,
+      () => address.current,
+    );
+  return {
+    usePathname: () => useAddress().split("?")[0],
+    useSearchParams: () => new URLSearchParams(useAddress().split("?")[1]),
+    useRouter: () => address,
+  };
+});
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  Toaster: () => null,
+  toast: Object.assign(() => "", { error: mocks.error, success: mocks.success }),
+}));
+vi.mock("@/lib/session/pod-session", () => ({
+  PodSessionProvider: ({ children }: { children: ReactNode }) => children,
+  usePodSessionState: () => ({ status: mocks.status, session: mocks.session }),
+}));
+vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
+vi.mock("@/shell/app-frame", () => ({
+  AppSessionGuard: ({ children }: { children: ReactNode }) => children,
+  AppFrame: ({ children }: { children: ReactNode }) => children,
+  AppHeading: ({ children }: { children: ReactNode }) => <h1>{children}</h1>,
+  PodSessionGate: ({ children }: { children: (session: unknown) => ReactNode }) =>
+    children(mocks.session),
+}));
+// The dialog has its own tests: here it only gives access, or doesn't.
+vi.mock("@/shell/share", () => ({
+  wacShareCapabilities: {},
+  ShareDialog: ({
+    adapter,
+    url,
+    suiteHref,
+    notice,
+    onOpenChange,
+  }: {
+    adapter: SharingAdapter;
+    url: string;
+    suiteHref: string;
+    notice: ReactNode;
+    onOpenChange: (open: boolean) => void;
+  }) => (
+    <div role="dialog" aria-label="Share" data-url={url} data-link={suiteHref}>
+      {notice}
+      <button
+        type="button"
+        onClick={async () => {
+          await adapter.load(url, new AbortController().signal);
+          await adapter.setPerson(url, mocks.sam, "viewer");
+          onOpenChange(false);
+        }}
+      >
+        Give Sam access
+      </button>
+      <button type="button" onClick={() => onOpenChange(false)}>
+        Close
+      </button>
+    </div>
+  ),
+}));
+
+import { MediaApp } from "../../src/apps/media/components/media-app";
+import { SharedList } from "../../src/apps/media/components/shared-list";
+import { sharedHref } from "../../src/apps/media/lib/shared/address";
+import { openedKey } from "../../src/apps/media/lib/shared/open";
+
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const FRIEND = `https://friend.example/media/shared/${"a".repeat(32)}-${"b".repeat(20)}/`;
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView = () => {};
+  localStorage.clear();
+  mocks.status = "ready";
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+async function openList() {
+  const { pod, session } = await countedPod();
+  mocks.session = session();
+  address.current = "/media/lists";
+  render(<MediaApp />);
+  const link = await screen.findByRole("link", { name: /To watch with Bob/ }, { timeout: 15_000 });
+  address.push(link.getAttribute("href") as string);
+  await screen.findByRole("button", { name: "Share list" });
+  const folders = async () =>
+    new Set(
+      [
+        ...(await (await pod.fetch(`${session().storageUrl}media/shared/`)).text()).matchAll(
+          /[0-9a-f]{32}-[0-9a-f]{20}/g,
+        ),
+      ].map(([name]) => name),
+    ).size;
+  return { pod, folders, storageUrl: session().storageUrl };
+}
+const dialog = () => screen.findByRole("dialog", { name: "Share" }, { timeout: 10_000 });
+
+it("shares a list, shows who can open it and what they see, and stops", async () => {
+  const { pod } = await openList();
+  press("Share list");
+  const share = await dialog();
+  expect(share.textContent).toContain("Your ratings, reviews, dates, private notes");
+  const folder = share.dataset.url as string;
+  expect(share.dataset.link).toContain(sharedHref(folder));
+  press("Give Sam access");
+  const panel = await screen.findByRole("region", { name: "Sharing" });
+  await waitFor(() => expect(panel.textContent).toContain("Shared with 1 person"));
+
+  address.push(
+    within(panel).getByRole("link", { name: "See what they see" }).getAttribute("href") as string,
+  );
+  await screen.findByText(/This is what the people/);
+  expect(document.body.textContent).toContain("This is what the people you shared it with see.");
+  expect(document.body.textContent).toContain("Before Lisbon.");
+  expect(screen.queryByRole("button", { name: /Want to watch/ })).toBeNull();
+
+  address.push("/media/lists");
+  const card = await screen.findByRole("link", { name: /To watch with Bob/ });
+  expect(card.closest("li")?.textContent).toContain("Shared");
+  address.push(card.getAttribute("href") as string);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
+  const ask = await screen.findByRole("alertdialog");
+  expect(ask.textContent).toContain("Stop sharing 'To watch with Bob'?");
+  fireEvent.click(within(ask).getByRole("button", { name: "Stop sharing" }));
+  await waitFor(() =>
+    expect(mocks.success).toHaveBeenCalledWith("'To watch with Bob' is no longer shared"),
+  );
+  expect(screen.queryByRole("region", { name: "Sharing" })).toBeNull();
+  expect((await pod.fetch(folder)).status).toBe(404);
+}, 30_000);
+it("leaves nothing in the pod when nobody was chosen", async () => {
+  const { folders } = await openList();
+  press("Share list");
+  await dialog();
+  expect(await folders()).toBe(1);
+  press("Close");
+  await waitFor(async () => expect(await folders()).toBe(0));
+  expect(screen.queryByRole("region", { name: "Sharing" })).toBeNull();
+}, 30_000);
+it("asks before it deletes a list that others can open, and closes it to them", async () => {
+  const { pod } = await openList();
+  press("Share list");
+  const folder = (await dialog()).dataset.url as string;
+  press("Give Sam access");
+  await screen.findByText(/Shared with 1 person/);
+  press("Delete list");
+  const ask = await screen.findByRole("alertdialog");
+  expect((await pod.fetch(folder)).status).toBe(200);
+  fireEvent.click(within(ask).getByRole("button", { name: /Delete/ }));
+  await waitFor(async () => expect((await pod.fetch(folder)).status).toBe(404), {
+    timeout: 10_000,
+  });
+  await waitFor(() => expect(address.current).toBe("/media/lists"), {
+    timeout: 8_000,
+  });
+}, 30_000);
+
+const titles: SharedMediaTitle[] = [
+  { title: "Night Ferry", kind: "film", year: 2019, note: "The one with the storm" },
+  { title: "Letters from the Moon", kind: "book", creator: "Ada Reyes" },
+  { title: "Sealed", kind: "game", cover: "https://covers.example/sealed.jpg" },
+];
+const page = async (items = titles) =>
+  new Response(
+    await serializeSharedMediaList(`${FRIEND}list.ttl`, {
+      title: "For you",
+      description: "Start at the top.",
+      items,
+    }),
+    { headers: { "content-type": "text/turtle" } },
+  );
+const signIn = (label: string) => <a href="/signin">{label}</a>;
+
+it("shows a list to somebody without an account, and loads pictures only when asked", async () => {
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => page());
+  vi.stubGlobal("fetch", fetch);
+  mocks.status = "signed-out";
+  address.current = sharedHref(FRIEND);
+  render(<MediaApp />);
+  await screen.findByRole("heading", { name: "For you" });
+  expect(document.body.textContent).toContain("Start at the top.");
+  expect(document.body.textContent).toContain("The one with the storm");
+  expect(document.body.textContent).toContain("friend.example");
+  expect(screen.getByRole("link", { name: "Sign in to keep titles" }).getAttribute("href")).toBe(
+    `/signin?next=${encodeURIComponent(sharedHref(FRIEND))}`,
+  );
+  expect(screen.queryByRole("button", { name: /Night Ferry/ })).toBeNull();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${FRIEND}list.ttl`]);
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
+  expect(document.body.textContent).toContain("Some covers are on covers.example.");
+  press("Load the covers");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Load the covers" })).toBeNull());
+});
+it("says why a list can't be opened", async () => {
+  const answers: [Response | Error, RegExp][] = [
+    [new Response("", { status: 403 }), /This list is private/],
+    [new Response("", { status: 404 }), /no longer shared/],
+    [
+      new Response("<> a <https://schema.org/Recipe> .", {
+        headers: { "content-type": "text/turtle" },
+      }),
+      /no longer shared/,
+    ],
+    [new TypeError("offline"), /Try again|Retry/],
+  ];
+  for (const [answer, text] of answers) {
+    vi.stubGlobal("fetch", async () => {
+      if (answer instanceof Error) throw answer;
+      return answer.clone();
+    });
+    render(<SharedList folder={FRIEND} back={<a href="/media">Open Media</a>} signIn={signIn} />);
+    await waitFor(() => expect(document.body.textContent).toMatch(text));
+    cleanup();
+  }
+  for (const folder of ["https://127.0.0.1/media/shared/x/", "http://friend.example/x/"]) {
+    render(<SharedList folder={folder} back={null} />);
+    expect(document.body.textContent).toContain("This link can't be opened");
+    cleanup();
+  }
+  mocks.status = "signed-out";
+  address.current = "/media/shared";
+  render(<MediaApp />);
+  await screen.findByText("This link is incomplete");
+});
+it("keeps titles from a friend's list on the reader's own shelf", async () => {
+  const { counted, session } = await countedPod();
+  const before = session("solid");
+  let status = 200;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === `${FRIEND}list.ttl`) return status === 200 ? page() : new Response("", { status });
+    return url.startsWith(before.storageUrl)
+      ? counted.fetch(input, init)
+      : new Response("", { status: 404 });
+  };
+  mocks.session = { ...before, fetch, publicFetch: fetch } as PodSession;
+  address.current = sharedHref(FRIEND);
+  render(<MediaApp />);
+  await screen.findByRole("heading", { name: "For you" }, { timeout: 15_000 });
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(openedKey(before.webId)) ?? "[]")[0]).toMatchObject({
+      url: FRIEND,
+      name: "For you",
+    }),
+  );
+  const want = await screen.findByRole("button", { name: "Want to watch: Night Ferry" });
+  await waitFor(() => expect(want).toHaveProperty("disabled", false), { timeout: 15_000 });
+  fireEvent.click(want);
+  await screen.findByRole("link", { name: /Night Ferry, on your shelf/ });
+  press("Read it: Letters from the Moon");
+  await screen.findByRole("link", { name: /Letters from the Moon, on your shelf/ });
+  await waitFor(() =>
+    expect(mocks.success).toHaveBeenCalledWith(
+      "Added Letters from the Moon as finished",
+      expect.anything(),
+    ),
+  );
+
+  // It can be found again on the page with the reader's own lists, and taken off it.
+  address.push("/media/lists");
+  const received = await screen.findByRole("region", { name: "Shared with you" });
+  expect(within(received).getByRole("link", { name: "For you" }).getAttribute("href")).toBe(
+    sharedHref(FRIEND),
+  );
+  status = 404;
+  address.push(sharedHref(FRIEND));
+  await waitFor(() => expect(document.body.textContent).toMatch(/isn't here any more/));
+  address.push("/media/lists");
+  fireEvent.click(await screen.findByRole("button", { name: "Remove For you from here" }));
+  expect(screen.queryByRole("region", { name: "Shared with you" })).toBeNull();
+}, 30_000);
+it("adds everything on a list at once, except what is on the shelf", async () => {
+  const add = vi.fn(async () => {});
+  const addAll = vi.fn(async () => {});
+  vi.stubGlobal("fetch", vi.fn());
+  const session = {
+    mode: "solid",
+    webId: "https://me.example/#me",
+    storageUrl: "https://me.example/",
+    fetch: async (url: string) =>
+      url.endsWith("list.ttl") ? page() : new Response("", { status: 404 }),
+  } as unknown as PodSession;
+  render(
+    <SharedList
+      session={session}
+      folder={FRIEND}
+      back={null}
+      shelf={{ records: [], ready: true, add, addAll }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Add all 3" }));
+  expect(addAll).toHaveBeenCalledWith(
+    titles.map((title) => expect.objectContaining({ title: title.title })),
+  );
+  add.mockRejectedValueOnce(new Error("offline") as never);
+  press("Played it: Sealed");
+  await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Couldn't add Sealed. Try again."));
+});

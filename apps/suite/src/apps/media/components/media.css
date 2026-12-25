@@ -1106,6 +1106,87 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.media-page .media-sharing {
+  margin-bottom: 0;
+}
+.media-sharing > p {
+  flex: 1 1 260px;
+}
+.media-page .media-share-notice,
+.media-share-notice {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: 1.2em;
+  list-style: disc;
+}
+/* Someone else's list. */
+.media-shared-items > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.media-shared-items > li + li,
+.media-received li + li {
+  border-top: 1px solid var(--border);
+}
+.media-shared-take {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.media-page .media-shared-mine {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-h);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.media-received {
+  margin-top: var(--space-4);
+}
+.media-page .media-received h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.media-received li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+.media-received .media-row-main {
+  flex: 1;
+}
+.media-public {
+  min-height: 100dvh;
+  margin-inline: auto;
+  max-width: 940px;
+  padding: var(--space-5) var(--space-4) var(--space-8);
+  color: var(--foreground);
+}
+.media-public > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+@media (max-width: 767px) {
+  .media-shared-items > li {
+    flex-wrap: wrap;
+    padding-bottom: var(--space-3);
+  }
+  .media-shared-take,
+  .media-page .media-shared-mine {
+    margin-inline-start: calc(1.6em + 52px + 2 * var(--space-3));
+    justify-content: flex-start;
+  }
+}
 .media-list-progress {
   display: flex;
   align-items: center;

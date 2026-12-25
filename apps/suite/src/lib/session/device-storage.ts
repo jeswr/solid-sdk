@@ -285,6 +285,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Other people's lists opened in Media, in the same way.
+  { prefix: "media:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: SAVED_TRIPS_PREFIX,
     owns: byWebId,
