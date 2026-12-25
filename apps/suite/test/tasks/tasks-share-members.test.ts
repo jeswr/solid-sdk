@@ -291,6 +291,32 @@ describe("opened shared trackers", () => {
   });
 });
 
+// Every minute the page went back to loading, and what was being written to the owner was lost.
+it("keeps saying why a project can't be opened while it looks again, and opens it once shared", async () => {
+  const { cache, pod } = await frameCache();
+  const url = "https://bob.example/projects/plot.ttl";
+  const folder = "https://bob.example/projects/plot/";
+  const data = createTracker(url, "Plot 12", folder, [bob, webId], now);
+  pod.seed(url, await serialize(data.dataset));
+  await pod.emptyContainer(folder);
+  pod.intercept = (request) =>
+    request.url === url ? new Response(null, { status: 403 }) : undefined;
+  expect(await cache.openProject(url)).toBeUndefined();
+  const seen: (string | undefined)[] = [];
+  cache.subscribe(() => seen.push(cache.getSnapshot().tasks[url]?.status));
+  await cache.refreshProjects();
+  expect(cache.getSnapshot().tasks[url]).toMatchObject({ status: "error", refreshing: true });
+  expect(await cache.openProject(url)).toBeUndefined();
+  expect(cache.getSnapshot().tasks[url]?.refreshing).toBeUndefined();
+  expect(new Set(seen)).toEqual(new Set(["error"]));
+  // Asking for another try does show that it is looking.
+  await cache.retryProject(url);
+  expect(seen).toContain("loading");
+  pod.intercept = undefined;
+  await cache.refreshProjects();
+  expect((await cache.openProject(url))?.tracker.title).toBe("Plot 12");
+});
+
 describe("sharing regressions", () => {
   it("rejects a tampered stateStore before membership writes, and deletes only the own folder", async () => {
     const { cache, store, pod, inbox, failures } = await frameCache();

@@ -249,6 +249,7 @@ export class TasksCache {
     this.sharedGenerations.set(url, (this.sharedGenerations.get(url) ?? 0) + 1);
     this.sharedProjects.delete(url);
     this.sharedRead.delete(url);
+    this.unopened.delete(url);
     this.projectFailures.delete(url);
     ++this.projectRead;
     this.projectReadDropped = true;
@@ -273,7 +274,12 @@ export class TasksCache {
   allowSharedProject(url: string) {
     this.removedSharedProjects.delete(url);
   }
-  /** Read a project that isn't one of the user's own. */
+  /** Projects of others that could not be opened, with the reason on screen. */
+  private readonly unopened = new Set<string>();
+  /**
+   * Read a project that isn't one of the user's own. Until it answers, one that could not be opened
+   * keeps saying why: the page may hold a request for access that is being written.
+   */
   async openProject(url: string): Promise<StoredProject | undefined> {
     if (!isSharedTrackerUrl(url) || this.removedSharedProjects.has(url)) return undefined;
     const generation = this.sharedGenerations.get(url) ?? 0;
@@ -282,22 +288,26 @@ export class TasksCache {
     if (stale()) return undefined;
     const existing = this.baseline.projects.find((project) => project.url === url);
     if (existing) return existing;
-    this.baseline = {
-      ...this.baseline,
-      tasks: { ...this.baseline.tasks, [url]: { status: "loading", items: [] } },
-    };
-    this.emit();
+    if (!this.unopened.has(url) || !this.baseline.tasks[url]) {
+      this.baseline = {
+        ...this.baseline,
+        tasks: { ...this.baseline.tasks, [url]: { status: "loading", items: [] } },
+      };
+      this.emit();
+    }
     try {
       const project = await this.store.readProject(url);
       this.validateSharedProject(project);
       if (stale()) return undefined;
       this.sharedProjects.set(url, project.tracker.title ?? "Project");
+      this.unopened.delete(url);
       this.baseline = replaceProject(this.baseline, project);
       this.projectFailures.delete(url);
       this.emit();
       return project;
     } catch (error) {
       if (stale()) return undefined;
+      this.unopened.add(url);
       this.baseline = {
         ...this.baseline,
         tasks: { ...this.baseline.tasks, [url]: { status: "error", items: [], error } },
@@ -549,7 +559,11 @@ export class TasksCache {
       if (previous && !projects.some((project) => project.url === url)) projects.push(previous);
     }
     for (const url of Object.keys(tasks))
-      if (!projects.some((project) => project.url === url) && !failures.has(url)) delete tasks[url];
+      if (!projects.some((project) => project.url === url) && !failures.has(url)) {
+        const load = tasks[url];
+        if (load && this.unopened.has(url)) tasks[url] = { ...load, refreshing: true };
+        else delete tasks[url];
+      }
     this.baseline = {
       ...this.baseline,
       projects,
@@ -560,6 +574,7 @@ export class TasksCache {
     this.emit();
   }
   async retryProject(url: string): Promise<void> {
+    this.unopened.delete(url);
     await this.refreshProjects();
     const project =
       this.baseline.projects.find((item) => item.url === url) ??

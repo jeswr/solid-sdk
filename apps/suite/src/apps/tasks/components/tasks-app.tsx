@@ -81,7 +81,12 @@ function TasksChrome({ children }: { children: ReactNode }) {
     if (projectUrl) tasks.cache.allowSharedProject(projectUrl);
   }, [projectUrl, tasks.cache]);
   useEffect(() => {
-    if (projectUrl && tasks.status === "ready" && !activeProject && !projectLoad)
+    if (
+      projectUrl &&
+      tasks.status === "ready" &&
+      !activeProject &&
+      (!projectLoad || (projectLoad.status === "error" && projectLoad.refreshing))
+    )
       void tasks.cache.openProject(projectUrl);
   }, [projectUrl, activeProject, projectLoad, tasks.status, tasks.cache]);
   useEffect(() => {
