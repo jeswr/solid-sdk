@@ -66,7 +66,8 @@ export async function tabTo(page: Page, target: Locator) {
   await page.bringToFront();
   await expect(target).toBeVisible();
   await expect(target).toBeEnabled();
-  for (let step = 0; step < 40; step++) {
+  // Home alone has some fifty stops once it has read what is in the pod.
+  for (let step = 0; step < 120; step++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
     await page.keyboard.press("Tab");
   }

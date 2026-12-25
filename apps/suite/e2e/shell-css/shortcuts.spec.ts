@@ -9,7 +9,7 @@ test("scenario 12: /, ?, [ and g d work in the authenticated shell", async ({ pa
     .waitFor();
   await expect(page.getByRole("button", { name: "Toggle sidebar", exact: true })).toBeVisible();
   const search = page.getByRole("combobox", { name: "Search", exact: true });
-  await pressShortcut(page, "/", () => expect(search).toBeFocused({ timeout: 10_000 }));
+  await pressShortcut(page, "/", () => expect(search).toBeFocused({ timeout: 2_000 }));
   await accessible(page);
   await page.keyboard.press("Escape");
 
