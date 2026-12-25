@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { filesUnder } from "./route-manifest.mjs";
 
 const origins = ["https://localhost", "capacitor://localhost"];
@@ -70,9 +72,11 @@ export function addCsp(html) {
     .join(" ");
   const policy = [
     "default-src 'none'",
-    // Nothing in the native build uses WebAssembly, so compiling it is refused as well as
-    // JavaScript eval. writeCsp fails if a module arrives, because it could not run.
-    `script-src ${staticSources} ${scriptHashes}`,
+    // The only WebAssembly in the build is ZXing, which draws and reads the codes on Wallet's cards
+    // (static/media/zxing_*.wasm). Compiling it needs 'wasm-unsafe-eval', which still refuses
+    // JavaScript eval and inline code. writeCsp fails if another module arrives, or if these leave
+    // and the keyword outlives them.
+    `script-src ${staticSources} 'wasm-unsafe-eval' ${scriptHashes}`,
     "script-src-attr 'none'",
     `worker-src ${staticSources}`,
     // Radix's scroll lock (react-style-singleton) and Sonner insert <style> elements at
@@ -101,10 +105,26 @@ export function addCsp(html) {
   return result;
 }
 
+const digestOf = async (path) =>
+  createHash("sha256")
+    .update(await readFile(path))
+    .digest("hex");
+/** Wallet's two modules, known by what they hold, since any file can take their name. */
+const walletWasm = () =>
+  Promise.all(
+    ["zxing-wasm/writer/zxing_writer.wasm", "zxing-wasm/reader/zxing_reader.wasm"].map((module) =>
+      digestOf(fileURLToPath(import.meta.resolve(module))),
+    ),
+  );
+
 export async function writeCsp(exportDir) {
   const paths = await filesUnder(exportDir);
-  if (paths.some((path) => path.endsWith(".wasm")))
-    throw new Error("WebAssembly in the export: script-src needs 'wasm-unsafe-eval' to run it");
+  const modules = paths.filter((path) => path.endsWith(".wasm"));
+  const allowed = await walletWasm();
+  for (const path of modules)
+    if (!allowed.includes(await digestOf(path)))
+      throw new Error(`Unexpected WebAssembly in the export: ${path}`);
+  if (!modules.length) throw new Error("No WebAssembly in the export: drop 'wasm-unsafe-eval'");
   for (const path of paths) {
     if (!path.endsWith(".html")) continue;
     await writeFile(path, addCsp(await readFile(path, "utf8")));

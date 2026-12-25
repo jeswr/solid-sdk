@@ -75,7 +75,7 @@ test("computes distinct pie fills, line strokes and legend swatches in Chromium 
       const fills = [...document.querySelectorAll("#pie path")].map(
         (node) => getComputedStyle(node).fill,
       );
-      const strokes = [...document.querySelectorAll("#line path")].map(
+      const strokes = [...document.querySelectorAll("#line path[data-mark]")].map(
         (node) => getComputedStyle(node).stroke,
       );
       const swatches = [...document.querySelectorAll("#pie .sht-chart-legend span")].map(

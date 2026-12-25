@@ -6,8 +6,11 @@ import type { Subject } from "@jeswr/pod-access";
 import { DataFactory } from "n3";
 import type { Classification } from "../model/domains";
 import { httpUrl } from "../model/rdf";
+import { documentFolders, joinItems } from "./joined";
 import { leftOverCopies } from "./left-over";
 import { mergeRecord, recordForGrant } from "./records";
+import { roleForModes, unionModes } from "./roles";
+import { isSetUpPlace } from "./set-up";
 import type {
   AgentRow,
   GrantRecordIndex,
@@ -44,19 +47,6 @@ export function classifyAgent(subject: Subject): Pick<AgentRow, "kind" | "key" |
       return undefined;
   }
 }
-const ORDER: ModeId[] = ["read", "append", "write", "control"];
-export function unionModes(modes: Iterable<ModeId>): ModeId[] {
-  const set = new Set(modes);
-  if (set.has("write")) set.add("append");
-  return ORDER.filter((mode) => set.has(mode));
-}
-export function roleForModes(modes: Iterable<ModeId>): RoleId {
-  const set = new Set(modes);
-  if (set.has("control")) return "manager";
-  if (set.has("write")) return "editor";
-  if (set.has("append")) return "commenter";
-  return "viewer";
-}
 export function modeLabel(mode: ModeId): string {
   return { read: "Read", write: "Change", append: "Add", control: "Manage access" }[mode];
 }
@@ -75,6 +65,11 @@ export function aggregateHoldings(
     classify(url: string): Classification | undefined;
     records?: GrantRecordIndex;
     nameOf?(url: string): string | undefined;
+    /** The check stopped before the end of the pod. */
+    truncated?: boolean;
+    /** Places whose contents or access couldn't be read. */
+    unread?: ReadonlySet<string>;
+    storage?: string;
   },
 ): Omit<PermissionsSnapshot, "failures" | "truncated" | "warnings"> {
   nodes = nodes.map((node) => ({
@@ -98,6 +93,10 @@ export function aggregateHoldings(
     { row: AgentRow; url: string; resource?: PermissionLine; members?: PermissionLine }
   >();
   const publicItems = new Set<string>();
+  /** Those whose contents are public as well, not only the folder's own listing. */
+  const publicFolders = new Set<string>();
+  /** All that anyone may do at each place, whichever rule says so. */
+  const publicModes = new Map<string, Set<ModeId>>();
   for (const node of nodes) {
     const classification = ctx.classify(node.url);
     for (const grant of node.policy.grants) {
@@ -114,11 +113,17 @@ export function aggregateHoldings(
           if (!agent || agent.id === ctx.webId) continue;
           if (
             agent.kind === "public" &&
-            clause.every((atom) => atom.kind === "public" || isExposureCondition(atom)) &&
-            applies &&
-            grant.modes.has("read")
-          )
-            publicItems.add(node.url);
+            clause.every((atom) => atom.kind === "public" || isExposureCondition(atom))
+          ) {
+            publicModes.set(
+              node.url,
+              new Set([...(publicModes.get(node.url) ?? []), ...grant.modes]),
+            );
+            if (grant.modes.has("read")) {
+              if (applies) publicItems.add(node.url);
+              if (grant.appliesTo !== "resource") publicFolders.add(node.url);
+            }
+          }
           // Compact only descendants of the same data type. Other types still point
           // at the governing parent when revoked, but must remain visible.
           if (
@@ -277,6 +282,8 @@ export function aggregateHoldings(
       resource.folderScope = "resource";
     }
   }
+  const folders = documentFolders(nodes, ctx.classify);
+  for (const row of rows.values()) joinItems(row, nodes, folders, ctx);
   const rank = (row: AgentRow) =>
     row.kind === "public" ? 0 : row.kind === "authenticated" ? 1 : 2;
   const sorted = [...rows.values()].sort(
@@ -285,23 +292,54 @@ export function aggregateHoldings(
       (Date.parse(b.lastChanged ?? "") || 0) - (Date.parse(a.lastChanged ?? "") || 0) ||
       (a.name ?? a.id).localeCompare(b.name ?? b.id),
   );
+  const publicPlaces = topPlaces(publicItems, publicFolders, folders);
+  const { storage } = ctx;
+  /** At a place, and at what is counted with it: a public folder's contents have no count. */
+  const modesAt = (url: string) =>
+    unionModes(
+      [...publicModes].flatMap(([at, modes]) =>
+        at === url || (publicFolders.has(url) && at.startsWith(url)) ? [...modes] : [],
+      ),
+    );
+  const publicSetUp = storage
+    ? publicPlaces.filter((url) =>
+        isSetUpPlace(
+          { url, modes: modesAt(url), scope: publicFolders.has(url) ? "members" : "resource" },
+          storage,
+          ctx.webId,
+        ),
+      ).length
+    : 0;
+  const publicProfile = publicItems.has(ctx.webId.split("#")[0] as string);
   return {
     rows: sorted,
     summary: {
       apps: sorted.filter((r) => r.kind === "app").length,
       people: sorted.filter((r) => r.kind === "person").length,
-      publicItems: publicPlaces(publicItems),
+      publicItems: publicPlaces.length,
+      ...(publicSetUp ? { publicSetUp } : {}),
+      ...(publicProfile ? { publicProfile } : {}),
     },
   };
 }
 
 /**
  * Public places, not scopes (sst-5zxj): a public folder counts once, with everything inside it
- * that is public through it or on its own; only places outside any public folder add to the count.
+ * that is public through it or on its own, and so does a public document with its own folder;
+ * only places outside those add to the count.
  */
-function publicPlaces(urls: ReadonlySet<string>): number {
-  const folders = [...urls].filter((url) => url.endsWith("/"));
+function topPlaces(
+  urls: ReadonlySet<string>,
+  open: ReadonlySet<string>,
+  documents: ReadonlyMap<string, string>,
+): string[] {
+  const folders = [...open].filter((url) => url.endsWith("/") && urls.has(url));
+  const parts = [...documents].flatMap(([folder, document]) =>
+    urls.has(document) ? [folder] : [],
+  );
   return [...urls].filter(
-    (url) => !folders.some((folder) => folder !== url && url.startsWith(folder)),
-  ).length;
+    (url) =>
+      !folders.some((folder) => folder !== url && url.startsWith(folder)) &&
+      !parts.some((folder) => url.startsWith(folder)),
+  );
 }

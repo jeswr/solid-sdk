@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import type { DateFormat } from "@jeswr/solid-money";
 
 /** Inert import data. Amounts are signed, canonical decimals; dates are YYYY-MM-DD. */
@@ -33,6 +34,8 @@ export interface CsvOptions {
   readonly hasHeader?: boolean;
   readonly decimalSeparator?: "." | ",";
   readonly currency?: string;
+  /** Takes only the rows with this value in this column, from a file of several accounts. */
+  readonly only?: { readonly column: number; readonly value: string };
 }
 
 export interface CategoryRule {

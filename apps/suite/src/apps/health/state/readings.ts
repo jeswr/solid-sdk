@@ -111,7 +111,7 @@ export function useReadingEdits(
       toast.success(`Deleted “${name}”`, {
         duration: 8000,
         ...(readings.some(isImported)
-          ? { description: "Importing the same file again would bring it back." }
+          ? { description: "Importing the same file again won't bring it back." }
           : {}),
         // Nothing to bring back when it was already gone.
         ...(deleted.length ? { action: { label: "Undo", onClick: () => void bringBack() } } : {}),

@@ -47,12 +47,12 @@ function Window() {
 }
 export function SlidesApp() {
   return (
-    <AppSessionGuard>
+    <AppSessionGuard sidebar={false}>
       <PodSessionProvider>
         <Suspense>
           <Window />
         </Suspense>
-        <Toaster position="bottom-center" />
+        <Toaster />
       </PodSessionProvider>
     </AppSessionGuard>
   );

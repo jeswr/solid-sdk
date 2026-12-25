@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
  * The shell's offline layer (02-suite-shell §10): connection state for the OfflinePill, the
@@ -22,6 +23,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { clearOfflineCopies } from "@/lib/session/device-storage";
 import {
   type Connectivity,
   createConnectivity,
@@ -37,13 +39,8 @@ import {
   type OutboxSnapshot,
   outboxKey,
 } from "../lib/outbox";
-import {
-  clearRecentItems,
-  isRecordablePath,
-  parseRecentItems,
-  recentItemsKey,
-  recordRecentItem,
-} from "../lib/recent-items";
+import { isRecordablePath, parseRecentItems, recordRecentItem } from "../lib/recent-items";
+import { clearRecentItems, recentItemsKey } from "../lib/recent-items-storage";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences } from "../settings/preferences";
@@ -285,6 +282,7 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
   // The page each account was last seen on, and a page opened under another account.
   const lastSeen = useRef<LastSeen | null>(null);
   const accountId = active?.id ?? "";
+  const { webId, storageUrl } = active ?? {};
   useEffect(() => {
     probeAccount = active ? { kind: active.kind, storageUrl: active.storageUrl } : null;
   }, [active]);
@@ -340,6 +338,8 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     if (!preferences.offline) {
       try {
         clearRecentItems(localStorage, accountId);
+        // The apps' own copies too, also of those that aren't open.
+        if (webId && storageUrl) clearOfflineCopies({ webId, storageUrl });
       } catch {
         /* The index is a convenience; storage may be unavailable. */
       }
@@ -375,7 +375,17 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [status, accountId, ready, preferences.offline, pageTitle, pathname, isActiveAccount]);
+  }, [
+    status,
+    webId,
+    storageUrl,
+    accountId,
+    ready,
+    preferences.offline,
+    pageTitle,
+    pathname,
+    isActiveAccount,
+  ]);
   return null;
 }
 

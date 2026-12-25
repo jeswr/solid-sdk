@@ -25,6 +25,8 @@ test("deletes with Undo, reports spam, and empties Trash only after asking", asy
   await expect(page.getByText("Moved to Trash", { exact: true })).toBeVisible();
   await button(page, "Undo").click();
   await expect(dinner).toHaveCount(1);
+  // The list is drawn again once that is saved, which would take the focus from a row.
+  await expect(page.getByRole("status", { name: "Mail save status", exact: true })).toHaveText("");
 
   await openThread(page, "Dinner on Friday?");
   await button(page, "Delete").click();
@@ -92,7 +94,7 @@ test("shows formatted mail at its full height with links that open in a new tab"
   // The whole message shows; it used to scroll inside a 480 pixel box.
   await expect.poll(async () => (await element.boundingBox())?.height ?? 0).toBeGreaterThan(1200);
   await expect(page.getByText("Images in this message aren't shown.")).toBeVisible();
-  await expect(page).toHaveTitle("Mail · Solid Suite");
+  await expect(page).toHaveTitle(/^(.+ · )?Mail · Solid Suite$/);
   expect(requests.filter((url) => url.includes("tracker.example"))).toEqual([]);
   // Links in formatted mail used to do nothing.
   await page

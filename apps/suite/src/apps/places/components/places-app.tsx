@@ -105,10 +105,10 @@ function openedFrom(element: Element | null) {
   const menu = element?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
   return menu ? document.getElementById(menu) : element;
 }
-/** Give the keyboard somewhere to be when what it was on has gone. */
-function keepFocus(target?: Element | null) {
-  if (document.activeElement !== document.body) return;
-  (target?.isConnected ? (target as HTMLElement) : document.querySelector("main"))?.focus();
+/** Goes back to `target`. When it has gone, the shell finds what is beside it (focus-keeper.ts). */
+function returnFocus(target: Element | null) {
+  if (document.activeElement === document.body && target?.isConnected)
+    (target as HTMLElement).focus();
 }
 /** Says what was deleted, and puts it back when asked. */
 function useUndo(controller: PlacesController) {
@@ -131,8 +131,6 @@ function useUndo(controller: PlacesController) {
   ) => {
     // Nothing was deleted, and the controller has said why.
     if (!records || closed.current) return;
-    // The keyboard was on what has gone.
-    setTimeout(() => keepFocus());
     if (!records.length) return;
     const id = toast.success(`Deleted ${what}`, {
       description,
@@ -174,7 +172,7 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     const timer = setTimeout(() => {
       const target = opener.current;
       opener.current = null;
-      keepFocus(target);
+      returnFocus(target);
     });
     return () => clearTimeout(timer);
   }, [closed]);
@@ -198,16 +196,6 @@ function Connected({ controller, session }: { controller: PlacesController; sess
     discard.close();
   };
   const shown = edited ?? (state.status === "ready" ? place : undefined);
-  const open = !!shown;
-  const wasOpen = useRef(open);
-  // Deleting the open place takes the pane and the button that was pressed with it.
-  useEffect(() => {
-    const closing = wasOpen.current && !open;
-    wasOpen.current = open;
-    if (!closing) return;
-    const timer = setTimeout(() => keepFocus());
-    return () => clearTimeout(timer);
-  }, [open]);
   const left = useRef(false);
   useEffect(() => {
     left.current = false;

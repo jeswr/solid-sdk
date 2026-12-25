@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
+import { fadedIn } from "../axe-results";
 import { seedDemoSession } from "../demo-session";
 
 // Each test gets Playwright's fresh browser storage and a remembered demo account.
@@ -54,7 +55,7 @@ export async function cardAction(page: Page, name: "Export (.vcf)" | "Delete") {
 }
 
 const searchInput = (page: Page) =>
-  page.getByRole("searchbox", { name: "Search Contacts", exact: true });
+  page.getByRole("combobox", { name: "Search Contacts", exact: true });
 /** The search box shows nothing. Phones have no box until it is opened. */
 export async function expectNoSearch(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(searchInput(page)).toHaveValue("");
@@ -72,8 +73,9 @@ export async function searchContacts(page: Page, query: string) {
 // Match Money's WCAG checks, including contrast, without rule exclusions.
 // playwright.config.ts runs every spec at 375/768/1280 in light and dark.
 export async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Contacts · Solid Suite");
+  await expect(page).toHaveTitle(/^(.+ · )?Contacts · Solid Suite$/);
   await page.evaluate(() => document.fonts.ready);
+  await fadedIn(page);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();

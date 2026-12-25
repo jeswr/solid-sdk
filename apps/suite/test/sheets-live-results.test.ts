@@ -194,6 +194,14 @@ describe("everyday typing", () => {
       headless.formula.IDescriptionService,
     );
     expect(search.getSearchListByNameFirstLetter("su")[0]?.name).toBe("SUM");
+    engine.dispose();
+    const names = { n: { id: "n", name: "Rate", formulaOrRefString: "=0.2" } };
+    engine = await open(
+      book({}, { resources: [{ name: "SHEET_DEFINED_NAME_PLUGIN", data: JSON.stringify(names) }] }),
+    );
+    const named = get<typeof search>(headless.formula.IDescriptionService);
+    expect(named.getSearchListByNameFirstLetter("rate")).toEqual([]);
+    expect(named.getSearchListByNameFirstLetter("rat")[0]?.name).toBe("RATE");
   });
 
   it("colours, sizes and frames the selected cells", async () => {

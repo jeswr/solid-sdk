@@ -1,19 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
+import { encodeRef } from "../../src/lib/refs";
 import { act, h, key, mount } from "../drive-ui-dom";
 import { webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let pathname = "/tasks/inbox";
 let search = "";
+let params: { ref?: string } = {};
 const replace = vi.fn();
 let cache: TasksCache;
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(search),
-  useParams: () => ({}),
+  useParams: () => params,
   useRouter: () => ({ replace, push: vi.fn() }),
 }));
 vi.mock("@/lib/refs", async () => import("../../src/lib/refs"));
@@ -49,6 +52,7 @@ beforeEach(async () => {
   ] as const)
     vi.stubGlobal(name, window[name]);
   search = "";
+  params = {};
   replace.mockClear();
   localStorage.clear();
   cache = (await frameCache()).cache;
@@ -104,4 +108,51 @@ it("moves focus to the add button when what opened the composer has gone", async
   if (!title) throw new Error("Missing composer");
   await key(title, "Escape");
   await act(() => vi.waitFor(() => expect(document.activeElement?.className).toContain("tsk-fab")));
+});
+
+// A new project can be opened while the pod is still creating it. Its page then moved to another
+// address, which closed the composer over it, and a task typed there went nowhere.
+it.each([
+  ["", ""],
+  ["/board", "/board"],
+])("keeps the composer open while a new project gets its address%s", async (view, moved) => {
+  const show = (url: string) => {
+    params = { ref: encodeRef(url) };
+    pathname = `/tasks/p/${params.ref}${view}`;
+  };
+  const creating = cache.createProject("Plot 12");
+  const pending = cache.getSnapshot().projects.at(-1) as StoredProject;
+  expect(pending.url).toContain("/pending-");
+  show(pending.url);
+  const { render } = await mount(h(TasksApp, null, "View content"));
+  await act(() => window.dispatchEvent(new Event("tasks:quick-add")));
+  const title = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      title(),
+      "Mend the fence",
+    );
+    title()?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => creating.then(() => {}));
+  const created = (await creating) as StoredProject;
+  await render(h(TasksApp, null, "View content"));
+  expect(replace).toHaveBeenCalledWith(`/tasks/p/${encodeRef(created.url)}${moved}`);
+  show(created.url);
+  await render(h(TasksApp, null, "View content"));
+  expect(title()?.value).toBe("Mend the fence");
+  expect(document.querySelector('[role="dialog"] [role="combobox"]')?.textContent).toBe("Plot 12");
+  await key(title() as HTMLElement, "Enter");
+  await act(() =>
+    vi.waitFor(() =>
+      expect(cache.getSnapshot().tasks[created.url]?.items.map((item) => item.task.title)).toEqual([
+        "Mend the fence",
+      ]),
+    ),
+  );
+  // Going anywhere else still closes it.
+  params = {};
+  pathname = "/tasks/today";
+  await render(h(TasksApp, null, "View content"));
+  expect(title()).toBeNull();
 });

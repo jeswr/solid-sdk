@@ -6,6 +6,7 @@ import { type Page, test } from "@playwright/test";
 import {
   createPerson,
   expect,
+  onWrite,
   type Person,
   pageErrors,
   type SignedIn,
@@ -43,7 +44,8 @@ const APPS: App[] = [
     },
     async add(page, words) {
       await body(page).press("End");
-      await page.keyboard.type(` ${words}`);
+      // In one edit: the device keeps an entry for each, and `traces` finds only whole words.
+      await page.keyboard.insertText(` ${words}`);
       await expect(body(page)).toContainText(words);
     },
     read: async (page) => (await body(page).textContent()) ?? "",
@@ -149,13 +151,15 @@ async function leaveUnsaved(app: App, me: SignedIn, words: string) {
   const address = open.url();
   const other = await me.context.newPage();
   await other.goto("/home");
-  await open.route(`${me.person.storage}**`, (route) =>
-    ["GET", "HEAD", "OPTIONS"].includes(route.request().method())
-      ? route.continue()
-      : route.abort(),
-  );
+  let refused = 0;
+  await onWrite(open, ({ url }) => {
+    if (!url.startsWith(me.person.storage)) return "send";
+    refused++;
+    return "refuse";
+  });
   await app.add(open, words);
   await open.waitForTimeout(3000);
+  expect(refused, "a save was tried and stopped").toBeGreaterThan(0);
   await signOut(other, me.person);
   return { open, other, address };
 }

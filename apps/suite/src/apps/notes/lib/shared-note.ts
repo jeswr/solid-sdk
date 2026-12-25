@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { normalizePodBase, RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { isNotRdf } from "@/lib/not-rdf";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { isDirectChild } from "../../docs/lib/model/layout";
 import { readRdf } from "../../docs/lib/model/rdf-io";
@@ -8,6 +9,12 @@ import type { StoredNote } from "./model/store";
 
 export const noteHref = (url: string) => `/notes/n/${encodeRef(url)}`;
 export class NoteLinkError extends Error {}
+/** The link leads to a file that isn't a note. */
+export class NotANoteError extends NoteLinkError {
+  constructor() {
+    super("The link leads to a file that isn't a note.");
+  }
+}
 /** A shared note its reader can't open: anonymously ("private") or with their account. */
 export class PrivateNoteError extends NoteLinkError {
   constructor(readonly reason: "private" | "denied") {
@@ -68,7 +75,7 @@ export async function readSharedNote(
       http(input, { ...init, credentials: "omit" }),
     );
     const note = parseNote(link.url, dataset, "active");
-    if (!note) throw new NoteLinkError("This shared note could not be read.");
+    if (!note) throw new NotANoteError();
     return {
       note: {
         ...note,
@@ -81,6 +88,7 @@ export async function readSharedNote(
     const status = (error as { status?: number }).status;
     if (status === 401 || status === 403)
       throw new PrivateNoteError(account ? "denied" : "private");
+    if (isNotRdf(error)) throw new NotANoteError();
     if (
       error instanceof RedirectRefusedError ||
       (error as Error).cause instanceof RedirectRefusedError

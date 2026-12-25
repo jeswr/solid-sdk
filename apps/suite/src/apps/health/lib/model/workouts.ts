@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
@@ -58,6 +59,7 @@ export interface WorkoutSummary {
   distance: number | string | undefined;
   gpx: string | undefined;
   source: string | undefined;
+  note?: string | undefined;
 }
 /** Read both the existing GPX model and PM's ExerciseAction connector output. */
 export function workouts(document: HealthDocument): WorkoutSummary[] {
@@ -70,6 +72,7 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
     distance: workout.distance,
     gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
     source: new Details(workout as Term, document, DataFactory).source,
+    note: new Details(workout as Term, document, DataFactory).note,
   }));
   const connector = new ConnectorDocument(document, DataFactory);
   const result: WorkoutSummary[] = [...local];
@@ -84,6 +87,7 @@ export function workouts(document: HealthDocument): WorkoutSummary[] {
       distance: workout.distance,
       gpx: new WorkoutFile(workout as Term, document, DataFactory).gpx,
       source: new Details(workout as Term, document, DataFactory).source,
+      note: new Details(workout as Term, document, DataFactory).note,
     });
   }
   return result;

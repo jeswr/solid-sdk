@@ -727,3 +727,18 @@ test("a hand-over within Sonner's removal delay does not bring back a closed toa
   expect(onAutoClose).toHaveBeenCalledTimes(1);
   expect(onDismiss).toHaveBeenCalledTimes(1);
 });
+
+// AUTHORED-BY Claude Opus 5.6
+test.each([
+  [undefined, "center"],
+  ["top-right", "right"],
+] as const)("messages sit in one place in every app (position %s)", async (position, x) => {
+  render(<Toaster {...(position ? { position } : {})} />);
+  act(() => {
+    toast("Saved");
+  });
+  await screen.findByText("Saved");
+  const list = document.querySelector<HTMLElement>("[data-sonner-toaster]");
+  expect(list?.dataset.xPosition).toBe(x);
+  expect(list?.dataset.yPosition).toBe(position ? "top" : "bottom");
+});

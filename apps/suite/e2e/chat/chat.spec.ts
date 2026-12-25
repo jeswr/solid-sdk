@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   await resetChatDemo(page);
 });
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Chat · Solid Suite");
+  await expect(page).toHaveTitle(/^(.+ · )?Chat · Solid Suite$/);
   // Radix animates the closing portal; wait for its content to leave the DOM
   // before scanning the full page (keep every axe rule enabled).
   await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0);
@@ -76,7 +76,7 @@ test("searches messages and follows a highlighted result to the focused room mes
   // On phones the header has a button that opens the box.
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Search messages", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "Search messages", exact: true });
+  const search = page.getByRole("combobox", { name: "Search messages", exact: true });
   await search.fill("garden");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/chat\/search\?q=garden$/);
@@ -336,7 +336,7 @@ test("slash reaches the header's search", async ({ page }) => {
   await page.getByRole("main").focus();
   await page.keyboard.press("/");
   // On phones it opens the box first.
-  await expect(page.getByRole("searchbox", { name: "Search messages", exact: true })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Search messages", exact: true })).toBeFocused();
 });
 
 test("closes the narrow drawer after selecting a room and returns details focus to its only toggle", async ({

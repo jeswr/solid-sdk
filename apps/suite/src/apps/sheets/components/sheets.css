@@ -28,9 +28,6 @@
 .sht-nav {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-full);
   color: var(--foreground);
   text-decoration: none;
 }
@@ -323,6 +320,32 @@
   isolation: isolate;
   overflow: hidden;
 }
+/* Reached with the keyboard. */
+.sht-univer[data-keyboard] canvas[id^="univer-sheet-main-canvas"] {
+  /* biome-ignore lint/complexity/noImportantStyles: the engine turns the outline off in the style attribute */
+  outline: 2px solid var(--ring) !important;
+  outline-offset: -2px;
+}
+/* A closed menu of the engine's is only see-through, and Tab went through its items unseen. */
+.univer-popup.univer-opacity-0 {
+  visibility: hidden;
+}
+/* The same words are spoken, so this has none for a screen reader. */
+.sht-univer[data-leaving]::after {
+  content: "Press Tab to leave the grid" / "";
+  position: absolute;
+  inset-block-end: var(--space-8);
+  inset-inline-start: 50%;
+  z-index: 100;
+  translate: -50% 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--foreground);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
 /* The suite's minimum control height is for its own controls. The engine draws its toolbar, name
    box and pop-ups to fixed smaller sizes, and clipped or misplaced them otherwise. No specificity,
    so the engine's own classes still win. */
@@ -558,26 +581,6 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-block-end: 1px solid var(--border);
-}
-
-/* Below the sidebar breakpoint the "New spreadsheet" button lives in the drawer: float one. */
-.sht-fab-slot {
-  display: none;
-}
-@media (max-width: 767px) {
-  .sht-fab-slot {
-    display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: 72px;
-    z-index: 10;
-  }
-  .sht-fab[data-slot] {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    box-shadow: var(--shadow-2);
-  }
 }
 
 .sht-editor {

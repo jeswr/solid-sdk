@@ -2,10 +2,12 @@
 // Adapted from shadcn/ui (MIT), new-york-v4 registry. See THIRD_PARTY_NOTICES.md.
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import { Command as CommandPrimitive, useCommandState } from "cmdk";
 import { SearchIcon } from "lucide-react";
 import { Slot } from "radix-ui";
 import type * as React from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "../../lib/utils.js";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog.js";
@@ -58,21 +60,50 @@ function CommandInput({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  // cmdk looks for the chosen row before it is drawn, so on opening and after typing it names none,
+  // or the one before. Name it again after each change.
+  useCommandState(
+    ({ value, search, selectedItemId, filtered }) =>
+      `${value}\n${search}\n${selectedItemId}\n${filtered.count}`,
+  );
+  useEffect(() => {
+    const input = wrapper.current?.querySelector("input");
+    const chosen = wrapper.current
+      ?.closest("[cmdk-root]")
+      ?.querySelector('[cmdk-item][aria-selected="true"]');
+    if (chosen) input?.setAttribute("aria-activedescendant", chosen.id);
+    else input?.removeAttribute("aria-activedescendant");
+  });
   return (
     <div
+      ref={wrapper}
       data-slot="command-input-wrapper"
-      className="flex h-(--control-h) items-center gap-2 border-b px-3"
+      className="flex h-12 items-center gap-2 border-b px-3"
     >
       <SearchIcon aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0 opacity-50" />
       <CommandPrimitive.Input
         data-slot="command-input"
         className={cn(
-          "flex h-10 w-full rounded-md bg-transparent py-3 text-sm  placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+          "flex h-9 w-full rounded-md bg-transparent px-2 text-sm  placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}
         {...props}
       />
     </div>
+  );
+}
+
+/** Says how many rows match what is typed; rows shown whatever is typed don't count. */
+function CommandCount() {
+  const t = useT();
+  const count = useCommandState(({ search, filtered }) =>
+    search.trim() ? filtered.count : undefined,
+  );
+  return (
+    <span role="status" className="sr-only">
+      {count !== undefined && t("search.count", { count })}
+    </span>
   );
 }
 
@@ -171,6 +202,7 @@ function CommandShortcut({ className, ...props }: React.ComponentProps<"span">) 
 
 export {
   Command,
+  CommandCount,
   CommandDialog,
   CommandEmpty,
   CommandGroup,

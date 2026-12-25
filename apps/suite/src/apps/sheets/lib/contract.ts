@@ -30,6 +30,7 @@ import type { CellAnchor } from "./comments/selector";
 import type { DataTools } from "./data/contract";
 import type { CellLook } from "./engine/bar";
 import type { SheetAction, SheetChange } from "./engine/commands";
+import type { Speech } from "./engine/speaker";
 import type { Snapshot } from "./model/snapshot";
 import type { ShownSheet } from "./print/source";
 import type { StructuralEdit } from "./refs/model";
@@ -499,6 +500,8 @@ export interface MountEngineOptions {
   readonly compact: boolean;
   /** A link the user entered was refused: only web and email addresses are accepted. */
   readonly onLinkRefused?: () => void;
+  /** Where what a screen reader should say goes. Left out, the grid says nothing. */
+  readonly speech?: Speech;
 }
 
 export type MountEngine = (

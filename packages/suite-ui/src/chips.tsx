@@ -87,6 +87,7 @@ export function Chip({
   const cardLink = useRef<HTMLAnchorElement>(null);
   const focusCard = useRef(false);
   /** Closed by a key: a pointer already resting on the item must not bring the card back. */
+  const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dismissed = useRef(false);
   useEffect(() => (selected ? () => setOpen(false) : undefined), [selected]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Clear metadata when the resource or session resolver changes.
@@ -139,6 +140,7 @@ export function Chip({
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             if (!onSelect?.()) return;
             event.preventDefault();
+            clearTimeout(closing.current);
             setOpen(true);
             // No pointer was used: take the keyboard to the card's link, now or once it is drawn.
             if (event.detail !== 0) return;
@@ -156,7 +158,11 @@ export function Chip({
               !(event.relatedTarget instanceof Element) ||
               !event.relatedTarget.closest(".suite-chip-card")
             )
-              setOpen(false);
+              // Not before focus has arrived: a dialog that sees a node go while focus is between
+              // two controls takes it back to its top, and Tab could never pass this item.
+              closing.current = setTimeout(() => {
+                if (document.activeElement !== chip.current) setOpen(false);
+              });
           }}
           onKeyDown={(event) => {
             if (event.key === "Escape") setOpen(false);

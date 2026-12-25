@@ -34,7 +34,7 @@ async function openDemo(phone: Phone) {
 test("a first launch opens sign-in, clear of the system bars", async ({ phone }) => {
   await phone.launch();
   await phone.page.waitForURL(`${APP}/signin/`);
-  const card = phone.page.getByRole("form", { name: "Sign in with your WebID" });
+  const card = phone.page.getByRole("form", { name: "Sign in with your account ID" });
   await expect(card).toBeVisible();
   const width = await phone.page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBe(phone.page.viewportSize()?.width);
@@ -91,6 +91,103 @@ test("the back button closes what is open, then goes back, then leaves", async (
   await phone.back();
   await expect.poll(() => called(phone, "App", "minimizeApp").length).toBe(1);
   expect(await page.evaluate(() => "kept" in window)).toBe(true);
+});
+
+// Its title used to sit under the clock, and closing it left a mouse's hover label on the screen.
+test("search opens as a page of its own, clear of the status bar", async ({ phone }) => {
+  await openDemo(phone);
+  const { page, insets } = phone;
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const field = page.locator("input[data-global-search]");
+  await expect(field).toBeFocused();
+  const hint = page.getByText("Find files, documents, tasks, people, apps and settings.");
+  await expect(hint).toBeVisible();
+  const sheet = await box(page.getByRole("dialog"));
+  expect([sheet.y, sheet.height]).toEqual([0, page.viewportSize()?.height]);
+  const close = await box(page.getByRole("dialog").getByRole("button", { name: "Close" }));
+  expect(Math.min((await box(field)).y, close.y)).toBeGreaterThanOrEqual(insets.top);
+  await page.keyboard.type("lisbon");
+  await expect(page.getByRole("option", { name: /lisbon/i }).first()).toBeVisible();
+  await expect(hint).toBeHidden();
+  await phone.back();
+  await expect(field).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+});
+
+// A long menu used to run up under the clock, and one at the side touched the edge.
+test("menus stay clear of the system bars and the screen's edges", async ({ phone }) => {
+  await openDemo(phone);
+  const { page, insets } = phone;
+  const size = page.viewportSize() ?? { width: 0, height: 0 };
+  const inside = async (menu: Locator) => {
+    await expect(menu).toBeVisible();
+    // A menu may still be growing into place.
+    await expect(async () => {
+      const at = await box(menu);
+      expect(at.y).toBeGreaterThanOrEqual(insets.top);
+      expect(at.y + at.height).toBeLessThanOrEqual(size.height - insets.bottom);
+      expect(at.x).toBeGreaterThanOrEqual(8);
+      expect(at.x + at.width).toBeLessThanOrEqual(size.width - 8);
+    }).toPass({ timeout: 5_000 });
+  };
+  await page
+    .getByRole("button", { name: /account/i })
+    .first()
+    .click();
+  await inside(page.getByRole("dialog"));
+  await phone.open("/drive/my/");
+  await page.getByRole("button", { name: /^(More )?actions for Harbour Map/i }).click();
+  await inside(page.getByRole("menu"));
+});
+
+test("a phone's menus leave out what only a keyboard can use", async ({ phone }) => {
+  await openDemo(phone);
+  const { page } = phone;
+  await page
+    .getByRole("button", { name: /account/i })
+    .first()
+    .click();
+  await expect(page.getByRole("link", { name: "Give feedback" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Keyboard shortcuts" })).toBeHidden();
+  await phone.open("/settings/");
+  const sections = page.getByRole("navigation", { name: /settings/i });
+  await expect(sections.getByRole("link", { name: "Offline" })).toBeVisible();
+  await expect(sections.getByRole("link", { name: "Shortcuts" })).toBeHidden();
+  await sections.getByRole("link", { name: "Notifications" }).click();
+  await expect(page.getByText("Everything new is listed under the bell.")).toBeVisible();
+  await expect(page.getByText(/desktop/i).filter({ visible: true })).toHaveCount(0);
+});
+
+test("on iPhone a swipe from the edge closes what is open, then goes back", async ({ browser }) => {
+  const phone = await openPhone(browser, { platform: "ios" });
+  try {
+    await openDemo(phone);
+    const { page } = phone;
+    const touches = await phone.context.newCDPSession(page);
+    const swipe = async () => {
+      const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) =>
+        touches.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: x === undefined ? [] : [{ x, y: 400 }],
+        });
+      await touch("touchStart", 8);
+      for (const x of [40, 90, 160]) await touch("touchMove", x);
+      await touch("touchEnd");
+    };
+    await page.locator(".suite-bottom-tabs").getByRole("link", { name: "Drive" }).click();
+    await page.waitForURL(`${APP}/drive/my/`);
+    await page.locator(".suite-bottom-tabs").getByRole("button").last().click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    await swipe();
+    await expect(sheet).toBeHidden();
+    expect(page.url()).toBe(`${APP}/drive/my/`);
+    await swipe();
+    await page.waitForURL(HOME);
+  } finally {
+    await phone.close();
+  }
 });
 
 test("going back asks before it loses unsaved work", async ({ phone }) => {

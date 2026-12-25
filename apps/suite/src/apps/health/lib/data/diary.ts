@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { diaryTriggers, type SafetyContext } from "@jeswr/health-insights";
@@ -35,7 +36,7 @@ import {
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
-import { emptyHealthDocument, HealthIoError, type Range } from "../model";
+import { emptyHealthDocument, HealthIoError, type HealthStoreOptions, type Range } from "../model";
 import type { HealthPrivacyError } from "../model/privacy";
 import { sameQuadsByValue } from "./quad-value";
 import { createHealthDataStore } from "./store";
@@ -245,8 +246,16 @@ export function diaryLabel(entry: DiaryDraft): string {
   return entry.kind === "meal" ? entry.foods.join(", ") : entry.symptomType.replaceAll("-", " ");
 }
 
+const ENTRY = /^\d{4}-\d{2}\/[A-Za-z0-9_-]+\.ttl$/;
+/** An entry of the Coeliac app. */
+const LEGACY_ENTRY = /^(meals|symptoms)\/(?:\d{4}\/(?:0[1-9]|1[0-2])\/)?[A-Za-z0-9_-]+\.ttl$/;
 /** Account-scoped diary operations; Health's existing store owns privacy verification. */
-export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
+export function createDiaryStore(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  owner: string,
+  options: HealthStoreOptions = {},
+) {
   // Solid requires an explicit BasicContainer link on PUT-created containers.
   const transport: typeof globalThis.fetch = (input, init) => {
     if (init?.method === "PUT" && String(input).endsWith("/")) {
@@ -256,20 +265,17 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     }
     return fetch(input, init);
   };
-  const store = createHealthDataStore(transport, storage, owner);
+  const store = createHealthDataStore(transport, storage, owner, options);
   const base = `${store.base}diary/`;
   const originals = new WeakMap<DiaryEntry, DatasetCore>();
   const scoped = (url: string) => {
     const safe = assertWithinPodScope(base, url);
-    if (!/^\d{4}-\d{2}\/[A-Za-z0-9_-]+\.ttl$/.test(safe.slice(base.length)))
-      throw new TypeError("Invalid diary entry URL");
+    if (!ENTRY.test(safe.slice(base.length))) throw new TypeError("Invalid diary entry URL");
     return safe;
   };
   async function readEntry(url: string, priority = false): Promise<DiaryEntry | null> {
     const safe = assertWithinPodScope(base, url);
-    const legacy = /^(meals|symptoms)\/(?:\d{4}\/(?:0[1-9]|1[0-2])\/)?[A-Za-z0-9_-]+\.ttl$/.test(
-      safe.slice(base.length),
-    );
+    const legacy = LEGACY_ENTRY.test(safe.slice(base.length));
     if (!legacy) scoped(url);
     const { document, etag } = await readDocument(url, priority);
     const entry = parseEntry(url, document, etag, legacy);
@@ -331,6 +337,17 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     const entry = await readEntry(url, true);
     if (!entry) throw new TypeError("This diary entry could not be read");
     return entry;
+  }
+  /** The entry at an address somebody followed, or null when there is none. */
+  async function find(url: string): Promise<DiaryEntry | null> {
+    const path = url.startsWith(base) ? url.slice(base.length) : "";
+    if (!ENTRY.test(path) && !LEGACY_ENTRY.test(path)) return null;
+    try {
+      return await readEntry(url, true);
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
   }
   type MonthResult = { entries: DiaryEntry[]; failures: DiaryReadFailure[] };
   let catalogue: Promise<string[]> | undefined;
@@ -527,12 +544,19 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     ]);
     return result.sort((a, b) => b.at.getTime() - a.at.getTime() || a.url.localeCompare(b.url));
   }
-  async function container(path: string) {
-    try {
-      await store.write(path, emptyHealthDocument(), { create: true });
-    } catch (error) {
-      if (!conflict(error)) throw error;
-    }
+  const made = new Map<string, Promise<void>>();
+  function container(path: string): Promise<void> {
+    const task =
+      made.get(path) ??
+      store.write(path, emptyHealthDocument(), { create: true }).then(
+        () => {},
+        (error: unknown) => {
+          if (!conflict(error)) throw error;
+        },
+      );
+    // The demo's sample saves its entries side by side: each waits for the one folder.
+    if (options.demoSample) made.set(path, task);
+    return task;
   }
   async function confirmPrivate(url: string, written: Response | undefined) {
     try {
@@ -707,7 +731,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     throw new HealthIoError(response.status, "delete diary entry");
   }
   const restore = (entry: DiaryEntry) => save(entry, "restore", undefined, entry.url);
-  return { base, list, read, save, remove, restore, invalidate };
+  return { base, list, read, find, save, remove, restore, invalidate };
 }
 export { HealthPrivacyError } from "../model/privacy";
 export type DiaryStore = ReturnType<typeof createDiaryStore>;

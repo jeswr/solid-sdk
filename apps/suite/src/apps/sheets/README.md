@@ -59,8 +59,8 @@ The menus and toolbar are the suite's own (`components/menu-bar.tsx`, `component
 drawn from the engine's state (`lib/engine/bar.ts`). They offer no protection of cells: whoever may
 edit the file may edit all of it. The currency button uses the money of the reader's region.
 
-Typing a formula suggests the commonest functions first, and Tab takes the first of them
-(`lib/engine/suggestions.ts`), also for somebody who types faster than the engine draws its list.
+Typing a formula suggests the commonest functions first. Tab and Enter take the suggestion at once,
+also before the engine has drawn its list (`lib/engine/complete.ts`).
 
 Phones have Undo and Redo in the header row and the totals of the selected cells under the sheet,
 as wide screens do.
@@ -576,6 +576,22 @@ Drive bounds downloads to 50 MB and refuses redirects and URLs outside the activ
 In Drive, a workbook container appears as one Spreadsheet using its metadata title
 and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
 because those operations cannot safely preserve the workbook’s title and editor scope.
+
+## Screen readers and the keyboard
+
+Univer draws the cells on a canvas, so the grid says what is selected through one live region.
+`lib/engine/speech.ts` holds the wording, `speaker.ts` reads the selection from the engine and
+speaks once it has been still for 120 ms, and `keyboard.ts` handles the way in and out. The
+region is assertive, so each move replaces the last; a polite one would read out every cell
+passed. Someone else's edits are not spoken.
+
+Tab moves between cells. Escape, when no cell is being edited, hands the next Tab or Shift+Tab to
+the page: forward to the charts and sheet tabs, back to the name box and toolbar. The sheet's
+canvas is the grid's one place in the Tab order, and the engine passes focus on from it to the
+hidden element that takes the typing. The engine also takes focus back from its own buttons;
+`keyboard.ts` stops that when they were reached by keyboard. Ctrl+Alt+Shift+C and
+Ctrl+Alt+Shift+R read the heading of the active cell's column and row. `names.ts` names the
+controls that Univer leaves without a name.
 
 ## Import, export and offline copies
 

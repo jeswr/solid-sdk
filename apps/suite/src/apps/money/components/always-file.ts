@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
+import { useRef } from "react";
 import { titleOf } from "../lib/data/figures";
 import { alwaysFile, MAX_VALUE, ruleMatches, saveRules } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
@@ -10,8 +11,12 @@ import { useMoney } from "../state/money-context";
  * every later one of that name. Nothing is offered that a rule already does.
  */
 export function useAlwaysFile() {
-  const money = useMoney();
+  // The category may have been made a moment ago, in the same step.
+  const current = useMoney();
+  const latest = useRef(current);
+  latest.current = current;
   return (row: Transaction, category: string) => {
+    const money = latest.current;
     if (money.rulesProblem || row.category === category || !(row.category || row.derivedFrom))
       return;
     const value = titleOf(row).trim();

@@ -5,6 +5,7 @@
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
+  Fragment,
   type ReactNode,
   useContext,
   useEffect,
@@ -253,7 +254,8 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
             },
           }}
         >
-          {children}
+          {/* What is open belongs to one account: a file being imported never moves to another. */}
+          <Fragment key={JSON.stringify([webId, session.session.storageUrl])}>{children}</Fragment>
         </DismissedContext>
       </StarsContext>
     </Context>

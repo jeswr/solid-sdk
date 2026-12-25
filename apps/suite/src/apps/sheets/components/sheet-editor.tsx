@@ -56,7 +56,8 @@ import { fileDelimiter, importTitle, readDelimitedText } from "../lib/csv/import
 import { downloadAsExcel, saveFile } from "../lib/download";
 import { loadEngine } from "../lib/engine";
 import { easeLists } from "../lib/engine/lists";
-import { nameButtons } from "../lib/engine/names";
+import { GRID_CELL, GRID_NOTE, nameButtons } from "../lib/engine/names";
+import { respoken } from "../lib/engine/speech";
 import { rememberWorkbook } from "../lib/opened-shared";
 import { painted } from "../lib/pause";
 import { pendingSaves } from "../lib/pending-saves";
@@ -83,6 +84,7 @@ import {
   type ViewOnlyReason,
   workbookLoadCategory,
 } from "./sheets-states";
+import { SheetsShortcutHelp } from "./shortcut-help";
 import { trashWithUndo } from "./trash-actions";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
@@ -196,6 +198,9 @@ function Grid({
   onAccess: (found: LogAccess) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  // Written to directly: drawing this component again for every cell would slow the arrow keys.
+  const spoken = useRef<HTMLDivElement>(null);
+  const here = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!host.current) return;
     const { current } = host;
@@ -342,6 +347,15 @@ function Grid({
         compact: matchMedia("(max-width: 639px)").matches,
         readOnly: viewOnly.current,
         commentsLoading: true,
+        speech: {
+          say: (text) => {
+            if (spoken.current)
+              spoken.current.textContent = respoken(spoken.current.textContent, text);
+          },
+          here: (text) => {
+            if (here.current) here.current.textContent = `${text}.`;
+          },
+        },
         onLinkRefused: () =>
           toast.error("That link can't be used. Enter a web address or an email address."),
       });
@@ -399,10 +413,19 @@ function Grid({
       data-undo-scope="native"
       data-editable={ready && !preparing && !(readOnly || locked || held)}
       aria-label="Spreadsheet grid"
-      aria-describedby="sht-grid-note"
     >
-      <p id="sht-grid-note" className="sr-only">
-        This grid is rendered by the spreadsheet engine. Screen reader cell navigation is limited.
+      {/* Assertive, so that each move replaces the last: polite would read out every cell passed. */}
+      <div ref={spoken} className="sr-only" aria-live="assertive" aria-atomic="true" />
+      <p className="sr-only">
+        <span id={GRID_CELL} ref={here} />{" "}
+        <span id={GRID_NOTE}>
+          Use the arrow keys, Tab and Enter to move between cells. The value and address of each
+          cell are read out.{" "}
+          {readOnly || locked || held
+            ? "You can read this spreadsheet but not change it."
+            : "Type to edit a cell."}{" "}
+          To leave the grid, press Escape and then Tab, or Shift and Tab to go back.
+        </span>
       </p>
       {localMirrorUnavailable && <p role="status">Offline edits won't be kept on this device.</p>}
       {skippedUpdates > 0 && (
@@ -1021,6 +1044,7 @@ export function SheetEditor({ container }: { container: string }) {
           }}
         />
         <h1 className="sr-only">{title}</h1>
+        <SheetsShortcutHelp />
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
@@ -1283,7 +1307,7 @@ export function SheetEditor({ container }: { container: string }) {
                 : "Choose which version to keep. Your local changes stay here until you choose."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel
               ref={loadTheirVersion}
               disabled={busy}

@@ -44,12 +44,32 @@ describe("two people changing one presentation", () => {
       { title: "C", position: 2 },
     ]);
   });
-  it("asks when both changed the same words differently, but not when they agree", () => {
-    const mine = change(base, "a", { title: "Mine" });
-    expect(mergeDecks(base, mine, change(base, "a", { title: "Theirs" }))).toBeUndefined();
-    expect(mergeDecks(base, mine, change(base, "a", { title: "Mine" }))?.slides[0]?.title).toBe(
-      "Mine",
+  it("asks when both chose something different, but not when they agree", () => {
+    const mine = change(base, "a", { layout: "section" });
+    const theirs = (layout: Slide["layout"]) => change(base, "a", { layout });
+    expect(mergeDecks(base, mine, theirs("title"))).toBeUndefined();
+    expect(mergeDecks(base, mine, theirs("section"))?.slides[0]?.layout).toBe("section");
+  });
+  it("keeps the words both wrote in one text", () => {
+    const was = change(base, "a", { body: "By the gate", objects: [box("p")] });
+    const merged = mergeDecks(
+      was,
+      change(was, "a", {
+        body: "Saturday. By the gate",
+        notes: "Mine",
+        objects: [box("p", { text: "my p", alt: "Mine" })],
+      }),
+      change(was, "a", {
+        body: "By the gate, by noon",
+        notes: "Theirs",
+        objects: [box("p", { text: "p here", alt: "Theirs" })],
+      }),
     );
+    expect(merged?.slides[0]).toMatchObject({
+      body: "Saturday. By the gate, by noon",
+      notes: "Theirs Mine",
+      objects: [{ text: "my p here", alt: "Theirs Mine" }],
+    });
   });
   it("takes away what someone cleared, and tells a missing entry from no change", () => {
     const with2 = change(base, "a", { secondBody: "Two", hidden: true });
@@ -103,13 +123,24 @@ describe("two people changing one presentation", () => {
   });
   it("takes one of two that are the same, and no list for an empty one", () => {
     const both = order("a", "b", "c", "x");
-    expect(ids(mergeDecks(base, both, change(both, "x", { title: "Theirs" })))).toBe("abcx");
+    expect(ids(mergeDecks(base, both, order("x", "a", "b", "c")))).toBe("xabc");
     const merged = mergeDecks(
       change(base, "a", { objects: [] }),
       change(base, "a", { title: "Mine" }),
       change(base, "b", { title: "Theirs" }),
     );
     expect(merged?.slides[0]).toMatchObject({ title: "Mine" });
+  });
+  it("asks when both hold a slide or an object that wasn't there to begin with, and they differ", () => {
+    // Such a pair used to be settled in favour of one side without a word.
+    const both = order("a", "b", "c", "x");
+    expect(mergeDecks(base, both, change(both, "x", { title: "Theirs" }))).toBeUndefined();
+    const picture = (patch: Partial<SlideObject>) =>
+      change(base, "a", { objects: [box("picture", patch)] });
+    expect(mergeDecks(base, picture({ x: 5 }), picture({ alt: "A chart" }))).toBeUndefined();
+    expect(mergeDecks(base, picture({ x: 5 }), picture({ x: 5 }))?.slides[0]?.objects).toEqual([
+      box("picture", { x: 5 }),
+    ]);
   });
   it("lets other failures through", () => {
     const broken = {

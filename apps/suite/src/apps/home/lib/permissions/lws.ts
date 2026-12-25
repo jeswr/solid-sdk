@@ -27,7 +27,8 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { type Classification, classificationForClass } from "../model/domains";
 import type { RegisteredLocation } from "../model/type-index";
-import { aggregateHoldings, unionModes } from "./aggregate";
+import { aggregateHoldings } from "./aggregate";
+import { unionModes } from "./roles";
 import type {
   GrantRecord,
   PermissionLine,
@@ -196,6 +197,8 @@ export async function loadLwsPermissions(
   return {
     ...aggregateHoldings(nodes, {
       webId: options.webId,
+      storage: storage.root,
+      truncated,
       classify: (url) => classes.get(url),
     }),
     failures: failures.filter(

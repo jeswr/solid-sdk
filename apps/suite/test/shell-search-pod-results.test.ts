@@ -354,3 +354,23 @@ it("drops what a pod's own search finds in the folder of an app that the build l
     vi.unstubAllEnvs();
   }
 });
+
+it("shows no words from a card in Wallet, whose number, notes and code are private", () => {
+  const storageUrl = "https://pod.example/alice/";
+  const found = (path: string) =>
+    podSearchResult(
+      {
+        ...row,
+        url: `${storageUrl}${path}#it`,
+        types: ["https://example.org/Thing"],
+        snippet: "4929 1234 5678 9012 · PIN 4821",
+      } as PodResult,
+      { storageUrl },
+    );
+  expect(found("journal/one.ttl").detail).toContain("4929");
+  expect(found("wallet/bank.ttl")).toMatchObject({
+    app: "wallet",
+    href: "/wallet?card=bank.ttl",
+  });
+  expect(found("wallet/bank.ttl").detail).toBeUndefined();
+});

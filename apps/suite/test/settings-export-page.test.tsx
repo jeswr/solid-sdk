@@ -14,8 +14,13 @@ import { ExportSettings } from "../src/shell/settings/export";
 
 const session = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 vi.mock("../src/shell/session/accounts-provider", () => ({ useAccounts: () => session.current }));
+const connection = vi.hoisted(() => ({ current: "online" }));
+vi.mock("../src/shell/sync/connection-state", () => ({
+  useConnectionState: () => connection.current,
+}));
+const apps = vi.hoisted(() => ({ current: [] as { label: string; urls: string[] }[] }));
 vi.mock("../src/shell/settings/export-apps", () => ({
-  exportApps: async () => [],
+  exportApps: async () => apps.current,
   exportRootFolders: async () => [
     { url: "https://pod.example/alice/docs/", label: "docs/" },
     { url: "https://pod.example/alice/photos/", label: "photos/" },
@@ -61,7 +66,7 @@ it("estimates, selects a folder, exports, shows skipped reasons and clears the d
       true,
     ),
   );
-  fireEvent.click(screen.getByRole("radio", { name: "Choose folders or apps" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Choose apps or folders" }));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "docs/" })).toBeDefined());
   fireEvent.click(screen.getByRole("checkbox", { name: "docs/" }));
   await waitFor(() =>
@@ -75,7 +80,7 @@ it("estimates, selects a folder, exports, shows skipped reasons and clears the d
   expect(screen.getByRole("link", { name: "Download ZIP" }).getAttribute("download")).toMatch(
     /^pod-export-.*\.zip$/,
   );
-  expect(screen.getByText(/items skipped or incomplete/)).toBeDefined();
+  expect(screen.getByText(/Nothing was skipped/)).toBeDefined();
   expect(screen.queryByText(/Skipped or incomplete items/)).toBeNull();
   session.current = { ...session.current, active: null, status: "signed-out" };
   view.rerender(<ExportSettings />);
@@ -205,4 +210,59 @@ it("offers Pod Migrator for moving to another provider", () => {
   const link = screen.getByRole("link", { name: /Open Pod Migrator/ });
   expect(link.getAttribute("href")).toBe("https://jeswr.github.io/solid-sdk/pod-migrator/");
   expect(link.getAttribute("rel")).toContain("noopener");
+});
+
+it("lists each app once, with the folders behind Show folders", async () => {
+  apps.current = [{ label: "Docs", urls: [`${root}docs/`, `${root}letters/`] }];
+  render(<ExportSettings />);
+  fireEvent.click(screen.getByRole("radio", { name: "Choose apps or folders" }));
+  const docs = await screen.findByRole("checkbox", { name: "Docs" });
+  const folder = await screen.findByRole("checkbox", { name: "docs/", hidden: true });
+  expect(folder.closest("details")?.querySelector("summary")?.textContent).toBe("Show folders");
+  fireEvent.click(docs);
+  expect(docs.getAttribute("aria-checked")).toBe("true");
+  expect(folder.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(docs);
+  expect(folder.getAttribute("aria-checked")).toBe("false");
+  apps.current = [];
+});
+
+it("needs a connection to start, and says when the storage can't be read", async () => {
+  connection.current = "offline";
+  const view = render(<ExportSettings />);
+  await screen.findByText(/Estimate:/);
+  expect(screen.getByRole("button", { name: "Start export" })).toHaveProperty("disabled", true);
+  view.unmount();
+  connection.current = "online";
+  session.current.fetch = async () => new Response(null, { status: 401 });
+  render(<ExportSettings />);
+  expect((await screen.findByRole("alert")).textContent).toContain("nothing was exported");
+  expect(screen.queryByText(/Estimate:/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Start export" })).toHaveProperty("disabled", true);
+});
+
+it("counts an unreadable folder as everything in it, before and after exporting", async () => {
+  const original = session.current.fetch as typeof globalThis.fetch;
+  session.current.fetch = async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/photos/")
+      ? new Response(null, { status: 403 })
+      : original(input, init);
+  render(<ExportSettings />);
+  expect(
+    await screen.findByText(/1 folder and everything in it can't be read and will be left out/),
+  ).toBeDefined();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Start export" })).toHaveProperty("disabled", false),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+  expect(
+    await screen.findByText(/Skipped or incomplete: 1 folder and everything in it\./),
+  ).toBeDefined();
+  expect(screen.getByText(/photos\/ and everything in it: HTTP 403/)).toBeDefined();
+});
+
+it("points to the apps that save files other programs open", () => {
+  render(<ExportSettings />);
+  for (const name of ["Docs", "Sheets", "Slides", "Contacts", "Calendar"])
+    expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(`/${name.toLowerCase()}`);
 });

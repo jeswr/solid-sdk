@@ -14,10 +14,33 @@ class MainViewController: CAPBridgeViewController {
     // WKWebView.navigationDelegate is weak too; retain the forwarding proxy alongside KVO.
     private var navigationGuard: SecureStoreNavigationGuard?
     private var navigationObserver: SecureStoreNavigationObserver?
-    /// The quick action that launched the app, set before the view loads.
-    private var launchShortcut: String?
-    /// A quick action chosen while a page is loading waits for that load to end.
-    private var shortcutWait: NSKeyValueObservation?
+    /// The page a quick action or link launched the app at, set before the view loads.
+    private var launchPath: String?
+    /// A page chosen while another is loading waits for that load to end.
+    private var openWait: NSKeyValueObservation?
+    /// Whether sign-ins left by an earlier version are gone. No page loads before that.
+    private var prepared = false
+
+    /// Clears sign-ins left by an earlier version, before the view loads. SceneDelegate shows
+    /// StartFailureController when this throws.
+    func prepare() throws {
+        guard !prepared else { return }
+        let config = InstanceConfiguration(with: instanceDescriptor(), isDebug: false)
+        if SuiteOrigin.isBundled(serverURL: config.serverURL, localURL: config.localURL) {
+            try Self.migrate(config.appLocation)
+        }
+        prepared = true
+    }
+
+    /// Removes every saved sign-in; the person chose to start over.
+    static func clearSignIns() throws {
+        try SecureStoreInstallation(support: support(), keys: SecureStoreKeychainWiper()).reset()
+    }
+
+    private static func support() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true)
+    }
 
     /// Bundled mode (MOB-P3 E4): SuiteSchemeHandler takes over the local scheme, wrapping
     /// Capacitor's handler for device files. It refuses to start without a valid route manifest.
@@ -28,16 +51,8 @@ class MainViewController: CAPBridgeViewController {
             return base
         }
         let root = instanceConfiguration.appLocation
-        do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true)
-            let info = try Data(contentsOf: root.appendingPathComponent("build-info.json"))
-            guard info.count <= 65536 else { throw SecureStoreFailure.invalid }
-            try SecureStoreMigration(support: support, keys: SecureStoreMigrationKeychain()).run(info)
-        } catch {
-            // Stop before CapacitorBridge is constructed; never include plan or storage details.
-            fatalError("Secure store migration failed")
-        }
+        // Stop before CapacitorBridge is constructed; never include plan or storage details.
+        guard prepared || (try? Self.migrate(root)) != nil else { fatalError("Secure store migration failed") }
         guard let data = try? Data(contentsOf: root.appendingPathComponent("route-manifest.json")),
               let resolver = try? RouteResolver(manifest: data) else {
             fatalError("Bundled mode needs public/route-manifest.json")
@@ -49,6 +64,12 @@ class MainViewController: CAPBridgeViewController {
         return config
     }
 
+    private static func migrate(_ root: URL) throws {
+        let info = try Data(contentsOf: root.appendingPathComponent("build-info.json"))
+        guard info.count <= 65536 else { throw SecureStoreFailure.invalid }
+        try SecureStoreMigration(support: support(), keys: SecureStoreMigrationKeychain()).run(info)
+    }
+
     override open func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
         return SuiteWebView(frame: frame, configuration: configuration)
     }
@@ -56,23 +77,34 @@ class MainViewController: CAPBridgeViewController {
     /// Opens a Home Screen quick action, at launch or while running. HomeShortcut holds the list.
     @discardableResult
     func open(shortcut type: String) -> Bool {
-        guard HomeShortcut.paths[type] != nil else { return false }
+        guard let path = HomeShortcut.paths[type] else { return false }
+        return open(path: path)
+    }
+
+    /// Opens an `org.jeswr.suite.link` link, at launch or while running. Anything else is ignored.
+    @discardableResult
+    func open(link: URL) -> Bool {
+        guard let path = DeepLink.path(link.absoluteString) else { return false }
+        return open(path: path)
+    }
+
+    private func open(path: String) -> Bool {
         guard isViewLoaded, let webView = webView else {
-            launchShortcut = type
+            launchPath = path
             return true
         }
-        guard let target = HomeShortcut.target(type: type, serverURL: bridge?.config.serverURL,
+        guard let target = HomeShortcut.target(path: path, serverURL: bridge?.config.serverURL,
                                                localURL: bridge?.config.localURL) else { return false }
-        shortcutWait = nil
+        openWait = nil
         guard webView.isLoading else {
             openInPage(target)
             return true
         }
-        shortcutWait = webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
+        openWait = webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
             guard change.newValue == false else { return }
             DispatchQueue.main.async {
-                guard let self = self, self.shortcutWait != nil else { return }
-                self.shortcutWait = nil
+                guard let self = self, self.openWait != nil else { return }
+                self.openWait = nil
                 self.openInPage(target)
             }
         }
@@ -135,10 +167,10 @@ class MainViewController: CAPBridgeViewController {
         let ui = UIDelegateOriginGuard(inner: handler, allowed: allowed)
         bridge.webView?.uiDelegate = ui
         uiGuard = ui
-        if let type = launchShortcut {
-            launchShortcut = nil
+        if let path = launchPath {
+            launchPath = nil
             (webView as? SuiteWebView)?.startURL = HomeShortcut.target(
-                type: type, serverURL: bridge.config.serverURL, localURL: bridge.config.localURL)
+                path: path, serverURL: bridge.config.serverURL, localURL: bridge.config.localURL)
         }
         if let webView = bridge.webView {
             let navigation = SecureStoreNavigationGuard(inner: handler) { [weak secureStore] in

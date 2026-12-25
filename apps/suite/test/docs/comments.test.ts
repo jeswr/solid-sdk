@@ -6,6 +6,7 @@ import {
   type CommentAnchor,
   commentDisabledReason,
   commentError,
+  commentGone,
   commentsLoadError,
   DocumentCommentStore,
 } from "../../src/apps/docs/lib/model/comments";
@@ -245,6 +246,11 @@ it("rejects foreign URLs before I/O, surfaces conditional and permission errors"
   );
   expect(commentError(new Error("network"))).toBe("network");
   expect(commentError(null)).toContain("connected");
+  // A second try finds the comment already deleted when only the first answer was lost.
+  expect(
+    [404, 410, 412].map((status) => commentGone(new ResourceDeleteError(container, status))),
+  ).toEqual([true, true, false]);
+  expect([new Error("network"), null].map(commentGone)).toEqual([false, false]);
   expect(commentDisabledReason(false, true)).toContain("Save this document");
   expect(commentDisabledReason(true, false)).toContain("Reconnect");
   expect(commentDisabledReason(true, true)).toBeUndefined();

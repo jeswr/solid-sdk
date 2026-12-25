@@ -379,6 +379,8 @@ describe("adding pictures", () => {
     expect(await pictureSize(new Blob())).toEqual({ width: 20, height: 10 });
     holding(0, 0);
     expect(await pictureSize(new Blob())).toEqual(UNKNOWN_SIZE);
+    // A file that isn't a picture is never given an address.
+    expect(await pictureSize(new Blob([], { type: "text/html" }))).toEqual(UNKNOWN_SIZE);
     expect(revoke).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
   });

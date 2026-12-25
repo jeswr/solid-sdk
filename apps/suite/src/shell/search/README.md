@@ -12,9 +12,11 @@ registrations do not shadow enabled ones. Unmounting removes registrations.
 `query`, and callbacks for opening a result and the results page. With a scope, that app's
 matches come first and the others follow in an "In other apps" group; the chip removes the
 limit. `SuiteShell` passes no scope for Home and the other apps without items of their own.
-`AppSearch` wraps an app's own search box: it adds the same scope chip, "Search all of Solid
-Suite for …" once something is typed, and the app's own matches when its `search` sets `suggest`
-(Notes and Bookmarks). Apps with a results page of their own keep the search there
+`AppSearch` is an app's own search box, for every app whose frame has a `search`: a combobox that
+lists the app's matches as someone types, with the same scope chip and "Search all of Solid Suite
+for …". Enter without choosing a row still runs the app's own search (`onSubmit` or `action`). An
+app sets `suggest: false` only when search doesn't know its items.
+Apps with a results page of their own keep the search there
 (`searchPageHref`); Tasks' is `/tasks/search`. Every results page takes its results from
 `useSearch`. Exported source/result types live in `../lib/search-results.ts` (also
 re-exported by `global-search.tsx`).
@@ -75,6 +77,12 @@ removed unread because it cannot be attributed to an account. With Settings › 
 "Show technical details" on, result rows also show the item's storage address.
 As someone types, the palette lists up to six matching items from the account's search source
 (or its `source` prop) after the matching apps and actions.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+Every search also finds apps and pages of Settings, by name in the person's language or English, or
+by a few everyday words for what they do (`../lib/search-places.ts`): give a new app or section its
+words there. The palette's groups must stay mounted while someone types, because cmdk fails when one
+goes away as the words change.
 
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 An app that has loaded all of its items hands them to search with `useAppSearchItems` (Forms and

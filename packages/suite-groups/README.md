@@ -31,6 +31,8 @@ It grants only Viewer or Editor, and refuses (`GROUP_TARGET`) the storage root, 
 `groups/`, anything under them, and access documents, using pod-access `isGrantableTarget`.
 Pass the backing resource URLs together for a multi-resource item: all grants are written before
 one notification attempt per member, using the first URL as the shared item's identity.
+`notify: false` sends none and leaves no receipt, for a caller that tells the members itself (the
+suite's share dialog does, with the sharer's own words).
 `setupFamily` marks the one Family group, calls injected application space factories, records
 returned URLs privately for resumption, grants the selected Viewer/Editor role, then invites members.
 Space factories must use their application's existing model and discovery path, and create a

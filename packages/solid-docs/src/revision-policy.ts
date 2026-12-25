@@ -63,13 +63,14 @@ export function applyRevisionPolicy(
     .filter((rev) => rev.label === undefined)
     .sort((a, b) => new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime());
   // Every entry repeats the whole text and all of them are written with each save, so a long
-  // document keeps fewer. The newest always stays.
+  // document keeps fewer. The newest two always stay: after restoring an old version they are
+  // that version and the text it replaced, which is all there is to go back to.
   let length = 0;
   const pruned = new Set(
     auto
       .filter((rev, index) => {
         length += rev.body.length;
-        return index >= 100 || (index > 0 && length > MAX_HISTORY_LENGTH);
+        return index >= 100 || (index > 1 && length > MAX_HISTORY_LENGTH);
       })
       .map((rev) => rev.id),
   );

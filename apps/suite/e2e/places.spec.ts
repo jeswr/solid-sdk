@@ -43,7 +43,7 @@ async function show(page: Page, name: string) {
 async function search(page: Page, words: string) {
   if ((page.viewportSize()?.width ?? 0) < 768)
     await page.getByRole("button", { name: "Search places" }).click();
-  const box = page.getByRole("searchbox", { name: "Search places" });
+  const box = page.getByRole("combobox", { name: "Search places" });
   await box.fill(words);
   await box.press("Enter");
 }
@@ -340,12 +340,17 @@ test("filters and sorts places, and puts a deleted place back with its visits", 
   await expect(names).toHaveCount(all - 1);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(names).toHaveCount(all);
+  // While the message fades it takes focus back from whatever is pressed next.
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  const order = await names.allTextContents();
+  const next = order[order.indexOf("Fern & Finch café") + 1] as string;
   // Its visits are back too.
   await placeRows(page).getByRole("button", { name: "Fern & Finch café" }).click();
   await expect(details.getByRole("heading", { name: /^\d+ visits?$/ })).toBeVisible();
   await details.getByRole("button", { name: "Delete place" }).click();
   await expect(names).toHaveCount(all - 1);
-  await expect(page.getByRole("main")).toBeFocused();
+  // The keyboard goes on from the next place in the list.
+  await expect(placeRows(page).locator(":focus")).toContainText(next);
   await show(page, "Stats");
   await expect(page.getByRole("heading", { name: "Most visited" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Time by category" })).toBeVisible();

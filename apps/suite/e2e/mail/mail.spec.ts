@@ -22,7 +22,7 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Mail · Solid Suite");
+  await expect(page).toHaveTitle(/^(.+ · )?Mail · Solid Suite$/);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
@@ -179,9 +179,9 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Search mail", exact: true }).click();
   await page
-    .getByRole("searchbox", { name: "Search mail", exact: true })
+    .getByRole("combobox", { name: "Search mail", exact: true })
     .fill('subject:"Re: Saturday at the garden"');
-  await page.getByRole("searchbox", { name: "Search mail", exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "Search mail", exact: true }).press("Enter");
   await expect(page.locator("tr[data-thread]")).toHaveCount(1);
   await expect(page.locator("tr[data-thread]")).toContainText("Re: Saturday at the garden");
   // Leaves the header's search button, whose tooltip stays open while it has focus.

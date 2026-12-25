@@ -21,7 +21,8 @@ import {
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
 import { wacAllowOf } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
-import { Container, ContainerDataset } from "@solid/object";
+import { OptionalFrom } from "@rdfjs/wrapper";
+import { Container, ContainerDataset, type Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { applyUpdate, Doc } from "yjs";
 import {
@@ -41,6 +42,8 @@ import {
 } from "./rdf-io.js";
 import { discoverRegistrations, ensureTypeRegistrations } from "./type-index.js";
 import { DocumentUpdateStore } from "./update-store.js";
+
+const POSIX = "http://www.w3.org/ns/posix/stat#";
 
 export interface StoredDocument {
   readOnly?: true;
@@ -108,6 +111,13 @@ export interface CopyState {
 const LIST_READS = 6;
 /** A file changed again within this time may keep its date, so its title is read once more. */
 const SETTLED = 10_000;
+
+/**
+ * The size of a file as the folder writes it, only to be compared. Community Solid Server writes
+ * it as text, which `Resource.size` refuses.
+ */
+const sizeText = (file: Resource) =>
+  OptionalFrom.subjectPredicate(file, `${POSIX}size`, (term) => term.value);
 
 /** All I/O uses the supplied account fetch; no auth globals or editor imports. */
 export class DocsStore {
@@ -299,10 +309,10 @@ export class DocsStore {
       );
       const read = async () => {
         for (let resource = waiting.pop(); resource; resource = waiting.pop()) {
-          const { id, name, modified, size } = resource;
+          const { id, name, modified } = resource;
           const stamp =
             modified && now - modified.getTime() > SETTLED
-              ? `${modified.toISOString()} ${size ?? ""}`
+              ? `${modified.toISOString()} ${sizeText(resource) ?? ""}`
               : undefined;
           const same = before.get(id);
           if (stamp && same?.stamp === stamp) {

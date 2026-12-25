@@ -1028,10 +1028,12 @@ describe("sharing button styles", () => {
         <DropZoneOverlay folderName="Documents" onFiles={vi.fn()} disabled={disabled} />
       </>,
     );
+    // Muted text can't be read on the primary colour, so an unavailable button leaves it.
+    const fill = disabled ? "rgb(211, 211, 211)" : "rgb(0, 0, 255)";
     expectStyle(screen.getByRole("button", { name: "Upload files" }), {
-      "background-color": "rgb(0, 0, 255)",
+      "background-color": fill,
       color: disabled ? "rgb(128, 128, 128)" : "rgb(255, 255, 255)",
-      "border-top-color": "rgb(0, 0, 255)",
+      "border-top-color": fill,
       "padding-top": "4px",
       "padding-bottom": "4px",
       cursor: disabled ? "default" : "pointer",
@@ -1195,6 +1197,22 @@ describe("contacts without an account", () => {
     expect(input.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(input);
     expect(input.getAttribute("aria-expanded")).toBe("true");
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("says how many people were found, and keeps the list out of the Tab order", () => {
+    render(
+      <WithoutAccount
+        people={[{ webId: "https://ann.example/profile/card#me", displayName: "Amira Khan" }]}
+      />,
+    );
+    const statuses = () => screen.getAllByRole("status").map((status) => status.textContent);
+    type("ami");
+    expect(statuses()).toContain("2 results");
+    type("amira");
+    expect(statuses()).toContain("1 result");
+    // Browsers put a scrolling list in the Tab order, where it has no name and nothing to do.
+    expect(screen.getByRole("listbox").tabIndex).toBe(-1);
+    expect(screen.getByRole("listbox").getAttribute("tabindex")).toBe("-1");
   });
   it("asks who is meant when somebody with an account has the same email", () => {
     const ann = {

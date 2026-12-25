@@ -2,7 +2,7 @@
 import "./drive-ui-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { easeLists } from "../src/apps/sheets/lib/engine/lists";
-import { commonFirst, finishByTab, finished } from "../src/apps/sheets/lib/engine/suggestions";
+import { commonFirst } from "../src/apps/sheets/lib/engine/suggestions";
 
 beforeEach(() => document.body.replaceChildren());
 
@@ -18,126 +18,17 @@ describe("suggested functions", () => {
     expect(found(" sumsq ")[0]?.name).toBe("SUMSQ");
     expect(search.getSearchListByNameFirstLetter("s")[0]?.name).toBe("SUM");
   });
-});
 
-describe("Tab in a formula", () => {
-  const names = ["SUM", "SUMIF", "SUBTOTAL", "COUNT", "TRUE", "TODAY"];
-  const search = {
-    getSearchListByName: () => [],
-    getSearchListByNameFirstLetter: (text: string) =>
-      names.filter((name) => name.startsWith(text.toUpperCase())).map((name) => ({ name })),
-    hasDefinedNameDescription: (name: string) => name === "costs",
-  };
-  const tabbed = (text: string) => {
-    const caret = text.indexOf("|");
-    const done = finished(text.replace("|", ""), caret, search);
-    return done && `${done.text.slice(0, done.caret)}|${done.text.slice(done.caret)}`;
-  };
-
-  it.each([
-    ["=su|", "=SUM(|"],
-    ["=A1+cou|", "=A1+COUNT(|"],
-    ["=SUM(A1,sumi|)", "=SUM(A1,SUMIF(|)"],
-    // A bracket that is there already is not written again.
-    ["=su|(A1)", "=SUM(|A1)"],
-    ['=IF(A1="x",tod|', '=IF(A1="x",TODAY(|'],
-    [`=IF(A1="it's",su|`, `=IF(A1="it's",SUM(|`],
-    ["='My sheet'!A1+su|", "='My sheet'!A1+SUM(|"],
-  ])("finishes %s", (typed, done) => expect(tabbed(typed)).toBe(done));
-
-  it.each([
-    "su|",
-    "=|",
-    "=A1|",
-    "=s|um",
-    "=zz|",
-    "=true|",
-    "=costs|",
-    '="su|',
-    "=Sheet1!su|",
-    "=A1:su|",
-    "=1su|",
-    // Half a sheet's name used to become ='My SUM(.
-    "='My su|",
-  ])("leaves %s to move on", (typed) => expect(tabbed(typed)).toBeUndefined());
-
-  it("goes before the engine's list only while that is behind, and after it otherwise", () => {
-    vi.useFakeTimers();
-    try {
-      type Shortcut = { priority: number; preconditions: () => boolean };
-      const registered: Shortcut[] = [];
-      let executed: (command: { id: string; params?: object }) => void = () => {};
-      let handler: () => boolean = () => false;
-      const dispose = vi.fn();
-      const editor = {
-        getEditorId: () => "cell",
-        getDocumentData: vi.fn((): object => ({ body: { dataStream: "=su\r\n" } })),
-        getSelectionRanges: vi.fn(() => [{ startOffset: 3, collapsed: true }]),
-        replaceText: vi.fn(),
-      };
-      const focused = vi.fn((): typeof editor | null => editor);
-      const tab = finishByTab({
-        commands: {
-          onCommandExecuted: (listener: typeof executed) => {
-            executed = listener;
-            return { dispose };
-          },
-          registerCommand: (command: { handler: typeof handler }) => {
-            handler = command.handler;
-            return { dispose };
-          },
-        } as never,
-        shortcuts: {
-          registerShortcut: (shortcut: Shortcut) => {
-            registered.push(shortcut);
-            return { dispose };
-          },
-        } as never,
-        injector: { get: () => ({ getFocusEditor: focused }) } as never,
-        search,
-      });
-      const [first, last] = registered as [Shortcut, Shortcut];
-      expect([first.priority > 1000, last.priority < 1000]).toEqual([true, true]);
-      expect([first.preconditions(), last.preconditions()]).toEqual([false, true]);
-      executed({ id: "sheet.command.scroll-view" });
-      expect(first.preconditions()).toBe(false);
-      executed({ id: "doc.mutation.rich-text-editing" });
-      expect(first.preconditions()).toBe(true);
-      vi.advanceTimersByTime(400);
-      expect(first.preconditions()).toBe(false);
-      // Escape puts the suggestions away, and Tab then moves on until more is typed.
-      const list = "sheet.formula-embedding-editor.search_function.cell";
-      executed({ id: list, params: { keyCode: 40 } });
-      expect(last.preconditions()).toBe(true);
-      executed({ id: list, params: { keyCode: 27 } });
-      expect(last.preconditions()).toBe(false);
-      executed({ id: "doc.mutation.rich-text-editing" });
-      expect(last.preconditions()).toBe(true);
-      executed({ id: list, params: { keyCode: 27 } });
-      expect(first.preconditions()).toBe(false);
-      executed({ id: "doc.mutation.rich-text-editing" });
-      expect(handler()).toBe(true);
-      expect(editor.replaceText).toHaveBeenCalledWith("=SUM(", [
-        { startOffset: 5, endOffset: 5, collapsed: true },
-      ]);
-      editor.getSelectionRanges.mockReturnValue([{ startOffset: 1, collapsed: false }]);
-      expect(handler()).toBe(false);
-      editor.getSelectionRanges.mockReturnValue([{ startOffset: 0, collapsed: true }]);
-      editor.getDocumentData.mockReturnValue({});
-      expect(handler()).toBe(false);
-      focused.mockReturnValue(null);
-      expect(last.preconditions()).toBe(false);
-      tab.dispose();
-      expect(dispose).toHaveBeenCalledTimes(4);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does nothing where nothing is drawn", () => {
-    const commands = { onCommandExecuted: vi.fn(), registerCommand: vi.fn() };
-    finishByTab({ commands, shortcuts: null, injector: {} as never, search }).dispose();
-    expect(commands.registerCommand).not.toHaveBeenCalled();
+  // Enter after "=Rate" and after "=true" used to add a bracket and wait for more.
+  it("suggests nothing for a word that is whole by itself", () => {
+    const all = (_typed: string) => [{ name: "TRUE" }, { name: "RATE" }];
+    const search = { getSearchListByNameFirstLetter: all, getSearchListByName: all };
+    commonFirst(search, (word) => word === "RATE");
+    for (const word of ["true", "FALSE", "Rate"])
+      expect(search.getSearchListByNameFirstLetter(word)).toEqual([]);
+    expect(search.getSearchListByNameFirstLetter("ra")).toHaveLength(2);
+    // The list of all functions is there to look things up.
+    expect(search.getSearchListByName("rate")).toHaveLength(2);
   });
 });
 

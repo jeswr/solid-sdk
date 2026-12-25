@@ -57,7 +57,7 @@ export async function navigate(page: Page, label: string) {
 
 /** The search box, which a phone shows only after its Search button is pressed. */
 export async function searchBox(page: Page) {
-  const box = page.getByRole("searchbox", { name: "Search notes", exact: true });
+  const box = page.getByRole("combobox", { name: "Search notes", exact: true });
   const opener = page.getByRole("button", { name: "Search notes", exact: true });
   await expect(box.or(opener).filter({ visible: true }).first()).toBeVisible();
   if (!(await box.isVisible())) await opener.click();
@@ -69,7 +69,7 @@ export function card(page: Page, title: string) {
 }
 
 export async function capture(page: Page, title: string, body: string) {
-  await page.getByRole("textbox", { name: "Take a note", exact: true }).focus();
+  await page.getByRole("textbox", { name: "Take a note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill(body);
   await page.getByRole("button", { name: "Close", exact: true }).click();

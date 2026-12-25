@@ -1675,28 +1675,77 @@ export async function deleteForever(
     entries.map((entry) => entry.url),
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
   );
-  for (const { original } of result.done)
-    result.failed.push(...(await removePresentationPictures(client, original)));
+  result.failed.push(
+    ...(await removePresentationPictures(
+      client,
+      driveRoot,
+      result.done.map(({ original }) => original),
+    )),
+  );
   return result;
 }
 
-/** The pictures uploaded to a presentation lie beside it, and are of no use once it is gone. */
+/**
+ * The pictures uploaded to a presentation lie beside it, and are of no use once it is gone, unless
+ * another presentation shows them too.
+ */
 async function removePresentationPictures(
   client: DriveClient,
-  original: string,
+  driveRoot: string,
+  originals: readonly string[],
 ): Promise<{ url: string; error: unknown }[]> {
   const folder = new URL("slides/", client.storageUrl).href;
-  if (!original.startsWith(folder)) return [];
+  const deleted = originals.filter((original) => original.startsWith(folder));
+  if (!deleted.length) return [];
   try {
     const { isUploadedTo } = await import("@jeswr/solid-slides");
-    if (await exists(client, original)) return [];
+    const files = await client.list(folder);
+    const gone = deleted.filter((original) => !files.some(({ url }) => url === original));
+    const pictures = files.filter(({ url }) => gone.some((deck) => isUploadedTo(deck, url)));
+    const shown = pictures.length ? await shownPictures(client, driveRoot, files) : undefined;
     const failed: { url: string; error: unknown }[] = [];
-    for (const { url } of await client.list(folder))
-      if (isUploadedTo(original, url))
-        await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
+    if (shown)
+      for (const { url } of pictures)
+        if (!shown.has(url))
+          await removeTrashItem(client, url).catch((error: unknown) => failed.push({ url, error }));
     return failed;
   } catch (error) {
-    return [{ url: original, error }];
+    return deleted.map((url) => ({ url, error }));
+  }
+}
+
+/**
+ * Every picture that a presentation among `files` or in Trash shows, or undefined when one of them
+ * can't be read: then nothing is known to be unused.
+ */
+async function shownPictures(
+  client: DriveClient,
+  driveRoot: string,
+  files: readonly DriveItem[],
+): Promise<ReadonlySet<string> | undefined> {
+  const { parseDeck, slidePictures } = await import("@jeswr/solid-slides");
+  try {
+    const index = await client.readRdf(indexUrlOf(driveRoot));
+    const decks: { url: string; original?: string }[] = [
+      ...files.filter(
+        ({ url, contentType }) =>
+          url.endsWith(".ttl") || /^(text\/turtle|application\/ld\+json)\b/.test(contentType ?? ""),
+      ),
+      ...(index ? trashEntries(trashIndexFrom(index.dataset)) : []).filter(({ original }) =>
+        original.startsWith(new URL("slides/", client.storageUrl).href),
+      ),
+    ];
+    const shown = await mapConcurrent(decks, async ({ url, original }) => {
+      // One restored since the index was read is back at its own address.
+      const file = (await client.readRdf(url)) ?? (original && (await client.readRdf(original)));
+      if (!file && original) return [];
+      const deck = file && parseDeck(url, file.dataset);
+      if (!deck) throw new TypeError("Not a presentation");
+      return deck.slides.flatMap(slidePictures);
+    });
+    return new Set(shown.flat());
+  } catch {
+    return undefined;
   }
 }
 

@@ -58,8 +58,24 @@ writes `codegen/ontology.ttl` without them. The package's `codegen` script then 
 `--ontology codegen/ontology.ttl` in place of `codegen/concord/ontology.ttl`.
 `packages/solid-photos` is an example.
 
-A must and advice about the same property of one class come as two shapes. The tool takes them only
-if each says what values the property has, and `fields` names the property.
+Concord writes a shape for each strength and each message, so one property can have several. The tool
+puts those of one strength together. Where a property has musts and advice, only the musts go to the
+generator, which would act on neither, and a line at the top of `codegen/shapes.ttl` names the advice
+left out.
+
+## Rules between fields
+
+A comparison of two properties, "at least, exactly or at most one of these", a condition, and a count of
+links to one class go to the generator as Concord writes them, with their message. A record that breaks a
+must is not read, and building one throws. [decisions/0003](../../decisions/0003-domain-model-codegen.md)
+gives the details.
+
+- A property in such a rule can't be bound with `also`.
+- A count of links to a class whose things are `separate` counts any link, so only "at least" is taken.
+
+A property that takes a link or text becomes a field of `{ iri }` or `{ text }`. If the link is to a
+class, bind it as `"separate": true`, because that class isn't checked. `"links": "http"` limits the link
+only.
 
 ## What changes
 
@@ -75,6 +91,8 @@ What changes between Concord's shapes and the generator's:
 - "Has this value", when the property holds one value at most, becomes a list of that one value, of
   which exactly one is required.
 - The whole-value pattern for "has a visible character" becomes `\S`.
+
+- A rule keeps one message: the English one, or else the first.
 
 Anything else the tool does not know is an error, never dropped. So is a release whose shapes Concord
 marks as unable to check everything the ontology asks for.

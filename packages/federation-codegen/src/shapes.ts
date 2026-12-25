@@ -28,7 +28,8 @@ import { DataFactory } from "n3";
 import { type NormalizedOntology, owlRdfsAdapter } from "./adapter.js";
 import { AdmissionError } from "./admission.js";
 import { type CodegenConfig, isCompositeConfig } from "./config.js";
-import { shapeInvariants, shapeTerm } from "./invariants.js";
+import { type EitherConstraint, eitherConstraint } from "./either.js";
+import { isFieldRule, shapeInvariants, shapeTerm } from "./invariants.js";
 import { mergeNodeShapes } from "./merge.js";
 import { compareStrings, Graph, parseTurtle, RDF, RDFS, SH, XSD } from "./rdf.js";
 
@@ -36,7 +37,7 @@ import { compareStrings, Graph, parseTurtle, RDF, RDFS, SH, XSD } from "./rdf.js
 export type ShapeScalar = string | number | boolean;
 
 /** The RDF term kind a property shape constrains its values to. */
-export type ShapeKind = "iri" | "literal";
+export type ShapeKind = "iri" | "literal" | "either";
 
 export interface ShapeConstraint {
   /** Config-projected structural edge, including class-only nested links. */
@@ -60,6 +61,8 @@ export interface ShapeConstraint {
   hasClass?: string;
   /** Closed, sorted named instances of hasClass from the input ontology. */
   conceptIris?: string[];
+  /** `sh:or` of a link and text, with what it asks of each. */
+  either?: EitherConstraint;
   /** Original constraints when several NodeShapes constrain this path. */
   sources?: ShapeConstraint[];
   /** `sh:node`, if declared (the IRI of a referenced NodeShape the value must conform to). */
@@ -96,6 +99,11 @@ export interface NodeShapeModel {
   aliasTypeIris?: string[];
   /** Property shapes, sorted by path IRI (stable). */
   properties: ShapeConstraint[];
+  /**
+   * Property shapes that hold a rule between fields, or count values of one kind, and nothing
+   * else. They constrain the record rather than describe a field, so they become invariants.
+   */
+  fieldRules?: string[];
 }
 
 export interface NormalizedShapes {
@@ -508,7 +516,30 @@ export function parseShapes(
 
     const usedPaths = new Set<string>();
     const properties: ShapeConstraint[] = [];
+    const fieldRules: string[] = [];
     for (const propObj of graph.objects(subject, `${SH}property`)) {
+      if (isFieldRule(graph, propObj)) {
+        let ruleIri = propObj.value;
+        if (propObj.termType === "BlankNode") {
+          // Several rules can be about one path, so their whole content is their identity.
+          const content = anonymousKey(propObj);
+          const path = graph.object(propObj, `${SH}path`)?.value ?? "";
+          const readable = `${classLocal}-${localName(path)}-rule`;
+          ruleIri = mintSkolem(shapesBase, ["rule", ...shapeIdentity, content], readable);
+          if (skolem.has(propObj.value) || fieldRules.includes(ruleIri))
+            throw new AdmissionError([
+              {
+                code: "duplicate-field-rule",
+                severity: "error",
+                subject: subject.value,
+                message: "a rule between fields is given twice",
+              },
+            ]);
+          skolem.set(propObj.value, ruleIri);
+        }
+        fieldRules.push(ruleIri);
+        continue;
+      }
       const { pathIri, aliasPredicates } = resolvePath(graph, propObj, ontology);
       // Multiple property shapes cannot be flattened into one predicate-keyed
       // field without conjoining constraints. Reject every canonical/alias overlap.
@@ -557,6 +588,14 @@ export function parseShapes(
         shapeIri: propObj.termType === "NamedNode" ? propObj.value : propShapeIri,
       };
       if (nodeKind !== undefined) constraint.nodeKind = nodeKind;
+      const either =
+        nodeKind === undefined && datatype === undefined
+          ? eitherConstraint(graph, propObj)
+          : undefined;
+      if (either) {
+        constraint.kind = "either";
+        constraint.either = either;
+      }
       const name = graph.value(propObj, `${SH}name`);
       if (name !== undefined) constraint.name = name;
       if (datatype !== undefined) constraint.datatype = datatype;
@@ -601,6 +640,7 @@ export function parseShapes(
       targetClass,
       ...(aliasTypeIris ? { aliasTypeIris } : {}),
       properties,
+      ...(fieldRules.length ? { fieldRules: fieldRules.sort(compareStrings) } : {}),
     });
   }
 

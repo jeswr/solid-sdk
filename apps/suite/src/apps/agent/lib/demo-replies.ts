@@ -7,7 +7,13 @@
 import { checkRememberFact, MAX_REMEMBER_FACT_LENGTH } from "@jeswr/agent-memory/contract";
 import type { ActionProposal } from "@jeswr/agent-model";
 import { plainText } from "./chips";
-import { type Addition, additionIn, asksReminder, type Unclear } from "./demo-additions";
+import {
+  type Addition,
+  additionIn,
+  asksReminder,
+  asksShopping,
+  type Unclear,
+} from "./demo-additions";
 import {
   DEMO_CONTACTS,
   type DemoPerson,
@@ -89,6 +95,8 @@ const ADDITIONS: Record<Addition["kind"] | Unclear, string> = {
     "I can't set up something that repeats in this demo. Tasks and Calendar can: open one of them and choose how often.",
   several: "I can only take one at a time in this demo. Ask me for one, and then the next.",
 };
+const NO_SHOPPING_LIST =
+  "I can't open your shopping list in this demo, so here is a task instead. Check it, then press Add to Tasks.";
 const NO_REMINDERS =
   "I can't set reminders in this demo, but a task with a date shows up when you ask me what's on. Check this one, then press Add to Tasks.";
 const ONE_AT_A_TIME =
@@ -542,9 +550,9 @@ export async function replyTo(message: string, k: DemoKnowledge): Promise<DemoRe
   const addition = proposing ? undefined : additionIn(plainText(text), k.now);
   if (addition) {
     const kind = typeof addition === "string" ? addition : addition.kind;
-    return {
-      text: kind === "task" && asksReminder(plainText(text)) ? NO_REMINDERS : ADDITIONS[kind],
-    };
+    const words = plainText(text);
+    if (kind === "task" && asksShopping(words)) return { text: NO_SHOPPING_LIST };
+    return { text: kind === "task" && asksReminder(words) ? NO_REMINDERS : ADDITIONS[kind] };
   }
   const request = REQUEST.exec(text);
   // "Can you tell Bob I am late?" asks the agent something. The message itself is no question.

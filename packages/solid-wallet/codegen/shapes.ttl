@@ -1,4 +1,4 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/wallet 0.2.0 and concord.json. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/wallet 2.0.0 and concord.json. Do not edit.
 @prefix sh: <http://www.w3.org/ns/shacl#>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 @prefix schema: <http://schema.org/>.
@@ -77,6 +77,16 @@
   sh:minCount 1;
   sh:datatype xsd:string;
   sh:pattern "\\S"
+], [
+  sh:name "position";
+  sh:maxCount 1;
+  sh:path <https://schema.org/position>;
+  sh:datatype xsd:integer
+], [
+  sh:name "code";
+  sh:maxCount 1;
+  sh:path <https://schema.org/ticketToken>;
+  sh:datatype xsd:string
 ], [
   sh:name "validFrom";
   sh:maxCount 1;

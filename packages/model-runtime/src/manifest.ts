@@ -128,9 +128,11 @@ export interface ManifestField {
    * carries NO data value in the flat projection; it only drives the graph-walk (build
    * writes the link triple to the sub-node's fragment IRI; parse follows it, enforcing
    * the sub-node's own guards). It may carry only `requiredFailClosed` (the cross-node
-   * MUST) — never a datatype / collection / enum / default.
+   * MUST) — never a datatype / collection / enum / default. `either` holds a link or an
+   * `xsd:string`, surfaced as `{ iri }` or `{ text }`: IRI guards act on its links, text
+   * guards on its text, and it carries no datatype, enum or default.
    */
-  kind: "iri" | "literal" | "nested";
+  kind: "iri" | "literal" | "nested" | "either";
   /** For a `nested` field: the name of the target sub-node within the composite. */
   node?: string;
   /** Nested link's sh:class, checked through rdf:type/rdfs:subClassOf* in the DATA graph. */
@@ -508,6 +510,37 @@ function validateNestedField(
   return field;
 }
 
+/** A link-or-text field: only what both of its kinds of value have a reviewed reading of. */
+function validateEitherField(
+  raw: Record<string, unknown>,
+  name: string,
+  predicate: string,
+): ManifestField {
+  const keys = new Set(["name", "predicate", "aliasPredicates", "kind", "collection"]);
+  for (const key of ["minCount", "maxCount", "guards"]) keys.add(key);
+  assertKnownKeys(raw, keys, "link-or-text field");
+  const field: ManifestField = { name, predicate, kind: "either" };
+  if (raw.aliasPredicates !== undefined)
+    field.aliasPredicates = validateAliases(
+      raw.aliasPredicates,
+      [predicate],
+      "field.aliasPredicates",
+    );
+  if (raw.collection !== undefined) {
+    if (raw.collection !== "set") fail('a link-or-text field.collection must be "set"');
+    field.collection = "set";
+  }
+  if (raw.minCount !== undefined) field.minCount = checkCount(raw.minCount, "field.minCount");
+  if (raw.maxCount !== undefined) field.maxCount = checkCount(raw.maxCount, "field.maxCount");
+  if ((field.minCount ?? 0) > (field.maxCount ?? Number.POSITIVE_INFINITY))
+    fail(`field.minCount (${field.minCount}) exceeds field.maxCount (${field.maxCount})`);
+  field.guards = validateGuards(raw.guards);
+  const allowed = ["iriScheme", "iriPattern", "requiredFailClosed", "sanitizeText"];
+  allowed.push("minLength", "nonBlank");
+  assertKnownKeys({ ...field.guards }, new Set(allowed), "link-or-text field.guards");
+  return field;
+}
+
 function validateField(raw: unknown, seenNames: Set<string>, allowNested = false): ManifestField {
   if (!isObject(raw)) fail("field must be an object");
   assertKnownKeys(raw, FIELD_KEYS, "field");
@@ -527,8 +560,9 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   if (raw.node !== undefined) fail("field.node is only allowed on a nested field");
   if (raw.hasClass !== undefined) fail("field.hasClass is only allowed on a nested field");
   if (raw.classOnly !== undefined) fail("field.classOnly is only allowed on a nested field");
+  if (raw.kind === "either") return validateEitherField(raw, name, predicate);
   if (raw.kind !== "iri" && raw.kind !== "literal") {
-    fail('field.kind must be "iri", "literal", or "nested"');
+    fail('field.kind must be "iri", "literal", "either", or "nested"');
   }
   const kind = raw.kind;
 

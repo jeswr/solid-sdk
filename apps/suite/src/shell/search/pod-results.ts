@@ -82,7 +82,9 @@ export function podSearchResult(result: PodResult, account?: ResultAccount): Sea
   const item = appItem(result.url, account.storageUrl);
   return {
     ...owned,
-    ...(result.snippet ? { detail: result.snippet } : {}),
+    // A card's words are its number, its notes and its code, which Wallet itself shows only when
+    // asked.
+    ...(result.snippet && item?.app !== "wallet" ? { detail: result.snippet } : {}),
     // Contacts opens the people in its own address book; it can look others up by name.
     ...(app === "contacts" && href === "/contacts"
       ? { href: `/contacts?${new URLSearchParams({ q: result.title })}` }
