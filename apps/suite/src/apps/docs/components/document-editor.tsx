@@ -63,6 +63,7 @@ import { formattingState, useStableHandlers } from "../hooks/use-editor-changes"
 import { useLightPage } from "../hooks/use-light-page";
 import { returnToList } from "../hooks/use-list-place";
 import { useNow } from "../hooks/use-now";
+import { usePageView } from "../hooks/use-page-view";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
 import {
@@ -80,7 +81,7 @@ import {
   slashQuery,
   validateImage,
 } from "../lib/editor/logic";
-import { embedPageSetup, readPageSetup } from "../lib/editor/page-setup";
+import { embedPageSetup, readPageSetup, withFileSetup } from "../lib/editor/page-setup";
 import { collabHint } from "../lib/editor/poll-merge";
 import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
@@ -97,7 +98,8 @@ import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
 import { OutlinePane } from "./outline-pane";
-import { PageSetupDialog, PageSetupStyle } from "./page-setup";
+import { PageCount } from "./page-count";
+import { PageSetupDialog, PageSetupStyle, usePageSetup } from "./page-setup";
 import { PictureDescription } from "./picture-description";
 import { CollabNotice, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
@@ -362,6 +364,8 @@ function HydratedEditor({
   }, [outline]);
   const [zoom, setZoom] = useState(100);
   const page = useLightPage();
+  const setup = usePageSetup(runtime.doc);
+  const pageView = usePageView(!!setup.paper);
   const [slash, setSlash] = useState<SlashPosition | null>(null);
   const [imageDetails, setImageDetails] = useState(false);
   const [undescribed, setUndescribed] = useState<readonly UndescribedPicture[]>([]);
@@ -796,6 +800,7 @@ function HydratedEditor({
     },
     help: () => setHelp(true),
     setLightPage: page.choose,
+    setPageView: pageView.choose,
   });
   // Rendering every menu and button for each letter typed made long documents lag, so the
   // controls are built again only when something they show has changed.
@@ -844,6 +849,9 @@ function HydratedEditor({
           addComment={controls.comment}
           {...controls}
           setLightPage={page.dark ? controls.setLightPage : undefined}
+          pageView={
+            pageView.phone ? undefined : { view: pageView.view, supported: pageView.supported }
+          }
         />
       ),
     [
@@ -864,6 +872,9 @@ function HydratedEditor({
       controls,
       page.light,
       page.dark,
+      pageView.view,
+      pageView.phone,
+      pageView.supported,
     ],
   );
   const toolbar = useMemo(
@@ -908,7 +919,7 @@ function HydratedEditor({
         open={fromTemplate}
         onOpenChange={setFromTemplate}
       />
-      <PageSetupStyle doc={runtime.doc} />
+      <PageSetupStyle setup={setup} />
       {settingPage && (
         <PageSetupDialog
           doc={runtime.doc}
@@ -1054,7 +1065,7 @@ function HydratedEditor({
                 .setContent(imported.json)
                 .run();
               const page = readPageSetup(runtime.doc);
-              if (imported.page) runtime.setPage({ ...page, ...imported.page }, page);
+              if (imported.page) runtime.setPage(withFileSetup(page, imported.page), page);
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}
           />
@@ -1146,6 +1157,8 @@ function HydratedEditor({
               title={title}
               zoom={zoom}
               lightPage={page.light}
+              setup={setup}
+              pages={pageView.pages}
               open={history}
               close={closeHistory}
               naming={namingVersion}
@@ -1265,6 +1278,7 @@ function HydratedEditor({
             ? "Picture added. To describe it for people who can't see it, select it and choose Alt text."
             : ""}
         </span>
+        {pageView.pages && editor && !history && <PageCount editor={editor} />}
         {pinned && editor && <WordPill editor={editor} open={() => setCount(true)} />}
         <input
           ref={fileRef}

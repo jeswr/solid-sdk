@@ -77,11 +77,16 @@ function tableWidths(table: HTMLTableElement) {
 }
 
 /** Turn mammoth's own HTML into what the editor keeps, before anything is sanitised away. */
-export function tidyDocx(html: string, skipped: SkippedItem[]) {
+export function tidyDocx(
+  html: string,
+  skipped: SkippedItem[],
+  room = PAGE_WIDTH,
+  notes?: Map<string, string>,
+): string {
   const template = document.createElement("template");
   template.innerHTML = html;
   const { content } = template;
-  const footnotes = takeFootnotes(content);
+  if (notes) for (const [id, note] of takeFootnotes(content)) notes.set(id, note);
   pageBreaks(content);
   for (const paragraph of content.querySelectorAll("p")) {
     if (paragraph.textContent !== CONTENTS_MARK) continue;
@@ -113,9 +118,9 @@ export function tidyDocx(html: string, skipped: SkippedItem[]) {
     const text = alt.replace(WIDTH_MARK, "");
     if (text) image.setAttribute("alt", text);
     else image.removeAttribute("alt");
-    if (width > 0 && width < PAGE_WIDTH) image.setAttribute("width", String(width));
+    if (width > 0 && width < room) image.setAttribute("width", String(width));
   }
-  return { html: template.innerHTML, footnotes };
+  return template.innerHTML;
 }
 
 const SHOWN = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"]);

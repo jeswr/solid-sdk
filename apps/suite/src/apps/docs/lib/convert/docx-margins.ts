@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type PageSetup, pageSetup } from "../editor/page-setup";
+import { paperOf, SIDES } from "../editor/paper";
 import { type DocxArchive, readWordPart } from "./docx-parts";
 import { child, descendants, readXml, type XmlElement } from "./docx-xml";
 import { reportSkipped, type SkippedItem } from "./skipped";
@@ -101,8 +102,42 @@ async function readMargin(archive: DocxArchive, path: string): Promise<Margin> {
   };
 }
 
+const MM_PER_TWIP = 25.4 / 1440;
+const UNITS: Record<string, number> = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72 };
+function length(tag: string, name: string): number | undefined {
+  const [, value, unit = ""] = new RegExp(`\\bw:${name}="(-?[\\d.]+)(\\w*)"`).exec(tag) ?? [];
+  // A negative margin is one that the header may not push down.
+  return value === undefined ? undefined : Math.abs(Number(value)) * (UNITS[unit] ?? MM_PER_TWIP);
+}
+/** The paper and margins of the last section, which earlier ones usually share. */
+function readPaper(document: string, skipped: SkippedItem[]): PageSetup {
+  const sections = document
+    // What the pages were before a tracked change.
+    .replace(/<w:sectPrChange\b[\s\S]*?<\/w:sectPrChange>/g, "")
+    .split("<w:pgSz")
+    .slice(1)
+    .map((section) => {
+      const [size = "", ...rest] = section.split(">");
+      const width = length(size, "w");
+      const height = length(size, "h");
+      const [margins = ""] = /^\s*<w:pgMar\b[^>]*/.exec(rest.join(">")) ?? [];
+      return width && height
+        ? pageSetup({
+            ...paperOf(width, height),
+            ...Object.fromEntries(
+              SIDES.map((side) => [`margin${side}`, length(margins, side.toLowerCase())]),
+            ),
+          })
+        : {};
+    });
+  const own = sections.at(-1) ?? {};
+  if (sections.some((other) => JSON.stringify(other) !== JSON.stringify(own)))
+    reportSkipped(skipped, "Pages of another size or with other margins");
+  return own;
+}
+
 /**
- * The header and footer of ordinary pages, as page setup. Pictures, and different ones for the
+ * The paper, header and footer of ordinary pages, as page setup. Pictures, and different ones for the
  * first page, even pages or other sections, are reported as left out.
  */
 export async function readMargins(
@@ -132,6 +167,7 @@ export async function readMargins(
   const header = await read("header", parts.headers);
   const footer = await read("footer", parts.footers);
   return pageSetup({
+    ...readPaper(document, skipped),
     header: header?.text,
     footer: footer?.text,
     ...(footer?.numbered

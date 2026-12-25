@@ -8,6 +8,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -22,6 +24,7 @@ import type { EditorAction } from "../editor/actions";
 import { clipboardAction } from "../editor/clipboard";
 import type { DownloadFormat } from "../editor/export-document";
 import { indentDocument, paragraphSpacing } from "../editor/formatting";
+import type { PageView } from "../hooks/use-page-view";
 import { keyboardLabel } from "../lib/editor/logic";
 import { suggestionAt } from "../lib/editor/suggestions";
 import { DownloadMenu } from "./download-menu";
@@ -90,6 +93,9 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   lightPage?: boolean;
   /** Present while the suite is dark, when the page can be light or dark. */
   setLightPage?: ((value: boolean) => void) | undefined;
+  /** Present where the screen has room for separate sheets. */
+  pageView?: { view: PageView; supported: boolean } | undefined;
+  setPageView?: (value: PageView) => void;
   rename: () => void;
   copy: () => void;
   saveTemplate?: () => void;
@@ -279,6 +285,25 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuCheckboxItem checked={props.outline} onCheckedChange={props.setOutline}>
           Show outline
         </DropdownMenuCheckboxItem>
+        {props.pageView && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup
+              aria-label="Page view"
+              value={props.pageView.view}
+              onValueChange={(value) => props.setPageView?.(value as PageView)}
+            >
+              <DropdownMenuRadioItem value="pages" disabled={!props.pageView.supported}>
+                Pages
+              </DropdownMenuRadioItem>
+              {!props.pageView.supported && (
+                <p className="docs-menu-help">This browser can’t show separate pages yet.</p>
+              )}
+              <DropdownMenuRadioItem value="pageless">Pageless</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {props.setLightPage && (
           <DropdownMenuCheckboxItem
             checked={props.lightPage ?? false}

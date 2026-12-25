@@ -3,6 +3,7 @@ import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor, JSONContent, Node } from "@tiptap/react";
 import { type DocumentHeading, documentHeadings, goToHeading } from "../../editor/headings";
 import { jsonWords } from "./footnote-signs";
+import { pageAt } from "./sheets";
 
 /**
  * Page breaks and tables of contents are lines with a kind. An app or an open tab that doesn't
@@ -35,6 +36,18 @@ function contentsView(editor: Editor) {
       ...(headings.length ? headings.map(entry) : [document.createElement("li")]),
     );
     if (!headings.length) (list.firstChild as HTMLElement).textContent = NO_HEADINGS;
+    entries = headings;
+  };
+  let entries: DocumentHeading[] = [];
+  /** The numbers are drawn for the pages on this screen; they are no part of the document. */
+  const number = () => {
+    const elements = editor.view.dom.querySelectorAll("h1,h2,h3");
+    const pages = entries.map(({ index }) => pageAt(editor.view.dom, elements[index]));
+    pages.forEach((page, at) => {
+      const { dataset } = list.children[at] as HTMLElement;
+      if (page) dataset.page = String(page);
+      else delete dataset.page;
+    });
   };
   const entry = ({ text, level, index }: DocumentHeading) => {
     const item = document.createElement("li");
@@ -50,9 +63,17 @@ function contentsView(editor: Editor) {
   const changed = ({ transaction }: { transaction: { docChanged: boolean } }) => {
     if (!transaction.docChanged) return;
     clearTimeout(timer);
-    timer = setTimeout(draw, 250);
+    timer = setTimeout(() => {
+      draw();
+      number();
+    }, 250);
   };
   draw();
+  // The first time it is on the page, and whenever the pages change.
+  const sized =
+    typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => number());
+  sized?.observe(dom);
+  sized?.observe(editor.view.dom);
   editor.on("transaction", changed);
   return {
     dom,
@@ -62,6 +83,7 @@ function contentsView(editor: Editor) {
       event.target instanceof HTMLButtonElement && !/^(?:drag|drop)/.test(event.type),
     destroy: () => {
       clearTimeout(timer);
+      sized?.disconnect();
       editor.off("transaction", changed);
     },
   };

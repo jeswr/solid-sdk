@@ -32,6 +32,7 @@ import {
   withFootnotes,
   writeFootnotes,
 } from "../lib/editor/footnotes";
+import type { PageSetup } from "../lib/editor/page-setup";
 import { suggestionAction } from "../lib/editor/suggestions";
 import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
 import { groupVersions } from "../lib/editor/version-groups";
@@ -116,6 +117,8 @@ export function VersionHistory({
   editor,
   title,
   zoom,
+  setup,
+  pages = false,
   lightPage = false,
   open,
   close,
@@ -135,6 +138,9 @@ export function VersionHistory({
   footnotes?: ReactNode;
   title: string;
   zoom: number;
+  /** The paper the document is on, and whether it shows as separate sheets. */
+  setup?: PageSetup | undefined;
+  pages?: boolean;
   /** Keep the page light where the suite is dark. */
   lightPage?: boolean;
   open: boolean;
@@ -350,7 +356,13 @@ export function VersionHistory({
   };
   return (
     <>
-      <PageCanvas zoom={zoom} title={title} light={lightPage}>
+      <PageCanvas
+        zoom={zoom}
+        title={title}
+        light={lightPage}
+        pages={pages}
+        {...(setup ? { setup } : {})}
+      >
         <div hidden={open && !!selected}>
           <EditorContent editor={editor} />
           {footnotes}
