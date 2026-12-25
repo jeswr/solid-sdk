@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
 import {
   type BankFile,
+  PART_OPTIONS,
   previewPart,
   readBankFile,
   type StatementAnswers,
@@ -624,6 +625,51 @@ describe("a column that says debit or credit beside each amount", () => {
       ),
     ).toEqual({ unclear: undefined, amounts: right });
   });
+  describe("for a bank's reader", () => {
+    const month = async (text: string) => {
+      const found = bank(await read(text));
+      const part = must(found.statement.parts[0]);
+      const amountsWith = async (options: CsvOptions) =>
+        (await previewPart(client, account, "GBP", part, options, [])).map(({ row }) => row.amount);
+      return {
+        hinted: found.unclear !== undefined || found.bySign === true,
+        amounts: await amountsWith(found.options),
+        keep: (flip = false) => take(part.text, { ...found.options, ...(flip && { flip }) }),
+      };
+    };
+    const cardHead = "Date,Description,Amount (GBP),Type\n";
+    const wayHead = "Date,Description,Amount (GBP),Direction\n";
+
+    it("is pointed out when a payment turns up after a month of purchases", async () => {
+      const first = await month(`${cardHead}2026-07-01,Shop,5.00,Purchase\n`);
+      expect(first).toMatchObject({ hinted: true, amounts: ["-5"] });
+      await first.keep();
+      const next = `${cardHead}2026-08-01,Shop,6.00,Purchase\n2026-08-02,Paid,-100.00,Payment\n`;
+      // The purchase came in as money received, without a word.
+      const second = await month(next);
+      expect(second).toMatchObject({ hinted: true, amounts: ["6", "-100"] });
+      await second.keep(true);
+      expect((await month(next.replaceAll("2026-08", "2026-09"))).amounts).toEqual(["-6", "100"]);
+      expect((await month(`${cardHead}2026-10-01,Shop,7.00,Purchase\n`)).amounts).toEqual(["-7"]);
+    });
+    it("stays turned round as it was before it was kept what the reader went by", async () => {
+      const text = (day: string) => `Date,Description,Amount (GBP)\n${day},Shop,5.00\n`;
+      const { statement } = bank(await read(text("2026-07-01")));
+      await take(must(statement.parts[0]).text, { ...PART_OPTIONS, flip: true });
+      expect((await month(text("2026-08-01"))).amounts).toEqual(["-5"]);
+    });
+    it("isn't turned round by what was said of a month with one letter", async () => {
+      const first = await month(`${wayHead}2026-07-01,Shop,5.00,D\n`);
+      expect(first).toMatchObject({ hinted: true, amounts: ["5"] });
+      await first.keep(true);
+      expect(
+        await month(`${wayHead}2026-08-01,Shop,7.00,D\n2026-08-02,Pay,100.00,C\n`),
+      ).toMatchObject({
+        hinted: false,
+        amounts: ["-7", "100"],
+      });
+    });
+  });
   it("isn't asked about again for a file that was started", async () => {
     const text = "Date,Description,Amount,Type\n2026-07-01,Shop,5.00,Debit\n";
     await take(text, { columns: { date: 0, description: 1, amount: 2, marker: 3 } });
@@ -634,6 +680,15 @@ describe("a column that says debit or credit beside each amount", () => {
   });
 });
 
+it("says so again when a card's first file was only a payment", async () => {
+  await take("Date,Description,Amount\n2026-07-01,Payment received,-100.00\n", {
+    columns: { date: 0, description: 1, amount: 2 },
+  });
+  const next = "Date,Description,Amount\n2026-08-01,Shop,5.00\n";
+  expect((await read(next)).bySign).toBe(true);
+  await take(next, { columns: { date: 0, description: 1, amount: 2 } });
+  expect((await read(next.replace("08-01", "09-01"))).bySign).toBe(false);
+});
 it("says when only signs tell which way money went in an account's first file", async () => {
   const text = (month: string) =>
     `Date,Description,Amount\n2026-${month}-01,Shop,5.00\n2026-${month}-02,Payment received,-100.00\n`;

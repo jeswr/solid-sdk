@@ -415,6 +415,28 @@ describe("which way money went", () => {
       doubt: "Way",
     });
   });
+  it("is in doubt when letters stand under a name that says nothing about it", () => {
+    expect(ways(file("Amount (GBP)", "Class", "5.00,S", "100.00,H"))).toMatchObject({
+      amounts: ["-5.00", "100.00"],
+      doubt: "Class",
+    });
+  });
+  it("is in doubt when a purchase has no minus and a payment has one", () => {
+    expect(ways(file("Amount (GBP)", "Type", "5.00,Purchase", "-100.00,Payment"))).toMatchObject({
+      amounts: ["5.00", "-100.00"],
+      doubt: "Type",
+    });
+  });
+  it("passes over long texts and rows that end early", () => {
+    const long = "credit ".repeat(30);
+    expect(ways(file("Amount (GBP)", "Kind", `5.00,${long}`, "6.00"))).toMatchObject({
+      amounts: ["5.00", "6.00"],
+      doubt: undefined,
+    });
+    expect(ways(file("Amount", "Type", "-5.00", "6.00,Credit")).amounts).toEqual(["-5.00", "6.00"]);
+    expect(ways(file("Amount", "Type", "-5.00", "6.00,Debit")).doubt).toBe("Type");
+    expect(ways(file("Amount (GBP)", "Kind", "-5.00", "6.00,Purchase")).doubt).toBe("Kind");
+  });
   it("is in doubt when only some rows say", () => {
     expect(ways(file("Amount (GBP)", "Kind", "5.00,Debit", "6.00,Fee"))).toMatchObject({
       amounts: ["5.00", "6.00"],
