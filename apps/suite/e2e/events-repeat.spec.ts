@@ -218,26 +218,71 @@ test("Calendar opens the picked meeting, keeps the series and leaves out a calle
   await expect(games).toHaveCount(1);
 });
 
+test("Home, search and Ask open the next meeting of a series that began months ago", async ({
+  page,
+}) => {
+  await seedDemoSession(page, { story: true });
+  await page.clock.setFixedTime(new Date("2027-01-12T18:50:00Z"));
+  const title = "Board games night";
+  await page.goto("/events");
+  await expect(page.getByRole("article", { name: title })).toBeVisible({ timeout: 60_000 });
+  const open = async (link: Locator) => {
+    await expect(link).toHaveAttribute("href", /^\/events\?event=/);
+    await link.press("Enter");
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(day(page, 0)).toHaveValue("2027-01-12");
+    await expect(day(page, 0)).toBeChecked();
+  };
+
+  await page.goto("/home");
+  const today = page.getByRole("region", { name: "Today", exact: true });
+  const home = today.getByRole("link", { name: title });
+  await expect(home).toBeVisible({ timeout: 45_000 });
+  await expect(today.getByRole("listitem").filter({ has: page.getByText(title) })).toContainText(
+    "19:00",
+  );
+  await open(home);
+
+  await page.goto("/search?q=Board%20games%20January");
+  const result = page.getByRole("link", { name: /Board games night/ });
+  await expect(result).toBeVisible({ timeout: 45_000 });
+  await expect(result).toContainText("12 January");
+  await open(result);
+
+  await page.goto("/ask");
+  const question = page.getByRole("textbox", { name: "Your question", exact: true });
+  await question.fill("When is my next board games night?");
+  await question.press("Enter");
+  const answer = page.getByRole("region", { name: "Answer", exact: true });
+  await expect(answer).toContainText("19:00", { timeout: 45_000 });
+  await expect(answer).toContainText("Tuesday 12 January");
+  const source = page.getByRole("region", { name: "From this item" });
+  await open(source.getByRole("link", { name: /Board games night/ }));
+});
+
 test("a guest downloads the series, replies to every date and changes just one", async ({
   page,
 }) => {
   const pod = "https://garden.example/";
   const url = `${pod}events/walk/index.ttl`;
-  const body = await entities.Event.serialize(url, {
-    name: "Thursday walk",
-    organizer: `${pod}profile/card#me`,
-    startDate: new Date("2030-03-21T18:00:00Z"),
-    endDate: new Date("2030-03-21T19:00:00Z"),
-    timeZone: "Europe/London",
-    repeats: "FREQ=WEEKLY;COUNT=4",
-    skippedDates: [new Date("2030-04-04")],
-    eventStatus: EVENT_STATUS.scheduled,
-    visibility: "link",
-    publication: "published",
-    guestListVisible: false,
-    created: new Date("2030-01-01"),
-    modified: new Date("2030-01-01"),
-  });
+  const invitation = (minute: string) =>
+    entities.Event.serialize(url, {
+      name: "Thursday walk",
+      organizer: `${pod}profile/card#me`,
+      startDate: new Date(`2030-03-21T18:${minute}:00Z`),
+      endDate: new Date(`2030-03-21T19:${minute}:00Z`),
+      timeZone: "Europe/London",
+      repeats: "FREQ=WEEKLY;COUNT=4",
+      skippedDates: [new Date("2030-04-04")],
+      eventStatus: EVENT_STATUS.scheduled,
+      visibility: "link",
+      publication: "published",
+      guestListVisible: false,
+      created: new Date("2030-01-01"),
+      modified: new Date(`2030-01-01T00:${minute}:00Z`),
+    });
+  let body = await invitation("00");
+  let etag = '"one"';
   const replies: RsvpData[] = [];
   let fail = false;
   const headers = {
@@ -260,7 +305,7 @@ test("a guest downloads the series, replies to every date and changes just one",
     }
     if (request.url() !== url) return route.fulfill({ status: 404, headers });
     return route.fulfill({
-      headers: { ...headers, "content-type": "text/turtle", etag: '"one"' },
+      headers: { ...headers, "content-type": "text/turtle", etag },
       body,
     });
   });
@@ -324,4 +369,25 @@ test("a guest downloads the series, replies to every date and changes just one",
   await expect(answered("Maybe")).toBeVisible();
   await expect(note).toHaveValue("Waiting for a lift");
   await accessible(page);
+  // The host moves the walk by half an hour. It is still the same Thursday.
+  body = await invitation("30");
+  etag = '"two"';
+  await page.reload();
+  await expect(answered("Going")).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await expect(day(page, 1)).toHaveAccessibleName(/28 Mar.*18:30/);
+  await expect(answered("Maybe")).toBeVisible();
+  await expect(note).toHaveValue("Waiting for a lift");
+  // An answer for every date now also replaces the exception.
+  await page.getByLabel("Every date", { exact: true }).check();
+  await button(page, "Can't go").click();
+  await button(page, "Update reply").click();
+  await expect(answered("Can't go")).toBeVisible();
+  expect(replies[2]?.response).toBe(RSVP_RESPONSE.no);
+  expect(replies[2]?.onDate).toBeUndefined();
+  await page.reload();
+  await expect(answered("Can't go")).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await expect(answered("Can't go")).toBeVisible();
+  await expect(page.getByLabel("Every date", { exact: true })).toBeChecked();
 });
