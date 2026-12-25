@@ -84,7 +84,7 @@ const TASKS_CSS_INPUTS = [
 ];
 
 /** What the comparison pictures of e2e/visual show: the shared components and their pages. */
-const VISUAL_INPUTS = [
+export const VISUAL_INPUTS = [
   "packages/suite-ui/src",
   "apps/suite/src/app/dev",
   "apps/suite/src/app/globals.css",
@@ -126,7 +126,13 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
   const css = "playwright.css.config.ts";
   const live = "playwright.live.config.ts";
   const visual = { name: "suite-visual", config: "playwright.visual.config.ts" };
-  const liveJourneys = { name: "suite-live", config: live };
+  // Nearly an hour of work for two people at a time, so a pull request that changes the journeys
+  // waits for a third of it.
+  const liveJourneys = [1, 2, 3].map((third) => ({
+    name: `suite-live-${third}`,
+    config: live,
+    shard: `${third}/3`,
+  }));
   if (full) {
     // A fresh server per project keeps CSS account state local to one viewport and theme.
     for (const width of [375, 768, 1280]) {
@@ -141,9 +147,9 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
     // The same journeys on the other servers people keep pods on (e2e/live/known-gaps.ts lists
     // what is expected to fail where).
     rows.push(
-      liveJourneys,
+      ...liveJourneys,
       // On a phone's screen with touch, which many people use for everything.
-      { ...liveJourneys, name: "suite-live-phone", phone: "1" },
+      { name: "suite-live-phone", config: live, phone: "1" },
       { name: "suite-live-acp", config: live, access: "acp" },
       { name: "suite-live-subdomain", config: live, pods: "subdomain" },
       { name: "suite-live-css8", config: live, css: "8" },
@@ -172,11 +178,8 @@ export function deliveryJobs({ full, suite, relay, migrator, changed, browser })
       // Every app's journey, sign-up and sharing on a real server. The shell-css scenarios run
       // nightly: they need `next dev`, so they are slower and prove less about a deployment.
       // Then the other access-control system, over the ways an account can be set up.
-      // One runner needs its whole half hour for them, so two share both sets.
-      ...[1, 2].map((half) => ({
-        ...liveJourneys,
-        name: `${liveJourneys.name}-${half}`,
-        shard: `${half}/2`,
+      ...liveJourneys.map((third) => ({
+        ...third,
         second: {
           name: "suite-live-acp",
           access: "acp",

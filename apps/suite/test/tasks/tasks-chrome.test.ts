@@ -162,6 +162,43 @@ it("closes the open task as it is deleted, without calling it missing", async ()
   replaced.mockRestore();
 });
 
+// A list read again while a new project was being saved took it off its page for a moment, and the
+// form with the words being typed went with it.
+it("shows a new project at every moment of its save, whatever is read meanwhile", async () => {
+  const placing = Promise.withResolvers<void>();
+  const place = Promise.withResolvers<void>();
+  const update = cache.store.updateProject.bind(cache.store);
+  vi.spyOn(cache.store, "updateProject").mockImplementation(async (...args) => {
+    placing.resolve();
+    await place.promise;
+    return update(...args);
+  });
+  const creating = cache.createProject("Garden");
+  const first = cache.getSnapshot().projects.find(({ tracker }) => tracker.title === "Garden");
+  if (!first) throw new Error("Missing project");
+  const seen: unknown[] = [];
+  const stop = cache.subscribe(() => {
+    const { projects, tasks } = cache.getSnapshot();
+    const gardens = projects.filter(({ tracker }) => tracker.title === "Garden");
+    const address = cache.addressOf(first.url);
+    seen.push([gardens.map(({ url }) => url === address), tasks[address]?.status]);
+  });
+  await placing.promise;
+  await cache.refreshProjects();
+  const listed = cache.getSnapshot().projects.length;
+  await cache.loadEveryProject();
+  place.resolve();
+  const saved = await creating;
+  if (!saved) throw new Error("Not saved");
+  await cache.settleTasks(saved, true);
+  stop();
+  expect(cache.getSnapshot().projects).toHaveLength(listed);
+  expect(cache.addressOf(first.url)).toBe(saved.url);
+  expect(new Set(seen.map((moment) => JSON.stringify(moment)))).toEqual(
+    new Set([JSON.stringify([[true], "ready"])]),
+  );
+});
+
 // The form closed, with what had been typed, when a new project got its own address (sst-7863).
 it.each([
   "",

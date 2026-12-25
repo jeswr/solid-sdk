@@ -15,16 +15,9 @@ on:
       # The bundled iOS step builds its policy with addCsp (sst-fe8d).
       - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "apps/mobile/**"
-      - "packages/suite-native/**"
-      - ".github/workflows/mobile.yml"
-      - ".github/scripts/mobile-lock-scope.py"
-      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
-      - "apps/suite/scripts/csp-hashes.mjs"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "8 6 * * *"
   workflow_dispatch:
 
 permissions:

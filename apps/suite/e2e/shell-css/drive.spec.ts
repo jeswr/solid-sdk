@@ -26,17 +26,19 @@ test("Drive keeps its search route and details state in the authenticated shell"
   await expect(page).toHaveURL("/drive/search?q=report");
 
   const show = page.getByRole("button", { name: "Show details", exact: true });
+  // Its name says what it does; on a phone the open details cover it.
+  const hide = page.getByRole("button", {
+    name: "Hide details",
+    exact: true,
+    includeHidden: true,
+  });
   await show.click();
-  await expect(
-    page.getByRole("button", { name: "Hide details", exact: true, includeHidden: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(hide).toBeAttached();
   await page.getByRole("button", { name: "Close details", exact: true }).first().click();
   await expect(show).toBeVisible();
-  await expect(show).toHaveAttribute("aria-pressed", "false");
+  await expect(hide).toHaveCount(0);
   await show.click();
-  await expect(
-    page.getByRole("button", { name: "Hide details", exact: true, includeHidden: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(hide).toBeAttached();
   await expect(
     page.getByRole("button", { name: "Close details", exact: true }).first(),
   ).toBeVisible();
