@@ -55,7 +55,7 @@ async function makePlaylist(page: Page, name: string) {
   await chosen.getByRole("button", { name: "Select all", exact: true }).click();
   await chosen.getByRole("button", { name: "Add to playlist", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "New playlist", exact: true }).click();
+  // Their first playlist, so there is none to choose and only a name to give.
   await dialog.getByRole("textbox", { name: "New playlist" }).fill(name);
   await dialog.getByRole("button", { name: /^Create/ }).click();
   await expect(dialog).toBeHidden();
@@ -76,9 +76,10 @@ const hears = (page: Page) =>
 
 test("Music adds songs, chooses them into a playlist, and plays a download without a connection", async ({
   page,
-  context,
 }) => {
   test.slow();
+  // The person's own, where they are signed in, and not the one that Playwright makes for a test.
+  const context = page.context();
   const rows = page.locator(".mus-row");
   await addSongs(page, { "Low tone": 220, "High tone": 440 });
   await expect(rows).toHaveCount(2);
@@ -172,7 +173,7 @@ test.describe("two people", () => {
 
     const theirs = await bob.context.newPage();
     await theirs.goto(link);
-    await theirs.getByRole("button", { name: "Open", exact: true }).click();
+    // Both have a pod at the same host, which therefore learns nothing new from his asking.
     await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
     await expect(
       theirs.getByRole("heading", { level: 1, name: "Tones for Bob", exact: true }),
@@ -209,7 +210,8 @@ test.describe("two people", () => {
           await theirs.evaluate(() => window.dispatchEvent(new Event("focus")));
           return songs.count();
         },
-        { timeout: 30_000 },
+        // Every look reads his own library again as well.
+        { timeout: 60_000, intervals: [3_000] },
       )
       .toBe(1);
 
@@ -229,7 +231,8 @@ test.describe("two people", () => {
             .getByRole("heading", { name: /no longer shared|can’t open this music/ })
             .count();
         },
-        { timeout: 30_000 },
+        // Every look reads his own library again as well.
+        { timeout: 60_000, intervals: [3_000] },
       )
       .toBe(1);
     // What he kept is his.
