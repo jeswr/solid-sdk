@@ -134,6 +134,18 @@ test("searching inside a label doesn't load the address book again", async ({ pa
     await box.press("Enter");
     await page.goBack();
     await expect(contactCount(page)).toHaveText("14 contacts");
+    // Also when the box was typed in and cleared on another list before.
+    await navigation(page, /^All contacts/);
+    await box.fill("ada");
+    await expect(page).toHaveURL(/[?]q=ada$/);
+    await box.fill("");
+    await expect(page).not.toHaveURL(/[?]q=/);
+    await navigation(page, /^Family/);
+    await expect(contactCount(page)).toHaveText("14 contacts");
+    await box.fill("ada");
+    await expect(page).toHaveURL(/[?]q=ada$/);
+    await page.goBack();
+    await expect(contactCount(page)).toHaveText("14 contacts");
   }
   // Without Enter the address follows by itself. Phones search from a sheet, only with Enter.
   if (await box.isVisible()) {
