@@ -385,6 +385,21 @@ it("shows identity and malformed snapshot failures without modifying live state"
   );
 });
 
+it("keeps changes made while the pre-restore version is saving", async () => {
+  render(<Harness />);
+  await select();
+  create.mockImplementationOnce(async () => {
+    writePageSetup(runtime.doc, { header: "Arrived while saving" });
+    return version;
+  });
+  fireEvent.click(button("Restore this version"));
+  fireEvent.click(button("Restore"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("document changed"));
+  expect(readPageSetup(runtime.doc)).toEqual({ header: "Arrived while saving" });
+  expect(editor.getText()).toBe("Live content");
+  expect(runtime.flush).not.toHaveBeenCalled();
+});
+
 it("aborts restore on safety snapshot failure or lost connectivity", async () => {
   render(<Harness />);
   await select();

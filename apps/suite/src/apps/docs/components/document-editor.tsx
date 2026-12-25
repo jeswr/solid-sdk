@@ -41,6 +41,7 @@ import { plainFileHref } from "../../drive/lib/files/urls";
 import { addFootnote, editorActions, noteActions } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
+import { prepareReplacement } from "../editor/document-edit";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
 import { type DownloadFormat, downloadDocument } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
@@ -66,12 +67,7 @@ import { useNow } from "../hooks/use-now";
 import { usePageView } from "../hooks/use-page-view";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
-import {
-  embedFootnotes,
-  footnotesOf,
-  withFootnotes,
-  writeFootnotes,
-} from "../lib/editor/footnotes";
+import { embedFootnotes, withFootnotes } from "../lib/editor/footnotes";
 import {
   deviceSaveStatus,
   editorShortcut,
@@ -83,7 +79,7 @@ import {
 } from "../lib/editor/logic";
 import { embedPageSetup, readPageSetup, withFileSetup } from "../lib/editor/page-setup";
 import { collabHint } from "../lib/editor/poll-merge";
-import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
+import { suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
@@ -922,7 +918,7 @@ function HydratedEditor({
         <PageSetupDialog
           doc={runtime.doc}
           initial={setup}
-          save={(next, before) => runtime.setPage(next, before)}
+          save={(next, before) => runtime.setPage(next, before, editor)}
           close={() => setSettingPage(false)}
           done={() => {
             if (editor) focusDocument(editor, { scrollIntoView: false });
@@ -1039,6 +1035,7 @@ function HydratedEditor({
             replace
             close={() => setImporting(false)}
             run={async (file, progress) => {
+              const replace = prepareReplacement(runtime, editor);
               const imported = await convertImport(
                 file,
                 runtime.session,
@@ -1054,17 +1051,8 @@ function HydratedEditor({
                 },
                 progress,
               );
-              writeFootnotes(runtime.doc, footnotesOf(imported.json));
-              // setContent is one Yjs transaction and remains undoable through Collaboration.
-              // Tagged so suggesting mode neither blocks nor rewrites a whole-document import.
-              editor
-                .chain()
-                .setMeta(suggestionAction, true)
-                .setMeta("suiteChipImport", true)
-                .setContent(imported.json)
-                .run();
               const page = runtime.blankPaper ?? readPageSetup(runtime.doc);
-              if (imported.page) runtime.setPage(withFileSetup(page, imported.page), page);
+              replace(imported.json, imported.page && withFileSetup(page, imported.page));
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}
           />

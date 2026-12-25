@@ -12,11 +12,12 @@ import {
 } from "@jeswr/suite-ui";
 import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
-import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
+import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
+import { prepareReplacement } from "../editor/document-edit";
 import {
   documentImageConsent,
   documentScopedFetch,
@@ -26,14 +27,8 @@ import { baseExtensions } from "../editor/extensions";
 import type { DocumentPersistence } from "../editor/persistence";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import type { DocumentNode } from "../lib/diff";
-import {
-  footnotesAsList,
-  footnotesOf,
-  withFootnotes,
-  writeFootnotes,
-} from "../lib/editor/footnotes";
-import { type PageSetup, pageMap, readPageSetup, writePageSetup } from "../lib/editor/page-setup";
-import { suggestionAction } from "../lib/editor/suggestions";
+import { footnotesAsList, withFootnotes } from "../lib/editor/footnotes";
+import { type PageSetup, readPageSetup } from "../lib/editor/page-setup";
 import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
 import { groupVersions } from "../lib/editor/version-groups";
 import { versionDisabledReason } from "../lib/editor/versions";
@@ -334,6 +329,7 @@ export function VersionHistory({
     setBusy(true);
     setError(undefined);
     try {
+      const replace = prepareReplacement(runtime, editor);
       // A failed safety snapshot aborts restore without changing the live document.
       await versions.create(runtime.doc, {
         kind: "automatic",
@@ -343,20 +339,7 @@ export function VersionHistory({
       // Recheck permissions/connectivity after the asynchronous write.
       if (versionDisabledReason(!!runtime.stored, runtime.readOnly, runtime.online))
         throw new Error("Reconnect with edit access before restoring this version.");
-      // One Yjs transaction, so collaborators receive the restore atomically. It
-      // carries ySyncPluginKey, the origin Collaboration's undo manager tracks
-      // (an untagged outer transaction would retag the edit and leave it out of
-      // the undo stack). stopCapturing keeps the restore its own undo step.
-      const history = yUndoPluginKey.getState(editor.state)?.undoManager;
-      history?.addToScope(pageMap(runtime.doc));
-      history?.stopCapturing();
-      // Tagged so suggesting mode neither blocks nor rewrites a restore.
-      runtime.doc.transact(() => {
-        writePageSetup(runtime.doc, page);
-        writeFootnotes(runtime.doc, footnotesOf(content));
-        editor.chain().setMeta(suggestionAction, true).setContent(content).run();
-      }, ySyncPluginKey);
-      history?.stopCapturing();
+      replace(content, page);
       await runtime.flush();
       setConfirm(false);
       close();

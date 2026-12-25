@@ -6,11 +6,23 @@ import { Editor } from "@tiptap/react";
 import { yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { describe, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
+import { prepareReplacement } from "../src/apps/docs/editor/document-edit";
 import { editorExtensions } from "../src/apps/docs/editor/extensions";
 import { convertImport, validateImportFile } from "../src/apps/docs/editor/import-document";
+import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { MAX_IMPORT_BYTES } from "../src/apps/docs/lib/convert/docx-import";
 import { exportMarkdown } from "../src/apps/docs/lib/convert/markdown";
-import { footnotesAsList, footnotesOf, jsonFootnotes } from "../src/apps/docs/lib/editor/footnotes";
+import {
+  footnoteHref,
+  footnotesAsList,
+  footnotesOf,
+  jsonFootnotes,
+  readNote,
+  SIGN,
+  writeNote,
+} from "../src/apps/docs/lib/editor/footnotes";
+import { readPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import { newPaper } from "../src/apps/docs/lib/editor/paper";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const session = {
@@ -18,6 +30,66 @@ const session = {
   fetch: vi.fn<typeof fetch>(),
 } as unknown as PodSession;
 describe("imports through the real editor schema", () => {
+  it("replaces text, notes and paper in one edit and keeps later changes while importing", () => {
+    const doc = new Doc();
+    const editor = new Editor({ extensions: editorExtensions(doc, session.fetch) });
+    const runtime = { doc, session, readOnly: false } as DocumentPersistence;
+    const first = { ...newPaper("GB"), header: "Report" };
+    const second = { ...newPaper("US"), landscape: true as const };
+    const note = (text: string) => [{ type: "paragraph", content: [{ type: "text", text }] }];
+    try {
+      writePageSetup(doc, first);
+      editor.commands.setContent(`<p>First<a href="${footnoteHref("old")}">${SIGN}</a></p>`);
+      writeNote(doc, "old", note("First note"));
+      const replacement = {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Second" },
+              {
+                type: "text",
+                text: SIGN,
+                marks: [{ type: "link", attrs: { href: footnoteHref("new") } }],
+              },
+            ],
+          },
+        ],
+        footnotes: { new: note("Second note") },
+      };
+      const updates = vi.fn();
+      doc.on("update", updates);
+      prepareReplacement(runtime, editor)(replacement, second);
+      expect(updates).toHaveBeenCalledTimes(1);
+      expect(jsonFootnotes(editor.getJSON())).toEqual(["new"]);
+      expect(readNote(doc, "new")).toEqual(note("Second note"));
+      expect(readPageSetup(doc)).toEqual(second);
+      editor.commands.undo();
+      expect(editor.getText()).toBe(`First${SIGN}`);
+      expect(readNote(doc, "old")).toEqual(note("First note"));
+      expect(readPageSetup(doc)).toEqual(first);
+      editor.commands.redo();
+      expect(editor.getText()).toBe(`Second${SIGN}`);
+      expect(readNote(doc, "new")).toEqual(note("Second note"));
+      expect(readPageSetup(doc)).toEqual(second);
+      const pending = prepareReplacement(runtime, editor);
+      writeNote(doc, "new", note("Revised"));
+      expect(() => pending(replacement, first)).toThrow("document changed");
+      expect(readNote(doc, "new")).toEqual(note("Revised"));
+      const pendingText = prepareReplacement(runtime, editor);
+      editor.commands.insertContentAt(1, "Later ");
+      expect(() => pendingText(replacement)).toThrow("document changed");
+      expect(editor.getText()).toContain("Later ");
+      const pendingAccess = prepareReplacement(runtime, editor);
+      runtime.readOnly = true;
+      expect(() => pendingAccess(replacement)).toThrow("edit access");
+      expect(readPageSetup(doc)).toEqual(second);
+    } finally {
+      editor.destroy();
+      doc.destroy();
+    }
+  });
   it.each([
     "image alt containing a right bracket",
     "inline code with edge spaces",

@@ -12,10 +12,28 @@ import {
 } from "@jeswr/suite-sdk/chips";
 import { type SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { generateHTML, getHTMLFromFragment, getSchema, type JSONContent } from "@tiptap/react";
-import { prosemirrorJSONToYDoc, updateYFragment, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
+import {
+  type Editor,
+  generateHTML,
+  getHTMLFromFragment,
+  getSchema,
+  type JSONContent,
+} from "@tiptap/react";
+import {
+  prosemirrorJSONToYDoc,
+  updateYFragment,
+  yDocToProsemirrorJSON,
+  ySyncPluginKey,
+} from "@tiptap/y-tiptap";
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import {
+  applyUpdate,
+  Doc,
+  encodeStateAsUpdate,
+  encodeStateVector,
+  mergeUpdates,
+  UndoManager,
+} from "yjs";
 import { appFolderFetch } from "@/lib/app-folder";
 import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -67,6 +85,7 @@ import {
 import { DocumentVersionStore } from "../lib/model/versions";
 import { CollaborativeProvider, documentServices, type Services } from "./collaboration";
 import { copyDocument } from "./copy";
+import { documentEdit } from "./document-edit";
 import { documentScopedFetch } from "./document-fetch";
 import { draftMirrorName, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
@@ -268,7 +287,17 @@ export class DocumentPersistence {
       this.compactionUpdates++;
       this.bytes += update.byteLength;
     });
-    // The editor reports what changes in the text; a note is written beside it.
+    // A page-only edit, including Undo or Redo, does not change the editor's text.
+    pageMap(this.doc).observe((_event, transaction) => {
+      if (
+        transaction.local &&
+        this.opened &&
+        !this.readOnly &&
+        (transaction.origin === ySyncPluginKey || transaction.origin instanceof UndoManager)
+      )
+        this.markDirty();
+    });
+    // The editor reports what changes in the text. A note is written beside it.
     footnoteMap(this.doc).observeDeep((_events, transaction) => {
       if (transaction.local && this.opened && !this.readOnly) this.markDirty();
     });
@@ -1521,12 +1550,15 @@ export class DocumentPersistence {
     }, localMentions);
   }
   /** `before` is what the person saw: only what they changed is written. */
-  setPage(next: PageSetup, before: PageSetup) {
+  setPage(next: PageSetup, before: PageSetup, editor?: Editor | null) {
     if (this.readOnly) return;
     if (this.blankPaper && JSON.stringify(pageSetup(next)) === JSON.stringify(before)) return;
-    if (!writePageSetup(this.doc, next, this.blankPaper ? {} : before)) return;
-    this.markDirty();
-    void this.flush();
+    if (
+      documentEdit(this.doc, editor, () =>
+        writePageSetup(this.doc, next, this.blankPaper ? {} : before),
+      )
+    )
+      void this.flush();
   }
   private people(): readonly ChipRef[] {
     return this.drawn ? chipPeople(this.drawn) : htmlChipRefs(this.body);

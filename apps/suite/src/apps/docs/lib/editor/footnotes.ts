@@ -266,7 +266,14 @@ export function takeFootnotes(root: Element | DocumentFragment): Map<string, str
     const line = empty.previousElementSibling;
     if (line?.tagName === "HR" && !line.hasAttribute("data-kind") && !empty.nextElementSibling)
       line.remove();
+    const wrapper = empty.parentElement;
     empty.remove();
+    if (
+      wrapper?.matches("section[data-footnotes]") &&
+      !wrapper.childElementCount &&
+      !wrapper.textContent.trim()
+    )
+      wrapper.remove();
   }
   return taken;
 }

@@ -5,13 +5,13 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
-import { getSchema, type JSONContent } from "@tiptap/react";
+import { Editor, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
 import { copyDocument } from "../src/apps/docs/editor/copy";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
-import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
 import { savePicture } from "../src/apps/docs/editor/picture-uploads";
@@ -329,6 +329,33 @@ describe("Docs pod and local mirror lifecycle", () => {
       ...paper,
       header: "Report",
     });
+  });
+  it("undoing only a page change saves that choice and keeps the words", async () => {
+    const { runtime, session } = await fixture();
+    runtimes.push(runtime);
+    await runtime.open();
+    const editor = new Editor({
+      extensions: editorExtensions(runtime.doc, session.fetch),
+      onUpdate: ({ editor }) => runtime.draw(editor.state.doc),
+    });
+    try {
+      editor.commands.setContent("<p>Signature</p>");
+      await runtime.flush();
+      const paper = { ...newPaper("GB"), landscape: true as const };
+      runtime.setPage(paper, {}, editor);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+      expect(editor.commands.undo()).toBe(true);
+      expect(editor.getText()).toBe("Signature");
+      expect(readPageSetup(runtime.doc)).toEqual({});
+      await runtime.flush();
+      expect(runtime.stored?.data.body).toBe("<p>Signature</p>");
+      expect(editor.commands.redo()).toBe(true);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    } finally {
+      editor.destroy();
+    }
   });
   it("keeps an untouched draft off the pod and serializes edits during creation", async () => {
     const { runtime, writes, session } = await fixture();
