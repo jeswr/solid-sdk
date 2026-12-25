@@ -198,6 +198,8 @@ interface Property {
   value: string;
 }
 export interface ImportedICal {
+  /** What the file calls itself (X-WR-CALNAME), as written: untrusted text. */
+  title?: string;
   events: CalendarEvent[];
   /** Source TZIDs aligned with events, also persisted as each event's timeZone. */
   timeZones: (string | undefined)[];
@@ -249,6 +251,8 @@ export function importICal(text: string, floatingTimeZone = "UTC"): ImportedICal
       }
       continue;
     }
+    if (stack.at(-1) === "VCALENDAR" && property.name === "X-WR-CALNAME")
+      result.title ??= unescapeText(property.value);
     if (stack.at(-1) === "VEVENT") event.push(property);
     if (stack.at(-1) === "VALARM") alarm.push(property);
   }

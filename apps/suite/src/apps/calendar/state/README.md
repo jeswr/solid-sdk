@@ -89,6 +89,13 @@ calendars, which is what "Add to calendar" and publishing write, is shown there 
 Answers to other people's events are not in the person's pod: Events sends them to the host and
 keeps a receipt on the device. So an event somebody said yes to is shown once it is added to a calendar.
 
+## Calendars at a web address
+
+`subscription.ts` checks the address of an `.ics` file and reads it with the calendar importer. It
+has no user interface yet. The browser asks the host directly, without cookies or a referrer, so
+only hosts that let other sites read their files work; the others come back as `blocked`. An address
+is often a secret, so it is never logged or put in a message.
+
 ## Undo
 
 Deleting an event reads its document and its access rules first (`deletion.ts`). Undo puts back
