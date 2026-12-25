@@ -33,11 +33,12 @@ const page = {
   listingLimited: false,
   members: [],
 };
-const read = vi.hoisted(() => ({ invitation: vi.fn() }));
+const read = vi.hoisted(() => ({ invitation: vi.fn(), append: vi.fn() }));
 vi.mock("@jeswr/solid-events", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-events")>()),
   readReplies: vi.fn(),
   readInvitation: read.invitation,
+  appendRsvp: read.append,
 }));
 const notices = vi.hoisted(() => ({
   success: vi.fn(),
@@ -398,16 +399,34 @@ it("explains an invitation that cannot be opened, without offering what would no
 it("gives the calendar the event as it is when the answer is sent, and never the host's own", async () => {
   calendar.answered.mockClear();
   calendar.opened.mockClear();
-  const sent = vi.fn(async () => new Response(null, { status: 201 }));
-  const session = solid({ fetch: sent, publicFetch: sent });
+  const answered = { ...reply("gia"), response: RSVP_RESPONSE.yes };
+  read.append.mockReset().mockResolvedValue(answered);
+  const session = solid();
   const first = { ...event, visibility: "link" as const };
   const now = { ...first, description: "Bring a hat" };
   read.invitation.mockResolvedValueOnce(first).mockResolvedValue(now);
   const view = await mount(h(GuestInvitation, { url: event.url, session }));
   await vi.waitFor(() => expect(calendar.opened).toHaveBeenCalledWith(first));
-  await press(view.host, "Send reply");
+  const send = (host: ParentNode) =>
+    act(async () => {
+      const form = host.querySelector(".ev-rsvp form") as HTMLFormElement;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  await send(view.host);
   await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes));
   expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  // Somebody who leaves before the host's pod has answered has replied all the same.
+  calendar.answered.mockClear();
+  localStorage.clear();
+  const slow = deferred<typeof answered>();
+  read.append.mockReset().mockReturnValueOnce(slow.promise);
+  const leaving = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(leaving.host.querySelector(".ev-rsvp form")).not.toBeNull());
+  await send(leaving.host);
+  await vi.waitFor(() => expect(read.append).toHaveBeenCalled());
+  await leaving.render(null);
+  slow.resolve(answered);
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledOnce());
   calendar.opened.mockClear();
   read.invitation.mockResolvedValue({ ...first, organizer: session.webId });
   const own = await mount(h(GuestInvitation, { url: event.url, session }));
