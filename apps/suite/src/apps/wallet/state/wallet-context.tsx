@@ -25,6 +25,7 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { reopenDelay } from "@/shell/sync/opening";
+import { AccessDenied } from "../components/access-denied";
 import { WalletUnsupported } from "../components/wallet-unsupported";
 import { ensureWalletSample } from "../demo/sample";
 import { openWallet } from "../lib/data/client";
@@ -74,6 +75,7 @@ interface Opened {
   saved?: boolean;
   error?: unknown;
   failure?: LoadFailure;
+  denied?: boolean;
 }
 const WalletContext = createContext<{
   session: PodSession;
@@ -210,7 +212,7 @@ export function WalletProvider({
       // Cards already on the screen stay there. The copy is opened only where nothing answered.
       const kept = failure !== "answered" && shown;
       if (!kept && !(failure === "unreached" && openSaved(true)))
-        return setResult({ error, failure });
+        return setResult({ error, failure, denied: watch.denied() });
       tryLater(() => setAttempt((value) => value + 1));
     });
     return () => {
@@ -222,7 +224,9 @@ export function WalletProvider({
     };
   }, [session, copy, attempt]);
   if (!result.state)
-    return (
+    return result.denied ? (
+      <AccessDenied retry={restart} />
+    ) : (
       <WalletBoot
         error={result.error}
         failure={result.failure}

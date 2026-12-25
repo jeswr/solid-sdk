@@ -6,7 +6,9 @@ import { Button, ErrorState, LoadingSkeleton, PreviewPane } from "@jeswr/suite-u
 import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
+import { readFailure } from "@/shell/lib/read-failure";
 import { useWallet } from "../state/wallet-context";
+import { AccessDenied } from "./access-denied";
 import { usePodAccess } from "./use-pod-access";
 
 /** A local address for a picture, released when it changes or goes. */
@@ -39,7 +41,7 @@ export function useAttachment(file: string | undefined) {
     state: typeof state;
     file: string;
     blob?: Blob;
-    error?: boolean;
+    error?: ReturnType<typeof readFailure>;
     missing?: boolean;
   }>();
   const current = result?.state === state && result.file === file ? result : undefined;
@@ -57,7 +59,7 @@ export function useAttachment(file: string | undefined) {
       : files?.read(file);
     read?.then(
       (blob) => live && setResult({ state, file, ...(blob ? { blob } : { missing: true }) }),
-      () => live && setResult({ state, file, error: true }),
+      (reason) => live && setResult({ state, file, error: readFailure(reason) }),
     );
     return () => {
       live = false;
@@ -82,6 +84,8 @@ export function AttachedFile({ item }: { item: WalletRecord }) {
         <p role="status" className="wallet-muted">
           The attached file isn't saved on this device. Opening it needs a connection.
         </p>
+      ) : error === "forbidden" ? (
+        <AccessDenied file retry={retry} />
       ) : error ? (
         <ErrorState error="unreachable" actions={{ retry }}>
           <p>Couldn't open the attached file. Check your connection and try again.</p>

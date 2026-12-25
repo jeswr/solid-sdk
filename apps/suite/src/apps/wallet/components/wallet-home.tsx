@@ -41,6 +41,7 @@ import { readTicket } from "../lib/ticket";
 import { verdict } from "../lib/verdict";
 import { useWallet } from "../state/wallet-context";
 import type { UndoableDelete } from "../state/wallet-state";
+import { AccessDenied } from "./access-denied";
 import { ArrangeCards } from "./arrange-cards";
 import { CardFace, CardIcon, cardColour } from "./card-face";
 import { useCodesOffline } from "./code-symbol";
@@ -444,6 +445,8 @@ export function WalletHome({ tellSidebar }: { tellSidebar?: (cards: SidebarCards
       )}
       {snapshot.phase === "error" && snapshot.error instanceof WalletUnsupportedError ? (
         <WalletUnsupported />
+      ) : snapshot.phase === "error" && snapshot.denied ? (
+        <AccessDenied retry={() => void state.refresh()} />
       ) : snapshot.phase === "error" ? (
         <ErrorState
           error="unreachable"

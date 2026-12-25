@@ -17,6 +17,7 @@ export interface WalletSnapshot {
   items: WalletRecord[];
   busy: readonly string[];
   error?: unknown;
+  denied?: boolean | undefined;
   skippedRecords?: number;
   /** When these cards were read from the pod. */
   loadedAt?: Date;
@@ -194,7 +195,7 @@ export function createWalletState(
       if (saved) publish({ ...snapshot, ...savedSnapshot(saved), error: undefined });
       // Cards already on the screen stay there: a till is no place to lose them.
       else if (failure !== "answered" && ready) publish({ ...snapshot, stale: true });
-      else publish({ phase: "error", items: [], busy: [], error });
+      else publish({ phase: "error", items: [], busy: [], error, denied: watch?.denied() });
     }
   }
   /** Only for a file whose card no longer has it in the pod: that change can't be taken back. */

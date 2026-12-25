@@ -10,6 +10,7 @@ import { strToU8, zipSync } from "fflate";
 import { act, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AttachedFile } from "@/apps/wallet/components/attached-file";
 import { CodeSymbol } from "@/apps/wallet/components/code-symbol";
 import { ItemDetail } from "@/apps/wallet/components/item-detail";
 import { ItemForm } from "@/apps/wallet/components/item-form";
@@ -884,6 +885,27 @@ it("holds up a ticket's own code, never one made from its booking reference", as
   // A square code has nothing written under it; its text is for the reader only.
   expect(document.querySelector("figcaption")).toBeNull();
   expect(document.body.textContent).toContain("EX4Q8R");
+});
+it("says when the pod refuses an attachment in both views and still allows a retry", async () => {
+  const file = "https://pod.example/wallet/files/front";
+  const withFile = { ...passport, file };
+  const preview = vi.fn(async () => {
+    throw new Error("Preview failed", {
+      cause: Object.assign(new Error("private"), { status: 403 }),
+    });
+  });
+  state.repository.preview = preview;
+  await act(async () => root.render(<AttachedFile item={withFile} />));
+  expect(document.body.textContent).toContain("You don't have access");
+  expect(document.body.textContent).not.toContain("Check your connection");
+  await press("Try again");
+  expect(preview).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    root.render(<ShowMode item={withFile} close={vi.fn()} focusCard={vi.fn()} />),
+  );
+  expect(document.body.textContent).toContain("You don't have access");
+  await press("Try again");
+  expect(preview).toHaveBeenCalledTimes(4);
 });
 // UPC-A numbers are stored with a 0 before them, which is not on the card.
 it("gives a UPC-A number as the card prints it", async () => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 // Wallet as it opens at a till with no signal: the real page, provider and repository, over a pod
 // in memory that can be cut off.
@@ -207,6 +208,8 @@ it("forgets the cards when the pod says they may not be read", async () => {
   cut = { status: 403 };
   open();
   expect((await screen.findByRole("alert")).textContent).toContain("private storage");
+  expect(screen.getByRole("alert").textContent).toContain("You don't have access");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   expect(localStorage.getItem(KEY)).toBeNull();
   // The next time there is no signal, there is nothing to show and it says why.
   cleanup();
@@ -312,6 +315,7 @@ it("keeps the cards on the screen while the pod only has errors", async () => {
   cut = { status: 403 };
   await act(async () => pod.fetch(`${DEMO_ROOT}wallet/other.txt`, { method: "PUT", body: "y" }));
   await screen.findByRole("alert");
+  expect(screen.getByRole("alert").textContent).toContain("You don't have access");
   expect(screen.queryByRole("button", { name: "Alice's passport" })).toBeNull();
   expect(localStorage.getItem(KEY)).toBeNull();
 });

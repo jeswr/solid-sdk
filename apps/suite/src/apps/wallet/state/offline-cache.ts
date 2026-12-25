@@ -53,6 +53,8 @@ export type LoadFailure = "unreached" | "failing" | "answered";
 export interface LoadWatch {
   /** Whether nothing the load asked has been answered yet. */
   silent(): boolean;
+  /** Some privacy checks only return "not proven", even when the pod explicitly denied access. */
+  denied(): boolean;
   failure(error: unknown): LoadFailure;
 }
 
@@ -103,6 +105,7 @@ export class WalletCopy {
     unsent: 0,
     /** Refused by the pod. */
     refused: 0,
+    denied: 0,
     /** Answered with a server error. */
     faults: 0,
   };
@@ -175,7 +178,8 @@ export class WalletCopy {
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large.");
       const attachments =
         cards.items.some((item) => item.file) || this.read()?.items.some((item) => item.file);
-      this.storage?.setItem(this.key, text);
+      if (!this.storage) throw new Error("Storage is unavailable.");
+      this.storage.setItem(this.key, text);
       if (attachments) void this.files.sync(preview);
     } catch {
       // Some of the cards would look like all of them: keep none, and say so (`unsaved`).
@@ -222,6 +226,14 @@ export class WalletCopy {
       const gone = (status === 404 || status === 410) && url === this.folder;
       const reading = method === "GET" || method === "HEAD";
       const files = `${this.folder}files/`;
+      // A preview or credential read can overlap a list refresh. Its refusal applies only
+      // to that document. The folders themselves are checked when opening the wallet.
+      if (
+        reading &&
+        status === 403 &&
+        (this.holds(url) || url === files || url === `${this.folder}credentials/`)
+      )
+        this.seen.denied++;
       if (reading && url.startsWith(files) && [401, 403, 404, 410].includes(status)) {
         if (url === files) this.clear();
         else await this.files.forget(url);
@@ -240,6 +252,7 @@ export class WalletCopy {
     const since = (what: keyof typeof before) => this.seen[what] - before[what];
     return {
       silent: () => since("answered") === 0,
+      denied: () => since("denied") > 0,
       failure: (error) => {
         if (since("refused")) return "answered";
         if (this.options.offline() || (since("lost") && !since("answered"))) return "unreached";

@@ -115,7 +115,11 @@ export function ShowMode({
           )}
           {error && (
             <div role="alert" className="wallet-show-note">
-              <p>Couldn't open the attached file.</p>
+              <p>
+                {error === "forbidden"
+                  ? "You don't have access to the attached file."
+                  : "Couldn't open the attached file."}
+              </p>
               <Button variant="outline" onClick={retry}>
                 Try again
               </Button>
