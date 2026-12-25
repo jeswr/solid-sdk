@@ -19,7 +19,9 @@ import {
 } from "../lib/data/records";
 import { diaryDay, localZone } from "../lib/diary-time";
 import { clockLabel } from "../lib/format";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
+import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 export const SINGULAR = {
@@ -112,6 +114,7 @@ export function RecordSheet({
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [writing, setWriting] = useState(false);
   const form = useForm<RecordDraft>({
     resolver: resolverFor(kind, record?.date),
     defaultValues: record ?? {
@@ -166,18 +169,22 @@ export function RecordSheet({
       discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}
     >
       {(close) => (
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={writing || deleting}
           onSubmit={form.handleSubmit(async (values) => {
             setError("");
+            setWriting(true);
             try {
               await save(kind, values, record, operation);
               finish();
-            } catch {
+            } catch (cause) {
+              setWriting(false);
               setError(
-                record
-                  ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
-                  : "Couldn't save this record. Check your connection and try again.",
+                cause instanceof HealthPrivacyError
+                  ? cause.message
+                  : record
+                    ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
+                    : "Couldn't save this record. Check your connection and try again.",
               );
             }
           }, showTime)}
@@ -362,7 +369,7 @@ export function RecordSheet({
               {form.formState.isSubmitting ? "Saving…" : "Save record"}
             </Button>
           </div>
-        </form>
+        </HealthForm>
       )}
     </HealthSheet>
   );

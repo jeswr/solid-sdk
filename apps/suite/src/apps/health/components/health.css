@@ -446,7 +446,7 @@
 .hlt-form label {
   font-weight: 500;
 }
-.hlt-form .hlt-measurement-fields {
+.hlt-form .hlt-form-fields {
   display: contents;
 }
 .hlt-time-row {
@@ -1605,7 +1605,7 @@ section > .hlt-records {
   font-weight: 500;
   cursor: pointer;
 }
-.hlt-form fieldset label {
+.hlt-form fieldset:not(.hlt-form-fields) label {
   font-weight: 400;
 }
 .hlt-form input[type="checkbox"] {
@@ -1662,7 +1662,7 @@ section > .hlt-records {
   height: 104px;
 }
 .hlt-form > label:not(:first-child),
-.hlt-form .hlt-measurement-fields > label:not(:first-child),
+.hlt-form .hlt-form-fields > label:not(:first-child),
 .hlt-more-fields {
   margin-top: var(--space-2);
 }

@@ -7,6 +7,7 @@ import { GOAL_LIMITS, type Goals, type StoredGoals, validGoal } from "../lib/dat
 import { canonicalValue } from "../lib/data/metrics";
 import { type Units, units } from "../lib/display-units";
 import { durationText, measuredNumber, readingText, valueText, wholeNumber } from "../lib/format";
+import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 import { shown } from "./measurement-sheet";
 
@@ -143,8 +144,8 @@ export function GoalsSheet({
       }
     >
       {(close) => (
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={saving}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -258,7 +259,7 @@ export function GoalsSheet({
               {saving ? "Saving…" : "Save goals"}
             </Button>
           </div>
-        </form>
+        </HealthForm>
       )}
     </HealthSheet>
   );

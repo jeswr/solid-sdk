@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input, Textarea } from "@jeswr/suite-ui";
@@ -25,7 +26,9 @@ import { isToCome } from "../lib/diary-time";
 import { units } from "../lib/display-units";
 import { daysAgo, durationText, measuredNumber, wholeNumber } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { useHealth } from "../state/health-context";
+import { HealthForm } from "./health-form";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 const UNITS = { km: 1000, mi: 1609.344, m: 1 } as const;
@@ -175,15 +178,18 @@ export function WorkoutSheet({
               ? labelImportedWorkout(store, seen, draft)
               : editWorkout(store, seen, draft),
         `“${(ownName && name.trim()) || kind.label}” saved`,
+        true,
       );
       finish();
       return;
     } catch (error) {
       setFailure(
-        error instanceof WorkoutChangedError ||
-          (typeof error === "object" && error && "status" in error && error.status === 412)
-          ? "This workout changed somewhere else. Close this form and open it again to see it as it is now."
-          : "Couldn't save this workout. Check your connection and try again.",
+        error instanceof HealthPrivacyError
+          ? error.message
+          : error instanceof WorkoutChangedError ||
+              (typeof error === "object" && error && "status" in error && error.status === 412)
+            ? "This workout changed somewhere else. Close this form and open it again to see it as it is now."
+            : "Couldn't save this workout. Check your connection and try again.",
       );
     }
     setSaving(false);
@@ -203,8 +209,8 @@ export function WorkoutSheet({
       discard={seen ? "Discard your changes?" : "Discard this workout?"}
     >
       {(close) => (
-        <form
-          className="hlt-form"
+        <HealthForm
+          saving={saving}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -331,7 +337,7 @@ export function WorkoutSheet({
               {saving ? "Saving…" : asking ? "Save anyway" : "Save workout"}
             </Button>
           </div>
-        </form>
+        </HealthForm>
       )}
     </HealthSheet>
   );

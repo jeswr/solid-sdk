@@ -508,7 +508,7 @@ export function MeasurementSheet({
             }
           })}
         >
-          <fieldset className="hlt-measurement-fields" disabled={form.formState.isSubmitting}>
+          <fieldset className="hlt-form-fields" disabled={form.formState.isSubmitting}>
             {!editing && (
               <>
                 <label htmlFor="hlt-metric">Metric</label>

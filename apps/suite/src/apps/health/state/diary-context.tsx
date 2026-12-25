@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -22,6 +23,7 @@ import {
 } from "../lib/data/diary";
 import { diaryDay, diaryWeek } from "../lib/diary-time";
 import type { Range } from "../lib/model";
+import { HealthPrivacyError } from "../lib/model/privacy";
 import { DiaryModeProvider } from "./diary-mode-context";
 import { type AsyncState, useHealth } from "./health-context";
 
@@ -44,7 +46,7 @@ interface DiaryContextValue {
   edits: Edit[];
   busy: readonly string[];
   retry(): void;
-  save(draft: DiaryDraft, id: string, existing?: DiaryEntry): Promise<void>;
+  save(draft: DiaryDraft, id: string, existing?: DiaryEntry, from?: "sheet"): Promise<void>;
   remove(entry: DiaryEntry): Promise<void>;
 }
 const Context = createContext<DiaryContextValue | null>(null);
@@ -146,9 +148,10 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     draft: DiaryDraft,
     id: string,
     existing?: DiaryEntry,
-    undo = true,
-    restore = false,
+    from: "sheet" | "repeat" | "undo" | "restore" = "repeat",
   ) {
+    const undo = from === "sheet" || from === "repeat";
+    const restore = from === "restore";
     const filename = existing?.url.split("/").at(-1) ?? `${id}.ttl`;
     const url = restore
       ? (existing as DiaryEntry).url
@@ -164,17 +167,21 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
       generation: token,
     });
     try {
-      const saved = await mutate(async () => {
-        const saved = await (restore
-          ? diary.restore(existing as DiaryEntry)
-          : diary.save(draft, id, existing));
-        completed.current = token;
-        return saved;
-      });
+      const saved = await mutate(
+        async () => {
+          const saved = await (restore
+            ? diary.restore(existing as DiaryEntry)
+            : diary.save(draft, id, existing));
+          completed.current = token;
+          return saved;
+        },
+        undefined,
+        (error) => from === "sheet" && !(error instanceof HealthPrivacyError),
+      );
       setEdits((current) =>
         current.map((edit) => (edit.generation === token ? { ...edit, entry: saved } : edit)),
       );
-      const revert = existing ? () => persist(existing, id, saved, false) : () => remove(saved);
+      const revert = existing ? () => persist(existing, id, saved, "undo") : () => remove(saved);
       const toastId = toast.success(
         existing && undo ? "Diary entry updated" : "Diary entry saved",
         undo
@@ -215,7 +222,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
           action: {
             label: "Undo",
             onClick: undoable(() => {
-              void persist(entry, "restore", entry, false, true).catch(() => {});
+              void persist(entry, "restore", entry, "restore").catch(() => {});
             }),
           },
         }),
