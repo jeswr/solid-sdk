@@ -8,10 +8,10 @@ const url = "https://example.test/trips/reservations/one.ttl";
 const id = `${url}#it`;
 it("leaves out unreadable provider, status, date, and ticket terms in a connector booking", () => {
   const data = new Store(
-    entities.EventReservation.build(id, { tickets: [`${url}#without-details`] }),
+    entities.LodgingReservation.build(id, { tickets: [`${url}#without-details`] }),
   );
   const root = new TermWrapper(id, data, DataFactory);
-  for (const field of ["provider", "reservationStatus", "startDate"]) {
+  for (const field of ["provider", "reservationStatus", "checkinTime"]) {
     OptionalAs.object(root, SCHEMA + field, 45, (number, factory) =>
       factory.literal(
         String(number),
@@ -23,7 +23,7 @@ it("leaves out unreadable provider, status, date, and ticket terms in a connecto
     factory.namedNode(value),
   );
   const [read] = parseReservations(data, url);
-  expect(read?.kind).toBe("EventReservation");
+  expect(read?.kind).toBe("LodgingReservation");
   for (const key of ["provider", "status", "start", "modified", "tickets"] as const)
     expect(read?.[key]).toBeUndefined();
 });

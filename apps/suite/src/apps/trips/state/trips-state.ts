@@ -284,6 +284,8 @@ export function createTripsState(
   };
   /** A read of the pod that no change asked for. A change waits for it, and it for none. */
   let refreshing: Promise<void> | undefined;
+  // A request already sent outlives the component. Reopening waits for it even after disposal.
+  let writing = Promise.resolve();
   async function drain(next: Pending) {
     if (refreshing) await refreshing;
     let error: string | undefined;
@@ -331,14 +333,14 @@ export function createTripsState(
     if (next.settle) next.settle(unsaved);
     else if (unsaved) onLost(unsaved);
     const following = pending[0];
-    if (following) void drain(following);
+    if (following) await drain(following);
   }
   function enqueue(operation: Pending) {
     const start = !pending.length;
     pending.push(operation);
     if (start) onBusy(true);
     publish();
-    if (start) void drain(operation);
+    if (start) writing = drain(operation);
   }
   /** `opened` is the `version` of the trip that the person was shown when they began. */
   function edit(
@@ -477,6 +479,7 @@ export function createTripsState(
     trip: Trip,
     create: readonly Reservation[],
     link: readonly Reservation[],
+    exact = false,
   ): Promise<TripSnapshot> {
     const added: Reservation[] = [];
     try {
@@ -485,7 +488,7 @@ export function createTripsState(
           await (item.id.startsWith("pending:")
             ? store.addReservation(bookingInput(item))
             : // One that was deleted goes back where it was.
-              store.addReservation(bookingInput(item), item.id)),
+              store.addReservation(bookingInput(item), item.id, { exact })),
         );
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
@@ -540,7 +543,7 @@ export function createTripsState(
         const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!trip) throw missing(tripId, "Trip no longer exists");
         lost.before = withThese(snapshot);
-        return saveOn(snapshot, trip, create, link);
+        return saveOn(snapshot, trip, create, link, true);
       },
     });
   }
@@ -952,6 +955,7 @@ export function createTripsState(
   }
   return {
     getSnapshot: () => view,
+    finished: () => writing,
     resolveId: actual,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -984,7 +988,7 @@ export function createTripsState(
         apply: (snapshot) => ({ ...snapshot, trips: [...snapshot.trips, trip] }),
         persist: async (snapshot) => {
           lost.before = { ...snapshot, trips: [...snapshot.trips, trip] };
-          const saved = await store.saveTrip(trip);
+          const saved = await store.saveTrip(trip, { exact: !trip.id.startsWith("pending:") });
           moved(trip.id, saved.id);
           return { ...snapshot, trips: [...snapshot.trips, saved] };
         },

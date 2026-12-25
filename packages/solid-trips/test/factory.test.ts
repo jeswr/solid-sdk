@@ -244,6 +244,18 @@ it("only the explicit demo uses its local access rules when present", async () =
     expect(store.readers(url)).toEqual(NOBODY);
   }
   expect(checkOwnerOnly).toHaveBeenCalledOnce();
+  await store.initialise();
+  expect(setGrants).not.toHaveBeenCalled();
+  const friend = "https://reader.example/#me";
+  vi.mocked(checkOwnerOnly).mockResolvedValue({
+    private: false,
+    reasons: [{ subject: "agent", reason: "non-owner", modes: ["read", "write"] }],
+  });
+  vi.mocked(readAccessModes).mockResolvedValue({
+    resource: [{ agent: { type: "webid", id: friend }, modes: ["read", "write"] }],
+  } as Awaited<ReturnType<typeof readAccessModes>>);
+  await store.look([url]);
+  expect(store.readers(url)?.editors).toEqual([friend]);
   vi.mocked(checkOwnerOnly).mockRejectedValue(new Error("fixture"));
   await store.look([url]);
   expect(store.readers(url)).toEqual(NOBODY);

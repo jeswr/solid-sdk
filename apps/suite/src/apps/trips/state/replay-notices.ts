@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -15,6 +16,7 @@ export function tellReplayed(
   state: Target,
   signal: AbortSignal,
   report: () => void,
+  retry: () => void,
 ) {
   if (signal.aborted) return;
   const names = (ops: Replayed["gone"]) => [
@@ -25,10 +27,13 @@ export function tellReplayed(
       `Some changes you made offline couldn't be saved, because what they were about was deleted somewhere else: ${names(gone).join(", ")}.`,
       { duration: Number.POSITIVE_INFINITY },
     );
-  if (failed.length)
-    toast.error(
-      `Some changes you made offline aren't in your pod yet: ${names(failed).join(", ")}. They're still on this device, and Trips tries again when you next open it.`,
+  if (failed.length) {
+    const id = toast.error(
+      `Some changes you made offline aren't in your pod yet: ${names(failed).join(", ")}. They're still on this device.`,
+      { duration: Number.POSITIVE_INFINITY, action: { label: "Try again", onClick: retry } },
     );
+    signal.addEventListener("abort", () => toast.dismiss(id), { once: true });
+  }
   for (const op of both) {
     const what = aboutOf(op, state.getSnapshot());
     const settle = () => {
@@ -45,6 +50,7 @@ export function tellReplayed(
           onClick: () =>
             void send([op], state, signal, true).then((saved) => {
               if (saved) settle();
+              else if (!signal.aborted) retry();
             }),
         },
         cancel: { label: "Keep theirs", onClick: settle },

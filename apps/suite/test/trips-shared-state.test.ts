@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // What someone whom a trip's owner lets edit it can change, from their own account.
 import { NOBODY, type ReservationInput, readSharedTrip, type Trip } from "@jeswr/solid-trips";
@@ -51,7 +52,8 @@ it("changes fields, the packing list and bookings of their own, all at once on s
 });
 it("edits and removes only bookings kept in the trip, and can put one back", async () => {
   const { id, state, settled, stored } = await shared();
-  const [owners] = state.getSnapshot().reservations as [{ id: string }];
+  const [owners] = state.getSnapshot().reservations;
+  if (!owners) throw new Error("Expected a booking from the owner");
   expect(state.editable(owners)).toBe(false);
   state.removeBooking(owners.id)();
   expect(state.getSnapshot().saving).toBe(0);

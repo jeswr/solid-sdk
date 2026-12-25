@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -549,4 +550,39 @@ describe("saving the changes once the pod answers", () => {
     kept.readdress("mine", "theirs");
     expect(kept.read()?.now.trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
   });
+});
+
+it("keeps a new trip and its new bookings together if creating the trip is refused", async () => {
+  const kit = await tripsPod();
+  const fresh = addressed(
+    {
+      trips: [{ ...lisbon, reservations: ["pending:meal"] }],
+      reservations: [{ ...dinner, id: "pending:meal" }],
+    },
+    kit.session.storageUrl,
+  );
+  const kept = keptChanges(device, "k");
+  kept.add({ trips: [], reservations: [] }, fresh);
+  kit.wire.refuse = (method) =>
+    ["POST", "PUT"].includes(method) ? new Response(null, { status: 403 }) : undefined;
+  const result = await replay(kept, kit.state, never);
+  expect(result.failed.map((op) => op.kind)).toEqual(["new trip", "put"]);
+  expect(result.gone).toHaveLength(0);
+  expect(queued(kept.read())).toHaveLength(2);
+  kit.wire.refuse = undefined;
+  expect((await replay(kept, kit.state, never)).failed).toHaveLength(0);
+  expect(kit.booking("Marisol", fresh.trips[0]!.id)).toBeDefined();
+});
+it("keeps offline changes if a partial read misses the trip", async () => {
+  const kept = keptChanges(device, "k");
+  kept.add(base, withTrip({ notes: "Keep this" }));
+  const kit = await tripsPod();
+  const state = createTripsState(
+    kit.store,
+    { trips: [], reservations: [], incomplete: true },
+    vi.fn(),
+  );
+  const result = await replay(kept, state, never);
+  expect(result.failed).toHaveLength(1);
+  expect(kept.read()?.now.trips[0]?.notes).toBe("Keep this");
 });

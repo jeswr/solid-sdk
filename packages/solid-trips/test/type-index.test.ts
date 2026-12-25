@@ -1,11 +1,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+import { fetchRdf } from "@jeswr/fetch-rdf";
 import { checkOwnerOnly } from "@jeswr/pod-access";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { tripsTypeIndex } from "../src/type-index.js";
 
+vi.mock("@jeswr/fetch-rdf", { spy: true });
 vi.mock("@jeswr/pod-access", () => ({ checkOwnerOnly: vi.fn() }));
 vi.mock("@jeswr/pod-type-index", { spy: true });
 const root = "https://pod.example/",
@@ -213,4 +215,12 @@ it("treats an empty preferences file as having no private index", async () => {
   const { storage, verifyPrivateIndex } = await fixture(true);
   await storage.write(`${root}private/prefs`, "", { contentType: "text/turtle", ifMatch: "*" });
   await expect(verifyPrivateIndex()).rejects.toMatchObject({ missing: true });
+});
+
+it("supplies the default media type when the WebID read did not have one", async () => {
+  const { fetch } = await fixture();
+  const profile = owner.split("#")[0] as string;
+  const read = await fetchRdf(profile, { fetch });
+  vi.mocked(fetchRdf).mockResolvedValueOnce({ ...read, contentType: null });
+  expect((await indexStorage().head(profile)).contentType).toBe("text/turtle");
 });

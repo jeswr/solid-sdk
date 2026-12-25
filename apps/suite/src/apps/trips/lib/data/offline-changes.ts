@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Changes made to trips with no connection. What is kept is the trips as last read (`base`) and as
@@ -431,7 +432,7 @@ export function offlineStore(
 
 /** The part of the Trips state that saving the changes later needs. */
 export interface Target {
-  getSnapshot(): Records & { saving: number; error?: string | undefined };
+  getSnapshot(): TripSnapshot & { saving: number; error?: string | undefined };
   subscribe(listener: () => void): () => void;
   resolveId(id: string): string;
   edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>): void;
@@ -564,6 +565,17 @@ export async function replay(
     const [op] = ops;
     if (!op) break;
     const latest = state.getSnapshot();
+    // An incomplete list is no evidence of deletion. A booking also depends on its trip
+    // having been created. Keep the whole addition together after a refusal.
+    if (
+      latest.incomplete ||
+      latest.outdated ||
+      latest.notice?.skipped ||
+      result.failed.some((failed) => failed.kind === "new trip" && failed.id === op.id)
+    ) {
+      pass(result.failed, op);
+      continue;
+    }
     const elsewhere = savedElsewhere(op, base, latest);
     if (elsewhere) {
       passed.add(keyOf(op));

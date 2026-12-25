@@ -235,13 +235,13 @@ export function createTripsStore(ports: StorePorts) {
    * An empty document of its own. One that is put back gets the address it had, where the server
    * allows that, so that links to it lead to it again.
    */
-  async function blank(container: string, at?: string) {
+  async function blank(container: string, at?: string, exact = false) {
     if (at && storage.protocol === "solid" && childOf(container, at))
       try {
         return await storage.create(container, null, { contentType: "text/turtle", exactUrl: at });
       } catch (error) {
-        // Taken, or not for the client to choose.
-        if (!definiteRefusal(error)) throw error;
+        // Undo can use a new address. Retrying an offline creation must never make a second copy.
+        if (exact || !definiteRefusal(error)) throw error;
       }
     return storage.create(container, null, { contentType: "text/turtle" });
   }
@@ -580,13 +580,13 @@ export function createTripsStore(ports: StorePorts) {
    * Save a trip. One without a version is new; if it has an address in `trips/` it is one that was
    * deleted, and goes back there when nothing else has taken the address. It starts owner-only.
    */
-  async function saveTrip(trip: Trip): Promise<Trip> {
+  async function saveTrip(trip: Trip, { exact = false } = {}): Promise<Trip> {
     if (trip.etag === null) throw new Error("A version is required to edit this trip safely");
     const creating = !trip.etag;
     await requirePrivate(base);
     // An existing trip's own access policy may differ from its folder's (shared individually).
     if (!creating) await requireAsSeen(tripDocument(trip.id));
-    const created = creating ? await blank(base, documentOf(trip.id)) : undefined;
+    const created = creating ? await blank(base, documentOf(trip.id), exact) : undefined;
     const url = assertWithinPodScope(base, created?.url ?? documentOf(trip.id), {
       allowRoot: false,
     });
@@ -694,7 +694,7 @@ export function createTripsStore(ports: StorePorts) {
     else if ((await folder(base, "ticket-lists", Promise.resolve(false))) !== parent)
       throw new Error("The server chose another place for ticket lists");
     const created = await storage.create(parent, null, {
-      exactUrl: url,
+      ...(storage.protocol === "solid" ? { exactUrl: url } : { name: url.slice(parent.length) }),
       contentType: "text/turtle",
     });
     if (created.url !== url) throw new Error("The server chose another address for this list");
@@ -742,9 +742,13 @@ export function createTripsStore(ports: StorePorts) {
     }
   }
   /** Save a new booking, owner-only. `id` is where one that was deleted had been. */
-  async function addReservation(input: ReservationInput, id?: string): Promise<Reservation> {
+  async function addReservation(
+    input: ReservationInput,
+    id?: string,
+    { exact = false } = {},
+  ): Promise<Reservation> {
     await requirePrivate(manual);
-    const created = await blank(manual, id && documentOf(id));
+    const created = await blank(manual, id && documentOf(id), exact);
     const url = assertWithinPodScope(manual, created.url, { allowRoot: false });
     let cleanupTag = created.etagSource === "response" ? created.etag : null;
     try {

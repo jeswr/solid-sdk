@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -207,8 +208,8 @@ function Workspace() {
               {connection.disabled
                 ? "You can change them once you're connected."
                 : waiting
-                  ? "Saved on this device. It goes to your pod when you're back online."
-                  : "Changes you make are kept on this device and go to your pod when you're back online."}
+                  ? "Your changes are on this device. Trips will try to send them when you reconnect."
+                  : "You can make changes here. Trips will try to send them when you reconnect."}
             </p>
             <Button size="sm" variant="outline" onClick={retry}>
               Try again
@@ -217,7 +218,7 @@ function Workspace() {
         ) : (
           connection.disabled && (
             <p className="tr-notice" role="status">
-              You're offline. You can read your trips; wait until you're back online to change them.
+              You're offline. You can read your trips and make changes once you reconnect.
             </p>
           )
         )}
@@ -293,7 +294,11 @@ function Workspace() {
           </>
         )}
         <p className="tr-save" role="status" aria-live="polite">
-          {saving ? "Saving to your pod…" : (error ?? "")}
+          {saving
+            ? savedAt === undefined
+              ? "Saving to your pod…"
+              : "Saving on this device…"
+            : (error ?? "")}
         </p>
       </div>
       {!param && !editing && !importing && (

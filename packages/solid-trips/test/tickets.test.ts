@@ -408,3 +408,44 @@ it("compensates only its own new booking with its private ticket list", async ()
   await store.deleteReservation(saved);
   expect((await original.list(`${root}trips/ticket-lists/`)).items).toHaveLength(0);
 });
+
+it("keeps tickets on a server which assigns names from a hint", async () => {
+  const storage = createMemoryStorage({ protocol: "lws", root });
+  const store = createTripsStore({
+    storage,
+    protect: async () => {},
+    index: { register: async () => {}, findAll: async () => new Map() },
+  });
+  await store.initialise();
+  const ticket = await store.addTicket(file());
+  const saved = await store.addReservation({ ...flight, tickets: [ticket] });
+  expect((await store.load()).reservations[0]).toMatchObject({ id: saved.id, tickets: [ticket] });
+});
+it("does not make a second file when replaying a creation at a taken address", async () => {
+  const { store } = await fixture();
+  const trip = {
+    name: "Paris",
+    startDate: "2027-06-01",
+    endDate: "2027-06-04",
+    id: `${root}trips/only.ttl#it`,
+    reservations: [],
+  };
+  const booking = `${root}trips/reservations/first.ttl#it`;
+  await store.saveTrip(trip, { exact: true });
+  await store.addReservation(flight, booking, { exact: true });
+  await expect(store.saveTrip(trip, { exact: true })).rejects.toMatchObject({ status: 412 });
+  await expect(store.addReservation(flight, booking, { exact: true })).rejects.toMatchObject({
+    status: 412,
+  });
+  const after = await store.load();
+  expect(after.trips).toHaveLength(1);
+  expect(after.reservations).toHaveLength(1);
+});
+
+it("retires a spare when a different booking has no tickets at all", async () => {
+  const { store, original } = await fixture();
+  const ticket = await store.addTicket(file());
+  await store.addReservation(flight);
+  expect(await store.removeUnusedTickets([ticket.url])).toEqual([ticket.url]);
+  await expect(original.head(ticket.url)).rejects.toMatchObject({ code: "not-found" });
+});

@@ -570,12 +570,19 @@ it("counts a resource outside its folder and an empty or unversioned document as
   const list = original.list;
   storage.list = async (...args) => {
     const page = await list(...args);
-    if (args[0].endsWith("/reservations/"))
-      page.items.push({ ...page.items[0]!, url: `${root}elsewhere` });
+    const first = page.items[0];
+    if (args[0].endsWith("/reservations/") && first)
+      return { ...page, items: [...page.items, { ...first, url: `${root}elsewhere` }] };
     return page;
   };
   storage.read = async (...args) => ({ ...(await original.read(...args)), body: null, etag: null });
   const found = await store.load();
   expect(found.reservations.some((r) => r.id === saved.id)).toBe(false);
   expect(found.notice?.skipped).toBe(2);
+});
+
+it("reports a failed index lookup instead of treating a rejected scan as empty", async () => {
+  const { index, store } = await fixture();
+  index.findAll.mockRejectedValue(new Error("index unavailable"));
+  await expect(store.scan([])).rejects.toThrow("index unavailable");
 });

@@ -410,7 +410,9 @@ it("keeps nothing on the device when Offline is turned off in Settings", async (
 it("keeps upcoming tickets for the right account, opens them offline and clears copies when switched off", async ({
   onTestFinished,
 }) => {
-  onTestFinished(() => vi.unstubAllGlobals());
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
     "fake-indexeddb",
   ) as { IDBFactory: new () => IDBFactory };
@@ -470,4 +472,76 @@ it("keeps upcoming tickets for the right account, opens them offline and clears 
       false,
     ),
   );
+});
+
+it("waits for an earlier save to finish before reopening and never adds the trip twice", async () => {
+  const created = {
+    ...trip,
+    id: "https://ana.example/trips/new.ttl#it",
+    created: "2027-01-01T08:00:00.000Z",
+    name: "Dover",
+    reservations: [],
+  };
+  const empty = { trips: [], reservations: [] };
+  localStorage.setItem(
+    changes,
+    JSON.stringify({ base: empty, now: { trips: [created], reservations: [] }, at: 1 }),
+  );
+  const gate = Promise.withResolvers<void>();
+  let stored = false;
+  const save = vi.fn(async () => {
+    await gate.promise;
+    stored = true;
+    return { ...created, etag: "1" };
+  });
+  vi.mocked(openTrips).mockImplementation(async () => {
+    const live = opened();
+    return {
+      ...live,
+      snapshot: { ...empty, trips: stored ? [{ ...created, etag: "1" }] : [] },
+      store: { ...live.store, saveTrip: save },
+    };
+  });
+  await show();
+  expect(save).toHaveBeenCalledOnce();
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await show();
+  expect(save).toHaveBeenCalledOnce();
+  expect(openTrips).toHaveBeenCalledOnce();
+  await act(async () => gate.resolve());
+  expect(text()).toEqual("Dover live edit");
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(save).toHaveBeenCalledOnce();
+});
+it("retries a refused offline change from the notice without leaving Trips", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Rename");
+  const live = opened();
+  vi.mocked(live.store.saveTrip).mockRejectedValueOnce(new Error("No"));
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await setConnection("online");
+  const offer = toasts.error.mock.calls.find(([message]) =>
+    message.includes("aren't in your pod yet"),
+  );
+  expect(offer?.[1]?.action?.label).toBe("Try again");
+  expect(localStorage.getItem(changes)).toContain("Faro");
+  await act(async () => offer?.[1].action.onClick());
+  expect(localStorage.getItem(changes)).toBeNull();
+  expect(live.store.saveTrip).toHaveBeenCalledTimes(2);
+  expect(text()).toBe("Faro live edit");
+});
+it("tries again when a lost connection comes back without a browser offline event", async () => {
+  const live = opened();
+  vi.mocked(live.store.saveTrip).mockRejectedValueOnce(gone);
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await show();
+  await press("Rename");
+  expect(text()).toBe("Faro saved edit");
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(text()).toBe("Faro live edit");
+  expect(localStorage.getItem(changes)).toBeNull();
 });

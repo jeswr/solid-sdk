@@ -154,6 +154,20 @@ export function TripsProvider({
     save();
     return state.subscribe(save);
   }, [ready, session, copyable, keep, key]);
+  // A failed request can be the only indication of an outage. Browsers need not send an
+  // offline event for it. Try again here when connectivity returns or this tab is revisited.
+  useEffect(() => {
+    if (ready?.savedAt === undefined || connection !== "online") return;
+    const back = () => retry();
+    const timer = window.setTimeout(back, Math.min(120_000, 30_000 * (attempt + 1)));
+    window.addEventListener("online", back);
+    window.addEventListener("focus", back);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [ready, connection, retry, attempt]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries opening this session.
   useEffect(() => {
     let active = true;
@@ -162,46 +176,66 @@ export function TripsProvider({
     // A copy on screen stays there until the pod has answered.
     setReady((now) => (now?.savedAt !== undefined && now.session === session ? now : undefined));
     setFailed(false);
-    void openTrips(session).then(
-      ({ store, snapshot }) => {
-        if (!active) return;
-        const waiting = copyable ? changes.read() : undefined;
-        state = createTripsState(
-          store,
-          snapshot,
-          (message) => toast.error(message),
-          askWhileSaving(),
-          (unsaved) => reportUnsaved(session, unsaved),
-          tripAccess(session),
-          {
-            seen: waiting?.base,
-            keepUnsent: (confirmed, now) => {
-              if (!keeps.current) return false;
-              const after = addressed(now, session.storageUrl);
-              if (!changes.add(confirmed, after)) return false;
-              report();
-              stop.abort();
-              state?.dispose();
-              showKept(after, Date.now());
-              return true;
+    const open = async () => {
+      if (!active) return;
+      await openTrips(session).then(
+        async ({ store, snapshot }) => {
+          if (!active) return;
+          const waiting = copyable ? changes.read() : undefined;
+          state = createTripsState(
+            store,
+            snapshot,
+            (message) => toast.error(message),
+            askWhileSaving(),
+            (unsaved) => reportUnsaved(session, unsaved),
+            tripAccess(session),
+            {
+              seen: waiting?.base,
+              keepUnsent: (confirmed, now) => {
+                if (!keeps.current) return false;
+                const after = addressed(now, session.storageUrl);
+                if (!changes.add(confirmed, after)) return false;
+                report();
+                stop.abort();
+                state?.dispose();
+                showKept(after, Date.now());
+                return true;
+              },
             },
-          },
-        );
-        setReady({ state, store, session, retry });
-        if (waiting) void saveKept(changes, state, stop.signal, report);
-      },
-      (cause) => {
-        if (!active) return;
-        const saved = copyable && unreachable(cause) ? recallTrips(device, key) : undefined;
-        if (!saved) {
-          setReady(undefined);
-          return setFailed(true);
-        }
-        // One that is shown already has the changes made since.
-        if (shown.current?.savedAt !== undefined && shown.current.session === session) return;
-        showKept(over(changes.read(), saved.snapshot), saved.at);
-      },
-    );
+          );
+          setReady({ state, store, session, retry });
+          if (waiting) {
+            const live = state;
+            const stopReporting = live.subscribe(report);
+            try {
+              const result = await replay(changes, live, stop.signal);
+              if (active) tellReplayed(result, changes, live, stop.signal, report, retry);
+            } finally {
+              stopReporting();
+              // An abort stops new requests. The current save may still reach the pod.
+              await live.finished();
+              if (active) report();
+            }
+          }
+        },
+        (cause) => {
+          if (!active) return;
+          const saved = copyable && unreachable(cause) ? recallTrips(device, key) : undefined;
+          if (!saved) {
+            setReady(undefined);
+            return setFailed(true);
+          }
+          // One that is shown already has the changes made since.
+          if (shown.current?.savedAt !== undefined && shown.current.session === session) return;
+          showKept(over(changes.read(), saved.snapshot), saved.at);
+        },
+      );
+    };
+    // Take the lock before reading, so even a reopen in another tab sees the previous write.
+    const load = copyable && changes.read() ? inOrder(key, open) : open();
+    void load.catch(() => {
+      if (active) setFailed(true);
+    });
     return () => {
       active = false;
       stop.abort();
@@ -282,25 +316,23 @@ export function TripsProvider({
     fallback(failed, retry)
   );
 }
-/** Saves the changes kept here, in one tab at a time, and tells what the person should know. */
-async function saveKept(
-  changes: KeptChanges,
-  state: TripsState,
-  signal: AbortSignal,
-  report: () => void,
-) {
-  const run = async () => {
-    const stop = state.subscribe(report);
-    try {
-      tellReplayed(await replay(changes, state, signal), changes, state, signal, report);
-    } finally {
-      stop();
-      report();
-    }
-  };
-  const { locks } = navigator;
-  if (locks) await locks.request("suite-trips-changes", run);
-  else await run();
+/** One writer per account, including browsers without Web Locks in the same tab. */
+const turns = new Map<string, Promise<void>>();
+async function inOrder(key: string, open: () => Promise<void>) {
+  const turn = (turns.get(key) ?? Promise.resolve()).then(() => {
+    const { locks } = navigator;
+    return locks ? locks.request(`suite-trips-changes:${key}`, open) : open();
+  });
+  turns.set(
+    key,
+    turn.catch(() => {}),
+  );
+  const current = turns.get(key);
+  try {
+    await turn;
+  } finally {
+    if (turns.get(key) === current) turns.delete(key);
+  }
 }
 /** Lets the forms and lists of Trips change a trip that is in someone else's pod. */
 export function SharedTripProvider({
