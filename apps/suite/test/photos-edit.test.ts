@@ -87,6 +87,15 @@ describe("straightening", () => {
       expect(least).toBeLessThan(1e-6);
     }
   });
+  it("saves a square as a square, whatever a division leaves over", () => {
+    // A square of a photo of 96 by 64 was once saved as 63 by 64.
+    for (let width = 1; width < 400; width += 1) {
+      const photo = { width, height: 64 };
+      const side = Math.min(width, 64);
+      const crop = shapeCrop(photo, 1);
+      expect(outputSize(photo, { ...UNEDITED, crop })).toEqual({ width: side, height: side });
+    }
+  });
   it("saves no more pixels than the photo has there", () => {
     const { width, height } = outputSize(PHOTO, change({ angle: 10 }));
     expect(width).toBeLessThan(400);

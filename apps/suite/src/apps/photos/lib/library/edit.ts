@@ -135,10 +135,9 @@ export function outputSize(photo: Size, edit: Edit): Size {
   const width = (right - left) * frame.width * kept;
   const height = (bottom - top) * frame.height * kept;
   const scale = Math.min(1, Math.sqrt(MOST_PIXELS / (width * height)));
-  return {
-    width: Math.max(1, Math.floor(width * scale)),
-    height: Math.max(1, Math.floor(height * scale)),
-  };
+  // A side that a division leaves a hair short of a whole pixel still has that pixel.
+  const whole = (side: number) => Math.max(1, Math.floor(side * scale + 1e-6));
+  return { width: whole(width), height: whole(height) };
 }
 /** The canvas transform that draws the photo, by its own pixels, into a canvas of `output`. */
 export function drawMatrix(
