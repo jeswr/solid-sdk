@@ -556,7 +556,8 @@ it("preserves a definite scope refusal and handles an older server naming the Tr
 it("keeps changed bookings distinct when two edits reach the same millisecond", async () => {
   const { store } = await fixture();
   const added = await store.addReservation({ ...input, modified: "2026-10-05T09:00:00.000Z" });
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(added.modified!));
+  expect(added.modified).toBe("2026-10-05T09:00:00.000Z");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-05T09:00:00.000Z"));
   try {
     const edited = await store.updateReservation(added, { ...input, title: "Changed" });
     expect(edited.modified).toBe("2026-10-05T09:00:00.001Z");

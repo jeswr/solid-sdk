@@ -374,7 +374,8 @@ it("blocks sharing an incomplete or unversioned older document and leaves extra 
     exactUrl: url,
     contentType: "text/turtle",
   });
-  const booking = (await store.load()).reservations[0]!;
+  const [booking] = (await store.load()).reservations;
+  if (!booking) throw new Error("Expected the booking to be readable");
   for (const etag of [null, 'W/"1"']) {
     storage.read = async (at, options) => ({ ...(await original.read(at, options)), etag });
     await expect(store.prepareBookingShare(booking)).rejects.toThrow("changed");
@@ -383,7 +384,7 @@ it("blocks sharing an incomplete or unversioned older document and leaves extra 
   const write = async (text: string) =>
     original.write(url, text, {
       contentType: "text/turtle",
-      ifMatch: (await original.head(url)).etag!,
+      ifMatch: (await original.head(url)).etag as string,
     });
   const extra = await serializeReservation(`${root}trips/reservations/foreign.ttl`, flight);
   for (const text of [body + extra, extra, ""]) {

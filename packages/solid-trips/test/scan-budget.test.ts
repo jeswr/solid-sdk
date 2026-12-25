@@ -219,7 +219,7 @@ it("still returns the trip if checking its readers times out", async () => {
   const made = signals();
   const { store } = await fixture(async (url, folder, created) => {
     if (!folder && !created && url.startsWith(`${root}trips/`)) {
-      setTimeout(()=>made.at(-1)?.abort(),0);
+      setTimeout(() => made.at(-1)?.abort(), 0);
       await never();
     }
   });
