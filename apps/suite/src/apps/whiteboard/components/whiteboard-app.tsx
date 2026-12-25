@@ -486,6 +486,7 @@ function Boards({ session }: { session: PodSession }) {
         // Resume new boards retained during an interrupted create, before merging the listing.
         for (const [id, draft] of dirty.current) {
           if (draft.descriptor || creating.current.has(id)) continue;
+          early.current.delete(id);
           creating.current.add(id);
           try {
             await send(id, draft.title, draft.scene, repo);
@@ -660,14 +661,30 @@ function Boards({ session }: { session: PodSession }) {
     retain(optimistic, true);
     if (open) show(id);
     if (!repository) {
-      toast("Board kept in this browser. Reconnect to save it to your pod.");
+      early.current.add(id);
+      if (boot === "error") toast("Board kept in this browser. Reconnect to save it to your pod.");
       return;
     }
+    sendNew(id, title, scene, repository);
+  };
+  const sendNew = (id: string, title: string, scene: Scene, pod: WhiteboardRepository) => {
     creating.current.add(id);
-    void task(() => send(id, title, scene, repository))
+    void task(() => send(id, title, scene, pod))
       .catch(() => {})
       .finally(() => creating.current.delete(id));
   };
+  /** Boards made before the pod was open, which nothing has sent yet. */
+  const early = useRef(new Set<string>());
+  // Opening the pod sends those it finds. One made just after it looked would wait for a reload.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the pod opening matters.
+  useEffect(() => {
+    if (!repository) return;
+    for (const id of early.current) {
+      const draft = dirty.current.get(id);
+      if (draft && !creating.current.has(id)) sendNew(id, draft.title, draft.scene, repository);
+    }
+    early.current.clear();
+  }, [repository]);
   /** Copies a person's own version, saying so when some of its pictures are lost. */
   const copy = (from: Board, title: string, drawn: Scene) => {
     const scene = fillPictures(drawn, recovered.current.get(from.id) ?? {});
