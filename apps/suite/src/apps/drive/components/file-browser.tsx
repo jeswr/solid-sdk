@@ -69,6 +69,7 @@ import { type DocumentApp, type DriveItem, nameOf, parentOf } from "../lib/clien
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
 import { appHref, appName, documentNoun } from "../lib/documents/documents";
+import { isShortcut } from "../lib/files/paths";
 import type { Excerpt } from "../lib/find/match";
 import {
   createSelection,
@@ -391,7 +392,18 @@ export function FileBrowser(props: FileBrowserProps) {
   const rows = useMemo(() => sections.flatMap((section) => section.items), [sections]);
   // Section order is the row order for selection ranges and arrow keys. A file that is still being
   // uploaded can't be opened, selected or acted on, so it is shown but isn't one of these.
-  const visible = useMemo(() => rows.filter((item) => !arriving.has(item.url)), [rows, arriving]);
+  // A document renamed a moment ago goes by the name that its row shows.
+  const named = useCallback(
+    (item: BrowserItem) => {
+      const name = item.app || isShortcut(item.url) ? saving.get(item.url) : undefined;
+      return name === undefined ? item : { ...item, name };
+    },
+    [saving],
+  );
+  const visible = useMemo(
+    () => rows.filter((item) => !arriving.has(item.url)).map(named),
+    [rows, arriving, named],
+  );
   const ids = useMemo(() => visible.map((item) => item.url), [visible]);
   const selection = useMemo(
     () => reconcileSelection(storedSelection, ids, previousIds.current),
@@ -591,7 +603,9 @@ export function FileBrowser(props: FileBrowserProps) {
         return Boolean(url);
       })
       // The listing still says the old title until it has been read again.
-      .then((done) => (done && item.app ? listedAs(item.url, name) : undefined))
+      .then((done) =>
+        done && (item.app || isShortcut(item.url)) ? listedAs(item.url, name) : undefined,
+      )
       .finally(() =>
         setSaving((current) => new Map([...current].filter(([url]) => url !== item.url))),
       );
@@ -637,8 +651,8 @@ export function FileBrowser(props: FileBrowserProps) {
   const writableFolder = folderToFill;
 
   const targetsFor = useCallback(
-    (item: BrowserItem) => (selection.selected.includes(item.url) ? selected : [item]),
-    [selection.selected, selected],
+    (item: BrowserItem) => (selection.selected.includes(item.url) ? selected : [named(item)]),
+    [selection.selected, selected, named],
   );
 
   // Menu content is portalled but React events still bubble through the row:
