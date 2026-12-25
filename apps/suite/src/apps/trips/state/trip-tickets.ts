@@ -55,7 +55,7 @@ export function createTripTickets({ store, copies, keep, spare, now = () => new 
       if (left.length) spare?.note(left, now().getTime());
       named = next;
       if (!copies || !keep) return;
-      const needed = neededTickets(last, now()).filter(store.ownsTicket);
+      const needed = neededTickets(last, now()).filter((url) => store.ownsTicket(url));
       keeping = keeping.then(() => copies.keep(needed, read)).catch(() => {});
     },
     /** Deletes the files that have been on no booking for long enough. */

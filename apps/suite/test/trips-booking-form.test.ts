@@ -324,3 +324,12 @@ describe("what a booking costs, notes and plans without a date", () => {
     expect(draftOf(idea, trip, true).undated).toBe(false);
   });
 });
+it("keeps the tickets of a booking, and takes off those that were removed", () => {
+  const dates = { startDate: "2027-01-08", endDate: "2027-01-11" };
+  const tickets = [{ name: "Seat", url: "https://pod.example/trips/tickets/a.pdf" }];
+  const original = { kind: "EventReservation" as const, title: "Concert", tickets };
+  const draft = draftOf(original, dates);
+  expect(bookingOf(draft, dates, original)).toMatchObject({ booking: { tickets } });
+  const without = bookingOf({ ...draft, tickets: [] }, dates, original);
+  expect("booking" in without && without.booking.tickets).toBeUndefined();
+});
