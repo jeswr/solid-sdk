@@ -76,6 +76,12 @@ function createStore(session: PodSession): SharedInboxStore {
     };
   };
 
+  /**
+   * The demo is made in the browser before its first answer, which on a slow device takes longer
+   * than the reader waits for one. A pod that can't be opened fails in the read itself.
+   */
+  const opening = session.mode === "demo" ? session.made : undefined;
+
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
     const controller = new AbortController();
@@ -89,13 +95,15 @@ function createStore(session: PodSession): SharedInboxStore {
           : controller.signal;
         return fetchImpl(input, { ...init, signal });
       };
-    const promise = readSharedInbox({
-      webId: session.webId,
-      storageUrl: session.storageUrl,
-      fetch: transport(session.fetch),
-      ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
-      signal: controller.signal,
-    })
+    const start = () =>
+      readSharedInbox({
+        webId: session.webId,
+        storageUrl: session.storageUrl,
+        fetch: transport(session.fetch),
+        ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
+        signal: controller.signal,
+      });
+    const promise = (opening ? opening().then(start, start) : start())
       .then(withoutBlocked)
       .catch((): SharedInboxRead => ({ status: "failed", reason: "network" }))
       .then((read) => {

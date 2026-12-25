@@ -26,6 +26,8 @@ interface SessionAccount {
 
 export interface DemoPodSession extends SessionAccount {
   readonly mode: "demo";
+  /** Settles once the demo has been made in this browser, which its first answer waits for. */
+  made?(): Promise<unknown>;
   reset(): Promise<void>;
 }
 
