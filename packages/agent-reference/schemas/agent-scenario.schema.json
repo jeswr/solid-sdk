@@ -8445,14 +8445,6 @@
                 "items": {
                   "type": "object",
                   "properties": {
-                    "amount": {
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "id": {
                       "type": "string",
                       "minLength": 3,
@@ -8464,13 +8456,21 @@
                       "minLength": 3,
                       "maxLength": 512,
                       "pattern": "^[a-z][a-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]+$"
+                    },
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "currency": {
+                      "type": "string",
+                      "pattern": "^[A-Z]{3}$"
                     }
                   },
                   "required": [
-                    "amount",
-                    "currency",
                     "id",
-                    "provider"
+                    "provider",
+                    "amount",
+                    "currency"
                   ],
                   "additionalProperties": false,
                   "oneOf": [

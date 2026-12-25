@@ -422,6 +422,53 @@ function required<T>(value: T | undefined | null): T {
   return value;
 }
 
+it("never signs a rounded-up hold when minor units are safe but major units would round", async () => {
+  const f = await fixture();
+  required(f.definition.reservations[0]).amount = 90071992547409.86;
+  required(f.definition.reservations[1]).amount = 0.01;
+  required(f.definition.budget).amount = 90071992547409.88;
+  f.definition.conditions = [
+    {
+      kind: "funds.held",
+      source: "urn:coordinator",
+      subject: "urn:asset",
+      equals: { value: true, amount: 90071992547409.88, currency: "GBP", plan: "urn:plan" },
+    },
+  ];
+  const service = new LocalAgreementCoordinator(f.options);
+  await service.request(await f.request(2, "hold"));
+  for (let i = 0; i < 3; i++) await service.request(await f.request(i, "accept"));
+  expect(await service.request(await f.request(2, "complete"))).toMatchObject({ ok: false });
+  expect(service.state().status).toBe("void");
+  const statements = f.options.ledger
+    .entries()
+    .filter((entry) => entry.record.type === "escrow-hold-statement");
+  for (const entry of statements) expect(entry.record.statement).not.toMatchObject({ value: true });
+});
+
+it("only its current holds can meet the coordinator's own balance condition", async () => {
+  const f = await fixture();
+  await f.prepare();
+  const other = await f.service["fundsHeldStatement"]();
+  // A different plan with the same coordinator, asset and purpose has held less money.
+  f.definition.id = "urn:plan:new";
+  f.definition.conditions = [
+    {
+      kind: "funds.held",
+      source: "urn:coordinator",
+      subject: "urn:asset",
+      equals: { value: true, amount: 500, currency: "GBP" },
+    },
+  ];
+  required(f.definition.reservations[1]).amount = 199;
+  const service = new LocalAgreementCoordinator(f.options);
+  await service.request(await f.request(2, "hold"));
+  for (let i = 0; i < 3; i++) await service.request(await f.request(i, "accept"));
+  const result = await service.request(await f.request(2, "complete", { evidence: [other] }));
+  expect(result).toMatchObject({ ok: false, reason: "evidence-missing" });
+  expect(Object.values(service.state().holds)).toEqual(["released", "released"]);
+});
+
 it("admits a register-signed funds-held condition from the actual durable hold balance", async () => {
   for (const amount of [500, 501]) {
     const f = await fixture();

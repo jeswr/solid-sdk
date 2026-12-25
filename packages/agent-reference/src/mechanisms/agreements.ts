@@ -24,15 +24,16 @@ const scales = {
     },
   })),
 };
-const money = z
-  .strictObject({
-    amount: z.number().nonnegative(),
-    currency: z.string().regex(/^[A-Z]{3}$/),
-  })
-  .refine((value) => minorUnits(value.amount, value.currency) !== undefined, {
-    message: "Expected whole minor units of the stated currency",
-    path: ["amount"],
-  });
+const money = {
+  amount: z.number().nonnegative(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+};
+const wholeUnits = ({ amount, currency }: { amount: number; currency: string }) =>
+  minorUnits(amount, currency) !== undefined;
+const unitError = {
+  message: "Expected whole minor units of the stated currency",
+  path: ["amount"],
+};
 
 export const agreementDefinitionSchema = z.strictObject({
   id,
@@ -57,8 +58,16 @@ export const agreementDefinitionSchema = z.strictObject({
       }),
     )
     .default([]),
-  reservations: z.array(money.safeExtend({ id, provider: id }).meta(scales)).default([]),
-  budget: money.meta(scales).optional(),
+  // Loading preserves the field order hashed by the scenario migration guard.
+  reservations: z
+    .array(
+      z
+        .strictObject({ id, provider: id, ...money })
+        .refine(wholeUnits, unitError)
+        .meta(scales),
+    )
+    .default([]),
+  budget: z.strictObject(money).refine(wholeUnits, unitError).meta(scales).optional(),
 });
 export type AgreementDefinition = z.infer<typeof agreementDefinitionSchema>;
 function validDefinition(d: AgreementDefinition): boolean {
@@ -235,12 +244,17 @@ export class LocalAgreementCoordinator {
       return this.answer(gate, prior);
     }
     if (r.party !== d.coordinator) return gate.fail("not-authorised");
-    const conditionEvidence = [...r.evidence];
-    if (d.conditions.some((c) => c.kind === "funds.held" && c.source === d.coordinator))
-      conditionEvidence.push(await this.fundsHeldStatement());
+    // A proof signed by this register could refer to an older balance or another plan.
+    // For its own holds the register can attest the current balance directly.
+    let balance: string[] | undefined;
     for (const c of d.conditions) {
+      let proofs = r.evidence;
+      if (c.kind === "funds.held" && c.source === d.coordinator) {
+        balance ??= [await this.fundsHeldStatement()];
+        proofs = balance;
+      }
       let met = false;
-      for (const evidence of conditionEvidence) {
+      for (const evidence of proofs) {
         const checked = await gate.verify(evidence, TYP.statement, claimSchema, "issuer");
         const claim = checked.payload;
         if (!claim || checked.signer?.subject !== claim.issuer) continue;
@@ -317,10 +331,12 @@ export class LocalAgreementCoordinator {
       state = this.state();
     const currency = d.reservations[0]?.currency ?? d.budget?.currency ?? "GBP";
     const total = reservedMinor(d);
+    const amount = majorUnits(total, currency);
     const held =
       state.status === "pending" &&
       d.reservations.length > 0 &&
       Number.isSafeInteger(total) &&
+      minorUnits(amount, currency) === total &&
       d.reservations.every((h) => h.currency === currency && state.holds[h.id] === "held");
     const id = `urn:funds-held:${digestOf(d.id).slice(8)}`;
     const statement = {
@@ -331,7 +347,7 @@ export class LocalAgreementCoordinator {
       method: "recorded-by-authority",
       asOf: this.options.now(),
       value: held,
-      amount: held ? majorUnits(total, currency) : 0,
+      amount: held ? amount : 0,
       currency,
       plan: d.id,
       terms: {
