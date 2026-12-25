@@ -170,7 +170,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     setTyped(undefined);
   }, [sought, forget]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another page is the trigger.
-  useEffect(forget, [pathname]);
+  useEffect(() => {
+    forget();
+    following.current = undefined;
+  }, [pathname]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
   /** The best match of the search in the list, once it is shown. */
@@ -189,7 +192,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
    * pauses while typing it: the address follows the typing, and Enter ends it.
    */
   const searchFor = (text: string, typing: boolean) => {
-    const same = following.current !== undefined && following.current === sought;
+    const same = following.current !== undefined && following.current === written.current;
     const href = pathname + withQuery(text);
     following.current = typing ? text.trim() : undefined;
     if (href === pathname + window.location.search) return;

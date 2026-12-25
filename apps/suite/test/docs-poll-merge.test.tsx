@@ -206,7 +206,11 @@ it("speaks of saving only when it stops and when it is well again", () => {
   // One that lasts is told.
   view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
   view.rerender(at(retrying));
-  act(() => vi.advanceTimersByTime(5000));
+  act(() => vi.advanceTimersByTime(4000));
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  view.rerender(at(retrying));
+  expect(news()).toBe("You're offline");
+  act(() => vi.advanceTimersByTime(1000));
   expect(news()).toBe("Couldn't save. Trying again");
   view.rerender(at({ state: "saved" }));
   expect(news()).toBe("Saved to your pod");

@@ -26,17 +26,24 @@ export function SaveIndicator({
 }) {
   const [announcement, setAnnouncement] = useState("");
   const trouble = useRef<"failed" | "offline" | undefined>(undefined);
+  /** When saving first failed after the connection came back. */
+  const failing = useRef<number>(undefined);
   const failed = state === "failed" || state === "retrying";
   // Without the age of the save, which changes by itself.
   const words = status.split(" · ")[0] as string;
   useEffect(() => {
     // A device says it is online a moment before it is, so the first save may fail. Only a failure
-    // that lasts is news.
+    // that lasts is news. Every attempt in between says "saving" again.
+    if (offline || state === "saved") failing.current = undefined;
     if (state === "retrying" && !offline && trouble.current === "offline") {
-      const lasts = setTimeout(() => {
-        trouble.current = "failed";
-        setAnnouncement(words);
-      }, 5000);
+      failing.current ??= Date.now();
+      const lasts = setTimeout(
+        () => {
+          trouble.current = "failed";
+          setAnnouncement(words);
+        },
+        failing.current + 5000 - Date.now(),
+      );
       return () => clearTimeout(lasts);
     }
     if (failed) {
