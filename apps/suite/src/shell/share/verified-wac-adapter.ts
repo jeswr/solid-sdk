@@ -116,20 +116,15 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
    */
   private async ownerOnly(url: string): Promise<boolean> {
     const { mode, storageUrl, webId } = this.session;
-    if (mode !== "demo")
-      try {
-        await verifyPrivateIndexAccess(url, webId, storageUrl, this.http);
-        return true;
-      } catch {
-        // Told apart below, or refused.
-      }
-    if (await ensurePrivateTasksAccess({ ...this.session, fetch: this.http }, url, webId))
-      return true;
-    if (mode !== "demo") return false;
-    return verifyPrivateIndexAccess(url, webId, storageUrl, this.http).then(
-      () => true,
-      () => false,
-    );
+    const nearest = () =>
+      verifyPrivateIndexAccess(url, webId, storageUrl, this.http).then(
+        () => true,
+        () => false,
+      );
+    const whole = () => ensurePrivateTasksAccess({ ...this.session, fetch: this.http }, url, webId);
+    for (const check of mode === "demo" ? [whole, nearest] : [nearest, whole])
+      if (await check()) return true;
+    return false;
   }
 
   clearInside(container: string, agent: AgentRef, opts?: InsideOptions) {
