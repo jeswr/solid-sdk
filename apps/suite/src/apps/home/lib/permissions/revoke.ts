@@ -13,6 +13,7 @@ import { AclResource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
+import { changeAcp, isAcr } from "./acp-rules";
 import { isGroupsFolderGrant } from "./groups-folder";
 import {
   addProfileRead,
@@ -95,6 +96,8 @@ export interface RestoreDelta {
   source: string;
   remove: string[];
   add: string[];
+  /** The place an ACP document is about. There the rules are whole documents (`acp-rules.ts`). */
+  resource?: string;
 }
 export interface RevokePlan {
   changes: RevokeChange[];
@@ -800,6 +803,64 @@ export class PartialRevokeError extends Error {
     super("Some access changes completed; undo is available for those changes");
   }
 }
+/** Whether this page can't take the access away. Grants on LWS are records, not rules in a document. */
+export const removalUnsupported = ({
+  system,
+  source,
+}: Pick<PermissionResource, "system" | "source">): boolean =>
+  system === "lws" || (system === "acp" && !isAcr(source));
+
+/** A document after a change, and what puts the change back. */
+interface Changed {
+  body: string;
+  delta: RestoreDelta;
+}
+async function changedAcp(
+  dataset: DatasetCore,
+  url: string,
+  restore: RestoreDelta | undefined,
+  changes: RevokeChange[],
+  keepReadable: boolean,
+  owner: string,
+): Promise<Changed> {
+  const resource = restore ? restore.resource : changes[0]?.resource;
+  if (!resource) throw new UnsupportedAccessError();
+  let changed: Awaited<ReturnType<typeof changeAcp>>;
+  try {
+    const work = restore ? { restore } : { changes, keepReadable };
+    changed = await changeAcp(dataset, url, resource, work, owner);
+  } catch {
+    // Rules that can't be written back exactly as they are stay as they are.
+    throw new UnsupportedAccessError();
+  }
+  if (!changed) throw new AclConflictError();
+  if (changed.locksOut) throw new LockoutError();
+  return { body: changed.body, delta: changed.undo };
+}
+async function changedWac(
+  before: DatasetCore,
+  url: string,
+  restore: RestoreDelta | undefined,
+  changes: RevokeChange[],
+  options: { storage: string; webId: string; profile: string | undefined },
+): Promise<Changed> {
+  const dataset: DatasetCore = new Store([...before]);
+  if (restore)
+    await applyDelta(dataset, restore, url, options.storage).catch((error: unknown) => {
+      if (error instanceof RestoreConflictError) error.source = url;
+      throw error;
+    });
+  else {
+    const detached = new Map<string, string[]>();
+    for (const change of await resolveChanges(dataset, changes))
+      removeSubject(dataset, change, detached);
+    if (options.profile) addProfileRead(dataset, options.profile);
+  }
+  // Revocations and inverse plans (even caller-built ones) obey one rule: the
+  // owner keeps Control of every scope where they had it before this write.
+  assertNoLockout(before, dataset, options.webId);
+  return { body: await serializeTurtle(dataset), delta: ruleDelta(before, dataset, url) };
+}
 export async function applyRevoke(
   plan: RevokePlan,
   options: { fetch: typeof globalThis.fetch; storage: string; webId: string },
@@ -811,8 +872,7 @@ export async function applyRevoke(
     });
   const documents = new Map<string, RevokeChange[]>();
   for (const change of plan.changes) {
-    // LWS grants are records in the grants service, not rules in a document: not revoked here.
-    if (change.system === "acp" || change.system === "lws") throw new UnsupportedAccessError();
+    if (removalUnsupported(change)) throw new UnsupportedAccessError();
     assertWithinPodScope(options.storage, change.source);
     assertWithinPodScope(options.storage, change.resource);
     const group = documents.get(change.source) ?? [];
@@ -821,6 +881,7 @@ export async function applyRevoke(
   }
   for (const restore of plan.restore ?? []) {
     assertWithinPodScope(options.storage, restore.source);
+    if (restore.resource) assertWithinPodScope(options.storage, restore.resource);
     documents.set(restore.source, []);
   }
   const undo: RevokePlan = { changes: [], restore: [] };
@@ -841,48 +902,38 @@ export async function applyRevoke(
     for (const [url, changes] of documents) {
       for (let attempt = 0; ; attempt++) {
         const current = await readResource(http, url);
-        if (accessSystem(current.dataset, url, current.headers) !== "wac")
-          throw new UnsupportedAccessError();
+        const system = accessSystem(current.dataset, url, current.headers);
+        if (system !== (isAcr(url) ? "acp" : "wac")) throw new UnsupportedAccessError();
         if (!current.etag || current.etag.startsWith("W/")) throw new AclConflictError();
         const inverse = plan.restore?.find((r) => r.source === url);
-        const dataset: DatasetCore = new Store([...current.dataset]);
-        if (inverse)
-          await applyDelta(dataset, inverse, url, options.storage).catch((error: unknown) => {
-            if (error instanceof RestoreConflictError) error.source = url;
-            throw error;
-          });
-        else {
-          const detached = new Map<string, string[]>();
-          for (const change of await resolveChanges(dataset, changes))
-            removeSubject(dataset, change, detached);
-          // Everyone could do more with the profile than read it: that goes, and reading stays.
-          if (
-            keepsProfile &&
-            changes.some(({ resource, scope, ...change }) =>
-              isProfileRead(
-                { ...change, url: resource, inherited: scope === "members" },
-                keepsProfile,
-              ),
-            )
-          )
-            addProfileRead(dataset, profileOf(keepsProfile));
-        }
-        // Revocations and inverse plans (even caller-built ones) obey one rule: the
-        // owner keeps Control of every scope where they had it before this write.
-        assertNoLockout(current.dataset, dataset, options.webId);
-        const after = await serializeTurtle(dataset);
+        // Everyone could do more with the profile than read it: that goes, and reading stays.
+        const keepReadable =
+          !!keepsProfile &&
+          changes.some(({ resource, scope, ...change }) =>
+            isProfileRead(
+              { ...change, url: resource, inherited: scope === "members" },
+              keepsProfile,
+            ),
+          );
+        const { body, delta } =
+          system === "acp"
+            ? await changedAcp(current.dataset, url, inverse, changes, keepReadable, options.webId)
+            : await changedWac(current.dataset, url, inverse, changes, {
+                ...options,
+                profile: keepReadable ? profileOf(keepsProfile) : undefined,
+              });
         // Every authenticated write passes the scope guard immediately before dispatch.
         const response = await http(assertWithinPodScope(options.storage, url), {
           method: "PUT",
           headers: { "content-type": "text/turtle", "if-match": current.etag },
-          body: after,
+          body,
         });
         if (response.status === 412) {
           if (attempt < 2) continue;
           throw new AclConflictError();
         }
         if (!response.ok) throw new Error(`Access update failed (${response.status})`);
-        undo.restore?.push(ruleDelta(current.dataset, dataset, url));
+        undo.restore?.push(delta);
         break;
       }
     }

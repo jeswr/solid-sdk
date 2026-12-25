@@ -72,6 +72,7 @@ export interface PermissionsState {
   unchecked?: string[] | undefined;
   /** The access records folder isn't proven owner-only, so purposes and expiry aren't shown. */
   recordsUntrusted?: boolean;
+  openToAll?: boolean;
   removed: Record<string, RemovedLine>;
   busy: boolean;
 }
@@ -131,6 +132,7 @@ export function permissionsReducer(
         ...action.snapshot,
         unchecked: action.snapshot.unchecked,
         recordsUntrusted: action.snapshot.recordsUntrusted === true,
+        openToAll: action.snapshot.openToAll === true,
         rows,
         removed,
         status: "ready",

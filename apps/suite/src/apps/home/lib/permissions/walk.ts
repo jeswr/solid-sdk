@@ -6,14 +6,16 @@
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
-import { type EffectivePolicy, type PodImplementation, readAcp, readWac } from "@jeswr/pod-access";
+import { type EffectivePolicy, type PodImplementation, readWac } from "@jeswr/pod-access";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
+import { refusalOf, wacView } from "@/lib/wac-view";
 import { classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
 import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
+import { isAcr, readAcpPolicy } from "./acp-rules";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
 import { namedBy } from "./kept-items";
 import { readGrantRecords, recordsFrom } from "./records";
@@ -231,6 +233,8 @@ export async function loadPermissions(
     }
   };
   let warmed = 0;
+  /** A pod whose folders add to what is inside them: Community Solid Server with ACP. */
+  let additive = false;
   for (const [position, visit] of queue.entries()) {
     if (exhausted) break;
     // Close to the request limit, go one by one: what is left goes to the visits in order.
@@ -290,6 +294,7 @@ export async function loadPermissions(
     let own: string | undefined;
     try {
       let found = false;
+      const walkedAt = nodes.length;
       while (current) {
         if (current !== visit.url) headers = (await inspect(current)).headers;
         endpoint = aclLink(headers, current) ?? `${current}.acl`;
@@ -307,22 +312,18 @@ export async function loadPermissions(
         }
         const system = accessSystem(document.dataset, endpoint, headers);
         const inherited = current !== visit.url;
-        if (inherited && system === "acp") throw new UnsupportedAccessError();
+        // Here folders add to what is inside them, whatever rules that has of its own.
+        const adds = system === "acp" && isAcr(endpoint);
+        if (inherited && system === "acp" && !adds) throw new UnsupportedAccessError();
+        additive ||= adds;
         let policy: EffectivePolicy;
         let inactive = false;
         try {
           policy =
             system === "acp"
-              ? readAcp(
-                  document.dataset,
-                  current,
-                  endpoint,
-                  options.implementation === "nss" ? undefined : options.implementation,
-                  false,
-                  () => {
-                    inactive = true;
-                  },
-                )
+              ? readAcpPolicy(document.dataset, current, endpoint, options.implementation, () => {
+                  inactive = true;
+                })
               : readWacPolicy(document.dataset, current, endpoint, options.implementation);
         } catch {
           throw new UnsupportedAccessError();
@@ -334,16 +335,6 @@ export async function loadPermissions(
               .filter((g) => g.appliesTo !== "resource")
               .map((g) => ({ ...g, appliesTo: "members" })),
           };
-        // ACP's neutral reader elides the public tautology from conjunctions.
-        // A clause made only of client/issuer conditions still exposes its public
-        // principal when their enforcement has not been independently established.
-        if (system === "acp")
-          for (const grant of policy.grants)
-            grant.who = grant.who.map((clause) =>
-              clause.length && clause.every(isExposureCondition)
-                ? [{ kind: "public" }, ...clause]
-                : clause,
-            );
         const uncertain = policy.grants
           .flatMap((grant) => grant.who.flat())
           .filter(
@@ -376,17 +367,26 @@ export async function loadPermissions(
           isContainer: visit.isContainer,
           policy,
           system,
-          ...(options.implementation ? { implementation: options.implementation } : {}),
+          ...(adds
+            ? { implementation: "css" as const }
+            : options.implementation
+              ? { implementation: options.implementation }
+              : {}),
           document: own as string,
           inherited,
           ...(inherited ? { inheritedFrom: current } : {}),
           records: recordsFrom(document.dataset),
           dataset: document.dataset,
         };
-        nodes.push(walked);
-        aclDatasets.set(walked, document.dataset);
         found = true;
-        break;
+        const above = adds ? parent(current, storage) : undefined;
+        // A folder that passes nothing on says something only when nothing else does.
+        if (!adds || !inherited || policy.grants.length || (!above && nodes.length === walkedAt)) {
+          nodes.push(walked);
+          aclDatasets.set(walked, document.dataset);
+        }
+        if (!above) break;
+        current = above;
       }
       if (!found) failures.push({ url: endpoint, reason: "not-found" });
     } catch (error) {
@@ -407,6 +407,18 @@ export async function loadPermissions(
       if (child) classes.set(node.url, child[1]);
     }
   }
+  // Rules of folders above the pod reach into it there too, and can't be read from here.
+  let openToAll = false;
+  if (additive && !options.resource)
+    try {
+      await wacView(options.fetch, storage)(`${storage}.acl`, {
+        method: "HEAD",
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      openToAll = refusalOf(error) === "open";
+      if (refusalOf(error) === "unavailable") fail(storage, error);
+    }
   let records: GrantRecordIndex | undefined;
   let recordsUntrusted = false;
   const recordsFolder = new URL("settings/access-records/", storage).href;
@@ -456,5 +468,6 @@ export async function loadPermissions(
     truncated,
     ...(unchecked.length ? { unchecked: [...new Set(unchecked)] } : {}),
     ...(recordsUntrusted ? { recordsUntrusted } : {}),
+    ...(openToAll ? { openToAll } : {}),
   };
 }

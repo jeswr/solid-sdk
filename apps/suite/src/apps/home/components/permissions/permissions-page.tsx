@@ -139,6 +139,12 @@ export function PermissionNotices({ binding }: { binding: PermissionsBinding }) 
           )}
         </div>
       )}
+      {binding.openToAll && (
+        <p role="status" className="hm-permission-notice">
+          Your storage lets anyone read everything in it, whatever you choose here. Only the people
+          who run it can change that.
+        </p>
+      )}
       {binding.recordsUntrusted && (
         <p role="status" className="hm-permission-muted">
           Your access records folder (settings/access-records/) couldn't be confirmed as private, so
