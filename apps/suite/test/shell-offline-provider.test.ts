@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { act as reactAct } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -514,6 +515,15 @@ it("promises to keep changes only in an app that does", () => {
   const plain = "You're offline. Some changes can't be saved until you're back.";
   expect(offlineHint({ slug: "mail", name: "Mail" })).toBe(plain);
   expect(offlineHint()).toBe(plain);
+});
+
+it("says which changes need a connection in Events and Recipes", () => {
+  expect(offlineHint({ slug: "events", name: "Events" })).toBe(
+    "You're offline. Reconnect to save events or send replies.",
+  );
+  expect(offlineHint({ slug: "recipes", name: "Recipes" })).toBe(
+    "You're offline. You can use your shopping list. Reconnect to save recipes.",
+  );
 });
 
 it("keeps a later page name when an earlier one unmounts, and absorbs a failed flush", async () => {
