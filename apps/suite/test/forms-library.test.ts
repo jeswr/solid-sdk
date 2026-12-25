@@ -564,17 +564,20 @@ describe("deleting a form", () => {
       store: { ...store, storageTime: async () => now },
       access,
     });
-    expect(await eraseExpired({ store, access }, stored)).toBe(false);
     const listed = { ...stored, modified: old };
+    const going = vi.fn();
     const late = new Date();
     for (const now of [null, new Date(old.getTime() + 29 * 86_400_000)])
-      expect(await eraseExpired(at(now), listed)).toBe(false);
+      expect(await eraseExpired(at(now), listed, going)).toMatchObject({ url: form.url });
     // Restored since the list was read.
     await restoreForm({ store, access }, stored);
-    expect(await eraseExpired(at(late), listed)).toBe(false);
-    expect((await store.read(form.url)).model).toEqual(form.model);
+    expect((await eraseExpired(at(late), listed, going))?.model).toEqual(form.model);
+    expect(going).not.toHaveBeenCalled();
     await trashForm({ store, access }, form, old);
-    expect(await eraseExpired({ store, access }, listed)).toBe(true);
+    // It is taken off the screen while it can still be read, never after.
+    going.mockImplementation(() => expect(pod.has(form.url)).toBe(true));
+    expect(await eraseExpired({ store, access }, listed, going)).toBeUndefined();
+    expect(going).toHaveBeenCalledOnce();
     expect(pod.has(form.url)).toBe(false);
   });
   it("stops when the form can't be closed, unless it could never have been open", async () => {

@@ -14,7 +14,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import type { FormAccess } from "../lib/data/access";
 import { type FormsLibrary, openForms } from "../lib/data/open-store";
-import { eraseExpired } from "../lib/data/remove";
+import { eraseExpired, hasExpired } from "../lib/data/remove";
 import type { StoredForm } from "../lib/data/store";
 import { formHref } from "../lib/form-url";
 import { type FormModel, hasClosedEverywhere } from "../lib/questions";
@@ -132,14 +132,22 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           ),
         }));
       }
-      // One that can't be deleted now is tried again the next time Forms opens.
+      // One that can't be deleted now stays in the trash, and is tried again another time.
       for (const form of newest) {
         if (!live) return;
-        if (!(await eraseExpired(opened, form).catch(() => false))) continue;
-        setState((current) => ({
-          ...current,
-          entries: current.entries.filter(({ url }) => url !== form.url),
-        }));
+        if (!hasExpired(form)) continue;
+        // It can't be brought back once this has begun, so it is not offered either.
+        let hidden = false;
+        const hide = () => {
+          hidden = true;
+          setState((current) => ({
+            ...current,
+            entries: current.entries.filter(({ url }) => url !== form.url),
+          }));
+        };
+        const kept = await eraseExpired(opened, form, hide).catch(() => form);
+        // What the person did here in the meantime is newer than a form that was only looked at.
+        if (kept && (hidden || !kept.model.deleted)) put(kept);
       }
     };
     load().catch(() => {
@@ -152,7 +160,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
     return () => {
       live = false;
     };
-  }, [session, attempt]);
+  }, [session, attempt, put]);
   const kept = useMemo(() => state.entries.filter(({ model }) => !model.deleted), [state.entries]);
   const trash = useMemo(
     () =>

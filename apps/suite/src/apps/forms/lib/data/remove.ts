@@ -123,14 +123,19 @@ export async function eraseForm(
 
 /**
  * Delete a form whose time in the trash is over. Nobody is asked, so this device's clock is not
- * enough: the storage has to say that it is that late. Resolves with whether it is gone.
+ * enough: the storage has to say that it is that late. `going` is called before anything is
+ * deleted. A form that stays resolves as it is now.
  */
-export async function eraseExpired(library: FormsLibrary, listed: StoredForm): Promise<boolean> {
-  if (!hasExpired(listed)) return false;
+export async function eraseExpired(
+  library: FormsLibrary,
+  listed: StoredForm,
+  going: () => void,
+): Promise<StoredForm | undefined> {
   const form = await library.store.read(listed.url);
   const { deleted } = form.model;
-  if (deleted !== listed.model.deleted) return false;
+  if (!deleted || deleted !== listed.model.deleted) return form;
   const now = await library.store.storageTime(form);
-  if (!now || now < erasedAfter(deleted as string)) return false;
-  return !(await eraseForm(library, form));
+  if (!now || now < erasedAfter(deleted)) return form;
+  going();
+  return eraseForm(library, form);
 }
