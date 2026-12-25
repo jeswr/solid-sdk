@@ -177,14 +177,26 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
   /** Files from elsewhere than the dialog, or why not now. */
   const accepts = () => {
     if (music.adding) toast.error("Wait until the songs before these have been added.");
-    else if (!music.snapshot) toast.error("Your library hasn’t opened yet. Try again soon.");
+    else if (!music.snapshot) toast.error("Your library couldn’t be opened yet. Try again soon.");
     else return true;
     return false;
   };
   const bring = useRef((_files: readonly MusicFile[]) => {});
+  /** Songs that were chosen while the library was still opening. */
+  const early = useRef<readonly MusicFile[]>([]);
   bring.current = (files) => {
-    if (accepts()) void add({ files, unsupported: [] });
+    if (!music.snapshot && !music.error) {
+      if (!early.current.length) toast("Your library is still opening. The songs are added next.");
+      early.current = [...early.current, ...files];
+    } else if (accepts()) void add({ files, unsupported: [] });
   };
+  const opened = Boolean(music.snapshot || music.error);
+  useEffect(() => {
+    if (!opened || !early.current.length) return;
+    const files = early.current;
+    early.current = [];
+    bring.current(files);
+  }, [opened]);
   const context = useMemo<AddMusic>(
     () => ({ ...value, bring: (files) => bring.current(files), shown: source !== undefined }),
     [value, source],

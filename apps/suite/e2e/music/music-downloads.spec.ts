@@ -91,7 +91,7 @@ test("a downloaded playlist keeps up with songs added to it, also at the next vi
   await expect(downloaded).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Add songs", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").fill("Night Bloom");
+  await dialog.getByRole("searchbox", { name: "Find songs" }).fill("Night Bloom");
   await dialog.getByRole("checkbox").first().click();
   await dialog.getByRole("button", { name: /^Add/ }).click();
   await expect(rows(page)).toHaveCount(songs + 1);

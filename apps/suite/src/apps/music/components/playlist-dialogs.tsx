@@ -418,7 +418,8 @@ export function AddToPlaylist({
             <DialogHeader>
               <DialogTitle>Add to playlist</DialogTitle>
               <DialogDescription>
-                Choose a playlist for {several ? `these ${trackIds.length} songs` : "this song"}.
+                {playlists.length ? "Choose a playlist for" : "Name a playlist for"}{" "}
+                {several ? `these ${trackIds.length} songs` : "this song"}.
               </DialogDescription>
             </DialogHeader>
             {naming ? (

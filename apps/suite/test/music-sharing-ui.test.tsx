@@ -166,7 +166,12 @@ const choose = async (menu: string, item: string) => {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
 };
 /** Music as its owner has it open; `http` answers for everything it asks. */
-async function open(child: ReactNode, http: Http, more: Partial<PodSession> = {}) {
+async function open(
+  child: ReactNode,
+  http: Http,
+  more: Partial<PodSession> = {},
+  status: typeof music.status = "ready",
+) {
   const listeners = new Set<(url: string) => void>();
   const session = {
     mode: "demo",
@@ -194,8 +199,8 @@ async function open(child: ReactNode, http: Http, more: Partial<PodSession> = {}
     }),
   );
   await until(() => {
-    expect(music.status).toBe("ready");
-    expect(sharing.sharing).toBeDefined();
+    expect(music.status).toBe(status);
+    if (status === "ready") expect(sharing.sharing).toBeDefined();
   });
   return {
     view,
@@ -500,6 +505,27 @@ it("adds a friend's song to the person's own music, as the list describes it", a
     });
   });
   expect(named("Add to my music", view.host)).toBeTruthy();
+});
+
+it("adds a friend's song once the person's own library has opened, however early they ask", async () => {
+  const own = await library(1);
+  const http = await friends(own);
+  const ready = Promise.withResolvers<void>();
+  const slow: Http = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(FRIENDS_ROOT) && url.endsWith(".wav"))
+      return new Response(sampleWav(), { headers: { "content-type": "audio/wav" } });
+    if (url.startsWith(`${storage}music/tracks/`)) await ready.promise;
+    return http(input, init);
+  };
+  await open(page(friendsList), slow, {}, "loading");
+  await until(() => expect(named("More actions for Rest Stop")).toBeTruthy());
+  await choose("More actions for Rest Stop", "Add to my music");
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "Your library is still opening. The songs are added next.",
+  );
+  ready.resolve();
+  await until(() => expect(mocks.toast.success).toHaveBeenCalledWith("Added 1 song."));
 });
 
 const theirs = "https://friend.example/music/shared/0123456789abcdef/";

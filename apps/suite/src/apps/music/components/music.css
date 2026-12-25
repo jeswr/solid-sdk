@@ -445,6 +445,14 @@
   justify-items: center;
   gap: var(--space-4);
 }
+.mus-shared-state .open-with-account {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  max-width: 26rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .mus-content .mus-shared-waiting {
   margin-bottom: var(--space-4);
   color: var(--foreground-muted);
