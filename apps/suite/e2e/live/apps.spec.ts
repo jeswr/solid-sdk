@@ -390,16 +390,52 @@ test("Connect puts each service's file where its result says, once", async ({ pa
   });
 });
 
-test("Contacts keeps a contact, and Ask answers from it", async ({ page }) => {
+// A new person had to press "Create address book" first. Seconds after sign-up, while Home was
+// setting up the same documents, that ended in "Contacts changed elsewhere" and "Finish setup".
+test("Contacts keeps a new person's first contact, with a label, and Ask answers from it", async ({
+  page,
+}) => {
   await page.goto("/contacts");
-  await button(page, "Create address book").click();
+  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(button(page, /address book/i)).toHaveCount(0);
   await page.getByRole("link", { name: "New contact", exact: true }).first().click();
-  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Hazel Fenn");
-  await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("hazel@example.org");
-  await page.getByRole("button", { name: "Save contact", exact: true }).click();
-  await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+  const box = (name: string) => page.getByRole("textbox", { name, exact: true });
+  await expect(box("Full name")).toBeFocused();
+  await page.keyboard.type("Hazel Fenn");
+  await box("Email 1").fill("hazel@example.org");
+  await page.getByRole("combobox", { name: "Email 1 Label", exact: true }).selectOption("Home");
+  await box("Phone 1").fill("+44 20 7946 0018");
+  await page.getByRole("combobox", { name: "Phone 1 Label", exact: true }).selectOption("Work");
+  await box("Job title").fill("Gardener");
+  await button(page, "Add website").click();
+  await box("Website 1").fill("https://hazel.example/garden");
+  await box("Day").fill("14");
+  await page.getByRole("combobox", { name: "Month", exact: true }).selectOption("March");
+  await box("New label").fill("Allotment");
+  await box("New label").press("Enter");
+  await button(page, "Save contact").click();
+  const card = page.getByRole("region", { name: "Contact details", exact: true });
+  await expect(card.getByRole("heading", { name: "Hazel Fenn", exact: true })).toBeVisible();
+  await settled(page);
+  await expect(page.getByText(/changed elsewhere|unfinished|Finish setup/)).toHaveCount(0);
+  await reload(page);
+  await expect(card.getByRole("heading", { name: "Hazel Fenn", exact: true })).toBeVisible();
+  await expect(card).toContainText("Allotment");
+  await expect(
+    card.getByRole("link", { name: "Call Hazel Fenn: +44 20 7946 0018 (work)", exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("link", { name: "Email Hazel Fenn: hazel@example.org (home)", exact: true }),
+  ).toBeVisible();
+  await expect(card.getByText("Gardener", { exact: true })).toBeVisible();
+  await expect(card).toContainText("hazel.example/garden");
+  await expect(card.getByText(/^(14 March|March 14)$/)).toBeVisible();
   await reload(page, "/contacts");
+  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contact");
   await expect(page.getByText("Hazel Fenn").first()).toBeVisible();
+  await expect(page.getByText(/changed elsewhere|unfinished|Finish setup/)).toHaveCount(0);
   await page.goto("/ask");
   const question = page.getByRole("textbox", { name: "Your question", exact: true });
   await question.fill("What is Hazel's email address?");
