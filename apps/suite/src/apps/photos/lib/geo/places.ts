@@ -47,7 +47,10 @@ const ENGLISH: Readonly<Record<string, string>> = {
 const IN_CITY = 12_000;
 const NEAR_CITY = 45_000;
 const AT_PLACE = 1_500;
+/** A city further north or south than this many degrees is out of reach: one is 111 km. */
+const NEAR_DEGREES = 0.41;
 
+type Found = { city: City; metres: number } | undefined;
 interface City extends NamedPoint {
   readonly key: string;
   readonly country: string;
@@ -70,19 +73,38 @@ export function cityFinder(data: CityData) {
       if (found) found.push(city);
       else squares.set(square, [city]);
     }
-  return (lat: number, long: number): { city: City; metres: number } | undefined => {
-    let best: { city: City; metres: number } | undefined;
+  return (lat: number, long: number): Found => {
+    let best: Found;
     // Squares get narrow towards the poles; three to each side covers inhabited latitudes.
-    for (let y = -1; y <= 1; y++)
-      for (let x = -3; x <= 3; x++) {
+    const side = Math.abs(lat) <= 60 ? 1 : 3;
+    const north = Math.floor(lat + NEAR_DEGREES);
+    for (let row = Math.floor(lat - NEAR_DEGREES); row <= north; row++)
+      for (let x = -side; x <= side; x++) {
         const column = ((((Math.floor(long) + x + 180) % 360) + 360) % 360) - 180;
-        for (const city of squares.get(`${Math.floor(lat) + y},${column}`) ?? []) {
+        for (const city of squares.get(`${row},${column}`) ?? []) {
+          if (Math.abs(city.lat - lat) > NEAR_DEGREES) continue;
           const metres = distance(city, { lat, long });
           if (metres <= NEAR_CITY && (!best || metres < best.metres)) best = { city, metres };
         }
       }
     return best;
   };
+}
+const finders = new WeakMap<CityData, ReturnType<typeof cityFinder>>();
+/** One finder for each set of cities, which looks for the city of a position once. */
+function sharedFinder(data: CityData) {
+  let finder = finders.get(data);
+  if (!finder) {
+    const nearest = cityFinder(data);
+    const known = new Map<string, Found>();
+    finder = (lat, long) => {
+      const position = `${lat},${long}`;
+      if (!known.has(position)) known.set(position, nearest(lat, long));
+      return known.get(position);
+    };
+    finders.set(data, finder);
+  }
+  return finder;
 }
 function distance(a: { lat: number; long: number }, b: { lat: number; long: number }) {
   return haversineDistance(
@@ -96,7 +118,7 @@ export function placeNamer(
   own: readonly NamedPoint[],
   countryName: (code: string) => string | undefined = () => undefined,
 ) {
-  const nearest = cityFinder(cities);
+  const nearest = sharedFinder(cities);
   const known = new Map<string, PhotoPlace>();
   return (lat: number, long: number): PhotoPlace => {
     // About a hundred metres: close enough to share an answer.

@@ -259,10 +259,12 @@ export class SearchIndex {
       hits.push({
         document: { ...indexed.document },
         score,
-        snippet:
-          at === undefined
+        // Made only when it is read: many searches show none, or those of the first few.
+        get snippet() {
+          return at === undefined
             ? createSnippet(body ? body.slice(0, OPENING).toWellFormed() : title, query)
-            : createPassage(body, query, at),
+            : createPassage(body, query, at);
+        },
       });
     }
     return hits.sort((a, b) => b.score - a.score || (a.document.id < b.document.id ? -1 : 1));

@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { photoHref } from "../components/photo-grid";
@@ -16,7 +16,8 @@ export function usePhotosSearchItems(state: ReturnType<typeof usePhotos>) {
   useEffect(() => {
     const focused = ({ target }: FocusEvent) => {
       if (target instanceof HTMLElement && target.matches("input[data-global-search]"))
-        setSearching(true);
+        // The list is long, so typing goes first.
+        startTransition(() => setSearching(true));
     };
     document.addEventListener("focusin", focused);
     return () => document.removeEventListener("focusin", focused);

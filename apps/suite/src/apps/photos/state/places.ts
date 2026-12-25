@@ -57,6 +57,7 @@ function ownPlaces(session: PodSession): Promise<readonly NamedPoint[]> {
   }
   return found;
 }
+const NO_PLACES: readonly NamedPoint[] = [];
 function countries(): (code: string) => string | undefined {
   try {
     const names = new Intl.DisplayNames(undefined, { type: "region" });
@@ -87,8 +88,12 @@ export function usePlaceNames(
         const unnamed = located.some(({ exif }) =>
           name(exif.location?.lat as number, exif.location?.long as number).key.startsWith("at:"),
         );
-        const mine = unnamed ? await ownPlaces(session).catch(() => []) : [];
-        if (live) setNames({ data, own: mine });
+        const mine = unnamed ? await ownPlaces(session).catch(() => NO_PLACES) : NO_PLACES;
+        // Nothing is named again when neither the cities nor the person's places changed.
+        if (live)
+          setNames((names) =>
+            names?.data === data && names.own === mine ? names : { data, own: mine },
+          );
       });
     return () => {
       live = false;

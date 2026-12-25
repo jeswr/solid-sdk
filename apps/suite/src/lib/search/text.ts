@@ -32,12 +32,19 @@ export function validateText(value: unknown): asserts value is string {
   }
 }
 
+const segmenters = new Map<string, Intl.Segmenter>();
+/** Kept, because making one costs far more than using it on a title. */
 export function segmenter(granularity: "word" | "grapheme"): Intl.Segmenter {
   if (typeof Intl.Segmenter !== "function") {
     throw new SearchIndexError("unsupported-runtime", "Intl.Segmenter is required");
   }
-  // Fixed locale: indexing and querying must not depend on the device's default locale.
-  return new Intl.Segmenter("en", { granularity });
+  let made = segmenters.get(granularity);
+  if (!made) {
+    // Fixed locale: indexing and querying must not depend on the device's default locale.
+    made = new Intl.Segmenter("en", { granularity });
+    segmenters.set(granularity, made);
+  }
+  return made;
 }
 
 /** Default (non-Turkic) case folding, compatibility normalization and mark removal. */

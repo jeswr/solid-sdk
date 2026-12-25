@@ -210,7 +210,7 @@ export function useAppSearchItems(
   const latest = useRef(items);
   latest.current = items;
   // Lists are often rebuilt with nothing new in them, which must not start a search again.
-  const key = items && JSON.stringify(items);
+  const key = useMemo(() => items && JSON.stringify(items), [items]);
   useEffect(() => {
     if (key !== undefined && latest.current)
       register?.({ webId, app, items: latest.current, extra });
