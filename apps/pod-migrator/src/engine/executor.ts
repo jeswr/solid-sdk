@@ -56,6 +56,20 @@ import type {
  */
 const LARGEST_REQUEST = 100_000_000;
 
+// Only for metadata. Settle every in-flight read before propagating a failure,
+// then consume successes in plan order. No file contents or writes enter this queue.
+async function* readMetadata<T, V>(items: T[], read: (item: T) => Promise<V>) {
+  const limit = 4;
+  for (let start = 0; start < items.length; start += limit) {
+    const batch = items.slice(start, start + limit);
+    const results = await Promise.allSettled(batch.map(read));
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") throw result.reason;
+      yield [start + index, batch[index] as T, result.value] as const;
+    }
+  }
+}
+
 export async function executeMigration(
   executable: ExecutablePlan,
   opts: {
@@ -282,10 +296,13 @@ export async function executeMigration(
   ): Promise<Map<string, AccessDocument | undefined>> {
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
-    for (const [index, resource] of urls.entries()) {
+    const forPath = async (resource: string) => {
       let url: string | undefined = resource;
       while (url !== undefined) {
         if (!docs.has(url)) {
+          // Claim shared ancestors before awaiting. Nobody consults the
+          // resulting policy map until every path has finished.
+          docs.set(url, undefined);
           docs.set(
             url,
             await readAccess(
@@ -319,8 +336,9 @@ export async function executeMigration(
         }
         url = parent(url, side.root);
       }
+    };
+    for await (const [index, resource] of readMetadata(urls, forPath))
       if (phase) progress(phase, index + 1, urls.length, resource);
-    }
     return docs;
   }
   function accessAt(url: string) {
@@ -543,16 +561,17 @@ export async function executeMigration(
       current = group.split("#")[0] as string;
       await checkGroup(group, expected);
     }
-    for (const [index, entry] of active.entries()) {
+    const toCheck = active.filter((entry) => !entry.skipped);
+    for await (const [index, entry, head] of readMetadata(toCheck, (entry) =>
+      state.target.http.head(entry.state.resource.targetUrl, { signal: opts.signal }),
+    )) {
       progress(
         "check-target",
         active.length + index,
         active.length * 2,
         entry.state.resource.targetUrl,
       );
-      if (entry.skipped) continue;
       current = entry.state.resource.targetUrl;
-      const head = await state.target.http.head(current, { signal: opts.signal });
       if (
         entry.state.exists
           ? !head.ok || head.headers.get("etag") !== entry.state.targetEtag

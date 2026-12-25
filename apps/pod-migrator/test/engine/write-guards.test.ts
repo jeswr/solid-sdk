@@ -12,6 +12,56 @@ import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("bounds independent preflight reads and waits for the complete batch before creating anything", async () => {
+  const { source, target } = await pods("acp", "wac");
+  const sides = { source: source.side(), target: target.side() };
+  const files = Array.from({ length: 9 }, (_, i) => String(i));
+  for (const path of files) source.store(source.root + path, "my file");
+  let writes = false;
+  const peaks: number[] = [];
+  const complete: string[] = [];
+  for (const [index, side] of [sides.source, sides.target].entries()) {
+    const http = side.http;
+    let reads = 0;
+    peaks.push(0);
+    side.http = {
+      ...http,
+      head: async (url, init) => {
+        if (!running || writes || url === side.root) return http.head(url, init);
+        peaks[index] = Math.max(peaks[index] as number, ++reads);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          const response = await http.head(url, init);
+          complete.push(url);
+          return response;
+        } finally {
+          reads--;
+        }
+      },
+      put: async (...args) => {
+        if (!writes) {
+          writes = true;
+          for (const path of files) {
+            expect(complete).toContain(source.root + path);
+            expect(complete.filter((url) => url === target.root + path)).toHaveLength(2);
+          }
+        }
+        return http.put(...args);
+      },
+    };
+  }
+  let running = false;
+  const plan = await planMigration(sides);
+  running = true;
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({ failed: [], verified: true });
+  expect(result.copied).toHaveLength(files.length);
+  for (const peak of peaks) {
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+  }
+});
+
 it("uses the preflight discovery for the ACL inventory and still checks the path before writing", async () => {
   const { target, to, review } = await shared();
   const run = await review();

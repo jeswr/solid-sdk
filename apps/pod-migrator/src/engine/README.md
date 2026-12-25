@@ -152,7 +152,9 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   Partial representations and redirects are refused. No remote JSON-LD contexts are fetched.
 
 Before the first write the executor rechecks relevant source and target controls, group snapshots,
-content validators, and root-merge validators. It checks the source version and destination
+content validators, and root-merge validators. Independent metadata reads run in batches of up
+to four, with a single read per shared ancestor. The proof waits for every batch. File contents
+are still read, copied and released one file at a time. It checks the source version and destination
 permissions again after saving the content intent and before each attempt to fill the file.
 It checks source permissions again before each grant.
 Safe reads and conditional PUTs have at most three attempts, with jitter and `Retry-After`.
