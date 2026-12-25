@@ -556,9 +556,51 @@ it("names what the storage lacks, and says what link sharing did, with Undo", as
   fireEvent.click(await screen.findByRole("option", { name: "Anyone with the link" }));
   await screen.findByText("Anyone who has the link can see this, without signing in.");
   await screen.findByText("Anyone with the link now has access");
+  const undo = screen.getByRole("button", { name: "Undo" });
+  expect(undo.closest<HTMLElement>("[data-sonner-toaster]")?.dataset.yPosition).toBe("top");
+  expect(undo.closest("[data-share-row=general]")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() =>
     expect(setGeneral).toHaveBeenLastCalledWith(url, { mode: "restricted" }, expect.anything()),
   );
   await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("Shared with 2"));
+});
+
+it("keeps the reminder, copy action and an unaddressed email together when nobody was told", async () => {
+  const href = "https://suite.example/docs/d/content?q=one&part=two#section";
+  hosted(new MemorySharingAdapter(initial, 0), {
+    name: "Notes\r\nBcc: unwanted@example.org",
+    suiteHref: href,
+    caps: { ...caps, notifyAgents: false },
+  });
+  const dialog = await loaded();
+  expect(within(dialog).queryByRole("link", { name: "Email link" })).toBeNull();
+  await choose("sage");
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText(/can open this, but isn't told/);
+  const actions = within(await screen.findByRole("region", { name: "Sharing actions" }));
+  expect(actions.getByText(/can open this, but isn't told/)).toBeTruthy();
+  expect(actions.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  const email = new URL(
+    actions.getByRole("link", { name: "Email link" }).getAttribute("href") ?? "",
+  );
+  expect(email.protocol).toBe("mailto:");
+  expect(email.pathname).toBe("");
+  expect(email.searchParams.get("subject")).not.toMatch(/[\r\n]/);
+  expect(email.searchParams.has("bcc")).toBe(false);
+  expect(email.searchParams.get("body")).toBe(href);
+});
+
+it("keeps Copy link for addresses longer than an email app can accept", async () => {
+  hosted(new MemorySharingAdapter(initial, 0), {
+    suiteHref: `https://suite.example/${"a".repeat(2000)}`,
+    caps: { ...caps, notifyAgents: false },
+  });
+  await loaded();
+  await choose("sage");
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText(/can open this, but isn't told/);
+  const actions = within(screen.getByRole("region", { name: "Sharing actions" }));
+  expect(actions.queryByRole("link", { name: "Email link" })).toBeNull();
+  expect(actions.getByRole("button", { name: "Copy link" })).toBeTruthy();
 });

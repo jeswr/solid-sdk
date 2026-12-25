@@ -199,6 +199,15 @@ test("shares for comments and changes a commenter back to a viewer", async ({ pa
   await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   const selected = person(dialog, BOB).getByRole("combobox");
   await expect(selected).toContainText("Commenter");
+  const reminder = dialog.getByText(/can open this, but isn't told/);
+  await expect(reminder).toBeInViewport({ ratio: 1 });
+  const draft = dialog.getByRole("link", { name: "Email link" });
+  await expect(draft).toBeInViewport({ ratio: 1 });
+  const address = new URL((await draft.getAttribute("href")) ?? "");
+  expect(address.protocol).toBe("mailto:");
+  expect(address.pathname).toBe("");
+  expect(address.searchParams.get("body")).toBe(page.url());
+  await page.screenshot({ path: `e2e/screenshots/docs-shared-${info.project.name}.png` });
   const read = "http://www.w3.org/ns/auth/acl#Read";
   const append = "http://www.w3.org/ns/auth/acl#Append";
   expect((await companionGrants(page, BOB)).flatMap((item) => item.modes)).toEqual([read]);
@@ -221,4 +230,38 @@ test("shares for comments and changes a commenter back to a viewer", async ({ pa
   expect(
     (await companionGrants(page, BOB, "comments")).flatMap((item) => item.modes),
   ).not.toContain(append);
+});
+
+test("a link can be checked and undone without obscuring its role", async ({ page }, info) => {
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 1280, height: 800 });
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Outline");
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill("Spring");
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Outline" });
+  const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await expect(general).toBeEnabled();
+  await page.screenshot({ path: `e2e/screenshots/docs-sharing-${info.project.name}.png` });
+  await choose(page, general, "Anyone with the link");
+  const undo = dialog.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  const role = dialog.getByRole("combobox", { name: "General access role", exact: true });
+  await expect(role).toContainText("Viewer");
+  await role.scrollIntoViewIfNeeded();
+  await expect(role).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `e2e/screenshots/docs-general-${info.project.name}.png` });
+  for (const control of [role, undo]) {
+    expect(
+      await control.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        );
+      }),
+    ).toBe(true);
+  }
+  await undo.click();
+  await expect(general).toContainText("Restricted");
+  await expect(role).toHaveCount(0);
 });
