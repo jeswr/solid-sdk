@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // @vitest-environment jsdom
 import { act } from "react";
@@ -146,4 +147,46 @@ it("requires its provider and reports asynchronous write failures through toast"
   await act(() => host.querySelector("button")?.click());
   const { toast } = await import("@jeswr/suite-ui");
   expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't save"));
+});
+
+it("keeps the shared editor separate from the booking store and owner-only tickets", async () => {
+  const { SharedTripProvider } = await import("../src/apps/trips/state/trips-context");
+  const { createSharedTripState } = await import("../src/apps/trips/state/shared-trip-state");
+  const url = "https://other.example/trips/a.ttl";
+  const trip = {
+    id: url + "#it",
+    startDate: "2027-01-01",
+    endDate: "2027-01-02",
+    name: "Lima",
+    reservations: [],
+  };
+  const fetch = vi.fn(async () => new Response(null, { status: 403 }));
+  const state = createSharedTripState(
+    fetch,
+    url,
+    { trip, editable: true, bookings: [], unread: [], elsewhere: 0 },
+    vi.fn(),
+  );
+  function Inspect() {
+    const context = useTrips();
+    expect(context.tickets).toBeUndefined();
+    expect(context.store.owns({ id: trip.id })).toBe(false);
+    expect(context.store.readers(trip.id)).toBeUndefined();
+    return (
+      <button type="button" onClick={context.retry}>
+        Check
+      </button>
+    );
+  }
+  root = createRoot(host);
+  await act(() =>
+    root?.render(
+      <SharedTripProvider state={state} session={session}>
+        <Inspect />
+      </SharedTripProvider>,
+    ),
+  );
+  await act(async () => host.querySelector("button")?.click());
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(state.getSnapshot().found.editable).toBe(false);
 });

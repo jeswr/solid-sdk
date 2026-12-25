@@ -602,3 +602,59 @@ it("undo restores a booking's read-only link without adding named readers from t
   expect(await kit.who(kit.id)).toEqual([ANNA, "link"]);
   expect(await kit.who(item.id)).toEqual(["link"]);
 });
+
+it("undo does not grant trip readers access to private changes on a surviving booking", async () => {
+  const kit = await shared();
+  const item = kit.at("Casa Azul");
+  const other = await kit.make("York", []);
+  kit.state.link(other, [item]);
+  await kit.settle();
+  const undo = kit.state.removeTrip(kit.id);
+  await kit.settle();
+  expect(await kit.who(item.id)).toEqual([]);
+  kit.state.editBooking(item.id, { ...stay, notes: "New private note" });
+  await kit.settle();
+  undo();
+  await kit.settle();
+  expect(kit.at("Casa Azul").notes).toBe("New private note");
+  expect(await kit.who(item.id)).toEqual([]);
+  expect(kit.failure).toHaveBeenCalledWith(
+    expect.stringContaining("Look at the trip to share it again"),
+  );
+});
+
+it("leaves a replacement at the trip address private and unchanged on undo", async () => {
+  const kit = await shared();
+  const original = kit.trip(kit.id);
+  const undo = kit.state.removeTrip(kit.id);
+  await kit.settle();
+  const other = await kit.store.saveTrip({
+    ...original,
+    etag: undefined,
+    name: "New private plan",
+    reservations: [],
+  });
+  expect(other.id).toBe(kit.id);
+  await kit.state.refresh();
+  undo();
+  await kit.settle();
+  expect(kit.trip(kit.id).name).toBe("New private plan");
+  expect(kit.trip(kit.id).reservations).toEqual([]);
+  expect(await kit.who(kit.id)).toEqual([]);
+  expect(kit.failure).toHaveBeenCalled();
+});
+
+it("does not keep a booking shared on the strength of another trip with unknown readers", async () => {
+  const kit = await shared();
+  const item = kit.at("Casa Azul");
+  const other = await kit.make("York", []);
+  kit.state.link(other, [item]);
+  await kit.settle();
+  const readers = kit.store.readers;
+  vi.spyOn(kit.store, "readers").mockImplementation((id) =>
+    id === other ? undefined : readers(id),
+  );
+  kit.state.removeBooking(item.id, kit.id);
+  await kit.settle();
+  expect(await kit.who(item.id)).toEqual([]);
+});

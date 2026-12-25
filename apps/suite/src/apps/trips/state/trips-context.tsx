@@ -334,23 +334,17 @@ export function TripsProvider({
   }, [following, ready, changes]);
   // A trip that others may edit changes without this page doing it.
   const watched = useRef("");
-  const editable = useCallback(
-    () =>
-      ready && ready.savedAt === undefined && ready.session === session
-        ? ready.state
-            .getSnapshot()
-            .trips.filter(({ id }) => ready.store.readers(id)?.editors.length)
-            .map(({ id }) => id.split("#")[0] as string)
-            .sort()
-        : [],
-    [ready, session],
-  );
   useEffect(() => {
     if (!ready || ready.session !== session || ready.savedAt !== undefined) return;
     let stops: (() => void)[] = [];
     const { state } = ready;
     const follow = () => {
-      const topics = editable().slice(0, MOST_WATCHED);
+      const topics = state
+        .getSnapshot()
+        .trips.filter(({ id }) => ready.store.readers(id)?.editors.length)
+        .map(({ id }) => id.split("#")[0] as string)
+        .sort()
+        .slice(0, MOST_WATCHED);
       if (watched.current === topics.join(" ")) return;
       watched.current = topics.join(" ");
       for (const stop of stops) stop();
@@ -363,7 +357,7 @@ export function TripsProvider({
       watched.current = "";
       for (const stop of stops) stop();
     };
-  }, [ready, session, editable]);
+  }, [ready, session]);
   const value = useMemo(
     () =>
       ready &&

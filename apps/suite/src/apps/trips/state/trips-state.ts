@@ -671,6 +671,21 @@ export function createTripsState(
           link.push(found);
         } else if (original) create.push(original);
       }
+      if (whole) {
+        const current = confirmed.trips.find((item) => item.id === actual(tripId));
+        const removed = deletion.before.trips.find((item) => actual(item.id) === actual(tripId));
+        if (
+          current &&
+          removed &&
+          (!sameTrip(current, removed) ||
+            (removed.created && current.created !== removed.created) ||
+            current.reservations.some((id) => !removed.reservations.map(actual).includes(id)))
+        ) {
+          throw new SharingError(
+            "The trip at this address has changed. Check it before putting any bookings back.",
+          );
+        }
+      }
       const there = has(confirmed.trips, tripId);
       await bringTripBack(create);
       const trip = confirmed.trips.find((entry) => entry.id === actual(tripId));
@@ -735,8 +750,15 @@ export function createTripsState(
         const now = store.readers(id);
         if (!now || !includes(now, allowed)) {
           if (id !== trip) {
-            const item = bookings.find((booking) => booking.id === id);
-            if (!item) throw new Error("Booking no longer present");
+            // A surviving booking can have private changes made since the deletion.
+            const item = bookings.find(
+              (booking) =>
+                booking.id === id &&
+                deletion.before.reservations.some(
+                  (previous) => actual(previous.id) === id && sameBooking(previous, booking),
+                ),
+            );
+            if (!item) throw new Error("Booking no longer matches the one that was shared");
             await store.prepareBookingShare(item);
           }
           await access.give(documentOf(id), allowed);

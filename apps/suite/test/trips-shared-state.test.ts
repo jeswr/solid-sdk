@@ -273,3 +273,51 @@ it("leaves the latest booking in place when someone changed it before removal or
   expect((await stored()).inline?.[0]?.title).toBe("IC 4");
   expect(failure).toHaveBeenCalledWith(expect.stringContaining("Someone else"));
 });
+
+it("keeps a later edit from going through on an earlier write refusal", async () => {
+  const { kit, id, state, settled, failure } = await shared();
+  expect(state.version("no booking")).toBeGreaterThan(0);
+  kit.calls.length = 0;
+  kit.wire.refuse = (method) =>
+    method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+  state.edit(id, { name: "First change" });
+  state.addBooking(id, train);
+  await settled();
+  expect(failure).toHaveBeenCalledTimes(2);
+  expect(kit.calls.filter((call) => call.startsWith("PUT"))).toHaveLength(1);
+  expect(state.getSnapshot().found.editable).toBe(false);
+});
+
+it("leaves the packing list intact when two editors change lines around a note", async () => {
+  const { kit, id, state, settled, stored, failure } = await shared();
+  state.edit(id, { notes: "Bring\n- [ ] Passports" });
+  await settled();
+  await kit.state.refresh();
+  kit.state.editWords(id, (now) =>
+    tickItem(now, { field: "notes", text: "Passports", nth: 0 }, true),
+  );
+  await kit.settle();
+  state.edit(id, { notes: "Bring\n- [ ] Passports\n- [ ] Books" });
+  await settled();
+  expect(failure).toHaveBeenCalledWith(expect.stringContaining("Someone else"));
+  expect((await stored()).notes).toBe("Bring\n- [x] Passports");
+});
+
+it("accepts another person's removal of the same inline booking", async () => {
+  const { kit, id, state, url, settled, stored, failure } = await shared();
+  state.addBooking(id, train);
+  await settled();
+  const item = (await stored()).inline?.[0] as { id: string };
+  const another = createSharedTripState(
+    kit.session.fetch,
+    url,
+    await readSharedTrip(kit.session.fetch, url),
+    failure,
+  );
+  another.removeBooking(item.id);
+  await vi.waitFor(() => expect(another.getSnapshot().saving).toBe(0));
+  state.removeBooking(item.id);
+  await settled();
+  expect(failure).not.toHaveBeenCalled();
+  expect((await stored()).inline).toBeUndefined();
+});

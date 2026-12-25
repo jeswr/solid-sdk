@@ -194,3 +194,11 @@ it("keeps the draft if a request fails before the browser knows the pod is offli
   state.editBooking("missing", train);
   expect(failed).toHaveBeenCalledWith(expect.stringContaining("removed"));
 });
+
+it("does not queue invalid dates even when keeping offline copies", async () => {
+  const { state, id, failed, edits, settled } = await fixture();
+  state.edit(id, { endDate: "2027-01-01" });
+  await settled();
+  expect(failed).toHaveBeenCalledWith(expect.stringContaining("dates"));
+  expect(edits.changes.read()).toBeUndefined();
+});

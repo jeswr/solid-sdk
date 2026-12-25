@@ -24,6 +24,10 @@ import { appQueueItems } from "../src/shell/lib/app-queues";
 import { ConnectionContext } from "../src/shell/sync/connection-state";
 
 vi.mock("../src/apps/trips/lib/data/open", () => ({ openTrips: vi.fn() }));
+const watch = vi.hoisted(() =>
+  vi.fn((_session: unknown, _url: string, _changed: () => void) => vi.fn()),
+);
+vi.mock("../src/lib/session/watch-live", () => ({ watchLive: watch }));
 const chosen = vi.hoisted((): { settings: unknown } => ({ settings: null }));
 vi.mock("../src/shell/settings/preferences", () => ({
   useOptionalPreferences: () => chosen.settings,
@@ -769,5 +773,64 @@ it("waits to open the pod until the browser grants the lock, and ignores an aban
     expect(localStorage.getItem(changes)).toContain("Faro");
   } finally {
     mock.mockRestore();
+  }
+});
+
+it("follows shared trips only while editors are active and releases their subscriptions", async () => {
+  const live = opened();
+  let editors = ["https://friend.example/#me"];
+  live.store.readers = () => ({ people: editors, editors, link: false });
+  live.store.load = vi.fn(async () => live.snapshot);
+  vi.mocked(openTrips).mockResolvedValue(live);
+  await show();
+  expect(watch).toHaveBeenCalledOnce();
+  const [account, url, changed] = watch.mock.calls[0] as [unknown, string, () => void];
+  expect(account).toBe(session);
+  expect(url).toBe(trip.id.split("#")[0]);
+  const stop = watch.mock.results[0]?.value;
+  editors = [];
+  await act(async () => changed());
+  expect(stop).toHaveBeenCalledOnce();
+  expect(live.store.load).toHaveBeenCalledOnce();
+  editors = ["https://other.example/#me"];
+  await press("Rename");
+  expect(watch).toHaveBeenCalledTimes(2);
+  const end = watch.mock.results[1]?.value;
+  await setConnection("offline");
+  expect(end).toHaveBeenCalledOnce();
+});
+
+it("reports a failure to get the browser lock without discarding any change", async () => {
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips).mockRejectedValue(gone);
+  await show();
+  await press("Rename");
+  await act(() => root.unmount());
+  root = createRoot(host);
+  connection = "online";
+  const request = vi.fn(async () => {
+    throw new Error("Blocked");
+  });
+  vi.stubGlobal("navigator", { ...navigator, locks: { request } });
+  try {
+    await show();
+    expect(text()).toBe("Failed");
+    expect(localStorage.getItem(changes)).toContain("Faro");
+    const gate = Promise.withResolvers<void>();
+    request.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error("Blocked");
+    });
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await show();
+    await act(() => root.unmount());
+    root = createRoot(host);
+    gate.resolve();
+    await act(async () => {});
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
