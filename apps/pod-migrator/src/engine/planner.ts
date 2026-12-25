@@ -5,6 +5,7 @@ import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr
 import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
 import { Container, Group } from "@solid/object";
 import { DataFactory } from "n3";
+import { groupBy } from "../group-by.js";
 import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
 import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
@@ -491,7 +492,7 @@ async function buildPlan(opts: {
     return policy;
   };
   const planned = resources.map((item) => item.resource);
-  const held = Map.groupBy(planned, (resource) => parent(resource.sourceUrl, source.root));
+  const held = groupBy(planned, (resource) => parent(resource.sourceUrl, source.root));
   const placeOf = new Map<string, PlannedResource>();
   const bare = (url: string) => (url.endsWith("/") ? url.slice(0, -1) : url);
   const otherForm = (url: string) => (url.endsWith("/") ? bare(url) : `${url}/`);

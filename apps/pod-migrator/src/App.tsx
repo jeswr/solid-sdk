@@ -16,6 +16,7 @@ import {
   readOldAccount,
 } from "./auth/account.js";
 import type { PodConnection } from "./auth/connections.js";
+import { deadline } from "./browser.js";
 import {
   createPodHttp,
   executeMigration,
@@ -923,7 +924,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     to: PodSide,
     signal: AbortSignal,
   ): Promise<OldAccount | null> {
-    const limited = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+    const { signal: limited, dispose } = deadline(20_000, signal);
     try {
       const old = await readOldAccount(sourceConnection, from, limited);
       const missing = await missingFromProfile(targetConnection, to, limited).catch(() => ({
@@ -937,6 +938,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       };
     } catch {
       return null;
+    } finally {
+      dispose();
     }
   }
 

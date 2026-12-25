@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import type { MigrationPlan, OptionId, Resolutions } from "../App.js";
+import { groupBy } from "../group-by.js";
 import { files, staysBehind } from "./leaving.js";
 import {
   copyName,
@@ -19,7 +20,7 @@ type Item = MigrationPlan["report"][number];
 const PAGE = 100;
 
 const grouped = (items: readonly Item[], key: (item: Item) => string) => [
-  ...Map.groupBy(items, key).values(),
+  ...groupBy(items, key).values(),
 ];
 const isFolder = (item: Item) => item.kind === "target-exists" && item.resourceUrl.endsWith("/");
 /** Items about the same thing that offer the same options are one question. */

@@ -28,6 +28,12 @@ agreement alone is not a cryptographic snapshot or proof against a lying server.
 
 ## 1. Two sessions, two fences
 
+Before connecting, the page checks browser support for IndexedDB, Web Locks, Web Crypto,
+URL parsing and cancellation. The local grouping helper works on older Safari. Account
+reads use a disposable timer and parent signal. When the sign-in libraries need a missing
+`AbortSignal.any`, the page supplies a combiner that forwards the first abort reason.
+Weak references let a long-lived session release completed requests.
+
 The app holds two independent page-lifetime `createPodAuth()` instances configured through
 `@jeswr/app-session`'s `createAppPodAuth`, `source` and `target`. Their distinct popup redirect
 URIs (`<base>callback/source/`, `<base>callback/target/`) namespace pod-auth's persisted stores

@@ -84,7 +84,7 @@ export function planTree(plan: MigrationPlan): Entry | undefined {
     });
   }
   // From the deepest up, so that each total is complete when it is added to the next.
-  for (const { sourceUrl } of byLength.toReversed()) {
+  for (const { sourceUrl } of byLength.reverse()) {
     const entry = entries.get(sourceUrl) as Entry;
     const parent = entries.get(new URL(entry.folder ? ".." : ".", sourceUrl).href);
     if (!parent || parent === entry) continue;

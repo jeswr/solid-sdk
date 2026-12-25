@@ -7,6 +7,8 @@ An experimental React 19 app for copying a Solid pod and reviewing how permissio
 
 The Suite links here from Settings, under Export, and from its list of apps. It is a separate app because it holds two signed-in accounts at once.
 
+Use a secure browser with site data enabled. The app checks for required storage, locking and cancellation features before sign-in. It groups items without `Map.groupBy` and can combine sign-out and request cancellation on browsers missing `AbortSignal.any`.
+
 Two independent `@jeswr/pod-auth` sessions use `@jeswr/app-session` for restore, sign-in UI,
 remembered accounts and explicit issuer choice. Source pod and Destination pod each render the
 shared two-step SignInCard; the destination's form appears once the source is connected. Each page-lifetime core has its own popup callback

@@ -679,3 +679,29 @@ describe("a move kept after closing the tab", () => {
     }
   });
 });
+
+it("can sign in, group choices and check accounts without newer Safari helpers", async () => {
+  const originals = [
+    [Map, "groupBy"],
+    [AbortSignal, "any"],
+    [AbortSignal, "timeout"],
+    [Array.prototype, "toReversed"],
+  ].map(([receiver, key]) => ({
+    receiver,
+    key: key as string,
+    descriptor: Object.getOwnPropertyDescriptor(receiver, key as string),
+  }));
+  try {
+    for (const { receiver, key } of originals)
+      Object.defineProperty(receiver, key, { configurable: true, value: undefined });
+    await review();
+    chooseAll();
+    accept();
+    expect(screen.getByRole("button", { name: "Start the move" })).toBeEnabled();
+  } finally {
+    for (const { receiver, key, descriptor } of originals) {
+      if (descriptor) Object.defineProperty(receiver, key, descriptor);
+      else Reflect.deleteProperty(receiver as object, key);
+    }
+  }
+});
