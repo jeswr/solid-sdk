@@ -11,7 +11,7 @@ import { MEDIA_PART } from "../src/shell/lib/service-worker";
 
 const ROOT = "https://stream.demo.pod/";
 const CLIP = `${ROOT}photos/originals/clip.mp4`;
-const worker = new EventTarget() as EventTarget & { controller?: object };
+const worker = new EventTarget() as EventTarget & { controller?: object | undefined };
 const bytes = (length: number, seed = 0) =>
   Uint8Array.from({ length }, (_, at) => (at * 7 + seed + (at >> 12)) % 251);
 
@@ -116,7 +116,7 @@ it("gives nothing more when the video is closed while a part is read", async () 
   const plain = read.getMockImplementation() as typeof fetch;
   read.mockImplementation(async (...given) => {
     closing.abort();
-    return plain(given[0], { headers: given[1]?.headers });
+    return plain(given[0], { headers: new Headers(given[1]?.headers) });
   });
   expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
 });
