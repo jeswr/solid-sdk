@@ -13,12 +13,14 @@ import { publishAccess, sealNewResource } from "../src/access.js";
 import {
   appendRsvp,
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   entities,
   publicEventFetch,
   RSVP_RESPONSE,
   readInvitation,
   readReplies,
+  validateEvent,
 } from "../src/index.js";
 import { eventData, harness, OWNER, ownerGrant, ROOT, session } from "./harness.js";
 
@@ -37,6 +39,68 @@ vi.mock("@jeswr/pod-access/notify", () => ({
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
+it("keeps an unfamiliar rule from the stored invitation through an edit, but never creates one", async () => {
+  const { repository, storage, fetch } = harness();
+  const event = await repository.create(eventData(), [], "birthday");
+  const foreign = {
+    ...event,
+    repeats: "FREQ=YEARLY",
+    timeZone: "America/Toronto",
+    skippedDates: [dayDate("2028-02-01"), dayDate("2030-02-01")],
+  };
+  await storage.write(event.url, await entities.Event.serialize(event.url, foreign), {
+    ifMatch: event.etag as string,
+    contentType: "text/turtle",
+  });
+  const stored = await readInvitation(fetch, event.url);
+  expect((await repository.list())[0]).toEqual(stored);
+  const renamed = {
+    ...stored,
+    name: "Birthday lunch",
+    skippedDates: [...foreign.skippedDates].reverse(),
+  };
+  expect(() => validateEvent(renamed, stored)).not.toThrow();
+  expect(() => validateEvent(renamed)).toThrow("Choose how");
+  await expect(repository.create(renamed, [], "copy")).rejects.toThrow("Choose how");
+  const saved = await repository.update(stored, renamed);
+  expect(saved).toMatchObject({
+    name: renamed.name,
+    repeats: foreign.repeats,
+    timeZone: foreign.timeZone,
+  });
+  expect(saved.skippedDates?.map(Number).sort()).toEqual(foreign.skippedDates.map(Number));
+  for (const patch of [
+    { repeats: "FREQ=HOURLY" },
+    { timeZone: "UTC" },
+    { skippedDates: [] },
+    { skippedDates: [dayDate("2029-02-01"), dayDate("2030-02-01")] },
+  ]) {
+    // Even a caller supplying the right ETag and two matching snapshots cannot invent a rule.
+    const forged = { ...saved, ...patch };
+    await expect(repository.update(forged, forged)).rejects.toThrow("Choose how");
+  }
+  await expect(repository.update(saved, { ...saved, name: "  " })).rejects.toThrow("name");
+  await expect(repository.update(stored, renamed)).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+  expect(await repository.read(saved.url)).toEqual(saved);
+  await expect(
+    repository.update(saved, { ...saved, repeats: "FREQ=MONTHLY" }),
+  ).resolves.toMatchObject({
+    repeats: "FREQ=MONTHLY",
+  });
+});
+it("keeps an existing unknown zone or a missing zone without allowing new unsupported rules", () => {
+  for (const fields of [{ timeZone: "Mars/Phobos" }, {}]) {
+    const stored = { ...eventData(), repeats: "FREQ=WEEKLY", ...fields };
+    expect(() => validateEvent({ ...stored, location: "Hall" }, stored)).not.toThrow();
+    expect(() => validateEvent(stored)).toThrow("Choose how");
+  }
+  const regular = { ...eventData(), repeats: "FREQ=DAILY", timeZone: "UTC" };
+  expect(() =>
+    validateEvent({ ...regular, endDate: new Date(+regular.startDate + 90_000_000) }, regular),
+  ).toThrow("Each date");
+});
 it("rejects oversized replies before posting unreadable data", async () => {
   const { repository, fetch } = harness();
   const event = await repository.create(eventData(), [], "short");

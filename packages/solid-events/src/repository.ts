@@ -69,6 +69,7 @@ import {
   validateRsvp,
 } from "./model.js";
 import { buildEvent, parseEvent } from "./picture.js";
+import { repeatOf } from "./repeat.js";
 import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
@@ -319,7 +320,7 @@ export async function readInvitation(
   const result = await fetchRdf(document, { fetch });
   const event = parseEvent(document, result.dataset);
   if (!event) throw new TypeError("This isn't a supported invitation");
-  validateEvent(event);
+  validateEvent(event, event);
   return { ...event, url: document, etag: result.etag };
 }
 export function publicEventFetch(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
@@ -1087,7 +1088,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function change(existing: Invitation, data: EventData): Promise<Invitation> {
     data = { ...data };
     existing = { ...existing };
-    validateEvent(data);
+    // An unsupported rule can only come from this exact stored version. The caller's copy
+    // (even with the right ETag) is not evidence that the rule was already there.
+    if (data.repeats && !repeatOf(data)) existing = (await judged(existing, "edit")).stored;
+    validateEvent(data, existing);
     assertWithinPodScope(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
       throw new TypeError("Only the organiser can edit this invitation");

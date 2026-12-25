@@ -61,8 +61,10 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
 - A reply with `onDate` is about that date, and one without is about every date. `repliesOn(replies, day)` gives those that count for a
   date; the newest of a person's then decides.
 
-`validateEvent` refuses a rule that `repeatOf` can't read, a date that ends after the next one starts, and a time zone or
-skipped dates on an event that doesn't repeat.
+`validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next one starts, and a time zone or
+skipped dates on an event that doesn't repeat. On read or edit, `validateEvent(data, stored)` lets an unfamiliar rule,
+its zone and its skipped dates pass through together unchanged. The repository checks these against the version on the
+pod. The host can also replace an unfamiliar rule with a supported one or stop repeating.
 
 ## Storage and access
 
