@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { type Page, test } from "@playwright/test";
 import { addComment } from "../docs/controls";
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, sidebar } from "./people";
+import { expect, fileMenu, settled, sidebar } from "./people";
 import { copiedLink, twoPeople } from "./two-people";
 
 test.beforeEach(() => markKnownGap(test.info()));
@@ -86,7 +86,7 @@ test("a Word file in Drive opens in Docs, takes another person's edits, and leav
   const file = page.getByRole("row", { name: /docs-import\.docx/ }).first();
   await expect(file).toBeVisible();
   await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
-  await file.click({ button: "right" });
+  await fileMenu(file);
   await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
   await page.getByRole("menuitem", { name: /^Docs/ }).click();
   // Its footnote has no place in Docs, which says so.

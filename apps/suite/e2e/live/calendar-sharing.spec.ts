@@ -2,7 +2,16 @@
 // Calendars shared between two real accounts on the live server.
 import { type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import {
+  expect,
+  hideCalendars,
+  PHONE,
+  pageErrors,
+  type SignedIn,
+  settled,
+  showCalendars,
+  signedIn,
+} from "./people";
 
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
 test.beforeEach(() => markKnownGap(test.info()));
@@ -23,18 +32,22 @@ const event = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(`^${name},`) }).first();
 const loaded = (page: Page) => expect(page.getByText(/events loaded/)).toBeAttached();
 async function createCalendar(page: Page, name: string) {
+  await showCalendars(page);
   await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
   const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await dialog.getByLabel("Name", { exact: true }).fill(name);
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: `Show ${name} calendar` })).toBeVisible();
 }
+/** A page of its own on a phone. */
+const eventEditor = (page: Page, name: string) =>
+  page.getByRole(PHONE ? "region" : "dialog", { name, exact: true });
 /** A new event on 6 January 2027, in the calendar with this name. */
 async function createEvent(page: Page, title: string, calendar: string | RegExp) {
   await page.goto("/calendar/day?d=2027-01-06");
   await loaded(page);
   await page.getByRole("button", { name: "New event", exact: true }).first().click();
-  const editor = page.getByRole("dialog", { name: "New event", exact: true });
+  const editor = eventEditor(page, "New event");
   await editor.getByLabel("Title", { exact: true }).fill(title);
   const field = editor.getByLabel("Calendar", { exact: true });
   const option = field.locator("option", { hasText: calendar });
@@ -49,6 +62,7 @@ async function save(page: Page, editor: ReturnType<Page["getByRole"]>) {
   await settled(page);
 }
 async function share(page: Page, calendar: string) {
+  await showCalendars(page);
   await page.getByRole("button", { name: `${calendar} calendar menu`, exact: true }).click();
   await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
   return page.getByRole("dialog");
@@ -68,6 +82,7 @@ async function shareWithBob(page: Page, calendar: string, role: "Viewer" | "Edit
   await expect(dialog.getByText("Link copied", { exact: true })).toBeVisible();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await hideCalendars(page);
   return link;
 }
 /** Bob opens the link, agrees to use his account there, and keeps the calendar. */
@@ -92,6 +107,7 @@ test("a calendar shared to view shows its events beside that person's own, until
   await page.goto(WEEK);
   await loaded(page);
   const theirs = await added(await shareWithBob(page, "Allotment", "Viewer"));
+  await showCalendars(page);
   await expect(page.getByText("Shared with 1 person").first()).toBeAttached();
   await expect(theirs.getByText(/You can view it\./)).toBeVisible();
   // An agreement that covers a folder of events is never kept, so each new page asks for it once.
@@ -105,9 +121,13 @@ test("a calendar shared to view shows its events beside that person's own, until
   await expect(theirs.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   // An event added after the calendar was shared is covered too.
   await save(page, await createEvent(page, "Seed order", "Allotment"));
+  // The event covers the page on a phone.
+  if (PHONE) await theirs.keyboard.press("Escape");
+  await showCalendars(theirs);
   await theirs.getByRole("button", { name: "Allotment calendar menu", exact: true }).click();
   await theirs.getByRole("menuitem", { name: "About this calendar", exact: true }).click();
   await theirs.goBack();
+  await expect(event(theirs, "Plot meeting")).toBeVisible();
   await theirs.reload();
   await ask.getByRole("button", { name: "Open with your account", exact: true }).click();
   await expect(event(theirs, "Seed order")).toBeVisible();
@@ -140,7 +160,12 @@ test("an editor adds, changes and deletes events in the other person's calendar"
   const theirs = await added(await shareWithBob(page, "Choir", "Editor"));
   await expect(theirs.getByText(/You can view and change it\./)).toBeVisible();
   // Within the page the agreement stands, so nothing is asked again.
+  await showCalendars(theirs);
   await theirs.getByRole("link", { name: "Calendar settings", exact: true }).click();
+  await expect(
+    theirs.getByRole("region", { name: "Calendar settings", exact: true }),
+  ).toBeVisible();
+  await showCalendars(theirs);
   await expect(theirs.getByRole("checkbox", { name: "Show Choir calendar" })).toBeChecked();
   await theirs.goto("/calendar/day?d=2027-01-06");
   await theirs
@@ -149,11 +174,11 @@ test("an editor adds, changes and deletes events in the other person's calendar"
     .click();
   await event(theirs, "Rehearsal").click();
   await theirs.getByRole("button", { name: "Edit", exact: true }).click();
-  const editor = theirs.getByRole("dialog", { name: "Edit event", exact: true });
+  const editor = eventEditor(theirs, "Edit event");
   await editor.getByLabel("Title", { exact: true }).fill("Dress rehearsal");
   await save(theirs, editor);
   await theirs.getByRole("button", { name: "New event", exact: true }).first().click();
-  const fresh = theirs.getByRole("dialog", { name: "New event", exact: true });
+  const fresh = eventEditor(theirs, "New event");
   await fresh.getByLabel("Title", { exact: true }).fill("Tea");
   const field = fresh.getByLabel("Calendar", { exact: true });
   const option = field.locator("option", { hasText: /^Choir/ });

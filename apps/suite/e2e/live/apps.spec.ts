@@ -10,6 +10,7 @@ import { powerPointFile, zip } from "../../test/slides/pptx-fixtures";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
+  fileMenu,
   onWrite,
   PHONE,
   podTrouble,
@@ -17,6 +18,7 @@ import {
   sendMessage,
   settled,
   sheetCsv,
+  showCalendars,
   sidebar,
   test,
   withinBudget,
@@ -177,8 +179,10 @@ test("Slides opens a PowerPoint file from Drive", async ({ page }) => {
   // The row is there before its contents are.
   await expect(page.getByRole("heading", { name: "1 upload complete" })).toBeVisible();
   const file = page.getByRole("row", { name: /Harbour map\.pptx/ }).first();
-  await file.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Open with", exact: true }).press("ArrowRight");
+  await fileMenu(file);
+  const openWith = page.getByRole("menuitem", { name: "Open with", exact: true });
+  if (PHONE) await openWith.click();
+  else await openWith.press("ArrowRight");
   await page.getByRole("menuitem", { name: /^Slides/ }).click();
   const name = page.getByLabel("Presentation name", { exact: true });
   await expect(name).toHaveValue("Harbour map");
@@ -308,6 +312,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   await expect(section).toContainText("kept in your pod");
 
   await page.goto("/calendar/week?d=2027-01-06");
+  await showCalendars(page);
   await page.getByRole("button", { name: "Create calendar", exact: true }).first().click();
   const create = page.getByRole("dialog", { name: "Create calendar", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Allotment");
@@ -315,6 +320,7 @@ test("Calendar's settings, names and deletions are kept in the pod", async ({ pa
   const box = (name: string) => page.getByRole("checkbox", { name: `Show ${name} calendar` });
   await expect(box("Allotment")).toBeVisible();
   const choose = async (name: string, item: string) => {
+    await showCalendars(page);
     await page.getByRole("button", { name: `${name} calendar menu`, exact: true }).click();
     await page.getByRole("menuitem", { name: item, exact: true }).click();
   };

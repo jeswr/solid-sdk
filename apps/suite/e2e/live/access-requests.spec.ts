@@ -4,7 +4,16 @@
 import { type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import {
+  bell,
+  expect,
+  pageErrors,
+  quickAdd,
+  type SignedIn,
+  settled,
+  sidebar,
+  signedIn,
+} from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
 test.afterEach(() => expect(pageErrors.splice(0)).toEqual([]));
@@ -83,7 +92,7 @@ test.describe("asking for access", () => {
   /** Follows a notice from the bell. */
   async function openNotice(page: Page, title: string | RegExp) {
     await page.goto("/home");
-    await page.getByRole("button", { name: /^Notifications/ }).click();
+    await bell(page).click();
     await page.getByRole("link", { name: title }).first().click();
   }
   /** Alice opens the request from its notice. */
@@ -94,8 +103,12 @@ test.describe("asking for access", () => {
     return page;
   }
 
-  /** Bob asks to view, Alice approves from the notice, and Bob follows his own. */
-  async function throughApproval(theirs: Page, title: string) {
+  /**
+   * Bob asks to view, Alice approves from the notice, and Bob follows his own. A file remembers
+   * that he agreed to open it with his account (`lib/other-pods/agreements.ts`), so it opens at
+   * once; the other kinds ask again.
+   */
+  async function throughApproval(theirs: Page, title: string, { remembered = false } = {}) {
     await ask(theirs);
     await sent(theirs);
     const owner = await review(`${bob.person.name} would like to view ${title}`);
@@ -105,7 +118,7 @@ test.describe("asking for access", () => {
     });
     await owner.close();
     await openNotice(theirs, `You can now open ${title}`);
-    await withAccount(theirs);
+    if (!remembered) await withAccount(theirs);
   }
 
   test("an owner who has nowhere to be asked is told, and turns requests on", async () => {
@@ -138,7 +151,7 @@ test.describe("asking for access", () => {
 
     // Bob turns notices on himself, so that the answers to what he asks next can reach him.
     await theirs.goto("/home");
-    await theirs.getByRole("button", { name: /^Notifications/ }).click();
+    await bell(theirs).click();
     await theirs.getByRole("button", { name: "Turn on notices", exact: true }).click();
     await expect(theirs.getByText("People can now tell you when they share something")).toBeVisible(
       { timeout: 45_000 },
@@ -365,7 +378,7 @@ test.describe("asking for access", () => {
     await settled(page);
     await page.close();
     const theirs = await refused(`/drive/p/${encodeRef(url)}`);
-    await throughApproval(theirs, "gate-code.txt");
+    await throughApproval(theirs, "gate-code.txt", { remembered: true });
     await expect(theirs.getByText("The gate code is 4412")).toBeVisible();
     await theirs.close();
   });
@@ -375,6 +388,7 @@ test.describe("asking for access", () => {
     const page = await alice.context.newPage();
     await page.goto("/tasks/inbox");
     await expect(page.getByText("Your Inbox is empty")).toBeVisible({ timeout: 20_000 });
+    await sidebar(page);
     await page.getByRole("button", { name: "New project", exact: true }).click();
     const name = page.getByLabel("New project name", { exact: true });
     await name.fill("Plot 12");
@@ -384,7 +398,7 @@ test.describe("asking for access", () => {
       .first()
       .click();
     await expect(page.getByRole("heading", { level: 1, name: "Plot 12" })).toBeVisible();
-    await page.keyboard.press("q");
+    await quickAdd(page);
     const input = page.getByPlaceholder(/^Add a task…/);
     await input.fill("Mend the fence");
     await input.press("Enter");

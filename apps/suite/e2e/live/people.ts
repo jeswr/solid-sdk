@@ -536,6 +536,77 @@ export async function sidebar(page: Page) {
   if (PHONE) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
 }
 
+const calendars = (page: Page) => page.getByRole("navigation", { name: "Calendar navigation" });
+/** Calendar's list of calendars, which a phone keeps in the sidebar. */
+export async function showCalendars(page: Page) {
+  if (PHONE && !(await calendars(page).isVisible())) await sidebar(page);
+  await expect(calendars(page)).toBeVisible();
+}
+/** Back to the events, which the sidebar covers on a phone. */
+export async function hideCalendars(page: Page) {
+  if (!PHONE || !(await calendars(page).isVisible())) return;
+  await page.keyboard.press("Escape");
+  await expect(calendars(page)).toBeHidden();
+}
+
+/** The bell: a tray beside the page, or on a phone the page of all notices. */
+export const bell = (page: Page) =>
+  page.getByRole(PHONE ? "link" : "button", { name: /^Notifications/ });
+
+/** Opens the share dialog of a Tasks project, which a phone keeps in the project's menu. */
+export async function shareProject(page: Page) {
+  if (PHONE) {
+    await page.getByRole("main").getByRole("button", { name: "More options", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  } else await page.getByRole("button", { name: "Share", exact: true }).click();
+}
+
+/** Opens the share dialog of a board, which a phone keeps in the board's menu. */
+export async function shareBoard(page: Page) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "Board menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  } else await page.getByRole("button", { name: "Share", exact: true }).click();
+}
+
+/** Opens the row for a new task: by its key, or on a phone by the round button. */
+export async function quickAdd(page: Page) {
+  if (PHONE)
+    await page
+      .getByRole("button", { name: "Add task", exact: true })
+      .filter({ visible: true })
+      .last()
+      .click();
+  else await page.keyboard.press("q");
+}
+
+/** Opens Drive's dialog for a new folder, which a phone has under the round New button. */
+export async function newFolder(page: Page) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^New folder/ }).click();
+  } else await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+}
+
+/** Opens the menu of a file in Drive: a right click, or on a phone the button at the row's end. */
+export const fileMenu = (row: Locator) =>
+  PHONE
+    ? row.getByRole("button", { name: /^More actions for / }).click()
+    : row.click({ button: "right" });
+
+/** Holds a finger on something, as a phone opens the menu a mouse finds beside it. */
+export async function hold(on: Locator) {
+  const { x, y, width, height } = (await on.boundingBox()) as NonNullable<
+    Awaited<ReturnType<Locator["boundingBox"]>>
+  >;
+  const finger = await on.page().context().newCDPSession(on.page());
+  const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+  await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
+  await on.page().waitForTimeout(700);
+  await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await finger.detach();
+}
+
 /** Types in the search box at the top, which a phone opens from a button. */
 export async function searchFor(page: Page, text: string) {
   if (PHONE)
@@ -552,12 +623,22 @@ export async function sendMessage(page: Page, composer: Locator) {
   else await composer.press("Enter");
 }
 
+/** Opens one of the menus of a spreadsheet. A phone has one button for all of them. */
+export async function sheetMenu(page: Page, name: string) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  } else
+    await page
+      .getByRole("navigation", { name: "Spreadsheet menus" })
+      .getByRole("button", { name, exact: true })
+      .click();
+}
+
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  // A phone has one button for all the menus.
-  if (PHONE) await page.getByRole("button", { name: "Menu", exact: true }).click();
-  await page.getByRole(PHONE ? "menuitem" : "button", { name: "File", exact: true }).click();
+  await sheetMenu(page, "File");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),

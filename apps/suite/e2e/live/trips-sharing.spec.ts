@@ -3,7 +3,7 @@
 
 import { type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, PHONE, pageErrors, type SignedIn, settled, signedIn } from "./people";
 
 /** No page in a journey may throw. Refusals are not failures here: a shared link starts with one. */
 test.beforeEach(() => markKnownGap(test.info()));
@@ -21,6 +21,9 @@ test.afterAll(async () => {
 
 const press = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true }).first().click();
+/** A phone keeps Share in the trip's menu. */
+const pressShare = (page: Page) =>
+  PHONE ? choose(page, "More actions for this trip", "Share") : press(page, "Share");
 async function choose(page: Page, menu: string, item: string) {
   await press(page, menu);
   await page.getByRole("menuitem", { name: item, exact: true }).click();
@@ -55,7 +58,7 @@ test("a trip shared to view opens with its bookings for that person until access
   await addFlight(page, "EX 9", "Funchal", "WALK01");
   await settled(page);
 
-  await press(page, "Share");
+  await pressShare(page);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("confirmation WALK01")).toBeVisible();
   const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
@@ -123,7 +126,7 @@ test("a trip shared to view opens with its bookings for that person until access
   await press(theirs, "Open with your account");
   await expect(booking(theirs, "Flight to Funchal")).toBeVisible();
 
-  await press(page, "Share");
+  await pressShare(page);
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: /Remove/ }).click();
   await expect(row).toHaveCount(0);

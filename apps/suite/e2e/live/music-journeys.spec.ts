@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // Someone's own songs on a real server: added from files, put in a playlist, downloaded, and
 // played with the connection gone.
-import { expect, settled, test } from "./people";
+import { expect, PHONE, settled, test } from "./people";
 
 /** A second of a quiet tone, so that each file is a different song. */
 function tone(pitch: number): Buffer {
@@ -73,7 +73,9 @@ test("Music adds songs, chooses them into a playlist, and plays a download witho
     await expect(page.getByText("No connection. Your downloaded songs still play.")).toBeVisible({
       timeout: 30_000,
     });
-    await rows.first().dblclick();
+    // One tap plays a song on a phone, and a second one stops it.
+    if (PHONE) await rows.first().click();
+    else await rows.first().dblclick();
     await expect
       .poll(() => page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0))
       .toBeGreaterThan(0.2);

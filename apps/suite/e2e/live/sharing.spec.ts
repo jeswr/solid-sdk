@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // How something shared reaches the other person: told in their own pod, found without a link.
 import { type Page, test } from "@playwright/test";
-import { expect, settled, sheetCsv } from "./people";
+import { expect, fileMenu, settled, sheetCsv } from "./people";
 import { copiedLink, twoPeople } from "./two-people";
 
 const people = twoPeople();
@@ -195,7 +195,7 @@ test("what is shared from each app opens in that app from Shared with me", async
     const row = page.getByRole("row", { name: /gate-rota\.txt/ });
     await row.waitFor();
     await settled(page);
-    await row.click({ button: "right" });
+    await fileMenu(row);
     await page.getByRole("menuitem", { name: /^Share/ }).click();
     const dialog = page.getByRole("dialog", { name: /^Share/ });
     await people.shareWithBob(page, dialog, "Viewer");
