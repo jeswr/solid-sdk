@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { CommandType, type ICommandService } from "@univerjs/core";
 import {
   getFormulaReplaceResult,
@@ -79,10 +80,15 @@ export function completeFunctions(
 
   const parts = [
     commands.onCommandExecuted(({ id, params }) => {
-      if (WRITES.test(id)) typedIn = (params as { unitId?: string }).unitId;
+      // Backspace can act on the focused editor without naming it.
+      if (WRITES.test(id))
+        typedIn =
+          (params as { unitId?: string } | undefined)?.unitId ??
+          editors.getFocusEditor()?.getEditorId();
       // Whoever closed the list with Escape wants the formula as it is.
       else if (id.startsWith(LIST_KEY) && !closing)
-        if ((params as { keyCode?: number }).keyCode === KeyCode.ESC) typedIn = undefined;
+        if ((params as { keyCode?: number } | undefined)?.keyCode === KeyCode.ESC)
+          typedIn = undefined;
     }),
     commands.registerCommand({
       id: COMPLETE,

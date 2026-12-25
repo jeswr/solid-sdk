@@ -97,6 +97,8 @@ test("says each cell, range, edit, undo and sheet as they change", async ({ page
 test("says what the caret passed, selected or deleted, and the reference picked with an arrow", async ({
   page,
 }) => {
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
   await opened(page);
   await page.keyboard.type("New date");
   await press(page, "Enter");
@@ -111,6 +113,7 @@ test("says what the caret passed, selected or deleted, and the reference picked 
   await hears(page, "t selected");
   await press(page, "Backspace");
   await hears(page, "Deleted t");
+  expect(errors).toEqual([]);
   await press(page, "Escape");
   await hears(page, "New date, A1");
   await page.keyboard.type("=");
