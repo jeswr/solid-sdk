@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -10,6 +11,16 @@ import {
   serializeScene,
 } from "@jeswr/excalidraw-scene";
 import type { Board } from "./repository";
+
+/** A local copy to read or copy, never to post automatically from another page. */
+export type ReplyCopy = Pick<Board, "id" | "title"> & {
+  messageId: string;
+  text: string;
+  draft?: true;
+};
+export type KeepReply = (copy: ReplyCopy, field?: string) => () => void;
+/** A field can be resumed only in the tab where the draft was started. */
+export type ResumeReplies = (board: string) => Map<string, { text: string; release: () => void }>;
 /** Only unsaved whiteboard snapshots, scoped to the active account and pod. */
 export interface DraftStorage {
   readonly length?: number;
@@ -125,6 +136,67 @@ export class BoardDrafts {
   private keyOf(id: string) {
     return `${this.shared}:${encodeURIComponent(id)}`;
   }
+  /** Separate from drawings, with the same account, sign-out count and discard behaviour. */
+  private get replyPrefix() {
+    return `${this.shared}:reply:`;
+  }
+  private replyValue(copy: ReplyCopy) {
+    return JSON.stringify({ owner: this.owner, root: this.root, boards: [copy] });
+  }
+  keepReply(copy: ReplyCopy): boolean {
+    try {
+      const active = this.storage.getItem(OWNER_KEY);
+      if (active !== null && active !== this.owner) return false;
+      const key = this.replyPrefix + copy.messageId;
+      const raw = this.replyValue(copy);
+      const old = this.storage.getItem(key);
+      if (old !== null) return old === raw;
+      this.storage.setItem(key, raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  clearReply(copy: ReplyCopy): boolean {
+    try {
+      const key = this.replyPrefix + copy.messageId;
+      const raw = this.storage.getItem(key);
+      if (raw === null) return true;
+      if (raw !== this.replyValue(copy)) return false;
+      this.storage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  replies(): ReplyCopy[] {
+    const copies: ReplyCopy[] = [];
+    try {
+      for (let i = 0; i < (this.storage.length ?? 0); i++) {
+        const key = this.storage.key?.(i);
+        if (!key?.startsWith(this.replyPrefix)) continue;
+        try {
+          const { owner, root, boards } = JSON.parse(this.storage.getItem(key) as string);
+          const copy = boards[0];
+          if (
+            owner === this.owner &&
+            root === this.root &&
+            typeof copy.messageId === "string" &&
+            key === this.replyPrefix + copy.messageId &&
+            typeof copy.id === "string" &&
+            typeof copy.title === "string" &&
+            typeof copy.text === "string"
+          )
+            copies.push(copy);
+        } catch {
+          // One unreadable copy never hides another.
+        }
+      }
+    } catch {
+      // Storage may be blocked.
+    }
+    return copies;
+  }
   /** Takes a board out of the shared key, once it has a key of its own or is not needed. */
   private unshare(id: string) {
     const { storage, shared } = this;
@@ -148,10 +220,10 @@ export class BoardDrafts {
       const names: string[] = [];
       for (let i = 0; i < (storage.length ?? 0); i++) {
         const name = storage.key?.(i);
-        if (name?.startsWith(`${shared}:`)) names.push(name);
+        if (name?.startsWith(`${shared}:`) && !name.startsWith(this.replyPrefix)) names.push(name);
       }
       const found = new Map<string, Board>();
-      for (const name of names.slice(0, 100)) {
+      for (const name of names) {
         const raw = storage.getItem(name) as string;
         const [board] = boardsIn(raw, owner, root);
         if (!board || held.has(board.id) || found.has(board.id)) continue;
@@ -194,6 +266,7 @@ export class BoardDrafts {
       const raw = JSON.stringify({
         owner,
         root,
+        revision: crypto.randomUUID(),
         boards: [{ ...rest, ...(left.length ? { awaiting: left } : {}), json }],
       });
       let name = this.places.get(board.id) ?? this.keyOf(board.id);
@@ -208,6 +281,13 @@ export class BoardDrafts {
     } catch {
       return false;
     }
+  }
+  /** Identifies this exact copy across a reload, without duplicating its drawing. */
+  revision(id: string): string | null {
+    const raw = this.mine.get(this.places.get(id) ?? this.keyOf(id));
+    if (!raw) return null;
+    const { revision } = JSON.parse(raw);
+    return typeof revision === "string" ? revision : null;
   }
   /** Removes a board's copy, unless another tab has written a newer one. */
   remove(id: string): void {

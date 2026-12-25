@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type Scene, serializeScene } from "@jeswr/excalidraw-scene";
@@ -9,7 +10,7 @@ import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { SessionResourceGrant } from "@/shell/session/types";
-import { BoardDrafts } from "../lib/drafts";
+import { BoardDrafts, type KeepReply, type ResumeReplies } from "../lib/drafts";
 import { downloadBoard } from "../lib/export";
 import { lookOften } from "../lib/look";
 import { remarksOf } from "../lib/remarks";
@@ -56,18 +57,25 @@ function tellUnsent(draft: SharedDraft, ended: boolean) {
 /** A board in someone else's pod, opened from its link: to look at, or to draw on together. */
 export function SharedBoardView({
   files,
+  keepReply,
+  resumeReplies,
   session,
   headerSlot,
   onBack,
   onOpened,
+  onSettled,
   onCopy,
 }: {
   files: readonly [string, string];
+  keepReply?: KeepReply;
+  resumeReplies?: ResumeReplies;
   session: PodSession;
   headerSlot: HTMLElement | null;
   onBack: () => void;
   /** Told the board's address and name once it has been read. */
   onOpened: (url: string, title: string) => void;
+  /** Refresh the list's unsaved indicator after the last save settles. */
+  onSettled?: () => void;
   /** Keeps a drawing as a board of the reader's own. */
   onCopy: (title: string, scene: Scene) => void;
 }) {
@@ -134,7 +142,8 @@ export function SharedBoardView({
     const shown = showing.current;
     tellUnsent(draft, !!shown && !("board" in shown && shown.access.canEdit));
     for (const grant of grants.current.splice(0)) grant.revoke();
-  }, [draft]);
+    onSettled?.();
+  }, [draft, onSettled]);
   // Signing out waits for the last edit.
   useEffect(
     () =>
@@ -195,7 +204,7 @@ export function SharedBoardView({
         onClick={() => {
           draft.write();
           const { title, scene } = draft.read() ?? stranded;
-          onCopy(`${title} — copy`, scene);
+          onCopy(`Copy of ${title}`, scene);
           draft.drop();
         }}
       >
@@ -251,6 +260,8 @@ export function SharedBoardView({
         watch={lookOften}
         me={access.canEdit || access.remarks ? session.webId : undefined}
         remarks={access.remarks}
+        keepReply={keepReply}
+        resumeReplies={resumeReplies}
         owner={false}
         onBack={onBack}
         onWriter={onWriter}
@@ -261,7 +272,7 @@ export function SharedBoardView({
           )
         }
         retain={(next, pending) => draft.keep(next, pending)}
-        onCopy={(scene) => onCopy(`${board.title} — copy`, scene)}
+        onCopy={(scene) => onCopy(`Copy of ${board.title}`, scene)}
         onFailed={(error) => {
           // The last edit is still tried once the board has gone from the screen, or can't be changed.
           if (!isTakenAway(error)) return;

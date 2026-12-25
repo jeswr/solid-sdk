@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
@@ -7,7 +8,12 @@
 import type { Scene } from "@jeswr/excalidraw-scene";
 import { createTypeIndex, findTolerant, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
-import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
+import {
+  createPodClient,
+  type Entry,
+  type StorageClient,
+  StorageError,
+} from "@jeswr/storage-client";
 import { appFolderFetch } from "@/lib/app-folder";
 import { mapConcurrent } from "@/lib/parallel";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -32,6 +38,15 @@ export type WhiteboardRegistration =
   | { state: "registered" }
   | { state: "unavailable" }
   | { state: "failed"; reason: string };
+const PAGE_SIZE = 100;
+const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
+interface Listing {
+  cursor: AsyncIterator<Entry>;
+  buffer: string[];
+  seen: Set<string>;
+  loading?: Promise<Board[]>;
+}
+
 export class WhiteboardRepository extends DrawingIO {
   registration: WhiteboardRegistration = { state: "unavailable" };
   /** Settles, never rejects, once `registration` is final. */
@@ -42,9 +57,25 @@ export class WhiteboardRepository extends DrawingIO {
   /** Takes away the access that people had to the comments beside a board. */
   closeRemarks: ((descriptor: string) => Promise<void>) | undefined;
   /** Moves a board to Drive's Trash. Absent where there is none. */
-  toTrash: ((board: Board, version: string, stillOpen: StillOpen) => Promise<void>) | undefined;
+  toTrash:
+    | ((
+        board: Board,
+        version: string,
+        stillOpen: StillOpen,
+        prepared?: () => void,
+      ) => Promise<void>)
+    | undefined;
+  /** Its title in Trash, if this is the owner and the recovery copy is still there. */
+  inTrash: ((descriptor: string) => Promise<string | undefined>) | undefined;
   /** Closes what a board that is in Trash left in its place, if that was not done yet. */
-  closeTrashed: ((descriptor: string, stillOpen: StillOpen) => Promise<void>) | undefined;
+  closeTrashed:
+    | ((
+        descriptor: string,
+        stillOpen: StillOpen,
+        blob?: string,
+        etag?: string | null,
+      ) => Promise<void>)
+    | undefined;
   /**
    * Whether a deleted board can be restored from Trash. Drive has to know a board from its address,
    * so one in another folder, or on storage that names files itself, is deleted for good.
@@ -56,30 +87,99 @@ export class WhiteboardRepository extends DrawingIO {
       new URL(".", board.descriptor).href === new URL("whiteboards/", this.storage.root).href
     );
   }
-  override async remove(board: Board, stillOpen: StillOpen = () => {}): Promise<void> {
-    if (this.toTrash && this.goesToTrash(board))
-      return this.toTrash(board, await this.descriptorVersion(board), stillOpen);
+  override async save(board: Board, scene: Scene, keepalive = false): Promise<Board> {
+    // The drawing stays at its old address in Trash. A tab left open must keep its edit
+    // as a draft if the board itself has gone, even while the drawing's ETag still matches.
+    if (this.goesToTrash(board))
+      await this.storage.head(board.descriptor).catch((error: unknown) => {
+        if (error instanceof StorageError && error.code === "not-found")
+          throw new StorageError("precondition-failed", { url: board.descriptor, method: "HEAD" });
+        throw error;
+      });
+    return super.save(board, scene, keepalive);
+  }
+  override async remove(
+    board: Board,
+    stillOpen: StillOpen = () => {},
+    prepared?: () => void,
+  ): Promise<void> {
+    const move = this.goesToTrash(board) && this.toTrash;
+    if (move || (this.closeTrashed && this.versions.folderOf(board))) {
+      // For an older board the version check itself can be the first read to
+      // find that its description has already gone. Its other files still matter.
+      const ifMatch = await this.descriptorVersion(board).catch((error: unknown) => {
+        if (!missing(error)) throw error;
+      });
+      if (ifMatch && move) return move(board, ifMatch, stillOpen, prepared);
+      if (ifMatch) await this.removeRegistered(board, ifMatch, prepared);
+      return this.closeTrashed?.(board.descriptor, stillOpen, board.blob, board.etag);
+    }
     await super.remove(board);
     // First, so that nobody is still let into the folder if it can't be cleared away.
     if (this.versions.folderOf(board)) await this.closeRemarks?.(board.descriptor);
     await this.versions.remove(board);
   }
+  /** Outside Drive's layout the saved drawing version must survive until cleanup. */
+  private async removeRegistered(board: Board, ifMatch: string, prepared?: () => void) {
+    const drawing = await this.storage.head(board.blob).catch((error: unknown) => {
+      if (!missing(error)) throw error;
+    });
+    if (drawing && (!board.etag || drawing.etag !== board.etag))
+      throw new StorageError("precondition-failed", { url: board.blob, method: "HEAD" });
+    prepared?.();
+    try {
+      await this.storage.delete(board.descriptor, { ifMatch });
+    } catch (error) {
+      // The server can commit a deletion even when the response never arrives.
+      if (!(await this.storage.head(board.descriptor).then(() => false, missing))) throw error;
+    }
+  }
+  private listing: Listing | undefined;
+  private cursor() {
+    return this.storage
+      .listAll(this.container, { maxBytes: 2 * 1024 * 1024 })
+      [Symbol.asyncIterator]();
+  }
+  /** Load only one page of drawings. The extra address tells us whether to offer another. */
   async list(): Promise<Board[]> {
-    const urls: string[] = [];
     this.unreadable.length = 0;
     this.truncated = false;
-    for await (const entry of this.storage.listAll(this.container, { maxBytes: 2 * 1024 * 1024 })) {
-      if (!isBoardEntry(entry)) continue;
-      if (urls.length === 100) {
-        this.truncated = true;
-        break;
+    this.listing = { cursor: this.cursor(), buffer: [], seen: new Set() };
+    return this.more();
+  }
+  more(): Promise<Board[]> {
+    const page = this.listing;
+    if (!page) return Promise.resolve([]);
+    page.loading ??= this.readPage(page).finally(() => {
+      delete page.loading;
+    });
+    return page.loading;
+  }
+  private async readPage(page: Listing): Promise<Board[]> {
+    try {
+      while (page.buffer.length <= PAGE_SIZE) {
+        const entry = await page.cursor.next();
+        if (entry.done) break;
+        if (isBoardEntry(entry.value) && !page.seen.has(entry.value.url))
+          page.buffer.push(entry.value.url);
       }
-      urls.push(entry.url);
+    } catch (error) {
+      // A rejected iterator cannot be resumed. A new listing skips drawings already loaded.
+      page.buffer = [];
+      page.cursor = this.cursor();
+      throw error;
     }
+    const urls = page.buffer.splice(0, PAGE_SIZE);
     const read = await mapConcurrent(urls, (url) => this.read(url).catch(() => undefined));
-    const boards = read.filter((board) => board !== undefined);
-    this.unreadable.push(...urls.filter((_url, index) => !read[index]));
-    return boards.sort((a, b) => a.title.localeCompare(b.title));
+    if (this.listing === page) {
+      for (const url of urls) page.seen.add(url);
+      this.unreadable.push(...urls.filter((_url, index) => !read[index]));
+      this.truncated = page.buffer.length > 0;
+      if (!this.truncated) this.listing = undefined;
+    }
+    return read
+      .filter((board) => board !== undefined)
+      .sort((a, b) => a.title.localeCompare(b.title));
   }
 }
 export async function prepareWhiteboards(
@@ -185,9 +285,10 @@ export async function openWhiteboards(session: PodSession) {
     new BoardRemarks(remarksOf(descriptor), wacView(freshFetch, session.storageUrl)).close();
   // Drive's file operations load only when something is deleted.
   if (client.storage.protocol === "solid" && client.storage.root === session.storageUrl) {
+    repository.inTrash = async (id) => (await import("./trash")).inTrash(session, id);
     repository.toTrash = async (...args) => (await import("./trash")).trashBoard(session, ...args);
-    repository.closeTrashed = async (...args) =>
-      (await import("./trash")).closeBoardParts(session, ...args);
+    repository.closeTrashed = async (id, warn, blob, etag) =>
+      (await import("./trash")).closeBoardParts(session, id, warn, blob, repository, etag);
   }
   return repository;
 }

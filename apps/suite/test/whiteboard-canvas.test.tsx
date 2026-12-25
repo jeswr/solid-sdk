@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import {
@@ -91,6 +92,33 @@ const choose = (index = 0) =>
   fireEvent.click(screen.getAllByRole("button", { name: /^\d+\. / })[index] as Element);
 const clipboard = (words: string, files: File[] = []) => ({
   clipboardData: { getData: () => words, files, items: [], types: ["text/plain"], setData() {} },
+});
+
+it.each([
+  375, 700,
+])("fits the whole selection between zoom and both tool rows at %i pixels", (width) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  try {
+    open(addElement(emptyScene(), rectangle(0, 0, 170, 1600)));
+    Object.defineProperties(canvas(), {
+      clientWidth: { value: width },
+      clientHeight: { value: 800 },
+    });
+    choose();
+    expect(screen.getByRole("button", { name: "Style" })).toBeTruthy();
+    Object.defineProperty(document.querySelector(".wb-quick"), "offsetTop", { value: 630 });
+    Object.defineProperties(document.querySelector(".wb-view"), {
+      offsetTop: { value: 8 },
+      offsetHeight: { value: 52 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fit drawing" }));
+    const view = canvas().querySelector(".wb-svg > g")?.getAttribute("transform") ?? "";
+    const [, top, zoom] = (view.match(/-?[\d.]+/g) ?? []).map(Number);
+    expect(top).toBeGreaterThanOrEqual(64);
+    expect((top as number) + (zoom as number) * 1600).toBeLessThanOrEqual(800 - 176);
+  } finally {
+    vi.stubGlobal("matchMedia", window.matchMedia);
+  }
 });
 
 it("keeps half-typed text when the page goes away or the board is left", () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -107,7 +108,7 @@ import {
   withoutComments,
 } from "../lib/comments";
 import { type DrawnArea, drawnArea } from "../lib/cull";
-import { fillPictures } from "../lib/drafts";
+import { fillPictures, type KeepReply, type ResumeReplies } from "../lib/drafts";
 import { BoardCanvasError } from "../lib/drawing-io";
 import { copyPicture, downloadBoard, scenePng } from "../lib/export";
 import { centreOn } from "../lib/find";
@@ -236,6 +237,22 @@ const isBoxKind = (kind: string): kind is BoxKind =>
 /** What the style panel covers at the left, and how wide a canvas has room to leave it clear. */
 const PANEL = 256;
 const WIDE = 900;
+/** Includes the phone's bottom inset and the extra row that appears with a selection. */
+function drawingMargins(canvas: HTMLElement) {
+  if (canvas.clientWidth >= 768)
+    return { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > WIDE ? PANEL : 40 };
+  const stage = canvas.parentElement;
+  const zoom = stage?.querySelector<HTMLElement>(".wb-view");
+  const tools =
+    stage?.querySelector<HTMLElement>(".wb-quick") ??
+    stage?.querySelector<HTMLElement>(".wb-toolbar");
+  return {
+    top: zoom ? zoom.offsetTop + zoom.offsetHeight + 8 : 16,
+    right: 16,
+    bottom: tools ? canvas.clientHeight - tools.offsetTop + 8 : 16,
+    left: 16,
+  };
+}
 /** Others' changes are mentioned once, not each time while they draw. */
 const MENTION_AGAIN = 60_000;
 const COMMENT_NOTICE = "whiteboard-comment";
@@ -333,6 +350,8 @@ export function BoardEditor({
   owner = true,
   versions,
   remarks,
+  keepReply,
+  resumeReplies,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -370,6 +389,8 @@ export function BoardEditor({
   owner?: boolean;
   /** Where people who may not draw on the board leave their comments. */
   remarks?: BoardRemarks | undefined;
+  keepReply?: KeepReply | undefined;
+  resumeReplies?: ResumeReplies | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
@@ -460,16 +481,12 @@ export function BoardEditor({
   const fitTo = (to: Scene) => {
     const canvas = root.current;
     if (!canvas?.clientWidth) return setView(INITIAL_VIEW);
-    const phone = canvas.clientWidth < 600;
     setView(
       to.elements.some(isRenderable)
         ? fitView(
             sceneBounds(to),
             { width: canvas.clientWidth, height: canvas.clientHeight },
-            phone
-              ? { top: 24, right: 16, bottom: 116, left: 16 }
-              : // The style panel opens on the left; a wide canvas has room to leave clear of it.
-                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > WIDE ? PANEL : 40 },
+            drawingMargins(canvas),
           )
         : INITIAL_VIEW,
     );
@@ -720,13 +737,10 @@ export function BoardEditor({
     current.current = comment(current.current, next);
     latest.current = next;
     setState(current.current);
-    toast.error("You can't comment on this board any more, so your comment wasn't added.", {
+    toast.error("Your comment wasn't sent. You can copy it from All boards.", {
       id: REFUSED_NOTICE,
       duration: Number.POSITIVE_INFINITY,
-      action: {
-        label: "Copy your comment",
-        onClick: () => void navigator.clipboard?.writeText(message.text).catch(() => {}),
-      },
+      action: { label: "All boards", onClick: onBack },
     });
   };
   const listen = useRef<(waiting: Waiting) => void>(() => {});
@@ -765,7 +779,9 @@ export function BoardEditor({
             "Your comment isn't sent yet. Keep the board open and it will be tried again.",
             { id: LATE_NOTICE },
           ),
-        refused: (remark) => refused.current(remark),
+        refused: (remark) => {
+          if (post.current === sender) refused.current(remark);
+        },
       },
       {
         now: () => current.current.present,
@@ -785,6 +801,8 @@ export function BoardEditor({
     return () => {
       stop();
       stopWarning();
+      toast.dismiss(LATE_NOTICE);
+      toast.dismiss(REFUSED_NOTICE);
       post.current = null;
     };
   }, [remarks, owner, writer]);
@@ -797,7 +815,15 @@ export function BoardEditor({
       if (readOnly) {
         // The board isn't this person's to change: what they say goes beside it.
         if (!post.current) return false;
-        for (const remark of saidSince(before, next.present)) void post.current.send(remark);
+        for (const remark of saidSince(before, next.present)) {
+          const received = keepReply?.({
+            id: board.id,
+            title: board.title,
+            messageId: remark.message.id,
+            text: remark.message.text,
+          });
+          void post.current.send(remark, received);
+        }
       }
       current.current = next;
       latest.current = next.present;
@@ -2484,6 +2510,38 @@ export function BoardEditor({
           onOpen={stable.onTalk}
           onListing={stable.onListing}
           onChange={discuss}
+          resumeReplies={resumeReplies}
+          keepDraft={
+            keepReply &&
+            ((text, field) =>
+              keepReply(
+                {
+                  id: board.id,
+                  title: board.title,
+                  messageId: newId(),
+                  text,
+                  draft: true,
+                },
+                field,
+              ))
+          }
+          onStranded={
+            keepReply &&
+            ((text) => {
+              keepReply({
+                id: board.id,
+                title: board.title,
+                text,
+                messageId: newId(),
+                draft: true,
+              });
+              toast.warning("The comment was removed. You can copy your text from All boards.", {
+                id: REFUSED_NOTICE,
+                duration: Number.POSITIVE_INFINITY,
+                action: { label: "All boards", onClick: onBack },
+              });
+            })
+          }
           onRemoved={(before) =>
             toast("Deleted the comment", {
               id: COMMENT_NOTICE,

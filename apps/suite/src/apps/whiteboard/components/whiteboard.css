@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
 .wb-root {
@@ -59,6 +60,75 @@
   background: var(--primary);
   color: var(--primary-foreground);
   cursor: pointer;
+}
+.wb-more {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-6);
+  text-align: center;
+}
+.wb-more p {
+  margin: 0;
+}
+.wb-replies {
+  max-width: 640px;
+  margin-bottom: var(--space-4);
+  padding: 4px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.wb-replies summary {
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wb-replies > p {
+  margin: 12px 0 0;
+  font-weight: 500;
+}
+.wb-replies ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wb-replies li {
+  display: grid;
+  gap: 10px;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+}
+.wb-replies label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 500;
+}
+.wb-replies textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  resize: vertical;
+}
+.wb-replies :where(li) > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.wb-replies :is(summary, textarea):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .wb-grid {
   display: grid;
@@ -399,20 +469,11 @@
   max-width: calc(100% - 24px);
   padding: 5px;
   transform: translateX(-50%);
-  overflow-x: auto;
-  scrollbar-width: none;
-  /* A shadow at an edge that has more behind it: its cover scrolls away with the tools. */
-  background:
-    linear-gradient(to right, var(--surface) 40%, transparent) 0 0 / 36px 100% no-repeat local,
-    linear-gradient(to left, var(--surface) 40%, transparent) 100% 0 / 36px 100% no-repeat local,
-    linear-gradient(to right, var(--border-strong), transparent) 0 0 / 14px 100% no-repeat scroll,
-    linear-gradient(to left, var(--border-strong), transparent) 100% 0 / 14px 100% no-repeat scroll,
-    var(--surface);
 }
 .wb-toolbar > * {
   flex: none;
 }
-.wb-editor [aria-pressed="true"]:not(.wb-swatch) {
+:is(.wb-editor, .wb-sheet) [aria-pressed="true"]:not(.wb-swatch) {
   color: var(--primary);
   background: var(--primary-soft);
 }
@@ -436,12 +497,36 @@
 .wb-panel {
   top: 72px;
   left: 12px;
-  display: grid;
-  gap: 12px;
-  width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 236px;
   max-height: calc(100% - 84px);
-  padding: 12px;
+  padding: 10px;
+}
+.wb-properties[data-slot] {
+  min-height: 0;
+  gap: 10px;
+}
+.wb-properties [data-slot="tabs-list"] {
+  flex: none;
+  width: 100%;
+}
+.wb-fields:not([hidden]) {
+  display: grid;
+  align-content: start;
+  min-height: 0;
+  gap: 10px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+  padding: 4px;
+  margin: -4px;
+}
+.wb-fields:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+  border-radius: 6px;
 }
 .wb-field {
   display: grid;
@@ -479,6 +564,9 @@
 }
 .wb-actions {
   gap: 1px;
+}
+.wb-panel > .wb-actions {
+  justify-content: space-between;
 }
 .wb-swatch {
   position: relative;
@@ -1100,6 +1188,9 @@
   width: auto;
   padding: 6px;
 }
+.wb-stickers[data-compact-shapes] {
+  grid-template-columns: repeat(4, 44px);
+}
 .wb-stickers .wb-sticker {
   display: grid;
   place-items: center;
@@ -1371,6 +1462,9 @@
 }
 
 @media (max-width: 767px) {
+  .wb-replies button {
+    min-height: 44px;
+  }
   .wb-page {
     padding: var(--space-4);
   }
@@ -1409,7 +1503,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* Tools sit within reach of a thumb, in one row that scrolls sideways. */
+  /* Zoom is at the top. Drawing tools stay within reach at the bottom. */
   .wb-find,
   .wb-vote {
     top: 64px;
@@ -1451,22 +1545,21 @@
   }
   .wb-toolbar {
     top: auto;
-    bottom: 8px;
-    left: 8px;
-    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
     max-width: none;
-    padding: 3px;
-    transform: none;
+    padding: 4px;
   }
-  /* A phone is for sketching and notes: those come before the shapes, without scrolling the row. */
-  .wb-toolbar :is([data-tool="select"], [data-tool="hand"]) {
-    order: -3;
+  .wb-toolbar[data-draw] {
+    display: grid;
+    width: min(400px, calc(100% - 16px));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
   }
-  .wb-toolbar :is([data-tool="freedraw"], [data-tool="note"], [data-tool="text"]) {
-    order: -2;
+  .wb-toolbar[data-draw] button {
+    width: 100%;
   }
-  .wb-toolbar [data-tool="eraser"] {
-    order: -1;
+  .wb-toolbar .wb-divider {
+    display: none;
   }
   .wb-view {
     top: 8px;
@@ -1483,7 +1576,7 @@
   }
   .wb-quick {
     left: 8px;
-    bottom: 68px;
+    bottom: calc(117px + env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
     padding: 3px;
@@ -1498,16 +1591,34 @@
     border-width: 3px;
     border-radius: 6px;
   }
-  .wb-sheet {
-    max-height: 65dvh;
-    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  .wb-sheet[data-slot] {
+    max-height: min(70dvh, 560px);
+    gap: 12px;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
     border-radius: 16px 16px 0 0;
   }
-  .wb-sheet-fields {
-    display: grid;
-    gap: 16px;
-    overflow-y: auto;
-    padding: 4px;
+  .wb-sheet [data-slot="sheet-title"] {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-right: 44px;
+  }
+  .wb-sheet > button:last-child {
+    top: 12px;
+    right: 12px;
+  }
+  .wb-sheet [data-slot="tabs-list"] {
+    height: 52px;
+  }
+  .wb-sheet .wb-fields {
+    gap: 14px;
+  }
+  .wb-sheet .wb-actions {
+    gap: 4px;
+  }
+  .wb-sheet .wb-measure input,
+  .wb-sheet .wb-link-field {
+    font-size: 16px;
   }
   .wb-sheet .wb-swatches {
     gap: 4px;
@@ -1516,14 +1627,24 @@
     width: 44px;
     height: 44px;
   }
-  .wb-sheet .wb-choices button,
-  .wb-sheet .wb-measure input {
+  .wb-sheet button:not(.wb-swatch),
+  .wb-sheet .wb-measure input,
+  .wb-sheet .wb-link-field,
+  .wb-sheet input[type="range"] {
+    min-width: 44px;
     min-height: 44px;
   }
   .wb-import-note {
     top: 64px;
     bottom: auto;
     max-width: calc(100% - 24px);
+  }
+}
+@media (max-width: 351px) {
+  .wb-toolbar[data-draw] {
+    width: calc(100% - 4px);
+    gap: 2px 0;
+    padding: 3px;
   }
 }
 @media (pointer: coarse) {

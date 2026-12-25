@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { boundLinks, detachDeleted, followMoved, withLabels, withMembers } from "./connect.js";
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
@@ -225,19 +226,22 @@ export function shiftElements(
 ) {
   const all = withMembers(scene, [...by.keys()]);
   const holders = new Map(scene.elements.map((e) => [e.id, e.frameId]));
+  const offsets = new Map<string, Point>();
   const next = updateElements(
     scene,
     all,
     (e) => {
-      const [dx, dy] = (by.get(e.id) ??
+      const offset = (by.get(e.id) ??
         by.get(e.containerId as string) ??
         by.get(e.frameId as string) ??
         by.get(holders.get(e.containerId as string) as string)) as Point;
+      offsets.set(e.id, offset);
+      const [dx, dy] = offset;
       return { x: e.x + dx, y: e.y + dy };
     },
     revision,
   );
-  return followMoved(next, all, revision);
+  return followMoved(next, all, revision, offsets);
 }
 function checkSize(width: number, height: number) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0)

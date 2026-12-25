@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
@@ -608,6 +609,15 @@ export async function discoverContentTargets(
     );
   }
   for (const target of targets) access.assertContentDestination(target);
+}
+
+/** A Whiteboard description shares its name with a drawing that stays in place. */
+export function isBoardOriginal(
+  client: Pick<DriveClient, "storageUrl">,
+  original: string,
+): boolean {
+  const boards = new URL("whiteboards/", client.storageUrl).href;
+  return original.startsWith(boards) && /^[^/]+\.ttl$/.test(original.slice(boards.length));
 }
 
 export function createSolidDriveClient(options: {
@@ -2256,6 +2266,7 @@ export function createSolidDriveClient(options: {
   /** Archived grants describe the original; use the preflight bytes and validator throughout. */
   const recoveryPolicy = async (
     url: string,
+    destination: string,
     own: OwnAccess,
     scope: AccessScope,
   ): Promise<OwnAccess | undefined> => {
@@ -2285,6 +2296,11 @@ export function createSolidDriveClient(options: {
       false,
       captured?.verifyHeaders,
     );
+    // Keep the archive pinned for cleanup, even when restoring without its old grants.
+    if (isBoardOriginal(options, destination)) {
+      if (!owner) throw new DriveAccessError("Owner WebID unavailable");
+      return { url: own.url, etag: "", dataset: privateAcl(url, owner) };
+    }
     if (!captured) return undefined;
     const saved = (JSON.parse(captured.content) as Record<string, ArchivedAcl | null>)[url];
     if (saved === undefined) throw new DriveAccessError("Missing archived policy");
@@ -2319,10 +2335,13 @@ export function createSolidDriveClient(options: {
         for (const node of snapshots(source)) {
           const destination = `${to}${node.url.slice(from.length)}`;
           const original = requireAccess(capturedAccess(node), node.url);
+          const restricted = privateAcl(node.url, privateOwner);
+          // Older open tabs restore from the archive itself.
+          const grants = isBoardOriginal(options, node.url) ? restricted : original.dataset;
           archive[destination] = {
             resource: node.url,
             acl: original.url,
-            turtle: await serialize([...original.dataset]),
+            turtle: await serialize([...grants]),
           };
           if (node.children && node.access.status === "known")
             containers[node.url] = {
@@ -2333,7 +2352,7 @@ export function createSolidDriveClient(options: {
           node.targetAccess = {
             url: `${node.url}.acl`,
             etag: "",
-            dataset: privateAcl(node.url, privateOwner),
+            dataset: restricted,
           };
         }
         await verifyAccess?.(access.looks.recent());
@@ -2358,6 +2377,7 @@ export function createSolidDriveClient(options: {
         for (const node of snapshots(source)) {
           const saved = await recoveryPolicy(
             node.url,
+            `${to}${node.url.slice(from.length)}`,
             requireAccess(capturedAccess(node), node.url),
             scope,
           );
@@ -3233,7 +3253,7 @@ export function createSolidDriveClient(options: {
     ...(options.confirmAccess ? { confirmAccess: options.confirmAccess } : {}),
     async bindAccess(from, to) {
       const binding = await bindAccess(access, from, to);
-      const archived = await recoveryPolicy(from, binding.source, scopeFor(this));
+      const archived = await recoveryPolicy(from, to, binding.source, scopeFor(this));
       if (
         accessGains(
           archived ? access.forResource(archived, from) : binding.source,

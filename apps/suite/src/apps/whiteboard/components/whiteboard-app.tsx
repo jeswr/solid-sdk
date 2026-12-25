@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -18,7 +19,8 @@ import {
   Toaster,
   toast,
 } from "@jeswr/suite-ui";
-import { LayoutGrid, Plus, Presentation } from "lucide-react";
+import { LayoutGrid, Plus, Presentation, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   lazy,
@@ -84,6 +86,7 @@ import { BoardList } from "./board-list";
 import { BoardEditor } from "./editor";
 import { NewBoardDialog } from "./new-board-dialog";
 import { OpenedBoardList } from "./opened-boards";
+import { useReplyCopies } from "./reply-copies";
 import type { BoardHistory } from "./version-history";
 
 // Fetched when first wanted: most visits open one's own boards and share none.
@@ -101,24 +104,35 @@ const onlyOnce = <T,>(id: string, run: () => Promise<T>): Promise<T> =>
     : run();
 /** Part of a deleted board couldn't be made private; the person can try again. */
 const tellStillOpen =
-  (name: string): StillOpen =>
-  (retry) =>
-    void toast.error(`People who could open ${name} may still be able to open its drawing.`, {
-      duration: Number.POSITIVE_INFINITY,
-      action: {
-        label: "Try again",
-        onClick: () =>
-          void retry().then(
-            (now) => {
-              if (now === "open") tellStillOpen(name)(retry);
-              else if (now === "back")
-                toast("The board was restored. Its Share window says who can open it.");
-              else toast.success("Only you can open its drawing now");
-            },
-            () => tellStillOpen(name)(retry),
-          ),
+  (name: string, done: () => void): StillOpen =>
+  (retry, reason) =>
+    void toast.error(
+      reason === "left"
+        ? `Some private files from ${name} are still in your pod.`
+        : `People who could open ${name} may still be able to open its drawing, comments or versions.`,
+      {
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: "Try again",
+          onClick: () =>
+            void retry().then(
+              (now) => {
+                if (now === "open" || now === "left") return tellStillOpen(name, done)(retry, now);
+                done();
+                if (now === "back")
+                  toast("The board was restored. Its Share window says who can open it.");
+                else
+                  toast.success(
+                    now === "removed"
+                      ? "Removed the remaining files"
+                      : "Only you can open these files now",
+                  );
+              },
+              () => tellStillOpen(name, done)(retry, reason),
+            ),
+        },
       },
-    });
+    );
 const isMissing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
 function SessionGate() {
   const state = usePodSessionState();
@@ -210,8 +224,10 @@ function Boards({ session }: { session: PodSession }) {
     [session.webId],
   );
   const deleting = useRef(new Set<string>());
+  // A listing begun before a move can still return its old copy.
+  const removed = useRef(new Set<string>());
   /** Boards an earlier page was deleting, not looked at yet. */
-  const unfinished = useRef(new Set<string>());
+  const unfinished = useRef(new Map<string, number>());
   /** Boards taken off the list whose files are still there, each with what deletes them now. */
   const removals = useRef(new Map<string, () => void>());
   useEffect(
@@ -242,6 +258,7 @@ function Boards({ session }: { session: PodSession }) {
       return null;
     }
   });
+  const replies = useReplyCopies(drafts);
   const [deletions] = useState(() => {
     try {
       return new Deletions(localStorage, session.webId, session.storageUrl);
@@ -249,6 +266,30 @@ function Boards({ session }: { session: PodSession }) {
       return null;
     }
   });
+  const revision = (id: string) => drafts?.revision(id) ?? null;
+  const matching = (id: string) =>
+    deletions?.matches(id, dirty.current.has(id) ? revision(id) : undefined);
+  const pendingMove = (id: string, at: number) => {
+    const marker = deletions?.matches(id);
+    return marker?.at === at && !marker.closing;
+  };
+  const due = (board: Board) =>
+    deletions?.due(board, dirty.current.get(board.id), revision(board.id));
+  const closing = (id: string, at: number, name: string) => {
+    let waiting = false;
+    const done = () => deletions?.remove(id, at);
+    const warn: StillOpen = (retry, reason) => {
+      waiting = true;
+      deletions?.closing(id, at);
+      if (live.current) tellStillOpen(name, done)(retry, reason);
+    };
+    return {
+      warn,
+      finish: () => {
+        if (!waiting) done();
+      },
+    };
+  };
   /** Boards this browser could not keep a copy of, which leaving now would lose. */
   const unkept = useRef(new Set<string>());
   useEffect(() => warnBeforeLeaving(() => unkept.current.size > 0), []);
@@ -422,8 +463,10 @@ function Boards({ session }: { session: PodSession }) {
   const send = useCallback(
     async (id: string, title: string, scene: Scene, pod: WhiteboardRepository) => {
       // The board's own id names its files, so two tabs that both hold it make it once.
-      let saved = await onlyOnce(id, () => pod.create(title, scene, id.slice(LOCAL.length)));
-      let sent = saved.scene;
+      const clean = dropDeleted(scene);
+      let saved = await onlyOnce(id, () => pod.create(title, clean, id.slice(LOCAL.length)));
+      // The editor's reference identifies which strokes were included in this save.
+      let sent = saved.scene === clean ? scene : saved.scene;
       if (sent !== scene) {
         // Another tab made it first, perhaps from an earlier or later drawing: keep both.
         const theirs = sent;
@@ -445,6 +488,22 @@ function Boards({ session }: { session: PodSession }) {
     },
     [settle],
   );
+  /** New boards can be drawn on before any answer has come back from the pod. */
+  const early = useRef(new Set<string>());
+  const reconnect = (id: string) => {
+    if (!live.current) return;
+    const kept = drafts && !unkept.current.has(id) && !waiting.current.has(id);
+    toast.error(
+      kept
+        ? "Couldn't save to your pod. Your board is kept in this browser."
+        : "Couldn't save to your pod. Keep this tab open or export a copy.",
+      {
+        id: "whiteboard-connect",
+        duration: Number.POSITIVE_INFINITY,
+        action: { label: "Reconnect", onClick: () => setAttempt((value) => value + 1) },
+      },
+    );
+  };
   const connection = useConnectionState();
   const previousConnection = useRef(connection);
   useEffect(() => {
@@ -457,12 +516,13 @@ function Boards({ session }: { session: PodSession }) {
     live.current = true;
     let active = true;
     arrived.current.clear();
+    removed.current.clear();
     // Hidden until the pod says whether they are still what was deleted. One that is open here is
     // left to this tab: it may hold work that the tab that deleted it knew nothing of.
-    for (const { id } of deletions?.list() ?? [])
+    for (const { id, at } of deletions?.list() ?? [])
       if (!deleting.current.has(id) && !writers.current.has(id)) {
         deleting.current.add(id);
-        unfinished.current.add(id);
+        unfinished.current.set(id, at);
       }
     for (const b of drafts?.read({
       // An open editor carries on with its own version, not one another tab left.
@@ -488,53 +548,88 @@ function Boards({ session }: { session: PodSession }) {
         // The board in the address opens at once, without waiting for every other one.
         const asked = boardInAddress();
         const address = asked && boardUrlIn(repo.container, asked);
+        let fromLink: Board | undefined;
         if (address && !latest.current.some((b) => b.id === address || b.id === asked)) {
-          const wanted = await repo.read(address).catch(() => null);
+          const wanted = await opened.read(address).catch(() => null);
           if (!active) return;
           if (wanted && !deleting.current.has(address)) {
-            noteInPod(wanted);
+            fromLink = noteInPod(wanted);
             setRepository(opened);
             setBoards((current) => [...current.filter((b) => b.id !== wanted.id), wanted]);
             if (address !== asked && boardInAddress() === asked) show(address, "replace");
           }
         }
-        const loaded = await take();
+        const firstPage = await take();
+        // The two reads can finish before the editor mounts. The first page may
+        // end well before this board, so keep it even without a registered writer.
+        const loaded =
+          fromLink && !firstPage.some((board) => board.id === fromLink.id)
+            ? [...firstPage, fromLink]
+            : firstPage;
         if (active && repo.unreadable.length)
-          toast.warning(
-            "Some boards could not be opened. They are still in your pod; try reloading or import a saved copy.",
-          );
-        if (active && repo.truncated)
-          toast.warning(
-            "Showing the first 100 boards. The remaining boards are still in your pod.",
-          );
+          toast.warning("Some boards couldn't be opened. Try reloading or import a saved copy.");
         // Resume new boards retained during an interrupted create, before merging the listing.
         for (const [id, draft] of dirty.current) {
           if (draft.descriptor || creating.current.has(id)) continue;
-          early.current.delete(id);
           creating.current.add(id);
           try {
             await send(id, draft.title, draft.scene, repo);
+            early.current.delete(id);
           } catch {
-            /* Keep the local board for another connection attempt. */
+            // The ready effect tries a brand new board once more, using its latest strokes.
+            if (active && (!early.current.has(id) || !dirty.current.has(id))) reconnect(id);
           } finally {
             creating.current.delete(id);
           }
         }
         for (const b of loaded) noteInPod(b);
-        for (const id of [...unfinished.current]) {
+        for (const [id, at] of [...unfinished.current]) {
           // It may be past the end of a long list.
           const found =
             loaded.find((b) => b.id === id) ??
             (await repo.read(id).catch((error) => (isMissing(error) ? null : undefined)));
-          if (found === undefined) continue;
+          if (!active) return;
+          if (found === undefined) {
+            toast.warning("Couldn't check a deleted board. Reconnect to try again.");
+            continue;
+          }
           unfinished.current.delete(id);
-          const due = found && deletions?.due(found);
-          if (due) finishDeleting.current(opened, found, due.at);
+          const marker = deletions?.list().find((d) => d.id === id && d.at === at);
+          const request = found && due(found);
+          if (request && request.at === at) finishDeleting.current(opened, found, at);
           else {
-            // Gone already, or changed since by someone who wants it. One that went to Trash as the
-            // page closed may still be open to the people it was shared with.
-            if (!found) void opened.closeTrashed?.(id, tellStillOpen("the board")).catch(() => {});
-            deletions?.remove(id);
+            if (!found && marker) {
+              // The descriptor went before this browser saw the answer. Keep a retryable
+              // record until its other files are private, and discard only the matching draft.
+              const ours = matching(id)?.at === at;
+              const access = closing(id, at, "the board");
+              deletions?.closing(id, at, true);
+              try {
+                await opened.closeTrashed?.(
+                  id,
+                  access.warn,
+                  marker.blob,
+                  marker.drawingVersion ?? marker.etag,
+                );
+                access.finish();
+              } catch {
+                if (active)
+                  toast.warning(
+                    "Couldn't check sharing for a deleted board. Reconnect to try again.",
+                  );
+              }
+              if (!active) return;
+              const unsaved = dirty.current.get(id);
+              if (ours && unsaved && marker.revision && !marker.closing) {
+                // This tab had not yet saved its drawing and committed the move.
+                // A different device's Trash copy might not contain that drawing.
+                void showConflict(unsaved, "deleted");
+              } else if (ours) {
+                dirty.current.delete(id);
+                pendingFields.current.delete(id);
+                keep(id);
+              }
+            } else if (marker) deletions?.remove(id, at);
             deleting.current.delete(id);
           }
         }
@@ -556,11 +651,20 @@ function Boards({ session }: { session: PodSession }) {
           if (writers.current.has(b.id) && !addresses.current.has(b.id)) merged.set(b.id, b);
         for (const b of [...arrived.current.values(), ...dirty.current.values()])
           merged.set(b.id, b);
-        setBoards([...merged.values()].filter((b) => !deleting.current.has(b.id)));
+        setBoards(
+          [...merged.values()].filter(
+            (b) => !deleting.current.has(b.id) && !removed.current.has(b.id),
+          ),
+        );
+        if (![...dirty.current.values()].some((board) => !board.descriptor))
+          toast.dismiss("whiteboard-connect");
         setBoot("ready");
       })
       .catch(() => {
-        if (active) setBoot("error");
+        if (!active) return;
+        setBoot("error");
+        const id = early.current.values().next().value;
+        if (id) reconnect(id);
       });
     return () => {
       active = false;
@@ -614,7 +718,10 @@ function Boards({ session }: { session: PodSession }) {
       current.map((b) => (b.id === board.id ? mergeBoardFields(b, board, "metadata") : b)),
     );
   const forget = (board: Board) => {
-    deleting.current.add(board.id);
+    deleting.current.delete(board.id);
+    removed.current.add(board.id);
+    arrived.current.delete(board.id);
+    renames.current.delete(board.id);
     dirty.current.delete(board.id);
     pendingFields.current.delete(board.id);
     writers.current.delete(board.id);
@@ -637,7 +744,7 @@ function Boards({ session }: { session: PodSession }) {
   const keepConflictCopy = () => {
     if (conflicted) {
       const latest = dirty.current.get(conflicted.id) ?? conflicted;
-      copy(latest, `${latest.title} — copy`, latest.scene);
+      copy(latest, `Copy of ${latest.title}`, latest.scene);
       if (remoteDeleted) forget(conflicted);
     }
     if (otherVersion) update(otherVersion, true);
@@ -663,10 +770,16 @@ function Boards({ session }: { session: PodSession }) {
     if (result === "deleted") setRemoteDeleted(true);
     else if (result) setOtherVersion(result);
   };
-  const task = (work: () => Promise<void>) => {
+  const task = (
+    work: () => Promise<void>,
+    failure:
+      | string
+      | (() => void) = "Couldn't save your board. Your local copy is still available.",
+  ) => {
     const next = queue.current.then(work);
     queue.current = next.catch(() => {
-      toast.error("Couldn't save your board. Your local copy is still available.");
+      if (typeof failure === "string") toast.error(failure);
+      else failure();
     });
     return next;
   };
@@ -688,29 +801,30 @@ function Boards({ session }: { session: PodSession }) {
     if (open) show(id);
     if (!repository) {
       early.current.add(id);
-      if (boot === "error") toast("Board kept in this browser. Reconnect to save it to your pod.");
+      if (boot === "error") reconnect(id);
       return;
     }
     sendNew(id, title, scene, repository);
   };
   const sendNew = (id: string, title: string, scene: Scene, pod: WhiteboardRepository) => {
     creating.current.add(id);
-    void task(() => send(id, title, scene, pod))
+    void task(
+      () => send(id, title, scene, pod),
+      () => reconnect(id),
+    )
       .catch(() => {})
       .finally(() => creating.current.delete(id));
   };
-  /** Boards made before the pod was open, which nothing has sent yet. */
-  const early = useRef(new Set<string>());
   // Opening the pod sends those it finds. One made just after it looked would wait for a reload.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the pod opening matters.
   useEffect(() => {
-    if (!repository) return;
+    if (!repository || boot !== "ready") return;
     for (const id of early.current) {
       const draft = dirty.current.get(id);
       if (draft && !creating.current.has(id)) sendNew(id, draft.title, draft.scene, repository);
     }
     early.current.clear();
-  }, [repository]);
+  }, [repository, boot]);
   /** Copies a person's own version, saying so when some of its pictures are lost. */
   const copy = (from: Board, title: string, drawn: Scene) => {
     const scene = fillPictures(drawn, recovered.current.get(from.id) ?? {});
@@ -718,14 +832,22 @@ function Boards({ session }: { session: PodSession }) {
     if (missingPictures(scene).length)
       toast.warning("Some pictures are no longer in your pod, so the copy leaves gaps for them.");
   };
-  const remove = (board: Board) => {
+  const remove = (board: Board, onUndo?: () => void) => {
     if (!repository) return;
     const { id } = board;
     const writer = writers.current.get(id)?.writer;
     const local = dirty.current.get(id) ?? board;
     // Keep the draft on disk until the pod confirms deletion.
     deleting.current.add(board.id);
-    deletions?.add(board);
+    // A big draft may still be waiting for its scheduled write.
+    if (waiting.current.has(id)) copies.current.get(id)?.();
+    const at = Date.now();
+    const warning = `deletion:${id}`;
+    const recorded = deletions?.add(board, at, revision(id));
+    if (!recorded) {
+      unkept.current.add(warning);
+      toast.warning("Couldn't record the deletion. Keep this tab open until it finishes.");
+    }
     setBoards((current) => current.filter((b) => b.id !== board.id));
     if (selected === board.id) show(null, "replace");
     let undone = false;
@@ -748,7 +870,9 @@ function Boards({ session }: { session: PodSession }) {
           clearTimeout(timer);
           removals.current.delete(id);
           deleting.current.delete(id);
-          deletions?.remove(id);
+          unkept.current.delete(warning);
+          deletions?.remove(id, at);
+          onUndo?.();
           // The same board, at its own address and shared with the same people.
           setBoards((current) =>
             current.some((b) => b.id === id)
@@ -760,10 +884,11 @@ function Boards({ session }: { session: PodSession }) {
     });
     let kept = local;
     // Its editor has just closed, and may still be sending the last edit.
-    void writer?.flush().then(() => {
+    const flushing = writer?.flush().then(() => {
       if (writer.unsent || !deleting.current.has(id)) return;
       kept = mergeBoardFields(local, writer.saved, "canvas");
-      deletions?.add(kept);
+      if (recorded && pendingMove(id, at) && matching(id)?.at === at)
+        deletions?.add(kept, at, revision(id));
       const fields = pendingFields.current.get(id);
       fields?.delete("scene");
       if (fields?.size) return;
@@ -774,7 +899,7 @@ function Boards({ session }: { session: PodSession }) {
     const go = () => {
       clearTimeout(timer);
       if (!removals.current.delete(id)) return;
-      erase(repository, board, kept, writer);
+      erase(repository, board, kept, writer, at, recorded === true, flushing);
     };
     const timer = setTimeout(go, UNDO_MS);
     removals.current.set(id, go);
@@ -785,34 +910,86 @@ function Boards({ session }: { session: PodSession }) {
     board: Board,
     local: Board,
     writer: BoardAutosave | undefined,
+    at: number,
+    recorded = true,
+    flushing?: Promise<void>,
   ) => {
-    let remote: Board | null | undefined;
-    void task(async () => {
-      const saved = writer ? mergeBoardFields(board, await writer.finish(), "canvas") : board;
-      try {
-        await pod.remove(saved, tellStillOpen(`“${board.title}”`));
-      } catch (error) {
-        // A board that is already gone is what this deletion asked for: succeed quietly.
-        if (!isMissing(error)) {
-          if (!isConflict(error)) throw error;
-          const found = await readRemote(board);
-          if (found !== "deleted") {
-            remote = found;
-            throw error;
+    const { id } = board;
+    const toTrash = pod.goesToTrash(board);
+    const access = closing(id, at, `“${board.title}”`);
+    let prepared = false;
+    let remote: Board | "deleted" | null | undefined;
+    void task(
+      async () => {
+        let saved = board;
+        let moving = false;
+        try {
+          if (writer) {
+            await flushing;
+            if (toTrash && writer.unsent) throw new Error("Last edit still waiting");
+            saved = mergeBoardFields(board, await writer.finish(), "canvas");
           }
+          // A board restored from Trash must include the work the owner was looking at.
+          const draft = dirty.current.get(id);
+          if (toTrash && draft) {
+            if (
+              !writer &&
+              draft.etag === saved.etag &&
+              pendingFields.current.get(id)?.has("scene")
+            ) {
+              const whole = draft.awaiting?.length
+                ? fillPictures(draft.scene, (await pod.read(id)).scene.files)
+                : draft.scene;
+              if (missingPictures(whole).length) throw new Error("Pictures unavailable");
+              saved = await pod.save(saved, dropDeleted(whole));
+            }
+            if (pendingFields.current.get(id)?.has("title")) {
+              const named = renames.current.get(id)?.saved;
+              saved =
+                named?.title === draft.title
+                  ? mergeBoardFields(saved, named, "metadata")
+                  : await pod.rename(saved, draft.title);
+            }
+            if (pendingMove(id, at) && matching(id)?.at === at)
+              deletions?.add(saved, at, revision(id));
+          }
+          // Another tab can finish this request and restore identical bytes while
+          // we wait for a save or for Drive to prepare its recovery copy.
+          const checkRequest = () => {
+            if (recorded && !pendingMove(id, at)) throw new Error("Move already handled");
+          };
+          checkRequest();
+          moving = true;
+          await pod.remove(saved, access.warn, () => {
+            checkRequest();
+            if (deletions && !deletions.closing(id, at))
+              throw new Error("Couldn't retire the deletion");
+            prepared = true;
+          });
+        } catch (error) {
+          // A missing board at removal is success. During the last save the person
+          // still needs their drawing and the choice of keeping it as a copy.
+          if (!isConflict(error) && !isMissing(error)) throw error;
+          remote = moving && isMissing(error) ? "deleted" : await readRemote(board);
+          if (!moving || remote !== "deleted") throw error;
         }
-      }
-      forget(board);
-      deletions?.remove(board.id);
-    }).catch(() => {
-      deletions?.remove(board.id);
-      if (remote !== undefined) void showConflict(local, remote);
-      deleting.current.delete(board.id);
-      if (live.current)
-        setBoards((current) =>
-          current.some((b) => b.id === board.id) ? current : [local, ...current],
-        );
-    });
+        forget(board);
+        access.finish();
+      },
+      toTrash
+        ? "Couldn't move the board to Trash. Check its sharing before trying again."
+        : "Couldn't delete your board. Try again.",
+    )
+      .catch(() => {
+        if (!prepared && pendingMove(id, at)) deletions?.remove(board.id, at);
+        if (remote !== undefined) void showConflict(local, remote);
+        deleting.current.delete(board.id);
+        if (live.current)
+          setBoards((current) =>
+            current.some((b) => b.id === board.id) ? current : [local, ...current],
+          );
+      })
+      .finally(() => unkept.current.delete(`deletion:${id}`));
   };
   /** Carries on with a deletion that an earlier page announced, once its Undo is surely over. */
   const finishDeleting = useRef((_pod: WhiteboardRepository, _board: Board, _at: number) => {});
@@ -826,8 +1003,8 @@ function Boards({ session }: { session: PodSession }) {
       if (!removals.current.delete(id)) return;
       // Leaving early: another tab may still offer Undo, and the next visit takes this up again.
       if (Date.now() < until) return;
-      if (deletions?.due(board))
-        return erase(pod, board, dirty.current.get(id) ?? board, undefined);
+      if (due(board)?.at === at)
+        return erase(pod, board, dirty.current.get(id) ?? board, undefined, at);
       // The tab that asked for it has undone it, or has deleted the board itself.
       pod.read(id).then(
         (found) => {
@@ -895,26 +1072,30 @@ function Boards({ session }: { session: PodSession }) {
     [selected, session.storageUrl],
   );
   /** A board that was looked for and isn't in the pod. Its page stays, with the way back to the rest. */
-  const [absent, setAbsent] = useState<string | null>(null);
+  const [absent, setAbsent] = useState<{ id: string; title?: string | undefined } | null>(null);
   const missing = selected !== null && !open && !shared && boot === "ready";
   useEffect(() => {
-    if (!missing || !repository) return;
+    if (!missing || !repository) {
+      setAbsent(null);
+      return;
+    }
     let active = true;
     const leave = (message: string) => {
       if (!active) return;
       toast.error(message);
       show(null, "replace");
     };
-    const gone = () => {
-      if (active) setAbsent(selected);
+    const gone = async () => {
+      const title = await repository.inTrash?.(selected).catch(() => undefined);
+      if (active) setAbsent({ id: selected, title });
     };
     // Back to the address a board had before the pod gave it one.
     const address = addresses.current.get(selected) ?? boardUrlIn(repository.container, selected);
-    if (!address) return gone();
+    if (!address) return setAbsent({ id: selected });
     if (address !== selected) return show(address, "replace");
     // Back to a board that was just deleted. Undo is how to have it again.
     if (deleting.current.has(address)) return leave("You deleted that board.");
-    // The list stops at 100 boards and leaves out any it could not read.
+    // The link may point beyond the part of the list that is loaded.
     access.read(address).then(
       (found) => {
         if (active) setBoards((current) => [...current.filter((b) => b.id !== found.id), found]);
@@ -947,6 +1128,12 @@ function Boards({ session }: { session: PodSession }) {
           <LayoutGrid size={16} aria-hidden="true" />
           <span>All boards</span>
         </BoardLink>
+        {repository?.inTrash && (
+          <Link href="/drive/trash" prefetch={false}>
+            <Trash2 size={16} aria-hidden="true" />
+            <span>Trash</span>
+          </Link>
+        )}
         {recent.length > 0 && <h2>Recent</h2>}
         {recent.slice(0, 30).map((item) => (
           <BoardLink key={item.id} id={item.id} current={item.id === selected} onOpen={leave}>
@@ -957,6 +1144,28 @@ function Boards({ session }: { session: PodSession }) {
       </nav>
     </div>
   );
+  const latestRepository = useRef(repository);
+  latestRepository.current = repository;
+  const loadMore = async () => {
+    if (!repository) return;
+    const unread = repository.unreadable.length;
+    const next = await repository.more();
+    if (!live.current || latestRepository.current !== repository) return;
+    if (repository.unreadable.length > unread)
+      toast.warning("Some boards couldn't be opened. Try reloading.");
+    for (const board of next) noteInPod(board);
+    setBoards((current) => {
+      const known = new Map(current.map((board) => [board.id, board]));
+      for (const board of next)
+        if (
+          !known.has(board.id) &&
+          !removed.current.has(board.id) &&
+          !deleting.current.has(board.id)
+        )
+          known.set(board.id, board);
+      return [...known.values()];
+    });
+  };
   const search = (words: string) => {
     searchBoardsInAddress(words);
     setQuery(words);
@@ -986,6 +1195,9 @@ function Boards({ session }: { session: PodSession }) {
     (url: string, title: string) => setOthers(opened.remember(url, title)),
     [opened],
   );
+  const refreshShared = useCallback(() => {
+    if (live.current) setOthers(opened.list());
+  }, [opened]);
   const words = query.trim().toLowerCase();
   const othersShown = others.filter(({ title }) => title.toLowerCase().includes(words));
   let content: ReactNode;
@@ -995,10 +1207,13 @@ function Boards({ session }: { session: PodSession }) {
         <SharedBoardView
           key={selected}
           files={shared}
+          keepReply={replies.keepReply}
+          resumeReplies={replies.resumeReplies}
           session={session}
           headerSlot={headerSlot}
           onBack={() => leave(null)}
           onOpened={rememberShared}
+          onSettled={refreshShared}
           onCopy={(title, scene) => create(title, scene)}
         />
       </Suspense>
@@ -1027,32 +1242,52 @@ function Boards({ session }: { session: PodSession }) {
         onBack={() => show(null)}
         onChange={update}
         retain={retain}
-        onCopy={(scene) => copy(board, `${board.title} — recovered copy`, scene)}
+        onCopy={(scene) => copy(board, `Recovered copy of ${board.title}`, scene)}
         onDeleted={() => void showConflict(board, "deleted")}
         hasDraft={dirty.current.has(board.id)}
         versions={versions}
         remarks={remarks}
+        keepReply={replies.keepReply}
+        resumeReplies={replies.resumeReplies}
       />
     );
-  else if (missing && absent === selected)
+  else if (missing && absent?.id === selected) {
+    const back = (
+      <Button asChild variant={absent.title ? "outline" : "default"}>
+        <BoardLink id={null} onOpen={leave}>
+          See all boards
+        </BoardLink>
+      </Button>
+    );
     content = (
       <div className="wb-page">
         <AppHeading>Board not found</AppHeading>
-        <EmptyState
-          headingLevel={2}
-          title="This board isn't here"
-          body="It may have been deleted, or it belongs to another account."
-          primaryAction={
-            <Button asChild>
-              <BoardLink id={null} onOpen={leave}>
-                See all boards
-              </BoardLink>
-            </Button>
-          }
-        />
+        {absent.title ? (
+          <EmptyState
+            headingLevel={2}
+            icon={<Trash2 size={24} aria-hidden="true" />}
+            title="This board is in Trash"
+            body={`Restore “${absent.title}” in Drive up to 30 days after deletion. Share it again to let others open it.`}
+            primaryAction={
+              <Button asChild>
+                <Link href="/drive/trash" prefetch={false}>
+                  Open Trash
+                </Link>
+              </Button>
+            }
+            secondaryAction={back}
+          />
+        ) : (
+          <EmptyState
+            headingLevel={2}
+            title="This board isn't here"
+            body="It may have been deleted, or it belongs to another account."
+            primaryAction={back}
+          />
+        )}
       </div>
     );
-  else if (missing || (selected !== null && boot === "loading"))
+  } else if (missing || (selected !== null && boot === "loading"))
     content = (
       <div className="wb-page">
         <LoadingSkeleton preset="grid" label="Opening board" />
@@ -1062,6 +1297,7 @@ function Boards({ session }: { session: PodSession }) {
     content = (
       <div className="wb-page">
         <AppHeading>Whiteboards</AppHeading>
+        {replies.list}
         {boot === "loading" && !boards.length ? (
           <LoadingSkeleton preset="grid" label="Loading whiteboards" />
         ) : boot === "error" && !boards.length ? (
@@ -1072,10 +1308,12 @@ function Boards({ session }: { session: PodSession }) {
           <>
             <BoardList
               boards={boards}
+              hasShared={othersShown.length > 0}
               ready={!!repository}
               keyOf={({ id }) => firstIds.current.get(id) ?? id}
               query={query}
               onSearch={search}
+              onMore={repository?.truncated ? loadMore : undefined}
               onOpen={(b) => show(b.id)}
               onNew={() => setNaming(true)}
               onCreate={create}

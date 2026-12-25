@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import {
   addElement,
@@ -347,6 +348,57 @@ describe("boards on their way out", () => {
       throw new Error("Full");
     };
     expect(() => list.add(board)).not.toThrow();
+  });
+  it("closes only the files left by that move, even if another tab has since made a new request", () => {
+    const list = new Deletions(memory(), ANA, "https://ana.example/");
+    const b = { ...board, blob: "file", scene: emptyScene() };
+    const changed = { ...b, etag: '"3"' };
+    list.add(b, 1, "draft");
+    expect(list.due(b, b, "other")).toBeUndefined();
+    // A copy changed by an older tab has no revision.
+    expect(list.due(b, b, null)).toBeUndefined();
+    expect(list.due(changed, { ...b, blob: "elsewhere" }, "draft")).toBeUndefined();
+    expect(
+      list.due(changed, { ...b, scene: addElement(b.scene, rectangle(1, 2, 3, 4)) }, "draft"),
+    ).toBeUndefined();
+    expect(list.due(changed, b, "draft")?.at).toBe(1);
+    list.add({ ...b, id: "b2" }, 2, null);
+    list.closing("b1", 1);
+    expect(list.due(b)).toBeUndefined();
+    expect(list.due({ ...b, id: "b2" })?.at).toBe(2);
+    list.add(b, 3, null);
+    list.closing("b1", 1);
+    list.remove("b1", 1);
+    expect(list.due(b)?.at).toBe(3);
+    list.remove("b1", 3);
+    expect(list.matches("b1", null)).toBeUndefined();
+  });
+  it("retires a move before the final deletion even when the browser has run out of space", () => {
+    const storage = memory();
+    const list = new Deletions(storage, ANA, "https://ana.example/");
+    list.add(board, 1, "draft");
+    const write = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("Full");
+    };
+    expect(list.closing(board.id, 1)).toBe(true);
+    expect(list.due(board)).toBeUndefined();
+    storage.setItem = write;
+    list.add(board, 2, "draft");
+    list.add({ ...board, id: "other" }, 3, null);
+    storage.setItem = () => {
+      throw new Error("Blocked");
+    };
+    expect(list.closing(board.id, 2)).toBe(false);
+    expect(list.matches("other")?.at).toBe(3);
+  });
+  it("waits for a person's decision if neither version could be checked on reload", () => {
+    const list = new Deletions(memory(), ANA, "https://ana.example/");
+    const unverified = { ...board, etag: null, descriptorEtag: null };
+    list.add(unverified, 1);
+    expect(list.due(unverified)).toBeUndefined();
+    list.add({ ...board, etag: null }, 2);
+    expect(list.due({ ...board, etag: null })).toBeUndefined();
   });
 });
 

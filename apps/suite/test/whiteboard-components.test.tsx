@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BoardList } from "../src/apps/whiteboard/components/board-list";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { WhiteboardApp } from "../src/apps/whiteboard/components/whiteboard-app";
+import { Deletions } from "../src/apps/whiteboard/lib/deletions";
 import {
   activateDraftOwner,
   BoardDrafts,
@@ -58,6 +60,7 @@ const repo = vi.hoisted(() => ({
   save: vi.fn(),
   rename: vi.fn(),
   remove: vi.fn(),
+  closeTrashed: vi.fn(),
   goesToTrash: (): boolean => false,
   versions: { folderOf: () => null, saved: vi.fn() },
   unreadable: [],
@@ -240,6 +243,44 @@ async function mount({
   });
   return { driver, render };
 }
+it("keeps waiting replies by account, pod and message without opening them as drawings", () => {
+  const local = storage();
+  const copy = { id: board.id, title: board.title, messageId: "reply", text: "My answer" };
+  const other = { ...copy, messageId: "later", text: "Another answer" };
+  const drafts = new BoardDrafts(local, pod.webId, pod.storageUrl);
+  expect(drafts.keepReply(copy)).toBe(true);
+  expect(drafts.keepReply(other)).toBe(true);
+  expect(drafts.keepReply({ ...copy, text: "Changed" })).toBe(false);
+  const again = new BoardDrafts(local, pod.webId, pod.storageUrl);
+  expect(again.read()).toEqual([]);
+  expect(again.replies()).toEqual([copy, other]);
+  expect(new BoardDrafts(local, "other", pod.storageUrl).replies()).toEqual([]);
+  expect(new BoardDrafts(local, pod.webId, "elsewhere").replies()).toEqual([]);
+  activateDraftOwner(local, null);
+  expect(drafts.keepReply({ ...copy, messageId: "late" })).toBe(false);
+  expect(again.clearReply({ ...copy, text: "Changed" })).toBe(false);
+  expect(drafts.clearReply(copy)).toBe(true);
+  expect(again.clearReply(copy)).toBe(true);
+  expect(again.replies()).toEqual([other]);
+  const key = local.key(0) as string;
+  const raw = JSON.parse(local.getItem(key) as string);
+  for (const broken of [
+    "{",
+    "null",
+    JSON.stringify({ ...raw, boards: [] }),
+    JSON.stringify({ ...raw, owner: "other" }),
+    JSON.stringify({ ...raw, boards: [{ ...other, text: {} }] }),
+  ]) {
+    local.setItem(key, broken);
+    expect(drafts.replies()).toEqual([]);
+  }
+  local.getItem = () => {
+    throw new Error("Blocked");
+  };
+  expect(drafts.keepReply(copy)).toBe(false);
+  expect(drafts.replies()).toEqual([]);
+  expect(drafts.clearReply(copy)).toBe(false);
+});
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -292,12 +333,12 @@ it("copies a remotely deleted board's latest draft into a new board, then forget
   repo.read.mockRejectedValueOnce(notFound());
   listOf(render()).onRename(board, "Local name");
   await deletedDialog(render);
-  const copy = { ...board, id: "copy", descriptor: "copy", title: "Local name — copy" };
+  const copy = { ...board, id: "copy", descriptor: "copy", title: "Copy of Local name" };
   repo.create.mockResolvedValueOnce(copy);
   click(render(), "Keep a copy");
   await vi.waitFor(() => expect(listOf(render()).boards).toEqual([copy]));
   expect(repo.create).toHaveBeenCalledWith(
-    "Local name — copy",
+    "Copy of Local name",
     board.scene,
     expect.stringMatching(/^[0-9a-f-]{36}$/),
   );
@@ -479,6 +520,8 @@ it("says that a board went to Trash, and where to find it once Undo has passed",
       ["open", notices.error, "may still be able to open"],
       ["back", notices, "restored"],
       ["closed", notices.success, "Only you"],
+      ["left", notices.error, "private files"],
+      ["removed", notices.success, "Removed the remaining files"],
     ] as const) {
       stillOpen(async () => answer);
       const [, again] = notices.error.mock.lastCall as unknown as Told;
@@ -542,6 +585,69 @@ describe("a deletion that an earlier page announced", () => {
     await vi.waitFor(() => expect(listOf(render()).boards).toHaveLength(1));
     expect(repo.remove).not.toHaveBeenCalled();
     expect(local.getItem(Deleting)).toBeNull();
+  });
+  it("retires a move for a different draft and keeps the newer work", async () => {
+    const { local, drawn, render, listing } = await reopen();
+    local.setItem(
+      Deleting,
+      JSON.stringify([{ id, etag, descriptorEtag, at: 0, revision: "earlier" }]),
+    );
+    listing.resolve([board]);
+    await vi.waitFor(() => expect(listOf(render()).boards).toEqual([drawn]));
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(local.getItem(Deleting)).toBeNull();
+    expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([drawn]);
+  });
+  it("offers to keep the last drawing when another device moves the board before this tab can save", async () => {
+    const { local, drawn, render, listing } = await reopen();
+    const copies = new BoardDrafts(local, pod.webId, pod.storageUrl);
+    copies.read();
+    local.setItem(
+      Deleting,
+      JSON.stringify([{ id, etag, descriptorEtag, at: 0, revision: copies.revision(id) }]),
+    );
+    repo.read.mockRejectedValueOnce(notFound());
+    listing.resolve([]);
+    await vi.waitFor(() => expect(local.getItem(Deleting)).toBeNull());
+    expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([drawn]);
+    expect(listOf(render()).boards).toEqual([drawn]);
+    await deletedDialog(render);
+    expect(repo.remove).not.toHaveBeenCalled();
+  });
+  it("keeps the unsaved drawing through another interruption while closing the other files", async () => {
+    const { local, drawn, render, listing } = await reopen();
+    const copies = new BoardDrafts(local, pod.webId, pod.storageUrl);
+    copies.read();
+    const marker = new Deletions(local, pod.webId, pod.storageUrl);
+    marker.add(drawn, 0, copies.revision(id));
+    repo.read.mockRejectedValueOnce(notFound());
+    repo.closeTrashed.mockRejectedValueOnce(new Error("offline"));
+    listing.resolve([]);
+    await vi.waitFor(() => expect(notices.warning).toHaveBeenCalled());
+    expect(listOf(render()).boards).toEqual([drawn]);
+    expect(marker.list()[0]?.closing).toBe(true);
+    expect(marker.matches(id, copies.revision(id))).toBeUndefined();
+    expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([drawn]);
+  });
+  it("continues closing the other files on the next visit and keeps a retry until they are private", async () => {
+    const { local, listing } = await reopen();
+    repo.read.mockRejectedValueOnce(notFound());
+    const retry = vi.fn().mockResolvedValue("closed");
+    repo.closeTrashed.mockImplementationOnce(async (_id: string, warn: StillOpen) => warn(retry));
+    listing.resolve([]);
+    await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
+    expect(repo.closeTrashed).toHaveBeenCalledWith(id, expect.any(Function), undefined, etag);
+    expect(JSON.parse(local.getItem(Deleting) as string)).toMatchObject([
+      { id, closing: true, drawingVersion: etag },
+    ]);
+    expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([]);
+    const [, options] = notices.error.mock.lastCall as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    options.action.onClick();
+    await vi.waitFor(() => expect(local.getItem(Deleting)).toBeNull());
+    expect(retry).toHaveBeenCalledOnce();
   });
   it("is finished for a board past the end of the list, and forgotten for one that has gone", async () => {
     repo.read.mockResolvedValueOnce(board);
@@ -608,7 +714,11 @@ it("keeps a writer registered when Strict Mode re-registers it before the first 
   repo.remove.mockResolvedValueOnce(undefined);
   listOf(render()).onDelete(board);
   await vi.waitFor(() =>
-    expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"writer"' }, expect.any(Function)),
+    expect(repo.remove).toHaveBeenCalledWith(
+      { ...board, etag: '"writer"' },
+      expect.any(Function),
+      expect.any(Function),
+    ),
   );
   expect(finish).toHaveBeenCalledOnce();
   second?.();
@@ -649,7 +759,7 @@ it("keeps copying available when the remote version cannot be read", async () =>
   (copy.props.onClick as () => void)();
   await vi.waitFor(() =>
     expect(repo.create).toHaveBeenCalledWith(
-      "Local name — copy",
+      "Copy of Local name",
       board.scene,
       expect.stringMatching(/^[0-9a-f-]{36}$/),
     ),
@@ -671,7 +781,11 @@ it("removes a retired writer without removing a newer registration for the same 
   repo.remove.mockResolvedValueOnce(undefined);
   (find(render(), BoardList).props.onDelete as (b: Board) => void)(board);
   await vi.waitFor(() =>
-    expect(repo.remove).toHaveBeenCalledWith({ ...board, etag: '"fresh"' }, expect.any(Function)),
+    expect(repo.remove).toHaveBeenCalledWith(
+      { ...board, etag: '"fresh"' },
+      expect.any(Function),
+      expect.any(Function),
+    ),
   );
   expect(staleFinish).not.toHaveBeenCalled();
   expect(freshFinish).toHaveBeenCalledOnce();
@@ -830,4 +944,219 @@ it("unregisters an editor writer when its conflict is resolved before returning 
   await vi.waitFor(() => expect(unregister).toHaveBeenCalledOnce());
   expect(props.onBack).toHaveBeenCalledOnce();
   driver.unmount();
+});
+
+describe("finishing a move to Trash", () => {
+  const key = `whiteboard.deleting.v1:${JSON.stringify([pod.webId, pod.storageUrl])}`;
+  const drawn = { ...board, scene: addElement(board.scene, rectangle(0, 0, 60, 20)) };
+  function withTrash() {
+    // The legacy descriptor in this fixture has no title. A retained draft carries it.
+    repo.rename.mockImplementation(async (b: Board, title: string) => ({ ...b, title }));
+    const goes = vi.spyOn(repo, "goesToTrash").mockReturnValue(true);
+    return () => {
+      goes.mockRestore();
+      repo.rename.mockReset();
+    };
+  }
+  it("never replays a move after a restore of identical bytes in another tab", async () => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      const after = storage();
+      const { render } = await mount({ local });
+      repo.remove.mockImplementationOnce(async (_board, _warn, prepared) => {
+        prepared?.();
+        // The page goes away before the pod's reply. Another device restores the board.
+        const [pending] = JSON.parse(local.getItem(key) as string);
+        after.setItem(key, JSON.stringify([{ ...pending, at: 0 }]));
+      });
+      listOf(render()).onDelete(board);
+      await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+      expect(JSON.parse(after.getItem(key) as string)).toMatchObject([
+        { id: board.id, closing: true, etag: null, descriptorEtag: null },
+      ]);
+      const reopened = await mount({ local: after });
+      expect(listOf(reopened.render()).boards).toEqual([board]);
+      expect(after.getItem(key)).toBeNull();
+      expect(repo.remove).toHaveBeenCalledOnce();
+    } finally {
+      restore();
+    }
+  });
+  it("recognises the last save when a page closes before the answer", async () => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      const { render } = await mount({ local });
+      listOf(render()).onOpen(board);
+      const editor = find(render(), BoardEditor).props as unknown as ComponentProps<
+        typeof BoardEditor
+      >;
+      const writer = new BoardAutosave(repo, board, vi.fn());
+      editor.onWriter?.(board.id, writer);
+      writer.update(drawn.scene);
+      editor.retain?.(drawn, true);
+      editor.onBack();
+      const saving = Promise.withResolvers<Board>();
+      repo.save.mockReturnValueOnce(saving.promise);
+      listOf(render()).onDelete(drawn);
+      const received = { ...drawn, etag: '"3"' };
+      const recovered = storage();
+      for (let i = 0; i < local.length; i++) {
+        const name = local.key(i) as string;
+        const contents = local.getItem(name) as string;
+        recovered.setItem(
+          name,
+          name === key ? JSON.stringify([{ ...JSON.parse(contents)[0], at: 0 }]) : contents,
+        );
+      }
+      // Undo in the original page so it cannot finish the move for this reload.
+      const [, options] = notices.mock.lastCall as [string, { action: { onClick: () => void } }];
+      options.action.onClick();
+      saving.resolve(received);
+      repo.list.mockResolvedValue([received]);
+      vi.stubGlobal("localStorage", recovered);
+      const gate = nodes(new Driver().render(WhiteboardApp, {})).find(
+        (n) => typeof n.type === "function" && n.type.name === "SessionGate",
+      ) as Node;
+      const child = new Driver().render(gate.type as () => ReactNode, {}) as Node;
+      const driver = new Driver();
+      const again = () => driver.render(child.type as (props: unknown) => ReactNode, child.props);
+      again();
+      await vi.waitFor(() =>
+        expect(repo.remove).toHaveBeenCalledWith(
+          received,
+          expect.any(Function),
+          expect.any(Function),
+        ),
+      );
+      expect(listOf(again()).boards).toEqual([]);
+      expect(recovered.getItem(key)).toBeNull();
+      expect(readDrafts(recovered, pod.webId, pod.storageUrl)).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+  it("saves the retained drawing before the board goes to Trash", async () => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      writeDrafts(local, pod.webId, pod.storageUrl, [drawn]);
+      const { render } = await mount({ local, expected: drawn });
+      const saved = { ...drawn, etag: '"3"' };
+      repo.save.mockResolvedValueOnce(saved);
+      listOf(render()).onDelete(drawn);
+      await vi.waitFor(() =>
+        expect(repo.remove).toHaveBeenCalledWith(saved, expect.any(Function), expect.any(Function)),
+      );
+      expect(repo.save).toHaveBeenCalledOnce();
+      expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+  it("keeps the board and its draft if saving the last edit is refused", async () => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      writeDrafts(local, pod.webId, pod.storageUrl, [drawn]);
+      const { render } = await mount({ local, expected: drawn });
+      repo.save.mockRejectedValueOnce(new Error("offline"));
+      listOf(render()).onDelete(drawn);
+      await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(listOf(render()).boards).toEqual([drawn]);
+      expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([drawn]);
+      expect(local.getItem(key)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+  it.each([
+    "gone",
+    "changed",
+  ] as const)("offers a copy when the board is %s before the last edit can be saved", async (why) => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      writeDrafts(local, pod.webId, pod.storageUrl, [drawn]);
+      const { render } = await mount({ local, expected: drawn });
+      repo.save.mockRejectedValueOnce(why === "gone" ? notFound() : stale());
+      repo.read.mockRejectedValueOnce(notFound());
+      listOf(render()).onDelete(drawn);
+      await deletedDialog(render);
+      expect(repo.remove).not.toHaveBeenCalled();
+      expect(listOf(render()).boards).toEqual([drawn]);
+      expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([drawn]);
+      expect(local.getItem(key)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+  it("recovers separate drafts even when more than one hundred boards need saving", () => {
+    const local = storage();
+    const boards = Array.from({ length: 105 }, (_, index) => ({ ...drawn, id: `b${index}` }));
+    writeDrafts(local, pod.webId, pod.storageUrl, boards);
+    expect(readDrafts(local, pod.webId, pod.storageUrl).map((b) => b.id)).toEqual(
+      boards.map((b) => b.id),
+    );
+  });
+  it("says to keep the tab open while a move cannot be recorded", async () => {
+    const local = storage();
+    const { render } = await mount({ local });
+    local.setItem = () => {
+      throw new Error("Full");
+    };
+    listOf(render()).onDelete(board);
+    expect(notices.warning.mock.calls.flat().join(" ")).toMatch(/keep this tab open/i);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+  });
+  it("stops before committing a move if the browser cannot retire the request", async () => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      const { render } = await mount({ local });
+      const commit = vi.fn();
+      repo.remove.mockImplementationOnce(async (_board, _warn, prepared) => {
+        local.setItem = local.removeItem = () => {
+          throw new Error("Blocked");
+        };
+        prepared();
+        commit();
+      });
+      listOf(render()).onDelete(board);
+      await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
+      await vi.waitFor(() => expect(listOf(render()).boards).toEqual([board]));
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+  it.each([
+    "claimed",
+    "finished",
+  ])("leaves an identical restore alone once another tab has %s the move", async (stage) => {
+    const restore = withTrash();
+    try {
+      const local = storage();
+      const { render } = await mount({ local });
+      const commit = vi.fn();
+      repo.remove.mockImplementationOnce(async (_board, _warn, prepared) => {
+        if (stage === "claimed") {
+          const [marker] = JSON.parse(local.getItem(key) as string);
+          local.setItem(key, JSON.stringify([{ ...marker, closing: true }]));
+        } else local.removeItem(key);
+        prepared();
+        commit();
+      });
+      listOf(render()).onDelete(board);
+      await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+      expect(commit).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(listOf(render()).boards).toEqual([board]));
+      if (stage === "claimed")
+        expect(JSON.parse(local.getItem(key) as string)[0].closing).toBe(true);
+    } finally {
+      restore();
+    }
+  });
 });
