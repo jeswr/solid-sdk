@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./drive-ui-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { easeLists } from "../src/apps/sheets/lib/engine/lists";
 import { commonFirst } from "../src/apps/sheets/lib/engine/suggestions";
 

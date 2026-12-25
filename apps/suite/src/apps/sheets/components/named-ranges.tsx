@@ -157,7 +157,7 @@ export function NamedRanges({
               <li key={name.id}>
                 <button
                   type="button"
-                  className="sht-name"
+                  className="sht-range-name"
                   disabled={!name.place}
                   onClick={() => {
                     data.goToName(name.id);

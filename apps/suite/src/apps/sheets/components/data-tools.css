@@ -1,8 +1,8 @@
 /* AUTHORED-BY Claude Opus 5.6 */
-.sht-tool h2:focus {
+.sht-data-tool h2:focus {
   outline: none;
 }
-.sht-tool h3 {
+.sht-data-tool h3 {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
@@ -17,7 +17,7 @@
 .sht-tool-source span {
   color: var(--foreground-muted);
 }
-.sht-tool [role="alert"],
+.sht-data-tool [role="alert"],
 .sht-tool-dialog [role="alert"] {
   margin: 0;
   color: var(--destructive);
@@ -36,7 +36,7 @@
   border-radius: var(--radius-md);
   background: var(--surface-2);
 }
-.sht-tool :is(input:not([type="checkbox"]), select),
+.sht-data-tool :is(input:not([type="checkbox"]), select),
 .sht-tool-dialog :is(input:not([type="checkbox"], [type="radio"]), select) {
   min-width: 0;
   min-height: 34px;
@@ -208,7 +208,7 @@
   display: flex;
   align-items: center;
 }
-.sht-name {
+.sht-range-name {
   display: grid;
   flex: 1;
   min-width: 0;
@@ -221,18 +221,18 @@
   text-align: start;
   cursor: pointer;
 }
-.sht-name:hover:enabled {
+.sht-range-name:hover:enabled {
   background: var(--surface-2);
 }
-.sht-name:disabled {
+.sht-range-name:disabled {
   cursor: default;
 }
-.sht-name strong,
-.sht-name span {
+.sht-range-name strong,
+.sht-range-name span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sht-name span {
+.sht-range-name span {
   color: var(--foreground-muted);
 }
 
@@ -275,7 +275,7 @@
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-.sht-tool .sht-pivot-part li select {
+.sht-data-tool .sht-pivot-part li select {
   flex: 0 1 auto;
   max-width: 150px;
 }
@@ -311,7 +311,7 @@
   .sht-tool-check {
     min-height: 44px;
   }
-  .sht-tool :is(input:not([type="checkbox"]), select),
+  .sht-data-tool :is(input:not([type="checkbox"]), select),
   .sht-tool-dialog :is(input:not([type="checkbox"], [type="radio"]), select) {
     min-height: 44px;
     font-size: 16px;

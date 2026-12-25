@@ -284,6 +284,49 @@ describe("a finger on the cells", () => {
     expect(g.wheels).toEqual([]);
   });
 
+  // The second tap only chose the cell again, and what was typed next replaced its text.
+  it("opens a cell with two taps, once", async () => {
+    vi.useFakeTimers();
+    try {
+      const g = grid();
+      const opened: number[] = [];
+      g.canvas.addEventListener("dblclick", (event) => opened.push((event as MouseEvent).clientX));
+      const tap = (x: number, time: number, init = {}) => {
+        finger(g.canvas, "down", x, 400, time, init);
+        finger(g.canvas, "up", x, 400, time + 40, init);
+        vi.runAllTimers();
+      };
+      /** What some browsers send for the same two taps, and every one for a mouse. */
+      const native = (time: number) => {
+        const event = new MouseEvent("dblclick", { bubbles: true, clientX: 1 });
+        Object.defineProperty(event, "timeStamp", { value: time });
+        g.canvas.dispatchEvent(event);
+      };
+      tap(300, 1000);
+      expect(opened).toEqual([]);
+      tap(304, 1200);
+      expect(opened).toEqual([304]);
+      native(1250);
+      // A third tap starts again.
+      tap(304, 1400);
+      expect(opened).toEqual([304]);
+      native(9000);
+      expect(opened).toEqual([304, 1]);
+      // Too late, too far away, a mouse, or a finger that moved between.
+      tap(100, 20_000);
+      tap(100, 21_000);
+      tap(200, 21_200);
+      tap(200, 21_300, { pointerType: "mouse" });
+      finger(g.canvas, "down", 200, 400, 21_350);
+      finger(g.canvas, "move", 200, 300, 21_360);
+      finger(g.canvas, "up", 200, 300, 21_370);
+      tap(200, 21_400);
+      expect(opened).toEqual([304, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("glides on when it leaves the sheet moving, until the next touch", async () => {
     const g = grid();
     finger(g.canvas, "down", 300, 400);

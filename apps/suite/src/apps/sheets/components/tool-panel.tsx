@@ -18,7 +18,7 @@ export function ToolPanel({
   useEffect(() => heading.current?.focus(), []);
   return (
     <section
-      className="sht-panel sht-tool"
+      className="sht-panel sht-data-tool"
       aria-label={title}
       data-undo-scope="native"
       onKeyDown={(event) => {
