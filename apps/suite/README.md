@@ -42,6 +42,12 @@ preserves backend state and blocks reauthentication. Missing ownership metadata 
 ownership changes produce an informational diagnostic. A remembered account row without an accepted
 Identity cannot authorize retirement after reload; restore must establish its grant snapshot first.
 
+## Docs
+
+The [Docs guide](src/apps/docs/README.md) describes live editing, the saved
+changes people see on servers without a relay, sharing for comments, page
+layout, footnotes and how pictures and new documents survive closing a tab.
+
 ## Who can read an app's folder
 
 Mail, Contacts, Notes, Docs, Sheets, Slides, Whiteboard and Chat save through
