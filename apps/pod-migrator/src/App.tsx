@@ -29,8 +29,24 @@ import {
   type Resolutions,
 } from "./engine/index.js";
 import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
-import { isLeftOut, leftUnshared, RAN_OUT, reasons, withPlaces } from "./engine/places.js";
+import {
+  isLeftOut,
+  leftUnshared,
+  RAN_OUT,
+  RUN_RECORD,
+  reasons,
+  withPlaces,
+} from "./engine/places.js";
 import { type PauseReason, pauseFor } from "./engine/retry.js";
+import {
+  accountPair,
+  listMoves,
+  openMove,
+  type PreparedMove,
+  RecordConflict,
+  removeMove,
+  type SavedMove,
+} from "./history.js";
 import {
   type AccountOutcome,
   AccountResult,
@@ -53,6 +69,7 @@ export type { MigrationPlan, OptionId, ReportKind, Resolutions } from "./engine/
 
 const steps = ["Your old pod", "Your new pod", "Options", "Check the plan", "Moving", "Result"];
 const pauseWords: Record<PauseReason, string> = {
+  storage: "This browser couldn’t save the move. Make room for site data, then continue.",
   network: "The connection was lost. Check your internet connection, then continue.",
   signin: "Sign in again to the same accounts, then continue.",
   busy: "The pod asked us to wait. Try again in a little while.",
@@ -75,6 +92,7 @@ const orderKey = "pod-migrator:swapped:v1";
 
 interface RunReport {
   version: 1;
+  recorded?: true;
   status: "running" | "finished" | "interrupted";
   source: { root: string; webId: string };
   target: { root: string; webId: string };
@@ -142,7 +160,24 @@ function readPreviousRun(): RunReport | null {
 
 function saveReport(report: RunReport): boolean {
   try {
-    sessionStorage.setItem(journalKey, JSON.stringify(report));
+    // A short tab summary for the previous-report panel. Durable resumption
+    // never depends on this cache. Never put rule bodies or a large plan here.
+    const { plan, result } = report;
+    if (
+      plan.resources.length > 100 ||
+      (result && result.skipped.length + result.copied.length > 100)
+    ) {
+      sessionStorage.removeItem(journalKey);
+      return true;
+    }
+    const summary = JSON.stringify({
+      ...report,
+      plan: { ...plan, report: [], agents: [] },
+      resolutions: {},
+      result: result && { ...result, log: [] },
+    });
+    if (summary.length <= 64 * 1024) sessionStorage.setItem(journalKey, summary);
+    else sessionStorage.removeItem(journalKey);
     return true;
   } catch {
     return false;
@@ -422,12 +457,13 @@ function ResultView({ report }: { report: RunReport }) {
               <time>{entry.at}</time> {entry.message}
             </li>
           ))}
-          {result?.log.map((entry) => (
+          {result?.log.slice(-100).map((entry) => (
             <li key={`engine-${entry.at}-${entry.level}-${entry.message}`}>
               <time>{entry.at}</time> [{entry.level}] {entry.message}
             </li>
           ))}
         </ul>
+        {result && result.log.length > 100 && <p>The saved report has the full list.</p>}
       </details>
       <button type="button" className="primary" onClick={() => downloadReport(report)}>
         Save this report
@@ -551,6 +587,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [pausedPlan, setPausedPlan] = useState(false);
   const [report, setReport] = useState<RunReport | null>(null);
   const [previous, setPrevious] = useState(readPreviousRun);
+  const [moves, setMoves] = useState<SavedMove[]>([]);
+  const [saved, setSaved] = useState<SavedMove | null>(null);
+  const prepared = useRef<PreparedMove | null>(null);
   const [accepted, setAccepted] = useState(false);
   // A run that an account change ended, until its last request has settled.
   const [stopping, setStopping] = useState(false);
@@ -624,11 +663,52 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setAccountChoice({ registrations: true, profile: false });
   }, []);
 
+  const pair = useMemo(
+    () => (source && target ? accountPair(source, target) : null),
+    [source, target],
+  );
+  useEffect(() => {
+    if (!pair || busy || stopping || step >= 3) return;
+    let watching = true;
+    void listMoves(pair).then(
+      (found) => {
+        if (watching) setMoves(found);
+      },
+      () => {
+        if (watching) setMoves([]);
+      },
+    );
+    return () => {
+      watching = false;
+    };
+  }, [pair, busy, stopping, step]);
+
+  async function forget(move: SavedMove) {
+    if (!pair || pair.key !== move.pair) return;
+    try {
+      await removeMove(pair, move);
+      setMoves((last) => last.filter((item) => item.id !== move.id));
+      setSaved(null);
+      setPrevious(null);
+      sessionStorage.removeItem(journalKey);
+      sessionStorage.removeItem(RUN_RECORD);
+    } catch (error) {
+      setError(
+        error instanceof RecordConflict
+          ? error.message
+          : "The move record couldn’t be removed. Try again.",
+      );
+    }
+  }
+
   // Invalidate reviewed decisions whenever credentials, storage, or direction change.
   useEffect(() => {
     generation.current++;
     operation.current?.abort();
     operation.current = null;
+    prepared.current = null;
+    setSaved(null);
+    setMoves([]);
     setPlan(null);
     setPausedPlan(false);
     setResolutions({});
@@ -674,7 +754,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         "Give the address of a folder in your new pod, with / at the end. It can’t be inside the old pod.";
     }
   }
-  const questions = plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [];
+  const questions = useMemo(
+    () => plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [],
+    [plan, leftOut],
+  );
   const unresolved = questions.filter(
     (item) =>
       item.severity === "needs-decision" &&
@@ -706,7 +789,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   );
 
   /** People have to be told only when the old pod, and with it their way in, goes away. */
-  const people = plan && source && leaving ? peopleLeftBehind(plan, source.ownerWebId) : [];
+  const people = useMemo(
+    () => (plan && source && leaving ? peopleLeftBehind(plan, source.ownerWebId) : []),
+    [plan, source, leaving],
+  );
   const offer = useMemo<AccountOffer | null>(() => {
     if (!plan || !oldAccount) return null;
     const { name, photo, registrations } = oldAccount;
@@ -725,8 +811,24 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setError(null);
   }
 
-  async function prepare(resuming = false): Promise<void> {
-    if (!source || !target || !destination || operation.current) return;
+  async function prepare(resuming = false, resume?: SavedMove): Promise<void> {
+    if (!source || !target || !pair || operation.current || (resume && resume.pair !== pair.key))
+      return;
+    const place = resume?.options.destination ?? destination;
+    if (!place) return;
+    const settings = resume?.options ?? {
+      destination: place,
+      leaving,
+      rewriteIris,
+      rewriteWebId: leaving && rewriteWebId,
+    };
+    if (resume) {
+      setLeaving(settings.leaving);
+      setRewriteIris(settings.rewriteIris);
+      setRewriteWebId(settings.rewriteWebId);
+      setTargetContainer(place);
+    }
+    prepared.current = null;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
@@ -743,18 +845,23 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     const last = readPreviousRun();
     const release = keepAwake();
     const goesOn =
+      !last?.recorded &&
       last?.source.root === source.root &&
       last.source.webId === source.ownerWebId &&
       last.target.root === target.root &&
       last.target.webId === target.ownerWebId;
     try {
+      const move = await openMove(pair, settings);
+      controller.signal.throwIfAborted();
+      if (resume) setLeftOut(move.excluded);
       const next = await planMigration({
         source,
         target,
-        targetContainer: destination,
-        rewriteIris,
-        rewriteWebId: leaving && rewriteWebId,
-        leaving,
+        targetContainer: place,
+        rewriteIris: settings.rewriteIris,
+        rewriteWebId: settings.rewriteWebId,
+        leaving: settings.leaving,
+        journal: move.journal,
         unshared: goesOn ? leftUnshared() : [],
         signal: controller.signal,
         onProgress: (value) => {
@@ -773,6 +880,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         return;
       }
       setOldAccount(account);
+      prepared.current = move;
       setPlan(next);
       setResolutions(
         Object.fromEntries(
@@ -789,9 +897,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       if (generation.current === current) {
         const pause = pauseFor(error);
         if (controller.signal.aborted) setStep(2);
-        else if (pause) {
+        else if (pause || error instanceof RecordConflict) {
           setPausedPlan(true);
-          setError(pauseWords[pause.reason]);
+          setError(pause ? pauseWords[pause.reason] : (error as RecordConflict).message);
         } else
           setError(
             error instanceof InventoryLimitError
@@ -879,7 +987,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   }
 
   async function start(): Promise<void> {
-    if (!ready || !plan || !source || !target || operation.current) return;
+    const move = prepared.current;
+    if (!ready || !plan || !source || !target || !move || operation.current) return;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
@@ -920,9 +1029,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       }
       return;
     }
-    setPrevious(null);
     let journal: RunReport = {
       version: 1,
+      recorded: true,
       status: "running",
       source: { root: source.root, webId: source.ownerWebId },
       target: { root: target.root, webId: target.ownerWebId },
@@ -938,28 +1047,53 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     const persist = () => {
       if (!saveReport(journal)) setStorageWarning(true);
     };
-    persist();
+    let entered = false;
     try {
-      const result = await executeMigration(executable, {
-        source,
-        target,
-        signal: controller.signal,
-        onProgress: (value) => {
-          if (generation.current !== current) return;
-          if (journal.progress?.phase !== value.phase)
-            journal.log.push({ at: new Date().toISOString(), message: phaseLabels[value.phase] });
-          journal = { ...journal, progress: value };
-          persist();
-          setProgress(value);
-        },
+      const finished = await move.run(leftOut, async () => {
+        controller.signal.throwIfAborted();
+        entered = true;
+        setPrevious(null);
+        setSaved(null);
+        persist();
+        const phases = new Set<Progress["phase"]>();
+        let paint = 0;
+        const result = await executeMigration(executable, {
+          source,
+          target,
+          signal: controller.signal,
+          onProgress: (value) => {
+            if (generation.current !== current) return;
+            journal.progress = value;
+            const first = !phases.has(value.phase);
+            if (first) {
+              phases.add(value.phase);
+              journal.log.push({ at: new Date().toISOString(), message: phaseLabels[value.phase] });
+              persist();
+            }
+            if (first || performance.now() >= paint || value.done === value.total) {
+              setProgress(value);
+              paint = performance.now() + 80;
+            }
+          },
+        });
+        journal = { ...journal, status: "finished", result };
+        if (generation.current === current) {
+          const account = await setUpAccount(executable.plan, result, target, controller.signal);
+          if (account) journal = { ...journal, account };
+        }
+        return result.verified && !result.unshared?.length;
       });
-      journal = { ...journal, status: "finished", result };
-      persist();
-      if (generation.current === current) {
-        const account = await setUpAccount(executable.plan, result, target, controller.signal);
-        if (account) journal = { ...journal, account };
+      if (generation.current === current) setSaved(finished);
+    } catch (error) {
+      if (!entered) {
+        if (generation.current === current && !controller.signal.aborted) {
+          setError(error instanceof RecordConflict ? error.message : pauseWords.storage);
+          setPlan(null);
+          setPausedPlan(true);
+        }
+        return;
       }
-    } catch {
+      if (pauseFor(error)?.reason === "storage") setError(pauseWords.storage);
       journal = {
         ...journal,
         status: "interrupted",
@@ -976,13 +1110,14 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     } finally {
       // Keep the record even when an account change ended the run: it lists what was written.
       release();
-      persist();
+      if (entered) persist();
       running.current = false;
       setStopping(false);
-      if (generation.current !== current) setPrevious(journal);
-      else {
-        setReport(journal);
-        setStep(5);
+      if (generation.current !== current) {
+        if (entered) setPrevious(journal);
+      } else {
+        if (entered) setReport(journal);
+        setStep(entered ? 5 : 3);
         setBusy(null);
         setCancelling(false);
         operation.current = null;
@@ -1079,6 +1214,37 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               Waiting for the last step to finish…
             </p>
           )}
+          {step < 3 &&
+            pair &&
+            !stopping &&
+            moves
+              .filter((move) => move.pair === pair.key)
+              .map((move) => (
+                <section className="notice" key={move.id} aria-label="Saved move">
+                  <p>
+                    {move.done
+                      ? "This browser remembers the files you moved."
+                      : "You have a move to finish."}{" "}
+                    {move.options.destination}
+                  </p>
+                  {move.done ? (
+                    <button type="button" onClick={() => void forget(move)}>
+                      Remove move record
+                    </button>
+                  ) : (
+                    <>
+                      <p>We’ll check what arrived and show a new plan first.</p>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void prepare(true, move)}
+                      >
+                        Continue
+                      </button>
+                    </>
+                  )}
+                </section>
+              ))}
           {step < 3 && (
             <p className="section-description">
               {step === 0
@@ -1401,20 +1567,34 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 {(report.result?.paused ||
                   report.result?.stopped ||
                   report.result?.cancelled ||
+                  !report.result?.verified ||
+                  report.result.unshared?.length ||
                   report.status === "interrupted") && (
                   <button
                     type="button"
                     className="primary"
                     disabled={!!busy || stopping}
                     onClick={() => {
-                      if (!source || !target) {
+                      if (
+                        !source ||
+                        !target ||
+                        report.source.root !== source.root ||
+                        report.source.webId !== source.ownerWebId ||
+                        report.target.root !== target.root ||
+                        report.target.webId !== target.ownerWebId
+                      ) {
                         setStep(0);
                         return;
                       }
-                      void prepare(true);
+                      void prepare(true, saved ?? undefined);
                     }}
                   >
                     Continue
+                  </button>
+                )}
+                {saved?.done && (
+                  <button type="button" onClick={() => void forget(saved)}>
+                    Remove move record
                   </button>
                 )}
                 <button

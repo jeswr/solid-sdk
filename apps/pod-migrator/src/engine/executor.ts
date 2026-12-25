@@ -94,22 +94,12 @@ export async function executeMigration(
   const waiting = new Set(
     active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
   );
-  function persist(): void {
-    result.unshared = waiting.size ? [...waiting] : undefined;
-    try {
-      globalThis.sessionStorage?.setItem(RUN_RECORD, JSON.stringify(result));
-    } catch {
-      /* Storage quota/privacy settings must not interrupt safe locking. */
-    }
-  }
   function log(level: "info" | "warn" | "error", message: string): void {
     result.log.push({ at: new Date().toISOString(), level, message });
-    persist();
   }
   function progress(phase: Progress["phase"], done: number, total: number, url: string): void {
     opts.onProgress?.({ phase, done, total, current: url });
   }
-  persist();
   const stillPrivate = new Set(
     resources.filter((entry) => entry.staysPrivate).map((entry) => entry.state.resource.targetUrl),
   );
@@ -151,6 +141,7 @@ export async function executeMigration(
       sourceUrl,
       targetUrl,
       stage,
+      pending: getsSharing(entry) && stage !== "shared" && stage !== "verified",
       sourceVersion: entry.state.sourceVersion,
       acl: aclUrls.get(targetUrl),
       aclEtag: aclEtags.get(targetUrl),
@@ -372,12 +363,19 @@ export async function executeMigration(
   try {
     checkCancel();
     // Folders that stay as they are show the names of what is copied into them.
+    const usedFolders = new Set<string>();
+    for (const entry of active) {
+      let folder = parent(entry.state.resource.targetUrl, state.target.root);
+      while (folder !== undefined && !usedFolders.has(folder)) {
+        usedFolders.add(folder);
+        folder = parent(folder, state.target.root);
+      }
+    }
     const keptFolders = resources
-      .filter(({ skipped, state: { resource, exists } }) => {
-        const holds = (entry: (typeof active)[number]) =>
-          entry.state.resource.targetUrl.startsWith(resource.targetUrl);
-        return skipped && exists && resource.kind === "container" && active.some(holds);
-      })
+      .filter(
+        ({ skipped, state: { resource, exists } }) =>
+          skipped && exists && usedFolders.has(resource.targetUrl),
+      )
       .map((entry) => entry.state);
     // Re-read all relevant access documents before the first write; stale reviews fail closed.
     const sourceDocs = await currentDocuments(
@@ -988,6 +986,17 @@ export async function executeMigration(
         });
   const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;
-  persist();
+  result.unshared = waiting.size ? [...waiting] : undefined;
+  // The app awaits durable, per-item writes. Keep one final compatibility
+  // record for small direct callers that still use leftUnshared().
+  if (!state.journal)
+    try {
+      globalThis.sessionStorage?.setItem(
+        RUN_RECORD,
+        JSON.stringify(resources.length <= 100 ? result : {}),
+      );
+    } catch {
+      // Tab storage is optional for direct callers.
+    }
   return result;
 }

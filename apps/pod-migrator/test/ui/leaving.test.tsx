@@ -17,6 +17,7 @@ import { reasons } from "../../src/engine/places.js";
 import { formatSize, peopleLeftBehind, planTree, selection } from "../../src/ui/leaving.js";
 import { kindOfData } from "../../src/ui/NewAccount.js";
 import { connectionFor, fakeAuth, samplePlan } from "./fixtures.js";
+import { browserHistory } from "./history-fake.js";
 
 vi.mock("../../src/engine/index.js", () => ({
   createPodHttp: vi.fn(({ root, fetch }) => ({
@@ -104,6 +105,7 @@ const result: MigrationResult = {
 };
 
 beforeEach(() => {
+  browserHistory();
   vi.clearAllMocks();
   sessionStorage.clear();
   localStorage.clear();

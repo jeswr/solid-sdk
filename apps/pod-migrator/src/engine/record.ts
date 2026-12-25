@@ -18,6 +18,8 @@ export interface MoveRow {
   sourceVersion?: string;
   hash?: string;
   contentType?: string;
+  /** False on a replacement for which the person chose to keep the target rules. */
+  pending?: boolean;
 }
 export interface MoveJournal {
   previous: ReadonlyMap<string, MoveRow>;

@@ -100,3 +100,25 @@ it("honours Stop before opening the next file and preserves genuinely empty fold
     ),
   ).toHaveLength(1);
 });
+
+it("updates only per-item receipts and never serializes an accumulating run into tab storage", async () => {
+  const { source, target } = await pods();
+  for (let i = 0; i < 18; i++) source.store(source.root + i, "tiny");
+  const writes: string[] = [];
+  vi.stubGlobal("sessionStorage", { setItem: (key: string) => writes.push(key) });
+  try {
+    const put = vi.fn(async () => {});
+    const sides = {
+      source: source.side(),
+      target: target.side(),
+      journal: { previous: new Map(), put },
+    };
+    const plan = await planMigration(sides);
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result.verified).toBe(true);
+    expect(put.mock.calls.length).toBeGreaterThanOrEqual(18);
+    expect(writes).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

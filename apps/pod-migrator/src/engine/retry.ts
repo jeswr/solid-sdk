@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
-export type PauseReason = "signin" | "network" | "busy" | "quota";
+export type PauseReason = "signin" | "network" | "busy" | "quota" | "storage";
 
 export class PauseError extends Error {
   constructor(

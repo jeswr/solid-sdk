@@ -14,6 +14,8 @@ import {
   planMigration,
 } from "../../src/engine/index.js";
 import { InventoryLimitError } from "../../src/engine/inventory-limit.js";
+import type { MigrationPlan } from "../../src/engine/types.js";
+import { accountPair, listMoves, openMove } from "../../src/history.js";
 import {
   fakeConnections,
   profileTurtle,
@@ -23,6 +25,7 @@ import {
   targetRoot,
   targetWebId,
 } from "./fixtures.js";
+import { browserHistory } from "./history-fake.js";
 
 vi.mock("../../src/engine/index.js", () => ({
   createPodHttp: vi.fn(({ root }) => ({ root })),
@@ -43,6 +46,7 @@ const result = {
 };
 
 beforeEach(() => {
+  browserHistory();
   vi.clearAllMocks();
   sessionStorage.clear();
   localStorage.clear();
@@ -334,6 +338,8 @@ describe("running and results", () => {
     expect(leaving()).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
     expect(leaving()).toBe(true);
+    await waitFor(() => expect(executeMigration).toHaveBeenCalledOnce());
+    expect(leaving()).toBe(true);
     await act(async () => finish(result));
     await screen.findByRole("heading", { name: "Your move is finished" });
     expect(leaving()).toBe(false);
@@ -351,6 +357,7 @@ describe("running and results", () => {
     chooseAll();
     accept();
     fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await waitFor(() => expect(executeMigration).toHaveBeenCalledOnce());
     await act(async () => connections[1].logout());
     expect(screen.getByRole("alert")).toHaveTextContent(/stopped because an account signed out/);
     expect(screen.getByText(/Waiting for the last step/)).toBeVisible();
@@ -557,5 +564,118 @@ describe("running and results", () => {
     render(<App connections={fakeConnections()} />);
     expect(screen.queryByText(/Report of your last move/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Continue to your new pod/ })).toBeVisible();
+  });
+});
+
+describe("a move kept after closing the tab", () => {
+  const pair = accountPair(
+    { root: sourceRoot, ownerWebId: sourceWebId },
+    { root: targetRoot, ownerWebId: targetWebId },
+  );
+  const settings = {
+    destination: targetRoot,
+    leaving: false,
+    rewriteIris: false,
+    rewriteWebId: false,
+  };
+  it("offers Continue for these accounts after tab storage is gone, reloads rows and options, then offers removal", async () => {
+    const dest = `${targetRoot}moved/`,
+      url = `${sourceRoot}notes.txt`;
+    const move = await openMove(pair, {
+      ...settings,
+      destination: dest,
+      leaving: true,
+      rewriteIris: true,
+    });
+    await move.run([`${sourceRoot}left-out/`], async () => {
+      await move.journal.put({
+        sourceUrl: url,
+        targetUrl: `${dest}notes.txt`,
+        stage: "copying",
+        pending: true,
+      });
+      return false;
+    });
+    sessionStorage.clear();
+    render(<App connections={fakeConnections()} />);
+    const resume = await screen.findByRole("button", { name: "Continue" });
+    expect(executeMigration).not.toHaveBeenCalled();
+    fireEvent.click(resume);
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    const opts = vi.mocked(planMigration).mock.calls[0]?.[0];
+    expect(opts).toMatchObject({ targetContainer: dest, rewriteIris: true, leaving: true });
+    expect(opts?.journal?.previous.get(url)?.pending).toBe(true);
+    expect(executeMigration).not.toHaveBeenCalled();
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    expect(vi.mocked(finalizePlan).mock.calls[0]?.[2]).toEqual([`${sourceRoot}left-out/`]);
+    expect((await listMoves(pair))[0]?.done).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Remove move record" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove move record" })).toBeNull(),
+    );
+    expect(await listMoves(pair)).toEqual([]);
+    expect(sessionStorage.getItem("pod-migrator:run-report:v1")).toBeNull();
+  });
+
+  it("blocks a stale review from another tab before execution", async () => {
+    await review();
+    const other = await openMove(pair, settings);
+    await other.run([], async () => true);
+    chooseAll();
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/new plan/i);
+    expect(executeMigration).not.toHaveBeenCalled();
+    expect((await listMoves(pair))[0]?.done).toBe(true);
+  });
+
+  it("shows how to return when this browser cannot keep the record", async () => {
+    const fixture = browserHistory();
+    await review();
+    chooseAll();
+    accept();
+    fixture.failWrite();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/save the move/);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(executeMigration).not.toHaveBeenCalled();
+  });
+
+  it("keeps a bounded tab summary even if copying and reading alternate 10,001 times", async () => {
+    const saved = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      const large = structuredClone(samplePlan);
+      large.report = Array.from({ length: 48 }, (_, i) => ({
+        ...(samplePlan.report[0] as MigrationPlan["report"][number]),
+        id: `item${i}`,
+        severity: "info",
+        sourceRuleTurtle: "RULES".repeat(300),
+      }));
+      vi.mocked(planMigration).mockResolvedValueOnce(large);
+      vi.mocked(finalizePlanInSteps).mockResolvedValue({ plan: large, resolutions: {} });
+      vi.mocked(executeMigration).mockImplementation(async (_, options) => {
+        for (let i = 0; i < 10001; i++) {
+          if (saved.mock.calls.length > 60) throw new Error("A tab write for each progress event");
+          options.onProgress?.({ phase: "read", done: i, total: 10001 });
+          options.onProgress?.({ phase: "copy", done: i + 1, total: 10001 });
+        }
+        return result;
+      });
+      await review();
+      accept();
+      fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+      await screen.findByRole("heading", { name: "Your move is finished" });
+      const writes = saved.mock.calls.filter(([name]) => name === "pod-migrator:run-report:v1");
+      expect(writes.length).toBeLessThan(12);
+      for (const [, value] of writes) {
+        expect(value.length).toBeLessThan(8192);
+        expect(value).not.toContain("RULES");
+      }
+    } finally {
+      saved.mockRestore();
+    }
   });
 });

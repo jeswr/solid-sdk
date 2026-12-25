@@ -79,7 +79,7 @@ A new pod is not empty: solidcommunity.net starts one with `public/`, `inbox/`, 
 - a folder where others could change or add things, such as `inbox/`: the old one goes to a new `inbox-from-old-pod/` next to it. Nothing is asked.
 - a file with other content usually gets a new name like `README-from-old-pod`. The plan shows both dates when the services give them. If the last verified copy and its sharing are unchanged, it suggests replacing that copy. You choose before it writes. A change to either version after review stops the replacement.
 - the same file, as after a move that stopped: it is not copied again. With links updated, a copy that leads to `b-from-old-pod.ttl` where the old file leads to `b.ttl` counts as the same, so that running a move again copies nothing twice.
-- such a file that only the new owner can open, although the old one was shared: when this tab’s own record says that the last run stopped before sharing it, it gets the sharing a new copy would get. Otherwise the person may have made it private, so one question covers all of them and suggests keeping them private. Rules that differ from the ones this app writes are never replaced. Those files, folders that are there, and files whose rules have no ETag are listed as still private.
+- such a file that only the new owner can open, although the old one was shared: when this browser’s record says that the last run stopped before sharing it, it gets the sharing a new copy would get. Otherwise the person may have made it private, so one question covers all of them and suggests keeping them private. Rules that differ from the ones this app writes are never replaced. Those files, folders that are there, and files whose rules have no ETag are listed as still private.
 - an empty file that a stopped run left: fill it. It gets its sharing too, if its rules are still the ones this app wrote.
 - a name that ends in `.acl`, `.acr` or `.meta`: PodSpaces keeps rules at `?ext=acr`, so there it is the person’s own file. Other servers keep these endings for themselves, so `backup.meta` becomes `backup.meta.txt`, and a folder gets `-from-old-pod`.
 
@@ -109,7 +109,15 @@ The browser asks to keep the screen awake while it works. It tries a read or con
 
 After the copy, `src/auth/account.ts` adds the old type index entries whose places arrived to the new account’s matching index through `@jeswr/pod-type-index` (on by default) and reads them back. It can also add the old name and photo to a new profile that has none (off by default, as a profile is public). Both are offered only when the old account has something to offer. Neither can fail the move.
 
-While a migration runs, the browser asks before the tab closes or reloads. If either account signs out or changes, the run stops and its record is kept under “Report of your last move”. Cancel during planning discards the plan. Stopping a move waits for the in-flight operation, then says how many files arrived, how many were not tried and where it stopped. Progress and the final report are kept in this tab’s `sessionStorage`, including resource paths and permission decisions, without credentials. A reload labels an unfinished run interrupted and never resumes writes automatically. Save the report (JSON) to retain it after closing the tab. If browser storage is unavailable, a notice explains that the log cannot survive reload.
+While a migration runs, the browser asks before the tab closes or reloads. If either account signs out or changes, the run stops. Cancel during planning discards the plan. Stopping a move waits for the current safe step and reports what arrived.
+
+### Continue after a stop
+
+Use the same browser and sign into the same accounts. Select the same pods and direction. Choose **Continue** to check what arrived and review a new plan. A reload or a new tab never starts writing by itself. Only one tab can write to the new pod at a time.
+
+IndexedDB keeps a small receipt for each item, including addresses, versions, a digest and how far it got. It also keeps your destination, link choices and exclusions. No tokens, file contents or permission documents go into these records. The move pauses if the browser can’t save them. **Remove move record** after a finished move clears its receipts without touching either pod. Keep them if you want to recognise earlier copies on another move.
+
+Use **Save this report** for the full report. A small summary can also appear in this tab after a reload. It is separate from the receipts that let the move continue.
 
 Screenshot tests run against a development-only mocked engine and mocked accounts:
 

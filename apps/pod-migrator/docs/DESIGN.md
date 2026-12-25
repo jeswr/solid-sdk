@@ -190,7 +190,24 @@ Data crosses from source to target only as bytes plus a content type. No header,
 
 Cancel is available at every step. A cancel during execute stops after the in-flight request;
 everything already copied stays owner-only or at its final, never-wider state, and the report
-lists what was and wasn't done. The run log is kept in `sessionStorage` so a reload can show it.
+lists what was and wasn't done. A bounded tab summary is optional. The complete report is
+available to download. Neither is executable.
+
+### Continuing an interrupted move
+
+The browser stores one header per move and a small IndexedDB row per item, keyed by move
+ID and source address. The header is keyed by source and target WebIDs and pod roots in order,
+destination, and link and identity choices. A row contains only its paths, stage, pending
+sharing, access address, validators, content type, SHA-256 and any exclusion. No bodies,
+credentials, raw rules or logs are written to IndexedDB. Records are read in batches of 512.
+A Web Lock on the destination pod excludes concurrent writers, including account setup and
+deletion of a record. The locked start checks the revision read during planning, so a stale
+review in another tab cannot write after the first tab finishes. Browser closure releases the
+lock. Storage failures pause writes. A completed record can be removed locally.
+
+Continuing restores the destination, choices about updating links and exclusions for this
+account pair. It inventories both pods, checks versions and content, and asks for a fresh
+review. No destructive choice from a previous review is replayed.
 
 The execution record covers folders and files. It records an intent before creation or
 sharing, so a missing response never authorizes a blind repeat. A new plan inspects the
@@ -463,7 +480,7 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | Same content (names that an earlier run gave count as the same link): info item, not copied again. If only the target owner can open it and the source was shared, it is granted the sharing a new copy would get, after the same proof, when the last run's record (`unshared`) names it and its rules are exactly this app's lock. Without such a record, one `not-shared` question covers all of these: **owner-only** (suggested) / **per-resource** (share again). With other rules, or without the ETags, it is listed in `stillPrivate`. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves; that file also gets its planned sharing while its rules are exactly this app's lock) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
+| Target path already exists | — | — | Same content (names that an earlier run gave count as the same link): info item, not copied again. If only the target owner can open it and the source was shared, it is granted the sharing a new copy would get, after the same proof, when the previous move's receipt says sharing is pending and its rules are exactly this app's lock. Without such a record, one `not-shared` question covers all of these: **owner-only** (suggested) / **per-resource** (share again). With other rules, or without the ETags, it is listed in `stillPrivate`. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves; that file also gets its planned sharing while its rules are exactly this app's lock) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
 | Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **keep both** as above (a file that differs) / **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
 | A name the target can't hold: a file beside a folder of the same name, two spellings of one name, an encoded slash, a broken or double percent escape, `$.` before the extension (not on ESS) | — | — | `name-conflict`: **skip** (a folder with all it holds) / **abort**. Never a failed run |
 | A file or folder of the person's own whose name ends in `.acl`, `.acr` or `.meta` (ESS source) | copied as `name.meta.txt`, a folder as `name.acl-from-old-pod/` | same on CSS; its own name on ESS | info item |

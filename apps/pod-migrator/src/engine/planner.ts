@@ -781,7 +781,9 @@ async function buildPlan(opts: {
   }
   const states: ResourceState[] = [];
   const dialect = target.implementation === "ess" ? "ess" : "css";
-  const recorded = new Set(opts.unshared);
+  // When durable receipts are available, an older tab's list of names can
+  // never authorize sharing, even for the same account pair.
+  const recorded = new Set(opts.journal ? [] : opts.unshared);
   // Sharing a folder also shares its listing. An extra child at the destination
   // is not covered by this plan's proof, even if its name looks familiar.
   const otherChildren = new Set<string>();
@@ -883,7 +885,12 @@ async function buildPlan(opts: {
       ((!receipt.acl || receipt.acl === targetAcl) &&
         (!receipt.aclEtag || receipt.aclEtag === targetDocument?.etag));
     const waiting = receipt
-      ? receipt.stage !== "shared" && receipt.stage !== "verified"
+      ? receipt.pending &&
+        (resource.kind === "container" ||
+          (receipt.hash === matches.get(resource.sourceUrl)?.hash &&
+            (!receipt.etag ||
+              receipt.stage === "copying" ||
+              receipt.etag === targetHead.headers.get("etag"))))
       : recorded.has(resource.targetUrl);
     const locked =
       targetPrivate &&
@@ -914,7 +921,12 @@ async function buildPlan(opts: {
     const unchangedCopy = canReplace && untouched && unchangedCopies.has(resource.sourceUrl);
     // Empty files deliberately put there after a completed move are edits too.
     const fillEmpty =
-      canReplace && untouched && receipt?.stage !== "verified" && empty.has(resource.sourceUrl);
+      canReplace &&
+      untouched &&
+      (!receipt ||
+        (receipt.pending === true &&
+          (!receipt.etag || receipt.etag === targetHead.headers.get("etag")))) &&
+      empty.has(resource.sourceUrl);
     if (resumeFolder)
       report.push(
         reportItem(
@@ -1341,6 +1353,7 @@ function* review(
     const kept =
       (existingDecision === "per-resource" || resourceState.sharing === "again") &&
       resource.kind === "container" &&
+      !resourceState.needsLock &&
       !shareOnly;
     const finishes = replaces && lacksSharing && resourceState.leftover;
     const skip = kept || isOut || (resource.already === true && !shareOnly);

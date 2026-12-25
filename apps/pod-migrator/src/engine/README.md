@@ -166,8 +166,11 @@ folder and verifies the bytes of files awaiting a grant, including on a resumed 
 These checks detect stale review decisions; they cannot provide a transaction across independent
 pods. Concurrent external permission edits after a check are outside the migration's control.
 Cancellation stops subsequent requests after the current safe unit, finishing an owner-only lock
-when necessary. No rollback broadens or restores old permissions. Logs and the final result are
-saved to sessionStorage when available, without depending on browser storage succeeding.
+when necessary. No rollback broadens or restores old permissions. The app provides a `MoveJournal`
+backed by IndexedDB. It commits intents and receipts per item and pauses on storage failure.
+A fresh plan reads the receipts under the destination's Web Lock, which is held during
+execution too. Replacements that keep existing access do not create pending grants. Small
+direct engine calls without a journal keep one final compatibility record in tab storage.
 
 The in-memory LDP tests default to CSS 7.2 semantics: origin ignored, defaultForNew ignored,
 ACL mode IRIs used verbatim, and ACR access derived from resource Control. Explicit `ess`/`nss`

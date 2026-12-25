@@ -222,3 +222,47 @@ it("refuses an edited lock before filling the file even when the PUT response ha
   expect(result.failed[0]?.error).toContain("changed after write");
   expect(target.data.get(file)?.bytes.length).toBe(0);
 });
+
+it("never converts a replacement that keeps the person's rules into a pending grant", async () => {
+  const { source, target, sides, previous, run } = await example(true);
+  const path = "public/file";
+  const from = source.root + path,
+    to = target.root + path;
+  target.store(`${target.root}public/`, "", "text/turtle");
+  target.store(to, "previous");
+  target.setAcl(to, await acl(target, to));
+  const oldRules = target.access.get(target.acl(to));
+  const plan = await planMigration(sides);
+  const choices = resolve(plan);
+  const item = plan.report.find(
+    (item) => item.resourceUrl === from && item.kind === "target-exists",
+  );
+  if (!item) throw new Error("Expected a replacement question");
+  const stop = new AbortController();
+  const first = await executeMigration(finalizePlan(plan, { ...choices, [item.id]: "overwrite" }), {
+    ...sides,
+    signal: stop.signal,
+    onProgress: (p) => {
+      if (p.phase === "copy" && p.current === to) stop.abort();
+    },
+  });
+  expect(first.cancelled).toBe(true);
+  expect(previous.get(from)?.stage).toBe("copied");
+  expect((await run()).verified).toBe(true);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(target.access.get(target.acl(to))).toBe(oldRules);
+});
+
+it("does not automatically share a matching file whose bytes on both sides changed after Stop", async () => {
+  const { source, target, stop, run } = await example(false);
+  await stop();
+  const from = `${source.root}public/file`,
+    to = `${target.root}public/file`;
+  source.store(from, "changed");
+  target.store(to, "changed");
+  const old = target.access.get(target.acl(to));
+  const next = await run();
+  expect(next.stillPrivate).toContain(to);
+  expect(target.access.get(target.acl(to))).toBe(old);
+  expect(await target.permissions(to)).toEqual(new Set());
+});
