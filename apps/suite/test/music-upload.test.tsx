@@ -330,7 +330,8 @@ it("stores a file again that went while its song was being added", async () => {
   const unsure = await importMusic([file], {
     ...options,
     fetch: async (input, init) => {
-      if (init?.method === "HEAD") throw new TypeError("Failed to fetch");
+      if (init?.method === "HEAD" && urls.includes(String(input)))
+        throw new TypeError("Failed to fetch");
       return pod.fetch(input, init);
     },
   });

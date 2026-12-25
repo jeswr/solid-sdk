@@ -30,6 +30,7 @@ import {
 } from "../src/apps/music/lib/model";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -100,7 +101,13 @@ async function fixture(
     reset: async () => {},
   };
   const view = await mount(
-    h(MusicProvider, { session, children: h(PlayerProvider, { session, children: child }) }),
+    h(MusicProvider, {
+      session,
+      children: h(PlayerProvider, {
+        session,
+        children: h(SharingProvider, { session, children: child }),
+      }),
+    }),
   );
   return { pod, tracks, view };
 }
