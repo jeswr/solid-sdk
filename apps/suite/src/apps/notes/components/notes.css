@@ -1306,6 +1306,14 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+@media (max-width: 640px) {
+  .notes-elsewhere ul {
+    padding-inline-start: 0;
+  }
+  .notes-elsewhere li > span {
+    flex-basis: 100%;
+  }
+}
 .notes-device-status p + p {
   margin-top: 4px;
 }
