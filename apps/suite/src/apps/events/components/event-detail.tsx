@@ -262,6 +262,7 @@ export function OrganiserDetail({
   const asking =
     untold &&
     live &&
+    settled &&
     !ended &&
     planChange(planOf(untold.before), event) !== undefined &&
     (toTell.length > 0 || (event.visibility === "link" && unlisted));
@@ -344,6 +345,8 @@ export function OrganiserDetail({
     await controller.settled();
     const saved = controller.saved(event.url);
     if (!saved || isOff(saved) !== off) return;
+    if (live && saved.publication === "published")
+      setUntold((last) => last ?? { before: event, joined: [] });
     const name = picked ? longDay(picked.start) : date;
     toast.success(off ? `${name} is called off` : `${name} is on again`, {
       ...(live &&
@@ -353,7 +356,7 @@ export function OrganiserDetail({
           action: {
             label: "Write to guests",
             onClick: () =>
-              void emailGuests(session, everyone, (to) => noteEmail(event, page(), to)),
+              void emailGuests(session, everyone, (to) => changeEmail(event, saved, page(), to)),
           },
         }),
     });

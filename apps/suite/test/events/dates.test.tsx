@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   dayDate,
   EVENT_STATUS,
@@ -15,9 +16,10 @@ import { EventCard } from "../../src/apps/events/components/event-cards";
 import { EventDates, firstDate } from "../../src/apps/events/components/event-dates";
 import { OrganiserDetail } from "../../src/apps/events/components/event-detail";
 import { EventHeader, statusOf } from "../../src/apps/events/components/event-view";
+import { TellGuests } from "../../src/apps/events/components/tell-guests";
 import { goingOn } from "../../src/apps/events/lib/overview";
 import { setDateLocale } from "../../src/lib/dates";
-import { click, h, mount } from "../drive-ui-dom";
+import { act, click, deferred, h, mount } from "../drive-ui-dom";
 
 vi.mock("@jeswr/solid-events", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-events")>()),
@@ -54,9 +56,11 @@ vi.mock("@/shell/app-frame", () => ({
 }));
 vi.mock("@/apps/calendar/components/add-to-calendar", () => ({ AddToCalendar: () => null }));
 const email = vi.hoisted(() => vi.fn());
+const tell = vi.hoisted(() => vi.fn());
 vi.mock("../../src/apps/events/components/send-invitations", async (original) => ({
   ...(await original<typeof import("../../src/apps/events/components/send-invitations")>()),
   emailGuests: email,
+  tellOfChange: tell,
 }));
 const context = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../src/apps/events/state/events-context", () => ({ useEvents: () => context.value }));
@@ -114,7 +118,7 @@ beforeEach(() => {
   setDateLocale("en-GB");
   vi.useFakeTimers({ now: new Date("2027-01-04T12:00:00Z"), toFake: ["Date"] });
   vi.mocked(readReplies).mockReset().mockResolvedValue(page);
-  for (const mock of [...Object.values(notices), email]) mock.mockReset();
+  for (const mock of [...Object.values(notices), email, tell]) mock.mockReset();
   return () => {
     vi.useRealTimers();
     setDateLocale(undefined);
@@ -307,6 +311,56 @@ it("shows the host the replies for the date picked, and copies that date's guest
     expect(notices.success).toHaveBeenCalledWith("Guest list for Thursday 14 January copied"),
   );
 });
+it("describes dates, a move and a place change separately in the host's question", async () => {
+  const prompt = (patch: Partial<Invitation>) =>
+    h(TellGuests, {
+      before: event,
+      event: { ...event, ...patch },
+      guests: [],
+      onTell: vi.fn(),
+      onEmail: vi.fn(),
+      onDismiss: vi.fn(),
+    });
+  const view = await mount(prompt({ repeats: "FREQ=WEEKLY;INTERVAL=2", location: "Barn" }));
+  expect(view.host.textContent).toContain("You changed the dates and place.");
+  await view.render(prompt({ skippedDates: [dayDate("2027-01-14")], location: "Barn" }));
+  expect(view.host.textContent).toContain(
+    "You changed the place. Thursday 14 January is called off.",
+  );
+  expect(view.host.textContent).not.toContain("You changed the time");
+});
+it("offers to tell named guests only after a date is saved, including when it comes back", async () => {
+  const pending = deferred<void>();
+  const controller = organise({ settled: vi.fn(() => pending.promise) });
+  const guest = {
+    webId: "https://maya.example/me",
+    event: `${event.url}#it`,
+    invitedAt: new Date(),
+  };
+  controller.repository.invitees.mockResolvedValue([guest]);
+  const view = await opened({ ...event, visibility: "invitees" });
+  await press(view.host, "Call off this date");
+  await press(dialog(view.host), "Call it off");
+  const saved = controller.save.mock.lastCall?.[0] as Invitation;
+  await view.render(detail(saved));
+  const prompt = () => view.host.querySelector(".ev-tell");
+  expect(prompt()).toBeNull();
+  await act(async () => pending.resolve());
+  expect(prompt()?.textContent).toContain("Thursday 7 January is called off.");
+  expect(prompt()?.textContent).not.toContain("You changed the time");
+  expect(tell).not.toHaveBeenCalled();
+  await press(view.host, "Tell 1 guest");
+  expect(tell).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ event: saved, guests: [guest] }),
+  );
+  expect(prompt()).toBeNull();
+  await press(view.host, "Bring it back");
+  await view.render(detail(controller.save.mock.lastCall?.[0] as Invitation));
+  expect(prompt()?.textContent).toContain("Thursday 7 January is on again.");
+  await press(view.host, "Not now");
+  expect(tell).toHaveBeenCalledTimes(1);
+});
 it("calls off the picked date once the host has confirmed, and brings it back", async () => {
   const controller = organise();
   vi.mocked(readReplies).mockResolvedValue({
@@ -341,8 +395,14 @@ it("calls off the picked date once the host has confirmed, and brings it back", 
   expect(options.description).toBe("Your guests haven't been told.");
   options.action.onClick();
   expect(email.mock.lastCall?.[1]).toContain("https://maya.example/me");
+  expect(decodeURIComponent(email.mock.lastCall?.[2]([]))).toContain(
+    "Thursday 14 January is called off.",
+  );
   // It stays picked, and can be put back.
   await view.render(detail(saved));
+  expect(view.host.querySelector(".ev-tell")?.textContent).toContain(
+    "Thursday 14 January is called off.",
+  );
   expect(radio(view.host, "2027-01-14").checked).toBe(true);
   expect(view.host.textContent).toContain("Thursday 14 January is called off.");
   expect(buttons(view.host, "Call off this date")).toHaveLength(0);
@@ -353,6 +413,8 @@ it("calls off the picked date once the host has confirmed, and brings it back", 
   await vi.waitFor(() =>
     expect(notices.success.mock.lastCall?.[0]).toBe("Thursday 14 January is on again"),
   );
+  await view.render(detail(controller.save.mock.lastCall?.[0] as Invitation));
+  expect(view.host.querySelector(".ev-tell")).toBeNull();
 });
 it("keeps the next date picked when it is the one called off", async () => {
   const controller = organise();
