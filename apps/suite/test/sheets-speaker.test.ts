@@ -42,6 +42,7 @@ const headless = await vi.hoisted(async () => {
   const bridge = core.createIdentifier<{ getEditorDirty(): boolean }>("test.bridge");
   const editors = core.createIdentifier<{ getFocusEditor(): unknown }>("test.editors");
   const getFocusEditor = vi.fn();
+  const getEditLocation = vi.fn();
   return {
     core,
     sheets,
@@ -50,6 +51,7 @@ const headless = await vi.hoisted(async () => {
     bridge,
     editors,
     getFocusEditor,
+    getEditLocation,
     current: null as ReturnType<typeof create> | null,
   };
 });
@@ -64,7 +66,10 @@ vi.mock("@univerjs/presets", () => ({
     headless.current = headless.create();
     headless.current.univer
       .__getInjector()
-      .add([headless.bridge, { useValue: { getEditorDirty: () => false } }]);
+      .add([
+        headless.bridge,
+        { useValue: { getEditorDirty: () => false, getEditLocation: headless.getEditLocation } },
+      ]);
     headless.current.univer
       .__getInjector()
       .add([headless.editors, { useValue: { getFocusEditor: headless.getFocusEditor } }]);
@@ -80,7 +85,7 @@ vi.mock("@univerjs/preset-sheets-core", () => ({
   IEditorBridgeService: headless.bridge,
   IEditorService: headless.editors,
   ILayoutService: "layout",
-  KeyCode: { F2: 113 },
+  KeyCode: { F2: 113, ESC: 27 },
   BaseFunction: headless.formula.BaseFunction,
   NumberValueObject: headless.formula.NumberValueObject,
   functionDate: headless.formula.functionDate,
@@ -319,6 +324,39 @@ it("drops what it was about to say when typing starts", async () => {
   expect(await said()).toEqual([]);
   edit(false);
   expect(await said()).toEqual(["1200, B2"]);
+});
+
+it("returns to the cell being edited when Escape cancels a formula reference", async () => {
+  select("B2");
+  await said();
+  edit(true);
+  // The first arrow in a formula moves the grid selection too. The edit stays at B2.
+  headless.getEditLocation.mockReturnValueOnce({ sheetId: "data", row: 1, column: 1 });
+  select("C2");
+  expect(await said()).toEqual([]);
+  edit(false, 27);
+  expect(engine.selectedCell?.()?.cell).toBe("B2");
+  expect(await said()).toEqual(["1200, B2"]);
+});
+
+it("leaves existing selections and other sheets alone when the editor closes", async () => {
+  select("B2:B3");
+  await said();
+  edit(true);
+  headless.getEditLocation.mockReturnValueOnce({ sheetId: "data", row: 1, column: 1 });
+  edit(false, 27);
+  expect(engine.selection?.()?.range).toBe("B2:B3");
+  edit(true);
+  headless.getEditLocation.mockReturnValueOnce({ sheetId: "other", row: 0, column: 1 });
+  edit(false, 27);
+  expect(engine.selection?.()?.range).toBe("B2:B3");
+  edit(true);
+  edit(false, 27);
+  expect(engine.selection?.()?.range).toBe("B2:B3");
+  edit(true);
+  select("D4");
+  edit(false, 13);
+  expect(engine.selectedCell?.()?.cell).toBe("D4");
 });
 
 it("says the sheet first on another sheet, also from its tab", async () => {

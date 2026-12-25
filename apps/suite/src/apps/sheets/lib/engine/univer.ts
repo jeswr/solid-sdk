@@ -475,6 +475,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   // Text being typed is not in the workbook until the editor closes. `typed` is whether there is
   // any: an editor that was only opened holds nothing to lose.
   let editing = false;
+  let cancelled: { sheetId: string; row: number; column: number } | null | undefined;
   let typed = false;
   let settled: ReturnType<typeof setTimeout> | undefined;
   const typingListeners = new Set<(typing: boolean) => void>();
@@ -530,6 +531,13 @@ export const mountUniver: MountEngine = async (container, options) => {
   // they can mutate the workbook or consume undo/redo history while anchors load.
   // Navigation operations/commands and background calculation mutations can still run.
   const loadingGuard = commands.beforeCommandExecuted((command) => {
+    // Picking a reference with an arrow can move the grid selection too. Escape overwrites
+    // the edit location with that selection, so read it while the editor is still open.
+    if (command.id === SHOW_EDITOR && editing) {
+      const { keycode } = command.params as { keycode?: number };
+      cancelled =
+        keycode === KeyCode.ESC ? injector.get(IEditorBridgeService).getEditLocation() : undefined;
+    }
     // Native toolbar/context-menu operations bypass the app menu. Guard these
     // too, including a permission change while the link panel is already open.
     if (
@@ -952,6 +960,17 @@ export const mountUniver: MountEngine = async (container, options) => {
       if (visible && !editing) speaker?.opened(keycode === KeyCode.F2);
       else if (!visible && editing) speaker?.closed();
       editing = visible;
+      if (cancelled) {
+        const { sheetId, row, column } = cancelled;
+        cancelled = undefined;
+        const sheet = workbook.getActiveSheet();
+        const cell = workbook.getActiveCell();
+        if (
+          sheet.getSheetId() === sheetId &&
+          (cell?.getRow() !== row || cell.getColumn() !== column)
+        )
+          sheet.setActiveRange(sheet.getRange(row, column));
+      }
       // Backspace opens the editor on an emptied cell.
       setTyped(editing && !readOnly && injector.get(IEditorBridgeService).getEditorDirty());
     } else if (event.id === TYPED && editing && !readOnly) setTyped(true);
