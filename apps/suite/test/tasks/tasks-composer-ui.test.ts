@@ -961,7 +961,11 @@ describe("composer component with the real cache and model", () => {
     const onClose = vi.fn();
     const back = async () => {
       await act(async () => {
+        const gone = new Promise((resolve) =>
+          addEventListener("popstate", resolve, { once: true }),
+        );
         history.back();
+        await gone;
         await new Promise((resolve) => setTimeout(resolve, 40));
       });
     };
