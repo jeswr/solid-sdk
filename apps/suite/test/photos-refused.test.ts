@@ -19,6 +19,7 @@ it.each([
     storageUrl: ROOT,
     displayName: "Me",
     fetch: async () => new Response(null, { status }),
+    publicFetch: async () => new Response(null, { status }),
     subscribe: () => () => {},
   };
   let state!: ReturnType<typeof usePhotos>;
