@@ -385,7 +385,14 @@ function Session() {
   const { storageUrl } = session.session;
   const theirs = othersTrip(params.get("trip"), storageUrl);
   // Outside the provider: opening someone else's trip sets up nothing in the reader's own pod.
-  if (theirs) return <SharedTrip key={theirs} session={session.session} url={theirs} />;
+  if (theirs)
+    return (
+      <SharedTrip
+        key={JSON.stringify([session.session.webId, storageUrl, theirs])}
+        session={session.session}
+        url={theirs}
+      />
+    );
   return (
     <TripsProvider
       key={`${session.session.webId}:${storageUrl}`}

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
@@ -288,6 +289,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Own trips and editable shared trips (extra NUL and the trip URL). No separate bookings from other pods.
   {
     prefix: SAVED_TRIPS_PREFIX,
     owns: byWebId,
@@ -364,7 +366,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     counts: "shopping",
     items: (rest, value) => listItems(rest, value),
   },
-  // Changes to trips made with no connection, until the pod has them.
+  // Own and shared trip changes (extra NUL and the shared trip URL), until the pod has them.
   {
     prefix: TRIP_CHANGES_PREFIX,
     owns: byWebId,

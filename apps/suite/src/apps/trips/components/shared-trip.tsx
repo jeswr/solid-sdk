@@ -7,14 +7,20 @@ import {
   isInline,
   NotATripError,
   type Reservation,
-  readSharedTrip,
   type SharedTrip,
   tripBookings,
 } from "@jeswr/solid-trips";
 import { Button, IconButton, LoadingSkeleton, Toaster, toast } from "@jeswr/suite-ui";
 import { ArrowLeft, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { type ComponentProps, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  type ComponentProps,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AddToCalendar } from "@/apps/calendar/components/add-to-calendar";
 import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
 import { OpenSharedLink } from "@/components/open-shared-link";
@@ -27,8 +33,13 @@ import { sharedTransport } from "@/lib/other-pods/transport";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { reportAppQueue } from "@/shell/lib/app-queues";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { tripEntries } from "../lib/calendar-entries";
+import { queued } from "../lib/data/offline-changes";
+import { sharedChanges } from "../lib/data/shared-changes";
 import {
   bookingsNamed,
   knownBookings,
@@ -43,6 +54,7 @@ import { BookingEditor, TripEditor } from "./editors";
 import { Itinerary } from "./itinerary";
 import { useNow } from "./use-now";
 import { ViewLinks } from "./view-links";
+import { WaitingEdits } from "./waiting-edits";
 import "./trips.css";
 
 const back = (
@@ -75,6 +87,24 @@ export function SharedTripPage({
 }) {
   const now = useNow();
   const allowed = mayOpenAddress(session, url);
+  const preferences = useOptionalPreferences();
+  const connection = useConnectionState();
+  const loaded = !preferences || preferences.ready;
+  const offline = connection === "offline";
+  const keep = !preferences || (preferences.ready && preferences.preferences.offline);
+  const settings = useRef({ offline, keep });
+  settings.current = { offline, keep };
+  const edits = useMemo(
+    () =>
+      sharedChanges(device, session.webId, session.storageUrl, url, () => ({
+        ...settings.current,
+        active: session.active?.() !== false,
+      })),
+    [session, url],
+  );
+  useEffect(() => {
+    if (loaded && !keep) edits.forget();
+  }, [loaded, keep, edits]);
   const [attempt, setAttempt] = useState(0);
   const [read, setFound] = useState<SharedTrip>();
   const [form, setForm] = useState<Form>();
@@ -87,9 +117,10 @@ export function SharedTripPage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt reads again.
   useEffect(() => {
     if (!allowed) return setFailure(new AddressRefused());
+    if (!loaded) return;
     const controller = new AbortController();
     setFailure(undefined);
-    readSharedTrip(sharedTransport(session), url, controller.signal).then(
+    edits.open(sharedTransport(session), controller.signal).then(
       (trip) => {
         if (!controller.signal.aborted) setFound(trip);
       },
@@ -99,12 +130,18 @@ export function SharedTripPage({
       },
     );
     return () => controller.abort();
-  }, [session, url, allowed, attempt]);
+  }, [session, edits, allowed, attempt, loaded]);
   const state = useMemo(
     () =>
       read &&
-      createSharedTripState(sharedTransport(session), url, read, (message) => toast.error(message)),
-    [session, url, read],
+      createSharedTripState(
+        sharedTransport(session),
+        url,
+        read,
+        (message) => toast.error(message),
+        edits,
+      ),
+    [session, url, read, edits],
   );
   const view = useSyncExternalStore(
     state?.subscribe ?? nothing,
@@ -113,23 +150,46 @@ export function SharedTripPage({
   );
   const found = view?.found;
   const problem = failure ?? view?.unavailable;
-  useEffect(() => warnBeforeLeaving(() => !!view?.saving || refused.length > 0), [view, refused]);
+  const waiting = edits.changes.read();
+  const paused = !!waiting?.paused;
+  const canEdit = !!found?.editable && !paused && (!offline || keep);
+  const wasOffline = useRef(offline);
   useEffect(() => {
-    if (!state) return;
+    if (wasOffline.current && !offline) {
+      if (state) void state.refresh();
+      else setAttempt((n) => n + 1);
+    }
+    wasOffline.current = offline;
+  }, [offline, state]);
+  useEffect(() => {
+    reportAppQueue("trips", queued(waiting));
+  }, [waiting]);
+  useEffect(() => () => void reportAppQueue("trips", []), []);
+  const hasWaiting = !!waiting;
+  useEffect(() => {
+    if (!state || !hasWaiting || paused || offline) return;
+    const timer = window.setInterval(() => void state.refresh(), 30000);
+    return () => window.clearInterval(timer);
+  }, [state, hasWaiting, paused, offline]);
+  useEffect(() => warnBeforeLeaving(() => !!view?.saving || refused.length > 0), [view, refused]);
+  useEffect(() => () => state?.dispose(), [state]);
+  useEffect(() => {
+    if (!state || offline) return;
     const account = { ...session, fetch: sharedTransport(session) };
     const stop = watchLive(account, url, () => void state.refresh());
     const focused = () => void state.refresh();
     window.addEventListener("focus", focused);
+    window.addEventListener("online", focused);
     return () => {
       stop();
       window.removeEventListener("focus", focused);
-      state.dispose();
+      window.removeEventListener("online", focused);
     };
-  }, [session, url, state]);
-  const owner = useForeignOwner(session, url, allowed);
+  }, [session, url, state, offline]);
+  const owner = useForeignOwner(session, url, allowed && !offline);
   useEffect(() => {
     // An account that was signed out meanwhile has had its list removed.
-    if (!found || problem || session.active?.() === false) return;
+    if (!found || problem || session.active?.() === false || edits.offline()) return;
     const listed = rememberOpenedItem(device, sharedTripsKey(session.webId), {
       url,
       name: found.trip.name,
@@ -141,7 +201,7 @@ export function SharedTripPage({
       url,
       bookings: found.bookings.flatMap(({ id }) => (isInline(found.trip.id, id) ? [] : [id])),
     });
-  }, [session, url, found, owner, problem]);
+  }, [session, url, found, owner, problem, edits]);
   const addresses = useMemo(
     () => [url, ...bookingsNamed(url, [...knownBookings(device, session.webId, url), ...named])],
     [session.webId, url, named],
@@ -175,6 +235,21 @@ export function SharedTripPage({
             </Button>
           </div>
         )}
+        {waiting && (
+          <WaitingEdits
+            waiting={waiting}
+            editable={!!found?.editable && !problem}
+            offline={offline}
+            retry={() => void state?.refresh(true)}
+            discard={() => {
+              if (state) state.discard();
+              else {
+                edits.changes.discard();
+                again();
+              }
+            }}
+          />
+        )}
         {content}
         {form && found && state && (
           <SharedTripProvider state={state} session={session}>
@@ -182,7 +257,7 @@ export function SharedTripPage({
               <TripEditor
                 trip={found.trip}
                 unkept={form.unkept}
-                blocked={!found.editable}
+                blocked={!canEdit}
                 onRefused={(unkept) => setRefused((before) => [...before, { trip: true, unkept }])}
                 close={() => setForm(undefined)}
               />
@@ -190,7 +265,7 @@ export function SharedTripPage({
               <BookingEditor
                 trip={found.trip}
                 {...form}
-                blocked={!found.editable}
+                blocked={!canEdit}
                 onRefused={(unkept) => setRefused((before) => [...before, { ...form, unkept }])}
                 close={() => setForm(undefined)}
               />
@@ -246,7 +321,7 @@ export function SharedTripPage({
           </p>
         </div>
         <div className="tr-actions tr-trip-actions">
-          {found.editable && (
+          {canEdit && (
             <>
               <Button onClick={() => setForm({})}>
                 <Plus size={16} aria-hidden="true" />
@@ -264,6 +339,11 @@ export function SharedTripPage({
           />
         </div>
       </header>
+      {edits.offline() && (
+        <p role="status" className="tr-notice">
+          Offline copy. Bookings kept in separate files need a connection.
+        </p>
+      )}
       <p className="tr-notice">
         <strong>{owner ?? host}</strong>
         {owner && ` (${host})`} shared this trip.{" "}
@@ -325,7 +405,7 @@ export function SharedTripPage({
             </span>
           )
         }
-        {...(found.editable && {
+        {...(canEdit && {
           add: (day: string) => setForm({ day }),
           addIdea: () => setForm({ idea: true }),
           write: (change: Parameters<typeof state.editWords>[1]) =>

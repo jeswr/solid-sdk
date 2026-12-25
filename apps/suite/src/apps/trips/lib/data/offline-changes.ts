@@ -22,6 +22,8 @@ export interface OfflineChanges {
   now: Records;
   /** When the last change was made, in milliseconds. */
   at: number;
+  /** After losing access, or a competing edit, wait for a decision before sending again. */
+  paused?: "access" | "conflict" | "missing";
 }
 /** The dates go together: one of each version could end a trip before it begins. */
 type Field = "name" | "destination" | "dates" | "cover" | "archived" | "notes";
@@ -279,11 +281,13 @@ type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function keptChanges(device: Device, key: string) {
   const read = (): OfflineChanges | undefined => {
     try {
-      const { base, now, at } = JSON.parse(device().getItem(key) ?? "null") ?? {};
+      const { base, now, at, paused } = JSON.parse(device().getItem(key) ?? "null") ?? {};
       const whole = [base, now].every(
         (records) => Array.isArray(records?.trips) && Array.isArray(records.reservations),
       );
-      return whole && typeof at === "number" ? { base, now, at } : undefined;
+      return whole && typeof at === "number"
+        ? { base, now, at, ...(paused && { paused }) }
+        : undefined;
     } catch {
       return undefined;
     }
@@ -301,6 +305,10 @@ export function keptChanges(device: Device, key: string) {
   };
   return {
     read,
+    pause(reason: NonNullable<OfflineChanges["paused"]>) {
+      const kept = read();
+      if (kept) write({ ...kept, paused: reason });
+    },
     /** Adds what changed from `before` to `after`, to whatever another tab kept meanwhile. */
     add(before: Records, after: Records, at = Date.now()): boolean {
       const kept = read();
@@ -321,6 +329,7 @@ export function keptChanges(device: Device, key: string) {
         ],
       });
       return write({
+        ...kept,
         base: lacking(kept.base),
         now: differences(before, after).reduce(apply, lacking(kept.now)),
         at,
@@ -615,4 +624,35 @@ export async function replay(
     }
   }
   return result;
+}
+
+/** A copy of the person's work, also when its destination is gone or no longer shared. */
+export function changeText(op: Operation): string {
+  if (op.kind === "field") return `${op.field}: ${op.to ?? "(cleared)"}`;
+  if ("text" in op)
+    return `${op.kind === "unpack" ? "Remove" : op.done ? "Packed" : "Pack"}: ${op.text}`;
+  const record = "trip" in op ? op.trip : "item" in op ? op.item : op.to;
+  const details = Object.entries(record)
+    .filter(
+      ([key, value]) =>
+        ![
+          "id",
+          "modified",
+          "created",
+          "trust",
+          "origin",
+          "etag",
+          "reservations",
+          "inline",
+          "source",
+          "tickets",
+        ].includes(key) &&
+        value !== undefined &&
+        (op.kind !== "booking" || value !== op.from[key as keyof Reservation]),
+    )
+    .map(
+      ([key, value]) =>
+        `${key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase())}: ${value}`,
+    );
+  return [op.kind, ...details].join("\n");
 }

@@ -18,6 +18,8 @@ import {
   sameDetails,
   type Trip,
 } from "@jeswr/solid-trips";
+import { unreachable } from "../lib/data/saved";
+import { accessLost, type SharedChanges } from "../lib/data/shared-changes";
 import { readNotes, type Written, writeText } from "../lib/packing";
 import type { Refused, TripsView } from "./trips-state";
 
@@ -63,6 +65,7 @@ export function createSharedTripState(
   url: string,
   initial: SharedTrip,
   onFailure: (message: string) => void,
+  device?: SharedChanges,
 ) {
   let found = initial;
   let pending: Change[] = [];
@@ -73,14 +76,17 @@ export function createSharedTripState(
   const listeners = new Set<() => void>();
   const versions = new Map<string, string>();
   const show = (): TripsView & { found: SharedTrip; unavailable: unknown } => {
-    const trip = pending.reduce((now, { apply }) => {
-      try {
-        return apply(now);
-      } catch {
-        // It is refused when it is saved, and its person is told then.
-        return now;
-      }
-    }, found.trip);
+    const trip = pending.reduce(
+      (now, { apply }) => {
+        try {
+          return apply(now);
+        } catch {
+          // It is refused when it is saved, and its person is told then.
+          return now;
+        }
+      },
+      found.editable && device ? device.overlay(found.trip) : found.trip,
+    );
     const bookings = [
       ...found.bookings.filter(({ id }) => !isInline(trip.id, id)),
       ...(trip.inline ?? []),
@@ -100,8 +106,9 @@ export function createSharedTripState(
   };
   let reading: Promise<void> | undefined;
   /** Read the trip again. A failure leaves what is shown. */
-  function refresh(): Promise<void> {
-    reading ??= readSharedTrip(fetch, url)
+  const stop = new AbortController();
+  function refresh(retry = false): Promise<void> {
+    reading ??= (device ? device.open(fetch, stop.signal, retry) : readSharedTrip(fetch, url))
       .then(
         (now) => {
           found = now;
@@ -109,10 +116,7 @@ export function createSharedTripState(
           if (!writing) publish();
         },
         (cause) => {
-          if (
-            [401, 403, 404, 410].includes(statusOf(cause) as number) ||
-            cause instanceof NotATripError
-          ) {
+          if (accessLost(cause)) {
             unavailable = cause;
             found = { ...found, editable: false };
             if (!writing) publish();
@@ -123,6 +127,20 @@ export function createSharedTripState(
         reading = undefined;
       });
     return reading;
+  }
+  function keep(change: Change) {
+    const before = view.found.trip;
+    try {
+      if (device?.add(before, change.apply(before))) {
+        publish();
+        return;
+      }
+      (change.onRefused ?? onFailure)(
+        "This device couldn't keep your change. Check its free space, then try again.",
+      );
+    } catch (cause) {
+      (change.onRefused ?? onFailure)(explain(cause));
+    }
   }
   async function drain() {
     for (let next = pending[0]; next; next = pending[0]) {
@@ -138,6 +156,19 @@ export function createSharedTripState(
           return written;
         });
       } catch (cause) {
+        if (
+          device &&
+          alive &&
+          unreachable(cause) &&
+          !(cause instanceof TypeError && /ordered dates/.test(cause.message))
+        ) {
+          const waiting = pending;
+          pending = [];
+          writing = false;
+          publish();
+          for (const each of waiting) keep(each);
+          return;
+        }
         denied = statusOf(cause) === 401 || statusOf(cause) === 403;
         message = explain(cause);
       }
@@ -155,6 +186,8 @@ export function createSharedTripState(
     }
   }
   function enqueue(change: Change) {
+    if (device && !pending.length && (device.offline() || device.changes.read()))
+      return keep(change);
     pending = [...pending, change];
     publish();
     if (pending.length === 1) void drain();
@@ -184,9 +217,14 @@ export function createSharedTripState(
     },
     dispose() {
       alive = false;
+      stop.abort();
       listeners.clear();
     },
     refresh,
+    discard() {
+      device?.changes.discard();
+      publish();
+    },
     version,
     /** Only a record that has gone stops a form: a trip is saved field by field. */
     refusal(id: string, opened: number): "changed" | "deleted" | undefined {

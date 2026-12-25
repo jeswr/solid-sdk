@@ -272,7 +272,7 @@ async function openTheirs(session: PodSession, names?: string[], trip = document
   for (const name of names ?? kit.trip(id).reservations.map((item) => item.split(/[/#]/).at(-2)))
     query.append("with", name as string);
   mocks.search = query.toString();
-  render(<TripsApp />);
+  return render(<TripsApp />);
 }
 const list = () => {
   cleanup();
@@ -515,4 +515,98 @@ it("offers the full booking again after the trip is no longer shared", async () 
   expect((screen.getByRole("button", { name: "Add booking" }) as HTMLButtonElement).disabled).toBe(
     true,
   );
+});
+
+it("edits the cached trip offline, reopens it and saves one booking inside it on reconnection", async () => {
+  const session = await editor();
+  cleanup();
+  mocks.online = "offline";
+  const fetch = vi.fn(session.fetch);
+  const account = { ...session, fetch };
+  await openTheirs(account);
+  await screen.findByText(/Offline copy/);
+  expect(screen.queryByRole("article", { name: "Casa Azul" })).toBeNull();
+  await press("Edit trip");
+  fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "By train to Lisbon" } });
+  await press("Save changes");
+  await press("Add booking");
+  fireEvent.change(screen.getByLabelText("Flight number"), { target: { value: "EX 124" } });
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "LHR" } });
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "LIS" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add booking" }));
+  await screen.findByText(/Your changes are on this device/);
+  cleanup();
+  const page = await openTheirs(account);
+  await screen.findByRole("heading", { name: "By train to Lisbon" });
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await kit.store.load()).trips[0]?.name).toBe("Lisbon");
+  kit.state.edit(id, { destination: "Portugal" });
+  await kit.settle();
+  mocks.online = "online";
+  page.rerender(<TripsApp />);
+  await waitFor(() => expect(screen.queryByText(/Your changes are on this device/)).toBeNull());
+  expect((await kit.store.load()).trips[0]).toMatchObject({
+    name: "By train to Lisbon",
+    destination: "Portugal",
+    inline: [{ number: "EX 124", trust: "unverified" }],
+  });
+  expect(
+    fetch.mock.calls.filter(([, init]) => init?.method === "PUT").map(([url]) => String(url)),
+  ).toEqual([documentOf(id)]);
+  mayWrite.clear();
+});
+
+it.each([
+  true,
+  false,
+])("keeps an offline edit for copying when the editor loses write access (may read %s)", async (mayRead) => {
+  const session = await editor();
+  cleanup();
+  mocks.online = "offline";
+  const fetch = vi.fn(session.fetch);
+  const account = { ...session, fetch };
+  const page = await openTheirs(account);
+  await screen.findByText(/Offline copy/);
+  await press("Edit trip");
+  fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Lisbon by ferry" } });
+  await press("Save changes");
+  mayWrite.clear();
+  await kit.allow(id, ANNA, mayRead ? "viewer" : null);
+  mocks.online = "online";
+  page.rerender(<TripsApp />);
+  await screen.findByText(/You no longer have permission to edit/);
+  expect((screen.getByLabelText("Your changes") as HTMLTextAreaElement).value).toContain(
+    "Lisbon by ferry",
+  );
+  expect(screen.queryByRole("button", { name: "Edit trip" })).toBeNull();
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect((await kit.store.load()).trips[0]?.name).toBe("Lisbon");
+  cleanup();
+  mayWrite.add(documentOf(id));
+  await kit.allow(id, ANNA, "editor");
+  await openTheirs(account);
+  await screen.findByRole("heading", { name: "Lisbon" });
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  await press("Retry my changes");
+  await waitFor(async () =>
+    expect((await kit.store.load()).trips[0]?.name).toBe("Lisbon by ferry"),
+  );
+  mayWrite.clear();
+});
+
+it("does not leave a shared trip or a refused draft on screen for another account", async () => {
+  await kit.allow(id, ANNA, "editor");
+  mayWrite.add(documentOf(id));
+  const page = await openTheirs(anna().session);
+  await screen.findByText("This trip is private");
+  await press("Open with your account");
+  await screen.findByText(/You can edit it and add bookings/);
+  await press("Edit trip");
+  fireEvent.change(screen.getByLabelText("Trip name"), { target: { value: "Anna’s plans" } });
+  mocks.session = anna({ webId: "https://other.example/#me" }).session;
+  page.rerender(<TripsApp />);
+  await screen.findByText("This trip is private");
+  expect(screen.queryByDisplayValue("Anna’s plans")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Lisbon" })).toBeNull();
+  mayWrite.clear();
 });
