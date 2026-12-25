@@ -895,6 +895,30 @@ test("adding a ticket again keeps changes made in Calendar", async ({ page }) =>
 
 test.describe("touch", () => {
   test.use({ hasTouch: true });
+  test("tabbing back to Time brings the entire field into view above the keyboard", async ({
+    page,
+  }) => {
+    await newCard(page).tap();
+    await page
+      .getByRole("button", { name: /^Ticket or booking/ })
+      .first()
+      .tap();
+    const form = page.getByRole("dialog", { name: "Add ticket or booking" });
+    const time = form.getByLabel("Time", { exact: true });
+    const seat = form.getByLabel("Seat", { exact: true });
+    await expect(time).toBeVisible();
+    await page.setViewportSize({ width: page.viewportSize()?.width ?? 375, height: 410 });
+    await seat.focus();
+    // Start with the first segment partly hidden under the top edge of the sheet.
+    await time.evaluate((input) => {
+      const sheet = input.closest('[role="dialog"]');
+      if (!sheet) throw new Error("Missing card form");
+      sheet.scrollTop += input.getBoundingClientRect().top - sheet.getBoundingClientRect().top + 11;
+    });
+    await page.keyboard.press("Shift+Tab");
+    await expect(time).toBeFocused();
+    await expect(time).toBeInViewport({ ratio: 1 });
+  });
   test("a scrolled picker opens a card at the beginning, with Save clear of the fields", async ({
     page,
   }) => {
@@ -924,6 +948,35 @@ test.describe("touch", () => {
     );
     await axe(page);
   });
+});
+test("double text size keeps the card list, ticket actions and editor within the screen", async ({
+  page,
+}) => {
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const overflow = (element: Element) => element.scrollWidth - element.clientWidth;
+  expect.soft(await page.getByRole("main").evaluate(overflow)).toBe(0);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Alice's passport", exact: true }).click();
+  const remind = dialog.getByRole("button", { name: "Remind me to renew" });
+  await expect(remind).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await remind.click();
+  await expect(dialog.getByLabel(/Add .* to Tasks for/)).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Travel insurance", exact: true }).click();
+  const renew = dialog.getByRole("button", { name: "Enter the new one" });
+  await expect(renew).toBeVisible();
+  expect.soft(await renew.evaluate((button) => button.scrollHeight - button.clientHeight)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Flight to Lisbon", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Archive on this device" })).toBeVisible();
+  expect.soft(await dialog.evaluate(overflow)).toBe(0);
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(dialog.getByLabel("Seat", { exact: true })).toBeVisible();
+  expect(await dialog.evaluate(overflow)).toBe(0);
 });
 test("renewal starts at Expires and its buttons have a solid background", async ({ page }) => {
   await page.getByRole("button", { name: "Travel insurance", exact: true }).click();

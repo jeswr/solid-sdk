@@ -340,6 +340,17 @@
 .wallet-dialog > [data-slot="dialog-description"].wallet-muted {
   margin-bottom: var(--space-4);
 }
+/* Let long actions wrap (and grow vertically) at larger text sizes. */
+.wallet-dialog
+:where([data-slot="button"][data-size="default"], [data-slot="button"][data-size="sm"]) {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: var(--control-h);
+}
+.wallet-dialog :where([data-slot="button"][data-size="sm"]) {
+  min-height: var(--control-h-sm);
+}
 .wallet-detail,
 .wallet-form {
   display: grid;
@@ -441,6 +452,7 @@
 }
 .wallet-archive-choice {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-2);
 }
@@ -449,12 +461,15 @@
 }
 .wallet-reminder {
   flex-basis: 100%;
+  min-width: 0;
   order: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 .wallet-reminder input {
   width: 11rem;
+  max-width: 100%;
 }
 .wallet-reminder [role="alert"],
 .wallet-form [role="alert"] {
@@ -584,6 +599,7 @@
 }
 .wallet-form-type {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
 }
@@ -802,6 +818,8 @@
 }
 
 .wallet-dialog:has(.wallet-form-foot) {
+  /* Leave room for the field label when tabbing back up a short phone screen. */
+  scroll-padding-block-start: 2.5rem;
   scroll-padding-block-end: 5rem;
 }
 .wallet-form-foot {
@@ -979,8 +997,8 @@ body > .wallet-show[data-slot="dialog-content"] {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
-    margin-inline: -1rem;
-    padding: 3px 1rem;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: 3px var(--space-4);
   }
   .wallet-chip,
   .wallet-scan {
@@ -1033,8 +1051,8 @@ body > .wallet-show[data-slot="dialog-content"] {
   }
   .wallet-form-foot {
     bottom: calc(-1 * max(var(--space-5), env(safe-area-inset-bottom)));
-    margin: 0 -1rem calc(-1 * max(var(--space-5), env(safe-area-inset-bottom)));
-    padding: var(--space-3) 1rem max(var(--space-3), env(safe-area-inset-bottom));
+    margin: 0 calc(-1 * var(--space-4)) calc(-1 * max(var(--space-5), env(safe-area-inset-bottom)));
+    padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
   }
   .wallet-form-foot button {
     flex: 1;
