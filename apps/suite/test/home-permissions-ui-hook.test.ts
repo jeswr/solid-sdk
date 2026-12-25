@@ -29,7 +29,11 @@ vi.mock("../src/apps/home/lib/permissions", async (original) => ({
   resolveClientName: mocks.client,
 }));
 
-import { PartialRevokeError, RestoreConflictError } from "../src/apps/home/lib/permissions";
+import {
+  PartialRevokeError,
+  ProfileNotKeptError,
+  RestoreConflictError,
+} from "../src/apps/home/lib/permissions";
 import { type PermissionsBinding, usePermissions } from "../src/apps/home/state/permissions";
 
 const ROOT = "https://pod.test/";
@@ -242,6 +246,50 @@ it("makePrivate leaves the groups folder public, says so, and no switch can take
   expect(mocks.success).toHaveBeenCalledWith(
     "Other public and signed-in access removed",
     expect.objectContaining({ description: expect.stringContaining("groups folder stays public") }),
+  );
+});
+
+it("leaves the profile readable, says so, and closes it only by its own line", async () => {
+  const grant = (key: string, url: string) => ({
+    ...(bob.lines[0] as (typeof bob.lines)[0]),
+    key,
+    resources: [
+      {
+        ...(bob.lines[0]?.resources[0] as (typeof bob.lines)[0]["resources"][0]),
+        url,
+        source: `${url}.acl`,
+        subject: { kind: "public" as const },
+      },
+    ],
+  });
+  const profile = grant("profile", `${ROOT}profile`);
+  const open: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: [grant("work", `${ROOT}drive/Work/`), profile],
+  };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [open] });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValue(pending.promise);
+  await act(() => binding.revoke("makePrivate"));
+  const resources = (call: number) =>
+    mocks.apply.mock.calls[call]?.[0].changes.map(({ resource }: { resource: string }) => resource);
+  expect(resources(0)).toEqual([`${ROOT}drive/Work/`]);
+  expect(binding.rows).toEqual([{ ...open, lines: [profile] }]);
+  expect(mocks.success).toHaveBeenCalledWith(
+    "Other public and signed-in access removed",
+    expect.objectContaining({ description: expect.stringContaining("profile stays public") }),
+  );
+  await act(() => binding.revoke(profile));
+  expect(resources(1)).toEqual([`${ROOT}profile`]);
+  expect(mocks.success.mock.lastCall?.[1].description).toBeUndefined();
+  mocks.apply.mockRejectedValueOnce(new ProfileNotKeptError());
+  await act(() => binding.revoke("makePrivate"));
+  expect(mocks.error).toHaveBeenCalledWith(
+    "Nothing was changed, because your profile couldn't be kept public.",
+    expect.anything(),
   );
 });
 

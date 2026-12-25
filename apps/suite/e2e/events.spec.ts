@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { historySettled } from "./history";
 
 // Dates follow the browser's language; these tests read them in British English.
 test.use({ locale: "en-GB" });
@@ -198,6 +200,7 @@ test.describe("organising and being invited", () => {
     await accessible(page);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("heading", { name: "3 people invited" })).toBeVisible();
+    await historySettled(page);
     await page.reload();
     await expect(page.getByRole("heading", { name: "3 people invited" })).toBeVisible();
   });

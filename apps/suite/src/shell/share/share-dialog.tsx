@@ -3,6 +3,14 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   APP_ICONS,
   AppIcon,
   type AppId,
@@ -114,6 +122,8 @@ export interface ShareDialogProps {
   selfWebId?: string;
   /** AUTHORED-BY Claude Opus 5.5: narrow the roles offered, e.g. view-only for an auditor. */
   roles?: readonly ShareRole[];
+  /** AUTHORED-BY Claude Opus 5.6: asked before general access is restricted, `keep` first. */
+  restrictWarning?: { title: string; description: string; keep: string; close: string };
 }
 /** The app the shared item opens in. Drive's own files and folders show their type instead. */
 function openingApp(href: string): AppId | undefined {
@@ -273,6 +283,7 @@ function SharingContent({
   onSaved,
   selfWebId: suppliedSelf,
   roles: allowedRoles,
+  restrictWarning,
   guard,
   blocked,
   onUnshared,
@@ -324,6 +335,7 @@ function SharingContent({
   const [saving, setSaving] = useState("");
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [asking, setAsking] = useState(false);
   const inside = useInsideAccess();
   const alive = useRef(true);
   const generation = useRef(0);
@@ -687,10 +699,14 @@ function SharingContent({
       },
     );
   }
-  function changeGeneral(next: SharingState["general"], undone = false) {
+  function changeGeneral(next: SharingState["general"], undone = false, agreed = false) {
     const before = current.current?.general;
     if (!before || !sharingGrantPolicy(current.current).allowsGeneral(before, next)) return;
     const restrict = next.mode === "restricted";
+    if (restrict && restrictWarning && !agreed) {
+      setAsking(true);
+      return;
+    }
     void act(
       "general",
       (signal) => adapter.setGeneral(url, next, { signal }),
@@ -920,12 +936,13 @@ function SharingContent({
       {/* The dialog's own region, inside the modal: the page's region is inert while it is
           open, so an Undo there could not be reached. Its own label keeps the two
           regions distinguishable. On phones it hangs below the title and stays at the top of the
-          sheet as that scrolls, clear of the title, Close and Done. */}
+          sheet as that scrolls, clear of the title, Close and Done. Elsewhere it stands above the buttons. */}
       <div className={styles.toasts}>
         <Toaster
           id={SHARE_TOASTER}
           containerAriaLabel="Sharing notifications"
           position={mobile ? "top-center" : "bottom-right"}
+          offset={{ bottom: 88 }}
         />
       </div>
       {noticesFailed && (
@@ -1367,6 +1384,25 @@ function SharingContent({
                   }
                 }}
               />
+            )}
+            {restrictWarning && (
+              <AlertDialog open={asking} onOpenChange={setAsking}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{restrictWarning.title}</AlertDialogTitle>
+                    <AlertDialogDescription>{restrictWarning.description}</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{restrictWarning.keep}</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      onClick={() => changeGeneral({ mode: "restricted" }, false, true)}
+                    >
+                      {restrictWarning.close}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             )}
             {saving === "general" && <span role="status">Saving general access…</span>}
           </section>

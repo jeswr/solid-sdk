@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
 import { mkdir } from "node:fs/promises";
 import { audit, capture, card, expect, navigate, searchBox, test } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 test("keyboard folder navigation saves an unfinished capture", async ({ page }) => {
   await page.goto("/notes");
@@ -196,6 +198,7 @@ test("cards pack without gaps, are reordered by menu and key, and moves can be u
   await page.getByRole("button", { name: "Move earlier", exact: true }).click();
   await expect(titles).toHaveText(["Long", "Short", "Newest"]);
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.reload();
   await expect(titles).toHaveText(["Long", "Short", "Newest"]);
   // No card overlaps another, and none starts above the one before it.

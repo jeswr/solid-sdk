@@ -19,12 +19,16 @@ import {
   type ClientMetadata,
   endsGroupSharing,
   isClientIdDocument,
+  isProfileLine,
   LockoutError,
   loadPermissions,
   PartialRevokeError,
   type PermissionLine,
   type PermissionsSnapshot,
+  PROFILE_STAYS_PUBLIC,
+  ProfileNotKeptError,
   planRevoke,
+  profileLines,
   RestoreConflictError,
   type RevokePlan,
   resolveClientName,
@@ -33,6 +37,7 @@ import {
 } from "../lib/permissions";
 import { leftOverPlaces, removeLeftOver } from "../lib/permissions/left-over";
 import { changeLwsExpiry, isLwsGrantStorage, loadLwsPermissions } from "../lib/permissions/lws";
+import { showsProfile } from "../lib/permissions/set-up";
 import {
   accessLeft,
   agentName,
@@ -667,8 +672,19 @@ export function usePermissions() {
       if (line && !own) return;
       const kept =
         target === "makePrivate"
-          ? splits.flatMap(({ row, groups }) => (groups.length ? [{ ...row, lines: groups }] : []))
+          ? splits.flatMap(({ row, groups }) => {
+              const lines = [...profileLines(row, session.webId), ...groups];
+              return lines.length ? [{ ...row, lines }] : [];
+            })
           : [];
+      const keepsGroups = target === "makePrivate" && splits.some(({ groups }) => groups.length);
+      // Signing in needs the profile: only its own line, switched off by itself, closes it.
+      const keepsProfile = line
+        ? !isProfileLine(line, session.webId) &&
+          rows.some(
+            (r) => r.kind === "public" && showsProfile({ ...r, lines: [line] }, session.webId),
+          )
+        : rows.some((r) => r.kind === "public" && showsProfile(r, session.webId));
       const lock = acquire();
       const seq = ++generation.current;
       // The plan and its toast outlive the page; only this page's state needs it live.
@@ -677,7 +693,7 @@ export function usePermissions() {
       let plan: RevokePlan = { changes: [] };
       try {
         plan = own
-          ? planRevoke(own, "line")
+          ? planRevoke(own, "line", session.storageUrl, session.webId)
           : target === "makePrivate"
             ? planRevoke(
                 {
@@ -688,8 +704,9 @@ export function usePermissions() {
                 },
                 "make-private",
                 session.storageUrl,
+                session.webId,
               )
-            : planRevoke(activeRows[0] as AgentRow, "all");
+            : planRevoke(activeRows[0] as AgentRow, "all", session.storageUrl, session.webId);
         const result = await applyRevoke(plan, {
           fetch: session.fetch,
           storage: session.storageUrl,
@@ -707,7 +724,8 @@ export function usePermissions() {
           target === "makePrivate" &&
           activeRows.some((active) => endsGroupSharing(active, session.storageUrl));
         const rest = [
-          kept.length ? GROUPS_STAY_PUBLIC : "",
+          keepsProfile ? PROFILE_STAYS_PUBLIC : "",
+          keepsGroups ? GROUPS_STAY_PUBLIC : "",
           stops ? GROUPS_STOPPED : "",
           leftText(name, left),
         ]
@@ -725,7 +743,7 @@ export function usePermissions() {
             : target === "makePrivate"
               ? left.incomplete
                 ? "The public and signed-in access found was removed"
-                : kept.length
+                : keepsProfile || keepsGroups
                   ? "Other public and signed-in access removed"
                   : "Public and signed-in access removed"
               : rest
@@ -744,7 +762,9 @@ export function usePermissions() {
             ? "This storage doesn't support changing access here yet"
             : error instanceof LockoutError
               ? "This change would remove your own access"
-              : `Couldn't change access for ${name}`;
+              : error instanceof ProfileNotKeptError
+                ? error.message
+                : `Couldn't change access for ${name}`;
         if (error instanceof PartialRevokeError) {
           const token = crypto.randomUUID();
           sessionCache.undos.set(token, undoEntry(error.undo, plan, session.storageUrl));

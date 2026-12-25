@@ -229,7 +229,11 @@ export function aggregateHoldings(
             existing.signature = grantSignature({ ...grant, modes: new Set(existing.modes) });
           } else {
             const name = ctx.nameOf?.(node.url);
-            const from = leftOver(node, grant, subject);
+            // The profile stays public on purpose, whatever its folder does.
+            const from =
+              subject.kind === "public" && node.url === ctx.webId.split("#")[0]
+                ? undefined
+                : leftOver(node, grant, subject);
             line.resources.push({
               url: node.url,
               ...(name ? { name } : {}),

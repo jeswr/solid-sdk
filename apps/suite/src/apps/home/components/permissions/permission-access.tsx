@@ -27,11 +27,14 @@ import { createPortal } from "react-dom";
 import { encodeRef } from "@/lib/refs";
 import {
   type AgentRow,
+  CLOSE_PROFILE,
+  isProfileLine,
   modeLabel,
   type PermissionLine,
+  PROFILE_STAYS_PUBLIC,
   splitGroupsFolder,
 } from "../../lib/permissions";
-import { isSetUpOnly } from "../../lib/permissions/set-up";
+import { isSetUpOnly, showsProfile } from "../../lib/permissions/set-up";
 import {
   accessLeft,
   accountLine,
@@ -355,11 +358,20 @@ export function PermissionAccessRow({
     : (row.lines.map(removalBlocked).find(Boolean) ?? "");
   const reason = blocked || (binding.busy ? "Saving access changes" : "");
   const active = row.lines.filter((line) => !binding.removed[line.key]);
+  // Taking away all public access leaves the profile, which has a switch and a warning of its own.
+  const profile = [whole, ...(pseudo ? binding.rows : [])].some(
+    (other) => other.kind === "public" && showsProfile(other, webId),
+  );
+  const isProfile = (line: PermissionLine) => row.kind === "public" && isProfileLine(line, webId);
+  const stays = (line: PermissionLine) =>
+    isProfile(line) && line.modes.every((mode) => mode === "read");
+  const removable = active.filter((line) => !stays(line));
   const leftOver = leftOverLines(active);
   const allCopy = revokeCopy(
     { ...row, lines: [...active, ...groups] },
     storage,
     accessLeft(row, binding),
+    profile,
   );
   const account = alwaysExpanded ? undefined : accountLine(row);
   const revokeAll = () => binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
@@ -379,11 +391,14 @@ export function PermissionAccessRow({
     }
     // Chat keeps the room's member list, so only Chat can take someone off it.
     else if (line.item?.inChat) return;
+    // Closing the profile can lock its owner out, so that is asked first.
+    else if (isProfile(line)) open(line);
     // One document or room is what its name says; a folder's access covers more than one thing.
     else if (!line.item && line.resources.some((r) => r.inherited || r.scope === "members"))
       open(line);
     else void binding.revoke(line);
   };
+  const closing = confirm !== null && confirm !== "all" && isProfile(confirm);
   const nameLink = (
     <div className="hm-permission-name">
       {row.kind === "public" ? (
@@ -415,7 +430,7 @@ export function PermissionAccessRow({
             event.ctrlKey ||
             event.metaKey ||
             reason ||
-            !active.length ||
+            !removable.length ||
             (event.target as HTMLElement).closest("input,textarea,[contenteditable=true]")
           )
             return;
@@ -456,7 +471,9 @@ export function PermissionAccessRow({
               checked: !binding.removed[line.key],
               sources: [lineRole(line)],
               consequence: consequence(line),
-              ...(reason ? { disabled: true as const, reason } : {}),
+              ...(reason || stays(line)
+                ? { disabled: true as const, reason: reason || PROFILE_STAYS_PUBLIC }
+                : {}),
             }))}
             onItemChange={(key, checked) => {
               const line = row.lines.find((item) => item.key === key);
@@ -469,6 +486,9 @@ export function PermissionAccessRow({
         </DisabledHint>
         {setUp && row.lines.length > 0 && (
           <p className="hm-permission-groups">{setUpText(row, webId)}</p>
+        )}
+        {!setUp && showsProfile(row, webId) && (
+          <p className="hm-permission-groups">{PROFILE_STAYS_PUBLIC}</p>
         )}
         {groups.length > 0 && <GroupsFolderNote />}
         {leftOver.length > 0 && binding.cleanUp && (
@@ -523,24 +543,31 @@ export function PermissionAccessRow({
           >
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {confirm && confirm !== "all"
-                  ? `This changes access for everything in ${parentNames(confirm).join(", ")}`
-                  : allCopy.title}
+                {closing
+                  ? CLOSE_PROFILE.title
+                  : confirm && confirm !== "all"
+                    ? `This changes access for everything in ${parentNames(confirm).join(", ")}`
+                    : allCopy.title}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {confirm && confirm !== "all"
-                  ? [
-                      `${consequence(confirm)}.`,
-                      leftText(name, accessLeft(row, binding, confirm)),
-                      accountLine(row),
-                    ]
-                      .filter(Boolean)
-                      .join(" ")
-                  : allCopy.description}
+                {closing
+                  ? CLOSE_PROFILE.description
+                  : confirm && confirm !== "all"
+                    ? [
+                        `${consequence(confirm)}.`,
+                        row.kind === "public" && showsProfile({ ...row, lines: [confirm] }, webId)
+                          ? PROFILE_STAYS_PUBLIC
+                          : "",
+                        leftText(name, accessLeft(row, binding, confirm)),
+                        accountLine(row),
+                      ]
+                        .filter(Boolean)
+                        .join(" ")
+                    : allCopy.description}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogCancel>{closing ? CLOSE_PROFILE.keep : "Cancel"}</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
                 disabled={!!reason}
@@ -551,7 +578,7 @@ export function PermissionAccessRow({
                   } else if (confirm) void binding.revoke(confirm);
                 }}
               >
-                Remove access
+                {closing ? CLOSE_PROFILE.close : "Remove access"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

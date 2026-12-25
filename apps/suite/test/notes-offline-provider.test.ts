@@ -129,6 +129,19 @@ it("keeps recent notes on the device and shows them when the pod can't be reache
   expect(offline.value.notes.map((note) => note.title)).toEqual(["Packing list"]);
 });
 
+it("loads the notes when the connection returns and this device held no copy", async () => {
+  const s = fixture();
+  s.setMode("network");
+  online = false;
+  await s.mount();
+  expect(s.value.active.error).toBeDefined();
+  expect(s.value.active.fromDevice).toBe(false);
+  s.setMode("ok");
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.active.data).toEqual([]));
+  expect(s.value.active.error).toBeUndefined();
+});
+
 it("never shows the device copy for an error the pod answered", async () => {
   const s = fixture();
   const ui = await s.mount();

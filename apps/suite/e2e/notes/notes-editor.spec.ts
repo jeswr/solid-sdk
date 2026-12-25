@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { fileURLToPath } from "node:url";
 import {
   audit,
@@ -11,6 +12,7 @@ import {
   test,
   trashNote,
 } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 test("edits a captured note and remembers list and grid views across reload", async ({ page }) => {
   await page.goto("/notes");
@@ -219,6 +221,7 @@ test("a pasted image and typed list are captured and survive a reload", async ({
   await audit(page, "capture-with-image");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(card(page, "Shed")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
   await page.reload();
   await expect(card(page, "Shed").getByRole("img", { name: "The old shed" })).toBeVisible();
   const dialog = await openNote(page, "Shed");

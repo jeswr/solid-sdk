@@ -8,6 +8,7 @@ import { roleLabel } from "./aggregate";
 import type { HomeCaps } from "./caps";
 import { endsGroupSharing, splitGroupsFolder } from "./groups-folder";
 import { type LeftOverResult, leftOverPlaces } from "./left-over";
+import { PROFILE_STAYS_PUBLIC } from "./public-profile";
 import { removalKey } from "./revoke";
 import { showsProfile } from "./set-up";
 import type { AgentRow, PermissionLine } from "./types";
@@ -444,6 +445,8 @@ export function revokeCopy(
   row: AgentRow,
   storage: string,
   left?: AccessLeft,
+  /** Everyone can read the account's profile, and still can afterwards. */
+  keepsProfile = false,
 ): { title: string; description: string } {
   const name = agentName(row);
   const rest = leftText(name, left);
@@ -452,7 +455,8 @@ export function revokeCopy(
     return {
       title: "Make private?",
       description: [
-        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        `Remove ${left?.incomplete ? "the public and signed-in access found so far" : groups.length || keepsProfile ? "all other public and signed-in access" : "all public and signed-in access"}. People, groups and apps you've shared with will keep their access. You can share again later.`,
+        keepsProfile ? PROFILE_STAYS_PUBLIC : "",
         groups.length ? GROUPS_STAY_PUBLIC : "",
         endsGroupSharing(row, storage) ? GROUPS_STOP : "",
         rest,

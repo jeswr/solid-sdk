@@ -140,7 +140,8 @@ test("keyboard-only add and reflow at 320px", async ({ page }, info) => {
   await page.keyboard.type("https://example.org/fern#me");
   await page.keyboard.press("Enter");
   // Walk to the explicit grant action; selecting a person alone never writes access.
-  for (let index = 0; index < 12; index++) {
+  // Share stands at the end of the dialog, after the people who have access already.
+  for (let index = 0; index < 40; index++) {
     if (
       await page
         .getByRole("button", { name: "Share", exact: true })

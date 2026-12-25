@@ -36,6 +36,8 @@ const historyEntries = () =>
 
 /** The open layers, the top one last. */
 const layers: { close: () => void }[] = [];
+/** How many of them had an entry when the history was last seen. */
+let placed = 0;
 /** The marks by entry as well: an app that rewrites its address drops the one in the state. */
 const marks = new Map<string, Mark>();
 /** The address under the open layers, for browsers that do not say what was left. */
@@ -133,6 +135,7 @@ function settle() {
     else if (key) marks.set(key, mark);
   }
   under = window.location.href;
+  placed = layers.length;
 }
 let due: ReturnType<typeof setTimeout> | undefined;
 /** After the page has finished changing: a link inside a layer moves on, and needs no way back. */
@@ -190,6 +193,8 @@ function popped(event: PopStateEvent) {
     return;
   }
   const here = depth();
+  const before = placed;
+  placed = here;
   if (here > layers.length) {
     // An entry whose layer has gone, because a link in it led elsewhere: go past it.
     event.stopImmediatePropagation();
@@ -202,6 +207,12 @@ function popped(event: PopStateEvent) {
     return;
   }
   if (here === layers.length) return;
+  if (before <= here) {
+    // Opened while the page under it was being left, as an editor that takes a reader's place: the
+    // page changes, and the layer stays, with an entry over the new one.
+    settleSoon();
+    return;
+  }
   if (backOnPage(leftAddress(), window.history.state)) event.stopImmediatePropagation();
   for (const layer of layers.slice(here).reverse()) layer.close();
   // One that stayed open, to ask about unsaved work, gets its entry back.

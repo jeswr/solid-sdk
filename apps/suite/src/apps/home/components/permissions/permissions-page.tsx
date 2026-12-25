@@ -36,6 +36,7 @@ import { useRequestCaps, useRequests } from "../../state/requests";
 import { useHomeSession } from "../home-app";
 import { HomeAgentPermissions } from "./home-agent-permissions";
 import { PermissionAccessRow } from "./permission-access";
+import { ProfileRepair } from "./profile-repair";
 import { SigningKeys } from "./signing-keys";
 
 export function usePermissionPreferences() {
@@ -246,6 +247,7 @@ export function PermissionsPage() {
         </AppHeading>
         <p className="hm-permission-muted">Who can see or change the data in your pod.</p>
       </header>
+      <ProfileRepair session={session} check={binding.busy} />
       <Tabs value={tab} onValueChange={setTab}>
         <div className="hm-permission-toolbar">
           <TabsList aria-label="Permissions" variant="line">

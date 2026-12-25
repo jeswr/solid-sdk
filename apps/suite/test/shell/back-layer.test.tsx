@@ -434,6 +434,20 @@ it("the hook follows `open` and always calls the newest `close`", async () => {
   expect(history.state).toEqual({ page: "drive" });
 });
 
+it("a layer that opens while the page under it is being left stays, over the page before it", async () => {
+  const { close } = layer();
+  // The move arrives before the layer has an entry, so it cannot be meant for the layer.
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  expect(close).not.toHaveBeenCalled();
+  expect(router).toHaveBeenCalledOnce();
+  await later();
+  // It has an entry from then on.
+  await move(-1);
+  expect(close).toHaveBeenCalledOnce();
+  expect(router).toHaveBeenCalledOnce();
+  expect(place()).toBe("/drive?sort=name");
+});
+
 it("does without the browser's entries where a push does not move them, as in WebKitGTK", async () => {
   vi.resetModules();
   const own = await import("../../src/shell/lib/back-layer");

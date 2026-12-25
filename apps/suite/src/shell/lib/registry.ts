@@ -142,6 +142,7 @@ const everyCreateLink: readonly CreateLink[] = [
     label: "New transaction",
     href: `/money/transactions?${CREATE_PARAM}=transaction`,
     app: "money",
+    words: "expense income payment",
   },
   { id: "wallet.new", label: "New card", href: "/wallet?view=new", app: "wallet" },
 ];

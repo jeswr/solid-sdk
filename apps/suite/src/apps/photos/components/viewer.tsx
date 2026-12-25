@@ -109,6 +109,8 @@ export function Viewer({
   return (
     <Dialog
       open
+      // Its address is its place in the history: Back leaves it without a layer of its own.
+      backLayer={false}
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}

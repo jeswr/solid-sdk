@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
 import { seedDemoSession } from "./demo-session";
 import { searchFor } from "./header-search";
+import { historySettled } from "./history";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -204,6 +206,7 @@ test("signing out removes unfinished entries from this browser", async ({ page }
   await page.getByRole("button", { name: "New entry", exact: true }).click();
   await editor(page).getByLabel("Your words").fill("Nobody else should read this");
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.reload();
   await expect(page.getByRole("region", { name: "Unsaved draft" })).toBeVisible();
   expect(await kept()).toBe(1);

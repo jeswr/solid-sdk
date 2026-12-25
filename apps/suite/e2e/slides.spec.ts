@@ -389,7 +389,9 @@ test("Back returns to the library, which sorts, renames and copies", async ({ pa
   await expect(rename).toBeHidden();
   await choose(page, "Options for Alder road crossing", "Make a copy");
   await expect(cards).toContainText(["Alder road crossing (copy)"]);
-  await page.goForward();
+  // A menu on a phone is a step in the history, which ends what was forward of it.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) await page.goForward();
+  else await page.getByRole("button", { name: "Alder road crossing", exact: true }).click();
   await expect(page.getByLabel("Presentation name", { exact: true })).toHaveValue(
     "Alder road crossing",
   );

@@ -133,10 +133,11 @@ export function useNotesOffline(options: {
     views.active.fromDevice || views.archived.fromDevice || views.trashed.fromDevice
       ? snapshot?.savedAt
       : undefined;
-  // Leaving the device copy as soon as the pod is reachable again.
+  // Leaving the device copy, or the failure when there was none, as soon as the pod is reachable
+  // again: notes waiting on this device are sent once a load answers.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a reconnect triggers this refresh
   useEffect(() => {
-    if (online && fromDevice) void refresh();
+    if (online && (fromDevice || failed)) void refresh();
   }, [online]);
 
   const [queued, setQueued] = useState<QueuedCapture[]>(() =>
