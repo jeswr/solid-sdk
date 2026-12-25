@@ -10,6 +10,7 @@ import {
   IconButton,
   toast,
 } from "@jeswr/suite-ui";
+import { rasterBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { Download, FileText, ImageOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { saveBlob } from "../../../lib/native/save-file";
@@ -45,15 +46,14 @@ function usePicture(client: AgentClient, file: Shown, near: boolean) {
     let made: string | undefined;
     let active = true;
     setFailed(false);
-    contents(client, { name: "", blob, sent }).then(
-      (found) => {
+    contents(client, { name: "", blob, sent })
+      .then((found) => {
         if (!active) return;
-        if (!found.type.startsWith("image/")) return setFailed(true);
-        made = URL.createObjectURL(found);
+        // It throws for anything but a picture.
+        made = rasterBlobUrl(found);
         setAddress(made);
-      },
-      () => active && setFailed(true),
-    );
+      })
+      .catch(() => active && setFailed(true));
     return () => {
       active = false;
       if (made) URL.revokeObjectURL(made);
