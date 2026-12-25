@@ -678,6 +678,11 @@ ESS serializes resource Control through `acp:access` and descendant Control thro
 scopes round-trip independently, so owner-only folder locks also authorize nested creation.
 Resource `acp:Control` is inactive and is never emitted.
 
+Each empty file creation uses a fresh random media type parameter. It carries no credentials.
+When the response is lost, the zero bytes alone could belong to another writer. A read-back
+must match that parameter as well to let the move fill the file. Servers that discard it
+leave the name for a fresh review. The file upload uses the original content type.
+
 CSS 7.2's `PutOperationHandler` returns 201/205 without an ETag for content and access
 documents. An empty placeholder's ETag may be recovered by HEAD only when its content length
 is zero. Before replacing an already written access document, recover a missing response ETag

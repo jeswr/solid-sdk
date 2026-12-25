@@ -703,8 +703,14 @@ export async function executeMigration(
       let etag = entry.state.targetEtag;
       if (!entry.state.exists) {
         await record(entry, "creating", { hash, contentType });
+        // Empty bytes alone cannot distinguish our interrupted create from
+        // someone else's new file. Use a fresh, non-secret media parameter
+        // only for the empty request. The actual upload uses the original type.
         const placeholder = requireStored(
-          await state.target.http.put(current, new Uint8Array(), { contentType, ifNoneMatch: "*" }),
+          await state.target.http.put(current, new Uint8Array(), {
+            contentType: `${contentType}; move=${crypto.randomUUID()}`,
+            ifNoneMatch: "*",
+          }),
         );
         created = current;
         etag = placeholder.headers.get("etag") ?? undefined;

@@ -75,7 +75,12 @@ export function createPodHttp(opts: {
       const expected = await parseRdf(body, "text/turtle", { baseIRI: url });
       same = isomorphic(expected, await parse(actual, url, undefined, init.signal, true));
     } else if (
-      extractMediaType(actual.headers.get("content-type")) === extractMediaType(init.contentType)
+      // On a lost create reply require the placeholder's unique parameter.
+      // A server that strips it leaves this name for a fresh review.
+      init.ifNoneMatch && body.length === 0
+        ? actual.headers.get("content-type") === init.contentType
+        : extractMediaType(actual.headers.get("content-type")) ===
+          extractMediaType(init.contentType)
     ) {
       const expected = typeof body === "string" ? new TextEncoder().encode(body) : body;
       try {

@@ -7,6 +7,7 @@ import {
   finalizePlan,
   planMigration,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
 import { serialize } from "../../src/engine/rdf.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
 import { pauseFor } from "../../src/engine/retry.js";
@@ -291,6 +292,42 @@ it.each([
   expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["PUT", "GET", "PUT"]);
   expect(fetch.mock.calls[2]?.[1]?.headers).toEqual(fetch.mock.calls[0]?.[1]?.headers);
   expect(fetch.mock.calls[2]?.[1]?.body).toBeInstanceOf(Blob);
+});
+
+it.each([
+  "lost",
+  "429",
+])("does not adopt someone else's empty file after a %s creation reply", async (reply) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "private contents");
+  source.store(`${source.root}b`, "copy me");
+  let created = false;
+  const http = createPodHttp({
+    root: target.root,
+    fetch: async (input, init) => {
+      if (input === to && init?.method === "PUT" && !created) {
+        created = true;
+        expect(new Headers(init.headers).get("if-none-match")).toBe("*");
+        // The request never reached storage. Another writer won the same name
+        // with the same zero bytes and the original file's media type.
+        target.store(to, "", "text/plain");
+        if (reply === "lost") throw new TypeError("Failed to fetch");
+        return new Response(null, { status: 429 });
+      }
+      return target.fetch(input, init);
+    },
+  });
+  const opts = { source: source.side(), target: { ...target.side(), http } };
+  const plan = await planMigration(opts);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), opts);
+  expect(created).toBe(true);
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+  expect(result.copied).toEqual([`${target.root}b`]);
+  expect(target.data.get(`${target.root}b`)?.type).toBe("text/plain");
 });
 
 it("preserves a concurrent edit after a lost connection and never repeats an unconditional write", async () => {
