@@ -4,7 +4,7 @@
 // the Trash, and look around without a connection.
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { expect, newFolder, PHONE, settled, test } from "./people";
+import { expect, newFolder, PHONE, setConnected, settled, test } from "./people";
 
 const row = (page: Page, name: string) =>
   page.locator("tr[data-url]").filter({ has: page.getByText(name, { exact: true }) });
@@ -157,7 +157,9 @@ for (const { name, copy, mimeType } of [
     await same(copy);
     await row(page, copy).focus();
     await page.keyboard.press("Delete");
-    await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 30_000 });
+    // Often the first deletion too, about 100 requests in a row: 30 seconds in WebKit were not enough
+    // by its last few.
+    await expect(said(page, `Deleted '${copy}'`)).toBeVisible({ timeout: 60_000 });
     await expect(row(page, copy)).toHaveCount(0);
     await settled(page);
 
@@ -205,8 +207,7 @@ test("Drive shows its folders as they were without a connection", async ({ page 
       ),
     )
     .toBe(true);
-  // The person's own browser: the `context` fixture is another, empty one.
-  await page.context().setOffline(true);
+  await setConnected(page, false);
   try {
     await page.reload();
     await expect(row(page, "watering rota.txt")).toBeVisible();
@@ -217,7 +218,7 @@ test("Drive shows its folders as they were without a connection", async ({ page 
         .first(),
     ).toBeVisible();
   } finally {
-    await page.context().setOffline(false);
+    await setConnected(page, true);
   }
 });
 

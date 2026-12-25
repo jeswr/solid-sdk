@@ -4,6 +4,7 @@
 import type { Page } from "@playwright/test";
 import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { markKnownGap } from "./known-gaps";
+import { LIVE_BROWSER } from "./origins";
 import { expect, settled, test } from "./people";
 
 test.beforeEach(() => markKnownGap(test.info()));
@@ -124,7 +125,8 @@ test("Photos plays a long video before it is read to its end", async ({ page }) 
     .getByRole("menuitemcheckbox", { name: "Remove location from uploads", exact: true })
     .click();
   await page.keyboard.press("Escape");
-  const size = 24 * 2 ** 20;
+  // The padding is a single block, and the player of WebKit on Linux refuses one above 15 MiB.
+  const size = (LIVE_BROWSER === "webkit" ? 14 : 24) * 2 ** 20;
   await page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles({
     name: "Long walk.webm",
     mimeType: "video/webm",

@@ -1,8 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
 // Who can read what the apps save, asked of a real server by someone who isn't signed in. The pod
 // here lets anyone read whatever is put in it unless a folder says otherwise.
-import type { BrowserContext, Page, Request } from "@playwright/test";
-import { expect, openToEveryone, type SignedIn, settled, signedIn, test } from "./people";
+import type { BrowserContext, Page } from "@playwright/test";
+import {
+  describePage,
+  expect,
+  onWrite,
+  openToEveryone,
+  type SignedIn,
+  settled,
+  signedIn,
+  test,
+} from "./people";
 
 test.describe.configure({ mode: "serial" });
 // These open a folder with a WAC rule and expect a folder's own rule to close it. On ACP the rules
@@ -103,6 +112,11 @@ test.beforeAll(async ({ browser }) => {
   await openToEveryone(browser, robin.person, robin.person.storage);
   stranger = await browser.newContext({ ignoreHTTPSErrors: true });
 });
+// biome-ignore lint/correctness/noEmptyPattern: Playwright takes only this way to ask for the info.
+test.afterEach(async ({}, info) => {
+  if (info.status !== info.expectedStatus)
+    for (const page of robin.context.pages()) await describePage(page);
+});
 test.afterAll(async () => {
   await robin?.context.close();
   await stranger?.close();
@@ -122,17 +136,19 @@ test("each app's folder, and the list of what you keep, is yours alone from the 
   // The pod really is open: only what the apps do keeps their folders closed.
   expect(await strangerGets(robin.person.storage)).toBe(200);
   const page = await robin.context.newPage();
+  const written = new Set<string>();
+  await onWrite(page, ({ method, url }) => {
+    if (method === "PUT") written.add(url);
+    return "send";
+  });
   for (const [folder, save] of Object.entries(SAVE)) {
     await test.step(folder, async () => {
-      const saved = new Set<string>();
-      const note = (request: Request) => {
-        if (request.method() === "PUT" && request.url().startsWith(robin.person.storage + folder))
-          saved.add(request.url());
-      };
-      page.on("request", note);
+      written.clear();
       await save(page);
       await settled(page);
-      page.off("request", note);
+      const saved = new Set(
+        [...written].filter((url) => url.startsWith(robin.person.storage + folder)),
+      );
       expect(await strangerGets(robin.person.storage + folder)).toBe(401);
       // The documents too, by address: a folder can be closed while one inside it is open.
       expect(saved.size).toBeGreaterThan(0);

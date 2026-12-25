@@ -27,7 +27,8 @@ import {
   onDiscardUnsaved,
   purgeDeviceKeys,
 } from "../src/lib/session/device-storage";
-import { closeOpenCopies, registerOpenCopy } from "../src/lib/session/open-copies";
+import { closeOpenCopies, registerOpenCopy, signedOutHere } from "../src/lib/session/open-copies";
+import { ACCOUNTS_KEY, serializeAccounts } from "../src/shell/lib/accounts-store";
 import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 
 const todayKey = (webId: string, storageUrl: string) =>
@@ -551,4 +552,21 @@ it("closes an account's open documents, waiting for a slow one only so long", as
   stop();
   await closeOpenCopies(alice.webId, 10);
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("knows an account is signed out only from the list this device keeps", () => {
+  localStorage.removeItem(ACCOUNTS_KEY);
+  expect(signedOutHere(alice.webId)).toBe(false);
+  const account = { ...bob, name: "Bob", kind: "solid" as const };
+  localStorage.setItem(ACCOUNTS_KEY, serializeAccounts({ accounts: [account], activeId: null }));
+  expect(signedOutHere(alice.webId)).toBe(true);
+  expect(signedOutHere(bob.webId)).toBe(false);
+  vi.stubGlobal("localStorage", {
+    getItem: () => {
+      throw new Error("Blocked");
+    },
+  });
+  expect(signedOutHere(alice.webId)).toBe(false);
+  vi.unstubAllGlobals();
+  localStorage.removeItem(ACCOUNTS_KEY);
 });
