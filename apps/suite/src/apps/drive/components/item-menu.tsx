@@ -451,7 +451,8 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="drv-menu">
+        <DropdownMenuSubContent className="drv-menu drv-menu-sheet">
+          <DropdownMenuLabel className="drv-menu-title">{entry.label}</DropdownMenuLabel>
           <DropdownItems entries={entry.submenu} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -523,7 +524,8 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="drv-menu">
+        <ContextMenuSubContent className="drv-menu drv-menu-sheet">
+          <ContextMenuLabel className="drv-menu-title">{entry.label}</ContextMenuLabel>
           <ContextItems entries={entry.submenu} />
         </ContextMenuSubContent>
       </ContextMenuSub>

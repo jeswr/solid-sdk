@@ -28,9 +28,10 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { act, h, mount } from "./drive-ui-dom";
 
 vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
+const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   usePathname: () => "/drive/my",
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -149,6 +150,12 @@ it("changes nothing when it can't be told what the document is", async () => {
   expect(toast.error).toHaveBeenCalledTimes(2);
   expect(toast.error).toHaveBeenCalledWith("Couldn't read Harbour. Try again in a moment.");
   expect(await files()).toEqual(before);
+  // The listing is asked to look again.
+  expect(drive.invalidate).toHaveBeenCalledWith(row.url);
+  // Opening it used to show the file's own page.
+  await act(async () => actions.open(row));
+  await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(3));
+  expect(push).not.toHaveBeenCalled();
   refused = undefined;
   expect(await titleOf(BRIEF)).not.toBe("Seed swap");
 });
@@ -194,6 +201,11 @@ describe("a listing", () => {
     refused = 403;
     await page.render(h(Listing, { items: again() }));
     await vi.waitFor(() => expect(listed?.[0]?.name).toBe("Harbour.shortcut.ttl"));
+    // And it stays one while the storage doesn't answer again.
+    refused = 503;
+    await page.render(h(Listing, { items: again() }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(listed?.[0]?.name).toBe("Harbour.shortcut.ttl");
     await page.unmount();
   });
 });

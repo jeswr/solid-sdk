@@ -51,7 +51,13 @@ import { isCheckedTag } from "../lib/client/server-gaps";
 import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
 import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
 import { type ManagedApp, managedBy } from "../lib/documents/rules";
-import { appOfDocument, placeDocument, readShortcut, subjectOf } from "../lib/documents/shortcuts";
+import {
+  appOfDocument,
+  isAnswer,
+  placeDocument,
+  readShortcut,
+  subjectOf,
+} from "../lib/documents/shortcuts";
 import { wholesIn } from "../lib/documents/trashed";
 import { isShortcut } from "../lib/files/paths";
 import { foreignHrefFor, hrefFor } from "../lib/files/urls";
@@ -731,13 +737,15 @@ export function useDriveActions() {
       const { announced } = item as { announced?: boolean };
       if (!foreign && !announced && isShortcut(item.url) && !item.target) {
         // It isn't known yet which document this stands for.
-        void readShortcut(client, item.url)
-          .catch(() => undefined)
-          .then((target) => {
-            if (!mayLeavePreview()) return;
-            const own = target && appOfDocument(target, session.storageUrl);
-            router.push(own ? documentHref(own, target) : hrefFor(item));
-          });
+        const go = (target?: string) => {
+          if (!mayLeavePreview()) return;
+          const own = target && appOfDocument(target, session.storageUrl);
+          router.push(own ? documentHref(own, target) : hrefFor(item));
+        };
+        void readShortcut(client, item.url).then(go, (error) => {
+          if (isAnswer(error)) go();
+          else toast.error(`Couldn't read ${item.name}. Try again in a moment.`);
+        });
         return;
       }
       if (announced || (foreign && app)) {
@@ -844,9 +852,14 @@ export function useDriveActions() {
       const transfer = showTransfer(`Looking up ${first.name}`, QUIET_MS, { stoppable: false });
       return placedRows(client, rows)
         .finally(transfer.end)
-        .then(act, () => void toast.error(`Couldn't read ${first.name}. Try again in a moment.`));
+        .then(act, () => {
+          toast.error(`Couldn't read ${first.name}. Try again in a moment.`);
+          // By then the listing knows more, such as that this is only a file.
+          for (const row of rows) if (isUnplaced(row, session.storageUrl)) invalidate(row.url);
+          return undefined;
+        });
     },
-    [client, session.storageUrl],
+    [client, session.storageUrl, invalidate],
   );
   const whenItemKnown = useCallback(
     <R,>(row: DriveItem, act: (item: DriveItem) => R) =>

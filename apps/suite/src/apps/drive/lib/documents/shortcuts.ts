@@ -125,10 +125,17 @@ export interface Placed {
   readonly unread: ReadonlySet<string>;
 }
 
-/** Whether a failed read says something about the file: it is refused, gone or not RDF at all. */
-const isAnswer = (error: unknown): boolean =>
+/** What a server says when the same request may do better later, or after signing in again. */
+const PASSING = new Set([401, 408, 425, 429]);
+
+/**
+ * Whether a failed read says something about the file: it is refused, gone or not RDF at all. A
+ * Community Solid Server answers 501 for a file that it can't turn into RDF.
+ */
+export const isAnswer = (error: unknown): boolean =>
   error instanceof DriveError
-    ? error.kind === "forbidden" || error.kind === "not-found"
+    ? error.status === 501 ||
+      (error.status >= 400 && error.status < 500 && !PASSING.has(error.status))
     : error instanceof RdfFetchError &&
       error.contentType !== undefined &&
       // The connection was lost part way.

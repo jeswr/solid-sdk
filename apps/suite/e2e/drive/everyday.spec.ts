@@ -251,3 +251,27 @@ test("a finger selects from the menu, then by tapping", async ({ browser, page: 
   await expect(page.getByText("1 selected")).toBeVisible();
   await context.close();
 });
+
+// The list used to open beside a menu as wide as the screen, where no finger could reach it.
+test("a finger chooses from a menu inside a file's menu", async ({
+  browser,
+  page: _page,
+}, info) => {
+  const context = await browser.newContext({
+    baseURL: info.project.use.baseURL as string,
+    colorScheme: info.project.use.colorScheme ?? "light",
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+  const page = await context.newPage();
+  await seedDemoSession(page, { story: true });
+  await openFolder(page, "Harbour Map");
+  await page.getByRole("button", { name: "More actions for Interview notes.md" }).tap();
+  await page.getByRole("menuitem", { name: "Open with", exact: true }).tap();
+  const docs = page.getByRole("menuitem", { name: /^Docs/ });
+  await expect(docs).toBeInViewport({ ratio: 1 });
+  await docs.tap();
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await context.close();
+});

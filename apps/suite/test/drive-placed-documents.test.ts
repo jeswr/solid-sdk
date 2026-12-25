@@ -179,12 +179,18 @@ describe("a document in a folder", () => {
     const unknown = [
       new DriveError("failed", 503, url),
       new DriveError("unauthenticated", 401, url),
+      new DriveError("failed", 429, url),
       new RdfFetchError("Network error", { cause: new TypeError("fetch failed") }),
       parse(new TypeError("terminated")),
     ];
     for (const error of unknown) expect(await failing("readRdf", error)).toEqual([url]);
     expect(await failing("list", new DriveError("failed", 503, at("docs/")))).toEqual([url]);
-    const answers = [new DriveError("forbidden", 403, url), parse(new Error("Expected entity"))];
+    const answers = [
+      new DriveError("forbidden", 403, url),
+      new DriveError("failed", 501, url),
+      new DriveError("failed", 406, url),
+      parse(new Error("Expected entity")),
+    ];
     for (const error of answers) expect(await failing("readRdf", error)).toEqual([]);
     expect(await failing("list", new DriveError("forbidden", 403, at("docs/")))).toEqual([]);
   });
