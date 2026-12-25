@@ -586,3 +586,49 @@ it("keeps offline changes if a partial read misses the trip", async () => {
   expect(result.failed).toHaveLength(1);
   expect(kept.read()?.now.trips[0]?.notes).toBe("Keep this");
 });
+
+it("recognises an online creation when the confirmation never came back", async () => {
+  const t = await tripsPod();
+  const { store } = t;
+  const snapshot = await store.load();
+  const kept = keptChanges(device, "k");
+  const save = vi.fn(store.saveTrip);
+  const state = createTripsState(
+    {
+      ...store,
+      saveTrip: async (...args: Parameters<typeof save>) => {
+        await save(...args);
+        await new Promise((done) => setTimeout(done, 5));
+        throw new TypeError("Disconnected after the write");
+      },
+    },
+    snapshot,
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    {
+      keepUnsent: (confirmed, now) => kept.add(confirmed, addressed(now, t.session.storageUrl)),
+    },
+  );
+  state.add({ ...lisbon, name: "Coastal path" });
+  await state.finished();
+  const latest = await store.load();
+  expect(kept.read()?.now.trips[0]?.created).toBe(latest.trips[0]?.created);
+  const reopened = createTripsState({ ...store, saveTrip: save }, latest, vi.fn());
+  expect(await replay(kept, reopened, never)).toEqual(nothing);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(kept.read()).toBeUndefined();
+  expect((await store.load()).trips).toHaveLength(1);
+});
+
+it("does not attach a booking to an unrelated trip created at the same time", () => {
+  const created = "2027-01-01T08:00:00.000Z";
+  const item = { ...porto, created, id: at("mine") };
+  expect(
+    savedElsewhere({ kind: "new trip", id: item.id, trip: item }, base, {
+      ...base,
+      trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
+    }),
+  ).toBeUndefined();
+});

@@ -1028,7 +1028,9 @@ export function createTripsState(
     },
     edit,
     editWords,
-    add(trip: Trip, onRefused?: Refused) {
+    add(input: Trip, onRefused?: Refused) {
+      // Assign it before the request so a lost reply and the copy kept here agree.
+      const trip = input.created ? input : { ...input, created: new Date().toISOString() };
       const lost: Deletion = { before: view, unsure: true };
       enqueue({
         of: { what: `trip ${trip.name}` },

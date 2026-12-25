@@ -190,6 +190,10 @@ export function apply(records: Records, op: Operation): Records {
   }
 }
 
+const samePlan = (a: Trip, b: Trip) =>
+  FIELDS.every((field) => valueIn(a, field) === valueIn(b, field)) &&
+  packingChanges(a, b).length === 0;
+
 /**
  * How a change stands against what the pod holds now.
  * "done": the pod has it. "gone": what it is about was deleted. "both": that changed there too.
@@ -203,9 +207,7 @@ export function standing(op: Operation, base: Records, latest: Records) {
       if (!trip) return "done";
       const was = op.trip;
       const seen = new Set(byId(base.trips, op.id)?.reservations);
-      return FIELDS.some((field) => valueIn(was, field) !== valueIn(trip, field)) ||
-        packingChanges(was, trip).length ||
-        trip.reservations.some((id) => !seen.has(id))
+      return !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
         ? "both"
         : "ready";
     }
@@ -240,7 +242,11 @@ export function standing(op: Operation, base: Records, latest: Records) {
 export function savedElsewhere(op: Operation, base: Records, latest: Records): string | undefined {
   if (op.kind === "new trip" && !byId(latest.trips, op.id))
     return latest.trips.find(
-      (trip) => !byId(base.trips, trip.id) && !!op.trip.created && trip.created === op.trip.created,
+      (trip) =>
+        !byId(base.trips, trip.id) &&
+        !!op.trip.created &&
+        trip.created === op.trip.created &&
+        samePlan(op.trip, trip),
     )?.id;
   if (op.kind === "put" && op.create && !byId(latest.reservations, op.item.id))
     return byId(latest.trips, op.id)?.reservations.find((id) => {
