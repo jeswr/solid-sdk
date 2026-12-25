@@ -26,6 +26,7 @@ const reply = (id: string) =>
 const page = (patch: Partial<ReplyList> = {}): ReplyList => ({
   replies: [],
   invalid: 0,
+  missed: 0,
   total: 0,
   nextOffset: null,
   listingLimited: false,

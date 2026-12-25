@@ -11,9 +11,10 @@ import {
   PopoverContent,
   PopoverTrigger,
   renderAsync,
+  toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -34,7 +35,7 @@ import {
   monthEventRange,
   monthRangeLabel,
 } from "../state/month-layout";
-import { findReturnPlace } from "../state/return-focus";
+import { findEvent, findReturnPlace, savedPlace } from "../state/return-focus";
 import { type SearchDay, searchEvents } from "../state/search";
 import { secondZoneColumn, useSecondZone } from "../state/second-zone";
 import { type DueTask, useDueTasks } from "../state/task-due";
@@ -70,6 +71,32 @@ import {
 import { useCalendarEditing } from "./event-editor";
 import { DayTasks, TaskChip, TasksNotice } from "./task-chips";
 
+/** Scrolls to an event only when some of it is out of sight, past the hours and the days. */
+function bringIntoSight(target: HTMLElement) {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const behavior = still ? "auto" : "smooth";
+  const at = target.getBoundingClientRect();
+  const edges = (selector: string) =>
+    document.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+  const page = edges("#main-content");
+  const bottom = Math.min(page?.bottom ?? window.innerHeight, window.innerHeight);
+  const grid = target.closest<HTMLElement>(".cal-time-scroll");
+  if (!grid) {
+    if (at.top < (page?.top ?? 0) || at.bottom > bottom)
+      target.scrollIntoView({ block: "center", inline: "nearest", behavior });
+    return;
+  }
+  // The grid alone moves, so that a phone's dates and views stay where they are.
+  const area = grid.getBoundingClientRect();
+  const left = edges(".cal-time-scroll .cal-hour-gutter")?.right ?? area.left;
+  const top = edges(".cal-time-scroll .cal-all-day")?.bottom ?? area.top;
+  const low = Math.min(area.bottom, bottom);
+  // The all-day row is always in sight.
+  const hidden = !target.closest(".cal-all-day") && (at.top < top || at.bottom > low);
+  const down = hidden ? Math.min(at.top - top, (at.top + at.bottom - top - low) / 2) : 0;
+  const across = at.left < left ? at.left - left : Math.max(0, at.right - area.right);
+  if (down || across) grid.scrollBy({ top: down, left: across, behavior });
+}
 export function EventButton({
   event,
   style,
@@ -180,7 +207,7 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
     () => layoutMonth(events, year, month, weekStart, limit, tasks),
     [events, year, month, weekStart, limit, tasks],
   );
-  const { focusRequest, selected, closeEvent } = useCalendarState();
+  const { focusRequest, selected, closeEvent, savedEvent } = useCalendarState();
   const drag = useEventDrag();
   const ghost = drag?.active?.surface === "month" ? drag.active : undefined;
   // The month cell under the pointer; dragging keeps the time of day and the event's span.
@@ -230,6 +257,10 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
     } else setFocused(date);
     setAgendaDay(date);
   }, [date, focusRequest]);
+  // A phone lists one day under the month: the day of an event just saved is the one to list.
+  useEffect(() => {
+    if (savedEvent) setAgendaDay(dateKey(savedEvent.start));
+  }, [savedEvent]);
   /** Backward traversal leaves the grid: a continued bar earlier in the DOM must not trap it. */
   function leaveGridBackwards(cell: HTMLElement) {
     const table = root.current;
@@ -1131,7 +1162,7 @@ export function CalendarScreen({
   useEffect(() => setAgendaDays(30), [date]);
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
-  const { shared, returnPlace } = useCalendarState();
+  const { shared, returnPlace, savedEvent, setSavedEvent, prefs, setPrefs } = useCalendarState();
   const state = useEventsInRange(range.from, range.to);
   const root = useRef<HTMLDivElement>(null);
   // Back from the editor: on to the event, or to its day and time, unless the person has moved on.
@@ -1143,10 +1174,68 @@ export function CalendarScreen({
       returnPlace.current = undefined;
       const { activeElement, body } = document;
       if (activeElement && activeElement !== body && activeElement.id !== "main-content") return;
-      if (place && root.current) findReturnPlace(root.current, place)?.focus();
+      const target = place && root.current && findReturnPlace(root.current, place);
+      // An event just saved is brought into sight below, all of it.
+      if (target) target.focus({ preventScroll: Boolean(savedEvent && target.dataset.occurrence) });
     });
     return () => cancelAnimationFrame(frame);
-  }, [background, returnPlace, state.status]);
+  }, [background, returnPlace, savedEvent, state.status]);
+  // An event just saved is shown where it is, or the message about it says how to get there.
+  const router = useRouter();
+  useEffect(() => {
+    if (background || !savedEvent || state.status !== "ready") return;
+    const frame = requestAnimationFrame(() => {
+      if (!root.current) return;
+      const place = savedPlace(savedEvent, range, prefs.hidden);
+      if (place === "gone") {
+        setSavedEvent(undefined);
+        return;
+      }
+      const event = findEvent(root.current, savedEvent);
+      if (event || place === "here") {
+        const { name, start } = savedEvent;
+        const loaded = state.events.some(
+          ({ data }) => data.name === name && +new Date(data.start) === +new Date(start),
+        );
+        // Still on its way into the view.
+        if (!event && !loaded) return;
+        // A full day of the month has it behind "+2 more".
+        const target = event ?? findReturnPlace(root.current, savedEvent);
+        if (target) {
+          bringIntoSight(target);
+          if (savedEvent.asked) {
+            target.focus({ preventScroll: true });
+            // The message it was asked from hands focus back to where it was as it loses it.
+            if (document.activeElement !== target) target.focus({ preventScroll: true });
+          }
+        }
+        setSavedEvent(undefined);
+        return;
+      }
+      // Asked for from the message: the view is on its way there.
+      if (savedEvent.asked) return;
+      const show = () => setSavedEvent({ ...savedEvent, at: Date.now(), asked: true });
+      const hidden = place === "hidden";
+      setSavedEvent(undefined);
+      toast(hidden ? "Event saved in a hidden calendar" : "Event saved", {
+        description: savedEvent.when,
+        duration: 10_000,
+        action: {
+          label: hidden ? "Show calendar" : "View",
+          onClick: () => {
+            if (hidden)
+              setPrefs((current) => ({
+                ...current,
+                hidden: current.hidden.filter((url) => url !== savedEvent.calendar),
+              }));
+            router.push(calendarHref(view, dateKey(savedEvent.start)));
+            show();
+          },
+        },
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [background, savedEvent, setSavedEvent, state, range, prefs.hidden, setPrefs, router, view]);
   const due = useDueTasks(range.from, range.to);
   const tasks = due.status === "ready" ? due.tasks : NO_TASKS;
   return (

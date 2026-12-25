@@ -1,7 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
-import { Copy, MapPin, Pencil, Trash2, X } from "lucide-react";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+  IconButton,
+} from "@jeswr/suite-ui";
+import { ArrowUpRight, Copy, MapPin, Navigation, Pencil, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +17,7 @@ import { plainTextLinks } from "@/lib/plain-text-links";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
+import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
 import { entrySource } from "../state/selection";
 import {
@@ -30,19 +39,43 @@ import { SeriesScopeDialog } from "./series-scope-dialog";
 function Location({ text }: { text: string }) {
   if (/https?:\/\//i.test(text)) return <p className="cal-description">{plainTextLinks(text)}</p>;
   const query = encodeURIComponent(text.replaceAll("\n", ", "));
+  const ways = directionsTo(text);
   return (
-    <p>
-      <a
-        className="cal-place"
-        href={`https://www.openstreetmap.org/search?query=${query}`}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <MapPin size={16} aria-hidden="true" />
-        {text}
-        <span className="sr-only"> (opens OpenStreetMap)</span>
-      </a>
-    </p>
+    <>
+      <p>
+        <a
+          className="cal-place"
+          href={`https://www.openstreetmap.org/search?query=${query}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MapPin size={16} aria-hidden="true" />
+          {text}
+          <span className="sr-only"> (opens OpenStreetMap)</span>
+        </a>
+      </p>
+      {ways.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="cal-directions">
+              <Navigation size={16} aria-hidden="true" />
+              Directions
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="cal-directions-menu">
+            <DropdownMenuLabel>The one you choose is told this place.</DropdownMenuLabel>
+            {ways.map(({ name, href }) => (
+              <DropdownMenuItem key={name} asChild>
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {name}
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
   );
 }
 export function EventDetails() {

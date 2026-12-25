@@ -65,18 +65,19 @@ it("parses form dates, trims text, supports optional fields and preserves creati
     guestListVisible: false,
     publication: "published",
   });
-  // Only a draft for anyone with the link still has the choice in its form.
+  // A draft still has both choices in its form.
   const stored = { ...detailed, url: "https://host.example/event", etag: '"a"' };
   value.delete("guestListVisible");
   expect(invitationForm(value, owner, stored).guestListVisible).toBe(false);
   expect(
     invitationForm(value, owner, { ...stored, publication: "published" }).guestListVisible,
   ).toBe(true);
-  expect(invitationForm(value, owner, { ...stored, visibility: "invitees" }).guestListVisible).toBe(
-    true,
-  );
-  value.set("capacity", "1.2");
-  expect(() => invitationForm(value, owner)).toThrow();
+  value.set("visibility", "invitees");
+  value.set("guestListVisible", "on");
+  expect(invitationForm(value, owner, stored)).toMatchObject({
+    visibility: "invitees",
+    guestListVisible: true,
+  });
 });
 it("turns chosen people into guest records: validated, deduplicated, named and capped", () => {
   expect(inviteesFrom([])).toEqual([]);

@@ -1,201 +1,265 @@
 // AUTHORED-BY Claude Opus 5.6
-/** Reading files of recipes on this device: another app's export, a saved page or a note. */
+/**
+ * The recipes in files that a person chose: one recipe, or a whole collection from another app.
+ *
+ * The files are untrusted. Sizes and counts are bounded, HTML is parsed into a document that is
+ * never shown and never loads anything, and a picture is only ever a file beside its recipe.
+ */
 import {
-  fromPaprika,
+  type FoundPicture,
+  type FoundRecipe,
+  type FoundRecipes,
+  fromRecipeKeeper,
   importRecipe,
   MAX_BOX_DOCUMENTS,
-  type PaprikaRecipe,
   type RecipeData,
-  type RecipeListing,
-  type RecipeRecord,
-  recipesFromSchemaOrgJsonLd,
+  RecipeInputError,
+  recipesFromJson,
+  type UnreadRecipe,
 } from "@jeswr/solid-recipe";
+import {
+  gunzip,
+  ImportError,
+  listZip,
+  packedAs,
+  readEntry,
+  type Spend,
+  type ZipEntry,
+} from "./import-zip";
 
-export interface ImportedRecipe {
+const MB = 1024 * 1024;
+export const IMPORT_LIMITS = {
+  /** What a recipe box can show at once. */
+  recipes: MAX_BOX_DOCUMENTS,
+  /** The files themselves. They stay on the disk and are read a part at a time. */
+  file: 2_048 * MB,
+  /** One recipe with its photo inside, or one document that lists many. */
+  document: 64 * MB,
+  picture: 32 * MB,
+  /** Everything that is unpacked while looking for recipes. */
+  total: 4_096 * MB,
+};
+export type ImportLimits = typeof IMPORT_LIMITS;
+
+export interface ImportItem {
   data: RecipeData;
-  /** As it was in the export: not resized yet. */
-  photo?: Blob | undefined;
+  problems: string[];
+  /** The photo that came with it, read when it is needed. */
+  picture?: () => Promise<Blob>;
 }
-export interface ImportedFile {
-  recipes: ImportedRecipe[];
-  /** How many recipes in the file were left out: damaged, too large, or more than fit in a box. */
-  unread: number;
+export interface Collection {
+  items: ImportItem[];
+  unread: UnreadRecipe[];
 }
-const MAX_TEXT = 5_000_000;
-const MAX_EXPORT = 500_000_000;
-/** One recipe with its picture, unpacked. */
-const MAX_UNPACKED = 40_000_000;
-/** Everything in one file, unpacked: more than an export of `MAX_EXPORT` comes to. */
-const MAX_TOTAL = 1_000_000_000;
-/** An entry in a ZIP's index takes at least this many bytes. */
-const ENTRY_BYTES = 46;
-const UNREADABLE = "That file couldn't be read. Export it again, then choose the new file.";
-
-/** How much more of one file may be unpacked. */
-interface Allowance {
-  left: number;
-}
-async function gunzip(bytes: Uint8Array<ArrayBuffer>, allowance: Allowance): Promise<string> {
-  const reader = new Blob([bytes])
-    .stream()
-    .pipeThrough(new DecompressionStream("gzip"))
-    .getReader();
-  const parts: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return new Blob(parts).text();
-    size += value.length;
-    allowance.left -= value.length;
-    if (size > MAX_UNPACKED || allowance.left < 0) {
-      await reader.cancel();
-      throw new TypeError("A recipe in this file is too large");
-    }
-    parts.push(value);
-  }
-}
-function photoOf({ photo }: PaprikaRecipe): Blob | undefined {
-  if (!photo) return undefined;
-  try {
-    return new Blob([Uint8Array.from(atob(photo), (char) => char.charCodeAt(0))]);
-  } catch {
-    return undefined;
-  }
-}
-async function paprika(
-  bytes: Uint8Array<ArrayBuffer>,
-  allowance: Allowance,
-): Promise<ImportedRecipe> {
-  const found = fromPaprika(JSON.parse(await gunzip(bytes, allowance)));
-  return { data: found.data, photo: photoOf(found) };
-}
-/** The entry count at the end of a ZIP, checked so that a broken one can't keep the reader busy. */
-function countIsPossible(bytes: Uint8Array): boolean {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let end = bytes.length - 22; end >= 0 && bytes.length - end <= 65_558; end--)
-    if (view.getUint32(end, true) === 0x6054b50)
-      return view.getUint16(end + 8, true) <= bytes.length / ENTRY_BYTES;
-  return false;
+export interface ReadOptions {
+  signal?: AbortSignal;
+  /** How much of the files has been looked at, from 0 to 1. */
+  onProgress?: (share: number) => void;
+  limits?: ImportLimits;
 }
 
-/** The recipes in a file. Throws a message to show when there are none. */
-export async function readImportFile(file: Blob, total = MAX_TOTAL): Promise<ImportedFile> {
-  if (file.size > MAX_EXPORT) throw new TypeError("Choose a file smaller than 500 MB.");
-  const start = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  if (start[0] === 0x1f && start[1] === 0x8b) {
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      return { recipes: [await paprika(bytes, { left: total })], unread: 0 };
-    } catch {
-      throw new TypeError(UNREADABLE);
-    }
-  }
-  if (start[0] === 0x50 && start[1] === 0x4b) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (!countIsPossible(bytes)) throw new TypeError(UNREADABLE);
-    const { unzipSync } = await import("fflate");
-    let entries: Record<string, Uint8Array>;
-    // Every recipe that the file lists, whether or not it is unpacked.
-    let listed = 0;
-    let left = total;
-    const taken = new Set<string>();
-    try {
-      entries = unzipSync(bytes, {
-        filter: ({ name, originalSize }) => {
-          if (!/\.paprikarecipe$/i.test(name) || name.startsWith("__MACOSX/")) return false;
-          listed++;
-          // Two entries of one name would come out as one. Sizes are checked before unpacking.
-          if (
-            taken.has(name) ||
-            taken.size === MAX_BOX_DOCUMENTS ||
-            originalSize > Math.min(MAX_UNPACKED, left)
-          )
-            return false;
-          taken.add(name);
-          left -= originalSize;
-          return true;
-        },
-      });
-    } catch {
-      throw new TypeError(UNREADABLE);
-    }
-    const recipes: ImportedRecipe[] = [];
-    const allowance = { left: total };
-    for (const entry of Object.values(entries))
-      try {
-        recipes.push(await paprika(new Uint8Array(entry), allowance));
-      } catch {
-        // Counted below, with those that were never unpacked.
-      }
-    if (!recipes.length)
-      throw new TypeError(
-        "There are no Paprika recipes in that file. In Paprika, export in the Paprika Recipe Format.",
-      );
-    return { recipes, unread: listed - recipes.length };
-  }
-  if (file.size > MAX_TEXT) throw new TypeError("Choose a file smaller than 5 MB.");
-  const text = await file.text();
-  // A page can carry other recipes beside its own; a data file holds what someone exported.
-  if (/^\s*[{[]/.test(text)) {
-    const found = recipesFromSchemaOrgJsonLd(text);
-    const recipes = found.slice(0, MAX_BOX_DOCUMENTS).map((data) => ({ data }));
-    return { recipes, unread: found.length - recipes.length };
-  }
-  return { recipes: [{ data: importRecipe(text) }], unread: 0 };
+const RECIPE_FILE = /\.(?:paprikarecipe|melarecipe|json|jsonld|html?|zip)$/i;
+/** What the photo beside a recipe is called by Nextcloud Cookbook, Tandoor and Mealie. */
+const PHOTO = /^(?:images\/)?(?:full|image|original)\.(?:jpe?g|png|webp|gif|avif|heic)$/i;
+
+function fromBase64(text: string): Blob {
+  const binary = atob(text.replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+  return new Blob([bytes]);
 }
 
-const identity = ({ name, url }: RecipeData) => `${name.trim().toLowerCase()} ${url ?? ""}`;
-/** How many recipes can still be added. Meal plans and unreadable files take up room too. */
-export const roomFor = ({ recipes, plans, skipped }: Record<keyof RecipeListing, unknown[]>) =>
-  Math.max(0, MAX_BOX_DOCUMENTS - recipes.length - plans.length - skipped.length);
-export const FULL = `Your recipes and meal plans are at the limit of ${MAX_BOX_DOCUMENTS.toLocaleString("en")} files. Delete some before you add more.`;
-/** Of the recipes picked by `fresh`, the first ones that there is room for. */
-export function withinRoom(fresh: readonly boolean[], room: number): boolean[] {
-  let left = room;
-  return fresh.map((isNew) => isNew && left-- > 0);
-}
-/** Which of the imported recipes to add: those that are not in the box, and each once. */
-export function newRecipes(
-  imported: readonly ImportedRecipe[],
-  box: readonly Pick<RecipeRecord, "data">[],
-): boolean[] {
-  const known = new Set(box.map(({ data }) => identity(data)));
-  return imported.map(({ data }) => {
-    const id = identity(data);
-    const fresh = !known.has(id);
-    known.add(id);
-    return fresh;
+/** The marked parts of each recipe on a page that Recipe Keeper wrote. */
+function recipeKeeper(page: Document): FoundRecipe[] {
+  return [...page.querySelectorAll(".recipe-details")].map((part) => {
+    // The names are the file's own, so they mustn't find what every object has.
+    const fields: Record<string, string[]> = Object.create(null);
+    for (const element of part.querySelectorAll("[itemprop]")) {
+      const name = element.getAttribute("itemprop") as string;
+      fields[name] ??= [];
+      const rows = [...element.querySelectorAll("p, li")];
+      const link = element.querySelector("a[href]")?.getAttribute("href");
+      const values =
+        element.getAttribute("content") !== null
+          ? [element.getAttribute("content")]
+          : name === "recipeSource" && link
+            ? [link]
+            : (rows.length ? rows : [element]).map((row) => row.textContent);
+      for (const value of values) if (value?.trim()) fields[name].push(value.trim());
+    }
+    const photo = part.querySelector("img[src]")?.getAttribute("src");
+    return fromRecipeKeeper({ ...fields, ...(photo && { photo: [photo] }) });
   });
 }
-/**
- * Add recipes one after the other. Stops at the first that isn't saved, so that a lost
- * connection says so once; importing the file again carries on from there.
- */
-export async function addRecipes<Saved>(
-  recipes: readonly ImportedRecipe[],
-  {
-    shrink,
-    save,
-    onProgress,
-    stopped,
-  }: {
-    shrink: (photo: Blob) => Promise<Blob>;
-    /** Resolves to undefined when it failed, which the person has been told. */
-    save: (data: RecipeData, picture: Blob | undefined) => Promise<Saved | undefined>;
-    onProgress: (done: number) => void;
-    stopped: () => boolean;
-  },
-): Promise<Saved[]> {
-  const added: Saved[] = [];
-  for (const { data, photo } of recipes) {
-    if (stopped()) break;
-    // A recipe without its picture is better than no recipe.
-    const picture = photo && (await shrink(photo).catch(() => undefined));
-    const now = new Date();
-    const saved = await save({ ...data, created: data.created ?? now, modified: now }, picture);
-    if (saved === undefined) break;
-    added.push(saved);
-    onProgress(added.length);
+function fromHtml(html: string): FoundRecipes {
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const kept = recipeKeeper(page);
+  if (kept.length) return { recipes: kept, unread: [] };
+  const all: FoundRecipes = { recipes: [], unread: [] };
+  for (const script of page.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      const { recipes, unread } = recipesFromJson(JSON.parse(script.textContent as string));
+      all.recipes.push(...recipes);
+      all.unread.push(...unread);
+    } catch {
+      // A broken block must not hide the others.
+    }
   }
-  return added;
+  return all;
+}
+function fromText(text: string): FoundRecipes {
+  const start = text.trimStart().charAt(0);
+  if (start === "<") return fromHtml(text);
+  try {
+    return recipesFromJson(JSON.parse(text));
+  } catch {
+    throw new ImportError("Part of it is missing. Export it again and try that.");
+  }
+}
+
+/** Reads a document, and again when its photo is needed. */
+type Load = (spend?: Spend) => Promise<Blob>;
+/** Where a recipe's photo can be: named by the recipe, or beside it. */
+interface Beside {
+  find(path: string | undefined, alone: boolean): (() => Promise<Blob>) | undefined;
+}
+const NOTHING_BESIDE: Beside = { find: () => undefined };
+
+export async function readCollection(
+  files: readonly File[],
+  { signal, onProgress, limits = IMPORT_LIMITS }: ReadOptions = {},
+): Promise<Collection> {
+  const result: Collection = { items: [], unread: [] };
+  let budget = limits.total;
+  // Counted while unpacking, so that what is refused in the end has been counted too.
+  const spend: Spend = (bytes) => {
+    budget -= bytes;
+    if (budget < 0) throw new ImportError("There is too much in it to unpack.");
+  };
+
+  const tooMany = (left: number) =>
+    `Only the first ${limits.recipes.toLocaleString("en")} recipes can be read at once. ${left.toLocaleString("en")} more ${left === 1 ? "was" : "were"} left out.`;
+  /** The recipes of one document. */
+  async function take(load: Load, beside: Beside, loose: boolean) {
+    const text = await (await load(spend)).text();
+    let found: FoundRecipes;
+    // A page or note with one recipe in plain words, as when it is pasted.
+    const words = () => ({
+      recipes: [{ data: importRecipe(text), problems: [] }],
+      unread: [],
+    });
+    if (loose && !/^\s*[<{[]/.test(text)) found = words();
+    else {
+      found = fromText(text);
+      if (loose && !found.recipes.length && !found.unread.length && /^\s*</.test(text))
+        found = words();
+    }
+    const alone = found.recipes.length === 1;
+    result.unread.push(...found.unread);
+    for (const [index, { data, problems, picture }] of found.recipes.entries()) {
+      if (result.items.length >= limits.recipes)
+        throw new ImportError(tooMany(found.recipes.length - index));
+      result.items.push({ data, problems, ...pictureOf(picture, alone, load, beside) });
+    }
+  }
+  function pictureOf(
+    picture: FoundPicture | undefined,
+    alone: boolean,
+    load: Load,
+    beside: Beside,
+  ): Pick<ImportItem, "picture"> {
+    if (picture && "base64" in picture) {
+      const { base64 } = picture;
+      // A photo inside the recipe's own file is read again later, not held for the whole import.
+      if (!alone) return { picture: async () => fromBase64(base64) };
+      return {
+        picture: async () => {
+          const again = fromText(await (await load()).text()).recipes;
+          return fromBase64(
+            again.map(({ picture }) => (picture as { base64: string }).base64).join(""),
+          );
+        },
+      };
+    }
+    const file = beside.find(picture?.path, alone);
+    return file ? { picture: file } : {};
+  }
+
+  async function takeZip(file: Blob, nested: boolean, progress: (share: number) => void) {
+    const entries = await listZip(file);
+    const byName = new Map(entries.map((entry) => [entry.name.toLowerCase(), entry]));
+    const reading = entries.filter(
+      ({ name }) => RECIPE_FILE.test(name) && !(nested && /\.zip$/i.test(name)),
+    );
+    for (const [index, entry] of reading.entries()) {
+      signal?.throwIfAborted();
+      const load: Load = async (spend) => {
+        const part = await readEntry(file, entry, limits.document, spend);
+        return (await packedAs(part)) === "gzip" ? gunzip(part, limits.document, spend) : part;
+      };
+      const name = entry.name.split("/").at(-1) as string;
+      try {
+        if (/\.zip$/i.test(name)) await takeZip(await load(spend), true, () => {});
+        else await take(load, besideOf(file, entry, byName), false);
+      } catch (error) {
+        report(name.replace(/\.\w+$/, ""), error);
+      }
+      progress((index + 1) / reading.length);
+      const left = reading.length - index - 1;
+      if (!left) return;
+      if (result.items.length >= limits.recipes) throw new ImportError(tooMany(left));
+      if (budget < 0)
+        throw new ImportError(
+          `There is too much in it to unpack. ${left.toLocaleString("en")} more ${left === 1 ? "file was" : "files were"} left out.`,
+        );
+    }
+  }
+  function besideOf(file: Blob, { name }: ZipEntry, byName: Map<string, ZipEntry>): Beside {
+    const folder = name.slice(0, name.lastIndexOf("/") + 1).toLowerCase();
+    return {
+      find(path, alone) {
+        const wanted = path?.replace(/^(?:\.?\/)+/, "").toLowerCase();
+        const entry =
+          (wanted && (byName.get(folder + wanted) ?? byName.get(wanted))) ||
+          (alone &&
+            [...byName].find(
+              ([other]) => other.startsWith(folder) && PHOTO.test(other.slice(folder.length)),
+            )?.[1]);
+        return entry ? () => readEntry(file, entry, limits.picture) : undefined;
+      },
+    };
+  }
+  function report(name: string, error: unknown) {
+    signal?.throwIfAborted();
+    result.unread.push({
+      name,
+      problem:
+        error instanceof ImportError || error instanceof RecipeInputError
+          ? error.message
+          : "It couldn't be opened. Try choosing it again.",
+    });
+  }
+
+  for (const [index, file] of files.entries()) {
+    signal?.throwIfAborted();
+    const progress = (share: number) => onProgress?.((index + share) / files.length);
+    try {
+      if (file.size > limits.file) throw new ImportError("It is larger than 2 GB.");
+      const packed = await packedAs(file);
+      if (packed === "zip") await takeZip(file, false, progress);
+      else {
+        const load: Load = async (spend) => {
+          if (packed) return gunzip(file, limits.document, spend);
+          if (file.size > limits.document) throw new ImportError("It is too large.");
+          spend?.(file.size);
+          return file;
+        };
+        await take(load, NOTHING_BESIDE, true);
+      }
+    } catch (error) {
+      report(file.name, error);
+    }
+    progress(1);
+  }
+  return result;
 }

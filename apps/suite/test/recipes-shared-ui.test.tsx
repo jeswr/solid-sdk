@@ -237,9 +237,6 @@ it("says in the share dialog which personal details go with a recipe", async () 
   expect(await say({ rating: 4, favourite: true })).toContain(
     "including your rating, that it's a favourite and when you added and last changed it.",
   );
-  expect(await say({ instructions: ["Toast", "Notes:", "Less butter"] })).toContain(
-    "including your notes and when you added",
-  );
   const plain = await say({});
   expect(plain).toContain("including when you added and last changed it.");
   expect(plain).not.toContain("rating");

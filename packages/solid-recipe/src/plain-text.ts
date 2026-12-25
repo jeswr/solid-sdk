@@ -1,8 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Turning copied pages and typed notes into a recipe. Nothing here runs or renders the input. */
 import { durationFromMinutes } from "./format.js";
-import { type RecipeData, validateRecipe } from "./model.js";
-import { joinNotes } from "./notes.js";
+import { type RecipeData, RecipeInputError, validateRecipe } from "./model.js";
 import { readMeasures } from "./quantity.js";
 import { findTimers } from "./timers.js";
 
@@ -129,8 +128,6 @@ const METHOD =
   /^(?:(?:the )?(?:method|directions|instructions|preparation|steps|cooking instructions)|how to (?:make|cook|prepare)\b.{0,40}|what to do)\s*:?$/i;
 const END =
   /^(?:(?:recipe |cook(?:'|’)?s )?(?:notes?|tips?)|nutrition\b.{0,40}|.{0,12}reviews?|(?:\d+ )?comments?|related\b.{0,30}|you (?:may|might) also like|more recipes.{0,30}|did you make this.{0,20}|share this.{0,20}|advertisement|equipment|leave a (?:reply|comment))\s*:?$/i;
-const NOTES = /^(?:(?:recipe |cook(?:'|’)?s |my )?notes?)\s*:?$/i;
-const MOST_NOTES = 15;
 const NOISE =
   /^(?:skip to .*|menu|search|log ?in|sign ?in|sign up|subscribe|home|recipes|print|save|share|jump to recipe|advertisement|pin|rate)$/i;
 const BULLET = /^(?:[•·▢□☐◦‣*–—]|-(?=\s)|\[[ x]?\])\s*/;
@@ -142,6 +139,18 @@ const LABELS = [
   ["recipeYield", /^(?=(?:serves|makes)\b)|^(?:servings?|yields?|portions)\b\s*[:-]?\s*/i],
   ["author", /^(?:recipe )?by\s+/i],
 ] as const;
+
+/** Whether the numbered steps go on after a line such as "Notes": what counts on from the step
+ * before it is the method, and notes with numbers of their own start again at 1. */
+function goesOn(lines: readonly string[], at: number): boolean {
+  const number = (line: string) => Number(STEP.exec(line)?.[0].match(/\d+/)?.[0]);
+  const before = lines.slice(0, at).map(number).filter(Number).at(-1);
+  const after = lines
+    .slice(at + 1)
+    .map(number)
+    .find(Number);
+  return before !== undefined && after === before + 1;
+}
 
 /**
  * Read a recipe someone typed or copied: a title, then ingredients and method under their
@@ -189,35 +198,24 @@ export function recipeFromText(source: string): RecipeData {
     steps = method;
   }
   if (start < 0 && method < 0)
-    throw new TypeError(
+    throw new RecipeInputError(
       "Couldn't find the ingredients or the method. Put “Ingredients” and “Method” on their own lines above each part.",
     );
   const section = (first: number, last: number) => {
     const part = lines.slice(first, last < 0 ? undefined : last);
-    const end = part.findIndex((line) => END.test(line));
+    const end = part.findIndex((line, index) => END.test(line) && !goesOn(part, index));
     return end < 0 ? part : part.slice(0, end);
   };
-  // Notes under their own heading after the method, up to whatever the page puts next.
-  const noted =
-    method < 0 ? -1 : lines.findIndex((line, index) => index > steps && NOTES.test(line));
-  const notes =
-    noted < 0
-      ? []
-      : section(noted + 1, -1)
-          .slice(0, MOST_NOTES)
-          .map(strip);
   const top = lines.slice(0, start >= 0 ? start : method);
   const data: RecipeData = {
     name: "",
     ingredients: start < 0 ? [] : section(from, method).map(strip).filter(Boolean),
-    instructions: joinNotes(
+    instructions:
       method < 0
         ? []
-        : section(steps, noted)
+        : section(steps, -1)
             .map((line) => strip(line.replace(STEP, "")))
             .filter(Boolean),
-      notes,
-    ),
     keywords: [],
     favourite: false,
   };

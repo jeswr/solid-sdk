@@ -97,9 +97,23 @@ infer their Monday when valid; arbitrary legacy names remain readable without a
 startDate. Invalid optional dates on read fall back to the name.
 `recipe:monday` through `recipe:sunday` hold optional HTTP(S) recipe subject IRIs.
 These predicates express dated slots of a particular week; schema.org has no direct
-day-to-recipe property. One plan resource and one recipe per day is the first-cut
-contract. There are no nested copies of recipe data in a plan. Pins: `test/round3.test.ts`
-and `test/store-compatibility.test.ts`.
+day-to-recipe property. There is one plan resource per week, and there are no nested copies of
+recipe data in a plan. Pins: `test/round3.test.ts` and `test/store-compatibility.test.ts`.
+
+Since release 0.2.0 each day also has repeated links `recipe:mondayBreakfast`,
+`recipe:mondayLunch` and `recipe:mondayAlso` (and so on for each day). `recipe:monday` is the
+first dish of the main meal, shown as dinner, and `Also` holds its other dishes. A week with one
+dinner a day is written byte for byte as before. An app that only knows release 0.1.0 shows the first
+dinners, and drops the other meals if it saves that week.
+Reading and writing keep each dish once in a meal, and promote an `Also` dish when a day has no
+first one. Pins: `test/meals.test.ts`.
+
+`recipe:note` holds the cook's own notes, up to 10,000 characters. Longer notes are refused on
+writing and cut short on reading. `readSharedRecipe` returns them too: an app has to tell people that
+sharing a recipe shares its notes. Pins: `test/note.test.ts`.
+
+The limits on notes, dishes and the shopping list are checked here and not in the ontology, since
+the generator has no rule for a text's length or for the size of a list.
 
 HTTP schema.org classes and properties are used throughout, including Type Index
 registration. Only `http://schema.org/` is read and written by the pod model; there
@@ -119,6 +133,13 @@ several HowToSections become "Name:" heading lines. Text without markup is read 
 Paste input is capped at 5 MB, graph traversal at 10,000 nodes and instruction section nesting
 at 30 levels.
 
+`recipesFromJson(json)` finds every recipe in parsed JSON: schema.org lists and graphs, and the
+export files of Paprika, Mela, Tandoor and Mealie. It returns `{ recipes, unread }`, where each
+recipe has its data and the pictures that came with it (base64, or a path beside the file), and
+`unread` names what could not be read. `fromRecipeKeeper(fields)` does the same for the fields of
+one Recipe Keeper entry. The caller unpacks archives and bounds their size.
+`toSchemaOrgJsonLd(data, pictures)` writes a recipe that `recipesFromJson` reads back whole.
+
 ## Amounts, timers and shopping
 
 These helpers are pure text functions. Nothing they work out is stored.
@@ -137,6 +158,58 @@ These helpers are pure text functions. Nothing they work out is stored.
 - `isHeading(line)` is true for lines such as "For the sauce:", which group what follows.
 - `formatDuration` formats fixed cooking durations; month/year durations retain their original
   spelling because they have no fixed minute equivalent.
+
+## Several meals a day
+
+`meals(plan.data)` gives a week as a flat list of `{ day, meal, recipe }`, by day and then
+breakfast, lunch and dinner. `store.changePlan(week, operations, record?)` changes single dishes:
+
+```ts
+await store.changePlan("2026-12-21", [
+  { op: "addDish", day: "monday", meal: "lunch", recipe: recipeSubject(soup.url) },
+  { op: "removeDish", day: "monday", meal: "dinner", recipe: recipeSubject(toast.url) },
+  {
+    op: "moveDish",
+    recipe: recipeSubject(salad.url),
+    from: { day: "tuesday", meal: "dinner" },
+    to: { day: "friday", meal: "lunch" },
+  },
+]);
+```
+
+The changes go onto the plan as it is stored at that moment and are applied again if another device
+saves first, so both devices keep theirs. Pass the week's record when there is one, since an older
+plan can be elsewhere. A meal holds up to 10 dishes. Dishes have no order beyond the first dinner
+dish, which `first: true` on `addDish` chooses. `applyMealPlanOperations(data, operations)` gives the
+same result without saving, for showing it at once. `savePlan` still saves a whole week, and refuses
+one that changed since it was read.
+
+## The shopping list
+
+One list for a recipe box, in `recipes/shopping/list.ttl` (`recipe:ShoppingList`), so that every
+device shows the same one. It holds only what can't be worked out from the plan:
+
+- `ownItems`: things typed in by hand.
+- `got`: the keys of things that were ticked off.
+- `amounts`: how much of a planned meal to shop for, by the meal's key; 0 leaves it out.
+
+The app makes the keys. A key is a scope, a space and the rest, such as `2026-12-21 banana|`.
+
+`store.readShoppingList()` returns the list, which is empty until something is on it.
+`store.changeShoppingList(operations)` applies all of the changes or none, makes the file the first
+time, and returns the saved list. The changes are `addItem`, `removeItem`, `renameItem`, `tick`,
+`untick`, `setAmount` and `forget`, which drops one scope's ticks and amounts. They are plain JSON and
+applying them twice gives the same list, so an app can keep them on the device while it is offline and
+send them later, also when it can't tell whether they arrived. `parseShoppingListOperations(stored)`
+reads them back and leaves out anything else. `applyShoppingListOperations(list, operations)` gives
+the list without saving. Send several changes in one call: each call checks who has access.
+
+The limits are in `SHOPPING_LIST_LIMITS`. Changes that would go over them are refused with a
+`ShoppingListFullError`. Values that make no sense are left out when reading and kept in the file.
+The folder and the list must be owner-only, like plans. The list isn't registered in the Type Index: it
+has a fixed place inside the recipes folder, which is. `store.shoppingListUrl` is its address, or
+undefined on LWS, where a list can't be reserved safely, as with new weeks. An app then keeps the
+list on the device. Pins: `test/shopping-list.test.ts`.
 
 ## Pictures
 
@@ -182,16 +255,3 @@ An explicitly configured `protocol: "solid"` uses the SDK's Solid backend for a 
 transport without discovery headers (the Suite demo pod). This is caller configuration,
 never a guessed fallback after failed live discovery. The default always discovers
 the storage protocol through `createPodClient`.
-
-## Notes and other apps' exports
-
-The model has no field for a cook's own notes. `joinNotes(method, notes)` puts them at the end of
-the method under a "Notes:" line, where any other app shows them, and `splitNotes(instructions)`
-takes them apart again. Only the last line that is exactly "Notes:" starts them; "Note:" in a method
-stays a step. `recipeFromText` also takes other headings, such as "Cook's notes", after the method.
-
-A box can be listed with up to `MAX_BOX_DOCUMENTS` (2,000) files, meal plans included. Check the room before adding many.
-
-`fromPaprika(json)` reads one recipe of a Paprika export (`.paprikarecipe`), already unpacked, and
-returns its picture as base64. Categories become tags; difficulty and nutrition text become notes.
-`recipesFromSchemaOrgJsonLd(json)` returns every readable recipe in a file, not only the first.

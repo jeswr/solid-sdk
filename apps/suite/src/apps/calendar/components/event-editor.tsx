@@ -65,6 +65,7 @@ import {
   newEventHref,
   planSeriesEdit,
   quickDraft,
+  readTitle,
   type SeriesMode,
   type SeriesReplacement,
   storedEvent,
@@ -72,7 +73,8 @@ import {
   withSourceCalendar,
 } from "../state/editing";
 import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
-import { placeOf, type ReturnPlace } from "../state/return-focus";
+import { suggestedText } from "../state/new-event";
+import { placeOf, type ReturnPlace, savedEventOf } from "../state/return-focus";
 import { sharedRow } from "../state/selection";
 import { sharedProblem } from "../state/shared";
 import { audienceText } from "../state/sharing";
@@ -302,7 +304,8 @@ function QuickCreate({
   const told = useRef("");
   // Known at the first press, before anything is redrawn.
   const working = useRef(false);
-  const { writable, session, createFirst } = useCalendarState();
+  const { writable, session, createFirst, setSavedEvent } = useCalendarState();
+  const saved = useRef(false);
   const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
@@ -357,6 +360,8 @@ function QuickCreate({
           .create(url, { ...withDefaultReminder(data, defaultReminder), uid })
           .catch(() => {});
       }
+      saved.current = true;
+      setSavedEvent(savedEventOf(data, target.url));
       close();
     } catch (failure) {
       working.current = false;
@@ -381,7 +386,8 @@ function QuickCreate({
         style={{ maxHeight: `calc(100dvh - ${Math.min(rect.top, 20) + 24}px)` }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          quick.anchor.focus();
+          // The view moves to an event just saved; the keyboard stays without moving it back.
+          quick.anchor.focus({ preventScroll: saved.current });
         }}
       >
         <h2>New event</h2>
@@ -458,6 +464,7 @@ function QuickCreate({
 /** The end is before the start, or missing: said beside the message and on the end's own fields. */
 class EndError extends Error {}
 const ERROR_ID = "cal-event-error";
+const FORM_ID = "cal-event-form";
 /** Start and end as the browser's own date and time pickers; the end follows the start. */
 function WhenFields({
   when,
@@ -555,6 +562,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const start = params.get("start");
   const end = params.get("end");
   const cal = params.get("cal");
+  const suggested = params.get("name") ?? "";
+  const about = params.get("description") ?? "";
   const date =
     params.get("d") ??
     params.get("return")?.match(/[?&]d=(\d{4}-\d{2}-\d{2})/)?.[1] ??
@@ -573,7 +582,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         const usual = newEventTimes(date);
         const begin = start ? convert(start) : usual.start;
         const data = editing?.draft ?? {
-          name: "",
+          ...suggestedText(params),
           start: begin,
           end: end
             ? convert(end)
@@ -618,7 +627,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     return () => {
       live = false;
     };
-  }, [eventRef, session, calendars.status, opening, start, end, cal, date]);
+  }, [eventRef, session, calendars.status, opening, start, end, cal, suggested, about, date]);
   return (
     <>
       <div className="cal-editor-background">
@@ -641,7 +650,8 @@ function EventEditor({
   item: StoredItem<CalendarEvent>;
   occurrence: string | null;
 }) {
-  const { calendars, known, writable, returnPlace, session, createFirst } = useCalendarState();
+  const { calendars, known, writable, returnPlace, setSavedEvent, session, createFirst } =
+    useCalendarState();
   const confirmed = useRef(item);
   const replacement = useRef<SeriesReplacement["current"]>(undefined);
   const editing = useCalendarEditing();
@@ -670,17 +680,50 @@ function EventEditor({
     }
   });
   const initial = snapshot.data;
-  const [data, setData] = useState(initial);
+  const [own, setOwn] = useState(initial);
   // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
   const initialWhen = () =>
     readWhen(
       zoneFieldDate(initial.start, initial.timeZone),
       zoneFieldDate(initial.end, initial.timeZone),
     );
-  const [when, setWhen] = useState(initialWhen);
+  const [ownWhen, setOwnWhen] = useState(initialWhen);
+  const [ownRule, setOwnRule] = useState(uiRule(initial));
+  // A title typed for a new event may say when it is, as in quick create. What it says shows in
+  // the form and is saved, until the person sets the date by hand or keeps the title as typed.
+  const [readsTitle, setReadsTitle] = useState(false);
+  const datedByHand = useRef(false);
+  const keptTitle = useRef(false);
+  const read =
+    readsTitle && !item.url
+      ? readTitle(
+          own.name,
+          // A time alone is on the day the form shows.
+          { ...own, start: ownWhen.startDay || own.start },
+          new Date(),
+          own.timeZone ?? localZone(),
+        )
+      : undefined;
+  const data = read ?? own;
+  const when = read
+    ? readWhen(zoneFieldDate(read.start, read.timeZone), zoneFieldDate(read.end, read.timeZone))
+    : ownWhen;
+  const rule = read ? uiRule(read) : ownRule;
+  /** Change the form as it is shown: what was read from the title is then the person's own. */
+  const setData = (next: CalendarEvent) => {
+    setOwn(next);
+    if (!read) return;
+    setOwnWhen(when);
+    setOwnRule(rule);
+  };
+  const setWhen = (next: When) => {
+    datedByHand.current = true;
+    setReadsTitle(false);
+    if (read) setData(read);
+    setOwnWhen(next);
+  };
   const { allDay } = when;
   const { start, end } = whenFields(when);
-  const [rule, setRule] = useState(uiRule(initial));
   const [options, setOptions] = useState(false);
   const [ruleError, setRuleError] = useState("");
   const [error, setError] = useState("");
@@ -699,11 +742,11 @@ function EventEditor({
   const dirty =
     JSON.stringify({
       data:
-        data.inCalendar && data.inCalendar === autoCalendar.current
-          ? { ...data, inCalendar: initial.inCalendar }
-          : data,
-      when,
-      rule,
+        own.inCalendar && own.inCalendar === autoCalendar.current
+          ? { ...own, inCalendar: initial.inCalendar }
+          : own,
+      when: ownWhen,
+      rule: ownRule,
     }) !== originalSignature.current;
   useEffect(() => (dirty && !busy ? warnBeforeLeaving() : undefined), [dirty, busy]);
   const leaving = useRef(false);
@@ -728,7 +771,7 @@ function EventEditor({
   const chooseCalendar = (inCalendar: string) => {
     const reminders = (into: string) =>
       writable.find((c) => `${c.url}#it` === into)?.shared ? undefined : initial.reminders;
-    setData((current) => {
+    setOwn((current) => {
       // The person's usual reminder is theirs: it isn't put in a calendar that others keep.
       const usual =
         !item.url &&
@@ -810,6 +853,7 @@ function EventEditor({
       await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
+      setSavedEvent(savedEventOf(edited, target.url));
       close(placeOf(edited));
     } catch (failure) {
       working.current = false;
@@ -849,9 +893,30 @@ function EventEditor({
     else if (action === "delete" && holder) setAsking(true);
     else void persist(action, "all");
   }
+  const problem = (error || snapshot.error) && (
+    <p role="alert" id={ERROR_ID}>
+      {error || snapshot.error}
+    </p>
+  );
+  const buttons = (
+    <>
+      <Button type="submit" form={FORM_ID} disabled={busy}>
+        Save
+      </Button>
+      <Button type="button" variant="outline" onClick={cancel}>
+        Cancel
+      </Button>
+    </>
+  );
+  const deletion = item.url && (
+    <Button type="button" variant="destructive" disabled={busy} onClick={() => request("delete")}>
+      Delete
+    </Button>
+  );
   const form = (
     <div className="cal-form">
       <form
+        id={FORM_ID}
         onSubmit={(e) => {
           e.preventDefault();
           request("save");
@@ -864,10 +929,41 @@ function EventEditor({
             id="cal-event-title"
             required
             aria-label="Title"
-            value={data.name}
-            onChange={(e) => setData({ ...data, name: e.target.value })}
+            value={own.name}
+            onChange={(e) => {
+              setOwn({ ...own, name: e.target.value });
+              // A title begun again is read again.
+              if (!e.target.value.trim()) keptTitle.current = false;
+              setReadsTitle(!datedByHand.current && !keptTitle.current);
+            }}
           />
         </label>
+        {read && (
+          <div className="cal-title-read">
+            <p role="status">
+              {[
+                `“${read.name}”`,
+                eventDateRange(read),
+                read.location && !own.location && `at ${read.location}`,
+                read.recurrence && !own.recurrence && recurrenceSummary(read.recurrence),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                keptTitle.current = true;
+                setReadsTitle(false);
+                titleInput.current?.focus();
+              }}
+            >
+              Keep as title
+            </Button>
+          </div>
+        )}
         <WhenFields
           when={when}
           onChange={(next) => {
@@ -885,7 +981,7 @@ function EventEditor({
             autoCalendar.current = inCalendar;
             // What was said while there was no calendar to save in is over.
             setError("");
-            setData({ ...data, inCalendar });
+            setOwn({ ...own, inCalendar });
           }}
         />
         <label className="cal-field" htmlFor="cal-event-location">
@@ -901,7 +997,7 @@ function EventEditor({
           <Textarea
             id="cal-event-description"
             value={data.description ?? ""}
-            onChange={(e) => setData({ ...data, description: e.target.value })}
+            onChange={(e) => setOwn({ ...own, description: e.target.value })}
           />
         </label>
         <details
@@ -941,13 +1037,14 @@ function EventEditor({
               value={rule}
               startDate={fieldDay(start ?? zoneFieldDate(initial.start, data.timeZone))}
               onChange={(value) => {
-                setRule(value);
                 try {
                   setData({ ...data, recurrence: modelRule(value, data) });
                   setRuleError("");
                 } catch (failure) {
+                  setData(data);
                   setRuleError((failure as Error).message);
                 }
+                setOwnRule(value);
               }}
             />
             <ReminderFields
@@ -957,29 +1054,6 @@ function EventEditor({
           </div>
         </details>
         {ruleError && <p role="alert">{ruleError}</p>}
-        {(error || snapshot.error) && (
-          <p role="alert" id={ERROR_ID}>
-            {error || snapshot.error}
-          </p>
-        )}
-        <div className="cal-actions">
-          <Button type="submit" disabled={busy}>
-            Save
-          </Button>
-          <Button type="button" variant="outline" onClick={cancel}>
-            Cancel
-          </Button>
-          {item.url && (
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => request("delete")}
-            >
-              Delete
-            </Button>
-          )}
-        </div>
       </form>
     </div>
   );
@@ -1005,12 +1079,27 @@ function EventEditor({
               Title, dates, calendar, place, description, repeat and reminders.
             </SheetDescription>
             {form}
+            <div className="cal-editor-end">
+              {problem}
+              <div className="cal-actions">
+                {buttons}
+                {deletion}
+              </div>
+            </div>
           </SheetContent>
         </Sheet>
       ) : (
         <section className="cal-editor-page" aria-label={item.url ? "Edit event" : "New event"}>
-          <h1>{item.url ? "Edit event" : "New event"}</h1>
+          {/* At the top, where the keyboard of a phone never covers it. */}
+          <header className="cal-editor-bar">
+            <div>
+              <h1>{item.url ? "Edit event" : "New event"}</h1>
+              {buttons}
+            </div>
+            {problem}
+          </header>
           {form}
+          {deletion && <div className="cal-actions">{deletion}</div>}
         </section>
       )}
       <AlertDialog open={discard} onOpenChange={setDiscard}>

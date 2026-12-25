@@ -7,7 +7,6 @@ import {
   ingredientsInStep,
   isHeading,
   type RecipeRecord,
-  splitNotes,
   type UnitSystem,
 } from "@jeswr/solid-recipe";
 import {
@@ -26,7 +25,7 @@ import { clearProgress, goToStep, progressOf, startTimer, toggleIngredient } fro
 import { methodSteps } from "../lib/method";
 import { prepareSound } from "./alarm";
 import { StarInput } from "./bits";
-import { NoteLines, NotesButton } from "./notes";
+import { CookNote, type Notes } from "./recipe-notes";
 import { Timers, useKitchen } from "./timers";
 import { useWakeLock } from "./use-wake-lock";
 
@@ -39,7 +38,7 @@ export function CookMode({
   units,
   disabled,
   onRate,
-  onNotes,
+  notes,
   onClose,
 }: {
   record: Pick<RecipeRecord, "url" | "data">;
@@ -48,7 +47,8 @@ export function CookMode({
   disabled: boolean;
   /** Absent for someone else's recipe. */
   onRate?: ((rating: number | undefined) => void) | undefined;
-  onNotes?: ((notes: string[]) => void) | undefined;
+  /** Absent for someone else's recipe. */
+  notes?: Notes | undefined;
   onClose: () => void;
 }) {
   const { url, data } = record;
@@ -173,12 +173,6 @@ export function CookMode({
                 ),
               )}
             </ul>
-            {splitNotes(data.instructions).notes.length > 0 && (
-              <div className="recipes-cook-notes">
-                <h3>Notes</h3>
-                <NoteLines recipe={data} />
-              </div>
-            )}
           </section>
           <section
             className="recipes-cook-step"
@@ -252,10 +246,8 @@ export function CookMode({
                 {steps.length > 0 && onRate && (
                   <StarInput value={data.rating} disabled={disabled} onChange={onRate} />
                 )}
-                {steps.length > 0 && onNotes && (
-                  <div>
-                    <NotesButton recipe={data} disabled={disabled} onSave={onNotes} />
-                  </div>
+                {steps.length > 0 && notes && (
+                  <CookNote notes={notes} offline={disabled} disabled={url.startsWith("local:")} />
                 )}
               </>
             )}
@@ -269,12 +261,16 @@ export function CookMode({
           </Button>
           {finished ? (
             <Button
-              onClick={() => {
+              disabled={notes?.saving}
+              onClick={async () => {
+                // A note that couldn't be saved stays on the screen. One that has to wait for a
+                // connection or a choice is on the recipe's page.
+                if (notes && !(await notes.finish())) return;
                 change((current) => clearProgress(current, url));
                 onClose();
               }}
             >
-              Finish
+              {notes?.saving ? "Saving…" : "Finish"}
             </Button>
           ) : (
             <Button onClick={() => move(at + 1)}>

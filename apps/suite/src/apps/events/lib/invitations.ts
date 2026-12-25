@@ -17,6 +17,14 @@ import {
 
 import { period } from "./format";
 
+/** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
+ * be readable by others, and the event page says them. */
+export const NOTICES = {
+  cancelled: "An event you were invited to is cancelled",
+  changed: "The time or place of an event you were invited to has changed",
+} as const;
+export type News = keyof typeof NOTICES;
+
 const MAX_ADDRESS = 2000;
 /** Where an event's document is in its pod: `events/<id>/<document>`. */
 const EVENT_PATH = /\/events\/[^/]+\/[^/]+$/;
@@ -57,6 +65,8 @@ export interface Claim {
   url: string;
   sender: string | undefined;
   received: Date | undefined;
+  /** What it says has happened to the event since. */
+  news?: News | undefined;
 }
 /** For `projectInbox`: the same sender offering an event again is one claim, another sender's is not. */
 export function claimOf(
@@ -66,12 +76,16 @@ export function claimOf(
   const url = offeredEvent(notification.object, storage);
   if (!url) return null;
   const received = new Date(notification.published ?? "");
+  const news = (Object.keys(NOTICES) as News[]).find(
+    (key) => NOTICES[key] === notification.summary?.trim(),
+  );
   return {
     key: JSON.stringify([url, notification.actor ?? ""]),
     value: {
       url,
       sender: notification.actor,
       received: Number.isFinite(+received) ? received : undefined,
+      ...(news && { news }),
     },
   };
 }
@@ -86,8 +100,10 @@ export interface KnownInvitation {
   organizer: string;
   cancelled: boolean;
   hidden: boolean;
+  /** When the person last opened it. */
+  seen?: Date | undefined;
 }
-export function knownFrom(event: Invitation): KnownInvitation {
+export function knownFrom(event: Invitation, now = new Date()): KnownInvitation {
   return {
     url: event.url,
     name: event.name,
@@ -97,6 +113,7 @@ export function knownFrom(event: Invitation): KnownInvitation {
     organizer: event.organizer,
     cancelled: event.eventStatus === EVENT_STATUS.cancelled,
     hidden: false,
+    seen: now,
   };
 }
 
@@ -129,6 +146,7 @@ function parseKnown(value: unknown): KnownInvitation | undefined {
     organizer: row.organizer,
     cancelled: row.cancelled === true,
     hidden: row.hidden === true,
+    seen: dateFrom(row.seen),
   };
 }
 /** Unreadable or absent storage is an empty memory: invitations still open from the inbox. */
@@ -280,7 +298,11 @@ export interface InvitedRow {
   response: RsvpData["response"] | undefined;
   /** Whether the event is over or called off, as far as this device knows. */
   over: boolean;
+  /** What a notice says has happened since the person last opened it. */
+  news?: News | undefined;
 }
+/** A sender's clock may be a little ahead; a notice from further ahead would never grow old. */
+const CLOCK_SKEW = 5 * 60_000;
 /** Offers and remembered invitations as one list: unanswered first, then upcoming, then over. */
 export function invitedRows(
   claims: readonly Claim[],
@@ -294,6 +316,10 @@ export function invitedRows(
     const about = details.get(url);
     if (about?.hidden) return [];
     const offers = claims.filter((claim) => claim.url === url);
+    const latest = offers.find(
+      ({ news, received }) =>
+        news && received && about?.seen && received > about.seen && +received < +now + CLOCK_SKEW,
+    );
     return [
       {
         url,
@@ -302,10 +328,12 @@ export function invitedRows(
         known: about,
         response: response(url),
         over: !!about && (about.cancelled || (about.endDate ?? about.startDate) < now),
+        news: latest?.news,
       },
     ];
   });
-  const rank = (row: InvitedRow) => (row.over ? 2 : row.response ? 1 : 0);
+  // An answer given before a change may no longer be right, so it is asked for again.
+  const rank = (row: InvitedRow) => (row.over ? 2 : row.response && !row.news ? 1 : 0);
   // Something not opened yet has no date, so it comes first among those that need an answer.
   const start = (row: InvitedRow) => +(row.known?.startDate ?? 0);
   return rows.sort(

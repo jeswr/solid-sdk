@@ -48,6 +48,7 @@ export function boundRecipe(recipe: RecipeData): RecipeData {
     ...recipe,
     name: cut(recipe.name, 200),
     description: recipe.description && cut(recipe.description, 5000),
+    note: recipe.note && cut(recipe.note, 10_000),
     author: line(recipe.author),
     recipeYield: line(recipe.recipeYield),
     category: line(recipe.category),
@@ -73,7 +74,7 @@ export function copyRecipe(
   origin: string,
   now = new Date(),
 ): RecipeData {
-  const { rating: _, image, ...data } = recipe.data;
+  const { rating: _, note: __, image, ...data } = recipe.data;
   const website =
     image && !isRecipePicture(recipe.url, image) && isElsewhere(session, image) ? image : undefined;
   return {

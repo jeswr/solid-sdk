@@ -275,7 +275,7 @@
   font-weight: 600;
 }
 .cal-event-time {
-  font-size: 11px;
+  font-size: 12px;
 }
 .cal-month-chip {
   height: 24px;
@@ -399,7 +399,7 @@
   align-items: center;
   text-align: center;
   background: var(--background);
-  font-size: 10px;
+  font-size: 12px;
 }
 .cal-all-day {
   display: flex;
@@ -412,7 +412,7 @@
   background: var(--background);
   flex: 0 0 var(--cal-gutter, 48px);
   width: var(--cal-gutter, 48px);
-  font-size: 10px;
+  font-size: 12px;
   padding: 6px 2px;
 }
 .cal-all-day-events {
@@ -442,7 +442,7 @@
   width: 100%;
   display: flex;
   justify-content: space-around;
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 /* The second time zone's clock, to the left of the viewer's own. */
@@ -459,7 +459,7 @@
 /* A clock change on a visible day: the gap between the zones is not the same all week. */
 .cal-zone-note {
   flex-basis: 100%;
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 .cal-slots {
@@ -587,6 +587,22 @@
   display: inline-flex;
   align-items: flex-start;
   gap: 6px;
+}
+.cal-directions {
+  margin-top: 8px;
+}
+.cal-directions-menu a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--foreground);
+}
+.cal-directions-menu [data-slot="dropdown-menu-label"] {
+  max-width: 200px;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
 }
 .cal-place svg {
   flex: none;
@@ -926,10 +942,59 @@
     display: none;
   }
 }
-.cal-editor-page h1 {
+/* Save stays in sight while the fields scroll under it. */
+.cal-editor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: -16px -16px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+.cal-editor-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cal-editor-bar h1 {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-lg);
   font-weight: 600;
-  margin-bottom: 16px;
+}
+.cal-editor-bar [role="alert"] {
+  margin-top: 8px;
+}
+.cal-editor-page :is(input, select, textarea, button, summary) {
+  scroll-margin-top: 72px;
+}
+.cal-editor-page > .cal-actions {
+  margin-top: 16px;
+}
+.cal-editor-end {
+  position: sticky;
+  bottom: -24px;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 0 -24px -24px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border);
+  background: inherit;
+}
+.cal-title-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: -8px;
+  font-size: var(--text-sm);
+}
+.cal-title-read p {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cal-editor-background {
   display: none;
@@ -1100,6 +1165,10 @@
   .cal-editor-page {
     padding: 12px;
   }
+  .cal-editor-bar {
+    margin: -12px -12px 12px;
+    padding: 6px 12px;
+  }
 }
 /* AUTHORED-BY Claude Opus 5.5 */
 /* Drag-and-drop starts only on event chips; a finger scrolls unless it rests on one first. */
@@ -1180,7 +1249,7 @@
     top: 30px;
     left: 2px;
     right: 2px;
-    font-size: 10px;
+    font-size: 12px;
     padding: 2px;
     border-inline-start-width: 3px;
   }

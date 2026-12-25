@@ -7,7 +7,6 @@ import {
   formatIngredient,
   isHeading,
   type RecipeRecord,
-  splitNotes,
   type UnitSystem,
 } from "@jeswr/solid-recipe";
 import { Button, Checkbox, Label } from "@jeswr/suite-ui";
@@ -20,10 +19,10 @@ import { methodSteps } from "../lib/method";
 import { totalTime } from "../lib/recipes";
 import { useDevice } from "../state/device";
 import { useRecipeReader } from "../state/recipes-context";
-import { Servings, StarInput } from "./bits";
+import { Servings } from "./bits";
 import { CookMode } from "./cook-mode";
-import { NoteLines, NotesButton } from "./notes";
 import { RecipeImage } from "./recipe-image";
+import type { Notes } from "./recipe-notes";
 import { useKitchen } from "./timers";
 import type { Go } from "./use-route";
 
@@ -42,8 +41,9 @@ export function RecipeView({
   source,
   hint = "",
   disabled = false,
+  notes,
+  cookNotes,
   onRate,
-  onNotes,
   onLeaveCooking,
 }: {
   record: Pick<RecipeRecord, "url" | "data">;
@@ -59,9 +59,11 @@ export function RecipeView({
   /** How to fill in a recipe without ingredients or a method. */
   hint?: string;
   disabled?: boolean;
+  /** The cook's notes, under the method. */
+  notes?: ReactNode;
+  /** The same notes, to write at the end of cooking. */
+  cookNotes?: Notes | undefined;
   onRate?: ((rating: number | undefined) => void) | undefined;
-  /** Absent for someone else's recipe. */
-  onNotes?: ((notes: string[]) => void) | undefined;
   onLeaveCooking: () => void;
 }) {
   const { url, data: recipe } = record;
@@ -71,7 +73,6 @@ export function RecipeView({
   const [kitchen, changeKitchen] = useKitchen();
   const { ticked } = progressOf(kitchen, url);
   const steps = methodSteps(recipe.instructions);
-  const hasNotes = splitNotes(recipe.instructions).notes.length > 0;
   const facts = [recipe.category, recipe.cuisine].filter(Boolean).join(" · ");
   const times = [
     ["Prep", formatDuration(recipe.prepTime)],
@@ -175,21 +176,9 @@ export function RecipeView({
               </li>
             ))}
           </ol>
+          {notes}
         </section>
       </div>
-      {(hasNotes || onNotes) && (
-        <section
-          aria-labelledby="recipe-notes-heading"
-          className={`recipes-notes${hasNotes ? "" : " recipes-no-print"}`}
-        >
-          <h2 id="recipe-notes-heading">Notes</h2>
-          <NoteLines recipe={recipe} />
-          <div className="recipes-notes-actions recipes-no-print">
-            {onNotes && <NotesButton recipe={recipe} disabled={disabled} onSave={onNotes} />}
-            {onRate && <StarInput value={recipe.rating} disabled={disabled} onChange={onRate} />}
-          </div>
-        </section>
-      )}
       <footer className="recipes-source">
         {tags}
         <p className="recipes-muted">
@@ -205,7 +194,7 @@ export function RecipeView({
           units={units}
           disabled={disabled}
           onRate={onRate}
-          onNotes={onNotes}
+          notes={cookNotes}
           onClose={onLeaveCooking}
         />
       )}

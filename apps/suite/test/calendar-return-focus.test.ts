@@ -1,7 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 import "./helpers/british-dates";
 import { afterEach, expect, it } from "vitest";
-import { findReturnPlace, placeOf } from "../src/apps/calendar/state/return-focus";
+import {
+  findEvent,
+  findReturnPlace,
+  placeOf,
+  savedEventOf,
+  savedPlace,
+} from "../src/apps/calendar/state/return-focus";
 import "./drive-ui-dom";
 
 const start = new Date(2026, 10, 4, 14, 45);
@@ -49,4 +55,25 @@ it("goes on to the next event of a list, or back to the last", () => {
   expect(find(list, { name: "Lunch", start: "2026-12-01" }, true)).toBe("after");
   expect(find(list, { name: "Lunch", start: "2026-11-01" }, true)).toBe("before");
   expect(find("", { name: "Lunch", start }, true)).toBeUndefined();
+});
+it("finds the button of an event that was just saved, and no other", () => {
+  document.body.innerHTML = slot + button("near", "Choir", start) + button("it", "Lunch", start);
+  expect(findEvent(document, { name: "Lunch", start })?.id).toBe("it");
+  expect(findEvent(document, { name: "Swim", start })).toBeUndefined();
+});
+it("knows whether a saved event is among the days on show", () => {
+  const range = { from: "2026-11-02", to: "2026-11-09" };
+  const work = "https://a.example/work.ttl";
+  const saved = savedEventOf({ name: "Lunch", start, end: new Date(+start + 3600000) }, work, 1000);
+  expect(saved).toMatchObject({ name: "Lunch", start, calendar: work, at: 1000 });
+  expect(saved.when).toContain("4 November 2026");
+  expect(savedPlace(saved, range, [], 2000)).toBe("here");
+  expect(savedPlace(saved, { from: "2026-11-09", to: "2026-11-16" }, [], 2000)).toBe("elsewhere");
+  expect(savedPlace(saved, { from: "2026-10-26", to: "2026-11-02" }, [], 2000)).toBe("elsewhere");
+  expect(savedPlace(saved, range, [work], 2000)).toBe("hidden");
+  // Long after, the person has moved on.
+  expect(savedPlace(saved, range, [], 60_000)).toBe("gone");
+  expect(savedPlace(savedEventOf({ name: "Trip", start: "2026-11-02" }, work), range, [])).toBe(
+    "here",
+  );
 });

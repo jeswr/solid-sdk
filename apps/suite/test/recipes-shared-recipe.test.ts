@@ -94,6 +94,7 @@ describe("what someone else wrote", () => {
       ...soup,
       name: long,
       description: long,
+      note: `${long}${long}`,
       author: long,
       recipeYield: long,
       category: long,
@@ -105,6 +106,7 @@ describe("what someone else wrote", () => {
     });
     expect(shown.name).toHaveLength(201);
     expect(shown.description).toHaveLength(5001);
+    expect(shown.note).toHaveLength(10_001);
     for (const key of ["author", "recipeYield", "category", "cuisine", "calories"] as const)
       expect(shown[key], key).toHaveLength(201);
     expect(shown.keywords).toHaveLength(50);
@@ -126,7 +128,7 @@ describe("a saved copy", () => {
   const copied = (more: Partial<RecipeData> = {}) =>
     copyRecipe(session, { url, data: { ...soup, ...more } }, "https://suite.example", now);
   it("leaves out what is personal and says where it came from", () => {
-    const copy = copied();
+    const copy = copied({ note: "Too salty for Sam" });
     expect(copy).toEqual({
       name: "Soup",
       ingredients: ["2 eggs"],
@@ -137,6 +139,7 @@ describe("a saved copy", () => {
       url: `https://suite.example${sharedHref(url)}`,
     });
     expect("rating" in copy).toBe(false);
+    expect("note" in copy).toBe(false);
     expect(sharedSource(copy.url)).toBe(url);
   });
   it("keeps the source that the recipe already names", () => {
