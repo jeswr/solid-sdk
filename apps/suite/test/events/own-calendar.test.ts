@@ -402,12 +402,15 @@ it("puts an event back when a second try at taking it out was under way at a new
   await answer(invitation(), RSVP_RESPONSE.yes);
   refuse = (method, url) => (method === "DELETE" && url.includes("/calendar") ? 503 : undefined);
   await answer(invitation(), RSVP_RESPONSE.no);
-  refuse = () => undefined;
-  // Once the second try reads the calendars, it goes by the no.
-  const before = asked.length;
+  // The new yes comes while the second try is taking the entry out.
+  let yes: Promise<void> | undefined;
+  refuse = (method) => {
+    if (method === "DELETE") yes ??= answer(invitation(), RSVP_RESPONSE.yes);
+    return undefined;
+  };
   press(warning);
-  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
-  await answer(invitation(), RSVP_RESPONSE.yes);
+  await vi.waitFor(() => expect(yes).toBeDefined());
+  await yes;
   expect(await entries()).toHaveLength(1);
 });
 it("claims no change of the person's when it can't know of one, and never writes over it", async () => {
