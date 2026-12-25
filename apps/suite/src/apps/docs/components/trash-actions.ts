@@ -49,11 +49,12 @@ export async function trashDocumentsWithUndo(
   // A server can take many seconds for this. Undo doesn't wait for it: what is under way is
   // finished first, as half a move can't be taken back, and the rest isn't begun.
   let regretted = false;
-  const deleting = toast.loading(`Deleting ${named(documents)}…`, {
+  let note = toast.loading(`Deleting ${named(documents)}…`, {
     action: {
       label: "Undo",
       onClick: () => {
         regretted = true;
+        note = toast.loading(`Restoring ${named(documents)}…`);
       },
     },
   });
@@ -62,14 +63,19 @@ export async function trashDocumentsWithUndo(
     const name = title || "Untitled document";
     try {
       const result = await deleteDocument(url, session, name);
-      if (completed(result, `Couldn't delete all of “${name}”. Open Trash to see what moved.`))
+      // What did move is brought back, also when the rest of it could not be moved.
+      if (
+        regretted
+          ? result.done.length
+          : completed(result, `Couldn't delete all of “${name}”. Open Trash to see what moved.`)
+      )
         moved.push({ url, title: name, records: result.done });
     } catch {
       toast.error(`Couldn't delete “${name}”. Try again.`);
       break;
     }
   }
-  toast.dismiss(deleting);
+  toast.dismiss(note);
   if (!moved.length) return [];
   if (regretted) void restore();
   else
