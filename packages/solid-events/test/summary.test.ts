@@ -134,6 +134,21 @@ it("never lets a claimed WebID or a copied guest hash override verified authorsh
     summariseRsvps([copied, { ...copied, url: `${copied.url}2` }], event).unverified,
   ).toHaveLength(1);
 });
+it("keeps earlier answers in a stable order when all three reached the pod in the same second", () => {
+  const receivedAt = new Date("2026-11-11T12:00Z");
+  const first = reply({ verifiedAgent: undefined, receivedAt });
+  const second = { ...first, url: `${first.url}2`, response: RSVP_RESPONSE.maybe };
+  const last = { ...first, url: `${first.url}3`, response: RSVP_RESPONSE.no };
+  for (const rows of [
+    [second, first, last],
+    [last, second, first],
+  ]) {
+    const result = summariseRsvps(rows, event, receivedAt);
+    expect(result.unverified).toEqual([last]);
+    expect(result.earlierReplies).toEqual([first, second]);
+  }
+});
+
 it("groups WebID claims by server time, retains earlier replies and estimates capacity separately", () => {
   const old = reply({ verifiedAgent: undefined, receivedAt: new Date("2026-11-11T12:00Z") });
   const changed = reply({
