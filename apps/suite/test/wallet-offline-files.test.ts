@@ -321,3 +321,25 @@ it("stops downloading if the card list is cleared while the first preview is loa
   expect(preview).toHaveBeenCalledExactlyOnceWith(first);
   expect(await copy.files.read(first)).toBeUndefined();
 });
+
+it("stops late previews and refusals from a closed wallet reaching a new sign-in", async () => {
+  const old = make();
+  const cards = bundle(card(first));
+  old.save(cards);
+  const delayed = Promise.withResolvers<Blob>();
+  const preview = old.files.preview(first, () => delayed.promise);
+  const waiting = Promise.withResolvers<Response>();
+  const refusal = old.wrap(() => waiting.promise)(folder);
+  old.close();
+  purgeDeviceKeys(owner, [], [storage]);
+  const next = make();
+  next.save(cards);
+  await next.files.save(first, picture("new account session"));
+  delayed.resolve(picture("late"));
+  waiting.resolve(new Response(null, { status: 403 }));
+  await Promise.all([preview, refusal]);
+  old.clear();
+  expect(await old.files.read(first)).toBeUndefined();
+  expect(next.standIn(true)?.items[0]?.name).toBe("Insurance");
+  expect(await (await next.files.read(first))?.text()).toBe("new account session");
+});

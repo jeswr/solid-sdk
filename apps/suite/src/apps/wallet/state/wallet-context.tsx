@@ -20,6 +20,7 @@ import {
 import { changeTouches, groupReloads } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { ExtensionSessionError } from "@/lib/session/extension-pod-session";
+import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
@@ -66,6 +67,10 @@ function useWalletCopy(session: PodSession, outOfReach: { current: boolean }) {
   useLayoutEffect(() => {
     if (keep !== null) copy.setEnabled(keep);
   }, [copy, keep]);
+  useLayoutEffect(
+    () => registerOpenCopy(session.webId, async () => copy.close()),
+    [copy, session.webId],
+  );
   return { copy, files: keep ? copy.files : undefined };
 }
 

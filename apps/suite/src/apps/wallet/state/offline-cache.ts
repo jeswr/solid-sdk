@@ -92,6 +92,7 @@ export class WalletCopy {
   private readonly key: string;
   private readonly folder: string;
   private enabled: boolean | null;
+  private closed = false;
   /** Saved while the setting was unknown: written once it is known to be on. */
   private waiting: SavedCards | undefined;
   private preview: Preview | undefined;
@@ -127,15 +128,28 @@ export class WalletCopy {
 
   /** Off: nothing is saved or shown, and the existing copy is removed. */
   setEnabled(enabled: boolean) {
+    if (this.closed) return;
     this.enabled = enabled;
     if (!enabled) this.clear();
     else if (this.waiting) this.save(this.waiting, this.preview);
   }
 
-  clear() {
+  private cancelPending() {
     this.waiting = undefined;
     this.preview = undefined;
     this.files.cancel();
+  }
+
+  /** Sign-out settles this instance before the shell clears copies for the departing account. */
+  close() {
+    this.closed = true;
+    this.enabled = false;
+    this.cancelPending();
+  }
+
+  clear() {
+    if (this.closed) return;
+    this.cancelPending();
     try {
       removeWalletCopy(this.storage, this.key);
     } catch {
@@ -220,6 +234,7 @@ export class WalletCopy {
         else if (!signal?.aborted) this.seen[error instanceof TypeError ? "lost" : "unsent"]++;
         throw error;
       }
+      if (this.closed) return response;
       this.seen.answered++;
       const { status } = response;
       if (status >= 500) this.seen.faults++;

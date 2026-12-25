@@ -12,6 +12,7 @@ import { walletCacheKey } from "@/apps/wallet/state/offline-cache-key";
 import { SILENCE_MS, WalletProvider } from "@/apps/wallet/state/wallet-context";
 import { createDemoPod } from "@/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
+import { closeOpenCopies, hasOpenCopies } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AccountsContext } from "@/shell/session/accounts-context";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
@@ -219,6 +220,39 @@ it("forgets the cards when the pod says they may not be read", async () => {
   // With a connection it opens without being asked.
   await connection(true);
   await card();
+});
+
+it("cannot replace the copy after sign-out catches a load or a delayed preference", async () => {
+  const gate = Promise.withResolvers<void>();
+  const send = session.fetch;
+  session = {
+    ...session,
+    fetch: async (input, init) => {
+      await gate.promise;
+      return send(input, init);
+    },
+  };
+  const view = open();
+  await act(async () => {
+    await closeOpenCopies(DEMO_WEBID);
+    localStorage.removeItem(KEY);
+    gate.resolve();
+  });
+  await card();
+  expect(localStorage.getItem(KEY)).toBeNull();
+  settings.value = { ready: true, preferences: { offline: false } };
+  view.use(null);
+  settings.value = { ready: true, preferences: { offline: true } };
+  view.use(null);
+  const first = sent.length;
+  await act(async () =>
+    pod.fetch(`${DEMO_ROOT}wallet/check.txt`, { method: "PUT", body: "updated" }),
+  );
+  await waitFor(() => expect(sent.length).toBeGreaterThan(first));
+  await card();
+  expect(localStorage.getItem(KEY)).toBeNull();
+  view.unmount();
+  expect(hasOpenCopies(DEMO_WEBID)).toBe(false);
 });
 
 /** Opens Wallet once, so that this device has a copy, and leaves it. */
