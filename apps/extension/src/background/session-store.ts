@@ -152,6 +152,14 @@ export async function rememberAccount(profile: StoredProfile): Promise<void> {
   await set(KEYS.recentAccounts, next);
 }
 
+export async function forgetRecentAccount(webId: string): Promise<void> {
+  const list = await loadRecentAccounts();
+  await set(
+    KEYS.recentAccounts,
+    list.filter((a) => a.webId !== webId),
+  );
+}
+
 // --- Per-origin client IDs + pod origins (credential-boundary inputs) ------------------
 
 /** The closed set of client identity modes. `dcr` is the default. */

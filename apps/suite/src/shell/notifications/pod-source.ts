@@ -14,7 +14,7 @@ import { chatPage } from "../../lib/chat-link";
 import { eventInvitationHref } from "../../lib/event-invitation";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
-import { onInboxChange } from "../../lib/shared/inbox-setup";
+import { onInboxChange } from "../../lib/shared/inbox-change";
 import {
   type NotificationSource,
   type SuiteNotification,

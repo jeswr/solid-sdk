@@ -121,9 +121,10 @@ async function fixture(adapter: string) {
   );
   const health = store.url(remembered.id);
   const policy = await backing.read(store.policyUrl);
-  const denied = await call("memory_recall", { purpose: PURPOSE });
-  expect(denied.isError).toBe(true);
-  expect(text(denied)).toBe("purpose denied: MedicalHealth");
+  expect(json(await call("memory_recall", { purpose: PURPOSE }))).toEqual({
+    facts: [],
+    withheld: true,
+  });
 
   async function permit() {
     await backing.write(
@@ -321,9 +322,10 @@ describe.each(["portable", "fetch"])("personal storage boundary: %s", (adapter) 
     expect(f.reads.some((url) => f.protectedUrls.includes(url))).toBe(false);
     const targets = vi.mocked(f.fetch).mock.calls.map(([input]) => new Request(input).url);
     expect(targets.some((url) => f.protectedUrls.includes(url))).toBe(false);
-    expect(text(await f.call("memory_recall", { purpose: PURPOSE }))).toBe(
-      "purpose denied: MedicalHealth",
-    );
+    expect(json(await f.call("memory_recall", { purpose: PURPOSE }))).toEqual({
+      facts: [],
+      withheld: true,
+    });
     expect(writes).not.toHaveBeenCalled();
     expect((await f.originalRead(f.audit)).body).toEqual(auditBefore.body);
   });

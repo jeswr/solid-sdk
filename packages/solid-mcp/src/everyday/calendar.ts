@@ -4,8 +4,8 @@ import {
   buildCalendar,
   buildEvent,
   CALENDAR_CLASS,
+  type CalendarDate,
   type CalendarEvent,
-  expandEvent,
   parseCalendar,
   parseEvent,
   type RecurrenceRule,
@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { PodPort } from "../pod-port.js";
 import { defineTool, type PodTool, READ_HINTS } from "../tool.js";
 import { EverydayToolError } from "./error.js";
+import { importedEvents, readImports } from "./imported.js";
 import { type AppReader, itemId, withAppReader } from "./reader.js";
 import {
   ADD_HINTS,
@@ -28,6 +29,7 @@ import {
   quoted,
   truncatedField,
 } from "./result.js";
+import { occurrences } from "./series.js";
 import { block, fold, line, words } from "./text.js";
 import {
   addDays,
@@ -40,7 +42,6 @@ import {
   isoLocal,
   requireKnownZone,
   resolveDay,
-  startOfDay,
   timeInput,
   timeZoneInput,
   validZone,
@@ -54,13 +55,14 @@ const DEFAULT_CALENDAR = "calendar/personal.ttl";
 /** A longer list of occurrences would not fit an answer anyway. */
 const MAX_OCCURRENCES = 5000;
 const MAX_RANGE_DAYS = 366;
-/** Working through a repeating event can't be interrupted, so bound it: 68 years of days. */
-const EXPANSION = { maxDates: 25_000 };
 
 export interface CalendarPlace {
   url: string;
   name: string;
+  /** Where its events are, a document each. */
   events: string;
+  /** Copied in from Google: its events are all in `url`, and never changed here. */
+  imported?: boolean;
 }
 
 /** Every calendar the Calendar app lists: registered ones and those in its usual folder. */
@@ -88,6 +90,12 @@ export async function readCalendars(pod: PodPort, reader: AppReader): Promise<Ca
   return calendars.sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
 
+/** With the calendars copied in from Google, which can be looked at but not changed. */
+export async function readAllCalendars(pod: PodPort, reader: AppReader): Promise<CalendarPlace[]> {
+  const [own, imports] = await Promise.all([readCalendars(pod, reader), readImports(pod, reader)]);
+  return [...own, ...imports.map((place) => ({ ...place, events: "", imported: true }))];
+}
+
 export const eventShape = z.object({
   id: z.string(),
   title: z.string(),
@@ -99,6 +107,10 @@ export const eventShape = z.object({
   location: z.string().optional(),
   notes: z.string().optional(),
   repeats: z.string().optional().describe("Set on every occurrence of a repeating event."),
+  imported: z
+    .boolean()
+    .optional()
+    .describe("Copied from Google Calendar, so it can only be changed there."),
 });
 export type EventItem = z.output<typeof eventShape>;
 
@@ -106,7 +118,14 @@ const SHORT_DAY = Object.fromEntries(
   Object.entries(WEEKDAYS).map(([key, name]) => [key, name.slice(0, 3)]),
 ) as Record<Weekday, string>;
 
-function repeatText(rule: RecurrenceRule, timeZone: string): string {
+/** The last day a series can fall on: one that ends before that day's time ends the day before. */
+function lastDay(until: Date, start: CalendarDate, timeZone: string): string {
+  const day = dayOf(until, timeZone);
+  const time = (date: Date) => isoLocal(date, timeZone).slice(11, 19);
+  return start instanceof Date && time(until) < time(start) ? addDays(day, -1) : day;
+}
+
+export function repeatText(rule: RecurrenceRule, start: CalendarDate, timeZone: string): string {
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   const every = (rule.interval ?? 1) === 1 ? `every ${unit}` : `every ${rule.interval} ${unit}s`;
   const days = rule.byDay?.length
@@ -115,48 +134,24 @@ function repeatText(rule: RecurrenceRule, timeZone: string): string {
   const until =
     rule.until === undefined
       ? ""
-      : ` until ${dayText(typeof rule.until === "string" ? rule.until : dayOf(rule.until, timeZone))}`;
+      : ` until ${dayText(typeof rule.until === "string" ? rule.until : lastDay(rule.until, start, timeZone))}`;
   return `${every}${days}${rule.count === undefined ? "" : `, ${rule.count} times`}${until}`;
 }
 
-/** Occurrences touching the civil days `from` to `to` (both included) in the zone. */
-function occurrences(
+export function describe(
   event: CalendarEvent,
-  from: string,
-  to: string,
+  id: string,
+  calendar: string,
   timeZone: string,
-): CalendarEvent[] {
-  if (event.recurrence) {
-    const started =
-      typeof event.start === "string" ? event.start : event.start.toISOString().slice(0, 10);
-    if (started < "1900-01-01") throw new Error("series starts too long ago to expand");
-  }
-  // An all-day event belongs to its dates, not to an instant, so its range is not shifted by zone.
-  return typeof event.start === "string"
-    ? expandEvent(
-        event,
-        new Date(`${from}T00:00:00Z`),
-        new Date(`${addDays(to, 1)}T00:00:00Z`),
-        timeZone,
-        EXPANSION,
-      )
-    : expandEvent(
-        event,
-        startOfDay(from, timeZone),
-        startOfDay(addDays(to, 1), timeZone),
-        timeZone,
-        EXPANSION,
-      );
-}
-
-function describe(event: CalendarEvent, id: string, calendar: string, timeZone: string): EventItem {
+  mostNotes = 500,
+): EventItem {
   const common = {
     id,
     title: line(event.name) || "(no title)",
     calendar,
     location: line(event.location) || undefined,
-    notes: block(event.description, 500),
-    repeats: event.recurrence && repeatText(event.recurrence, timeZone),
+    notes: block(event.description, mostNotes),
+    repeats: event.recurrence && repeatText(event.recurrence, event.start, timeZone),
   };
   if (typeof event.start === "string") {
     const last = event.end === undefined ? event.start : addDays(event.end as string, -1);
@@ -189,18 +184,13 @@ export async function readEvents(
   range: { from: string; to: string; timeZone: string },
   query: readonly string[] = [],
 ): Promise<EventItem[]> {
-  const files = await Promise.all(calendars.map((calendar) => reader.files(calendar.events)));
+  const own = calendars.filter((calendar) => !calendar.imported);
+  const files = await Promise.all(own.map((calendar) => reader.files(calendar.events)));
   const owner = new Map(
-    calendars.flatMap((calendar, at) =>
-      (files[at] ?? []).map((url) => [url, calendar.name] as const),
-    ),
+    own.flatMap((calendar, at) => (files[at] ?? []).map((url) => [url, calendar.name] as const)),
   );
   const found: { sort: string; item: EventItem }[] = [];
-  // Work each event out as soon as it is read, so that running out of time later on loses only
-  // the events that were not read.
-  await reader.each(owner.keys(), async ({ url, dataset }) => {
-    const event = parseEvent(url, dataset);
-    if (!event) return;
+  const keep = async (event: CalendarEvent, id: string, calendar: string, imported?: true) => {
     // The whole text counts, not only the part an answer shows.
     const text = query.length
       ? fold([event.name, event.location, event.description].join(" "))
@@ -208,7 +198,7 @@ export async function readEvents(
     if (!query.every((word) => text.includes(word))) return;
     // Expanding a long series takes real time that nothing can interrupt, so let other work in.
     // Past the time limit this still finishes the few events already read, and no more are.
-    await new Promise((resolve) => setImmediate(resolve));
+    if (event.recurrence || !imported) await new Promise((resolve) => setImmediate(resolve));
     if (found.length >= MAX_OCCURRENCES) {
       reader.stop(
         `More than ${MAX_OCCURRENCES} events fall in that range, so some are missing. Ask for fewer days.`,
@@ -216,21 +206,44 @@ export async function readEvents(
       return;
     }
     for (const occurrence of occurrences(event, range.from, range.to, range.timeZone)) {
-      const item = describe(occurrence, itemId(pod, url), owner.get(url) ?? "", range.timeZone);
+      const item = describe(occurrence, id, calendar, range.timeZone);
       const day =
         typeof occurrence.start === "string"
           ? occurrence.start
           : dayOf(occurrence.start, range.timeZone);
       const time = typeof occurrence.start === "string" ? "" : occurrence.start.toISOString();
-      found.push({ sort: `${day} ${time}`, item });
+      found.push({ sort: `${day} ${time}`, item: imported ? { ...item, imported } : item });
     }
+  };
+  // Work each event out as soon as it is read, so that running out of time later on loses only
+  // the events that were not read.
+  await reader.each(owner.keys(), async ({ url, dataset }) => {
+    const event = parseEvent(url, dataset);
+    if (event) await keep(event, itemId(pod, url), owner.get(url) ?? "");
   });
+  for (const { url, name, imported } of calendars)
+    if (imported)
+      await reader.each(
+        [url],
+        async ({ dataset }) => {
+          for (const { id, event } of importedEvents(dataset, (error) => reader.note(error))) {
+            if (!reader.active) return reader.stop();
+            const inPod = id.startsWith(pod.root) ? itemId(pod, id) : itemId(pod, url);
+            try {
+              await keep(event, inPod, name, true);
+            } catch (error) {
+              reader.note(error);
+            }
+          }
+        },
+        { places: true },
+      );
   return found
     .sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : a.item.id < b.item.id ? -1 : 1))
     .map(({ item }) => item);
 }
 
-function findCalendar(
+export function findCalendar(
   calendars: readonly CalendarPlace[],
   name: string,
 ): CalendarPlace | undefined {
@@ -238,7 +251,7 @@ function findCalendar(
   return calendars.find((calendar) => fold(calendar.name) === wanted);
 }
 
-function unknownCalendar(
+export function unknownCalendar(
   calendars: readonly CalendarPlace[],
   name: string,
   closed: string | undefined,
@@ -251,7 +264,7 @@ function unknownCalendar(
   );
 }
 
-const REPEATS: Record<string, RecurrenceRule> = {
+export const REPEATS: Record<string, RecurrenceRule> = {
   daily: { frequency: "DAILY" },
   weekdays: { frequency: "WEEKLY", byDay: ["MO", "TU", "WE", "TH", "FR"] },
   weekly: { frequency: "WEEKLY" },
@@ -388,7 +401,7 @@ export function calendarTools(
           if (addDays(from, MAX_RANGE_DAYS) <= to)
             throw new EverydayToolError("Ask for at most 366 days at a time.");
           return withAppReader(pod, async (reader) => {
-            const calendars = await readCalendars(pod, reader);
+            const calendars = await readAllCalendars(pod, reader);
             const only = input.calendar && findCalendar(calendars, input.calendar);
             if (input.calendar && !only)
               throw unknownCalendar(calendars, input.calendar, reader.closed);

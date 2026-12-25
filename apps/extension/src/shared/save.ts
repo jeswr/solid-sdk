@@ -70,6 +70,7 @@ export const MAX_DEFAULT_TAGS = 500;
 export interface SaveAccount {
   readonly id: string;
   readonly label: string;
+  readonly webId: string;
   /** The site the account is on, with its path when several accounts share the site. */
   readonly host: string;
   /** A website, not the person, added it. */
@@ -159,6 +160,8 @@ export interface SaveCommitResponse {
   readonly error?: string;
   /** The save may have reached the pod although it failed here. */
   readonly unconfirmed?: boolean;
+  /** The account has to sign in again before anything can be saved to it. */
+  readonly signedOut?: boolean;
   readonly openUrl?: string;
   /** Present while the save can still be taken back. */
   readonly undoId?: string;
