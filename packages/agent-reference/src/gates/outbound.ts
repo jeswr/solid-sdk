@@ -25,6 +25,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { minorUnits } from "../core/money.js";
 import {
   accessRequests,
@@ -1963,7 +1964,13 @@ export class OutboundGate {
           verdicts,
           subject,
           v.check === "receipt" ? "receipt" : v.check,
-          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
+          v.ok
+            ? "pass"
+            : v.ask
+              ? "ask-principal"
+              : v.reason === "structured-form-required"
+                ? "ask-more"
+                : "fail",
           (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
           {
             reason: v.reason ?? PASS_CODE[v.check],

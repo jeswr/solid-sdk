@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Brief 32 test 5: the record audit on synthetic ledgers.
 import { describe, expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { auditReleases, type ReleaseEvaluator } from "../src/mechanisms/record-audit.js";
@@ -61,6 +63,34 @@ const audit = (entries: readonly LedgerEntry[], evaluate: ReleaseEvaluator) =>
   auditReleases(entries, evaluate, { head: entries.at(-1) });
 
 describe("record audit", () => {
+  const pass = { ...check, agent: "urn:test:agent", gateRun: 1 };
+  const release = { ...go, agent: pass.agent, gateRun: 1, checks: [digestOf(pass)] };
+  const blocked = { ...pass, verdict: "ask-principal" };
+  it("only clears a numbered release with the complete passing checks of that run", async () => {
+    const report = await audit(ledger(decision("use"), pass, release), evaluate);
+    expect(report.judged[0]?.verdict).toBe("inside");
+  });
+  it.each(
+    [
+      [blocked, { ...release, checks: [digestOf(blocked)] }],
+      [{ ...check, verdict: "fail" }, go],
+      [pass, { ...release, gateRun: 2 }],
+      [pass, { ...release, checks: [] }],
+      [pass, { ...release, checks: [digestOf(blocked)] }],
+      [pass, { ...release, agent: "urn:test:other" }],
+      [decision("use", { decider: "urn:test:other" }), pass, release],
+      [pass, release, decision("use"), check, go],
+      [pass, go],
+      [check, release],
+      [release],
+      [blocked, pass, release],
+      [pass, release, decision("use"), pass, release],
+      [pass, { ...release, outcome: "stop" }, decision("use"), pass, release],
+    ].map((rows) => ({ rows })),
+  )("cannot clear a release against conflicting gate evidence %#", async ({ rows }) => {
+    const result = await audit(ledger(decision("use"), ...rows), evaluate);
+    expect(result.judged.at(-1)?.verdict, JSON.stringify(rows)).toBe("indeterminate");
+  });
   it("judges an autonomous release inside the mandate", async () => {
     const report = await audit(ledger(decision("use"), check, go), evaluate);
     expect(report.chain).toBe("intact");

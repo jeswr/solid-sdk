@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40b)
@@ -111,21 +112,26 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
       );
       archived.push({ direction, digest: digestOf(m), jws: wires[i] });
     }
+    const numbered = attack.startsWith("run-") && actor === 2;
+    const run = { gate: "outbound-gate", agent: `urn:actor:${actor}`, gateRun: 1 };
     const check = {
       type: "gate-check",
       ...(attack === "core-record" && actor === 2 ? { producer: "core" } : {}),
       gate: "inbound",
       check: "integrity",
       reason: "intact",
+      ...(numbered ? { ...run, verdict: attack === "run-held" ? "ask-principal" : "pass" } : {}),
     };
     ledger.append(check, AT);
-    ledger.append(
-      {
-        type: "gate-decision",
-        checks: [attack === "citation" && actor === 2 ? "sha-256:absent" : digestOf(check)],
-      },
-      AT,
-    );
+    if (attack === "run-omission" && numbered) ledger.append({ ...check, verdict: "fail" }, AT);
+    const choice = {
+      type: "gate-decision",
+      checks: [attack === "citation" && actor === 2 ? "sha-256:absent" : digestOf(check)],
+      ...(numbered ? { ...run, outcome: "go" } : {}),
+      ...(attack === "run-mismatch" && numbered ? { gateRun: 2 } : {}),
+    };
+    ledger.append(choice, AT);
+    if (attack === "run-again" && numbered) ledger.append(choice, AT);
     const withhold = actor === 2 && attack.startsWith("legacy-approval");
     const redacted = withhold
       ? required(
@@ -283,6 +289,12 @@ async function fixture(attack = "none", responseWitness: 1 | 3 = 1) {
     events,
   };
 }
+it("keeps separate runs when a forum is reopened", async () => {
+  const { forum, claim } = await fixture();
+  expect((await forum.submit(claim)).ok).toBe(true);
+  const reopened = new LocalForum(forum["options"]);
+  expect((await reopened.submit(claim)).ok).toBe(false);
+});
 it("accepts a peer-attested legacy approval redaction without exposing the approval", async () => {
   for (const [mode, reason] of [
     ["legacy-approval-witnessed", "evidence-missing"],
@@ -473,6 +485,11 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
     "terms",
     "signature",
     "core-record",
+    "run-valid",
+    "run-held",
+    "run-again",
+    "run-omission",
+    "run-mismatch",
   ]) {
     const f = await fixture(attack);
     expect(await f.forum.submit(f.claim), attack).toMatchObject({ ok: true });
@@ -489,6 +506,11 @@ it("verifies each segment independently and identifies tampering, sequence gaps,
         terms: "terms-digest-mismatch",
         signature: "evidence-invalid",
         "core-record": "record-unavailable",
+        "run-valid": "evidence-missing",
+        "run-held": "record-unavailable",
+        "run-again": "record-unavailable",
+        "run-omission": "record-unavailable",
+        "run-mismatch": "record-unavailable",
       }[attack],
     );
     if (attack === "one-side") expect(decision?.settled).toBe(false);

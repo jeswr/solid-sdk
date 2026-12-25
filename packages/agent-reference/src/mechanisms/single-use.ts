@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** A separately keyed local register. State is committed before any signed success leaves. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
@@ -16,6 +17,7 @@ import type { TraceEventInput } from "../trace/types.js";
 import { currentStatus } from "./current-status.js";
 import type { SigningKey } from "./jws.js";
 import type { DocumentResolver } from "./organizations.js";
+import { nextServiceRun } from "./service-gate.js";
 import { signStatement, TYP, verifyStatement } from "./statements.js";
 import type { TrustStore } from "./trust.js";
 
@@ -87,7 +89,6 @@ export interface SingleUseRegister {
 }
 export class LocalSingleUseRegister implements SingleUseRegister {
   readonly identity: string;
-  private gateRun = 0;
   constructor(
     private readonly options: {
       identity: string;
@@ -142,7 +143,7 @@ export class LocalSingleUseRegister implements SingleUseRegister {
     });
   }
   async withdraw(jws: string): Promise<RegisterResult> {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const at = this.options.now();
     const schema = z.strictObject({
       type: z.literal("SingleUseWithdrawal"),
@@ -217,7 +218,7 @@ export class LocalSingleUseRegister implements SingleUseRegister {
   }
 
   async request(jws: string): Promise<RegisterResult> {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const at = this.options.now();
     const record = (r: { type: string }) => this.options.ledger.append(r, at);
     const fail = (

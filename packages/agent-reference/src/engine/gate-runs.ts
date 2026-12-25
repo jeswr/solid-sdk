@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The rules of Answerable Decision Semantics that every recorded run must meet, whatever the
  * scenario: a gate run is one evaluation in phase order (CORE-C-1c), it ends in one decision
@@ -60,7 +61,7 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
     if (part !== "inbound-gate" && part !== "outbound-gate") return;
     if (kind !== "check" && kind !== "decision") return;
     const at = `event ${index}`;
-    if (event.gateRun === undefined) {
+    if (event.gateRun === undefined || !Number.isSafeInteger(event.gateRun) || event.gateRun < 1) {
       problems.push(`${at}: a ${kind} of the ${event.agent} ${part} names no gate run`);
       return;
     }

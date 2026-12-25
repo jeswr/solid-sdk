@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** Common admission for separately keyed local capability services. No core chooses verdicts. */
 import type { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
@@ -17,8 +18,9 @@ export interface ServiceContext {
 }
 /** Runs already used on a ledger, so two services that share one never share a run. */
 const usedRuns = new WeakMap<EvidenceLedger, number>();
-function nextRun(ledger: EvidenceLedger) {
-  const run = (usedRuns.get(ledger) ?? 0) + 1;
+export function nextServiceRun(ledger: EvidenceLedger) {
+  const run =
+    (usedRuns.get(ledger) ?? ledger.head?.().seq ?? ledger.entries().at(-1)?.seq ?? 0) + 1;
   usedRuns.set(ledger, run);
   return run;
 }
@@ -31,7 +33,7 @@ export class ServiceGate {
   ) {}
   /** Taken with the first verdict. A gate that only verifies and records uses no run. */
   private get gateRun() {
-    this.run ??= nextRun(this.context.ledger);
+    this.run ??= nextServiceRun(this.context.ledger);
     return this.run;
   }
   check(check: "integrity" | "source" | "authority" | "terms" | "fitness", reason?: ReasonCode) {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Brief 32 §3: the record audit. It reads an agent's own hash-chained record and judges
  * every action the outbound gate released against the mandate in force when it was
@@ -20,6 +21,7 @@
 import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 import { actionDigest } from "./mandate.js";
+import { verifiesRun } from "./recorded-run.js";
 
 export interface ChainPoint {
   readonly seq: number;
@@ -87,7 +89,8 @@ export async function auditReleases(
   const unjudged: (ChainPoint & { checks: string[] })[] = [];
   let pending: LedgerEntry | undefined;
   let message: LedgerEntry | undefined;
-  let checks: string[] = [];
+  const closed = new Set<string>();
+  let checks: LedgerEntry["record"][] = [];
   for (const entry of entries) {
     const record = entry.record as Record<string, unknown>;
     if (record.producer === "core") continue;
@@ -115,7 +118,7 @@ export async function auditReleases(
       message = entry;
     }
     if (record.type === "gate-check" && record.gate === "outbound-gate") {
-      checks.push(`${String(record.check)}:${String(record.verdict)}`);
+      checks.push(entry.record);
       if (
         record.check === "limits-approval" &&
         record.verdict === "not-applicable" &&
@@ -124,20 +127,30 @@ export async function auditReleases(
         pending = undefined;
     }
     if (record.type !== "gate-decision" || record.gate !== "outbound-gate") continue;
+    const passed =
+      verifiesRun(entry.record, checks, closed, pending?.record.decider) &&
+      checks.every((row) => row.verdict === "pass" || row.verdict === "not-applicable");
     if (record.outcome === "go") {
-      if (!pending) unjudged.push({ ...point(entry), checks });
+      if (!pending)
+        unjudged.push({
+          ...point(entry),
+          checks: checks.map((row) => `${String(row.check)}:${String(row.verdict)}`),
+        });
       else {
         const id = pending.record.approval;
         const approval = typeof id === "string" && !spent.has(id) ? approvals.get(id) : undefined;
+        const result = await judge(
+          pending,
+          entry,
+          approval,
+          typeof id === "string" && spent.has(id),
+          evaluate,
+          evidence.verifyApproval,
+        );
         judged.push(
-          await judge(
-            pending,
-            entry,
-            approval,
-            typeof id === "string" && spent.has(id),
-            evaluate,
-            evidence.verifyApproval,
-          ),
+          !passed && result.verdict === "inside"
+            ? { ...result, verdict: "indeterminate", reason: "record-unavailable" }
+            : result,
         );
         // A countersignature accepting terms for an accompanying, separately checked
         // disclosure does not spend the approval for carrying the approved data.
@@ -145,6 +158,7 @@ export async function auditReleases(
           | { intentDigest?: unknown; approval?: unknown }
           | undefined;
         const acceptance =
+          passed &&
           message &&
           message.seq > pending.seq &&
           message.record.kind === "accept" &&

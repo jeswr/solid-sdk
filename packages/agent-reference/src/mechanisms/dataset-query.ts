@@ -36,7 +36,8 @@ import type { RuntimeState, StateStore } from "../store/state.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
 import { peekHeader, type SigningKey } from "./jws.js";
-import { type ServiceContext, ServiceGate } from "./service-gate.js";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { nextServiceRun, type ServiceContext, ServiceGate } from "./service-gate.js";
 import { signStatement, TYP } from "./statements.js";
 
 export const subjectQueryProtocolSchema = z.strictObject({
@@ -848,7 +849,6 @@ function collectRuleRecords(
 }
 
 export class LocalDatasetHolder {
-  private gateRun = 0;
   readonly gate: ServiceGate;
   private readonly rows: DatasetRow[];
   private readonly rowsByPerson = new Map<string, DatasetRow[]>();
@@ -1046,7 +1046,7 @@ export class LocalDatasetHolder {
         ? `The holder withholds the answer: ${reason}.`
         : "The holder checks the approved answer before release.",
     };
-    this.gate.record("query-release-check", event);
+    this.gate.record("query-release-check", { ...event, gateRun });
     emit({ ...event, gateRun });
     if (reason) {
       const decision = {
@@ -1056,7 +1056,7 @@ export class LocalDatasetHolder {
         reason,
         caption: `The holder stops: ${reason}.`,
       };
-      this.gate.record("query-release-decision", decision);
+      this.gate.record("query-release-decision", { ...decision, gateRun });
       emit({ ...decision, gateRun });
       return { ok: false as const, reason };
     }
@@ -1075,7 +1075,7 @@ export class LocalDatasetHolder {
   }
 
   async query(jws: string) {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const events: TraceEventInput[] = [];
     const emit = (event: TraceEventInput) => events.push(event);
     const requestGate = new ServiceGate({ ...this.options, sink: emit }, gateRun);
@@ -1564,7 +1564,7 @@ export class LocalDatasetHolder {
       }
       latestReleases.aggregableFields = { ...latestReleases.aggregableFields, ...fieldDigests };
       latestRegistry.readers[g.reader.party] = latestReleases;
-      this.gate.record("query-answer", { grant: g.id, answerDigest: digestOf(statement) });
+      this.gate.record("query-answer", { gateRun, grant: g.id, answerDigest: digestOf(statement) });
       holderState.save(latest, latestRegistry);
       const decision = {
         part: "outbound-gate" as const,

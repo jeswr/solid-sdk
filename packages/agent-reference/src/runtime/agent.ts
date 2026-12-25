@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
@@ -973,9 +974,11 @@ export class AgentRuntime {
     > = {};
     // CORE-C-1d: a run is one evaluation. It opens with its first verdict (or, with none, its
     // decision), ends with its decision, and is never opened again.
+    // Each used number has at least one sealed entry. The high-water mark survives pruning.
+    const firstRun = (head?.seq ?? this.ledger.entries().at(-1)?.seq ?? 0) + 1;
     const gateRuns = {
-      "inbound-gate": { id: 1, released: 0, verdicts: [] as GateVerdict[] },
-      "outbound-gate": { id: 1, released: 0, verdicts: [] as GateVerdict[] },
+      "inbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
+      "outbound-gate": { id: firstRun, released: 0, verdicts: [] as GateVerdict[] },
     };
     const beginRun = (part: keyof typeof gateRuns) => {
       const run = gateRuns[part];
@@ -996,17 +999,27 @@ export class AgentRuntime {
         const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
         if (event.kind === "message-in") beginRun("inbound-gate");
-        // CORE-C-2: whatever a gate worked out, a run never ends in admit or go over a verdict
-        // that blocks it. The throw comes before anything is recorded or released.
-        if (
-          event.kind === "decision" &&
-          (event.outcome === "admit" || event.outcome === "go") &&
-          (event.part === "inbound-gate" || event.part === "outbound-gate") &&
-          gateRuns[event.part].verdicts.some(({ check, verdict }) =>
-            rulesOut(event.part, event.outcome, check, verdict),
+        const gate =
+          event.kind === "message-in"
+            ? "inbound-gate"
+            : event.kind === "message-out"
+              ? "outbound-gate"
+              : event.part === "inbound-gate" || event.part === "outbound-gate"
+                ? event.part
+                : undefined;
+        const run = gate && gateRuns[gate];
+        const gateRun = event.kind === "message-out" ? run?.released : run?.id;
+        // CORE-C-2 and CORE-C-3a apply before the decision is recorded or a question shown.
+        if (event.kind === "decision" && run) {
+          if (!run.verdicts.length && (event.outcome === "go" || event.outcome === "admit"))
+            throw new Error(`A gate run cannot end in ${event.outcome} without a verdict`);
+          if (
+            run.verdicts.some(({ check, verdict }) =>
+              rulesOut(event.part, event.outcome, check, verdict),
+            )
           )
-        )
-          throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
+            throw new Error(`A gate run cannot end in ${event.outcome} over a blocking verdict`);
+        }
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
             this.approvalQuestions.delete(event.actionDigest);
@@ -1089,6 +1102,7 @@ export class AgentRuntime {
           const record = {
             agent: this.identity.actor,
             gate: event.part,
+            ...(gateRun !== undefined ? { gateRun } : {}),
             ...subject,
             rule,
             ...applied,
@@ -1131,16 +1145,6 @@ export class AgentRuntime {
           )
             publication.recorded = true;
         }
-        const gate =
-          event.kind === "message-in"
-            ? "inbound-gate"
-            : event.kind === "message-out"
-              ? "outbound-gate"
-              : event.part === "inbound-gate" || event.part === "outbound-gate"
-                ? event.part
-                : undefined;
-        const run = gate && gateRuns[gate];
-        const gateRun = event.kind === "message-out" ? run?.released : run?.id;
         if (run && event.kind === "check")
           run.verdicts.push({ check: event.check, verdict: event.verdict });
         if (run && event.kind === "decision") {

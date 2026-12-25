@@ -1,11 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { ServiceGate } from "../src/mechanisms/service-gate.js";
 import { TrustStore, type TrustStoreData } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { craftSigned } from "../src/scenarios/common.js";
+import { MemoryLedger } from "../src/store/ledger.js";
 import { outlineOf, type TraceEvent, type TraceEventInput } from "../src/trace/types.js";
 import { signCompact } from "../src/wire/jws-compact.js";
+import { paymentFixture } from "./helpers/payment.js";
 import { controlsFixture, principal } from "./helpers/runtime-controls.js";
 
 type Part = "inbound-gate" | "outbound-gate";
@@ -53,6 +57,11 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     ["outbound-gate", "go", "indeterminate"],
     ["outbound-gate", "go", "ask-more"],
     ["inbound-gate", "admit", "ask-principal"],
+    ["outbound-gate", "ask-principal", "fail"],
+    ["outbound-gate", "ask-principal", "ask-more"],
+    ["inbound-gate", "ask-principal", "fail"],
+    ["inbound-gate", "ask-principal", "ask-more"],
+    ["outbound-gate", "ask-more", "fail"],
   ] as const)("the %s cannot record %s over %s", async (part, outcome, blocking) => {
     const { sink, trace, ledger } = await sinkFixture();
     const before = ledger.entries().length;
@@ -65,6 +74,30 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     // Nothing says it went ahead, in the record or in the trace.
     expect(ledger.entries()).toHaveLength(recorded);
     expect(trace.events().some((e) => e.kind === "decision")).toBe(false);
+  });
+  it.each([
+    ["outbound-gate", "go"],
+    ["inbound-gate", "admit"],
+  ] as const)("does not record %s %s without checks", async (part, outcome) => {
+    const { sink, ledger } = await sinkFixture();
+    const before = ledger.head();
+    expect(() => sink.emit(decision(part, outcome))).toThrow(/without a verdict/);
+    expect(ledger.head()).toEqual(before);
+  });
+  it("asks for a missing payment reference without contradicting a failed check", async () => {
+    const f = await paymentFixture();
+    await f.pay(f.rt, "missing", 500, undefined, "urn:missing:reference");
+    expect(f.effects()).toBe(0);
+    const events = f.recorder.events();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        kind: "decision",
+        outcome: "ask-more",
+        reason: "structured-form-required",
+      }),
+    );
+    expect(gateRunProblems(events)).toEqual([]);
   });
   // Admit used to be refused over ask-principal only (R2).
   it.each([
@@ -108,6 +141,38 @@ describe("the runtime's own guard on a gate run (CORE-C-2)", () => {
     sink.emit(decision("outbound-gate", "go"));
     expect(trace.events().map((e) => e.gateRun)).toEqual([1, 1, 2, 2]);
     expect(gateRunProblems(trace.events())).toEqual([]);
+  });
+  it("never reuses the run that asked after reloading the ledger", async () => {
+    const f = await sinkFixture();
+    f.sink.emit(verdict("outbound-gate", "ask-principal"));
+    f.sink.emit(decision("outbound-gate", "ask-principal"));
+    await f.runtime.checkpoint();
+    const ledger = MemoryLedger.from(f.ledger.entries(), { expectedHead: f.ledger.head() });
+    const next = await f.make({ ledger });
+    const sink = next["outbound"]["deps"].gate.sink;
+    if (!sink) throw new Error("Missing sink");
+    sink.emit(verdict("outbound-gate", "pass"));
+    sink.emit(decision("outbound-gate", "go"));
+    const events = f.trace.events().filter((e) => e.part === "outbound-gate");
+    expect(gateRunProblems(events)).toEqual([]);
+    const ids = ledger
+      .entries()
+      .filter(({ record }) => record.gate === "outbound-gate")
+      .map(({ record }) => record.gateRun);
+    expect(ids).toEqual(events.map((event) => event.gateRun));
+    expect(new Set(ids).size).toBe(2);
+  });
+  it("does not reuse a service's run after its ledger is reopened", async () => {
+    const f = await controlsFixture();
+    const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+    const context = { identity: principal.actor, trust, now: () => f.now().toISOString() };
+    new ServiceGate({ ...context, ledger: f.ledger }).fail("bad-signature", "integrity");
+    const ledger = MemoryLedger.from(f.ledger.entries(), { expectedHead: f.ledger.head() });
+    new ServiceGate({ ...context, ledger }).fail("bad-signature", "integrity");
+    const ids = ledger.entries().map(({ record }) => record.gateRun);
+    expect(ids[0]).toEqual(ids[1]);
+    expect(ids[2]).toEqual(ids[3]);
+    expect(ids[0]).not.toEqual(ids[2]);
   });
   it("gives an evaluation that starts again its own run, and an unused run no number", async () => {
     const { sink, trace } = await sinkFixture();

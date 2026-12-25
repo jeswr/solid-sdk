@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readdirSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -72,6 +73,17 @@ const decide = (outcome: string, over: Partial<TraceEvent> = {}) =>
 const action = ["mandate", "recipient", "disclosure", "data-terms", "limits-approval"];
 
 describe("the rules for a gate run", () => {
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.MAX_SAFE_INTEGER + 1,
+  ])("rejects the invalid run number %s", (gateRun) => {
+    expect(
+      gateRunProblems([out("mandate", "pass", gateRun), decide("go", { gateRun })]),
+    ).not.toEqual([]);
+  });
   it("accepts both stages of an action, a settlement check, and two runs side by side", () => {
     expect(
       gateRunProblems([

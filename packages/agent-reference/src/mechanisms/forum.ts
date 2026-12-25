@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
@@ -23,6 +24,8 @@ import type { TraceEventInput } from "../trace/types.js";
 import { verifyRecordedMessage } from "../wire/recorded-message.js";
 import { verifiedImplementationRecord } from "./implementation-record.js";
 import type { SigningKey } from "./jws.js";
+import { verifiesRun } from "./recorded-run.js";
+import { nextServiceRun } from "./service-gate.js";
 import {
   representationSchema,
   type StatementCheck,
@@ -216,7 +219,6 @@ function recordStatements(verified: Verified, messages: readonly AnyMessage[]) {
 }
 export class LocalForum {
   readonly identity: string;
-  private gateRun = 0;
   constructor(
     private readonly options: {
       identity: string;
@@ -556,6 +558,8 @@ export class LocalForum {
       return key?.subject === segment.actor && key.party === segment.party ? key : undefined;
     };
     const checks = new Set<string>();
+    const byGate = new Map<unknown, LedgerEntry["record"][]>();
+    const closed = new Set<string>();
     for (const item of segment.entries) {
       if (
         item.entry.record?.producer === "core" &&
@@ -606,20 +610,26 @@ export class LocalForum {
             sequence: item.entry.seq,
           },
         };
-      if (item.entry.record?.type === "gate-check") checks.add(digestOf(item.entry.record));
+      const record = item.entry.record;
+      if (record?.type === "gate-check") {
+        checks.add(digestOf(record));
+        const rows = byGate.get(record.gate) ?? [];
+        rows.push(record);
+        byGate.set(record.gate, rows);
+      }
       if (
-        item.entry.record?.type === "gate-decision" &&
-        (!Array.isArray(item.entry.record.checks) ||
-          item.entry.record.checks.length === 0 ||
-          !(item.entry.record.checks as unknown[]).every(
-            (c) => typeof c === "string" && checks.has(c),
-          ))
+        record?.type === "gate-decision" &&
+        (!verifiesRun(record, byGate.get(record.gate) ?? [], closed, segment.actor) ||
+          !Array.isArray(record.checks) ||
+          record.checks.length === 0 ||
+          !record.checks.every((c) => typeof c === "string" && checks.has(c)))
       )
         return {
           ok: false,
           reason: "record-unavailable",
           point: { problem: "decision-check-missing", sequence: item.entry.seq },
         };
+      if (record?.type === "gate-decision") byGate.delete(record.gate);
     }
     const messages: AnyMessage[] = [];
     const messageEntries = new Map<string, LedgerEntry>();
@@ -741,7 +751,7 @@ export class LocalForum {
     };
   }
   async submit(jws: string) {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const check = await verifyStatement(jws, {
       trust: this.options.trust,
       typ: "awp-forum-claim+jws",
@@ -827,7 +837,7 @@ export class LocalForum {
     return { ok: true, case: c.id, request: c.request };
   }
   async answer(jws: string) {
-    const gateRun = ++this.gateRun;
+    const gateRun = nextServiceRun(this.options.ledger);
     const check = await verifyStatement(jws, {
       trust: this.options.trust,
       typ: "awp-forum-answer+jws",
@@ -1191,7 +1201,7 @@ export class LocalForum {
   async audit() {
     for (const c of Object.values(this.cases()))
       if (!c.decision && Date.parse(this.options.now()) > Date.parse(c.deadline)) {
-        const gateRun = ++this.gateRun;
+        const gateRun = nextServiceRun(this.options.ledger);
         this.check(gateRun, "fitness", "record-unavailable");
         await this.missingResponse(gateRun, c, "record-unavailable", {
           problem: "party-did-not-answer",

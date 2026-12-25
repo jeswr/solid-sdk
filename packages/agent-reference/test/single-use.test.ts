@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
@@ -90,6 +91,14 @@ async function fixture(store: StateStore = new MemoryStateStore()) {
     },
   };
 }
+it("keeps separate runs for two registers writing the same ledger", async () => {
+  const f = await fixture();
+  const sink = runs.sink();
+  const a = new LocalSingleUseRegister({ ...f.options, sink });
+  const b = new LocalSingleUseRegister({ ...f.options, sink });
+  expect((await a.request(await f.request())).ok).toBe(true);
+  expect((await b.request(await f.request())).ok).toBe(false);
+});
 it("makes exactly one concurrent redemption succeed, including through separate instances sharing a store", async () => {
   const f = await fixture();
   const other = new LocalSingleUseRegister({ ...f.options, sink: runs.sink() });
