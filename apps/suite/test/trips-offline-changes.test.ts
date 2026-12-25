@@ -373,6 +373,120 @@ describe("saving the changes once the pod answers", () => {
     expect((await t.back()).failed).toHaveLength(1);
     expect(queued(t.kept.read())).toHaveLength(1);
   });
+  it("takes deletions back on the device, and deletes for good only what stays deleted", async () => {
+    const t = await away();
+    const casa = t.booking("Casa Azul", t.id) as Reservation;
+    const undo = t.offline.removeBooking(casa.id, t.id);
+    await t.idle();
+    expect(queued(t.kept.read()).map(({ label }) => label)).toEqual([
+      "Remove the booking “Casa Azul”",
+    ]);
+    undo();
+    await t.idle();
+    expect(memory.size).toBe(0);
+    const back = t.offline.removeTrip(t.id);
+    await t.idle();
+    expect(queued(t.kept.read())[0]?.label).toBe("Delete the trip “Lisbon”");
+    back();
+    await t.idle();
+    expect(memory.size).toBe(0);
+    t.offline.removeBooking(casa.id, t.id);
+    await t.idle();
+    expect(await t.back()).toEqual(nothing);
+    expect(t.trip(t.id).reservations).toEqual([]);
+    expect(t.state.getSnapshot().reservations.some(({ id }) => id === casa.id)).toBe(false);
+  });
+  it("says so when the device can't keep a change", async () => {
+    const told = vi.fn();
+    const state = createTripsState(offlineStore(ROOT, base, () => false), base, told);
+    state.edit(porto.id, { name: "Oporto" });
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(state.getSnapshot().trips[0]?.name).toBe("Porto");
+  });
+  it("never deletes a booking whose move to another trip couldn't be saved", async () => {
+    for (const gone of [true, false]) {
+      memory.clear();
+      const t = await away();
+      const other = await t.make("Braga", []);
+      const casa = t.booking("Casa Azul", t.id) as Reservation;
+      const { trips, reservations } = t.state.getSnapshot();
+      const reserved = (id: string) => (id === t.id ? [] : [casa.id]);
+      t.kept.add(
+        { trips, reservations },
+        {
+          trips: trips.map((trip) =>
+            trip.id === t.id || trip.id === other
+              ? { ...trip, reservations: reserved(trip.id) }
+              : trip,
+          ),
+          reservations,
+        },
+      );
+      if (gone) {
+        t.state.removeTrip(other);
+        await t.settle();
+      } else
+        t.wire.refuse = (method) =>
+          method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+      const result = await t.back();
+      expect([result.gone.length, result.failed.length]).toEqual(gone ? [1, 0] : [0, 2]);
+      expect(t.booking("Casa Azul", t.id)?.id).toBe(casa.id);
+      expect(memory.size).toBe(gone ? 0 : 1);
+    }
+  });
+  it("leaves notes that were written somewhere else while these were on their way", async () => {
+    const t = await away();
+    const [op] = differences(
+      { trips: [t.trip(t.id)], reservations: [] },
+      { trips: [{ ...t.trip(t.id), notes: "Mine" }], reservations: [] },
+    );
+    t.state.editWords(t.id, (now) => ({ ...now, notes: "Theirs" }));
+    await t.settle();
+    expect(await send([op as NonNullable<typeof op>], t.state, never)).toBe(false);
+    expect(t.trip(t.id).notes).toBe("Theirs");
+  });
+  it("follows a new trip and booking to the addresses the pod chose for them", async () => {
+    const t = await away();
+    t.wire.refuse = (method, url) =>
+      method === "PUT" && /mine/.test(url) ? new Response(null, { status: 409 }) : undefined;
+    const root = t.store.base;
+    const { trips, reservations } = t.state.getSnapshot();
+    const item: Reservation = { ...dinner, id: `${root}reservations/mine.ttl#it` };
+    const made = { ...lisbon, id: `${root}mine.ttl#it`, name: "Evora", reservations: [item.id] };
+    t.kept.add(
+      { trips, reservations },
+      { trips: [...trips, made], reservations: [...reservations, item] },
+    );
+    expect(await t.back()).toEqual(nothing);
+    const evora = t.state.getSnapshot().trips.filter(({ name }) => name === "Evora");
+    expect(evora).toHaveLength(1);
+    expect(evora[0]?.id).not.toBe(made.id);
+    expect(evora[0]?.reservations).toHaveLength(1);
+    expect(memory.size).toBe(0);
+  });
+  it("takes up a new trip an earlier try saved at another address", async () => {
+    const t = await away();
+    const { trips, reservations } = t.state.getSnapshot();
+    const created = "2026-12-01T10:00:00.000Z";
+    const made = { ...lisbon, id: `${t.store.base}mine.ttl#it`, name: "Evora", created };
+    t.kept.add({ trips, reservations }, { trips: [...trips, made], reservations });
+    t.state.add({ ...made, id: "pending:first" });
+    await t.settle();
+    expect(await t.back()).toEqual(nothing);
+    expect(t.state.getSnapshot().trips.filter(({ name }) => name === "Evora")).toHaveLength(1);
+    expect(memory.size).toBe(0);
+  });
+  it("stops where it is when Trips closes, and keeps the rest", async () => {
+    const t = await away();
+    t.offline.edit(t.id, { name: "Mine" });
+    t.offline.addBooking(t.id, dinner);
+    await t.idle();
+    const closing = new AbortController();
+    const replayed = replay(t.kept, t.state, closing.signal);
+    closing.abort();
+    expect(await replayed).toEqual(nothing);
+    expect(queued(t.kept.read())).toHaveLength(2);
+  });
   it("recognises a new record that was saved at another address", () => {
     const made = { ...porto, id: at("server"), created: "2027-01-01T10:00:00.000Z" };
     const op = { kind: "new trip", id: at("mine"), trip: { ...made, id: at("mine") } } as const;

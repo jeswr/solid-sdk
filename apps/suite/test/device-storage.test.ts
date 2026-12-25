@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tripChangesKey } from "../src/apps/trips/lib/data/offline-key";
 import { calendarCacheKey } from "../src/apps/calendar/state/offline-cache";
 import { contactsCacheKey } from "../src/apps/contacts/state/offline-cache";
 import { readTodayCopy, saveTodayCopy } from "../src/apps/home/state/today-copy";
@@ -371,6 +372,12 @@ describe("purging and counting", () => {
     expect(countUnsavedKeys([alice.webId], localStorage).formAnswers).toBe(1);
     purgeDeviceKeys(alice, [], [localStorage]);
     expect(localStorage.getItem(answers(alice.webId))).not.toBeNull();
+    // Changes to trips made offline wait too, and go only when they are discarded.
+    const trips = tripChangesKey(alice.webId, alice.storageUrl);
+    localStorage.setItem(trips, JSON.stringify({ waiting: ["a", "b"] }));
+    expect(countUnsavedKeys([alice.webId], localStorage).trips).toBe(2);
+    purgeDeviceKeys(alice, [], [localStorage]);
+    expect(localStorage.getItem(trips)).not.toBeNull();
     // The names of other people's spreadsheets go with the unsent edits they were kept for.
     localStorage.setItem(`suite.sheets.opened.v1:${alice.webId}`, "[]");
     discardUnsavedKeys(alice.webId, localStorage);
