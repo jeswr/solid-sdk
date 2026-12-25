@@ -217,33 +217,6 @@ test("deleting never says the contact can't be found, and focus stays on the pag
   await expect(page.getByRole("heading", { name: "All contacts", exact: true })).toBeFocused();
 });
 
-test("sharing hands over the person's details, not your notes about them", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.assign(navigator, {
-      canShare: () => true,
-      share: async ({ files, title }: { files: File[]; title: string }) => {
-        const text = await files[0]?.text();
-        Object.assign(window, { shared: { title, name: files[0]?.name, text } });
-      },
-    });
-  });
-  await openContacts(page);
-  await contactRow(page, "Bob Meadow").press("Enter");
-  await expect(card(page).getByText(/^Met at the community garden/)).toBeVisible();
-  await card(page)
-    .getByRole("button", { name: /^More for / })
-    .click();
-  await page.getByRole("menuitem", { name: "Share", exact: true }).click();
-  const shared = await page.waitForFunction(
-    () => (window as unknown as { shared?: { title: string; name: string; text: string } }).shared,
-  );
-  const { title, name, text } = (await shared.jsonValue()) as Record<string, string>;
-  expect([title, name]).toEqual(["Bob Meadow", "contact.vcf"]);
-  expect(text).toContain("bob.meadow@example.org");
-  expect(text).not.toContain("community garden");
-  expect(text).not.toContain("CATEGORIES");
-});
-
 // Only Permissions could answer "what do I share with Bob?", and his contact page didn't say so.
 test("a contact's page leads to what is shared with them", async ({ page }) => {
   await openContacts(page);

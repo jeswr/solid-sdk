@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { toast } from "@jeswr/suite-ui";
+import { saveBlob } from "@/lib/native/save-file";
 import { exportContacts } from "../lib/import-export";
 import type { ContactData, ContactGroupData, Snapshot } from "../lib/model";
 
@@ -36,27 +37,33 @@ export function downloadContacts(
   }
 }
 
-/** The card to give away: what reaches the person, not your notes, labels or their birthday. */
-function sharedCard({ data }: Snapshot<ContactData>): File {
-  const { note: _note, birthday: _day, birthdayMonthDay: _monthDay, photo: _photo, ...card } = data;
-  return new File([exportContacts([{ ...card, labels: [] }])], "contact.vcf", {
-    type: "text/vcard",
-  });
-}
+const vcardFile = (contact: ContactData) =>
+  new File([exportContacts([contact])], "contact.vcf", { type: "text/vcard" });
+
 /** Whether this device can hand a contact to another app or person. */
-export function canShareContact(person: Snapshot<ContactData>): boolean {
+export function canShareContact(contact: ContactData): boolean {
   try {
-    return navigator.canShare?.({ files: [sharedCard(person)] }) === true;
+    return navigator.canShare?.({ files: [vcardFile(contact)] }) === true;
   } catch {
     return false;
   }
 }
-export async function shareContact(person: Snapshot<ContactData>): Promise<void> {
+/** Hands over a contact, exactly as it is given, to another app. */
+export async function shareContact(contact: ContactData): Promise<void> {
   try {
-    await navigator.share({ files: [sharedCard(person)], title: person.data.name });
+    await navigator.share({ files: [vcardFile(contact)], title: contact.name });
   } catch (error) {
     // Closing the share sheet is not a failure.
     if ((error as Error).name !== "AbortError")
-      toast.error("Could not share this contact. Export it instead.");
+      toast.error("Could not share this contact. Save the file instead.");
+  }
+}
+/** Saves a contact, exactly as it is given, as a file. */
+export async function saveContact(contact: ContactData): Promise<void> {
+  try {
+    const file = vcardFile(contact);
+    if (await saveBlob(file, file.name, file.type)) toast("Saved contact.vcf");
+  } catch {
+    toast.error("Could not save this contact. Please try again.");
   }
 }

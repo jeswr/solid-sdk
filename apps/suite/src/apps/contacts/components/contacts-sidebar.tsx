@@ -23,6 +23,7 @@ import {
   Merge,
   Pencil,
   Plus,
+  QrCode,
   Star,
   Tag,
   Trash2,
@@ -44,6 +45,7 @@ import { composeGroup, encodeContactRef } from "../state/data";
 import { frequentContacts } from "../state/usage";
 import { useUsage } from "../state/use-usage";
 import { downloadContacts } from "./contact-export";
+import { ShareMine } from "./contact-share";
 import { LabelDialog } from "./label-dialog";
 
 const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
@@ -87,6 +89,7 @@ export function ContactsSidebar() {
   const router = useRouter();
   /** The label being named; a new one has no identifier. */
   const [editing, setEditing] = useState<{ id?: string; name: string }>();
+  const [sharing, setSharing] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string; name: string; href: string }>();
   // How many of the listed contacts each view holds, counted once per change to the contacts.
   const ids = useMemo(() => new Set(data.people.map((p) => `${p.url}#this`)), [data.people]);
@@ -204,6 +207,10 @@ export function ContactsSidebar() {
         </nav>
       </div>
       <nav className="con-sidebar-bottom" aria-label="Address book tools">
+        <button type="button" className="con-nav-link" onClick={() => setSharing(true)}>
+          <QrCode size={18} aria-hidden="true" />
+          <span>My QR code</span>
+        </button>
         {link(
           "/contacts/duplicates",
           "Merge duplicates",
@@ -227,6 +234,13 @@ export function ContactsSidebar() {
           data.trash.length,
         )}
       </nav>
+      {sharing && (
+        <ShareMine
+          people={data.people}
+          loading={status === "loading"}
+          onClose={() => setSharing(false)}
+        />
+      )}
       {editing && (
         <LabelDialog
           title={editing.id ? "Rename label" : "New label"}

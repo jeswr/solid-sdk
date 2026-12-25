@@ -1,0 +1,128 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.con-share {
+  max-width: min(calc(100% - 2rem), 720px);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  /* Long addresses wrap instead of widening the dialog. */
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.con-share:focus {
+  outline: none;
+}
+.con-share h2 {
+  margin: 0;
+  padding-inline-end: 44px;
+}
+.con-share-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.con-share-code {
+  min-width: 0;
+}
+.con-share-code svg {
+  display: block;
+  /* The whole code fits on the screen, on its side too: a camera needs all of it. */
+  width: min(100%, 320px, 80dvh);
+  height: auto;
+  margin-inline: auto;
+  border-radius: 8px;
+}
+.con-share-code p {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.con-share-code .con-share-problem {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: start;
+  font-size: 14px;
+  color: var(--foreground);
+}
+.con-share-choices {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.con-share-choices legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.con-share-choices > p {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.con-share-choices label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.con-share-choices label:hover {
+  background: var(--surface-2);
+}
+.con-share-choices input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.con-share-choices label:has(:focus-visible) {
+  outline: 2px solid var(--app-contacts);
+  outline-offset: -2px;
+}
+.con-share-value,
+.con-share-kind {
+  display: block;
+}
+.con-share-value {
+  white-space: pre-line;
+}
+.con-share-kind {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.con-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.con-share-actions > button {
+  min-height: 44px;
+}
+@media (max-width: 639px) {
+  .con-share {
+    padding: 16px;
+  }
+  .con-share-actions > button {
+    flex: 1;
+  }
+}
+@media (min-width: 640px) {
+  .con-share-body {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+    gap: 24px;
+    align-items: start;
+  }
+  /* First to be read, and at the side where there is room. */
+  .con-share-code {
+    grid-area: 1 / 2;
+  }
+  .con-share-choices {
+    grid-area: 1 / 1;
+  }
+}

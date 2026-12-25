@@ -1,0 +1,95 @@
+// AUTHORED-BY Claude Opus 5.6
+import { Buffer } from "node:buffer";
+import { expect, type Page } from "@playwright/test";
+import { accessible, contactRow, openContacts, searchContacts, test } from "./helpers";
+
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+const box = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const card = (page: Page) => page.getByRole("region", { name: "Contact details", exact: true });
+
+for (const width of [390, 1280]) {
+  test(`a new contact is filled in from their public profile at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const asked: string[] = [];
+    await page.route("https://robin.example/**", (route) => {
+      const url = route.request().url();
+      asked.push(url);
+      const headers = { "access-control-allow-origin": "*" };
+      return url.endsWith(".png")
+        ? route.fulfill({ contentType: "image/png", headers, body: PIXEL })
+        : route.fulfill({
+            contentType: "text/turtle",
+            headers,
+            body: `@prefix v: <http://www.w3.org/2006/vcard/ns#>.
+              <https://robin.example/card#me> <http://xmlns.com/foaf/0.1/name> "Robin Vale";
+                v:organization-name "Vale Pottery"; v:hasEmail <mailto:robin@vale.example>;
+                v:url <https://vale.example/>; v:hasPhoto <https://robin.example/robin.png>.`,
+          });
+    });
+    await page.goto("/contacts/new");
+    await box(page, "Organisation").fill("My own words");
+    await box(page, "Solid account").fill("https://robin.example/card#me");
+    await expect(button(page, "Fill in from their profile")).toBeVisible();
+    expect(asked).toEqual([]);
+    await button(page, "Fill in from their profile").click();
+    await expect(
+      page.getByText(
+        "Filled in name, email, website and photo from robin.example. Check it, then save.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(button(page, "Fill in from their profile")).toBeFocused();
+    await expect(box(page, "Full name")).toHaveValue("Robin Vale");
+    await expect(box(page, "Organisation")).toHaveValue("My own words");
+    await expect(box(page, "Email 1")).toHaveValue("robin@vale.example");
+    await expect(box(page, "Website 1")).toHaveValue("https://vale.example/");
+    await expect(page.locator(".con-photo img")).toHaveAttribute("src", /^blob:/);
+    await accessible(page);
+    await button(page, "Save contact").click();
+    await expect(
+      card(page).getByRole("heading", { name: "Robin Vale", exact: true }),
+    ).toBeVisible();
+    await expect(card(page).getByRole("link", { name: /robin@vale\.example/ })).toBeVisible();
+  });
+
+  test(`a contact's card adds what their profile says at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openContacts(page);
+    await searchContacts(page, "Bob Meadow");
+    await contactRow(page, "Bob Meadow").click();
+    await expect(page.getByRole("link", { name: "Add these to the contact" })).toBeHidden();
+    await button(page, "Show Bob Meadow's profile details").click();
+    await page.getByRole("link", { name: "Add these to the contact", exact: true }).click();
+    await expect(
+      page.getByText(/^Filled in .+ from bob\.demo\.pod\. Check it, then save\.$/),
+    ).toBeVisible();
+    await expect(box(page, "Email 2")).toHaveValue("bob@meadow.example");
+    // What the contact had stays.
+    await expect(box(page, "Full name")).toHaveValue("Bob Meadow");
+    await expect(box(page, "Email 1")).toHaveValue("bob.meadow@example.org");
+    await accessible(page);
+    await button(page, "Save contact").click();
+    await expect(card(page).getByRole("link", { name: /bob@meadow\.example/ })).toBeVisible();
+    await button(page, "Show Bob Meadow's profile details").click();
+    await expect(
+      card(page).getByRole("region", { name: "Public profile of Bob Meadow", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add these to the contact" })).toBeHidden();
+  });
+}
+
+test("a profile that can't be read says so, and nothing changes", async ({ page }) => {
+  await page.route("https://robin.example/**", (route) =>
+    route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" } }),
+  );
+  await page.goto("/contacts/new?name=Robin&webid=https%3A%2F%2Frobin.example%2Fcard%23me");
+  await button(page, "Fill in from their profile").click();
+  await expect(
+    page.getByText("No public profile could be read at robin.example.", { exact: true }),
+  ).toBeVisible();
+  await expect(box(page, "Full name")).toHaveValue("Robin");
+});

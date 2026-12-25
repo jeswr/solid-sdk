@@ -36,7 +36,6 @@ import {
   contactFormSchemaFor,
   emptyAddress,
   emptyPoint,
-  phoneRegion,
   phoneToStore,
 } from "../lib/form-schema";
 import { duplicateContacts } from "../lib/import-export";
@@ -44,6 +43,7 @@ import type { ContactData, Snapshot } from "../lib/model";
 import { isStoredPhoto } from "../lib/model/photo";
 import type { PhoneRegion } from "../lib/phone";
 import { firstTypes, newTypes, type PointField } from "../lib/points";
+import { profileAdditions } from "../lib/profile-contact";
 import { useContact, useContactMutations } from "../state/contacts-context";
 import { EditConflictError } from "../state/controller";
 import {
@@ -54,18 +54,31 @@ import {
   displayAddress,
   displayPhone,
   encodeContactRef,
-  homeCountry,
 } from "../state/data";
+import { clearScanned, scanned } from "../state/scanned";
 import { BirthdayField } from "./birthday-field";
 import { ContactLoadError } from "./contact-load-error";
 import { pointsText } from "./contact-merge";
 import { ContactPhotoField } from "./contact-photo-field";
+import { ownRegion, ProfileFill } from "./contact-profile";
 import { NewLabelField } from "./new-label-field";
 import { PointKindSelect } from "./point-kind";
 
 export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
   const params = useSearchParams();
+  // A contact read from a code starts the form. It is kept until the form is left for good.
+  const [handed] = useState(() => (contactRef ? undefined : scanned()));
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    // React's rehearsal of effects in development comes straight back.
+    clearTimeout(leaving.current);
+    return () => {
+      leaving.current = setTimeout(() => {
+        if (handed && scanned() === handed) clearScanned();
+      });
+    };
+  }, [handed]);
   // Once a form is open it stays, with what was typed, whatever a later refresh brings.
   const open = useRef<{ ref: string | undefined; bookUrl: string; person?: Person }>(undefined);
   const shown = open.current?.ref === contactRef ? open.current : undefined;
@@ -89,18 +102,20 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const webId = given("webid");
   const prefill: ContactData | undefined = contactRef
     ? undefined
-    : {
+    : (handed ?? {
         name: given("name"),
         // The link doesn't say what the address is for.
         ...(email ? { emails: [email], emailTypes: {} } : {}),
         ...(webId ? { webId } : {}),
-      };
+      });
   return (
     <ContactDraft
       key={person?.url ?? JSON.stringify(prefill)}
       bookUrl={bookUrl}
       person={person}
       prefill={prefill}
+      unsaved={handed !== undefined}
+      fill={contactRef !== undefined && params.get("fill") === "profile"}
       deleted={!!person && !state.contact && state.status === "ready"}
     />
   );
@@ -170,11 +185,17 @@ function ContactDraft({
   bookUrl,
   person,
   prefill,
+  unsaved,
+  fill,
   deleted,
 }: {
   bookUrl: string;
   person: Person | undefined;
   prefill: ContactData | undefined;
+  /** It starts with details that are nowhere else yet. */
+  unsaved: boolean;
+  /** Opened to add what their public profile says. */
+  fill: boolean;
   /** Deleted, here or elsewhere, since the form opened. */
   deleted: boolean;
 }) {
@@ -197,12 +218,7 @@ function ContactDraft({
   const moved = useRef(new Set<Edited>());
   // A new contact that is saved: saving again changes it.
   const added = useRef(false);
-  const [region] = useState(() =>
-    phoneRegion(
-      homeCountry(navigator.language),
-      new Intl.DateTimeFormat().resolvedOptions().timeZone,
-    ),
-  );
+  const [region] = useState(ownRegion);
   const [held, setHeld] = useState(() => (person ? [defaults] : []));
   const { phone: phoneOptions, schema } = useMemo(() => formRules(region, held), [region, held]);
   const form = useForm<ContactFormValues>({
@@ -318,7 +334,7 @@ function ContactDraft({
   };
   const title = person ? "Edit contact" : "New contact";
   const destination = person ? `/contacts/c/${encodeContactRef(bookUrl, person.url)}` : "/contacts";
-  const dirty = form.formState.isDirty || picture !== undefined || newLabels.length > 0;
+  const dirty = unsaved || form.formState.isDirty || picture !== undefined || newLabels.length > 0;
   const errors = form.formState.errors;
   const values = form.watch();
   const validation = schema.safeParse(values);
@@ -445,6 +461,41 @@ function ContactDraft({
       form.setValue(field, latest[field], { shouldDirty: true });
     }
   };
+  /** Adds what their profile says to what is filled in by now, leaving the focus where it is. */
+  const addDetails = (details: ContactData) => {
+    const options = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
+    const additions = profileAdditions(
+      form.getValues(),
+      details,
+      phoneOptions,
+      latestPicture.current !== undefined,
+    );
+    const { fields, rows } = additions;
+    for (const field of ["name", "organization", "jobTitle", "birthday"] as const)
+      if (fields[field]) form.setValue(field, fields[field], options);
+    for (const { index, row } of rows.emails.blanks) form.setValue(`emails.${index}`, row, options);
+    for (const { index, row } of rows.phones.blanks) form.setValue(`phones.${index}`, row, options);
+    for (const { index, row } of rows.addresses.blanks)
+      form.setValue(`addresses.${index}`, row, options);
+    for (const { index, row } of rows.websites.blanks)
+      form.setValue(`websites.${index}`, row, options);
+    const stay = { shouldFocus: false };
+    if (rows.emails.rest.length) emails.append([...rows.emails.rest], stay);
+    if (rows.phones.rest.length) phones.append([...rows.phones.rest], stay);
+    if (rows.addresses.rest.length) addresses.append([...rows.addresses.rest], stay);
+    if (rows.websites.rest.length) websites.append([...rows.websites.rest], stay);
+    return additions;
+  };
+  const addPicture = (found: Blob | string) => {
+    if (latestPicture.current || form.getValues("photo").trim() || submitting.current) return false;
+    if (typeof found !== "string") choosePicture(found);
+    else
+      form.setValue("photo", found, {
+        shouldDirty: true,
+        shouldValidate: form.formState.isSubmitted,
+      });
+    return true;
+  };
   const input = (
     name:
       | "name"
@@ -526,6 +577,20 @@ function ContactDraft({
           {input("name", "Full name")}
           {input("organization", "Organisation")}
           {input("jobTitle", "Job title")}
+          {input(
+            "webId",
+            "Solid account",
+            "url",
+            "Their account address, starting with https://. Used to message them and share with them.",
+          )}
+          {accountTaken && (
+            <p className="con-duplicate">
+              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
+                {accountTaken.data.name} already has this account
+              </Link>
+            </p>
+          )}
+          <ProfileFill account={account} once={fill} onFound={addDetails} onPicture={addPicture} />
           <ContactPhotoField
             picture={picture}
             photo={values.photo}
@@ -768,19 +833,6 @@ function ContactDraft({
               Add website
             </Button>
           </fieldset>
-          {input(
-            "webId",
-            "Solid account",
-            "url",
-            "Their account address, starting with https://. Used to message them and share with them.",
-          )}
-          {accountTaken && (
-            <p className="con-duplicate">
-              <Link href={`/contacts/c/${encodeContactRef(bookUrl, accountTaken.url)}`}>
-                {accountTaken.data.name} already has this account
-              </Link>
-            </p>
-          )}
           <div className="con-field">
             <label htmlFor="con-note">Note</label>
             <Textarea id="con-note" {...form.register("note")} />

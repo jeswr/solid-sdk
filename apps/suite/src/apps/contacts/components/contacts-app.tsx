@@ -107,7 +107,8 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const state = useAddressBook();
   const match = /^\/contacts\/c\/([^/]+)$/.exec(pathname);
   const ref = match?.[1];
-  const formRoute = pathname === "/contacts/new" || /^\/contacts\/c\/[^/]+\/edit$/.test(pathname);
+  const adding = pathname === "/contacts/new" || pathname === "/contacts/scan";
+  const formRoute = adding || /^\/contacts\/c\/[^/]+\/edit$/.test(pathname);
   const [wide, setWide] = useState(false);
   const returnPath = useRef("/contacts");
   const openedId = useRef<string | null>(null);
@@ -200,7 +201,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     pathname === "/contacts/frequent" ||
     pathname.startsWith("/contacts/label/");
   if (listRoute) returnPath.current = pathname + (params.toString() ? `?${params.toString()}` : "");
-  if (pathname === "/contacts/new") returnPath.current = "/contacts";
+  if (adding) returnPath.current = "/contacts";
   const basePath: string =
     ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another view is the trigger.

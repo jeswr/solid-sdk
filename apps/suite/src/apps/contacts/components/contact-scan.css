@@ -1,0 +1,74 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.con-scan {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.con-scan p {
+  overflow-wrap: anywhere;
+}
+/* The Wallet's camera, which its own styles don't reach here. */
+.con-scan .wallet-scanner {
+  display: grid;
+  gap: var(--space-3);
+}
+.con-scan .wallet-scanner video {
+  width: 100%;
+  max-height: 45dvh;
+  border-radius: var(--radius-lg);
+  background: black;
+  object-fit: contain;
+}
+.con-scan-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.con-scan-photo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 500;
+  cursor: pointer;
+}
+.con-scan-photo:hover {
+  background: var(--surface-2);
+}
+.con-scan-photo:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.con-scan-photo[data-busy] {
+  opacity: 0.6;
+}
+.con-scan-photo input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.con-scan [role="alert"],
+.con-scan-known {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.con-scan-known {
+  display: grid;
+  gap: var(--space-3);
+}
+.con-scan-known h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.con-scan-known li a {
+  display: block;
+  padding-block: var(--space-2);
+  text-decoration: underline;
+}

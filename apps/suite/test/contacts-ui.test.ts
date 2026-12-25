@@ -689,13 +689,15 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await fill(form.querySelector('[name="name"]') as HTMLInputElement, "Draft");
     const email = form.querySelector('[name="emails.0.value"]') as HTMLInputElement;
     await fill(email, "broken");
-    await fill(form.querySelector('[name="webId"]') as HTMLInputElement, "http://example.org/me");
+    // The account comes before the emails, next to the button that fills in the rest from it.
+    const account = form.querySelector('[name="webId"]') as HTMLInputElement;
+    await fill(account, "http://example.org/me");
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await settle(() => {
       expect(form.querySelector(".con-form-summary")?.textContent).toBe("2 fields need attention");
-      expect(document.activeElement).toBe(email);
+      expect(document.activeElement).toBe(account);
       expect(form.querySelectorAll('[role="alert"]')).toHaveLength(2);
     });
     await fill(email, "mira.quill@example.org");

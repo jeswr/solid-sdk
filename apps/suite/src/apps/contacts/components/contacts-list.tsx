@@ -123,6 +123,9 @@ export function ContactAvatar({
     </Avatar>
   );
 }
+/** What the person does and where, on one line. */
+const work = ({ jobTitle, organization }: ListContact) =>
+  [jobTitle, organization].filter(Boolean).join(", ");
 const REASONS: Partial<Record<HighlightField, string>> = {
   emails: "Email",
   phones: "Phone",
@@ -343,6 +346,24 @@ export function ContactsList({
       minSize: 120,
       sortable: false,
       render: (c) => high(c, "phones", c.phones?.[0] ?? ""),
+    },
+    {
+      id: "work",
+      header: "Job title and organisation",
+      accessor: work,
+      size: 200,
+      minSize: 120,
+      sortable: false,
+      render: (c) => {
+        const { jobTitle, organization } = c;
+        return (
+          <span className="con-work" title={work(c)}>
+            {jobTitle && high(c, "jobTitle", jobTitle)}
+            {jobTitle && organization && ", "}
+            {organization && high(c, "organization", organization)}
+          </span>
+        );
+      },
     },
     {
       id: "labels",
