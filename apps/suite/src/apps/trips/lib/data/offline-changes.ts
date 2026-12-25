@@ -366,9 +366,17 @@ export function keptChanges(device: Device, key: string) {
       return write({ ...changes, creating: [...others, trip] });
     },
     /** The pod has this change, or the person let it go. */
-    settle(op: Operation): void {
+    settle(op: Operation, decision: "sent" | "declined" = "sent"): void {
       const kept = read();
-      if (kept) write({ ...kept, base: apply(kept.base, op) });
+      if (!kept) return;
+      let base = apply(kept.base, op);
+      if (decision === "declined" && op.kind === "put") {
+        // Declining a move also declines the removal from the original trip. Record
+        // both decisions together, so a reopen can never send the removal alone.
+        for (const other of differences(kept.base, kept.now))
+          if (other.kind === "take off" && other.item.id === op.item.id) base = apply(base, other);
+      }
+      write({ ...kept, base });
     },
     /** A new record was saved at another address than it was given here. */
     readdress(from: string, to: string): void {
@@ -635,8 +643,13 @@ export async function replay(
     const moved = (list: Operation[]) =>
       op.kind === "take off" &&
       list.some((other) => other.kind === "put" && other.item.id === op.item.id);
-    if (moved(result.failed) || moved(result.wider ?? []) || moved(result.both)) {
+    if (moved(result.failed)) {
       pass(result.failed, op);
+      continue;
+    }
+    if (moved(result.wider ?? [])) {
+      // One choice for the whole move. It isn't a failed request.
+      passed.add(keyOf(op));
       continue;
     }
     const stands = moved(result.gone) ? "done" : standing(op, base, latest);

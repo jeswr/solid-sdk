@@ -36,9 +36,11 @@ export function tellReplayed(
   }
   for (const op of [...both, ...wider]) {
     const what = aboutOf(op, state.getSnapshot());
-    const settle = () => {
-      changes.settle(op);
+    const settle = (decision: "sent" | "declined") => {
+      changes.settle(op, decision);
       report();
+      // After the destination accepts a move, finish it against the latest trips.
+      if (decision === "sent" && op.kind === "put" && changes.read()) retry();
     };
     const id = toast.error(
       wider.includes(op)
@@ -51,11 +53,11 @@ export function tellReplayed(
           label: op.kind === "delete trip" || op.kind === "take off" ? "Delete anyway" : "Use mine",
           onClick: () =>
             void send([op], state, signal, true).then((saved) => {
-              if (saved) settle();
+              if (saved) settle("sent");
               else if (!signal.aborted) retry();
             }),
         },
-        cancel: { label: "Keep theirs", onClick: settle },
+        cancel: { label: "Keep theirs", onClick: () => settle("declined") },
       },
     );
     signal.addEventListener("abort", () => toast.dismiss(id), { once: true });

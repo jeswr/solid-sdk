@@ -19,8 +19,12 @@ import {
   standing,
 } from "../src/apps/trips/lib/data/offline-changes";
 import { addItems, readWords, tickItem } from "../src/apps/trips/lib/packing";
+import { tellReplayed } from "../src/apps/trips/state/replay-notices";
 import { createTripsState } from "../src/apps/trips/state/trips-state";
 import { dinner, lisbon, stay, tripsPod } from "./trips-pod";
+
+const message = vi.hoisted(() => vi.fn());
+vi.mock("@jeswr/suite-ui", () => ({ toast: { error: message } }));
 
 const ROOT = "https://ana.example/";
 const at = (name: string) => `${ROOT}trips/${name}.ttl#it`;
@@ -748,4 +752,51 @@ it("keeps the previous offers of two waiting trips separate if one address chang
   expect(kept.read()?.creating?.map(({ id }) => id)).toEqual([at("server"), b.id]);
   kept.settle({ kind: "new trip", id: at("server"), trip: { ...a, id: at("server") } });
   expect(kept.read()?.creating).toEqual([b]);
+});
+
+it.each([
+  "cancel",
+  "action",
+] as const)("keeps the original booking safe when deciding on a move to a newly shared trip (%s)", async (choice) => {
+  const t = await away();
+  const other = await t.make("Braga", []);
+  const hotel = t.booking("Casa Azul", t.id);
+  assert.isDefined(hotel);
+  const { trips, reservations } = t.state.getSnapshot();
+  t.kept.add(
+    { trips, reservations },
+    {
+      reservations,
+      trips: trips.map((trip) =>
+        trip.id === t.id
+          ? { ...trip, reservations: [] }
+          : trip.id === other
+            ? { ...trip, reservations: [hotel.id] }
+            : trip,
+      ),
+    },
+  );
+  const back = () =>
+    replay(t.kept, t.state, never, {
+      readers: (id) => (id === other ? { people: [], editors: [], link: true } : undefined),
+      retainMissing: true,
+    });
+  t.calls.length = 0;
+  const result = await back();
+  expect(result.wider).toMatchObject([{ kind: "put", id: other }]);
+  expect(t.booking("Casa Azul", t.id)).toBeDefined();
+  message.mockClear();
+  const retry = vi.fn();
+  tellReplayed(result, t.kept, t.state, never, vi.fn(), retry);
+  const [text, options] = message.mock.lastCall ?? [];
+  expect(text).toContain("More people can now open");
+  options[choice].onClick();
+  await t.settle();
+  expect(await back()).toEqual(nothing);
+  expect(t.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
+  expect(t.trip(t.id).reservations).toEqual(choice === "cancel" ? [hotel.id] : []);
+  expect(t.trip(other).reservations).toEqual(choice === "cancel" ? [] : [hotel.id]);
+  expect(t.kept.read()).toBeUndefined();
+  expect(retry).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
+  expect(message).toHaveBeenCalledOnce();
 });
