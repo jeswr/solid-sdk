@@ -274,13 +274,14 @@ export function EventForm({
   );
   const restart = useDiscardQuestion(true, "Discard this event?", () => kept?.onRestart());
   async function finish({ data, guests }: { data: EventData; guests: GuestChanges }) {
-    if (busy.current) return;
+    if (busy.current || session.active?.() === false) return;
     busy.current = true;
     setPending(undefined);
     setSaving(draft && data.publication === "published" ? "Publishing…" : "Saving…");
     const release = warnBeforeLeaving();
     try {
       const saved = await onSave(data, guests, () => open.current);
+      if (session.active?.() === false) return;
       const emails = toEmail.flatMap((person) => person.emails?.slice(0, 1) ?? []);
       const offer =
         !!toEmail.length && saved?.publication === "published" && saved.visibility === "link";
@@ -305,15 +306,18 @@ export function EventForm({
         toast.success(published ? "Event published" : existing ? "Changes saved" : "Draft saved");
       else toast.success(`'${saved.name}' is ${published ? "published" : "saved"}`);
     } catch (reason) {
+      if (session.active?.() === false) return;
       if (open.current) {
         setError({ message: explain(reason) });
         setSaving(undefined);
       }
-      // What was typed lives on only here.
+      // This can be the only copy left, for instance if the person started another event.
       else
         toast.error(explain(reason), {
           description: data.name,
-          duration: 30_000,
+          duration: Number.POSITIVE_INFINITY,
+          closeButton: true,
+          position: "top-center",
           action: { label: "Try again", onClick: () => void finish({ data, guests }) },
         });
     } finally {

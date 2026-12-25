@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   EVENT_STATUS,
   type EventData,
@@ -10,7 +11,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { EventForm, GuestChanges } from "../../src/apps/events/components/event-form";
 import { EventsApp } from "../../src/apps/events/components/events-app";
 import { eventsHref, readNewEvent, readPlace } from "../../src/apps/events/lib/links";
-import { act, h, mount } from "../drive-ui-dom";
+import { act, deferred, h, mount } from "../drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   query: new URLSearchParams(),
@@ -157,6 +158,48 @@ it("stays where the person went after closing the form while it saved", async ()
   controller.submit.mockRejectedValueOnce(new PublicationError(true, new Error("offline")));
   await expect(save(event, changes, () => false)).resolves.toBeUndefined();
   expect(router.push).not.toHaveBeenCalled();
+});
+it.each([
+  "failed",
+  "saved",
+  "newer",
+])("keeps a closed form until its background save is settled (%s)", async (outcome) => {
+  const props = () => mocks.form as Parameters<typeof EventForm>[0];
+  const view = await mount(show([]));
+  const create = () =>
+    act(async () => {
+      [...view.host.querySelectorAll("button")]
+        .find((button) => button.textContent?.includes("New event"))
+        ?.click();
+    });
+  await create();
+  const written = { template: { name: "Kitchen choir" }, invitees: [] };
+  await act(async () => props().onEdit?.(written));
+  const pending = deferred<Invitation>();
+  controller.submit.mockReturnValueOnce(pending.promise);
+  const saving = props().onSave(event, changes, () => false);
+  await act(async () => props().onClose());
+  expect(sessionStorage.getItem("events:form:undefined")).toContain("Kitchen choir");
+  if (outcome === "newer") {
+    await create();
+    expect(props().kept).toBeUndefined();
+    await act(async () => props().onEdit?.({ template: { name: "Another night" }, invitees: [] }));
+    pending.resolve(event);
+    await saving;
+    expect(sessionStorage.getItem("events:form:undefined")).toContain("Another night");
+    return;
+  }
+  if (outcome === "failed") {
+    pending.reject(new Error("offline"));
+    await expect(saving).rejects.toThrow("offline");
+    await create();
+    expect(props().template).toMatchObject(written.template);
+    expect(props().kept).toBeDefined();
+  } else {
+    pending.resolve(event);
+    await saving;
+    expect(sessionStorage.getItem("events:form:undefined")).toBeNull();
+  }
 });
 it("opens the draft that a failed publication left, instead of offering to make it twice", async () => {
   const save = await form();

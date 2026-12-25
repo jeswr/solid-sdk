@@ -734,6 +734,7 @@ it("can be closed while it saves, and says afterwards how that ended", async () 
   const [message, offer] = notices.error.mock.lastCall as [string, Undo & { description: string }];
   expect(message).toContain("Couldn't save the event");
   expect(offer).toMatchObject({ description: "Dinner", action: { label: "Try again" } });
+  expect(offer).toMatchObject({ duration: Number.POSITIVE_INFINITY, closeButton: true });
   await act(async () => offer.action.onClick());
   expect(controller.submit.mock.calls[1]?.[0]).toMatchObject({ name: "Dinner" });
   expect(notices.success).toHaveBeenCalledWith("'Dinner' is saved");
@@ -753,6 +754,26 @@ it("doesn't close the next form when an earlier one has finished saving", async 
   await act(async () => saving.resolve(event));
   expect(onClose).toHaveBeenCalledOnce();
   expect(notices.success).toHaveBeenCalledWith("'Supper' is published");
+});
+it.each([
+  "saved",
+  "failed",
+])("doesn't show the event after switching accounts while it %s", async (result) => {
+  let active = true;
+  const saving = deferred<Invitation>();
+  const session = solid({ webId: event.organizer, active: () => active });
+  const template = { name: "Private supper", visibility: "link" as const };
+  const view = await mount(
+    h(EventForm, { session, template, onClose: vi.fn(), onSave: () => saving.promise }),
+  );
+  await submitForm(view.host, "Publish");
+  await press(view.host, "Close");
+  await view.unmount();
+  active = false;
+  if (result === "saved") await act(async () => saving.resolve({ ...event, name: template.name }));
+  else await act(async () => saving.reject(new Error("offline")));
+  expect(notices.success).not.toHaveBeenCalled();
+  expect(notices.error).not.toHaveBeenCalled();
 });
 it("saves an edit against the version its form opened with, whatever is read meanwhile", async () => {
   const controller = organise();

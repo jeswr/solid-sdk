@@ -112,10 +112,14 @@ function EventsWorkspace() {
   }>();
   const create = (from: Omit<NonNullable<typeof creating>, "id"> = {}) =>
     setCreating({ ...from, id: crypto.randomUUID() });
+  // Closing a busy form stops waiting. Keep its draft until the write succeeds, without
+  // letting a second form change that same event while the first is still on its way.
+  const submitting = useRef(new Set<string>());
   /** What was being written, unless that is done: the page can be loaded again while it is being
    * published. */
   const unfinished = () => {
     const kept = keptForm(session.webId);
+    if (kept && submitting.current.has(kept.id)) return undefined;
     const made = kept && controller.addressOf(kept.id);
     return events.some(({ url }) => url === made) ? undefined : kept;
   };
@@ -350,7 +354,7 @@ function EventsWorkspace() {
           session={session}
           key={creating.id}
           onClose={() => {
-            forget();
+            if (!submitting.current.has(creating.id)) forget();
             setCreating(undefined);
           }}
           template={creating.template}
@@ -375,6 +379,7 @@ function EventsWorkspace() {
           onSave={async (data, { added, send }, isOpen) => {
             const { id } = creating;
             let saved: Invitation;
+            submitting.current.add(id);
             try {
               saved = await controller.submit(data, { added, removed: [] }, undefined, id);
             } catch (error) {
@@ -389,6 +394,8 @@ function EventsWorkspace() {
                   event: controller.addressOf(id),
                 });
               return undefined;
+            } finally {
+              submitting.current.delete(id);
             }
             forget();
             const draft = saved.publication === "draft";
