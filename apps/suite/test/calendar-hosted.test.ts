@@ -195,8 +195,17 @@ describe("the events a person hosts", () => {
     await app.until(() => named() === 1);
     expect(app.events()).toEqual([]);
     expect(app.events(target.url).some(({ data }) => data.name === "Launch drinks")).toBe(true);
-    // Taken out of the calendar, it is still hosted.
-    await demo.pod.fetch(entries[0]?.url as string, { method: "DELETE" });
+    // Being taken out of the calendar, it is still hosted.
+    const url = entries[0]?.url as string;
+    let undo!: () => void;
+    await act(() => {
+      undo = app.calendar().preview({ kind: "delete", url, etag: "1" });
+    });
+    await app.until(() => app.events().length === 1);
+    expect(named()).toBe(1);
+    await act(() => undo());
+    await app.until(() => app.events().length === 0);
+    await demo.pod.fetch(url, { method: "DELETE" });
     await app.until(() => app.events().length === 1);
     expect(named()).toBe(1);
   });
