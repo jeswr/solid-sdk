@@ -4,11 +4,14 @@
 import { calendarDay } from "@jeswr/suite-insights";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ensureSample } from "../demo/sample";
+import { recentSources } from "../lib/history";
 import { loadSources, type Measure, type Source } from "../lib/sources";
 import { readOff, writeOff } from "./switched-off";
 export interface InsightsSnapshot {
   status: "loading" | "ready" | "error";
   sources: Source[];
+  /** A longer read for Trends, never part of the findings sample. */
+  year?: Source[];
   refreshing: boolean;
   /** When what is shown was read. */
   now: Date;
@@ -26,6 +29,7 @@ export interface StoreDependencies {
 export interface LastRead {
   sources: Source[];
   now: Date;
+  year?: true;
 }
 /** Session-owned state; late reads and unmounted sessions can never publish results. */
 export function createInsightsStore(
@@ -42,6 +46,7 @@ export function createInsightsStore(
 ) {
   let generation = 0;
   let online = true;
+  let yearRequested = false;
   let off = readOff(session.webId);
   /** Whether what is stored is what was chosen, and so also what another tab chose. */
   let kept = true;
@@ -86,18 +91,27 @@ export function createInsightsStore(
       });
       return { ...source, series, days: days.size };
     });
+  const visible = (now: Date, extended: boolean) => {
+    const sources = shown();
+    return extended
+      ? { year: sources, sources: recentSources(sources, now, timeZone) }
+      : { sources };
+  };
+  const remember = ({ sources, now, year }: InsightsSnapshot) =>
+    onRead?.(year ? { sources: year, now, year: true } : { sources, now });
+  const initial = last?.now ?? dependencies.now();
   let snapshot: InsightsSnapshot = {
     status: last ? "ready" : "loading",
-    sources: shown(),
+    ...visible(initial, !!last?.year),
     refreshing: false,
-    now: last?.now ?? dependencies.now(),
+    now: initial,
   };
   /** One failed refresh doesn't take away what is already on the screen. */
   const failed = (sources: Source[]) => {
     if (loaded.some((source) => source.status === "found"))
       return publish({ ...snapshot, refreshing: false, stale: true });
     loaded = sources;
-    publish({ ...snapshot, status: "error", sources: shown(), refreshing: false });
+    publish({ now: snapshot.now, status: "error", sources: shown(), refreshing: false });
   };
   const refresh = async () => {
     if (!online) return;
@@ -109,10 +123,12 @@ export function createInsightsStore(
       if (captured !== generation) return;
       reread();
       const left = off;
+      const extended = yearRequested;
       const sources = await dependencies.load({
         session,
         now,
         timeZone,
+        ...(extended && { year: true }),
         ...(left.length > 0 && { off: left }),
       });
       if (captured !== generation) return;
@@ -121,9 +137,14 @@ export function createInsightsStore(
       const failedAll = wanted.length > 0 && wanted.every((source) => source.status === "error");
       if (failedAll && !wanted.some((source) => source.denied)) return failed(sources);
       loaded = sources;
-      const visible = shown();
-      onRead?.({ sources: visible, now });
-      publish({ status: failedAll ? "error" : "ready", sources: visible, now, refreshing: false });
+      const next: InsightsSnapshot = {
+        status: failedAll ? "error" : "ready",
+        ...visible(now, extended),
+        now,
+        refreshing: false,
+      };
+      remember(next);
+      publish(next);
       // Turned on while the rest was being read without it.
       if (left.some((id) => !off.includes(id))) await refresh();
     } catch {
@@ -134,10 +155,9 @@ export function createInsightsStore(
   const choose = async (change: () => void) => {
     const before = off;
     change();
-    publish({ ...snapshot, sources: shown() });
+    publish({ ...snapshot, ...visible(snapshot.now, !!snapshot.year) });
     // A copy may lose a source immediately, but only a fresh read can add it back.
-    if (snapshot.status === "ready" && off.some((id) => !before.includes(id)))
-      onRead?.({ sources: snapshot.sources, now: snapshot.now });
+    if (snapshot.status === "ready" && off.some((id) => !before.includes(id))) remember(snapshot);
     const wanted = before.filter((id) => !off.includes(id));
     if (
       loaded.some(
@@ -171,12 +191,17 @@ export function createInsightsStore(
       loaded = copy?.sources ?? [];
       publish({
         status: copy ? "ready" : "error",
-        sources: shown(),
+        ...visible(copy?.now ?? snapshot.now, !!copy?.year),
         now: copy?.now ?? snapshot.now,
         refreshing: false,
       });
     },
     refresh,
+    /** Shorter periods can reuse the year already read. Only ask for more while it is wanted. */
+    async setYear(wanted: boolean) {
+      yearRequested = wanted;
+      if (wanted && !snapshot.year) await refresh();
+    },
     /** Turns a source on or off here. One that was off when the rest was read is read now. */
     setOn: (id: string, on: boolean) =>
       choose(() => {

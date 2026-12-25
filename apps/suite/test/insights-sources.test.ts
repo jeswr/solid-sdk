@@ -432,3 +432,27 @@ it("asks for nothing from a source that is turned off", async () => {
   expect(sources.map((s) => s.status)).toEqual(["empty", "off"]);
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it("requests a full year only on demand, keeps the first complete day and respects apps turned off", async () => {
+  mock.health.mockResolvedValue([
+    { kind: "weight", value: 70, at: new Date("2025-11-10T23:59:59Z") },
+    { kind: "weight", value: 71, at: new Date("2025-11-11T00:00:00Z") },
+    { kind: "weight", value: 72, at: new Date("2026-06-14T23:59:59Z") },
+    { kind: "weight", value: 73, at: new Date("2026-11-11T12:00:00Z") },
+  ]);
+  const weights = (s: Awaited<ReturnType<typeof loadSources>>) =>
+    s[0]?.series.find((m) => m.id === "health.weight")?.points.map((p) => p.value);
+  expect(weights(await loadSources(context, [healthSource]))).toEqual([72, 73]);
+  const all = await loadSources({ ...context, year: true, off: ["calendar"] }, [
+    healthSource,
+    moneySource,
+    musicSource,
+    calendarSource,
+  ]);
+  expect(weights(all)).toEqual([71, 72, 73]);
+  expect(mock.health.mock.calls.at(-1)?.[1].start.toISOString()).toBe("2025-11-10T15:00:00.000Z");
+  expect(mock.money.mock.calls.at(-1)?.[1].start.toISOString()).toBe("2025-11-09T15:00:00.000Z");
+  expect(mock.music.mock.calls.at(-1)?.[3]).toBe(13);
+  expect(mock.discover).not.toHaveBeenCalled();
+  expect(all.at(-1)?.status).toBe("off");
+});

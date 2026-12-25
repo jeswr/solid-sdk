@@ -1,9 +1,10 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { calendarDay, dailySeries, shiftDay } from "@jeswr/suite-insights";
+import { calendarDay, dailySeries } from "@jeswr/suite-insights";
 import { validGoal } from "@/apps/health/lib/data/goals";
 import { MAX_CACHE_CHARS } from "@/lib/offline/read-cache";
 import type { PodSession } from "@/lib/session/pod-session";
 import { APPS } from "../lib/apps";
+import { startOfHistory } from "../lib/history";
 import { measure } from "../lib/measures";
 import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
@@ -103,19 +104,20 @@ export class InsightsCopy {
         return;
       const now = new Date(saved.now);
       const end = calendarDay(now, this.timeZone);
-      const start = shiftDay(end, -149);
+      const year = saved.year === true;
+      const start = startOfHistory(end, year);
       const seen = new Set<string>();
       const sources = saved.sources.map((s: SavedSource) => {
         if (seen.has(s.id)) throw new TypeError("Repeated source");
         seen.add(s.id);
         return restore(s, start, end);
       });
-      return { now, sources };
+      return { now, sources, ...(year && { year: true }) };
     } catch {
       return undefined;
     }
   }
-  save({ sources, now }: LastRead): boolean {
+  save({ sources, now, year }: LastRead): boolean {
     try {
       const kept = sources.map(({ id, status, series, droppedPoints }) => ({
         id,
@@ -141,6 +143,7 @@ export class InsightsCopy {
         key: this.key,
         timeZone: this.timeZone,
         now: now.getTime(),
+        year,
         sources: kept,
       });
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large");

@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { calendarDay, type Series, shiftDay } from "@jeswr/suite-insights";
+import { calendarDay, type Series } from "@jeswr/suite-insights";
 import { oneSourceADay } from "@/apps/health/lib/data/metrics";
 import type { Units } from "@/apps/health/lib/display-units";
 import { boundedRead } from "@/lib/session/bounded-read";
@@ -17,6 +17,7 @@ import { readMoods } from "../../sources/adapters/journal";
 import { readMoneyTransactions } from "../../sources/adapters/money";
 import { readMusicHistory } from "../../sources/adapters/music";
 import { readCompletedTasks } from "../../sources/adapters/tasks";
+import { startOfHistory } from "../history";
 import { measure } from "../measures";
 
 export interface Measure extends Series {
@@ -44,6 +45,8 @@ export interface SourceContext {
   now: Date;
   timeZone: string;
   signal?: AbortSignal;
+  /** Only when the longer Trends view was requested. */
+  year?: true;
   /** Sources the person has turned off: nothing of theirs is requested. */
   off?: readonly string[];
 }
@@ -52,18 +55,18 @@ export interface SourceAdapter {
   label: string;
   read(context: SourceContext): Promise<Measure[]>;
 }
-function bounds(now: Date, paddingDays = 0) {
+function bounds(now: Date, year: boolean | undefined, paddingDays = 0) {
   const end = new Date(now);
   const start = new Date(now);
-  start.setUTCDate(start.getUTCDate() - 150 - paddingDays);
+  start.setUTCDate(start.getUTCDate() - (year ? 366 : 150) - paddingDays);
   end.setUTCDate(end.getUTCDate() + paddingDays);
   return { start, end };
 }
 export const healthSource: SourceAdapter = {
   id: "health",
   label: "Health",
-  async read({ session, now, timeZone, signal }) {
-    const rows = await readHealthMeasurements(session, bounds(now), signal);
+  async read({ session, now, timeZone, signal, year }) {
+    const rows = await readHealthMeasurements(session, bounds(now, year), signal);
     const [weightUnit, goals] = await Promise.all([
       rows.some((row) => row.kind === "weight") ? readWeightUnit(session, signal) : undefined,
       rows.some((row) => row.kind === "steps" || row.kind === "sleep")
@@ -95,10 +98,10 @@ export const healthSource: SourceAdapter = {
 export const moneySource: SourceAdapter = {
   id: "money",
   label: "Money",
-  async read({ session, now }) {
+  async read({ session, now, year }) {
     // Civil postings are compared as midnight UTC by Money. Include both local
     // boundary days here; loadSources trims the padded result to local days.
-    const all = await readMoneyTransactions(session, bounds(now, 1));
+    const all = await readMoneyTransactions(session, bounds(now, year, 1));
     const rows = all.filter((r) => !r.debitAccount && !r.creditAccount);
     const currencies = [...new Set(rows.map((r) => r.currency))].sort();
     return currencies.map((currency) => {
@@ -121,8 +124,8 @@ export const moneySource: SourceAdapter = {
 export const musicSource: SourceAdapter = {
   id: "music",
   label: "Music",
-  async read({ session, now }) {
-    const rows = await readMusicHistory(session, bounds(now));
+  async read({ session, now, year }) {
+    const rows = await readMusicHistory(session, bounds(now, year));
     return [
       {
         ...measure("music.listens"),
@@ -147,8 +150,8 @@ export const tasksSource: SourceAdapter = {
 export const calendarSource: SourceAdapter = {
   id: "calendar",
   label: "Calendar",
-  async read({ session, now, timeZone }) {
-    const events = await readCalendarEvents(session, bounds(now, 1), timeZone);
+  async read({ session, now, timeZone, year }) {
+    const events = await readCalendarEvents(session, bounds(now, year, 1), timeZone);
     return [
       {
         ...measure("calendar.events"),
@@ -227,7 +230,7 @@ export async function loadSources(
   readers: readonly SourceAdapter[] = adapters,
 ): Promise<Source[]> {
   const end = calendarDay(context.now, context.timeZone);
-  const start = shiftDay(end, -149);
+  const start = startOfHistory(end, context.year);
   return Promise.all(
     readers.map(async (reader): Promise<Source> => {
       if (context.off?.includes(reader.id))

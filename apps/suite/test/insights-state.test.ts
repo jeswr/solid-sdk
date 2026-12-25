@@ -179,6 +179,102 @@ describe("a refresh that fails, and sources turned off", () => {
     setItem: (key: string, value: string) => stored.set(key, value),
   });
   afterEach(() => stored.clear());
+  it("keeps the yearly Trends read separate from recent findings and clears hidden data from both", async () => {
+    const health: Source = {
+      id: "health",
+      label: "Health",
+      status: "found",
+      days: 3,
+      series: [
+        {
+          id: "health.steps",
+          label: "Steps",
+          unit: "steps",
+          aggregation: "sum",
+          points: [
+            { at: "2025-12-20", value: 1024 },
+            { at: "2026-11-10", value: 5000 },
+          ],
+        },
+        {
+          id: "health.weight",
+          label: "Weight",
+          unit: "kg",
+          aggregation: "last",
+          points: [{ at: "2026-01-04", value: 68 }],
+        },
+      ],
+    };
+    const off = source("off");
+    const load = vi.fn().mockResolvedValue([health, off]);
+    const keep = vi.fn();
+    const store = createInsightsStore(
+      session,
+      "UTC",
+      { load, seed: async () => {}, now: () => now },
+      undefined,
+      keep,
+    );
+    await store.setYear(true);
+    expect(load).toHaveBeenCalledWith({ session, now, timeZone: "UTC", year: true });
+    const one = store.getSnapshot();
+    expect(one.year?.[0]).toEqual(health);
+    expect(one.sources[0]?.days).toBe(1);
+    expect(one.sources[0]?.series[1]?.points).toEqual([]);
+    expect(one.sources[0]?.series[0]?.points).toEqual([{ at: "2026-11-10", value: 5000 }]);
+    expect(keep).toHaveBeenLastCalledWith({ sources: one.year, year: true, now });
+    await store.setYear(true);
+    expect(load).toHaveBeenCalledTimes(1);
+    await store.setOn("health.weight", false);
+    expect(store.getSnapshot().year?.[0]?.series[1]).toMatchObject({
+      suppressed: "hidden",
+      points: [],
+    });
+    expect(keep.mock.calls.at(-1)?.[0]?.sources[0].series[1]).toMatchObject({
+      suppressed: "hidden",
+      points: [],
+    });
+    expect(keep.mock.calls.at(-1)?.[0]?.year).toBe(true);
+    await store.setYear(false);
+    load.mockResolvedValue([]);
+    await store.refresh();
+    expect(load.mock.calls.at(-1)?.[0]).not.toHaveProperty("year");
+    expect(store.getSnapshot().year).toBeUndefined();
+  });
+  it("can read a saved year on a disconnected phone without a request and drops it after a refusal", async () => {
+    const old: Source = {
+      id: "health",
+      label: "Health",
+      status: "found",
+      days: 1,
+      series: [
+        {
+          id: "health.weight",
+          label: "Weight",
+          unit: "kg",
+          aggregation: "last",
+          points: [{ at: "2026-01-04", value: 68 }],
+        },
+      ],
+    };
+    const load = vi.fn().mockResolvedValue([{ ...source("error"), denied: true }]);
+    const deps = { load, seed: async () => {}, now: () => now };
+    const copy = { now, sources: [old], year: true as const };
+    const store = createInsightsStore(session, "UTC", deps);
+    store.connection(false, copy);
+    await store.setYear(true);
+    expect(load).not.toHaveBeenCalled();
+    expect(store.getSnapshot().year).toEqual([old]);
+    expect(store.getSnapshot().sources[0]?.status).toBe("empty");
+    const fresh = createInsightsStore(session, "UTC", deps, copy);
+    expect(fresh.getSnapshot().year).toEqual([old]);
+    await fresh.setYear(true);
+    await fresh.refresh();
+    expect(fresh.getSnapshot().status).toBe("error");
+    expect(fresh.getSnapshot().year?.[0]).toMatchObject({ denied: true, series: [] });
+    expect(JSON.stringify(fresh.getSnapshot())).not.toContain("2026-01-04");
+  });
+
   const of = (id: string, status: Source["status"] = "found"): Source => ({
     ...source(status),
     id,

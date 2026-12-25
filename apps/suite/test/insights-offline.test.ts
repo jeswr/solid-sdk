@@ -234,3 +234,20 @@ it("forgets a previous read if storage fills up, and survives storage being bloc
   expect(copy.read()).toBeUndefined();
   expect(() => copy.clear()).not.toThrow();
 });
+
+it("restores older daily numbers only from a requested year and guards its date bounds", () => {
+  const earlier = (at: string) => ({
+    sources: [
+      { ...health, series: health.series.map((s) => ({ ...s, points: [{ at, value: 77 }] })) },
+    ],
+    now,
+  });
+  const year = { ...earlier("2025-11-11"), year: true as const };
+  expect(cache().save(year)).toBe(true);
+  expect(cache().read()?.year).toBe(true);
+  expect(cache().read()?.sources[0]?.series[0]?.points).toEqual([{ at: "2025-11-11", value: 77 }]);
+  expect(cache().save(earlier("2025-11-11"))).toBe(true);
+  expect(cache().read()).toBeUndefined();
+  expect(cache().save({ ...earlier("2025-11-10"), year: true })).toBe(true);
+  expect(cache().read()).toBeUndefined();
+});
