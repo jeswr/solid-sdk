@@ -1703,7 +1703,8 @@ tr:focus .drv-star {
 /* Only for a finger: a mouse button is let go over the menu that has just come up, and would
    choose from it. */
 @media (max-width: 767px) and (pointer: coarse) {
-  /* A file's actions come up from the bottom, within reach of the thumb that opened them. */
+  /* A file's actions come up from the bottom, within reach of the thumb that opened them. A menu in
+     that menu covers it: beside a sheet as wide as the screen there is no room. */
   [data-radix-popper-content-wrapper]:has(> .drv-menu-sheet) {
     /* biome-ignore lint/complexity/noImportantStyles: Radix places the menu with inline styles. */
     inset: auto 0 0 !important;
@@ -1722,10 +1723,16 @@ tr:focus .drv-star {
     width: 100%;
     max-width: none;
     max-height: 85dvh;
+    overflow-y: auto;
     padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
     border-width: 1px 0 0;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: 0 0 0 100vmax var(--overlay);
+  }
+  /* A tap beside the upper sheet closes it, and doesn't choose from the one under it. The lower
+     sheet itself still takes the tap, or it would reach the listing. */
+  .drv-menu-sheet:has([data-slot$="menu-sub-trigger"][data-state="open"]) [role^="menuitem"] {
+    pointer-events: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

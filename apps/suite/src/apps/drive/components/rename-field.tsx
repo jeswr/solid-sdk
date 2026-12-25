@@ -6,6 +6,7 @@
 import { Input } from "@jeswr/suite-ui";
 import { type KeyboardEvent, type SyntheticEvent, useEffect, useId, useRef, useState } from "react";
 import type { DriveItem } from "../lib/client/client";
+import { isShortcut } from "../lib/files/paths";
 
 /**
  * The menu that started a rename takes the focus back to its button as it closes, later on a slow
@@ -19,26 +20,34 @@ export interface RenameFieldProps {
   /** What was typed before, when the name was refused. */
   readonly value?: string;
   readonly error?: string;
-  /** Returns what is wrong with the name, or nothing when it has been taken on. */
-  readonly onSubmit: (name: string, leaving: boolean) => string | undefined;
+  /**
+   * Returns what is wrong with the name, or nothing when it has been taken on. `opened` is the name
+   * the field opened with: a document's title can arrive while it is being edited.
+   */
+  readonly onSubmit: (name: string, leaving: boolean, opened: string) => string | undefined;
   readonly onCancel: () => void;
 }
 
 export function RenameField({ item, value: typed, error, onSubmit, onCancel }: RenameFieldProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const [name] = useState(item.name);
   const [value, setValue] = useState(typed ?? item.name);
   const [problem, setProblem] = useState(error);
   const done = useRef(false);
   const opened = useRef(0);
   const settling = () => Date.now() - opened.current < SETTLING_MS;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selecting again would replace what is typed
   useEffect(() => {
     const element = input.current as HTMLInputElement;
     opened.current = Date.now();
     element.focus();
     // Typing replaces the name and keeps the file's type.
-    const dot = item.kind === "file" && !item.app ? element.value.lastIndexOf(".") : -1;
+    const dot =
+      item.kind === "file" && !item.app && isShortcut(item.url) === isShortcut(item.name)
+        ? element.value.lastIndexOf(".")
+        : -1;
     element.setSelectionRange(0, dot > 0 ? dot : element.value.length);
     const acts = ["pointerdown", "keydown"] as const;
     const settle = () => {
@@ -52,7 +61,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
     }, 50);
     for (const act of acts) document.addEventListener(act, settle, true);
     return settle;
-  }, [item.kind, item.app]);
+  }, []);
 
   const cancel = () => {
     done.current = true;
@@ -61,7 +70,7 @@ export function RenameField({ item, value: typed, error, onSubmit, onCancel }: R
   const submit = (leaving: boolean) => {
     if (done.current) return;
     done.current = true;
-    const refused = onSubmit(value, leaving);
+    const refused = onSubmit(value, leaving, name);
     if (refused === undefined) return;
     done.current = false;
     setProblem(refused);
