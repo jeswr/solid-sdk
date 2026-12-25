@@ -225,7 +225,7 @@ export function envMatrixRows(spec: DemoSpec): EnvMatrixRow[] {
       project: appProjects,
       purpose:
         "The walkthrough's public address (the shell's domain, no path), which callers' sign-in proofs must be made for. Required outside Vercel: while unset there, every authenticated call is rejected. On Vercel preview deployments leave it unset.",
-      value: "https://…",
+      value: "https://<public-origin>",
     },
     {
       name: `${prefix}_TRUSTED_OIDC_ISSUERS`,
