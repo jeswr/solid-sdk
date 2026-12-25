@@ -30,7 +30,16 @@ import { ArrowLeft, BarChart3, Table2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
@@ -65,6 +74,7 @@ import { pendingSaves } from "../lib/pending-saves";
 import { COMMENT_KEYS } from "../lib/shortcuts";
 import { shownList } from "../lib/shown-list";
 import { csvImportFailure } from "../lib/univer-spike/csv";
+import { cellIn } from "../lib/versions/cell-history";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { type CommentActions, WorkbookComments } from "./cell-comments";
@@ -101,6 +111,10 @@ const ChartWorkspace = lazy(() =>
 
 const PrintWorkbook = lazy(() =>
   import("./print-workbook").then((module) => ({ default: module.PrintWorkbook })),
+);
+
+const CellHistory = lazy(() =>
+  import("./cell-history").then((module) => ({ default: module.CellHistory })),
 );
 
 const SheetVersionHistory = lazy(() =>
@@ -473,6 +487,8 @@ export function SheetEditor({ container }: { container: string }) {
   const router = useRouter();
   const engine = useRef<SheetEngine | null>(null);
   const [commentsLoading, setCommentsLoading] = useState(true);
+  const [cellHistory, setCellHistory] =
+    useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
   const [chartRevision, setChartRevision] = useState(0);
   const fileTrigger = useRef<HTMLButtonElement>(null);
@@ -874,6 +890,18 @@ export function SheetEditor({ container }: { container: string }) {
       run: () => comments.current?.start(),
     },
     {
+      label: "Show edit history",
+      after: true,
+      disabled: !history || !chartEngine,
+      run: () => {
+        const grid = engine.current;
+        const place = grid?.selectedCell?.();
+        if (!grid || !place) return;
+        const now = cellIn(grid.snapshot(), place);
+        setCellHistory({ place, sheetName: grid.activeSheet().name, now });
+      },
+    },
+    {
       label: "Link",
       disabled: locked,
       keys: "Mod+K",
@@ -1190,6 +1218,11 @@ export function SheetEditor({ container }: { container: string }) {
               router.push(workbookHref(copy.container));
             }}
           />
+        </Suspense>
+      )}
+      {cellHistory && history && (
+        <Suspense fallback={null}>
+          <CellHistory history={history} {...cellHistory} close={() => setCellHistory(undefined)} />
         </Suspense>
       )}
       {dialog === "share" && (
