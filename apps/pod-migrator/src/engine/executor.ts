@@ -793,18 +793,19 @@ export async function executeMigration(
           }
           const target = await currentDocuments(state.target, [child], state.targetSystem);
           const from = entry.state.resource.sourceUrl;
-          const source = await currentDocuments(state.source, [from], state.sourceSystem);
           const after = new Map<string, Pick<AccessDocument, "policy"> | undefined>(target);
           after.set(folder, { policy });
           const actual = effectivePolicy(state.targetSystem, child, state.target.root, after);
           assertNotWider(
-            effectivePolicy(
-              state.sourceSystem,
-              from,
-              state.source.root,
-              source,
-              state.source.implementation,
-            ),
+            entry.privateOnly
+              ? ownerPolicy(state.target.ownerWebId)
+              : effectivePolicy(
+                  state.sourceSystem,
+                  from,
+                  state.source.root,
+                  await currentDocuments(state.source, [from], state.sourceSystem),
+                  state.source.implementation,
+                ),
             actual,
             context,
           );

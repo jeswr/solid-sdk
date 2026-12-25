@@ -72,6 +72,8 @@ export interface ResourceState {
   leftover: boolean;
   /** A create may have succeeded before an owner lock could be written. */
   needsLock?: boolean;
+  /** Additive defaults must not reach a descendant that may need a private copy. */
+  explicitChildren?: boolean;
 }
 export interface PlanState {
   journal?: MoveJournal;
@@ -793,6 +795,7 @@ async function buildPlan(opts: {
     }
   }
   const unshared: string[] = [];
+  const separateChildren = new Set<string>();
   const owned = ownerPolicy(target.ownerWebId);
   const sourceRules = new Map<string, string>();
   for (const doc of sourceDocs.values()) if (doc) sourceRules.set(doc.url, doc.turtle);
@@ -991,6 +994,7 @@ async function buildPlan(opts: {
       sourceRuleTurtle: sourceDocument?.turtle,
       sourceRules,
     };
+    const beforeTranslation = report.length;
     if (!kept && !unreadable && sourceSystem !== "unknown" && targetSystem !== "unknown") {
       report.push(...translatePolicy(sourceEffective, targetSystem, context).report);
       if (resource.kind === "container" && !materializeMembers)
@@ -998,6 +1002,18 @@ async function buildPlan(opts: {
           ...translatePolicy(sourceMembers, targetSystem, { ...context, scopeId: "members:" })
             .report,
         );
+    }
+    if (
+      targetSystem === "acp" &&
+      !materializeMembers &&
+      (unreadable ||
+        report.slice(beforeTranslation).some((item) => item.severity === "needs-decision"))
+    ) {
+      let folder = parent(resource.sourceUrl, source.root);
+      while (folder !== undefined && !separateChildren.has(folder)) {
+        separateChildren.add(folder);
+        folder = parent(folder, source.root);
+      }
     }
     if (!kept && materializeMembers && resource.kind === "container") {
       const memberPolicy = sourceDocument && scopePolicy(sourceDocument.policy, "members");
@@ -1053,6 +1069,27 @@ async function buildPlan(opts: {
       targetEtag: targetHead.headers.get("etag") ?? undefined,
       targetUnreadable,
     });
+  }
+  for (const state of states) {
+    if (
+      !separateChildren.has(state.resource.sourceUrl) ||
+      (state.exists && state.sharing !== "again")
+    )
+      continue;
+    // ACP membership is additive even for children with their own rules. All
+    // existing descendants already receive their full effective policy. Keep
+    // future defaults owner-only on these branches, including nested folders.
+    state.explicitChildren = true;
+    report.push(
+      reportItem(
+        "inheritance-narrowed",
+        state.resource.sourceUrl,
+        "A child may have to stay private. Give each item its own permissions so this folder cannot open that child to others.",
+        ["per-resource", "abort"],
+        "",
+        state.sourceDocument?.turtle,
+      ),
+    );
   }
   for (const [kind, affected, explanation] of [
     [
@@ -1236,7 +1273,7 @@ function* review(
       resolutions,
     );
     const descendants =
-      resource.kind === "container" && !state.materializeMembers
+      resource.kind === "container" && !state.materializeMembers && !resourceState.explicitChildren
         ? translatePolicy(
             resourceState.sourceMembers,
             state.targetSystem,

@@ -434,7 +434,9 @@ Translation works on effective policies, never on raw documents. The rules below
 the translator computes a candidate. When a decision drops a clause or condition, the migrator
 also proves that the candidate covers the original effective permissions, accounting for the
 two owner identities and any explicitly chosen group snapshot. If it cannot, the whole item
-is copied privately and reported. This includes folder defaults. A new grant cannot rely on
+is copied privately and reported. This includes folder defaults. Where an additive ACP rule
+would reach a child that needs to stay private, the plan offers separate rules for each
+existing item on that branch. Unrelated folders keep their own defaults. A new grant cannot rely on
 the absence of a child that arrived during a pause. The executor lists the folder again and
 checks its children's own controls before sharing. The target owner (the WebID
 signed in on the target) always gets `read`, `write`, `control` on everything written, so the

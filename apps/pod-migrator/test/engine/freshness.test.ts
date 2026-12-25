@@ -156,3 +156,35 @@ it("skips a previously public file deleted after review without blocking its sib
   expect(result.copied).toEqual([`${target.root}ok`]);
   expect(result.skipped).toContainEqual({ url: path, reason: reasons.missing });
 });
+
+it("keeps an unreadable child private below additive rules while preserving its sibling and unrelated defaults", async () => {
+  const { source, target } = await pods("acp", "acp");
+  for (const path of ["group/", "unrelated/"]) {
+    const url = source.root + path;
+    source.store(url, "", "text/turtle");
+    source.setAcl(url, await acl(source, url, policy(grant(undefined, { appliesTo: "both" }))));
+  }
+  const secret = `${source.root}group/closed`,
+    other = `${source.root}group/other`;
+  source.store(secret, "secret");
+  source.store(other, "shared");
+  source.setAcl(secret, await acl(source, secret));
+  source.denied.set(`GET ${source.acl(secret)}`, 403);
+  const sides = { source: source.side(), target: target.side() };
+  const plan = await planMigration(sides);
+  expect(
+    plan.report.find((i) => i.kind === "inheritance-narrowed" && i.resourceUrl.endsWith("/group/")),
+  ).toBeDefined();
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result).toMatchObject({
+    verified: true,
+    failed: [],
+    stillPrivate: [`${target.root}group/closed`],
+  });
+  expect(await target.permissions(`${target.root}group/closed`)).toEqual(new Set());
+  expect(await target.permissions(`${target.root}group/closed`, { agent: source.owner })).toEqual(
+    new Set(),
+  );
+  for (const name of ["group/", "group/other", "unrelated/future"])
+    expect(await target.permissions(target.root + name)).toEqual(new Set(["read"]));
+});
