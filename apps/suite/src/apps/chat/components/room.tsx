@@ -836,7 +836,7 @@ export function RoomView({
           detach={detach}
           poll={async (input, attempt) => {
             await actions.sendPoll(url, input, attempt);
-            written();
+            if (onScreen.current === url) written();
           }}
           editing={editing}
           onEdit={setEditing}

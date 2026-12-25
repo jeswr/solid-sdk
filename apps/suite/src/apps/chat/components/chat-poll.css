@@ -101,7 +101,7 @@
   justify-content: space-between;
 }
 .chat-poll-problem {
-  color: var(--danger-text, var(--foreground));
+  color: var(--destructive);
   font-size: var(--text-sm);
 }
 .chat-poll-problem:empty {
