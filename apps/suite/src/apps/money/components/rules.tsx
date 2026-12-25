@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
@@ -17,7 +18,7 @@ import {
   saveRules,
 } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
-import { CategorySelect, Modal, MoneySelect } from "./money-forms";
+import { CategorySelect, FormActions, Modal, MoneySelect, useCategoryDrafts } from "./money-forms";
 import { focusMoneyHeading } from "./money-states";
 
 const MATCH_LABELS: Record<RuleMatch, string> = {
@@ -42,6 +43,7 @@ export function RulesScreen() {
   const money = useMoney();
   const valueId = useId();
   const [draft, setDraft] = useState<Draft>();
+  const drafts = useCategoryDrafts();
   const [asOpened, setAsOpened] = useState("");
   const [error, setError] = useState<{ field: "value" | "category"; text: string }>();
   const [announcement, setAnnouncement] = useState("");
@@ -139,7 +141,7 @@ export function RulesScreen() {
             File imported transactions automatically. The first rule that matches wins.
           </p>
         </div>
-        <Button disabled={!money.categories.length} onClick={newDraft}>
+        <Button disabled={!money.categories.length || !!money.rulesProblem} onClick={newDraft}>
           <Plus size={16} aria-hidden="true" />
           Add rule
         </Button>
@@ -275,7 +277,7 @@ export function RulesScreen() {
         onOpenChange={(open) => {
           if (!open) setDraft(undefined);
         }}
-        unsaved={Boolean(draft) && JSON.stringify(draft) !== asOpened}
+        unsaved={drafts.editing || (Boolean(draft) && JSON.stringify(draft) !== asOpened)}
         discard={draft?.isNew ? "Discard this rule?" : "Discard your changes?"}
         title={draft?.isNew === false ? "Edit rule" : "Add rule"}
         description="Rules apply to new imports. Existing transactions can be categorised from this page."
@@ -285,6 +287,7 @@ export function RulesScreen() {
             className="mon-form"
             onSubmit={async (event) => {
               event.preventDefault();
+              if (drafts.editing || money.saving || money.rulesProblem) return;
               setError(undefined);
               let rule: SavedRule;
               try {
@@ -307,6 +310,7 @@ export function RulesScreen() {
           >
             <MoneySelect
               label="When the description"
+              disabled={money.saving}
               value={draft.match}
               onChange={(match) => setDraft({ ...draft, match: match as RuleMatch })}
               options={Object.entries(MATCH_LABELS).map(([value, text]) => ({
@@ -318,6 +322,7 @@ export function RulesScreen() {
               Text
               <Input
                 id={valueId}
+                readOnly={money.saving}
                 value={draft.value}
                 maxLength={200}
                 onChange={(event) => setDraft({ ...draft, value: event.target.value })}
@@ -331,8 +336,9 @@ export function RulesScreen() {
               </p>
             )}
             <CategorySelect
-              canAdd
+              drafts={drafts}
               label="File under"
+              disabled={money.saving}
               value={draft.category}
               onChange={(category) => setDraft({ ...draft, category })}
             />
@@ -341,9 +347,30 @@ export function RulesScreen() {
                 {error.text}
               </p>
             )}
-            <Button type="submit" disabled={money.saving}>
-              Save rule
-            </Button>
+            {money.rulesProblem && (
+              <p role="status" className="mon-rules-warning">
+                Couldn't read your rules. Your changes are still here.{" "}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await money.refresh();
+                    document.getElementById(valueId)?.focus();
+                  }}
+                >
+                  Retry rules
+                </Button>
+              </p>
+            )}
+            <FormActions>
+              <Button
+                type="submit"
+                disabled={drafts.editing || money.saving || !!money.rulesProblem}
+              >
+                Save rule
+              </Button>
+            </FormActions>
           </form>
         )}
       </Modal>

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -62,7 +63,7 @@ import { MonthBars } from "./charts";
 import { CloseAccountDialog } from "./close-account-dialog";
 import { saveCsv } from "./download";
 import { closedText, monthTitle } from "./format";
-import { Amount, amountText, CategorySelect, Modal, MoneySelect } from "./money-forms";
+import { Amount, amountText, CategorySelect, FormActions, Modal, MoneySelect } from "./money-forms";
 import {
   focusMoneyHeading,
   IncompleteNotice,
@@ -392,6 +393,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
       <Modal
         open={renaming}
         onOpenChange={setRenaming}
+        unsaved={name !== account.label}
         title="Rename account"
         description="Choose a name for this account."
       >
@@ -418,14 +420,17 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             Account name
             <Input
               id="mon-account-name"
+              readOnly={money.saving}
               value={name}
               onChange={(event) => setName(event.target.value)}
               required
             />
           </label>
-          <Button type="submit" disabled={money.saving || !name.trim()}>
-            Save name
-          </Button>
+          <FormActions>
+            <Button type="submit" disabled={money.saving || !name.trim()}>
+              Save name
+            </Button>
+          </FormActions>
         </form>
         <div className="mon-account-delete">
           {used > 0 ? (
@@ -439,7 +444,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
               {!account.closed && (
                 <Button
                   variant="outline"
-                  disabled={money.saving || incomplete.balances}
+                  disabled={money.saving || incomplete.balances || name !== account.label}
                   onClick={() => {
                     setRenaming(false);
                     setClosing(true);
@@ -452,7 +457,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
           ) : (
             <Button
               variant="ghost"
-              disabled={money.saving || incomplete.balances}
+              disabled={money.saving || incomplete.balances || name !== account.label}
               onClick={() => void remove()}
             >
               <Trash2 size={16} aria-hidden="true" />
@@ -717,6 +722,9 @@ function LedgerView({
             options={[
               { value: "all", label: "All categories" },
               { value: "uncategorised", label: "Uncategorised" },
+              ...(category === "unassigned"
+                ? [{ value: "unassigned", label: "No category set" }]
+                : []),
               ...money.categories.map((c) => ({
                 value: c.id,
                 label: c.label,
@@ -778,7 +786,7 @@ function LedgerView({
               </span>
             ))}
           </p>
-          {unfiled > 0 && category !== "uncategorised" && (
+          {unfiled > 0 && category !== "uncategorised" && category !== "unassigned" && (
             <Button variant="ghost" size="sm" onClick={() => setCategory("uncategorised")}>
               {unfiled} without a category
             </Button>
@@ -896,24 +904,23 @@ function LedgerView({
           )}
         </div>
       )}
-      {rows.length ? (
-        <>
-          <TransactionList
-            rows={shown}
-            showAccount={!account && owner === "all"}
-            category={category}
-            selected={choosing ? selection.selectedKeys : undefined}
-            onToggle={selection.toggle}
-          />
-          {rows.length > limit && (
-            <div className="mon-more">
-              <Button variant="outline" onClick={() => setLimit(limit + PAGE)}>
-                Show {Math.min(PAGE, rows.length - limit)} more
-              </Button>
-            </div>
-          )}
-        </>
-      ) : (
+      {/* Editing the last match can empty the list before the write finishes. Keep its
+          dialog mounted so a rejected write leaves the draft open for another try. */}
+      <TransactionList
+        rows={shown}
+        showAccount={!account && owner === "all"}
+        category={category}
+        selected={choosing ? selection.selectedKeys : undefined}
+        onToggle={selection.toggle}
+      />
+      {rows.length > limit && (
+        <div className="mon-more">
+          <Button variant="outline" onClick={() => setLimit(limit + PAGE)}>
+            Show {Math.min(PAGE, rows.length - limit)} more
+          </Button>
+        </div>
+      )}
+      {!rows.length && (
         <EmptyState
           variant={query ? "no-results" : "filtered-empty"}
           title={query ? undefined : "No transactions match this view"}

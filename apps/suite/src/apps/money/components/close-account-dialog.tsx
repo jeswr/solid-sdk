@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, Input } from "@jeswr/suite-ui";
@@ -9,7 +10,7 @@ import {
   lastRecordIn,
 } from "../lib/data/accounts";
 import { useMoney } from "../state/money-context";
-import { amountText, date as dateField, Modal } from "./money-forms";
+import { amountText, date as dateField, FormActions, Modal } from "./money-forms";
 
 /** Asks when an account closed, and points out money that would leave the totals with it. */
 export function CloseAccountDialog({
@@ -26,15 +27,16 @@ export function CloseAccountDialog({
 }) {
   const { transactions, today, saving } = useMoney();
   const id = useId();
-  const [date, setDate] = useState("");
+  const [edited, setEdited] = useState<string>();
   const [problem, setProblem] = useState("");
   // Most people close an account some time after they last used it.
   const last = lastRecordIn(account.id, transactions, today) ?? today;
+  const date = edited ?? last;
   useEffect(() => {
     if (!open) return;
-    setDate(last);
+    setEdited(undefined);
     setProblem("");
-  }, [open, last]);
+  }, [open]);
   const coming = datedAfter(account.id, transactions, today);
   const { currentBalance, currency } = account;
   const size = amountText(currentBalance.replace("-", ""), currency);
@@ -42,6 +44,7 @@ export function CloseAccountDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      unsaved={date !== last}
       title={`Close ${account.label}`}
       description="It leaves your lists, your totals and what you can add to. Its transactions stay in your history and reports, and you can reopen it."
       returnFocus={() => document.querySelector<HTMLElement>(".mon-account-title button")}
@@ -78,12 +81,13 @@ export function CloseAccountDialog({
           <Input
             id={`${id}-date`}
             type="date"
+            readOnly={saving}
             max={today}
             value={date}
             aria-describedby={`${id}-problem`}
             aria-invalid={Boolean(problem)}
             onChange={(event) => {
-              setDate(event.target.value);
+              setEdited(event.target.value);
               setProblem("");
             }}
           />
@@ -91,9 +95,11 @@ export function CloseAccountDialog({
         <p role="alert" id={`${id}-problem`}>
           {problem}
         </p>
-        <Button type="submit" disabled={saving}>
-          Close account
-        </Button>
+        <FormActions>
+          <Button type="submit" disabled={saving}>
+            Close account
+          </Button>
+        </FormActions>
       </form>
     </Modal>
   );

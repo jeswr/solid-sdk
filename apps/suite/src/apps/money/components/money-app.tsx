@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, Toaster } from "@jeswr/suite-ui";
 import {
@@ -16,13 +17,13 @@ import {
   Repeat,
   Wallet,
 } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import { ShellLink as Link } from "@/shell/shell-link";
 import { useShortcut } from "@/shell/shortcuts/provider";
 import { isOpen } from "../lib/data/accounts";
 import { MoneyProvider, useIncompleteFigures, useMoney } from "../state/money-context";

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { compareAmounts, type Transaction, type TransactionPart } from "@jeswr/solid-money";
 import { Button, IconButton, Input } from "@jeswr/suite-ui";
@@ -9,7 +10,7 @@ import { storedMoney } from "../lib/data/reports";
 import { filedAsWhole, leftToAssign } from "../lib/data/splits";
 import { formatMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { amountText, CategorySelect, typedAmount } from "./money-forms";
+import { amountText, CategorySelect, typedAmount, type useCategoryDrafts } from "./money-forms";
 
 /** One part as it is being typed. */
 export interface SplitLine {
@@ -119,6 +120,8 @@ export function readSplit(
 /** What each part is for and how much it is. The last one takes what is left. */
 export function SplitEditor({
   id,
+  drafts,
+  saving,
   lines,
   onChange,
   onWhole,
@@ -130,6 +133,8 @@ export function SplitEditor({
   invalid,
 }: {
   id: string;
+  drafts: ReturnType<typeof useCategoryDrafts>;
+  saving: boolean;
   lines: readonly SplitLine[];
   onChange: (lines: SplitLine[]) => void;
   /** Takes the split away: the whole payment is filed under this category, if any. */
@@ -181,7 +186,7 @@ export function SplitEditor({
   const over = left?.startsWith("-");
   const done = left !== undefined && compareAmounts(left, "0") === 0;
   return (
-    <fieldset className="mon-parts">
+    <fieldset className="mon-parts" disabled={saving}>
       <legend>Split between categories</legend>
       {whole && !touched && (
         <div>
@@ -215,7 +220,7 @@ export function SplitEditor({
         {lines.map((line, index) => (
           <li key={line.key}>
             <CategorySelect
-              canAdd
+              drafts={drafts}
               id={`${id}-part-${index}-category`}
               invalid={invalid && problem?.line === index && problem.field === "category"}
               label={`Category of part ${index + 1}`}
@@ -242,6 +247,7 @@ export function SplitEditor({
               type="button"
               variant="ghost"
               label={`Remove part ${index + 1}`}
+              disabled={drafts.editing}
               onClick={() => remove(index)}
             >
               <X size={16} aria-hidden="true" />
@@ -272,6 +278,7 @@ export function SplitEditor({
           type="button"
           variant="ghost"
           size="sm"
+          disabled={drafts.editing}
           onClick={() =>
             // What it counts as already comes first; sound parts have no such category.
             onWhole(

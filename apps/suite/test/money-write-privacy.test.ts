@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // r2 review A findings 3 and 4: every Money write proves its folder owner-only (cached per
 // session), and a container whose seal failed is sealed again later instead of refused for good.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ vi.mock("@jeswr/storage-client", async (importOriginal) => ({
 }));
 const { createAccount } = await import("../src/apps/money/lib/data/accounts");
 const { saveBudgetAssignments } = await import("../src/apps/money/lib/data/budget");
+const { saveTarget } = await import("../src/apps/money/lib/data/targets");
 const { saveCategories } = await import("../src/apps/money/lib/data/categories");
 const { provision } = await import("../src/apps/money/lib/data/container");
 const imports = await import("../src/apps/money/lib/data/import");
@@ -71,6 +73,25 @@ async function seeded(root: string) {
 }
 
 describe("Money writes prove their folder owner-only", () => {
+  it("stops target writes when the budget folder is shared", async () => {
+    const root = "https://targets-shared.test/alice/";
+    const { session, writes } = await seeded(root);
+    mocks.ensure.mockImplementation(privateUnless(`${root}money/budgets/`));
+    const client = session();
+    const id = `${root}money/categories.ttl#food`;
+    await saveCategories(client, () => [{ id, label: "Food" }]);
+    const target = {
+      categoryId: id,
+      amount: parseMoney("GBP", "5"),
+      start: "2026-11",
+      repeat: "P1M" as const,
+    };
+    await expect(saveTarget(client, target, undefined)).rejects.toBeInstanceOf(
+      PrivateContainerError,
+    );
+    expect(checked().at(-1)).toEqual([`${root}money/budgets/`, true]);
+    expect(writes).not.toContain(`${root}money/budgets/targets.ttl`);
+  });
   it("verifies each folder once per session, never rewriting it", async () => {
     const root = "https://writes-cached.test/alice/";
     const { session, account } = await seeded(root);

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { addAmounts } from "@jeswr/solid-money";
@@ -7,7 +8,7 @@ import { type AccountSummary, correctBalance } from "../lib/data/accounts";
 import { supportedCurrency } from "../lib/data/reports";
 import { parseMoney } from "../lib/reports";
 import { useMoney } from "../state/money-context";
-import { amountText, Modal, typedAmount } from "./money-forms";
+import { amountText, FormActions, Modal, typedAmount } from "./money-forms";
 
 const isZero = (amount: string) => !/[1-9]/.test(amount);
 const negated = (amount: string) =>
@@ -82,6 +83,8 @@ export function BankCheck({ account }: { account: AccountSummary }) {
       <Modal
         open={open}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
+        unsaved={Boolean(typed) && (apart === undefined || differs)}
+        discard="Discard this comparison?"
         title="Compare with your bank"
         description={`Money has ${standing(currentBalance)} in ${account.label}, up to today.`}
       >
@@ -97,11 +100,12 @@ export function BankCheck({ account }: { account: AccountSummary }) {
                 autoComplete="off"
                 placeholder="0.00"
                 value={typed}
+                readOnly={money.saving}
                 onChange={(event) => setTyped(event.target.value)}
               />
             </label>
             {debt && (
-              <fieldset className="mon-segmented">
+              <fieldset className="mon-segmented" disabled={money.saving}>
                 <legend className="sr-only">Which way</legend>
                 {[false, true].map((credit) => (
                   <label key={String(credit)}>
@@ -153,14 +157,16 @@ export function BankCheck({ account }: { account: AccountSummary }) {
               )}
             </div>
             {correctable && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={money.saving}
-                onClick={() => void correct(opening)}
-              >
-                Correct the opening balance
-              </Button>
+              <FormActions>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={money.saving}
+                  onClick={() => void correct(opening)}
+                >
+                  Correct the opening balance
+                </Button>
+              </FormActions>
             )}
           </form>
         ) : (

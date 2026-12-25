@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "../axe-results";
@@ -192,6 +193,36 @@ test("a required categories document fails clearly and Retry re-reads the repair
   await accessible(page);
 });
 
+test("a budget move keeps the typed amount and waits for a missing month to return", async ({
+  page,
+}) => {
+  await seed(page);
+  await page.goto("/money/budget");
+  const fun = page.getByRole("textbox", { name: "Assigned to Fun (GBP)", exact: true });
+  await fun.fill("-900");
+  await fun.press("Enter");
+  await expect(page.getByRole("button", { name: "Cover Fun" })).toBeVisible();
+  await expect(page.locator(".mon-save")).toBeEmpty();
+  await page.getByRole("button", { name: "Cover Fun" }).press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Cover Fun" });
+  const amount = dialog.getByLabel("Amount (GBP)");
+  const move = dialog.getByRole("button", { name: "Move money" });
+  await amount.fill("9.78");
+  const month = await breakDocument(page, "budgets/2026-11.ttl");
+  await expect(move).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Retry budget" })).toBeVisible();
+  await expect(amount).toHaveValue("9.78");
+  await expect(dialog.getByRole("combobox", { name: "From" })).not.toContainText("£");
+  await accessible(page);
+  await repair(page, month);
+  await expect(move).toBeEnabled();
+  await expect(amount).toHaveValue("9.78");
+  await move.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(fun).toHaveValue("-890.22");
+  await expect(page.locator(".mon-save")).toBeEmpty();
+});
+
 test("one unreadable month keeps other transactions visible, warns until it is read and retries", async ({
   page,
 }) => {
@@ -233,4 +264,36 @@ test("search with no matches is distinct from first use", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear filters", exact: true })).toBeVisible();
   await accessible(page);
+});
+test("a failed edit of the last search result keeps the payee and note for retry", async ({
+  page,
+}) => {
+  await seed(page);
+  await page.goto("/money/transactions?q=Northbank&period=2026-09");
+  const row = page.getByRole("button", { name: /^Northbank Studio · Salary/ });
+  await expect(row).toHaveCount(1);
+  await row.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Edit transaction" });
+  const payee = dialog.getByRole("combobox", { name: "Received from" });
+  const note = dialog.getByLabel("Note (optional)");
+  await payee.fill("Workshop");
+  await note.fill("Quarterly pay");
+  const month = await breakDocument(page, "transactions/2026-09.ttl");
+  const notice = page.locator(".mon-read-notice");
+  await expect(notice).toContainText("1 item couldn't be read");
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await save.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("Your changes are still here");
+  await expect(payee).toHaveValue("Workshop");
+  await expect(note).toHaveValue("Quarterly pay");
+  await accessible(page);
+  await repair(page, month);
+  await expect(notice).toHaveCount(0);
+  await save.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "No results for 'Northbank'" })).toBeVisible();
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+  await page.goto("/money/transactions?q=Workshop&period=2026-09");
+  await page.getByRole("button", { name: /^Workshop/ }).press("Enter");
+  await expect(note).toHaveValue("Quarterly pay");
 });

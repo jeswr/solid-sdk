@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -100,6 +101,13 @@ test("closing warns about money still in it and refuses a day that can't be righ
   await expect(dialog).toContainText("has transactions after that day");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
+  const discard = page.getByRole("alertdialog", { name: "Discard your changes?" });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Keep editing", exact: true }).press("Enter");
+  await expect(date).toHaveValue("2020-01-01");
+  await expect(dialog).toContainText("has transactions after that day");
+  await page.keyboard.press("Escape");
+  await discard.getByRole("button", { name: "Discard", exact: true }).press("Enter");
   await expect(dialog).toBeHidden();
   await expect(main(page).getByText(/^Current balance/)).toBeVisible();
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import { money } from "../src/apps/money/lib/budget";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
@@ -19,12 +20,14 @@ import {
   mergeCategory,
 } from "../src/apps/money/lib/data/merge-category";
 import { loadRules, saveRules } from "../src/apps/money/lib/data/rules";
+import { loadTargets, saveTarget } from "../src/apps/money/lib/data/targets";
 import {
   type MergedCategory,
   type NotBack,
   undoMerge,
 } from "../src/apps/money/lib/data/undo-merge";
 import { type Transaction, V } from "../src/apps/money/lib/model";
+import { readMoneySnapshot } from "../src/apps/money/state/read-snapshot";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { must } from "./money/helpers";
 
@@ -140,6 +143,22 @@ async function setup() {
 }
 
 describe("undoing a merge", () => {
+  it("hides a merged category's target, keeps the other one, and shows both again on Undo", async () => {
+    const { client, id, merge } = await setup();
+    const goal = { ...row(id("coffee"), 5000), start: "2026-11", repeat: "P1M" as const };
+    const other = { ...row(id("out"), 12000), start: "2026-11", end: "2027-01-20" };
+    await saveTarget(client, goal, undefined);
+    await saveTarget(client, other, undefined);
+    const visible = async () => (await readMoneySnapshot(client, "2026-11-20")).targets;
+    expect(await visible()).toEqual([goal, other]);
+    const merged = await merge("out");
+    expect(await visible()).toEqual([other]);
+    expect(await loadTargets(client)).toEqual([goal, other]);
+    await expect(saveTarget(client, undefined, goal)).rejects.toMatchObject({ status: 412 });
+    expect(await undoMerge(client, merged)).toEqual(ALL_BACK);
+    expect(await visible()).toEqual([goal, other]);
+  });
+
   it("brings back the category, its place, and all that was moved, and can be run twice", async () => {
     const { client, id, held, merge } = await setup();
     const before = await held();

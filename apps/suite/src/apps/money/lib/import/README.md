@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Money statement import (MON-L1)
 
@@ -36,3 +37,16 @@ Rules use literal `contains`, `equals`, `startsWith` or `endsWith` description m
 Synthetic fixtures and unit tests live under `apps/suite/test/`. The app's ordinary Vitest run enforces 100% statements, branches, functions and lines for every source file in this directory, including the barrel. No coverage exclusions or ignore markers are used.
 
 `columns.marker` names a column that says "debit" or "credit" (or `DR`, `CR`, `out`, `in`) beside each amount; the amount takes its sign from it. `unmarked` records that a person said there is no such column. `flip` turns every amount round, for card statements that count spending as positive. Both are kept in the import's plan, so a resumed import reads the file the same way.
+
+## Checking money in and out
+
+The preview in `lib/data/bank-file.ts` uses completed statements from the same account.
+It looks at the latest three, checks that the original text still matches the saved
+statement ID and requires matching columns. If the earlier file covered several accounts,
+only the rows for the chosen account contribute evidence. A normalised bank
+statement records whether signs or direction words were used (`by`), the distinct combinations
+of signs and recognised words (`pairs`), and the person's reversal (`flip`). Older records can
+supply signs without words. When earlier choices leave an ambiguous reading, the preview asks
+the person to check it or turn it round. The totals show exactly what the selected
+rows add up to, including any duplicates the person chose to include. Only the
+accepted preview is committed.

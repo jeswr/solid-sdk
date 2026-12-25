@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * A payment for several things. It stays one transaction with its full amount, so balances, lists,
  * statements and transfers look at the payment; what asks about categories looks at its parts here.
@@ -50,6 +51,8 @@ export function filedAsWhole(row: Transaction): string | undefined {
 
 /** Whether a category is the wanted one or under it; "uncategorised" wants none. */
 export function isIn(id: string | undefined, wanted: string, categories: readonly Category[]) {
+  // A deleted category still has its own envelope. Only a missing link is outside the budget.
+  if (wanted === "unassigned") return !id;
   const seen = new Set<string>();
   let current = resolveCategory(id, categories);
   if (wanted === "uncategorised") return !current;
