@@ -24,6 +24,9 @@ function shown(runtime: DocumentPersistence): readonly unknown[] {
     state === "saving" && localState === "saving" && online && !trashed ? "saved" : localState,
     online,
     trashed,
+    runtime.refused,
+    runtime.refused && runtime.hasUnsentChanges,
+    runtime.writableAgain,
     runtime.title,
     runtime.lastSaved,
     runtime.stored,
@@ -49,6 +52,8 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     session: PodSession;
     resource: string | undefined;
     draft: string | null;
+    /** Repair the document from its last saved text; otherwise it is only opened afresh. */
+    repair: boolean;
   } | null>(null);
   const consumedRecovery = useRef<typeof recovery>(null);
   const [, render] = useState(0);
@@ -93,7 +98,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
-    void next.open(resource, recovering).then(
+    void next.open(resource, recovering && request.repair).then(
       () => {
         if (current.current === next) {
           next.online = next.online && navigator.onLine;
@@ -200,7 +205,10 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     runtime: runtime?.session === session ? runtime : null,
     error,
     recover: () => {
-      setRecovery({ session, resource, draft });
+      setRecovery({ session, resource, draft, repair: true });
+    },
+    reopen: () => {
+      setRecovery({ session, resource, draft, repair: false });
     },
   };
 }

@@ -231,7 +231,7 @@
   font-weight: 500;
 }
 .docs-table th:nth-child(2) {
-  width: 52%;
+  width: 46%;
 }
 .docs-table th:last-child {
   width: 60px;
@@ -256,6 +256,21 @@
   color: var(--foreground-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+.docs-shared-with {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--foreground-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.docs-card-meta .docs-shared-with {
+  margin-inline-start: 8px;
+  font-size: 12px;
+}
+.docs-card-meta .docs-shared-with[data-shared="false"] {
+  display: none;
 }
 .docs-list-note {
   margin-bottom: 12px;
@@ -1165,6 +1180,15 @@
     grid-column: 1;
     grid-row: 2;
     padding-inline-start: 36px;
+  }
+  .docs-table .docs-shared {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: end;
+    padding-inline-end: 8px;
+  }
+  .docs-table .docs-shared-with[data-shared="false"] {
+    display: none;
   }
   .docs-table .docs-row-actions {
     grid-column: 2;

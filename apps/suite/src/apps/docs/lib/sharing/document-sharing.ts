@@ -26,6 +26,7 @@ import {
   recordAccess,
   validator,
 } from "../../../drive/lib/sharing/verify";
+import { sharedSnapshotLabel } from "../../../drive/lib/view/sharing-summary";
 import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
 import { DOCUMENT_BUDGET } from "../model/rdf-io";
@@ -318,7 +319,7 @@ export async function loadDocumentSharing(
 export async function checkDocumentSharing(
   session: SharingSession,
   resource: string,
-): Promise<Pick<SharingSnapshot, "canManage" | "readOnly">> {
+): Promise<Pick<SharingSnapshot, "canManage" | "readOnly"> & { readonly shared?: string }> {
   const [main, root] = await Promise.all([
     loadSharing(session, resource),
     loadSharing(session, docContainerUrls(resource).container),
@@ -326,7 +327,7 @@ export async function checkDocumentSharing(
   if (!main.canManage)
     return { canManage: false, ...(main.readOnly ? { readOnly: main.readOnly } : {}) };
   return root.canManage
-    ? { canManage: true }
+    ? { canManage: true, shared: sharedSnapshotLabel(main, session.webId) }
     : { canManage: false, readOnly: "Only an owner of every document part can change sharing." };
 }
 

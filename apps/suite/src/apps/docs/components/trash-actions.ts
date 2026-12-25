@@ -29,7 +29,7 @@ export async function trashDocumentsWithUndo(
   for (const { url, title } of documents) {
     const name = title || "Untitled document";
     try {
-      const result = await deleteDocument(url, session);
+      const result = await deleteDocument(url, session, name);
       if (completed(result, `Couldn't delete all of “${name}”. Open Trash to see what moved.`))
         moved.push({ url, title: name, records: result.done });
     } catch {
