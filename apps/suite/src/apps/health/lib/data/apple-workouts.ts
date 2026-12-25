@@ -152,11 +152,13 @@ export async function saveAppleWorkouts(
   fingerprint: (identity: string) => Promise<string>,
   onYear: (saved: SavedYear) => void,
   onTry: (saved: SavedYear) => void = () => {},
-  choice?: RouteChoice,
+  options: Partial<RouteChoice> = {},
 ): Promise<void> {
+  const { files, signal } = options;
+  const choice = files ? { ...options, files } : undefined;
   const years = new Map<string, FromApple[]>();
   for (const { identity, routes, ...workout } of items) {
-    choice?.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     const path = `${FOLDER}apple-${workout.start.toISOString().slice(0, 4)}.ttl`;
     const iri = `${store.base}${path}#apple-${await fingerprint(identity)}`;
     const year = years.get(path) ?? [];
@@ -170,6 +172,7 @@ export async function saveAppleWorkouts(
   const initialize = () => (ready ??= store.initialize());
   let completed = 0;
   for (const [path, year] of years) {
+    signal?.throwIfAborted();
     let saved = emptyYear();
     const uploaded = new Map<string, RouteReceipt>();
     let beforeWrite = true;
@@ -185,18 +188,22 @@ export async function saveAppleWorkouts(
           const through = stopAfter ?? year.length;
           if (index >= through) break;
           if (index % AT_ONCE === AT_ONCE - 1) await pause();
+          // Cancel can arrive during the read or a pause, with or without routes.
+          // Only files already sent need us to finish writing their links.
+          if (!uploaded.size) signal?.throwIfAborted();
           const candidate = prepare(document, owner, there, item, saved);
           if (!choice) continue;
           if (candidate.references.length) batch.push(candidate);
           if (batch.length === ROUTES_AT_ONCE || (index + 1 === through && batch.length)) {
             await attachRoutes(store, document, choice, batch, saved.routes, uploaded, initialize);
-            if (!uploaded.size) choice.signal?.throwIfAborted();
+            if (!uploaded.size) signal?.throwIfAborted();
             for (const { iri } of batch) reported.add(iri);
             choice.onRoutes?.(completed + reported.size);
             batch = [];
           }
-          if (choice.signal?.aborted) stopAfter ??= index + 1;
+          if (signal?.aborted) stopAfter ??= index + 1;
         }
+        if (!uploaded.size) signal?.throwIfAborted();
         onTry(saved);
         beforeWrite = false;
         return saved.filled.length + saved.added.length > 0;

@@ -517,7 +517,7 @@ export async function importHealth(
         (year) => {
           trying = year;
         },
-        options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : undefined,
+        options.routes ? { files: options.routes, signal, onRoutes: options.onRoutes } : { signal },
       );
     } catch (error) {
       if (trying) {

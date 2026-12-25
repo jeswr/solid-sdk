@@ -160,6 +160,24 @@ describe("linking Apple routes to their original workouts", () => {
     expect(putFiles()).toHaveLength(1);
     expect(await first()).toMatchObject({ note: "Mine", gpx: await expected() });
   });
+  it.each([
+    true,
+    false,
+  ])("does not start saving a year after Cancel while reading it (routes chosen: %s)", async (chosen) => {
+    const controller = new AbortController();
+    const { run, calls } = setup((inner) => async (input, init) => {
+      if (String(input) === year && (init?.method ?? "GET") === "GET") controller.abort();
+      return inner(input, init);
+    });
+    const stopped = await run(
+      chosen ? files() : undefined,
+      [{ ...hike(), routes: [] }],
+      controller.signal,
+    );
+    expect(stopped.cancelled).toBe(true);
+    expect(stopped.workouts.written).toBe(0);
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+  });
   it("cancels while unpacking without sending the files or a partially read batch", async () => {
     const { run, all, putFiles } = setup();
     const controller = new AbortController();
