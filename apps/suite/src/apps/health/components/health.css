@@ -1,6 +1,7 @@
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 .hlt-page {
   font-variant-numeric: tabular-nums;
   padding: var(--space-6);
@@ -838,6 +839,13 @@
 }
 .hlt-doses {
   margin-top: var(--space-2);
+}
+.hlt-as-needed {
+  margin-top: var(--space-4);
+  font-size: 1rem;
+}
+.hlt-as-needed + .hlt-doses {
+  margin-top: 0;
 }
 .hlt-dose {
   display: grid;

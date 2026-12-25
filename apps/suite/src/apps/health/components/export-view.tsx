@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -73,7 +74,7 @@ export function ExportView() {
         fail("That's too many readings for one file. Choose a shorter date range.", RANGE_ERROR);
       else if (cause instanceof FhirExportError)
         fail(
-          "Some of your health data couldn't be converted to FHIR, so no file was made. A reading, workout, medication, condition or immunisation may be missing a name or have an unusual value.",
+          "Some of your health data couldn't be converted to FHIR, so no file was made. A reading, workout, medicine, condition or immunisation may be missing a name or have an unusual value.",
         );
       else fail("Couldn't export your health data. Check your connection and try again.");
     }
@@ -83,9 +84,9 @@ export function ExportView() {
         result.skipped.unpairedBloodPressure &&
           `${plural(result.skipped.unpairedBloodPressure, "blood pressure reading")} without a matching systolic or diastolic value`,
         result.skipped.undatedRecords &&
-          `${plural(result.skipped.undatedRecords, "medication, condition or immunisation", "medications, conditions or immunisations")} without a date`,
+          `${plural(result.skipped.undatedRecords, "medicine, condition or immunisation", "medicines, conditions or immunisations")} without a date`,
         result.skipped.unnamedDoses &&
-          `${plural(result.skipped.unnamedDoses, "dose")} of a deleted medication`,
+          `${plural(result.skipped.unnamedDoses, "dose")} of a deleted medicine`,
         result.skipped.untimedWorkouts &&
           `${plural(result.skipped.untimedWorkouts, "workout")} without a start and end time`,
         result.skipped.otherUnit &&
@@ -108,7 +109,7 @@ export function ExportView() {
         <h2 id="hlt-fhir">File for another health app</h2>
         <p className="hlt-muted">
           A FHIR R4 file, made for software and not for reading. It has your readings, sleep,
-          workouts and logged doses from the dates you choose, with every medication, condition and
+          workouts and logged doses from the dates you choose, with every medicine, condition and
           immunisation. Workout routes, notes, goals and your diary aren't included.
         </p>
         <div className="hlt-export-dates">
@@ -152,7 +153,7 @@ export function ExportView() {
                   <dd>{result.counts.observations}</dd>
                 </div>
                 <div>
-                  <dt>Medications</dt>
+                  <dt>Medicines</dt>
                   <dd>{result.counts.medications}</dd>
                 </div>
                 <div>

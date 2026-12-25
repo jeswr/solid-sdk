@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 
@@ -121,7 +122,7 @@ export const BELIEFS: { id: Belief; label: string }[] = [
 export const KINDS: { id: HealthFactKind; label: string }[] = [
   { id: "condition", label: "Condition" },
   { id: "allergy", label: "Allergy" },
-  { id: "medication", label: "Medication" },
+  { id: "medication", label: "Medicine" },
   { id: "observation", label: "Observation" },
   { id: "immunization", label: "Immunisation" },
   { id: "encounter", label: "Encounter" },

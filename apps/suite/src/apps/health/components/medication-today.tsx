@@ -10,6 +10,7 @@ import { followsSchedule } from "../lib/data/records";
 import { shift } from "../lib/diary-time";
 import { useDoses } from "../state/doses";
 import { useHealth, useRecords } from "../state/health-context";
+import { AsNeededRow, active, asNeeded } from "./as-needed";
 import { DoseRow } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
 
@@ -40,6 +41,10 @@ export function MedicationToday() {
   const loading = records.status === "loading" || doses.doses === null;
   const today =
     failed || loading ? [] : summaryDoses(records.data, doses.doses ?? [], clock, receipt);
+  const optional =
+    failed || loading
+      ? []
+      : records.data.filter((record) => asNeeded(record) && active(record, clock));
   // Never "nothing to take" for a medication whose due time nobody could work out.
   const untimed =
     failed || loading
@@ -49,19 +54,19 @@ export function MedicationToday() {
             isCurrent(record, clock) && (record.frequency === "other" || !followsSchedule(record)),
         );
   return (
-    <section className="hlt-panel hlt-medication" aria-label="Medication reminders">
+    <section className="hlt-panel hlt-medication" aria-label="Medicines">
       <div className="hlt-section-heading">
-        <h2>Medication</h2>
+        <h2>Medicines</h2>
         <Link href="/health/medications">
-          {records.status === "empty" ? "Add a medication" : "All medications"}
+          {records.status === "empty" ? "Add a medicine" : "All medicines"}
         </Link>
       </div>
       {failed ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }}>
-          <p>Couldn't load medication reminders.</p>
+          <p>Couldn't load medicines.</p>
         </ErrorState>
       ) : loading ? (
-        <LoadingSkeleton count={1} label="Loading medication reminders" />
+        <LoadingSkeleton count={1} label="Loading medicines" />
       ) : today.length ? (
         <>
           <p className="hlt-muted">{summary(today.map(({ state }) => state))}</p>
@@ -90,7 +95,8 @@ export function MedicationToday() {
           </ul>
         </>
       ) : (
-        !untimed.length && (
+        !untimed.length &&
+        !optional.length && (
           <p className="hlt-muted">
             {records.status === "empty"
               ? "Add what you take to see here when it is due."
@@ -116,6 +122,16 @@ export function MedicationToday() {
             </li>
           ))}
         </ul>
+      )}
+      {optional.length > 0 && (
+        <>
+          <h3 className="hlt-as-needed">As needed</h3>
+          <ul aria-label="As needed" className="hlt-doses">
+            {optional.map((record) => (
+              <AsNeededRow key={record.iri} record={record} doses={doses} now={clock} />
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

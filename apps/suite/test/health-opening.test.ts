@@ -45,7 +45,7 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
   vi.stubGlobal("sessionStorage", window.sessionStorage);
   const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
   const waiting = () => {
-    expect(view.host.querySelector("h1")?.textContent).toBe("Medications");
+    expect(view.host.querySelector("h1")?.textContent).toBe("Medicines");
     expect(view.host.querySelectorAll("h1")).toHaveLength(1);
     expect(view.host.querySelector('nav[aria-label="Health"]')).not.toBeNull();
     expect(view.host.textContent).not.toContain("The page");

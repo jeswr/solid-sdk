@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -22,10 +23,12 @@ import { useHealth } from "../state/health-context";
 import { HealthSheet, useFinish } from "./health-sheet";
 
 export const SINGULAR = {
-  medications: "medication",
+  medications: "medicine",
   conditions: "condition",
   immunisations: "immunisation",
 };
+export const DOSE_TIMES =
+  "Dose times appear on your summary when Health is open. Health doesn't send notifications.";
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 /** `kept` is the date a record already has, which may stay as another app wrote it. */
 export const recordSchema = (kind: ClinicalKind, kept?: string) =>
@@ -202,14 +205,17 @@ export function RecordSheet({
               </select>
               {frequency === "other" && (
                 <p className="hlt-muted hlt-small">
-                  Another app set a schedule Health can't show or remind you about. It stays as it
-                  is unless you choose another.
+                  Another app set a schedule Health can't show. It stays as it is unless you choose
+                  another.
                 </p>
               )}
               {(frequency === "daily" || frequency === "weekly") && (
                 <>
+                  <p className="hlt-muted hlt-small" id="hlt-dose-note">
+                    {DOSE_TIMES}
+                  </p>
                   <label htmlFor="hlt-time">
-                    {times.length > 1 ? "Reminder times" : "Reminder time"}
+                    {times.length > 1 ? "Dose times" : "Dose time"}
                     {place}
                   </label>
                   {times.map((time, index) => {
@@ -224,10 +230,10 @@ export function RecordSheet({
                             type="time"
                             value={time}
                             {...(times.length > 1
-                              ? { "aria-label": `Reminder time ${index + 1}${place}` }
+                              ? { "aria-label": `Dose time ${index + 1}${place}` }
                               : {})}
                             aria-invalid={!!problem}
-                            aria-describedby={`${id}-error`}
+                            aria-describedby={`${id}-error hlt-dose-note`}
                             onChange={({ target }) =>
                               setTimes(times.map((was, at) => (at === index ? target.value : was)))
                             }
@@ -236,7 +242,7 @@ export function RecordSheet({
                             <IconButton
                               type="button"
                               variant="ghost"
-                              label={`Remove reminder time ${index + 1}`}
+                              label={`Remove dose time ${index + 1}`}
                               onClick={() => {
                                 focusNext.current = "hlt-add-time";
                                 setTimes(times.filter((_, at) => at !== index));
@@ -267,7 +273,7 @@ export function RecordSheet({
                   )}
                   {elsewhere && (
                     <p className="hlt-muted hlt-small">
-                      This medication keeps {zoneName(timeZone)} time.{" "}
+                      This medicine keeps {zoneName(timeZone)} time.{" "}
                       <button
                         type="button"
                         className="hlt-text-button"

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
@@ -165,10 +166,8 @@ it("labels and preserves the actual timezone when editing an Auckland medication
     [...root.querySelectorAll("button")].find((item) => item.textContent === name);
   await eventually(() => expect(button("Auckland prescription", view.host)).toBeDefined());
   await click(button("Auckland prescription", view.host) as HTMLButtonElement);
-  await click(button("Edit medication", document) as HTMLButtonElement);
-  expect(document.querySelector('label[for="hlt-time"]')?.textContent).toBe(
-    "Reminder time (Auckland)",
-  );
+  await click(button("Edit medicine", document) as HTMLButtonElement);
+  expect(document.querySelector('label[for="hlt-time"]')?.textContent).toBe("Dose time (Auckland)");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("keeps Auckland time");
   await fill("#hlt-time", "09:00");
   await submit();

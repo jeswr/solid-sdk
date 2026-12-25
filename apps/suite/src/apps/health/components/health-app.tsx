@@ -72,7 +72,7 @@ const GROUPS: { label: string; links: readonly NavLink[] }[] = [
   {
     label: "Records",
     links: [
-      ["/health/medications", "Medications", Pill],
+      ["/health/medications", "Medicines", Pill],
       ["/health/conditions", "Conditions", ClipboardList],
       ["/health/immunisations", "Immunisations", Syringe],
     ],

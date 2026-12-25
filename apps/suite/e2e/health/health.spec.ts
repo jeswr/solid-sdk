@@ -159,9 +159,7 @@ test("weight entry, chart and bucket table match, with keyboard and private dash
   page,
 }, info) => {
   await ready(page, "/health", "Summary");
-  await expect(page.getByRole("region", { name: "Medication reminders" })).toContainText(
-    "Vitamin D",
-  );
+  await expect(page.getByRole("region", { name: "Medicines" })).toContainText("Vitamin D");
   await accessible(page);
   await capture(page, info, "dashboard");
   const trigger = page.getByRole("button", { name: "Add measurement", exact: true }).first();
@@ -260,22 +258,22 @@ test("previews fifty Apple Health measurements, imports them and opens a GPX wor
 test("edits private records, shows a due medication, and supports drawer navigation", async ({
   page,
 }, info) => {
-  await ready(page, "/health/medications", "Medications");
+  await ready(page, "/health/medications", "Medicines");
   await accessible(page);
   await capture(page, info, "medications");
-  await page.getByRole("button", { name: "Add medication", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
+  await page.getByRole("button", { name: "Add medicine", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add medicine", exact: true });
   await sheet.getByLabel("Name", { exact: true }).fill("Morning record");
   await sheet.getByLabel("Dose", { exact: true }).fill("As prescribed");
-  await sheet.getByLabel("Reminder time", { exact: true }).fill("00:00");
+  await sheet.getByLabel("Dose time", { exact: true }).fill("00:00");
   await sheet.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(sheet).toBeHidden();
   await page.getByRole("button", { name: "Morning record", exact: true }).click();
   const detail = page.getByRole("dialog", { name: "Morning record", exact: true });
   await expect(detail).toContainText("As prescribed · Every day at 0:00");
   await accessible(page);
-  await detail.getByRole("button", { name: "Edit medication", exact: true }).click();
-  const edit = page.getByRole("dialog", { name: "Edit medication", exact: true });
+  await detail.getByRole("button", { name: "Edit medicine", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "Edit medicine", exact: true });
   await edit.getByLabel("Name", { exact: true }).fill("Morning record updated");
   await edit.getByRole("button", { name: "Save record", exact: true }).click();
   await expect(edit).toBeHidden();
@@ -289,7 +287,7 @@ test("edits private records, shows a due medication, and supports drawer navigat
       .getByRole("navigation", { name: "Health", exact: true })
       .getByRole("link", { name: "Summary", exact: true })
       .click();
-  await expect(page.getByRole("region", { name: "Medication reminders" })).toContainText(
+  await expect(page.getByRole("region", { name: "Medicines" })).toContainText(
     "Morning record updated",
   );
   for (const [path, heading] of [
@@ -377,7 +375,7 @@ test("exports a FHIR bundle for a date range and refuses a reversed range", asyn
   const summary = page.locator(".hlt-import-preview");
   for (const [label, type] of [
     ["Readings", "Observation"],
-    ["Medications", "MedicationStatement"],
+    ["Medicines", "MedicationStatement"],
     ["Doses", "MedicationAdministration"],
     ["Conditions", "Condition"],
   ] as const) {

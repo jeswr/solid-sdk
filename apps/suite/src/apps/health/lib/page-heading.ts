@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { CATALOGUE } from "./data/metrics";
 
@@ -6,7 +7,7 @@ const HEADINGS: Record<string, string> = {
   "/health/diary": "Diary",
   "/health/diary/patterns": "Patterns",
   "/health/workouts": "Workouts",
-  "/health/medications": "Medications",
+  "/health/medications": "Medicines",
   "/health/conditions": "Conditions",
   "/health/immunisations": "Immunisations",
   "/health/import": "Import",

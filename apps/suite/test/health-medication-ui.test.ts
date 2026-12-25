@@ -232,6 +232,61 @@ it("puts the row back when a dose couldn't be saved", async () => {
   expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
 });
 
+it("says where to find dose times and never promises a notification", async () => {
+  const { session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("No medicines yet"));
+  expect(view.host.textContent).toContain("Health doesn't send notifications");
+  expect(view.host.textContent).not.toMatch(/remind/i);
+  await click(button("Add medicine", view.host));
+  const sheet = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(sheet.textContent).toContain("Dose time");
+  expect(sheet.textContent).toContain("Health doesn't send notifications");
+  expect(sheet.textContent).not.toMatch(/remind/i);
+});
+
+it("logs an as-needed medicine from the summary, gives the last time and lets me undo", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "as-needed", { frequency: "none" });
+  await add("medications", "stopped", {
+    frequency: "none",
+    name: "Stopped",
+    endDate: "2026-01-02",
+  });
+  await add("medications", "future", { frequency: "none", name: "Future", date: "2099-01-02" });
+  const at = new Date(Date.now() - 2 * 3600_000);
+  const statement = `${ROOT}health/medications/as-needed.ttl#it`;
+  await logDoses(store, OWNER, [
+    { id: "earlier", at, statement, scheduledAt: null, outcome: "taken" },
+    { id: "skipped", at: new Date(), statement, scheduledAt: null, outcome: "skipped" },
+  ]);
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => expect(view.host.textContent).toContain("Last taken 2 h ago"));
+  expect(view.host.textContent).toContain(timeLabel(at));
+  expect(view.host.textContent).not.toMatch(/Stopped|Future|Nothing to take/);
+  const log = () => button("Log a dose of Example pill", view.host);
+  const doubleTap = () => {
+    log().dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }));
+  };
+  await act(async () => {
+    doubleTap();
+    doubleTap();
+  });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(async () => expect(await saved()).toHaveLength(3));
+  expect(view.host.textContent).toContain("Last taken just now");
+  await click(button("Undo last dose of Example pill", view.host));
+  await eventually(async () => expect(await saved()).toHaveLength(2));
+  expect(view.host.textContent).toContain("Last taken 2 h ago");
+  expect(document.activeElement).toBe(log());
+  const list = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(list.host.textContent).toContain("Last taken 2 h ago"));
+});
+
 it("shows adherence and history for one medication, and logs a dose taken as needed", async () => {
   const { store, session, add } = await setup();
   await add("medications", "pill");
@@ -240,6 +295,9 @@ it("shows adherence and history for one medication, and logs a dose taken as nee
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   await eventually(() => button("Example pill", view.host));
+  await eventually(() =>
+    expect(view.host.textContent).toContain("No dose logged in the last 60 days"),
+  );
   await click(button("Example pill", view.host));
   const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
   // Nothing has been logged, so nothing is shown as missed.
@@ -256,6 +314,7 @@ it("shows adherence and history for one medication, and logs a dose taken as nee
   await click(button("Close", dialog()));
   await click(button("Example spray", view.host));
   await eventually(() => click(button("Log a dose now", dialog())));
+  await eventually(() => expect(dialog().textContent).toContain("Last taken just now"));
   await eventually(async () =>
     expect(
       (await loadDoses(store, doseRange(new Date()))).filter(
@@ -394,7 +453,7 @@ it("says which medication can't be timed, and keeps the others on both pages", a
   const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
   expect(dialog().textContent).toContain("Schedule not supported here");
   expect(dialog().textContent).not.toContain("As needed");
-  await eventually(() => click(button("Edit medication", dialog())));
+  await eventually(() => click(button("Edit medicine", dialog())));
   const schedule = document.querySelector<HTMLSelectElement>("#hlt-frequency");
   expect(schedule?.value).toBe("other");
   expect(document.querySelector("#hlt-time")).toBeNull();
@@ -417,7 +476,7 @@ it("says that deleting a medication takes its logged doses, and does so", async 
   );
   await eventually(() => button("Example pill", view.host));
   await click(button("Example pill", view.host));
-  await click(button("Edit medication"));
+  await click(button("Edit medicine"));
   await click(button("Delete"));
   expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1);
   await click(button("Delete Example pill and its logged doses for good"));
@@ -513,13 +572,13 @@ it("won't log a meal again from a form with unsaved changes", async () => {
   expect(onRepeat).toHaveBeenCalledOnce();
 });
 
-it("takes several reminder times, and refuses the same one twice", async () => {
+it("takes several dose times, and refuses the same one twice", async () => {
   const { store, session } = await setup();
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  await eventually(() => button("Add medication", view.host));
-  await click(button("Add medication", view.host));
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
   await fill("#hlt-record-name", "Example pill");
   const labels = () =>
     [...document.querySelectorAll('[role="dialog"] input[type="time"]')].map((input) =>
@@ -527,7 +586,7 @@ it("takes several reminder times, and refuses the same one twice", async () => {
     );
   expect(labels()).toEqual([null]);
   await click(button("Add another time"));
-  expect(labels()).toEqual(["Reminder time 1", "Reminder time 2"]);
+  expect(labels()).toEqual(["Dose time 1", "Dose time 2"]);
   const second = document.querySelector<HTMLInputElement>("#hlt-time-2");
   expect(second?.value).toBe("20:00");
   expect(document.activeElement).toBe(second);
@@ -545,7 +604,7 @@ it("takes several reminder times, and refuses the same one twice", async () => {
   for (let more = 0; more < 4; more++) await click(button("Add another time"));
   // Six is as many as the form offers.
   expect(() => button("Add another time")).toThrow();
-  for (let extra = 6; extra > 2; extra--) await click(button(`Remove reminder time ${extra}`));
+  for (let extra = 6; extra > 2; extra--) await click(button(`Remove dose time ${extra}`));
   expect(document.activeElement).toBe(button("Add another time"));
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
@@ -565,8 +624,8 @@ it("saves a medicine taken as needed whatever its hidden times say", async () =>
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  await eventually(() => button("Add medication", view.host));
-  await click(button("Add medication", view.host));
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
   await fill("#hlt-record-name", "Example spray");
   await click(button("Add another time"));
   await fill("#hlt-time-2", "08:00");

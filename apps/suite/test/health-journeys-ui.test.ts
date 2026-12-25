@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -217,7 +218,7 @@ it("leaves an end it didn't set to Edit, and a medicine it can't end", async () 
   );
   for (const name of ["Last day", "Undated"]) {
     await eventually(() => click(button(name, view.host)));
-    expect(button("Edit medication", dialog())).toBeTruthy();
+    expect(button("Edit medicine", dialog())).toBeTruthy();
     expect(dialog().textContent).not.toMatch(/Keep taking it|Stop after today/);
     await click(button("Close", dialog()));
   }
@@ -231,7 +232,7 @@ it("says that a linked record has gone", async () => {
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   const notice = () => view.host.querySelector("p[role=status]")?.textContent;
-  await eventually(() => expect(notice()).toBe("That medication is no longer in Health."));
+  await eventually(() => expect(notice()).toBe("That medicine is no longer in Health."));
   expect(button("Example pill", view.host)).toBeTruthy();
   const none = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) }),
@@ -274,7 +275,7 @@ it("gives focus back to the medicine after it was opened, edited and saved", asy
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   await eventually(() => click(button("Example pill", view.host)));
-  await click(button("Edit medication", dialog()));
+  await click(button("Edit medicine", dialog()));
   await submit();
   await eventually(() => expect(dialog()).toBeNull());
   await eventually(() => expect(document.activeElement).toBe(button("Example pill", view.host)));
@@ -396,7 +397,7 @@ it("shows somebody with nothing recorded where to start", async () => {
       link.getAttribute("href"),
     ]);
     expect(links).toContainEqual(["Import readings", "/health/import"]);
-    expect(links).toContainEqual(["Add a medication", "/health/medications"]);
+    expect(links).toContainEqual(["Add a medicine", "/health/medications"]);
   });
   expect(view.host.querySelector(".hlt-metric-grid")).toBeNull();
   await act(async () => button("Weight", view.host));

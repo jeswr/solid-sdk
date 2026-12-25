@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await resetHealthDemo(page);
 });
-const medication = (page: Page) => page.getByRole("region", { name: "Medication reminders" });
+const medication = (page: Page) => page.getByRole("region", { name: "Medicines" });
 
 test("a due dose is taken in one tap, undone, skipped, and kept in the pod", async ({ page }) => {
   await ready(page, "/health", "Summary");
@@ -33,8 +33,8 @@ test("a due dose is taken in one tap, undone, skipped, and kept in the pod", asy
 test("a medication shows how the last week went, and a missed day can be filled in", async ({
   page,
 }) => {
-  await ready(page, "/health/medications", "Medications");
-  await expect(page.getByRole("list", { name: "Medications", exact: true })).toContainText(
+  await ready(page, "/health/medications", "Medicines");
+  await expect(page.getByRole("list", { name: "Medicines", exact: true })).toContainText(
     /\d of 7 doses taken in the last 7 days/,
   );
   await page.getByRole("button", { name: "Vitamin D", exact: true }).click();
@@ -109,12 +109,12 @@ test("the export page opens at any moment, not only on a whole second", async ({
 });
 
 test("a medicine taken twice a day has a row for each time", async ({ page }) => {
-  await ready(page, "/health/medications", "Medications");
-  await page.getByRole("button", { name: "Add medication", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
+  await ready(page, "/health/medications", "Medicines");
+  await page.getByRole("button", { name: "Add medicine", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add medicine", exact: true });
   await sheet.getByLabel("Name", { exact: true }).fill("Eye drops");
   await sheet.getByRole("button", { name: "Add another time", exact: true }).click();
-  const second = sheet.getByLabel("Reminder time 2", { exact: true });
+  const second = sheet.getByLabel("Dose time 2", { exact: true });
   await expect(second).toHaveValue("20:00");
   await expect(second).toBeFocused();
   await second.fill("08:00");

@@ -28,3 +28,29 @@ test("answering last night's Iron still leaves tonight's dose to come", async ({
   await expect(page.getByRole("button", { name: "Taken Iron", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Taken Vitamin D, Yesterday/ })).toBeVisible();
 });
+
+test("log a medicine as needed and see the same time on its card", async ({ page }) => {
+  const medicines = page.getByRole("region", { name: "Medicines", exact: true });
+  const group = medicines.getByRole("list", { name: "As needed" });
+  const log = group.getByRole("button", { name: "Log a dose of Loratadine" });
+  await log.dblclick();
+  await expect(group).toContainText("Last taken just now");
+  await group.getByRole("button", { name: "Undo last dose of Loratadine" }).press("Enter");
+  await expect(log).toBeFocused();
+  await expect(group).not.toContainText("just now");
+  await log.press("Enter");
+  await expect(group).toContainText("Today, 12:00");
+  await accessible(page);
+  await page.clock.setFixedTime(new Date("2026-11-01T14:00:00Z"));
+  await ready(page, "/health/medications", "Medicines");
+  const card = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Loratadine" }) });
+  await expect(card).toContainText("Last taken 2 h ago");
+  await expect(card).toContainText("Today, 12:00");
+  await page.getByRole("button", { name: "Add medicine", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Add medicine" });
+  await expect(form).toContainText("Health doesn't send notifications");
+  await expect(form.getByLabel("Dose time", { exact: true })).toBeVisible();
+  await accessible(page);
+});
