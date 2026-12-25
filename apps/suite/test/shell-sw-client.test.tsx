@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import {
   clearRememberedPages,
@@ -109,6 +111,34 @@ describe("reconcileRememberedPages", () => {
     expect(post).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenCalledWith({ type: "forget-pages" });
   });
+  it("waits for the controlling worker to finish clearing before reporting success", async () => {
+    const pending = Promise.withResolvers<MessagePort>();
+    const store = caches(ALL);
+    const active = {
+      postMessage(message: unknown, ports: MessagePort[] = []) {
+        expect(message).toEqual({ type: "forget-pages" });
+        pending.resolve(ports[0] as MessagePort);
+      },
+    };
+    const browser = globalThis.navigator;
+    vi.stubGlobal("navigator", {
+      serviceWorker: { controller: active, getRegistration: async () => ({ active }) },
+    });
+    try {
+      const done = vi.fn();
+      const clear = clearSavedCopies({ cacheStorage: store }).then(done);
+      const port = await pending.promise;
+      expect(port).toBeDefined();
+      await settle();
+      expect(done).not.toHaveBeenCalled();
+      port.postMessage("forgotten");
+      port.close();
+      await clear;
+      expect(done).toHaveBeenCalledOnce();
+    } finally {
+      vi.stubGlobal("navigator", browser);
+    }
+  });
   it("still clears when hashing or storage is unavailable", async () => {
     vi.stubGlobal("crypto", {});
     const store = caches(ALL);
@@ -194,6 +224,39 @@ describe("rememberPage", () => {
   };
   const browser = globalThis.navigator;
   afterEach(() => vi.stubGlobal("navigator", browser));
+  it("does not post a queued page after another tab clears copies for the same account", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    const postMessage = worker();
+    rememberPage("/docs/private");
+    localStorage.setItem("suite.sw.pages-cleared", "elsewhere");
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+  it.each([
+    "clear",
+    "sign out",
+  ])("drops a page waiting for the worker when I %s", async (action) => {
+    const store = caches(ALL);
+    await reconcileRememberedPages("alice", localStorage, store);
+    const postMessage = vi.fn();
+    const ready = Promise.withResolvers<{ active: { postMessage: typeof postMessage } }>();
+    const registration = { active: { postMessage } };
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubGlobal("navigator", {
+      serviceWorker: { ready: ready.promise, getRegistration: async () => registration },
+    });
+    rememberPage("/docs/private");
+    if (action === "clear") await clearSavedCopies({ cacheStorage: store });
+    else await reconcileRememberedPages(null, localStorage, store);
+    ready.resolve(registration);
+    await settle();
+    expect(postMessage.mock.calls).toEqual([[{ type: "forget-pages" }]]);
+    if (action === "clear") {
+      rememberPage("/next");
+      await settle();
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "remember-page", path: "/next" });
+    }
+  });
   it("asks the worker in production only", async () => {
     await reconcileRememberedPages("alice", localStorage, caches([]));
     rememberPage("/home");

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
@@ -14,6 +15,7 @@ import { useOptionalAccounts } from "../session/accounts-context";
 /** A salted hash of the owning account id, or "" when signed out; never the id itself. */
 const PAGES_OWNER_KEY = "suite.sw.pages-owner";
 const PAGES_SALT_KEY = "suite.sw.pages-salt";
+const PAGES_CLEARED_KEY = "suite.sw.pages-cleared";
 
 const enabled = () =>
   process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
@@ -33,6 +35,16 @@ export function registerServiceWorker(): void {
 let tabOwner: string | undefined;
 /** Bumped by each reconcile, so a slower, superseded switch never records its owner last. */
 let reconcileGeneration = 0;
+/** A request can spend the whole first visit waiting for the worker to install. */
+let pageGeneration = 0;
+/** Another tab may have cleared copies without changing the account. */
+function lastClear() {
+  try {
+    return localStorage.getItem(PAGES_CLEARED_KEY);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * False when another tab has since made a different account the owner. This tab may still hold
@@ -51,9 +63,51 @@ function ownsRememberedPages(): boolean {
 /** Ask the worker to keep a copy of this page (its HTML and assets) for offline use. */
 export function rememberPage(path: string): void {
   if (!enabled() || !ownsRememberedPages()) return;
-  void navigator.serviceWorker.ready.then((registration) =>
-    registration.active?.postMessage({ type: REMEMBER_PAGE, path }),
-  );
+  const generation = pageGeneration;
+  const cleared = lastClear();
+  void navigator.serviceWorker.ready.then((registration) => {
+    if (generation === pageGeneration && cleared === lastClear() && ownsRememberedPages())
+      registration.active?.postMessage({ type: REMEMBER_PAGE, path });
+  });
+}
+
+/** An old worker may still control this page and never answer. The caller also deletes directly. */
+async function forgetInController(worker: ServiceWorker): Promise<void> {
+  const { port1, port2 } = new MessageChannel();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve) => {
+      timeout = setTimeout(resolve, 2_000);
+      port1.onmessage = () => resolve();
+      worker.postMessage({ type: FORGET_PAGES }, [port2]);
+    });
+  } finally {
+    clearTimeout(timeout);
+    port1.close();
+  }
+}
+
+/** Cancel requests waiting here and writes already running in any version of the worker. */
+export async function forgetPendingPages(): Promise<void> {
+  ++pageGeneration;
+  if (!globalThis.navigator?.serviceWorker) return;
+  try {
+    localStorage.setItem(PAGES_CLEARED_KEY, randomToken());
+  } catch {
+    /* Blocked storage: pageGeneration still cancels requests in this tab. */
+  }
+  const workers = navigator.serviceWorker;
+  const controller = workers.controller;
+  const clearing = controller && forgetInController(controller).catch(() => {});
+  try {
+    const registration = await workers.getRegistration();
+    for (const worker of [registration?.installing, registration?.waiting, registration?.active]) {
+      if (worker && worker !== controller) worker.postMessage({ type: FORGET_PAGES });
+    }
+  } catch {
+    /* If there is no registration we can still delete the caches directly. */
+  }
+  await clearing;
 }
 
 /**
@@ -64,13 +118,7 @@ export function rememberPage(path: string): void {
 export async function clearRememberedPages(
   cacheStorage: Pick<CacheStorage, "keys" | "delete"> | undefined = globalThis.caches,
 ): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    for (const worker of [registration?.installing, registration?.waiting, registration?.active])
-      worker?.postMessage({ type: FORGET_PAGES });
-  } catch {
-    /* No worker to tell; the caches are cleared below. */
-  }
+  await forgetPendingPages();
   if (!cacheStorage) return;
   try {
     const names = await cacheStorage.keys();
