@@ -172,6 +172,14 @@ it("orders votes of one moment the same everywhere", () => {
   expect(countVotes([...records].reverse(), polls(dataset)).get(message)).toEqual(counted(dataset));
 });
 
+it("takes back the newest vote, whatever order they are kept in", () => {
+  const dataset = asked();
+  foreign(dataset, `${day}#vote-b`, [answer(2)], { when: later(3) });
+  foreign(dataset, `${day}#vote-a`, [answer(1)]);
+  expect(vote(dataset, "same", [answer(2)])).toBe(dataset);
+  expect(counted(vote(dataset, "back", []))).toEqual([]);
+});
+
 it("takes several answers only where the poll allows them", () => {
   const several = asked({ ...lunch, multiple: true });
   expect(counted(vote(several, "v1", [answer(2), answer(1)]))[0]?.answers).toHaveLength(2);
