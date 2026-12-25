@@ -509,6 +509,10 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         item: item(),
       });
       if (view !== generation) return;
+      if (reply.waiting) {
+        kept(reply.waiting);
+        return;
+      }
       if (reply.openUrl) {
         saved(done, reply.openUrl, reply.undoId);
         return;
@@ -550,6 +554,26 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       for (const control of form.querySelectorAll<HTMLInputElement>('input, textarea, select'))
         control.disabled = value;
       refreshSubmit();
+    }
+
+    /** Nothing left this computer: the worker sends it when the pod can be reached. */
+    function kept(why: 'offline' | 'unreachable'): void {
+      const text = heading(
+        why === 'offline'
+          ? 'You’re offline. We’ll save this when you’re back.'
+          : 'Your pod didn’t answer. We’ll save this when it does.',
+      );
+      const account = accounts.find(({ id }) => id === profileId);
+      show(
+        text,
+        h(
+          'p',
+          { className: 'form-hint' },
+          `${values[kind].title || draft.url}${account ? ` · ${accountName(account)}` : ''}`,
+        ),
+        h('div', { className: 'save-actions' }, ...finishButton()),
+      );
+      text.focus();
     }
 
     function saved(done: SaveKind, openUrl: string, undoId?: string): void {

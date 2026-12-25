@@ -122,7 +122,13 @@ export type SaveRequest =
     }
   | { readonly type: 'SOLID_SAVE_CALENDARS'; readonly profileId: string }
   | { readonly type: 'SOLID_SAVE_COMMIT'; readonly profileId: string; readonly item: SaveItem }
-  | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string };
+  | { readonly type: 'SOLID_SAVE_UNDO'; readonly undoId: string }
+  /** `open` also sends what can be sent; `send` and `remove` name one item. */
+  | {
+      readonly type: 'SOLID_SAVE_WAITING';
+      readonly action: 'list' | 'open' | 'send' | 'remove';
+      readonly id?: string;
+    };
 
 export interface SaveDraftResponse {
   readonly ok?: boolean;
@@ -142,6 +148,8 @@ export interface SaveCheckResponse {
   readonly checked?: boolean;
   /** The library is large and only part of it was read. Asking again goes on from there. */
   readonly more?: boolean;
+  /** The pod stopped answering during the check. */
+  readonly unreachable?: boolean;
 }
 export interface SaveCalendar {
   readonly url: string;
@@ -160,11 +168,30 @@ export interface SaveCommitResponse {
   readonly error?: string;
   /** The save may have reached the pod although it failed here. */
   readonly unconfirmed?: boolean;
+  /** Nothing was sent; the save is kept here until it can be. */
+  readonly waiting?: 'offline' | 'unreachable';
   /** The account has to sign in again before anything can be saved to it. */
   readonly signedOut?: boolean;
   readonly openUrl?: string;
   /** Present while the save can still be taken back. */
   readonly undoId?: string;
+}
+/** A save kept on this computer until it can be sent. */
+export interface SaveWaiting {
+  readonly id: string;
+  readonly title: string;
+  readonly account: string;
+  readonly webId: string;
+  readonly sending?: boolean;
+  /** Its account has to sign in again first. */
+  readonly signedOut?: boolean;
+  /** What the last try said. */
+  readonly reason?: string;
+}
+export interface SaveWaitingResponse {
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly waiting?: readonly SaveWaiting[];
 }
 export interface SaveUndoResponse {
   readonly ok?: boolean;

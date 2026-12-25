@@ -16,10 +16,17 @@ import type {
   SaveKind,
   SaveRequest,
   SaveUndoResponse,
+  SaveWaitingResponse,
 } from '../../shared/save';
 import { refusalMessage, savableAddress } from './address';
 import { line, pageDraft } from './details';
-import { SaveError, type SaveErrorCode, saveErrorCode, saveErrorMessage } from './errors';
+import {
+  NoAnswerError,
+  SaveError,
+  type SaveErrorCode,
+  saveErrorCode,
+  saveErrorMessage,
+} from './errors';
 import { type PageReading, readTab } from './extract';
 import {
   type CollectionSettings,
@@ -33,6 +40,7 @@ import {
   undoSave,
 } from './library';
 import type { SavePod } from './pod';
+import { isOffline, SaveQueue } from './queue';
 
 const DRAFTS = 'solid:save-drafts';
 const RECEIPTS = 'solid:save-receipts';
@@ -50,6 +58,8 @@ const DEFINITE: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
   'invalid',
   'calendars',
 ]);
+/** Refusals that only the pod itself can give. */
+const ANSWERED: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>(['forbidden', 'busy', 'full']);
 const KINDS: ReadonlySet<unknown> = new Set<SaveKind>(['bookmark', 'recipe', 'event']);
 
 export const SAVE_COMMAND = 'save-page';
@@ -93,7 +103,21 @@ export function isSaveSurface(sender: chrome.runtime.MessageSender | undefined):
 export class SaveWorker {
   /** One change at a time to each small list kept in session storage. */
   private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly deps: SaveDependencies) {}
+  readonly queue: SaveQueue;
+  constructor(private readonly deps: SaveDependencies) {
+    this.queue = new SaveQueue({
+      profiles: () => deps.profiles(),
+      save: (profileId, webId, item) => this.save(profileId, item, webId),
+      check: (profileId, item) =>
+        this.check({
+          type: 'SOLID_SAVE_CHECK',
+          kind: item.kind,
+          profileId,
+          url: item.url,
+          ...(item.kind === 'event' ? { start: item.start } : {}),
+        }),
+    });
+  }
 
   private async session<T>(key: string): Promise<Record<string, T>> {
     return ((await chrome.storage.session.get(key))[key] as Record<string, T> | undefined) ?? {};
@@ -131,6 +155,7 @@ export class SaveWorker {
     | SaveCalendarsResponse
     | SaveCommitResponse
     | SaveUndoResponse
+    | SaveWaitingResponse
   > {
     if (!isSaveSurface(sender)) return { error: 'Saving needs the extension’s own window.' };
     try {
@@ -145,6 +170,8 @@ export class SaveWorker {
           return await this.commit(message.profileId, message.item);
         case 'SOLID_SAVE_UNDO':
           return await this.undo(message.undoId);
+        case 'SOLID_SAVE_WAITING':
+          return await this.waiting(message);
       }
     } catch (error) {
       return {
@@ -248,9 +275,13 @@ export class SaveWorker {
         );
         if (saved) return { ok: true, saved };
         return { ok: true, ...(saved === null && !calendars?.incomplete ? { checked: true } : {}) };
-      } catch {
+      } catch (error) {
         // Not knowing only risks a second copy, so a slow or refusing pod doesn't block the save.
-        return { ok: true, ...(timeout.aborted && progress.made ? { more: true } : {}) };
+        if (timeout.aborted) return { ok: true, ...(progress.made ? { more: true } : {}) };
+        return {
+          ok: true,
+          ...(saveErrorCode(error) === 'unreachable' ? { unreachable: true } : {}),
+        };
       }
     });
     if (!result) throw await this.ended(message.profileId, new SaveError('unreachable'));
@@ -293,20 +324,52 @@ export class SaveWorker {
     };
   }
 
+  private async waiting(
+    message: Extract<SaveRequest, { type: 'SOLID_SAVE_WAITING' }>,
+  ): Promise<SaveWaitingResponse> {
+    let error: string | undefined;
+    try {
+      if (message.action === 'open') void this.queue.run().catch(() => {});
+      else if (message.action === 'send') await this.queue.sendNow(message.id);
+      else if (message.action === 'remove') await this.queue.remove(message.id);
+    } catch (failure) {
+      error = saveErrorMessage(failure);
+    }
+    return { waiting: await this.queue.list(), ...(error ? { error } : { ok: true }) };
+  }
+
   private async commit(profileId: string, item: SaveItem): Promise<SaveCommitResponse> {
     if (!item || typeof item !== 'object') throw new SaveError('invalid');
+    try {
+      if (!isOffline()) return await this.save(profileId, item);
+    } catch (error) {
+      if (saveErrorCode(error) !== 'offline') throw error;
+    }
+    await this.queue.add(profileId, item);
+    return { ok: true, waiting: isOffline() ? 'offline' : 'unreachable' };
+  }
+
+  /** Write one item with one account. Code `offline` means that no write left this computer. */
+  private async save(
+    profileId: string,
+    item: SaveItem,
+    webId?: string,
+  ): Promise<SaveCommitResponse> {
     const settings = await collectionSettings();
     // Whether any write left, and whether one left without an answer that settles it.
-    const writes = { sent: false, unanswered: false };
+    const writes = { sent: false, unanswered: false, silent: false };
     let saved: SavedResource | null;
     try {
-      saved = await this.deps.withPod(profileId, (pod) =>
-        saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings),
-      );
+      saved = await this.deps.withPod(profileId, (pod) => {
+        if (webId !== undefined && pod.webId !== webId) throw new SaveError('signed-out');
+        return saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings);
+      });
     } catch (error) {
       const code = saveErrorCode(error);
       if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
         throw new SaveError('unconfirmed');
+      if (!writes.sent && (code === 'unreachable' || (writes.silent && !ANSWERED.has(code))))
+        throw new SaveError('offline');
       throw error;
     }
     if (!saved) {
@@ -375,8 +438,11 @@ export class SaveWorker {
     });
   }
 
-  /** The right-click items and the keyboard shortcut. */
+  /** The right-click items, the keyboard shortcut, and sending what is waiting. */
   register(): void {
+    const send = () => void this.queue.run().catch(() => {});
+    globalThis.addEventListener?.('online', send);
+    send();
     const create = () => {
       if (!chrome.contextMenus?.remove) return;
       for (const [id, { title, contexts }] of Object.entries(MENUS)) {
@@ -435,14 +501,21 @@ function chosenDraft(chosen: {
   };
 }
 
-/** Notes each write that leaves, and any whose answer was lost or came from a failing server. */
+/**
+ * Notes each write that leaves, any whose answer was lost or came from a failing server, and
+ * whether a read got no answer.
+ */
 function watchWrites(
   send: typeof fetch,
-  writes: { sent: boolean; unanswered: boolean },
+  writes: { sent: boolean; unanswered: boolean; silent: boolean },
 ): typeof fetch {
   return async (input, init) => {
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    if (/^(?:GET|HEAD|OPTIONS)$/i.test(method)) return send(input, init);
+    if (/^(?:GET|HEAD|OPTIONS)$/i.test(method))
+      return send(input, init).catch((error) => {
+        if (error instanceof NoAnswerError) writes.silent = true;
+        throw error;
+      });
     writes.sent = true;
     try {
       const response = await send(input, init);

@@ -3952,6 +3952,27 @@ describe('worker-owned class discovery', () => {
     }
   });
 
+  it('keeps an account signed in when its token runs out without a connection', async () => {
+    await seedSession();
+    await loadWorker();
+    const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = session;
+    fetchImpl = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: true });
+    expect(fetchCalls).toEqual([]);
+    expect(profileDb.state.records[0]).toMatchObject({
+      profile: { sessionState: 'active' },
+      session,
+    });
+    // Back online, the provider is asked again and its refusal counts.
+    vi.stubGlobal('navigator', { onLine: true });
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(profileDb.state.records[0]).toMatchObject({ profile: { sessionState: 'signed-out' } });
+  });
+
   it.each([
     'form-fill revocation',
     'profile persistence',

@@ -97,6 +97,19 @@ const eventDraft = () => {
 const commits = () => sent.filter(({ type }) => type === 'SOLID_SAVE_COMMIT');
 
 describe('the save form', () => {
+  it.each([
+    ['offline', 'You’re offline. We’ll save this when you’re back.'],
+    ['unreachable', 'Your pod didn’t answer. We’ll save this when it does.'],
+  ] as const)('says that a save waits when %s', async (waiting, words) => {
+    committed = { ok: true, waiting };
+    await show();
+    await submit();
+    const heading = root.querySelector('h2');
+    expect(heading?.textContent).toBe(words);
+    expect(document.activeElement).toBe(heading);
+    expect(root.querySelector('img')).toBeNull();
+    await expectAccessible(document);
+  });
   it('shows the page’s words as words, and saves only when asked', async () => {
     await show();
     expect(field('title').value).toBe(HTML);

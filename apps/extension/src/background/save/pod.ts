@@ -11,7 +11,7 @@ import { DataFactory } from 'n3';
 import { authenticatedFetch, type FetchSession } from '../core/authenticated-fetch';
 import { safePathUrl } from '../core/class-path';
 import { isLoopbackHost, isTokenEndpoint, isValidClientIdUrl } from '../core/origin-policy';
-import { SaveError } from './errors';
+import { NoAnswerError, SaveError } from './errors';
 
 const MAX_PROFILE_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 1_500_000;
@@ -138,7 +138,10 @@ export function podFetch(
         },
         // Access checks and conditional writes need what the pod holds now, not a cached copy.
         fetchImpl: (hop, hopInit) =>
-          transport(hop, { ...hopInit, cache: 'no-store', credentials: 'omit' }),
+          transport(hop, { ...hopInit, cache: 'no-store', credentials: 'omit' }).catch((cause) => {
+            signal.throwIfAborted();
+            throw new NoAnswerError('No answer', { cause });
+          }),
       },
     );
     if (result.nonce) nonces.set(new URL(result.url).origin, result.nonce);

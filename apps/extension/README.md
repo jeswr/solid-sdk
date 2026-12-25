@@ -49,6 +49,21 @@ one could not be loaded.
 When a write leaves without a usable answer, or the worker stops, the form says that the save can't
 be confirmed and looks in the pod before offering to save again.
 
+When nothing left the computer, because it is offline or the pod gave no answer before any write,
+the save is kept in `chrome.storage.local` and sent when the connection returns, the extension next
+runs, or the popup, side panel or save window opens. All three list what is waiting, where each
+page can be saved now or removed.
+
+- At most 50 pages and 1 MB for each account, 200 KB a page. Past that the form says there is no
+  room and keeps nothing. The same page saved twice waits once, with the later edits.
+- A page is sent only with the account it was saved with. It is deleted when that account signs out
+  or is removed. If the session ends by itself it stays, under "Sign in to save these".
+- One page is sent at a time, after looking whether it is already in the pod. One that is, or whose
+  answer was lost, waits for the person instead of becoming a second copy.
+- An event goes only to the calendar it was saved to, and only while no more people can see it than
+  the form said. An event keeps its moment if the computer changes time zone.
+- A refusal, such as a full pod, stays in the list with its reason and is not tried again by itself.
+
 How it stays safe (`src/background/save/`):
 
 - `extract.ts` reads the page once, in the isolated world, when the person asks. It takes the
@@ -57,6 +72,7 @@ How it stays safe (`src/background/save/`):
   see one.
 - `details.ts` treats all of that as hostile text: bounded, stripped of control and
   direction-override characters, never rendered as HTML, never fetched.
+- `queue.ts` keeps and sends the saves that wait for a connection.
 - `address.ts` accepts only http(s) addresses without a user name or password. It drops
   campaign parameters (`utm_*`, `gclid`, `fbclid` and similar) and `#:~:text=`, nothing else.
 - `worker.ts` accepts messages only from the popup, side panel and save window, in a top frame,

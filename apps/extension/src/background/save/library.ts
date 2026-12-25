@@ -381,17 +381,28 @@ async function saveBookmark(
   return { kind: 'bookmark', url: saved.url, etag, openUrl: openUrl('bookmark') };
 }
 
+function checkedRecipe(item: Extract<SaveItem, { kind: 'recipe' }>) {
+  try {
+    return boundedRecipe({ ...item.recipe, name: item.title });
+  } catch {
+    throw new SaveError('invalid', 'Give the recipe a name.');
+  }
+}
+
+/** What can be said about a save without asking the pod. */
+export function checkItem(item: SaveItem): void {
+  address(item.url);
+  if (item.kind === 'recipe') checkedRecipe(item);
+  else if (item.kind === 'event') calendarEvent(item);
+  else if (item.kind !== 'bookmark') throw new SaveError('invalid');
+}
+
 async function saveRecipe(
   pod: SavePod,
   item: Extract<SaveItem, { kind: 'recipe' }>,
 ): Promise<SavedResource> {
   const url = address(item.url);
-  let recipe: ReturnType<typeof boundedRecipe>;
-  try {
-    recipe = boundedRecipe({ ...item.recipe, name: item.title });
-  } catch {
-    throw new SaveError('invalid', 'Give the recipe a name.');
-  }
+  const recipe = checkedRecipe(item);
   const now = new Date();
   const data: RecipeData = {
     ...recipe,

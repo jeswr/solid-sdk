@@ -9,6 +9,7 @@
 import '@jeswr/solid-elements';
 import { mountAccountSurface, resolveAccountSurfaceElements } from '../popup/account-surface';
 import { mountSaveForm } from '../save/save-form';
+import { mountWaitingList } from '../save/waiting-list';
 import { GrantsController } from './grants-controller';
 import { mountGrantsView } from './grants-view';
 
@@ -37,6 +38,7 @@ launch.addEventListener('click', async () => {
   await save.load({ tabId: tab.id });
   (saveRoot.querySelector('#save-heading') as HTMLElement | null)?.focus();
 });
+const cleanupWaiting = mountWaitingList(document.getElementById('waiting') as HTMLElement);
 const { cleanup } = mountAccountSurface(resolveAccountSurfaceElements(), {
   onAccount: (webId) => {
     if (!webId) closeSave();
@@ -58,6 +60,7 @@ globalThis.addEventListener?.(
     cleanupGrants();
     grants.dispose();
     save.dispose();
+    cleanupWaiting();
     cleanup();
   },
   { once: true },

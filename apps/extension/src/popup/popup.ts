@@ -10,12 +10,14 @@
 // Side-effect import: registers <jeswr-account-menu>, <jeswr-theme-toggle>, etc.
 import '@jeswr/solid-elements';
 import { mountSaveForm } from '../save/save-form';
+import { mountWaitingList } from '../save/waiting-list';
 import type { GrantsResponse } from '../sidepanel/grants-controller';
 import { mountAccountSurface, resolveAccountSurfaceElements } from './account-surface';
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const save = mountSaveForm(el('save'), { onSignedOut: (root) => root.replaceChildren() });
+mountWaitingList(el('waiting'));
 let shownFor: string | null = null;
 mountAccountSurface(resolveAccountSurfaceElements(), {
   onAccount: (webId) => {

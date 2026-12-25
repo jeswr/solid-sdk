@@ -457,6 +457,9 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
           refreshHandoffs.delete(id);
           return ctx.session;
         }
+        // Without a connection nobody can say whether the session has ended, and no request can
+        // leave with the old token. Ask when there is one again.
+        if (globalThis.navigator?.onLine === false) return ctx.session;
         try {
           const handoff = refreshHandoffs.get(id);
           const sameChain =
@@ -584,7 +587,10 @@ async function ensureSession(
 /** Statuses whose Response must have a null body (Fetch standard). */
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
-/** Withdraw what an account's sign-in allowed, and forget what its saves left in memory. */
+/**
+ * Withdraw what an account's sign-in allowed, and forget what its saves left in memory. Saves
+ * still waiting outlive a session that ended by itself; signing out or removal drops them.
+ */
 async function forgetProfileUse(profileId: string): Promise<void> {
   savePods.delete(profileId);
   try {
@@ -611,6 +617,7 @@ async function teardownSession(sender?: MessageSender, stamp?: string): Promise<
           await forgetProfileUse(record.profile.id);
           await store.signOut(record.profile.id);
         } finally {
+          await saves.queue.forget(record.profile.id).catch(() => {});
           await syncOriginGrants();
         }
       });
@@ -1331,6 +1338,7 @@ async function handleLogin(
     const signedIn = await initiateLogin(await loginRequest(message, sender));
     await commitLogin(signedIn, { makeDefault, byPage });
     await updateDefaultIconAndBroadcast();
+    void saves.queue.run().catch(() => {});
     return { ok: true, webId: signedIn.session.webId };
   } catch (err) {
     if (typed) {
@@ -1394,6 +1402,7 @@ async function handleProfiles(
               if (profile.addedByPage) await forgetRecentAccount(profile.webId);
               await store.remove(message.profileId);
             } finally {
+              await saves.queue.forget(message.profileId).catch(() => {});
               await syncOriginGrants();
             }
           }),
@@ -2487,6 +2496,7 @@ chrome.runtime.onMessage.addListener(
       case 'SOLID_SAVE_CALENDARS':
       case 'SOLID_SAVE_COMMIT':
       case 'SOLID_SAVE_UNDO':
+      case 'SOLID_SAVE_WAITING':
         respond(saves.handle(message, sender));
         return true;
       case 'SOLID_GET_PENDING_LOGIN':

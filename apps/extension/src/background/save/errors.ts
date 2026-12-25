@@ -7,6 +7,8 @@ import { UNCONFIRMED } from '../../shared/save';
 const MESSAGES = {
   'signed-out': 'That account is signed out. Sign in again, then save.',
   unreachable: 'Your pod didn’t answer. Check your connection, then try again.',
+  // Nothing was sent, so this save can wait on this computer.
+  offline: 'Your pod didn’t answer. Check your connection, then try again.',
   'no-storage': 'We couldn’t find a pod for this account.',
   private: 'Your pod couldn’t confirm that only you can see this, so nothing was saved.',
   forbidden: 'Your pod refused the save. Check that this account can write to it.',
@@ -31,6 +33,9 @@ export class SaveError extends Error {
     this.name = 'SaveError';
   }
 }
+
+/** A request that got no answer at all, unlike one this extension refused to make. */
+export class NoAnswerError extends TypeError {}
 
 const STATUS: Record<number, SaveErrorCode> = {
   401: 'signed-out',
