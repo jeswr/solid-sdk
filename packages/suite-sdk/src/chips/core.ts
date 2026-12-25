@@ -96,6 +96,8 @@ export function mentionKey(resource: string, webId: string): string {
 export interface ResolvedChip extends ChipRef {
   icon: ChipKind | "lock";
   readable: boolean;
+  /** Nothing answers at the address: the item was deleted, or its server won't say it exists. */
+  gone?: boolean;
   owner?: string;
 }
 

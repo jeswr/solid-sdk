@@ -2,7 +2,7 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import type { ChipRef } from "./core.js";
+import type { ChipKind, ChipRef } from "./core.js";
 import { chipCandidates } from "./index.js";
 
 /** A person to mention, and the contact card in the pod that describes them, if one does. */
@@ -64,6 +64,24 @@ export interface ChipSearchSource {
     results: readonly { id: string; title: string; parent?: string; app?: string; type: string }[];
   }>;
 }
+/** What an app's items are. A `link` opens by where the item is, as no kind names its page. */
+const APP_KINDS: Record<string, ChipKind | undefined> = {
+  calendar: "event",
+  notes: "note",
+  sheets: "sheet",
+  docs: "doc",
+  tasks: "task",
+  contacts: "person",
+  places: "place",
+  events: "link",
+  journal: "link",
+  media: "link",
+  money: "link",
+  recipes: "link",
+  slides: "link",
+  trips: "link",
+  whiteboard: "link",
+};
 const documentOf = (iri: string) => iri.split("#")[0] as string;
 /** Adapt a shell search source without creating a second search index. */
 export function createChipSearch(
@@ -86,17 +104,7 @@ export function createChipSearch(
               url: item.id,
               title: item.title,
               parent: item.parent ?? "",
-              type:
-                (
-                  {
-                    calendar: "event",
-                    notes: "note",
-                    sheets: "sheet",
-                    docs: "doc",
-                    tasks: "task",
-                    contacts: "person",
-                  } as Record<string, string>
-                )[item.app ?? ""] ?? item.type,
+              type: APP_KINDS[item.app ?? ""] ?? item.type,
             })),
         };
       },
