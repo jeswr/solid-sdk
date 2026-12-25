@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -47,6 +47,24 @@ const sources = (folder: string) =>
       name: join(folder, name),
       text: readFileSync(join(src, folder, name), "utf8"),
     }));
+
+// The app layout normally supplies the outline around a suspended route. The layout
+// itself (or a standalone page) has no such safety net.
+it("always shows a fallback when a whole app suspends", () => {
+  const root = join("app", "(suite)");
+  const found = sources(root)
+    .filter(({ name }) => {
+      const [app = "", leaf, nested] = name.slice(root.length + 1).split("/");
+      return (
+        !nested &&
+        (leaf === "layout.tsx" ||
+          (leaf === "page.tsx" && !existsSync(join(src, root, app, "layout.tsx"))))
+      );
+    })
+    .filter(({ text }) => /<Suspense\s*>/.test(text))
+    .map(({ name }) => name);
+  expect(found).toEqual([]);
+});
 
 // Next sends every component of the index to a page whose server component imports it, about
 // 390 KB, and `not-found.tsx` is part of every page. "use client" files are cut to what they use.

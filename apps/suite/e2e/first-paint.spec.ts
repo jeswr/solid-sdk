@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { expect, type Page, test } from "@playwright/test";
 
@@ -52,6 +53,13 @@ test.describe("before any script has arrived", () => {
     await expect(page.locator(".shell-boot-topbar")).toBeVisible();
     await expect(page.locator(".shell-boot-sidebar")).toHaveCount(0);
   });
+
+  for (const path of ["/events/view", "/recipes/view", "/forms/f"])
+    test(`${path} keeps a main landmark while opening a public link`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.locator("main#main-content")).toBeVisible();
+      await expect(page.getByRole("status").first()).toBeVisible();
+    });
 });
 
 test("somebody who has never signed in here goes straight from / to the welcome page", async ({
@@ -64,6 +72,16 @@ test("somebody who has never signed in here goes straight from / to the welcome 
   await expect(
     page.getByRole("heading", { name: "Everyday apps that keep your data yours" }),
   ).toBeVisible();
+});
+
+test("a signed-out visit to a private app reaches sign-in before the scripts arrive", async ({
+  page,
+}) => {
+  await page.route("**/_next/static/chunks/**", () => {});
+  const path = "/tasks/inbox?q=family&view=list";
+  await page.goto(path, { waitUntil: "commit" });
+  await expect(page).toHaveURL(`/signin?next=${encodeURIComponent(path)}`);
+  await expect(page.getByRole("textbox", { name: "Account ID" })).toBeVisible();
 });
 
 test("the sign-in card stays where it was when the scripts arrive", async ({ browser, page }) => {
