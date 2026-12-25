@@ -276,6 +276,36 @@ it("shows an unsupported pod distinctly, without shared-storage or permissions a
   expect(container.querySelector("button")).toBeNull();
   expect(repository.list).not.toHaveBeenCalled();
 });
+it("says that cards couldn't be moved, not that the others went back too", async () => {
+  const item = {
+    name: "Passport",
+    kind: "passport" as const,
+    created: new Date(),
+    modified: new Date(),
+    url: "https://pod.example/wallet/one.ttl",
+    etag: '"v1"',
+  };
+  seams.open.mockResolvedValue({
+    repository: {
+      initialise: vi.fn(async () => {}),
+      retryRegistration: vi.fn(async () => ({ state: "registered" })),
+      list: vi.fn(async () => [item]),
+      save: vi.fn(async () => Promise.reject(new Error("refused"))),
+    },
+  });
+  await act(async () => {
+    root.render(
+      <WalletProvider session={session}>
+        <Content />
+      </WalletProvider>,
+    );
+  });
+  seams.failure.mockClear();
+  await act(async () => observed?.state.arrange([{ item, position: 1 }]));
+  expect(seams.failure.mock.calls).toEqual([
+    ["Some cards couldn't be moved. Check your connection, then arrange them again."],
+  ]);
+});
 it("keeps delete failures account-neutral after session staleness or an account switch", async () => {
   vi.useFakeTimers();
   try {
@@ -372,7 +402,9 @@ it("opens, and warns once, when the Type Index registration failed", async () =>
   });
   expect(container.textContent).toBe("ready:0");
   expect(seams.warning).toHaveBeenCalledOnce();
-  expect(String(seams.warning.mock.calls[0]?.[0])).toMatch(/Wallet documents.*Type Index/);
+  expect(String(seams.warning.mock.calls[0]?.[0])).toMatch(
+    /Wallet documents.*other apps may not find them yet/,
+  );
 });
 it("shows documents before registration settles and ignores one that settles after unmount", async () => {
   seams.warning.mockClear();

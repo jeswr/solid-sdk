@@ -19,7 +19,7 @@ async function open(page: Page, path = "/media") {
 }
 /** Search is behind a button on phones. */
 async function searchFor(page: Page, text: string) {
-  const box = page.getByRole("searchbox", { name: "Search Media" });
+  const box = page.getByRole("combobox", { name: "Search Media" });
   if (!(await box.isVisible()))
     await page.getByRole("button", { name: "Search Media" }).first().click();
   await box.fill(text);

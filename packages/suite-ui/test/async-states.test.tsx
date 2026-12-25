@@ -37,7 +37,7 @@ const cases: [ErrorCategory, string, string[]][] = [
   ["not-found", "This item isn't here any more", ["Go to parent", "Home"]],
   ["conflict", "This item changed somewhere else", ["Review changes"]],
   ["name-taken", "A file with this name already exists", []],
-  ["quota", "Your pod is full", ["Manage storage"]],
+  ["quota", "Your pod is full", ["Manage storage", "Retry"]],
   ["too-large", "This file is too large for your storage", []],
   ["offline", "Not available offline", ["Retry"]],
   ["unreachable", "Can't reach your storage", ["Retry", "Show saved copies"]],

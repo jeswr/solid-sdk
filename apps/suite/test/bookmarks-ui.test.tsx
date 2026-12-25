@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
+import { useHandFile } from "../src/lib/handed-file";
 
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
@@ -17,6 +18,7 @@ const store = vi.hoisted(() => ({
   tag: vi.fn(async () => true),
   retag: vi.fn(async () => true),
   remove: vi.fn(() => () => {}),
+  importBookmarks: vi.fn(async () => {}),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -599,6 +601,26 @@ it("starts a bookmark from the sidebar or the phone's button", async () => {
   field("Link to save").blur();
   await click(second ?? null);
   expect(document.activeElement).toBe(field("Link to save"));
+});
+
+it("reads a file handed over by Connect, and adds nothing until told to", async () => {
+  function Give() {
+    const hand = useHandFile();
+    const file = new File(
+      ['<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://new.example/">New</A></DL>'],
+      "bookmarks.html",
+    );
+    return <button type="button" aria-label="Give" onClick={() => hand("bookmarks", file)} />;
+  }
+  await act(async () => root.render(<Give />));
+  await click(button("Give"));
+  await render();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("1 bookmark to import.");
+  });
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("bookmarks.html");
+  expect(store.importBookmarks).not.toHaveBeenCalled();
 });
 
 it("does not import a link that is already saved under another spelling", async () => {

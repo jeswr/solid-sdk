@@ -104,7 +104,10 @@ The subscription becomes `live` once every topic socket opens. Close/error or 90
 without a message (including a ping) closes the sockets and enters `degraded`/`reconnecting`.
 Connection attempts also have a 90-second socket deadline. Retries sample full jitter from
 an exponential ceiling starting at one second and capped at 60 seconds, applying the ADR's
-one-second minimum; opening all sockets resets the retry count. Each retry rediscovers and
+one-second minimum; opening all sockets resets the retry count. A server that answers a
+subscription with 404, 405, 410 or 501 does not offer it for that topic (Community Solid Server
+for an access document). The subscription is retried once as usual, in case the server was only
+starting, and after a second such answer every 15 minutes. Each retry rediscovers and
 POSTs for fresh channel URLs. Successful reconnection emits `resync(sinceLastFrame)` so the
 consumer can reconcile missed changes; the initial uninterrupted connection does not emit it.
 With several sockets, the resync timestamp is the earliest last-frame time, preserved through

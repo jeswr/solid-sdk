@@ -458,6 +458,8 @@ export function PeoplePicker({
         role="listbox"
         id={`${id}-list`}
         aria-label={t("apps.contacts")}
+        // A list that scrolls is otherwise a stop of its own, which closes as Tab reaches it.
+        tabIndex={-1}
         className="su-contact-list"
         hidden={!expanded}
         // A press on the list, or its scrollbar, leaves focus in the field, which keeps it open.
@@ -518,7 +520,9 @@ export function PeoplePicker({
         </p>
       )}
       <span className="su-sr-only" role="status">
-        {announcement && t(announcement.key, { name: announcement.name })}
+        {expanded && sought
+          ? t("search.count", { count: options.length })
+          : announcement && t(announcement.key, { name: announcement.name })}
       </span>
     </div>
   );

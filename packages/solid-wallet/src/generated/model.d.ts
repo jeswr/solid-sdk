@@ -19,6 +19,7 @@ export interface WalletItemData {
   "identifier"?: string;
   "tags"?: string[];
   "name": string;
+  "position"?: number;
   "code"?: string;
   "validFrom"?: Date;
 }
@@ -37,6 +38,7 @@ export interface WalletItemWrapper extends EntityWrapper {
   "identifier"?: string;
   readonly "tags": Set<string>;
   "name"?: string;
+  "position"?: number;
   "code"?: string;
   "validFrom"?: Date;
 }

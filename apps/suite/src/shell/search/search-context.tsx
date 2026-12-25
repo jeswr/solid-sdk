@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { shellPodFetch, useShellPodCache } from "../../lib/session/use-shell-pod-cache";
 import type { SearchSource } from "../lib/search-results";
 import { AccountsContext } from "../session/accounts-context";
 import { type AccountsContextValue, useAccounts } from "../session/accounts-provider";
@@ -66,12 +67,21 @@ export function ShellSearchProvider({ children }: { children: ReactNode }) {
   const accounts = useAccounts();
   const latest = useRef(accounts);
   latest.current = accounts;
+  const savedOnly = useShellPodCache(accounts);
   const { active, status } = accounts;
-  const key = JSON.stringify([active?.id, active?.webId, active?.storageUrl, active?.kind, status]);
+  const key = JSON.stringify([
+    active?.id,
+    active?.webId,
+    active?.storageUrl,
+    active?.kind,
+    status,
+    savedOnly,
+  ]);
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const usable = () => latest.current.active === active && latest.current.status === "ready";
     if (!usable()) throw new Error("Sign in to search");
-    const response = await latest.current.fetch(input, init);
+    const send = (active && shellPodFetch(active)) || latest.current.fetch;
+    const response = await send(input, init);
     if (!usable()) throw new Error("Sign in to search");
     return response;
   };

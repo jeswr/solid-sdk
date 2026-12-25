@@ -287,10 +287,12 @@ pnpm exec turbo run build --filter='@jeswr/app-suite^...'
 ANDROID_SERIAL=emulator-5554 node apps/mobile/e2e/android-real-suite.mjs
 ```
 
-The driver owns seventeen scenarios, each with bounded readiness/result waits and a report
+The driver owns eighteen scenarios, each with bounded readiness/result waits and a report
 entry. It runs 8 to 10 before sign-in, 11 and 14 after the Drive read, then 6, 7, 12 and 13.
 Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4–E6, §6).
-Scenarios 15 to 17 cover intent deep links and notification taps (sst-gths).
+Scenarios 15 to 17 cover intent deep links and notification taps (sst-gths). Scenario 18, the
+last to run, starts the signed-in app again with no network and no route to the pod: the private
+file it showed before must still open, exactly.
 
 1. Start the existing **CSS 7.2.0** pin from `tools/storage-conformance`, isolated using the web
    suite's Components.js dependency-closure approach. Its in-memory backend listens on a private

@@ -156,9 +156,11 @@ export function WalletProvider({
         repository,
         (error, failure) =>
           toast.error(
-            failure && (failure.sessionEnded || staleSession(error))
-              ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
-              : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
+            failure?.action === "arrange"
+              ? "Some cards couldn't be moved. Check your connection, then arrange them again."
+              : failure && (failure.sessionEnded || staleSession(error))
+                ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
+                : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
           ),
         {
           copy,

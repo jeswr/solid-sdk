@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6
-import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
+import { normalizePodBase } from "@jeswr/guarded-fetch";
 import { createPodFetch } from "@jeswr/pod-export";
 import { ResourceReadError } from "./resource-body.js";
+import { podUrl } from "./target-url.js";
 import type { PodHttp } from "./types.js";
 
 /** Only checked primitive strings ever reach the credential-bearing transport. */
@@ -19,11 +20,7 @@ export function createPodHttp(opts: {
     !(opts.allowInsecureLoopback && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
   )
     throw new TypeError("HTTPS pod root required");
-  function checked(url: string): string {
-    if (typeof url !== "string" || /[?#\\]/.test(url) || /%25/i.test(url))
-      throw new TypeError("A plain pod resource URL is required");
-    return assertWithinPodScope(root, url);
-  }
+  const checked = (url: string) => podUrl(root, url);
   const transport = createPodFetch({ root, fetch: opts.fetch, canonical: checked });
   async function send(url: string, method: string, init: RequestInit): Promise<Response> {
     const target = checked(url);

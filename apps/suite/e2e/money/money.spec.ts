@@ -97,6 +97,8 @@ async function addAccount(page: Page, name: string) {
 test("import, inline and bulk categorisation, overview, category moves and paired transfers", async ({
   page,
 }, info) => {
+  // The longest journey here: it takes most of a minute on its own.
+  test.slow();
   await openMoney(page, "/money");
   await expect(
     page.getByRole("heading", { level: 1, name: "Overview", exact: true }),

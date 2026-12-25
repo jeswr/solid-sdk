@@ -44,7 +44,9 @@ under StrictMode. Dynamic registration and insecure HTTP require both `dev: true
 page hostname. Production client IDs are validated by pod-auth as HTTPS Client Identifier Document
 URLs; a missing client ID (and no `base` to derive one) outside development loopback rejects.
 Explicit `clientId`/`redirectUri` override the `base` defaults. Optional `chooseIssuer`,
-`boundary`, `storage` and `maxReplayBodyBytes` are forwarded to pod-auth.
+`boundary`, `storage`, `preemptive` and `maxReplayBodyBytes` are forwarded to pod-auth.
+Set `preemptive: true` for an app that works with Inrupt PodSpaces: it sends the account's sign-in
+on the first request to the account's own storage, which PodSpaces needs.
 
 Create the getter once at module scope and pass the same function on every render:
 `SessionProvider` restarts its startup (restore) whenever `getPodAuth` changes identity, which

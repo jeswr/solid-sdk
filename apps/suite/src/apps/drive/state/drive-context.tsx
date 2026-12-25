@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { warnRegistrationFailed } from "@/lib/registration-notice";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { boundedRead } from "../../../lib/session/bounded-read";
 import type { PodSession } from "../../../lib/session/pod-session";
@@ -31,6 +32,7 @@ import {
   ensureTypeRegistrations,
 } from "../../docs/lib/model/type-index";
 import { demoStars } from "../demo/stars";
+import { DriveAccessDestinationError } from "../lib/client/access";
 import { BootstrapIdentityError, driveBootstrapFetch } from "../lib/client/bootstrap";
 import {
   createSolidDriveClient,
@@ -94,26 +96,49 @@ export class DriveRootDiscoveryError extends Error {
   }
 }
 
+/** What the attempts to set up a new Drive folder have done so far. */
+interface Progress {
+  /** This visit made the folder. */
+  created: boolean;
+  /** The folder this attempt had settled and was registering when it ended. */
+  registering?: string | undefined;
+}
+
 async function resolveDriveRoot(
   client: DriveClient,
   session: PodSession,
   signal: AbortSignal,
   provision: boolean,
+  onFolder: (root: string) => void,
 ): Promise<string> {
-  const created = new Set<string>();
+  const progress: Progress = { created: false };
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      return await resolveDriveRootAttempt(client, session, signal, provision, created);
+      return await resolveDriveRootAttempt(client, session, signal, provision, progress, onFolder);
     } catch (error) {
       const conflict =
         error instanceof BootstrapIdentityError ||
         (error instanceof DriveError && error.kind === "conflict") ||
         (error instanceof ResourceWriteError && error.status === 412);
-      if (!conflict || attempt >= 3) throw error;
+      if (!conflict || attempt >= 3) {
+        // An earlier visit that could not register it either may have left files here: show them.
+        const { registering } = progress;
+        if (registering && (await readable(client, registering, signal))) onFolder(registering);
+        throw error;
+      }
       // Another tab may have linked or registered its index. Start with discovery
       // again and fresh bootstrap captures, never replay a stale conditional write.
     }
+  }
+}
+
+async function readable(client: DriveClient, folder: string, signal: AbortSignal) {
+  try {
+    await client.list(folder, { signal });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -122,8 +147,10 @@ async function resolveDriveRootAttempt(
   session: PodSession,
   signal: AbortSignal,
   provision: boolean,
-  created: Set<string>,
+  progress: Progress,
+  onFolder: (root: string) => void,
 ): Promise<string> {
+  progress.registering = undefined;
   try {
     const discover = () =>
       discoverProfileRegistrations(
@@ -156,15 +183,18 @@ async function resolveDriveRootAttempt(
   if (!provision) return root;
   // The suite's own first set-up often links the index at the same moment, so registering has to
   // start again. The folder is settled by then and need not be.
-  if (!created.has(root)) {
+  if (!progress.created) {
     try {
       await client.createFolder(root, { kind: "inherit-verified" });
       // A conflict means another tab is creating it and may yet withdraw it: check again.
-      created.add(root);
+      progress.created = true;
     } catch (error) {
       if (!(error instanceof DriveError && error.kind === "conflict")) throw error;
     }
   }
+  // The folder is ready to use: listing it does not wait for the rest.
+  if (progress.created) onFolder(root);
+  progress.registering = root;
   // Register the root so other apps (and Drive on another device) find it.
   await ensureTypeRegistrations({
     webId: session.webId,
@@ -305,9 +335,21 @@ export function DriveProvider({
     const controller = new AbortController();
     setDriveRoot(undefined);
     setRootError(undefined);
-    resolveDriveRoot(client, session, controller.signal, provision).then(
+    let ready = false;
+    resolveDriveRoot(client, session, controller.signal, provision, (root) => {
+      ready = true;
+      if (live) setDriveRoot(root);
+    }).then(
       (root) => live && setDriveRoot(root),
-      (error: unknown) => live && setRootError(error),
+      (error: unknown) => {
+        if (!live) return;
+        // Files can be saved without the registration, and the next visit registers again.
+        // Never work on in a pod whose own files would be written over its access rules.
+        if (ready && !(error instanceof DriveAccessDestinationError))
+          return void warnRegistrationFailed("Your files");
+        setDriveRoot(undefined);
+        setRootError(error);
+      },
     );
     return () => {
       live = false;

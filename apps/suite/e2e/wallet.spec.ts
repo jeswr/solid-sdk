@@ -90,7 +90,7 @@ for (const width of [375, 768, 1280])
     await expect(add).toBeHidden();
     await saved(page);
     // The header's box, behind a button on a phone.
-    const search = page.getByRole("searchbox", { name: "Search your cards" });
+    const search = page.getByRole("combobox", { name: "Search your cards" });
     if (!(await search.isVisible()))
       await page.getByRole("button", { name: "Search your cards" }).click();
     await search.fill("DEMO-TRAVEL-42");
@@ -722,4 +722,130 @@ test("two cards deleted one after the other can both be brought back", async ({ 
   await page.reload();
   for (const name of ["Alice's passport", "Willow gym"])
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
+const names = (page: Page) => page.locator("article.wallet-card h2").allTextContents();
+test("keeps the cards in the order they are given, by dragging and by keyboard", async ({
+  page,
+}) => {
+  const before = await names(page);
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Arrange cards" });
+  await expect(dialog).toBeVisible();
+  await axe(page);
+  const list = dialog.getByRole("list").last();
+  const rows = list.getByRole("listitem");
+  const inList = async () => (await rows.locator("b").allTextContents()).map((name) => name.trim());
+  const start = await inList();
+  const last = start.at(-1) as string;
+  // By keyboard: the last card to the top. The keyboard stays on its button.
+  const top = dialog.getByRole("button", { name: `Move ${last} to the top`, exact: true });
+  await top.focus();
+  await page.keyboard.press("Enter");
+  await expect(top).toBeFocused();
+  expect(await inList()).toEqual([last, ...start.slice(0, -1)]);
+  // By its handle: that card below the next one.
+  const grip = await rows.nth(0).locator(".wallet-grip").boundingBox();
+  const target = await rows.nth(1).boundingBox();
+  if (!grip || !target) throw new Error("The rows aren't on the screen");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 20, target.y + target.height - 6, { steps: 8 });
+  await page.mouse.up();
+  const wanted = [start[0] as string, last, ...start.slice(1, -1)];
+  expect(await inList()).toEqual(wanted);
+  await dialog.getByRole("button", { name: "Save order", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Arrange", exact: true })).toBeFocused();
+  const ordered = async () => (await names(page)).filter((name) => wanted.includes(name));
+  await expect.poll(ordered).toEqual(wanted);
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: last, exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect.poll(ordered).toEqual(wanted);
+  // And back to how it was.
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back to the usual order", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save order", exact: true }).click();
+  await expect.poll(() => names(page)).toEqual(before);
+});
+test("asks before an order that isn't saved is lost, and moves a card by touch", async ({
+  page,
+}) => {
+  const before = await names(page);
+  await page.getByRole("button", { name: "Arrange", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Arrange cards" });
+  const rows = dialog.getByRole("list").last().getByRole("listitem");
+  const first = (await rows.nth(0).locator("b").textContent()) as string;
+  const from = await rows.nth(0).locator(".wallet-grip").boundingBox();
+  const to = await rows.nth(1).boundingBox();
+  if (!from || !to) throw new Error("The rows aren't on the screen");
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+    client.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: y === undefined ? [] : [{ x: from.x + 10, y }],
+    });
+  const start = from.y + from.height / 2;
+  const end = to.y + to.height - 6;
+  await touch("touchStart", start);
+  for (let step = 1; step <= 6; step++)
+    await touch("touchMove", start + ((end - start) * step) / 6);
+  await touch("touchEnd");
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await page.keyboard.press("Escape");
+  const question = page.getByRole("alertdialog", { name: "Discard this order?" });
+  await question.getByRole("button", { name: "Keep editing" }).click();
+  await expect(rows.nth(1).locator("b")).toHaveText(first);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await names(page)).toEqual(before);
+});
+test("puts a ticket in Calendar, takes it out again, and leads to it", async ({ page }) => {
+  await addCard(page, "Ticket or booking", { With: "Harbour concert", Date: "2027-02-03" });
+  await page.getByRole("button", { name: "Harbour concert ticket", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add to calendar", exact: true });
+  await add.click();
+  const panel = page.getByRole("dialog", { name: "Add to calendar" });
+  const choose = panel.getByRole("button", { name: "Add event", exact: true });
+  const done = panel.getByRole("link", { name: "Open in Calendar" });
+  // With several calendars it asks which.
+  await expect(choose.or(done)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await expect(done).toBeVisible({ timeout: 30_000 });
+  await axe(page);
+  await panel.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(panel.getByText("Removed from your calendar.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await add.click();
+  await expect(choose.or(done)).toBeVisible({ timeout: 30_000 });
+  if (await choose.isVisible()) await choose.click();
+  await done.click();
+  await expect(page).toHaveURL(/\/calendar\/week\?.*d=2027-02-03/);
+  await expect(page.getByText("Harbour concert").first()).toBeVisible({ timeout: 30_000 });
+});
+test("gives a card's code away as a picture that can be scanned", async ({ page }) => {
+  await page.getByRole("button", { name: "Willow gym", exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /^Share (bar)?code$/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Willow gym.png");
+  await expect(page.getByText(/Saved a picture of the/)).toBeVisible();
+  const { prepareZXingModule, readBarcodes } = await import("zxing-wasm/reader");
+  const file = createRequire(import.meta.url).resolve("zxing-wasm/reader/zxing_reader.wasm");
+  const wasm = await readFile(file);
+  await prepareZXingModule({
+    overrides: { wasmBinary: wasm.buffer as ArrayBuffer },
+    fireImmediately: true,
+  });
+  const [found] = await readBarcodes(new Uint8Array(await readFile(await download.path())));
+  expect(found?.text).toBeTruthy();
+  await expect(page.getByText(/^Anyone you give the (bar)?code to/)).toBeVisible();
+  const typed = await page.locator(".wallet-face-number strong").textContent();
+  expect(typed?.replace(/\s/g, "")).toContain(found?.text);
 });
