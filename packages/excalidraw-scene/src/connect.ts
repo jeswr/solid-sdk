@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Labels inside shapes and arrows attached to shapes, stored the way Excalidraw stores them. */
 import {
@@ -441,12 +442,14 @@ const crosses = (points: Point[], boxes: Bounds[]) =>
 function routeElbow(
   e: SceneElement,
   shapes: Map<string, SceneElement>,
+  old: Point[],
+  anchors: SectionAnchors | undefined,
 ): Partial<SceneElement> | null {
-  const old = absolutePoints(e);
   const ends = ENDS.map((end, i) => {
     const binding = bindingOf(e, end);
-    const shape = binding && shapes.get(binding.elementId);
-    const [x, y] = old.at(i ? -1 : 0) as Point;
+    const point = anchors?.[end];
+    const shape = point ? undefined : binding && shapes.get(binding.elementId);
+    const [x, y] = point || (old.at(i ? -1 : 0) as Point);
     return {
       end,
       binding,
@@ -537,12 +540,22 @@ export function shapeArrow(
   );
   return followArrows(next, ids, revision);
 }
-function route(e: SceneElement, shapes: Map<string, SceneElement>): Partial<SceneElement> | null {
-  if (isOwnElbow(e)) return routeElbow(e, shapes);
+function route(
+  e: SceneElement,
+  shapes: Map<string, SceneElement>,
+  offsets?: ReadonlyMap<string, Point>,
+): Partial<SceneElement> | null {
   const old = absolutePoints(e);
+  const anchors = sectionAnchors(e, old, shapes, offsets);
+  if (isOwnElbow(e)) return routeElbow(e, shapes, old, anchors);
   const points = [...old];
   const last = points.length - 1;
-  const bound = ENDS.map((end) => {
+  const bound = ENDS.map((end, i) => {
+    const anchor = anchors?.[end];
+    if (anchor) {
+      points[i ? last : 0] = anchor;
+      return null;
+    }
     const binding = bindingOf(e, end);
     const shape = binding && shapes.get(binding.elementId);
     return binding && shape
@@ -582,25 +595,60 @@ function route(e: SceneElement, shapes: Map<string, SceneElement>): Partial<Scen
   );
   return moved ? { ...patch, ...pathThrough(points) } : null;
 }
+type SectionAnchors = Partial<Record<End, Point>>;
 /**
- * Leaves out a section that one end of an arrow is attached to while the other end is inside it:
- * from in there no side of it faces the arrow, so that end stays where it was put.
+ * From inside a section there is no facing edge to aim at. Keep its endpoint and
+ * route the other end towards it. Where two sections overlap, a move carries
+ * both endpoints by their known offsets, even when only their edges overlap.
+ * For a redraw without offsets only the larger one surrounds the arrow.
  */
-function withoutAround(e: SceneElement, shapes: Map<string, SceneElement>) {
-  const points = absolutePoints(e);
-  const around = ENDS.flatMap((end, i) => {
+function sectionAnchors(
+  e: SceneElement,
+  points: Point[],
+  shapes: Map<string, SceneElement>,
+  offsets?: ReadonlyMap<string, Point>,
+): SectionAnchors | undefined {
+  let anchors: SectionAnchors | undefined;
+  let largest = 0;
+  for (const [i, end] of ENDS.entries()) {
     const shape = shapes.get(bindingOf(e, end)?.elementId as string);
-    if (!shape || !isFrameType(shape.type)) return [];
-    // Where the shape at the other end is now: the arrow is still where that was before it moved.
+    if (!shape || !isFrameType(shape.type)) continue;
     const other = shapes.get(bindingOf(e, ENDS[i ? 0 : 1] as End)?.elementId as string);
-    const [x, y] = other ? middle(elementBounds(other)) : (points.at(i ? 0 : -1) as Point);
+    const box = other && elementBounds(other);
+    const [x, y] = box ? middle(box) : (points.at(i ? 0 : -1) as Point);
     const { x: left, y: top, width, height } = elementBounds(shape);
-    return x > left && x < left + width && y > top && y < top + height ? [shape.id] : [];
-  });
-  return around.length ? new Map([...shapes].filter(([id]) => !around.includes(id))) : shapes;
+    const pair = offsets && other && isFrameType(other.type) && box;
+    // Test the whole of another section, the centre of an ordinary shape or the loose end.
+    const [rx, ry]: Point = pair ? [pair.width / 2, pair.height / 2] : [0, 0];
+    if (x + rx <= left || x - rx >= left + width || y + ry <= top || y - ry >= top + height)
+      continue;
+    const here = points.at(i ? -1 : 0) as Point;
+    let point = here;
+    if (offsets && (pair || !encloses(shape, here, GAP))) {
+      // Both ends between sections follow their own section. An arrow can
+      // itself have moved with the selection or as a member of either section.
+      const [dx, dy] = offsets.get(shape.id) ?? [0, 0];
+      const [ax, ay] = offsets.get(e.id) ?? [0, 0];
+      point = [here[0] + dx - ax, here[1] + dy - ay];
+    }
+    if (anchors && offsets) return { ...anchors, [end]: point };
+    if (width * height > largest) {
+      anchors = { [end]: point };
+      largest = width * height;
+    }
+  }
+  return anchors;
 }
 /** Re-routes every arrow attached to these shapes, and those of these ids that are attached. */
 export function followArrows(scene: Scene, ids: readonly string[], revision: Revision = {}): Scene {
+  return reroute(scene, ids, revision);
+}
+function reroute(
+  scene: Scene,
+  ids: readonly string[],
+  revision: Revision,
+  offsets?: ReadonlyMap<string, Point>,
+): Scene {
   const chosen = new Set(ids);
   const attached = scene.elements.filter((e) => {
     if (e.isDeleted || !isRenderable(e)) return false;
@@ -616,7 +664,7 @@ export function followArrows(scene: Scene, ids: readonly string[], revision: Rev
   );
   const patches = new Map<string, Partial<SceneElement>>();
   for (const e of attached) {
-    const patch = (e.points as Point[]).length > 1 && route(e, withoutAround(e, shapes));
+    const patch = (e.points as Point[]).length > 1 && route(e, shapes, offsets);
     if (patch) patches.set(e.id, patch);
   }
   if (!patches.size) return scene;
@@ -647,7 +695,12 @@ export function followArrows(scene: Scene, ids: readonly string[], revision: Rev
   return next;
 }
 /** After a move: arrows follow the shapes that moved, and an arrow moved by itself lets go. */
-export function followMoved(scene: Scene, ids: readonly string[], revision: Revision): Scene {
+export function followMoved(
+  scene: Scene,
+  ids: readonly string[],
+  revision: Revision,
+  offsets?: ReadonlyMap<string, Point>,
+): Scene {
   const moved = new Set(ids);
   const loose = scene.elements.filter((e) => {
     if (!moved.has(e.id)) return false;
@@ -657,7 +710,7 @@ export function followMoved(scene: Scene, ids: readonly string[], revision: Revi
   let next = scene;
   for (const e of loose)
     for (const end of ENDS) next = attachArrow(next, e.id, end, null, revision);
-  return followArrows(next, ids, revision);
+  return reroute(next, ids, revision, offsets);
 }
 /** Attaches one end of an arrow to a shape, or lets it go, keeping both sides of the link in step. */
 export function attachArrow(

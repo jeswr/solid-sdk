@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
@@ -184,6 +185,24 @@ export function isEndpointCapture(value: unknown): value is EndpointCapture {
   );
 }
 
+// A server may list the same WAC-Allow modes in a different order after a policy PUT.
+// Compare each principal's modes independently. Keep the wire format of saved checks.
+function orderedModes(mode: string): string {
+  try {
+    const captured: [string, string][] = JSON.parse(mode);
+    for (const header of captured)
+      if (header[0] === "wac-allow")
+        header[1] = header[1].replace(
+          /((?:^|,)\s*(?:user|public)=)"((?:read|append|write|control)(?: (?:read|append|write|control))+)"(?=,|$)/g,
+          (_, who: string, modes: string) => `${who}"${modes.split(" ").sort().join(" ")}"`,
+        );
+    return JSON.stringify(captured);
+  } catch {
+    // A malformed saved capture must still fail the original exact comparison.
+    return mode;
+  }
+}
+
 function accessMode(headers: Headers, wacHeaders: ReadonlySet<string>): string {
   return JSON.stringify(
     [...headers].filter(
@@ -328,9 +347,11 @@ export function accessControl(
   ): NonNullable<CommitChecks["verifyHeaders"]> {
     const wacHeaders = new Set(capture.wacHeaders);
     return (headers) => {
+      const mode = accessMode(headers, wacHeaders);
       if (
         (discover(resource, headers, true) ?? null) !== capture.endpoint ||
-        accessMode(headers, wacHeaders) !== capture.mode
+        (mode !== capture.mode &&
+          (!wacHeaders.has("wac-allow") || orderedModes(mode) !== orderedModes(capture.mode)))
       )
         throw new DriveAccessChangedError(["The item's ACL endpoint or access discovery changed"]);
     };

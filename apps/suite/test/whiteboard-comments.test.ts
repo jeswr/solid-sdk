@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import {
   addElement,
@@ -27,7 +28,14 @@ import {
 } from "../src/apps/whiteboard/lib/comments";
 import { Deletions } from "../src/apps/whiteboard/lib/deletions";
 import type { BoardDrafts } from "../src/apps/whiteboard/lib/drafts";
-import { LOOK_MS, lookOften } from "../src/apps/whiteboard/lib/look";
+import {
+  BUSY_FOR_MS,
+  BUSY_LOOK_MS,
+  LOOK_MS,
+  lookOften,
+  QUIET_AFTER_MS,
+  QUIET_LOOK_MS,
+} from "../src/apps/whiteboard/lib/look";
 import { mergeScenes } from "../src/apps/whiteboard/lib/merge";
 import { addNotes, afterNote, linesForNotes, makeNote } from "../src/apps/whiteboard/lib/notes";
 import type { Board } from "../src/apps/whiteboard/lib/repository";
@@ -341,6 +349,57 @@ describe("boards on their way out", () => {
     };
     expect(() => list.add(board)).not.toThrow();
   });
+  it("closes only the files left by that move, even if another tab has since made a new request", () => {
+    const list = new Deletions(memory(), ANA, "https://ana.example/");
+    const b = { ...board, blob: "file", scene: emptyScene() };
+    const changed = { ...b, etag: '"3"' };
+    list.add(b, 1, "draft");
+    expect(list.due(b, b, "other")).toBeUndefined();
+    // A copy changed by an older tab has no revision.
+    expect(list.due(b, b, null)).toBeUndefined();
+    expect(list.due(changed, { ...b, blob: "elsewhere" }, "draft")).toBeUndefined();
+    expect(
+      list.due(changed, { ...b, scene: addElement(b.scene, rectangle(1, 2, 3, 4)) }, "draft"),
+    ).toBeUndefined();
+    expect(list.due(changed, b, "draft")?.at).toBe(1);
+    list.add({ ...b, id: "b2" }, 2, null);
+    list.closing("b1", 1);
+    expect(list.due(b)).toBeUndefined();
+    expect(list.due({ ...b, id: "b2" })?.at).toBe(2);
+    list.add(b, 3, null);
+    list.closing("b1", 1);
+    list.remove("b1", 1);
+    expect(list.due(b)?.at).toBe(3);
+    list.remove("b1", 3);
+    expect(list.matches("b1", null)).toBeUndefined();
+  });
+  it("retires a move before the final deletion even when the browser has run out of space", () => {
+    const storage = memory();
+    const list = new Deletions(storage, ANA, "https://ana.example/");
+    list.add(board, 1, "draft");
+    const write = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("Full");
+    };
+    expect(list.closing(board.id, 1)).toBe(true);
+    expect(list.due(board)).toBeUndefined();
+    storage.setItem = write;
+    list.add(board, 2, "draft");
+    list.add({ ...board, id: "other" }, 3, null);
+    storage.setItem = () => {
+      throw new Error("Blocked");
+    };
+    expect(list.closing(board.id, 2)).toBe(false);
+    expect(list.matches("other")?.at).toBe(3);
+  });
+  it("waits for a person's decision if neither version could be checked on reload", () => {
+    const list = new Deletions(memory(), ANA, "https://ana.example/");
+    const unverified = { ...board, etag: null, descriptorEtag: null };
+    list.add(unverified, 1);
+    expect(list.due(unverified)).toBeUndefined();
+    list.add({ ...board, etag: null }, 2);
+    expect(list.due({ ...board, etag: null })).toBeUndefined();
+  });
 });
 
 describe("a drawing on someone else's board that could not be sent", () => {
@@ -398,22 +457,83 @@ describe("looking for what others drew", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-  it("goes on while the page is on screen, until it is stopped", () => {
+  const page = () => {
     vi.useFakeTimers();
-    const page = { visibilityState: "visible" };
-    vi.stubGlobal("document", page);
+    const target = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", target);
+    return {
+      does: (event: string) => target.dispatchEvent(new Event(event)),
+      turns: (visibilityState: string) => {
+        target.visibilityState = visibilityState;
+        target.dispatchEvent(new Event("visibilitychange"));
+      },
+    };
+  };
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  it("goes on while the page is on screen, until it is stopped", async () => {
+    const { turns } = page();
     const check = vi.fn();
     const stop = lookOften(check);
-    vi.advanceTimersByTime(LOOK_MS * 2);
+    await pass(LOOK_MS * 2);
     expect(check).toHaveBeenCalledTimes(2);
-    page.visibilityState = "hidden";
-    vi.advanceTimersByTime(LOOK_MS * 2);
+    turns("hidden");
+    await pass(LOOK_MS * 20);
     expect(check).toHaveBeenCalledTimes(2);
-    page.visibilityState = "visible";
-    vi.advanceTimersByTime(LOOK_MS);
+    // Shown again, it looks at once and goes on from there.
+    turns("visible");
+    await pass(0);
     expect(check).toHaveBeenCalledTimes(3);
+    await pass(LOOK_MS);
+    expect(check).toHaveBeenCalledTimes(4);
     stop();
-    vi.advanceTimersByTime(LOOK_MS * 2);
+    turns("visible");
+    await pass(LOOK_MS * 2);
+    expect(check).toHaveBeenCalledTimes(4);
+  });
+  it("looks sooner for a minute after something new, and seldom once nothing happens", async () => {
+    const { does } = page();
+    const check = vi.fn(async () => false);
+    const stop = lookOften(check);
+    const looksIn = async (ms: number) => {
+      const before = check.mock.calls.length;
+      await pass(ms);
+      return check.mock.calls.length - before;
+    };
+    check.mockResolvedValueOnce(true);
+    await pass(LOOK_MS);
+    expect(await looksIn(10_000)).toBe(10_000 / BUSY_LOOK_MS);
+    await pass(BUSY_FOR_MS);
+    expect(await looksIn(LOOK_MS * 10)).toBe(10);
+    // Using the board counts as something happening, but doesn't make it look sooner.
+    does("pointerdown");
+    expect(await looksIn(LOOK_MS * 10)).toBe(10);
+    await pass(QUIET_AFTER_MS);
+    expect(await looksIn(QUIET_LOOK_MS * 6)).toBe(6);
+    does("keydown");
+    await pass(LOOK_MS);
+    expect(await looksIn(LOOK_MS * 10)).toBe(10);
+    stop();
+  });
+  it("waits for an answer before it asks again, and goes on after a failure", async () => {
+    const { turns } = page();
+    let answer = (_: boolean) => {};
+    const check = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const stop = lookOften(check);
+    await pass(LOOK_MS * 10);
+    turns("hidden");
+    turns("visible");
+    await pass(LOOK_MS * 10);
+    expect(check).toHaveBeenCalledTimes(1);
+    answer(false);
+    check.mockRejectedValueOnce(new Error("offline"));
+    await pass(LOOK_MS);
+    expect(check).toHaveBeenCalledTimes(2);
+    await pass(LOOK_MS);
+    expect(check).toHaveBeenCalledTimes(3);
+    // Stopped while asking: the answer starts nothing.
+    stop();
+    answer(true);
+    await pass(LOOK_MS * 10);
     expect(check).toHaveBeenCalledTimes(3);
   });
 });

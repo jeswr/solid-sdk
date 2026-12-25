@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Earlier versions of a board, each a whole drawing with a description beside it, in a folder of
@@ -159,14 +160,31 @@ export class BoardVersions {
     await this.keep(board, before, { creator, now: new Date(now) }).catch(() => {});
   }
   /** Clears away what was kept beside a board that has been deleted: versions and comments. */
-  async remove(board: Board): Promise<void> {
+  async remove(
+    board: Pick<Board, "id" | "descriptor" | "blob">,
+    drawingVersion?: string | null,
+  ): Promise<boolean> {
     const folder = this.folderOf(board);
-    if (!folder) return;
+    if (!folder) return true;
+    // A permanent deletion can be resumed from a local record. Never send a wildcard
+    // or take away the history while a different drawing is still there.
+    if (drawingVersion) {
+      if (!/^"[^"]*"$/.test(drawingVersion)) return false;
+      await this.storage.delete(board.blob, { ifMatch: drawingVersion }).catch(() => {});
+    }
+    // Require a confirmed absence even for an older request with no drawing version.
+    // A conditional DELETE can return 412 for a missing file, or its reply can be lost.
+    const gone = await this.storage.head(board.blob).then(
+      () => false,
+      (error) => error instanceof StorageError && error.code === "not-found",
+    );
+    if (!gone) return false;
     this.kept.delete(board.id);
-    await this.removeFolder(folder);
-    await this.removeFolder(remarksOf(board.descriptor));
+    const versions = await this.removeFolder(folder);
+    const remarks = await this.removeFolder(remarksOf(board.descriptor));
+    return versions && remarks;
   }
-  private async removeFolder(folder: string): Promise<void> {
+  private async removeFolder(folder: string): Promise<boolean> {
     try {
       // Someone may still be adding a comment, and one file that stays must not keep the others.
       for (let tries = 0; tries < 2; tries++) {
@@ -175,11 +193,12 @@ export class BoardVersions {
           () => true,
           (error) => error instanceof StorageError && error.code === "not-found",
         );
-        if (gone) return;
+        if (gone) return true;
       }
     } catch {
       // The board itself is gone; a leftover here must not bring it back.
     }
+    return false;
   }
 }
 /** When a version was kept, which its name begins with. */
