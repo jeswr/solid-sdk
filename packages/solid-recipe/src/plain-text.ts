@@ -156,8 +156,9 @@ function goesOn(lines: readonly string[], at: number): boolean {
   if (last === undefined) return false;
   const after = numbers(lines.slice(at + 1));
   // Counting up from the notes' own numbers, or down from a higher one, isn't going on.
-  const next = after.findIndex((number) => number > last);
-  return after[next] === last + 1 && after[next - 1] !== last;
+  const next = after.findIndex((number, i) => number === last + 1 && after[i - 1] !== last);
+  const other = after.findIndex((number, i) => number > last + 1 && after[i - 1] !== number - 1);
+  return next >= 0 && (other < 0 || next < other);
 }
 
 /**

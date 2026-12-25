@@ -531,16 +531,17 @@ const sharedWithGuests = (event: EventData) =>
 /** How long to wait for an earlier update of a guest list. A pod that never answers it must not keep
  * the host from hiding the list. */
 const UPDATE_WAIT_MS = 12_000;
-async function settledSoon(work: Promise<unknown> | undefined): Promise<void> {
-  if (!work) return;
+async function settledSoon(work: Promise<unknown> | undefined): Promise<boolean> {
+  if (!work) return true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    work,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, UPDATE_WAIT_MS);
+  const settled = await Promise.race([
+    work.then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), UPDATE_WAIT_MS);
     }),
   ]);
   clearTimeout(timer);
+  return settled;
 }
 
 export function createEventsRepository(options: EventsRepositoryOptions) {
@@ -1537,11 +1538,16 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     ): Promise<GuestList | undefined> {
       assertWithinPodScope(base, event.url);
       const before = listUpdates.get(event.url);
+      let waited = true;
       const update = (async () => {
-        await settledSoon(before);
+        waited = await settledSoon(before);
         return writeGuestList(event, guests);
       })();
-      listUpdates.set(event.url, Promise.allSettled([update]));
+      const done = Promise.allSettled([update, before]).then(async () => {
+        // The earlier one may have written its older names after this one looked.
+        if (!waited) await Promise.allSettled([writeGuestList(event, guests)]);
+      });
+      listUpdates.set(event.url, done);
       return update;
     },
     /** Stop sharing a published invitation after creation (sst-4dzw): withdraw the audience's

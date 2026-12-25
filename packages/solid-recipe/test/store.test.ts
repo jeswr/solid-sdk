@@ -217,12 +217,12 @@ describe("a full box", () => {
     expect((await store.create(named("Soup"))).data.name).toBe("Soup");
   });
   it("counts what was added while it was being listed", async () => {
-    const { store, first, listAll } = await nearlyFull(1);
-    const list = listAll.getMockImplementation() as typeof listAll;
+    const { store, first, listAll, storage } = await nearlyFull(1);
+    const list = listAll.getMockImplementation() as typeof storage.listAll;
     listAll.mockImplementationOnce(async function* (...args) {
       yield* list(...args);
       await store.create(named("Soup"));
-    } as typeof list);
+    });
     await store.list();
     await expect(store.create(named("Jam"))).rejects.toThrow(RecipeBoxFullError);
     await store.remove(first);
