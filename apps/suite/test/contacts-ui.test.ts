@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { createElement, type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -619,6 +620,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await click(button(form(), "Add email"));
     await fill(field("emails.1.value"), "lane.work@example.org");
     await fill(field("phones.0.value"), "+1 (202) 555-0193");
+    expect(field("phones.0.value").dir).toBe("ltr");
+    expect(field("emails.0.value").dir).toBe("ltr");
+    expect(field("name").dir).toBe("auto");
     await act(async () => {
       form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -630,6 +634,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       view.host.querySelector('.con-point a[href="/mail/compose?to=lane.work%40example.org"]'),
     ).not.toBeNull();
     expect(view.host.querySelector('.con-point a[href="tel:+12025550193"]')).not.toBeNull();
+    expect(
+      view.host.querySelector('a[href="tel:+12025550193"] .con-point-text')?.getAttribute("dir"),
+    ).toBe("ltr");
     await click(view.host.querySelector('.con-detail a[href$="/edit"]') as Element);
     await fill(field("name"), "Edited Lane Person");
     await act(async () => {
@@ -1002,6 +1009,10 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       expect(view.host.querySelector(".con-match")?.textContent).toBe("Label: Family"),
     );
     expect(view.host.querySelector(".con-match mark")?.textContent).toBe("Family");
+    await act(async () => env.push("/contacts?q=555"));
+    await settle(() =>
+      expect(view.host.querySelector('.con-match bdi[dir="ltr"] mark')?.textContent).toBe("555"),
+    );
     await act(async () => env.push("/contacts?q=amir"));
     await settle(() => expect(view.host.querySelector(".con-name mark")).not.toBeNull());
     expect(findRow(view.host, "Amir Vale").querySelector(".con-match")).toBeNull();
@@ -1664,6 +1675,10 @@ describe("Contacts for someone new", () => {
       await click(target() as Element);
     };
     const phone = displayPhone(withPhone.phones?.[0] as string);
+    const row = findRow(view.host, withPhone.name);
+    expect([...row.querySelectorAll('[dir="ltr"]')].map((item) => item.textContent)).toContain(
+      phone,
+    );
     await copy(withPhone.name, phone);
     expect(writeText).toHaveBeenLastCalledWith(phone);
     // Nobody in the demo address book has a postal address.

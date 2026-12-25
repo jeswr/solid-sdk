@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
@@ -89,7 +90,9 @@ const spoken = (kind: string) => (kind ? ` (${kind})` : "");
 function PointText({ kind, children }: { kind: string; children: string }) {
   return (
     <span>
-      <span className="con-point-text">{children}</span>
+      <span className="con-point-text" dir="ltr">
+        {children}
+      </span>
       {kind && <span className="con-point-meta">{kindName(kind)}</span>}
     </span>
   );
