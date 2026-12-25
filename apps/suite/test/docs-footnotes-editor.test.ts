@@ -173,6 +173,50 @@ it("the clipboard carries the notes to another document and as numbered text", (
   expect(words(other)).toEqual(["A <b>note</b>", "A <b>note</b>"]);
   expect(copiedText(other.editor.state.doc.content, "\n", null)).toContain("[2]");
 });
+it("copies ordinary text without adding signs or emptying the clipboard", () => {
+  const page = shared("<p>One <strong>two</strong></p><p>Three</p>");
+  page.editor.commands.selectAll();
+  const { text, dom } = page.editor.view.serializeForClipboard(
+    page.editor.state.selection.content(),
+  );
+  expect(text).toBe("One two\n\nThree");
+  expect(dom.textContent).toBe("One twoThree");
+});
+
+it("pasting a sign alone keeps an unrelated removed note private", () => {
+  const page = shared("<p>One</p>");
+  const id = add(page, 4, "Private draft");
+  page.editor.commands.deleteRange({ from: 4, to: 5 });
+  page.editor.view.pasteHTML(`<p>New <a href="${footnoteHref(id)}">${SIGN}</a></p>`);
+  expect(signs(page.editor)).toHaveLength(0);
+  expect(page.editor.getText()).toContain(`New ${SIGN}`);
+  expect(readNote(page.doc, id)).toEqual(note("Private draft"));
+  expect(withFootnotes(page.editor.getJSON(), page.doc).footnotes).toBeUndefined();
+});
+
+it("uses the notes that arrived on the clipboard only for that paste", () => {
+  const page = shared("<p>One</p>");
+  page.editor.view.pasteHTML(
+    '<p>New<sup><a id="fnref-a" href="#fn-a" role="doc-noteref">1</a></sup></p><section><ol><li id="fn-a"><p>Words <a href="#fnref-a">back</a></p></li></ol></section>',
+  );
+  expect(words(page)).toEqual(["Words"]);
+  expect(footnoteStorage(page.editor).pasted).toEqual({});
+});
+
+it("typing beside a note keeps its accessible name without re-reading every note", async () => {
+  const page = shared("<p>One</p>");
+  add(page, 4, "First");
+  await vi.waitFor(() => expect(marks(page.editor)).toEqual([["1", "Footnote 1: First"]]));
+  const get = vi.spyOn(footnoteMap(page.doc), "get");
+  try {
+    page.editor.commands.insertContentAt(1, "New ");
+    expect(marks(page.editor)).toEqual([["1", "Footnote 1: First"]]);
+    expect(get).not.toHaveBeenCalled();
+  } finally {
+    get.mockRestore();
+  }
+});
+
 it("a pasted note doesn't take the place of another with its name", () => {
   const page = shared("<p>One</p>");
   const id = add(page, 4, "Mine");

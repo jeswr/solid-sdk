@@ -29,8 +29,8 @@ import {
 } from "../lib/editor/footnotes";
 import { suggestionAction } from "../lib/editor/suggestions";
 
-interface State {
-  signs: FootnoteSign[];
+interface State extends ReturnType<typeof footnoteSigns> {
+  labels: Map<string, string>;
   decorations: DecorationSet;
 }
 export const footnoteKey = new PluginKey<State>("docsFootnotes");
@@ -55,21 +55,26 @@ export function bringFootnotes(view: EditorView, notes: Notes) {
 export const noteWords = (content: readonly JSONContent[]) =>
   content.map(jsonWords).filter(Boolean).join(" ");
 
-function describe(doc: Node, document: Doc | null): State {
-  const { signs } = footnoteSigns(doc);
-  if (!signs.length) return { signs, decorations: DecorationSet.empty };
+function describe(doc: Node, document: Doc | null, previous?: State): State {
+  const { signs, stray } = footnoteSigns(doc);
+  const labels = new Map<string, string>();
+  if (!signs.length) return { signs, stray, labels, decorations: DecorationSet.empty };
   const numbers = footnoteNumbers(signs.map(({ id }) => id));
   const decorations = signs.map(({ id, from }) => {
     const number = String(numbers.get(id));
-    const words = document ? noteWords(readNote(document, id) ?? []) : "";
+    // Moving a sign does not change the note. Re-read the text only after a note changes.
+    const words =
+      previous?.labels.get(id) ??
+      (document ? noteWords(readNote(document, id) ?? []).slice(0, 300) : "");
+    labels.set(id, words);
     return Decoration.inline(from, from + 1, {
       class: "docs-footnote-mark",
       role: "doc-noteref",
       "data-number": number,
-      "aria-label": `Footnote ${number}${words ? `: ${words.slice(0, 300)}` : ""}`,
+      "aria-label": `Footnote ${number}${words ? `: ${words}` : ""}`,
     });
   });
-  return { signs, decorations: DecorationSet.create(doc, decorations) };
+  return { signs, stray, labels, decorations: DecorationSet.create(doc, decorations) };
 }
 
 /** The notes that the signs in a part of the document name. */
@@ -125,7 +130,8 @@ export function textWithoutSigns(editor: Editor, from: number, to: number): stri
 
 /** The words of a copied part with `[1]` for each sign and the notes after them. */
 export function copiedText(part: Fragment, separator: string, document: Doc | null): string {
-  const numbers = footnoteNumbers(Object.keys(notesIn(part, document)));
+  const notes = notesIn(part, document);
+  const numbers = footnoteNumbers(Object.keys(notes));
   let text = "";
   let first = true;
   part.descendants((node) => {
@@ -139,7 +145,7 @@ export function copiedText(part: Fragment, separator: string, document: Doc | nu
       text += id ? node.text?.replace(SIGN, `[${numbers.get(id)}]`) : node.text;
     }
   });
-  for (const [id, content] of Object.entries(notesIn(part, document)))
+  for (const [id, content] of Object.entries(notes))
     text += `${separator}[${numbers.get(id)}] ${noteWords(content)}`;
   return text;
 }
@@ -151,13 +157,14 @@ export function copiedText(part: Fragment, separator: string, document: Doc | nu
 function repair(
   transactions: readonly Transaction[],
   before: readonly FootnoteSign[],
+  { signs, stray }: ReturnType<typeof footnoteSigns>,
   storage: FootnoteStorage,
   tr: Transaction,
 ): Transaction | null {
   const type = tr.doc.type.schema.marks.link;
   const { document } = storage;
   if (!type) return null;
-  const { signs, stray } = footnoteSigns(tr.doc);
+  const pasting = transactions.some((step) => step.getMeta("paste"));
   for (const { from, to } of stray) tr.removeMark(from, to, type);
   if (!before.length && !signs.length) return tr.docChanged ? tr : null;
   const at = new Map(signs.map(({ id, from }) => [from, id]));
@@ -186,6 +193,11 @@ function repair(
   for (const { id, from } of signs) {
     if (kept.has(from)) continue;
     const brought = Object.hasOwn(storage.pasted, id) ? storage.pasted[id] : undefined;
+    // A pasted link alone cannot bring back an unrelated note left behind for Undo.
+    if (pasting && !brought) {
+      tr.removeMark(from, from + 1, type);
+      continue;
+    }
     const known = document && readNote(document, id);
     const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
     let name = id;
@@ -217,8 +229,10 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
         storage,
         state: {
           init: (_, state) => describe(state.doc, document),
-          apply: (tr, value) =>
-            tr.docChanged || tr.getMeta(footnoteKey) ? describe(tr.doc, document) : value,
+          apply: (tr, value) => {
+            if (tr.getMeta(footnoteKey)) return describe(tr.doc, document);
+            return tr.docChanged ? describe(tr.doc, document, value) : value;
+          },
         },
         view(view) {
           if (!document) return {};
@@ -243,7 +257,10 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
             !this.composing &&
             transactions.some((tr) => tr.docChanged && !tr.getMeta(ySyncPluginKey));
           const signs = footnoteKey.getState(before)?.signs ?? [];
-          const tr = edited ? repair(transactions, signs, storage, state.tr) : null;
+          const tr = edited
+            ? repair(transactions, signs, footnoteKey.getState(state) as State, storage, state.tr)
+            : null;
+          if (edited) storage.pasted = {};
           tr?.setMeta(suggestionAction, true);
           const next = tr ?? state.tr;
           // A link goes on in what is typed at its end; a sign's must not.
