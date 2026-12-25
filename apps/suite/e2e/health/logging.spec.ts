@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -35,6 +36,7 @@ test("a swapped pressure can be corrected before it goes in the record", async (
   await sheet.getByLabel("Diastolic").fill("80");
   await save.press("Enter");
   await expect(sheet).toBeHidden();
+  await historySettled(page);
   await ready(page, "/health/m/blood-pressure", "Blood pressure");
   await expect(page.getByText(/120 \/ 80 mmHg/).first()).toBeVisible();
   await ready(page, "/health/m/heartRate", "Heart rate");
@@ -51,6 +53,7 @@ test("hours and minutes round trip through the sleep form", async ({ page }) => 
   await accessible(page);
   await sheet.getByRole("button", { name: "Save measurement" }).press("Enter");
   await expect(sheet).toBeHidden();
+  await historySettled(page);
   await ready(page, "/health/m/sleep", "Sleep");
   const entry = page.locator(".hlt-entry").filter({ hasText: "An early night" });
   await expect(entry).toContainText("7 h 30 min");
@@ -99,4 +102,46 @@ test("choose to keep a reading and a dose here, then reconnect", async ({ page, 
   await expect(page.getByRole("button", { name: "Undo Vitamin D", exact: true })).toBeVisible();
   await ready(page, "/health/m/steps", "Steps");
   await expect(page.getByText("A walk before lunch", { exact: true })).toHaveCount(1);
+});
+
+test("changing the metric asks before losing numbers, and keeps the note", async ({ page }) => {
+  const sheet = await openSheet(page);
+  const metric = sheet.getByLabel("Metric", { exact: true });
+  await metric.selectOption("blood-pressure");
+  await sheet.getByLabel("Systolic").fill("123");
+  await sheet.getByLabel("Diastolic").fill("74");
+  await sheet.getByLabel("Pulse (optional, bpm)").fill("69");
+  const note = sheet.getByLabel("Note (optional)");
+  await note.fill("Before breakfast");
+  await metric.selectOption("sleep");
+  const question = page.getByRole("alertdialog", {
+    name: "Discard these numbers to change the metric?",
+  });
+  await question.getByRole("button", { name: "Keep editing" }).press("Enter");
+  await expect(metric).toHaveValue("blood-pressure");
+  await expect(sheet.getByLabel("Pulse (optional, bpm)")).toHaveValue("69");
+  await metric.selectOption("sleep");
+  await question.getByRole("button", { name: "Discard", exact: true }).press("Enter");
+  const hours = sheet.getByLabel("Hours", { exact: true });
+  const minutes = sheet.getByLabel("Minutes", { exact: true });
+  await expect(hours).toBeEmpty();
+  await expect(minutes).toBeEmpty();
+  await expect(note).toHaveValue("Before breakfast");
+  await hours.fill("7:30");
+  await minutes.fill("20");
+  await sheet.getByLabel("Unit", { exact: true }).selectOption("min");
+  await expect(sheet.getByText("Leave Minutes blank when Hours includes minutes.")).toBeVisible();
+  await expect(hours).toHaveValue("7:30");
+  await expect(minutes).toHaveValue("20");
+  await accessible(page);
+  await minutes.clear();
+  await sheet.getByLabel("Unit", { exact: true }).selectOption("min");
+  await expect(sheet.getByLabel("Value", { exact: true })).toHaveValue("450");
+  await sheet.getByRole("button", { name: "Save measurement" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  await ready(page, "/health/m/sleep", "Sleep");
+  await expect(page.locator(".hlt-entry").filter({ hasText: "Before breakfast" })).toContainText(
+    "7 h 30 min",
+  );
 });

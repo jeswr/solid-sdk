@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
 test("bp and bpm are distinct, and Health search opens goals and the appointment summary", async ({
@@ -25,6 +26,7 @@ test("bp and bpm are distinct, and Health search opens goals and the appointment
   await expect(page).toHaveURL(/\/health$/);
   await page.keyboard.press("Escape");
   await expect(goals).toHaveCount(0);
+  await historySettled(page);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Summary" })).toBeVisible();
   await expect(goals).toHaveCount(0);

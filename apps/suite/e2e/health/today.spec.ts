@@ -2,6 +2,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -59,6 +60,7 @@ test("daily goals are kept and progress is measured against them", async ({ page
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByText(/to go to 30,000/)).toBeVisible();
+  await historySettled(page);
   await page.reload();
   await expect(page.getByText(/to go to 30,000/)).toBeVisible({ timeout: 30000 });
 });
@@ -84,6 +86,7 @@ test("a weekly exercise target compares the same minutes on Summary and Workouts
   await field.clear();
   await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
   await expect(sheet).toBeHidden();
+  await historySettled(page);
   await ready(page, "/health/workouts", "Workouts");
   await expect(progress).toHaveCount(0);
 });
@@ -98,6 +101,7 @@ test("goals follow a measure through its chart, table and different periods", as
   await sheet.getByLabel("Weight (kg)", { exact: true }).fill("71.5");
   await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
   await expect(sheet).toBeHidden();
+  await historySettled(page);
   for (const [metric, title, goal] of [
     ["steps", "Steps", "Daily goal 8,000 steps"],
     ["sleep", "Sleep", "Daily goal 7 h 30 min"],
@@ -119,6 +123,7 @@ test("goals follow a measure through its chart, table and different periods", as
   await sheet.getByRole("button", { name: "Save goals" }).click();
   await expect(sheet).toBeHidden();
   await expect(page.locator(".hlt-chart-goal")).toHaveCount(0);
+  await historySettled(page);
   await ready(page, "/health/m/weight", "Weight");
   await expect(page.getByText(/Target weight/)).toHaveCount(0);
 });
