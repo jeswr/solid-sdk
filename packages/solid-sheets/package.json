@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-sheets",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "Generated RDF workbook, sheet download and column descriptor models for Solid spreadsheets",
   "type": "module",
   "license": "MIT",
@@ -28,7 +29,8 @@
   ],
   "scripts": {
     "build": "pnpm -w exec tsc -p packages/solid-sheets/tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/sheets.ontology.ttl --shapes codegen/sheets.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "pnpm -w exec biome check packages/solid-sheets/src packages/solid-sheets/scripts packages/solid-sheets/test packages/solid-sheets/codegen/codegen.config.json packages/solid-sheets/package.json",
     "typecheck": "pnpm -w exec tsc -p packages/solid-sheets/tsconfig.json --noEmit",
     "test": "pnpm -w exec vitest run --root packages/solid-sheets"
@@ -46,6 +48,7 @@
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@rdfjs/types": "2.0.1",
     "@types/n3": "1.26.1",

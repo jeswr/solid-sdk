@@ -64,8 +64,6 @@ async function preview(page: Page, lines: readonly string[]) {
   await expect(next).toBeEnabled();
   await next.press("Enter");
   // Each step used to leave the keyboard nowhere.
-  await expect(page.getByRole("heading", { name: "Map columns", exact: true })).toBeFocused();
-  await page.getByRole("button", { name: "Preview transactions", exact: true }).press("Enter");
   await expect(page.getByRole("heading", { name: "Preview", exact: true })).toBeFocused();
 }
 
@@ -127,7 +125,7 @@ test("first use: an account, a statement, its balance, categories, a rule, and t
   await page.goto("/money/import");
   await preview(page, ["2026-11-04,TESCO STORES 3021,-55.10", "2026-11-13,Kiosk,-2.00"]);
   await expect(
-    page.getByRole("combobox", { name: "Category for import row 1", exact: true }),
+    page.getByRole("combobox", { name: "Category for TESCO STORES 3021, row 1", exact: true }),
   ).toHaveText("Groceries");
   await expect(page.getByText("1 transaction will come in without a category")).toBeVisible();
 });
@@ -337,9 +335,8 @@ test("an unused category goes at once with Undo, and one in use is merged into a
   await page.getByRole("button", { name: "Delete Coffee", exact: true }).click();
   const merge = page.getByRole("dialog", { name: "Delete Coffee?", exact: true });
   await choose(page, "Move them to", "Eating out");
-  await expect(merge).toContainText("This can't be undone.");
   await merge.getByRole("button", { name: "Move and delete", exact: true }).click();
-  await expect(page.getByText("Moved “Coffee” into Eating out")).toBeVisible();
+  await expect(page.getByText("Merged “Coffee” into “Eating out”")).toBeVisible();
   await expect(item("Coffee")).toHaveCount(0);
   await saved(page);
   await page.goto("/money/budget");

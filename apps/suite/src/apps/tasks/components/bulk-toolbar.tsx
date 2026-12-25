@@ -11,7 +11,7 @@ import {
 import { CalendarDays, Check, Flag, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { isIssuesProject } from "../lib/issues/model";
-import { unionLabels } from "../lib/model/tracker";
+import { projectLabels } from "../lib/views/label-colours";
 import type { PriorityLevel } from "../lib/views/types";
 import {
   completeTasks,
@@ -71,9 +71,7 @@ export function BulkToolbar() {
         document.querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(focus.activeUrl ?? "")}"]`)
       )?.focus(),
     );
-  const labels = [...unionLabels(tasks.projects.map((project) => project.tracker))].sort(
-    ([a], [b]) => a.localeCompare(b),
-  );
+  const labels = [...projectLabels(tasks.projects)].sort(([a], [b]) => a.localeCompare(b));
   const hasLabel = (name: string) =>
     selected.every((view) =>
       tasks.projects

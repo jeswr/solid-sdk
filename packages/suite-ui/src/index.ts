@@ -110,6 +110,12 @@ export * from "./components/ui/toggle.js";
 export * from "./components/ui/toggle-group.js";
 export * from "./components/ui/tooltip.js";
 export { UploadDock, type UploadDockProps } from "./components/upload-dock.js";
+export {
+  type BackLayerOptions,
+  BackLayerProvider,
+  type OpenBackLayer,
+  useBackLayer,
+} from "./lib/back-layer.js";
 export { AppLauncher, type AppLauncherProps } from "./navigation/app-launcher.js";
 export { AppRail, type AppRailProps } from "./navigation/app-rail.js";
 export {

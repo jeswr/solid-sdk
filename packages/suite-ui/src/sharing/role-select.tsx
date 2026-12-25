@@ -7,6 +7,7 @@ import { useT } from "@jeswr/suite-i18n/react";
 import { Check, ChevronDown } from "lucide-react";
 import { Select } from "radix-ui";
 import { useId, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { InertOutside } from "../lib/inert-outside.js";
 import { screenEdges } from "../lib/screen-edges.js";
 
@@ -46,14 +47,14 @@ export function RoleSelect({
   // without replacing the trigger or reopening when the save completes.
   const [open, setOpen] = useState(false);
   if (disabled && open) setOpen(false);
+  const layer = useBackLayerRoot({ open, onOpenChange: setOpen });
   return (
     <div className="su-stack">
       <label className="su-label" htmlFor={id}>
         {label ?? t("sharing.role")}
       </label>
       <Select.Root
-        open={open}
-        onOpenChange={setOpen}
+        {...layer}
         disabled={disabled}
         value={value}
         onValueChange={(next) =>

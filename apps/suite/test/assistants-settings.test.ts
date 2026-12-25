@@ -115,7 +115,10 @@ it("says what an assistant can and can't do", async () => {
   expect(host.textContent).toContain("What's on my calendar tomorrow?");
   expect(host.textContent).toContain("Add milk to my shopping list");
   expect(host.textContent).toContain("only if your assistant server allows changes");
-  expect(host.textContent).toContain("It can't delete your files, change who can see them");
+  expect(host.textContent).toContain(
+    "Notes and contacts go to the Trash, where you can get them back. Events, tasks and links are deleted for good. Assistants can make mistakes, so check before you approve a removal.",
+  );
+  expect(host.textContent).toContain("It can't delete any other files");
   expect(host.textContent).toContain("sent to the company that runs the assistant");
   // Everyday reads reach other apps' files; only the Health app's own files are kept back.
   expect(host.textContent).toContain("files kept by your other apps, including Money");
@@ -191,6 +194,12 @@ it("renders loading, whitelisted metadata with labels and a count, empty, and er
   expect(view.host.textContent).not.toContain("secret backend value");
   await click(button(view.host, "Retry"));
   expect(view.host.textContent).toContain("No sensitive data reads yet");
+});
+it("says that reading the records was refused, not that the storage is away", async () => {
+  const audit = source(vi.fn().mockRejectedValue(Object.assign(new Error(), { status: 403 })));
+  const view = await mount(h(PersonalDataReads, { session: session(), source: audit }));
+  expect(view.host.textContent).toContain("You don't have access to this");
+  expect(view.host.textContent).not.toContain("Can't reach");
 });
 it("drops previous-account rows immediately and ignores late successful or failed completions", async () => {
   const first = deferred<PersonalDataRead[]>();

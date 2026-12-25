@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
   httpIri,
@@ -19,7 +20,6 @@ import {
   workbookLayout,
 } from "@jeswr/solid-sheets";
 import { wacAllowOf } from "@jeswr/storage-client";
-import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { validateCommentSnapshot } from "../comments/anchors";
 import { readCappedText } from "../versions/capped";
@@ -100,7 +100,7 @@ export function createSheetStorage(
     async listContainer(url: string) {
       const result = await read(url, "text/turtle");
       const dataset = await parseRdf(result.value, "text/turtle", { baseIRI: url });
-      return [...(new ContainerDataset(dataset, DataFactory).container?.contains ?? [])];
+      return containedResources(dataset, url);
     },
     async deleteResource(url: string, condition?: Precondition): Promise<void> {
       const response = await scopedFetch(url, {

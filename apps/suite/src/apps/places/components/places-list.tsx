@@ -7,27 +7,28 @@ import {
   placeVisitIndex,
   type RecordValue,
 } from "@jeswr/solid-places";
+import { isNativeApp } from "@jeswr/suite-native";
 import {
   Button,
   EmptyState,
+  IconButton,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { Star, X } from "lucide-react";
-import { useMemo } from "react";
-import { plural, shortDate } from "../lib/format";
+import { LocateFixed, MapPinPlus, Search, Star, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { PlacesFilter } from "../lib/address";
+import { distance, plural, shortDate } from "../lib/format";
+import { inList, type PlaceList } from "../lib/lists";
+import { currentPosition } from "../lib/locate";
+import type { Position } from "../lib/map";
+import { formatPosition } from "../lib/position";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
+import { ListOptions, ListSelect } from "./place-lists";
 import { PlaceMap } from "./place-map";
-
-export interface PlacesFilter {
-  category: PlaceData["category"] | "all";
-  saved: boolean;
-  sort: "name" | "visits" | "recent";
-}
-export const NO_FILTER: PlacesFilter = { category: "all", saved: false, sort: "name" };
 
 interface Row {
   place: RecordValue<PlaceData>;
@@ -37,7 +38,7 @@ interface Row {
 function useRows(
   snapshot: PlacesSnapshot,
   query: string,
-  { category, saved, sort }: PlacesFilter,
+  { category, saved, visited, list, sort }: PlacesFilter,
 ): Row[] {
   const index = useMemo(() => placeVisitIndex(snapshot), [snapshot]);
   return useMemo(() => {
@@ -49,6 +50,7 @@ function useRows(
         return (
           (category === "all" || data.category === category) &&
           (!saved || data.saved) &&
+          (!list || inList(data, list)) &&
           words.every((word) => text.includes(word))
         );
       })
@@ -56,23 +58,25 @@ function useRows(
         const found = index.get(entities.Place.subject(place.url));
         return { place, visits: found?.count ?? 0, last: found?.last };
       })
+      .filter(({ visits }) => visited === "all" || (visited === "been") === visits > 0)
       .sort((a, b) =>
         sort === "visits"
           ? b.visits - a.visits || byName(a, b)
           : sort === "recent"
             ? +(b.last ?? 0) - +(a.last ?? 0) || byName(a, b)
-            : byName(a, b),
+            : sort === "added"
+              ? +(b.place.data.created ?? 0) - +(a.place.data.created ?? 0) || byName(a, b)
+              : byName(a, b),
       );
-  }, [snapshot.places, index, query, category, saved, sort]);
+  }, [snapshot.places, index, query, category, saved, visited, list, sort]);
 }
 function FilterRow({
   query,
   search,
   filter,
+  lists,
   change,
-  sortable = false,
-}: Pick<ViewProps, "query" | "search" | "filter"> & {
-  sortable?: boolean;
+}: Pick<ViewProps, "query" | "search" | "filter" | "lists"> & {
   change: (next: Partial<PlacesFilter>) => void;
 }) {
   return (
@@ -88,35 +92,80 @@ function FilterRow({
           <X size={16} aria-hidden="true" />
         </Button>
       )}
+      <ListSelect filter={filter} lists={lists} change={change} />
       <CategorySelect<PlacesFilter["category"]>
         value={filter.category}
         change={(category) => change({ category })}
         label="Filter by category"
         any="All categories"
       />
+      <Select
+        value={filter.visited}
+        onValueChange={(visited) => change({ visited: visited as PlacesFilter["visited"] })}
+      >
+        <SelectTrigger aria-label="Filter by visits">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Visited or not</SelectItem>
+          <SelectItem value="never">Not visited yet</SelectItem>
+          <SelectItem value="been">Visited</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+/** How many places there are, of what, with what can be done to all of them. */
+function Count({
+  count,
+  filter,
+  setFilter,
+  lists,
+  offline,
+  renameList,
+  deleteList,
+  sortable = false,
+}: Pick<ViewProps, "filter" | "setFilter" | "lists" | "offline" | "renameList" | "deleteList"> & {
+  count: number;
+  sortable?: boolean;
+}) {
+  const { list, sort } = filter;
+  return (
+    <div className="pl-count">
+      <p role="status">
+        {plural(count, "place")}
+        {list && (
+          <>
+            {" in "}
+            <strong>{list}</strong>
+          </>
+        )}
+      </p>
+      {list && (
+        <ListOptions
+          name={list}
+          lists={lists}
+          disabled={offline || !lists.some(({ name }) => name.toLowerCase() === list.toLowerCase())}
+          rename={(to) => renameList(list, to)}
+          remove={() => deleteList(list)}
+        />
+      )}
       {sortable && (
         <Select
-          value={filter.sort}
-          onValueChange={(sort) => change({ sort: sort as PlacesFilter["sort"] })}
+          value={sort}
+          onValueChange={(next) => setFilter({ ...filter, sort: next as PlacesFilter["sort"] })}
         >
           <SelectTrigger aria-label="Sort places">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent align="end">
             <SelectItem value="name">By name</SelectItem>
             <SelectItem value="visits">Most visited</SelectItem>
             <SelectItem value="recent">Recently visited</SelectItem>
+            <SelectItem value="added">Recently added</SelectItem>
           </SelectContent>
         </Select>
       )}
-      <Button
-        variant={filter.saved ? "secondary" : "outline"}
-        aria-pressed={filter.saved}
-        onClick={() => change({ saved: !filter.saved })}
-      >
-        <Star size={16} aria-hidden="true" fill={filter.saved ? "currentColor" : "none"} />
-        Saved
-      </Button>
     </div>
   );
 }
@@ -174,37 +223,69 @@ interface ViewProps {
   search: (query: string) => void;
   filter: PlacesFilter;
   setFilter: (next: PlacesFilter) => void;
+  /** Take away every filter and the search. */
+  clear: () => void;
+  lists: readonly PlaceList[];
+  renameList: (from: string, to: string) => void;
+  deleteList: (name: string) => void;
   selected: string | undefined;
   select: (url: string) => void;
-  newPlace: () => void;
+  /** With words to search OpenStreetMap for, or where it is. */
+  newPlace: (start?: { query?: string; position?: Position }) => void;
+  showImport: () => void;
   offline: boolean;
 }
 function Empty({
   snapshot,
-  search,
-  setFilter,
+  query,
+  clear,
   newPlace,
+  showImport,
   offline,
-}: Pick<ViewProps, "snapshot" | "search" | "setFilter" | "newPlace" | "offline">) {
-  return snapshot.places.length ? (
-    <EmptyState
-      variant="filtered-empty"
-      headingLevel={2}
-      title="No places match"
-      body="Try another search, or clear the filters."
-      onClearFilters={() => {
-        setFilter(NO_FILTER);
-        search("");
-      }}
-    />
-  ) : (
+}: Pick<ViewProps, "snapshot" | "query" | "clear" | "newPlace" | "showImport" | "offline">) {
+  if (snapshot.places.length) {
+    const words = query.length > 40 ? `${query.slice(0, 40)}…` : query;
+    const elsewhere = !!query && !offline && !isNativeApp();
+    return (
+      <EmptyState
+        variant="filtered-empty"
+        headingLevel={2}
+        title={query ? `No places match “${words}”` : "No places match"}
+        body={
+          elsewhere
+            ? "It may be somewhere new. You see what is sent before anything is."
+            : "Try another search, or clear the filters."
+        }
+        onClearFilters={clear}
+        {...(elsewhere && {
+          primaryAction: (
+            <Button onClick={() => newPlace({ query })}>
+              <Search size={16} aria-hidden="true" />
+              <span className="pl-one-line">Look for “{words}” on OpenStreetMap</span>
+            </Button>
+          ),
+          secondaryAction: (
+            <Button variant="outline" onClick={clear}>
+              Clear filters
+            </Button>
+          ),
+        })}
+      />
+    );
+  }
+  return (
     <EmptyState
       headingLevel={2}
       title="No places yet"
       body="Save the places you like, or import your history from Google Maps."
       primaryAction={
-        <Button disabled={offline} onClick={newPlace}>
+        <Button disabled={offline} onClick={() => newPlace()}>
           New place
+        </Button>
+      }
+      secondaryAction={
+        <Button variant="outline" onClick={showImport}>
+          Import places
         </Button>
       }
     />
@@ -213,12 +294,16 @@ function Empty({
 export function PlacesList(props: ViewProps) {
   const { snapshot, query, filter, setFilter, selected, select } = props;
   const rows = useRows(snapshot, query, filter);
+  if (!snapshot.places.length)
+    return (
+      <section aria-label="Your places">
+        <Empty {...props} />
+      </section>
+    );
   return (
     <section aria-label="Your places">
-      <FilterRow {...props} sortable change={(next) => setFilter({ ...filter, ...next })} />
-      <p role="status" className="pl-count">
-        {plural(rows.length, "place")}
-      </p>
+      <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
+      <Count {...props} count={rows.length} sortable />
       {rows.length ? (
         <Rows rows={rows} selected={selected} select={select} />
       ) : (
@@ -228,34 +313,97 @@ export function PlacesList(props: ViewProps) {
   );
 }
 export function MapView(props: ViewProps & { webId: string }) {
-  const { webId, snapshot, query, filter, setFilter, selected, select } = props;
+  const { webId, snapshot, query, filter, setFilter, selected, select, newPlace, offline } = props;
   const rows = useRows(snapshot, query, filter);
+  /** Where the person clicked, or is. It is kept in this view and goes nowhere. */
+  const [pin, setPin] = useState<(Position & { accuracy?: number }) | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [problem, setProblem] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening a place is what ends the pin
+  useEffect(() => {
+    setPin(null);
+    setProblem("");
+  }, [selected]);
+  const locate = async () => {
+    setLocating(true);
+    setProblem("");
+    try {
+      setPin(await currentPosition());
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setLocating(false);
+    }
+  };
   const markers = useMemo(() => rows.map(({ place }) => placeMarker(place)), [rows]);
   return (
     <section aria-label="Map of your places">
-      <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
       {snapshot.places.length === 0 ? (
         <Empty {...props} />
       ) : (
-        <div className="pl-map-view">
-          <PlaceMap
-            webId={webId}
-            label={`Map of ${plural(rows.length, "place")}`}
-            markers={markers}
-            selected={selected}
-            onSelect={select}
-          />
-          <div className="pl-map-list">
-            <p role="status" className="pl-count">
-              {plural(rows.length, "place")}
-            </p>
-            {rows.length ? (
-              <Rows rows={rows} selected={selected} select={select} />
-            ) : (
-              <Empty {...props} />
-            )}
+        <>
+          <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
+          <div className="pl-map-view">
+            <div className="pl-map-stage">
+              {problem && (
+                <p role="alert" className="pl-problem">
+                  {problem}
+                </p>
+              )}
+              <PlaceMap
+                webId={webId}
+                label={`Map of ${plural(rows.length, "place")}`}
+                markers={markers}
+                selected={selected}
+                onSelect={select}
+                pin={pin}
+                approach={pin?.accuracy !== undefined}
+                onPin={setPin}
+                tools={
+                  !isNativeApp() && (
+                    <IconButton
+                      label={locating ? "Finding you…" : "Show where I am"}
+                      variant="outline"
+                      disabled={locating}
+                      onClick={() => void locate()}
+                    >
+                      <LocateFixed size={16} aria-hidden="true" />
+                    </IconButton>
+                  )
+                }
+              />
+              {pin && (
+                <div role="status" className="pl-map-pinned">
+                  <p>
+                    {pin.accuracy === undefined
+                      ? formatPosition(pin)
+                      : `You are here, within ${distance(Math.max(1, pin.accuracy))}`}
+                  </p>
+                  <Button size="sm" disabled={offline} onClick={() => newPlace({ position: pin })}>
+                    <MapPinPlus size={16} aria-hidden="true" />
+                    New place here
+                  </Button>
+                  <IconButton
+                    label="Remove the pin"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setPin(null)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </IconButton>
+                </div>
+              )}
+            </div>
+            <div className="pl-map-list">
+              <Count {...props} count={rows.length} />
+              {rows.length ? (
+                <Rows rows={rows} selected={selected} select={select} />
+              ) : (
+                <Empty {...props} />
+              )}
+            </div>
           </div>
-        </div>
+        </>
       )}
     </section>
   );

@@ -980,6 +980,73 @@ describe('sign-in started by a page', () => {
   });
 });
 
+describe('a site asks for access while nobody is signed in', () => {
+  const ask = (origin = 'https://pm.example') =>
+    sendMessage(
+      {
+        type: 'SOLID_REQUEST_ACCESS',
+        requestId: 'a1',
+        stampedOrigin: origin,
+        userActivated: true,
+        classes: ['https://schema.org/Recipe'],
+        modes: ['read'],
+        duration: 'P1D',
+      },
+      { origin, url: `${origin}/app` },
+    );
+
+  // It used to be told "Not authenticated" while the person saw nothing at all.
+  it('opens the extension’s sign-in window, and shares nothing if that is closed', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    expect(await ask()).toEqual({ requestId: 'a1', error: 'Not authenticated' });
+    expect(shown).toEqual([{ origin: 'https://pm.example', webId: null, effect: 'first' }]);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  it('does not take the window’s word that somebody signed in', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(true);
+    expect(await ask()).toEqual({ requestId: 'a1', error: 'Not authenticated' });
+    expect(shown).toHaveLength(1);
+    expect(fetchCalls).toHaveLength(0);
+  });
+
+  // Requests that came together used to open a window each.
+  it('opens one window for requests that come together, and another one later', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    const answers = await Promise.all([ask(), ask('https://second.example'), ask()]);
+    expect(answers.map(({ error }) => error)).toEqual(Array(3).fill('Not authenticated'));
+    expect(shown).toHaveLength(1);
+    await ask('https://other.example');
+    expect(shown.map(({ origin }) => origin)).toEqual([
+      'https://pm.example',
+      'https://other.example',
+    ]);
+  });
+
+  it('opens nothing without a click, or past the limit for one site', async () => {
+    await loadWorker();
+    const shown = answerLoginWindow(false);
+    const quiet = await sendMessage(
+      {
+        type: 'SOLID_REQUEST_ACCESS',
+        requestId: 'a0',
+        stampedOrigin: 'https://pm.example',
+        classes: ['https://schema.org/Recipe'],
+        modes: ['read'],
+        duration: 'P1D',
+      },
+      { origin: 'https://pm.example', url: 'https://pm.example/app' },
+    );
+    expect(quiet.error).toBeTruthy();
+    expect(shown).toHaveLength(0);
+    for (let i = 0; i < 6; i++) await ask();
+    expect(shown).toHaveLength(3);
+  });
+});
+
 describe('SOLID_GET_STATE scopes the WebID (PII) to granted origins', () => {
   it('WITHHOLDS the WebID from a non-granted web page', async () => {
     await seedSession();
@@ -1396,6 +1463,10 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
         sender as CapturedSender,
       );
     const page = { id: EXTENSION_ID, origin: 'https://evil.example', url: 'https://evil.example/' };
+    const usedBefore = async () => {
+      const state = await sendMessage({ type: 'SOLID_GET_STATE' }, PROFILE_OWNER);
+      return (state.recentAccounts as { webId: string }[]).map(({ webId }) => webId);
+    };
     // Even as the only account, it stays marked as the website's.
     expect((await byPage(page)).ok).toBe(true);
     expect((await list()).added).toEqual([theirs.session.webId]);
@@ -1403,6 +1474,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     next = mine;
     await profileMessage('SOLID_PROFILE_ADD', { address: mine.session.webId });
     expect((await list()).chosen).toBe(mine.session.webId);
+    expect(await usedBefore()).toEqual([mine.session.webId]);
     next = theirs;
     for (const sender of [page, { ...page, frameId: 7 }, { ...page, origin: 'null' }, {}]) {
       await byPage(sender);
@@ -1414,6 +1486,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     // The person signing in to it themselves is a choice.
     await profileMessage('SOLID_LOGIN', { webId: theirs.session.webId });
     expect(await list()).toEqual({ added: [], chosen: theirs.session.webId });
+    expect(await usedBefore()).toEqual([theirs.session.webId, mine.session.webId]);
   });
 
   it('holds an account used before to that account, and lets a typed address be either', async () => {
@@ -1835,6 +1908,21 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
       `DPoP ${a.session.accessToken}`,
     );
     expect(profileDb.state.defaultProfileId).toBe('2');
+  });
+
+  // Accounts share the browser's cache, so a site cannot ask for whatever copy is already there.
+  it.each([
+    ['force-cache', 'no-cache'],
+    ['only-if-cached', 'no-cache'],
+    [undefined, 'no-cache'],
+    ['reload', 'reload'],
+    ['no-store', 'no-store'],
+  ])('reads from the pod when a site asks for %s', async (cache, sent) => {
+    await twoProfiles();
+    await loadWorker();
+    fetchImpl = async () => new Response('fixture bytes');
+    expect((await profileFetch(PROFILE_APP_A, { cache })).body).toBe('fixture bytes');
+    expect(fetchCalls.at(-1)?.init?.cache).toBe(sent);
   });
 
   it('serves the cached body when a revalidation returns 304 with an empty body stream', async () => {

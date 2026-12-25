@@ -118,7 +118,7 @@ function shareWithBo(caps = wacShareCapabilities) {
       type(name.source.slice(0, 2));
       fireEvent.click(await screen.findByRole("option", { name }));
     },
-    add: () => fireEvent.click(screen.getByRole("button", { name: "Add" })),
+    add: () => fireEvent.click(screen.getByRole("button", { name: "Share" })),
     shared: () =>
       vi.waitFor(async () =>
         expect(
@@ -159,7 +159,7 @@ it("tells the person, with the sharer's message", async () => {
 const note = () => screen.getByRole("textbox", { name: "Message" }) as HTMLInputElement;
 /** The whole of an Add is over, with whatever it sends. */
 const saved = async () => {
-  await screen.findByText("Saved");
+  await screen.findByText(/^Shared with (?!\d)/);
   await new Promise((resolve) => setTimeout(resolve, 0));
 };
 

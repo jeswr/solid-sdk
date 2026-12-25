@@ -7,7 +7,7 @@ import { countRoundTrips } from "./round-trips";
 
 export { repeatedReads } from "./open-round-trips";
 
-type Intercept = (method: string, url: string) => Response | undefined;
+type Intercept = (method: string, url: string) => Response | Promise<Response> | undefined;
 
 /**
  * A demo pod behind a session that counts round trips, joined as the real session joins them.

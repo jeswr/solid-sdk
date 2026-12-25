@@ -11,4 +11,5 @@ ex:rule a sched:RecurrenceRule ;
     schema:byDay schema:Monday, "-1FR" ;
     schema:byMonthDay 1, 31, -1 ;
     schema:byMonth 1, 12 ;
+    sched:bySetPos -1 ;
     schema:exceptDate "2026-11-01"^^xsd:date, "2026-12-01T09:00:00Z"^^xsd:dateTime .

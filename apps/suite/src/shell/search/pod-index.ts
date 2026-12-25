@@ -10,6 +10,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { inLeftOutApp } from "../../lib/left-out-apps";
 import { type PreparedDocument, SearchIndex } from "../../lib/search";
+import type { BookingWords } from "./bookings";
 import type { PodResult } from "./pod-results";
 
 export const rdfContentType =
@@ -55,14 +56,20 @@ const MAX_ITEMS = 100;
 const WORKING_DATA = [
   /(?:^|\/)\./u,
   /\.(?:acl|acr|meta)$/u,
+  // Where Drive shows a document in a folder. The document itself is found by its title.
+  /\.shortcut\.ttl$/u,
   /^(?:agent|apps|groups|inbox|integrations|profile|settings)\//u,
   /^private\/pkg\//u,
   /^chat\/rooms\/[^/]+\/members\//u,
   /^(?:pod-)?docs\/[^/]+\//u,
   // Written by whoever answers a form, who chooses every word and type in it.
   /^forms\/[^/]+-answers\//u,
+  // The same goes for replies to an invitation: each is named after its guest.
+  /^events\/[^/]+\/rsvps\//u,
   /^mail\/[^/]+\/(?:folders|messages)\//u,
   /^money\/(?:budgets|statements|transactions)\//u,
+  // Copies made for the people a playlist is shared with; the playlist itself is found.
+  /^music\/shared\//u,
   /^photos\/(?:originals|thumbs)\//u,
   /^places\/(?:journeys|visits)\//u,
   /^(?:pod-)?sheets\/[^/]+\/(?:collab|sheets|versions)\//u,
@@ -70,6 +77,8 @@ const WORKING_DATA = [
   // Signed JSON-LD whose vocabulary is on the web, which the suite does not load to read it.
   /^wallet\/credentials\//u,
 ];
+/** Bookings kept in Trips. Those in mail say what the sender chose, so they are left as they are. */
+const BOOKING = /^trips\/reservations\/[^/]+$/u;
 /** The two documents of a spreadsheet: its name and dates, and its cells. */
 const WORKBOOK = /^((?:pod-)?sheets\/[^/]+\/)(?:index\.ttl|workbook\.json)$/u;
 /** In these apps' folders people browse real files; in the others the names are the app's own. */
@@ -90,6 +99,7 @@ interface IndexedItem extends Item {
   contentType: string | null;
 }
 
+/** How editors write the characters that mean something in HTML. */
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
   lt: "<",
@@ -184,6 +194,8 @@ async function breathe(): Promise<void> {
 }
 
 export class PodIndex {
+  /** Reads a booking, once the code for it has loaded. */
+  readBooking: ((url: string, dataset: DatasetCore) => BookingWords | undefined) | undefined;
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
@@ -277,6 +289,13 @@ export class PodIndex {
     signal?: AbortSignal,
   ): Promise<void> {
     const items = describeDocument(entry.url, dataset);
+    const booking =
+      BOOKING.test(entry.url.slice(this.#root.length)) && this.readBooking?.(entry.url, dataset);
+    if (booking) {
+      const [iri = `${entry.url}#it`, item] = [...items][0] ?? [];
+      const body = [item?.body, ...booking.words].filter(Boolean).join(" · ").slice(0, MAX_BODY);
+      items.set(iri, { types: [], ...item, title: booking.title, body });
+    }
     if (!items.size) {
       this.name(entry);
       return;

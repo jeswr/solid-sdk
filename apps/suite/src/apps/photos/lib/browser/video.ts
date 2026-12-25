@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { Dimensions, ThumbnailPlan } from "../model";
+import { encodeThumbnail } from "./encode-canvas";
 
 function waitFor(video: HTMLVideoElement, event: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -99,15 +100,6 @@ export function videoThumbnail(blob: Blob, plan: ThumbnailPlan): Promise<Blob> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Video thumbnails are unavailable in this browser.");
     context.drawImage(video, 0, 0, plan.width, plan.height);
-    const encoded = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (value) => (value ? resolve(value) : reject(new Error("Video thumbnail encoding failed."))),
-        "image/webp",
-        0.8,
-      ),
-    );
-    if (encoded.type !== "image/webp")
-      throw new Error("This browser cannot encode WebP thumbnails.");
-    return encoded;
+    return encodeThumbnail(canvas);
   });
 }

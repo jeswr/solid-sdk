@@ -1,16 +1,38 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton } from "@jeswr/suite-ui";
-import { Copy, MapPin, Pencil, Trash2, X } from "lucide-react";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+  IconButton,
+} from "@jeswr/suite-ui";
+import { ArrowUpRight, Copy, MapPin, Navigation, Pencil, Trash2, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { appItemPage } from "@/lib/app-item";
 import { plainTextLinks } from "@/lib/plain-text-links";
+import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
+import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
+import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
-import { calendarHref, eventDateRange, recurrenceSummary, reminderSummary } from "../state/view";
+import {
+  calendarHref,
+  eventDateRange,
+  isReadOnly,
+  recurrenceSummary,
+  reminderSummary,
+  remindsOf,
+  sharedOwner,
+} from "../state/view";
 import { useCalendarNavigation } from "./calendar-app";
+import { DeleteSharedEvent, NO_UNDO } from "./delete-shared-event";
 import { useEventActions } from "./event-actions";
 import { EventZoneLine } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
@@ -19,43 +41,103 @@ import { SeriesScopeDialog } from "./series-scope-dialog";
 function Location({ text }: { text: string }) {
   if (/https?:\/\//i.test(text)) return <p className="cal-description">{plainTextLinks(text)}</p>;
   const query = encodeURIComponent(text.replaceAll("\n", ", "));
+  const ways = directionsTo(text);
   return (
-    <p>
-      <a
-        className="cal-place"
-        href={`https://www.openstreetmap.org/search?query=${query}`}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <MapPin size={16} aria-hidden="true" />
-        {text}
-        <span className="sr-only"> (opens OpenStreetMap)</span>
-      </a>
-    </p>
+    <>
+      <p>
+        <a
+          className="cal-place"
+          href={`https://www.openstreetmap.org/search?query=${query}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MapPin size={16} aria-hidden="true" />
+          {text}
+          <span className="sr-only"> (opens OpenStreetMap)</span>
+        </a>
+      </p>
+      {ways.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="cal-directions">
+              <Navigation size={16} aria-hidden="true" />
+              Directions
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="cal-directions-menu">
+            <DropdownMenuLabel>The one you choose is told this place.</DropdownMenuLabel>
+            {ways.map(({ name, href }) => (
+              <DropdownMenuItem key={name} asChild>
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {name}
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </a>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
   );
 }
 export function EventDetails() {
-  const { selected, closeEvent, session } = useCalendarState();
+  const { selected, closeEvent, session, prefs } = useCalendarState();
   const router = useRouter();
   const { date, view } = useCalendarNavigation();
   const actions = useEventActions();
   const close = useRef<HTMLButtonElement>(null);
   const [scope, setScope] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     close.current?.focus();
   }, []);
+  const keys = useRef<{ edit?: () => void; remove?: () => void }>({});
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      // A question or menu on top of the details, or a field being typed in, comes first.
+      if (isShortcutLayerTarget(event.target, ".cal-details")) return;
+      const run =
+        event.key === "Delete" || event.key === "Backspace"
+          ? keys.current.remove
+          : event.key.toLowerCase() === "e" && characterShortcutsEnabled()
+            ? keys.current.edit
+            : undefined;
+      if (!run) return;
+      event.preventDefault();
+      run();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   if (!selected) return null;
   const event = selected.data;
-  const { imported } = selected.calendar;
+  const { imported, hosted, shared } = selected.calendar;
+  const readOnly = isReadOnly(selected.calendar);
   const back = calendarHref(view, date);
-  const source = entrySource(event.uid, session.storageUrl);
+  // Anyone who may change a shared calendar chooses what its events say they came from.
+  const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
+  // The event itself, and not only the app it is from.
+  const page = hosted && appItemPage(selected.url, session.storageUrl);
+  const invite = inviteHref(event, selected.calendar, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
     setScope(false);
+    setAsking(false);
     setBusy(true);
     if (await actions.remove(selected, mode)) closeEvent();
     setBusy(false);
   };
+  const edit = () => {
+    closeEvent();
+    router.push(editorHref(selected.url, event.start, back));
+  };
+  const askRemove = () => {
+    if (event.recurrence) setScope(true);
+    else if (shared) setAsking(true);
+    else void remove("all");
+  };
+  keys.current = readOnly ? {} : { edit, ...(busy ? {} : { remove: askRemove }) };
   return (
     <div className="cal-details">
       <header>
@@ -71,6 +153,13 @@ export function EventDetails() {
         <span className="cal-swatch" style={{ backgroundColor: selected.calendar.colour }} />
         {selected.calendar.title}
       </p>
+      {hosted && <p>You're hosting</p>}
+      {shared && (
+        <p className="cal-muted">
+          Shared by {sharedOwner(shared)}
+          {readOnly && ". You can view it, not change it"}
+        </p>
+      )}
       {event.location && (
         <>
           <h3>Location</h3>
@@ -85,7 +174,7 @@ export function EventDetails() {
       )}
       {source && (
         <p>
-          <Link href={source.href}>Open {source.label}</Link>
+          <Link href={page?.href ?? source.href}>Open {source.label}</Link>
         </p>
       )}
       <h3>Reminders</h3>
@@ -98,20 +187,35 @@ export function EventDetails() {
       ) : (
         <p>No reminders</p>
       )}
+      {shared && Boolean(event.reminders?.length) && !remindsOf(prefs, selected.calendar) && (
+        <p className="cal-muted">
+          Reminders from this calendar are off for you. Turn them on in its menu.
+        </p>
+      )}
       {imported && (
         <p className="cal-muted">
           Imported from Google. Change it there and import again, or duplicate it into a calendar of
           your own.
         </p>
       )}
+      {invite && (
+        <div className="cal-invite">
+          <Button variant="outline" size="sm" className="cal-tall" asChild>
+            {/* What the event says is in the address: it is asked for only when chosen. */}
+            <Link href={invite} prefetch={false}>
+              <UserPlus size={16} aria-hidden="true" />
+              {INVITE}
+            </Link>
+          </Button>
+          <p className="cal-muted">
+            Starts a new event there with these details. Nothing is saved until you save it, and
+            this event stays as it is. {inviteNote(event)}
+          </p>
+        </div>
+      )}
       <div className="cal-details-actions">
-        {!imported && (
-          <Button
-            onClick={() => {
-              closeEvent();
-              router.push(editorHref(selected.url, event.start, back));
-            }}
-          >
+        {!readOnly && (
+          <Button onClick={edit}>
             <Pencil size={16} aria-hidden="true" />
             Edit
           </Button>
@@ -126,16 +230,8 @@ export function EventDetails() {
           <Copy size={16} aria-hidden="true" />
           Duplicate
         </Button>
-        {!imported && (
-          <Button
-            variant="ghost"
-            className="cal-delete"
-            disabled={busy}
-            onClick={() => {
-              if (event.recurrence) setScope(true);
-              else void remove("all");
-            }}
-          >
+        {!readOnly && (
+          <Button variant="ghost" className="cal-delete" disabled={busy} onClick={askRemove}>
             <Trash2 size={16} aria-hidden="true" />
             Delete
           </Button>
@@ -145,6 +241,14 @@ export function EventDetails() {
         action={scope ? "delete" : undefined}
         onChoose={(mode) => void remove(mode)}
         onCancel={() => setScope(false)}
+        note={shared && NO_UNDO}
+      />
+      <DeleteSharedEvent
+        open={asking}
+        name={event.name}
+        calendar={selected.calendar.title}
+        onDelete={() => void remove("all")}
+        onCancel={() => setAsking(false)}
       />
     </div>
   );

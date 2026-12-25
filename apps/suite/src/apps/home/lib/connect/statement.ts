@@ -24,10 +24,11 @@ import {
   unfinishedImportAccounts,
 } from "@/apps/money/lib/data/accounts";
 import { loadCategories } from "@/apps/money/lib/data/categories";
-import { type MoneyClient, storeOf } from "@/apps/money/lib/data/container";
+import { type MoneyClient, readOnce, storeOf } from "@/apps/money/lib/data/container";
 import {
   commitImport,
   importStatus,
+  otherNames,
   previewImport,
   recoveryPreview,
   statementId,
@@ -72,6 +73,8 @@ export interface StatementRow {
 export interface StatementPart {
   readonly key: string;
   readonly suggestedName: string;
+  /** What the file calls the account, in one that covers several. */
+  readonly account?: string;
   /** Absent when the file does not say; the person has to. */
   readonly currency?: string;
   readonly rows: number;
@@ -95,6 +98,10 @@ export interface Statement {
   readonly questions?: PlainCsvQuestions;
   /** A question has no answer yet, so there are no parts. */
   readonly unanswered?: boolean;
+  /** A column that may say which way money went, for the person to look at. */
+  readonly doubt?: string;
+  /** Only signs say which way money went. */
+  readonly bySign?: boolean;
 }
 
 const field = (value: string) => `"${value.replace(/\s+/g, " ").trim().replaceAll('"', '""')}"`;
@@ -109,13 +116,15 @@ function part(
   rows: readonly Row[],
   rest: Pick<StatementPart, "key" | "suggestedName" | "format" | "text"> & {
     currency?: string | undefined;
+    account?: string;
   },
 ): StatementPart {
-  const { currency, ...fields } = rest;
+  const { currency, account, ...fields } = rest;
   const days = rows.map((row) => row.date).sort();
   return {
     ...fields,
     ...(currency && { currency }),
+    ...(account && { account }),
     rows: rows.length,
     from: days[0] as string,
     to: days.at(-1) as string,
@@ -192,6 +201,7 @@ function readOfx(text: string): Statement {
 
 interface Group {
   readonly name: string;
+  readonly account: string;
   readonly currency: string | undefined;
   readonly rows: Row[];
 }
@@ -203,7 +213,7 @@ function readCsv(
   const groups = new Map<string, Group>();
   const add = (name: string, account: string, currency: string | undefined, row: Row) => {
     const key = JSON.stringify([name, account, currency]);
-    const group = groups.get(key) ?? { name, currency, rows: [] };
+    const group = groups.get(key) ?? { name, account, currency, rows: [] };
     group.rows.push(row);
     groups.set(key, group);
   };
@@ -214,9 +224,10 @@ function readCsv(
     throw refuse("This statement has too many transactions. Download a shorter date range.");
   return {
     ...read,
-    parts: [...groups].map(([key, { name, currency, rows }]) =>
+    parts: [...groups].map(([key, { name, account, currency, rows }]) =>
       part(rows, {
         key,
+        account,
         suggestedName: accountName(name, currency, groups.size),
         currency,
         format: "csv",
@@ -307,6 +318,8 @@ function readOther(text: string, answers: StatementAnswers | undefined, add: Add
     skipped: read.skipped,
     questions: read.questions,
     ...(!read.rows && { unanswered: true }),
+    ...(read.doubt !== undefined && { doubt: read.doubt }),
+    ...(read.bySign && { bySign: true }),
   };
 }
 
@@ -445,6 +458,8 @@ export interface StatementResult {
   readonly added: number;
   /** Transactions Money already had. */
   readonly already: number;
+  /** Where Money shows what is in the file. */
+  readonly page: string;
   /** What was made, in order, for `undoStatements`. */
   readonly imports: readonly FinishedImport[];
 }
@@ -464,6 +479,18 @@ export async function undoStatements(
   return { removed, kept };
 }
 
+/** Money's own list, open on the days of the file: its other pages start at this month. */
+function moneyPage(targets: readonly StatementTarget[], accounts: ReadonlySet<string>): string {
+  const days = targets.flatMap(({ part }) => [part.from, part.to]).sort();
+  const [account] = accounts;
+  return `/money/transactions?${new URLSearchParams({
+    period: "custom",
+    from: days[0] as string,
+    to: days.at(-1) as string,
+    ...(accounts.size === 1 && { account: account as string }),
+  })}`;
+}
+
 /** Add every part to its account. Money skips transactions and statements it already has. */
 export async function importStatementParts(
   client: MoneyClient,
@@ -475,6 +502,7 @@ export async function importStatementParts(
   let added = 0;
   let already = 0;
   const imports: FinishedImport[] = [];
+  const accounts = new Set<string>();
   // Several files can go into one new account, which then opens before the first of them.
   const opens = new Map<string, string>();
   for (const { part, account } of targets)
@@ -489,6 +517,7 @@ export async function importStatementParts(
       account.kind === "existing"
         ? account.id
         : `${storeOf(client).resolve(`accounts/${account.key}.ttl`)}#account`;
+    accounts.add(id);
     let { text } = part;
     const { format } = part;
     let holder = await statementHolder(client, text);
@@ -501,20 +530,15 @@ export async function importStatementParts(
       continue;
     }
     const preview = async () => {
-      const rows = await previewImport(
-        client,
-        id,
-        currency,
-        text,
-        format,
-        CSV_OPTIONS,
-        rules,
-      ).catch((cause) => {
-        if (!(cause instanceof ReportsError)) throw cause;
-        throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
-      });
+      const once = readOnce(client);
+      const rows = await previewImport(once, id, currency, text, format, CSV_OPTIONS, rules).catch(
+        (cause) => {
+          if (!(cause instanceof ReportsError)) throw cause;
+          throw refuse("Some amounts in this statement don't match the chosen currency.", cause);
+        },
+      );
       const stored = await alreadyStored(
-        client,
+        once,
         id,
         currency,
         format,
@@ -523,6 +547,7 @@ export async function importStatementParts(
           reference: part.references?.[index],
           earlierDay: part.earlierDays?.[index],
         })),
+        await otherNames(once, id),
       );
       return rows.map((row, index) => ({
         ...row,
@@ -566,7 +591,7 @@ export async function importStatementParts(
     if (count) imports.push({ source, transactions });
     already += rows.filter((row) => row.duplicate).length;
   }
-  return { added, already, imports };
+  return { added, already, page: moneyPage(targets, accounts), imports };
 }
 
 /** How Money files what arrives, with the names of its categories. */

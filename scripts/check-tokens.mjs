@@ -86,12 +86,16 @@ export function scanColours(source, extension = ".ts") {
  * stay the same in every theme.
  */
 export const PICTURES = [
+  "e2e/mail/reading.spec.ts",
   "public/samples/",
+  "src/apps/mail/components/message-html.tsx",
   "src/apps/media/components/year-picture.tsx",
   "src/apps/media/lib/cover-art.ts",
   "src/apps/music/lib/cover.ts",
   "src/apps/sheets/lib/data/choice-colours.ts",
   "src/apps/sheets/lib/templates/colours.ts",
+  "test/mail-html-safety.test.ts",
+  "test/mail-reading-ui.test.ts",
 ];
 export const isPicture = (path) =>
   PICTURES.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry));

@@ -4,6 +4,7 @@ import type { MediaRecord } from "@jeswr/solid-media-log";
 import {
   Button,
   EmptyState,
+  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -12,23 +13,31 @@ import {
 } from "@jeswr/suite-ui";
 import { ImageDown } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
+import { type DiaryKind, yearHref } from "../lib/diary";
 import { itemHref } from "../lib/links";
-import { type Goals, MAX_GOAL } from "../lib/pod-files";
-import { countLabel, localMediaDate, SHELF_KINDS, SHELF_LABELS, shelfKind } from "../lib/view";
+import { type Goals, goalKey, MAX_GOAL } from "../lib/pod-files";
+import {
+  countLabel,
+  localMediaDate,
+  ofKind,
+  SHELF_KINDS,
+  SHELF_LABELS,
+  shelfKind,
+} from "../lib/view";
 import { goalPace, monthName, type YearReview, yearReview, yearsToShow } from "../lib/year";
 import { useMediaApp } from "../state/media-context";
 import { MediaCover } from "./cover";
 import { Field, formReader, KIND_ICONS } from "./fields";
 import { Stars } from "./stars";
 import { YearPictureDialog } from "./year-picture";
+import { KindTabs, YearChoice } from "./year-tools";
 
 /** A wall of covers, month by month: its height is the count. */
 const SHOWN_PER_MONTH = 6;
-function Months({ review }: { review: YearReview }) {
+function Months({ review, kind }: { review: YearReview; kind: DiaryKind }) {
   return (
     <ol className="media-months">
       {review.months.map((records, month) => (
@@ -46,7 +55,18 @@ function Months({ review }: { review: YearReview }) {
               </li>
             ))}
             {records.length > SHOWN_PER_MONTH && (
-              <li className="media-month-more">{`+${records.length - SHOWN_PER_MONTH}`}</li>
+              <li className="media-month-more">
+                <Link
+                  href={yearHref("diary", {
+                    year: review.year,
+                    kind,
+                    month: `${review.year}-${String(month + 1).padStart(2, "0")}`,
+                  })}
+                  aria-label={`${records.length - SHOWN_PER_MONTH} more in ${monthName(month)}`}
+                >
+                  +{records.length - SHOWN_PER_MONTH}
+                </Link>
+              </li>
             )}
           </ul>
           <span className="media-month-name">
@@ -93,11 +113,25 @@ function Ratings({ review }: { review: YearReview }) {
     </section>
   );
 }
-function Goal({ review }: { review: YearReview }) {
+type GoalKind = DiaryKind;
+const goalName = (year: number, kind: GoalKind) =>
+  kind === "all" ? `Goal for ${year}` : `Goal for ${year}, ${SHELF_LABELS[kind]}`;
+/** The goals of a year: one for everything, and one for each kind, such as books. */
+function GoalsPanel({
+  year,
+  kind,
+  counts,
+}: {
+  year: number;
+  kind: GoalKind;
+  /** How many were finished in the year. */
+  counts: (kind: GoalKind) => number;
+}) {
   const { files, offline } = useMediaApp();
+  const id = useId();
   const [goals, setGoals] = useState<Goals>();
   const [canStore, setCanStore] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<GoalKind>();
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   useEffect(() => {
     let live = true;
@@ -113,45 +147,108 @@ function Goal({ review }: { review: YearReview }) {
     };
   }, [files]);
   if (!goals || !canStore) return null;
-  const goal = goals[review.year];
-  const save = async (next: number | undefined) => {
+  const kinds: GoalKind[] = kind === "all" ? ["all", ...SHELF_KINDS] : [kind];
+  const set = kinds.filter((value) => goals[goalKey(year, value)]);
+  const free = kinds.filter((value) => !set.includes(value));
+  const save = async (value: GoalKind, next: number | undefined) => {
     setState("saving");
     try {
-      setGoals(await (await files()).saveGoal(review.year, next));
-      setEditing(false);
+      setGoals(await (await files()).saveGoal(goalKey(year, value), next));
+      setEditing(undefined);
       setState("idle");
     } catch {
       setState("failed");
     }
   };
-  const pace = goal ? goalPace(review.total, goal, review.year, localMediaDate()) : undefined;
+  const stop = () => {
+    setEditing(undefined);
+    setState("idle");
+  };
+  const label = (value: GoalKind) => (value === "all" ? "Everything" : SHELF_LABELS[value]);
   return (
-    <section className="media-panel" aria-labelledby="media-goal">
-      <h2 id="media-goal">Goal for {review.year}</h2>
+    <section className="media-panel media-goals" aria-labelledby="media-goal">
+      <h2 id="media-goal">{set.length > 1 ? `Goals for ${year}` : goalName(year, kind)}</h2>
+      {set.map((value) => {
+        const goal = goals[goalKey(year, value)] as number;
+        const done = counts(value);
+        const pace = goalPace(done, goal, year, localMediaDate());
+        return (
+          <div key={value}>
+            <p className="media-figure">
+              {done}{" "}
+              <span className="media-small">
+                of {value === "all" ? goal : countLabel(value, goal)}
+              </span>
+            </p>
+            <div
+              className="media-meter"
+              role="progressbar"
+              aria-label={goalName(year, value)}
+              aria-valuemin={0}
+              aria-valuemax={goal}
+              aria-valuenow={Math.min(goal, done)}
+            >
+              <span style={{ width: `${pace.share * 100}%` }} />
+            </div>
+            <div className="media-goal-foot">
+              <p className="media-small">{pace.message}</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={offline}
+                aria-label={
+                  value === "all" ? "Change goal" : `Change goal for ${SHELF_LABELS[value]}`
+                }
+                onClick={() => setEditing(value)}
+              >
+                Change
+              </Button>
+            </div>
+          </div>
+        );
+      })}
       {editing ? (
         <form
+          key={editing}
           className="media-form"
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
-            void save(formReader(event.currentTarget).number("goal"));
+            void save(editing, formReader(event.currentTarget).number("goal"));
           }}
         >
+          {free.includes(editing) && free.length > 1 && (
+            <div className="media-field">
+              <Label htmlFor={`${id}-kind`}>Count</Label>
+              <Select value={editing} onValueChange={(value) => setEditing(value as GoalKind)}>
+                <SelectTrigger id={`${id}-kind`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {free.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {label(value)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <Field
-            label="Things to finish"
+            label={editing === "all" ? "Things to finish" : `${label(editing)} to finish`}
             name="goal"
             type="number"
             inputMode="numeric"
             min={1}
             max={MAX_GOAL}
             autoFocus
-            defaultValue={goal}
+            defaultValue={goals[goalKey(year, editing)]}
             hint="Leave empty for no goal. Only you can see it."
           />
           <div className="media-actions">
             <Button type="submit" size="sm" disabled={offline || state === "saving"}>
               Save
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+            <Button size="sm" variant="ghost" onClick={stop}>
               Cancel
             </Button>
           </div>
@@ -161,33 +258,26 @@ function Goal({ review }: { review: YearReview }) {
             </p>
           )}
         </form>
-      ) : goal && pace ? (
-        <>
-          <p className="media-figure">
-            {review.total} <span className="media-small">of {goal}</span>
-          </p>
-          <div
-            className="media-meter"
-            role="progressbar"
-            aria-label={`Goal for ${review.year}`}
-            aria-valuemin={0}
-            aria-valuemax={goal}
-            aria-valuenow={Math.min(goal, review.total)}
-          >
-            <span style={{ width: `${pace.share * 100}%` }} />
-          </div>
-          <p className="media-small">{pace.message}</p>
-          <Button size="sm" variant="ghost" disabled={offline} onClick={() => setEditing(true)}>
-            Change goal
-          </Button>
-        </>
       ) : (
-        <>
-          <p className="media-small">Finish a number of things this year, at your own pace.</p>
-          <Button size="sm" variant="outline" disabled={offline} onClick={() => setEditing(true)}>
-            Set a goal
-          </Button>
-        </>
+        free.length > 0 && (
+          <>
+            {!set.length && (
+              <p className="media-small">
+                {kind === "all"
+                  ? "Finish a number of things this year, or of books alone, at your own pace."
+                  : "Finish a number of them this year, at your own pace."}
+              </p>
+            )}
+            <Button
+              size="sm"
+              variant={set.length ? "ghost" : "outline"}
+              disabled={offline}
+              onClick={() => setEditing(free[0])}
+            >
+              {set.length ? "Add another goal" : "Set a goal"}
+            </Button>
+          </>
+        )
       )}
     </section>
   );
@@ -210,44 +300,32 @@ function Favourite({ record }: { record: MediaRecord }) {
   );
 }
 
-export function YearView({ asked }: { asked: string | null }) {
+export function YearView({ asked, kind = "all" }: { asked: string | null; kind?: DiaryKind }) {
   const { records } = useMediaApp();
-  const router = useRouter();
-  const id = useId();
   const [picture, setPicture] = useState(false);
   const years = yearsToShow(records);
   const year =
     years.find((value) => String(value) === asked) ?? Number(localMediaDate().slice(0, 4));
-  const review = yearReview(records, year);
+  const whole = yearReview(records, year);
+  const review = kind === "all" ? whole : yearReview(ofKind(records, kind), year);
+  const goalsPanel = (
+    <GoalsPanel
+      key={`${year} ${kind}`}
+      year={year}
+      kind={kind}
+      counts={(value) =>
+        value === "all"
+          ? whole.total
+          : (whole.kinds.find((item) => item.kind === value)?.count ?? 0)
+      }
+    />
+  );
   return (
     <div className="media-year">
       <header className="media-year-head">
         <AppHeading>Your {year}</AppHeading>
         <div className="media-actions">
-          {years.length > 1 && (
-            <>
-              <label htmlFor={id} className="sr-only">
-                Year
-              </label>
-              <Select
-                value={String(year)}
-                onValueChange={(value) =>
-                  router.replace(`/media/year?year=${value}`, { scroll: false })
-                }
-              >
-                <SelectTrigger id={id}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {years.map((value) => (
-                    <SelectItem key={value} value={String(value)}>
-                      {value}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </>
-          )}
+          <YearChoice page="year" year={year} kind={kind} years={years} />
           {review.total > 0 && (
             <Button variant="outline" onClick={() => setPicture(true)}>
               <ImageDown size={16} aria-hidden="true" />
@@ -256,11 +334,16 @@ export function YearView({ asked }: { asked: string | null }) {
           )}
         </div>
       </header>
+      {whole.total > 0 && <KindTabs page="year" year={year} kind={kind} />}
       {review.total === 0 ? (
         <>
           <EmptyState
             headingLevel={2}
-            title="Your year starts with one finished thing"
+            title={
+              whole.total
+                ? `No ${kind === "tv" ? "TV" : SHELF_LABELS[kind as "film"].toLowerCase()} finished in ${year}`
+                : "Your year starts with one finished thing"
+            }
             body="Finish a film, series, book or game and it shows up here."
             primaryAction={
               <Button asChild>
@@ -268,9 +351,7 @@ export function YearView({ asked }: { asked: string | null }) {
               </Button>
             }
           />
-          <div className="media-panels">
-            <Goal key={year} review={review} />
-          </div>
+          <div className="media-panels">{goalsPanel}</div>
         </>
       ) : (
         <>
@@ -291,13 +372,18 @@ export function YearView({ asked }: { asked: string | null }) {
             </ul>
           </div>
           <section aria-labelledby="media-months">
-            <h2 id="media-months">Month by month</h2>
-            <Months review={review} />
+            <div className="media-section-head">
+              <h2 id="media-months">Month by month</h2>
+              <Link href={yearHref("diary", { year, kind })} className="media-more">
+                Open the diary
+              </Link>
+            </div>
+            <Months review={review} kind={kind} />
           </section>
           <div className="media-panels">
             {review.favourite && <Favourite record={review.favourite} />}
             <Ratings review={review} />
-            <Goal key={year} review={review} />
+            {goalsPanel}
           </div>
           <details className="media-more-fields">
             <summary>Show as a table</summary>

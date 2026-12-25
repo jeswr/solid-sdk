@@ -14,7 +14,22 @@ export interface Place {
   readonly storageUrl: string;
   readonly driveRoot?: string | undefined;
 }
-type Subject = Pick<DriveItem, "url" | "workbook" | "workbookUnknown">;
+type Subject = Pick<DriveItem, "url" | "workbook" | "workbookUnknown" | "target">;
+
+/** The apps whose documents Drive can share, rename, copy and delete the way the app does. */
+export type ManagedApp = "docs" | "sheets" | "slides";
+
+/** The app to ask when a document in it is changed from Drive, by where the document is kept. */
+export function managedBy(item: Subject, storageUrl: string): ManagedApp | undefined {
+  const url = item.target ?? item.url;
+  if (!isOwnStorage(url, storageUrl)) return undefined;
+  const within = (folder: string) =>
+    isDirectChild(url.replace(/\/$/, ""), new URL(folder, storageUrl).href);
+  if (url.endsWith("/"))
+    return (item.workbook || item.target) && within("sheets/") ? "sheets" : undefined;
+  if (!url.endsWith(".ttl")) return undefined;
+  return within("docs/") ? "docs" : within("slides/") ? "slides" : undefined;
+}
 
 /** Top-level folders each app looks after. A name that is not here is the person's own. */
 const APP_FOLDERS: Readonly<Record<string, AppSlug>> = {
@@ -90,11 +105,16 @@ export function mayMove(item: Subject, place: Place): boolean {
   return !isWorkbookLike(item) && mayChange(item.url, place);
 }
 
-/** Delete: a whole workbook goes to the trash, and comes back, as one item. */
+/** Rename and make a copy: a document keeps its file, and its app gives it the new title. */
+export function mayRename(item: Subject, place: Place): boolean {
+  return managedBy(item, place.storageUrl) !== undefined || (!item.target && mayMove(item, place));
+}
+
+/** Delete: a document goes to the trash, and comes back, whole. */
 export function mayDelete(item: Subject, place: Place): boolean {
-  if (item.workbook)
-    return isDirectChild(item.url.replace(/\/$/, ""), new URL("sheets/", place.storageUrl).href);
-  return mayMove(item, place);
+  if (managedBy(item, place.storageUrl)) return true;
+  // What stands for a note in a folder can be taken out of it, but the note is deleted in Notes.
+  return !item.workbook && !item.target && mayMove(item, place);
 }
 
 /**
@@ -102,6 +122,7 @@ export function mayDelete(item: Subject, place: Place): boolean {
  * folder holds all of them. For another person's item, its owner's storage decides.
  */
 export function mayShare(item: Subject, place: Place): boolean {
-  if (!isOwnStorage(item.url, place.storageUrl) || item.workbook) return true;
+  if (!isOwnStorage(item.url, place.storageUrl) || managedBy(item, place.storageUrl)) return true;
+  if (item.target) return false;
   return mayAddTo(item.url, place) && item.url !== place.storageUrl;
 }

@@ -525,6 +525,17 @@ it("round-trips image JSON with explicit alt or decoration and rejects active or
   }
 });
 
+it("tells that a note was deleted for good only once it is gone", async () => {
+  const s = await fixture();
+  const deleted = vi.fn();
+  const store = createNotesStore({ fetch: s.fetchImpl, podRoot: POD, webId: `${POD}#me`, deleted });
+  const trashed = await store.trash(s.note);
+  await expect(store.deleteForever(trashed.url, '"other"')).rejects.toThrow();
+  expect(deleted).not.toHaveBeenCalled();
+  await store.deleteForever(trashed.url, trashed.etag);
+  expect(deleted).toHaveBeenCalledExactlyOnceWith(trashed.url);
+});
+
 it.each([
   "current body",
   "saved revision",
@@ -560,7 +571,7 @@ it.each([
   expect(headers.get("if-match")).toBe(trashed.etag);
 });
 
-it("resolves selected Takeout paths without reading missing, oversized, active or mismatched attachments", () => {
+it("resolves selected Takeout paths without reading missing, oversized or active attachments", () => {
   const file = (type: string) => new File(["bytes"], "photo", { type });
   const attachments = [
     { filePath: "./photos\\bird.png", mimetype: "image/png" },
@@ -584,8 +595,13 @@ it("resolves selected Takeout paths without reading missing, oversized, active o
       ],
     ]),
   );
-  expect(plan.ready[0]?.images).toHaveLength(2);
-  expect(plan.attachments).toBe(4);
+  // Keep often names another picture type than the file it exports: the file's own type counts.
+  expect(plan.ready[0]?.images?.map((image) => image.type)).toEqual([
+    "image/png",
+    "image/png",
+    "image/jpeg",
+  ]);
+  expect(plan.attachments).toBe(3);
   expect(plan.ready[0]?.input.body).toBe("");
 });
 

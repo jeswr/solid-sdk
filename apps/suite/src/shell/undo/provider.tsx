@@ -15,6 +15,8 @@ export interface UndoActions {
   push(entry: ScopedUndoEntry): string;
   /** File an entry under the shell scope, which every route's shortcut also consults. */
   pushShell(entry: ScopedUndoEntry): string;
+  /** Correct what a pushed entry says once its change has ended; `undefined` takes it back. */
+  amend(id: string, label: string | undefined): void;
   undo(): Promise<UndoResult>;
   redo(): Promise<UndoResult>;
   /** True when this route's scope or the shell scope has a live entry to run. */
@@ -23,6 +25,7 @@ export interface UndoActions {
 }
 interface UndoContextValue {
   push(entry: UndoEntry): string;
+  amend(id: string, label: string | undefined): void;
   undo(scopes: readonly string[]): Promise<UndoResult>;
   redo(scopes: readonly string[]): Promise<UndoResult>;
   canUndo(scopes: readonly string[]): boolean;
@@ -100,6 +103,22 @@ export function UndoProvider({ children }: { children: ReactNode }) {
       else if (result.status === "expired") show("message", "This change can no longer be undone.");
       return result;
     };
+    /** The message of an entry with its Undo button; `shown` replaces the one that is there. */
+    const offer = (id: string, label: string, shown?: string | number) => {
+      const toastId = show("message", label, {
+        ...(shown === undefined ? {} : { id: shown }),
+        className: HISTORY_TOAST,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            toasts.delete(toastId);
+            entryToasts.delete(id);
+            void report(() => stack.undoById(id));
+          },
+        },
+      });
+      entryToasts.set(id, toastId);
+    };
     return {
       token,
       clear() {
@@ -115,19 +134,18 @@ export function UndoProvider({ children }: { children: ReactNode }) {
           // Ctrl+Z goes by age, and these messages are now older than this change.
           for (const older of document.querySelectorAll<HTMLElement>("[data-sonner-toast]"))
             older.dataset.undoOlder = "";
-          const toastId = show("message", entry.label, {
-            className: HISTORY_TOAST,
-            action: {
-              label: "Undo",
-              onClick: () => {
-                toasts.delete(toastId);
-                entryToasts.delete(id);
-                void report(() => stack.undoById(id));
-              },
-            },
-          });
-          entryToasts.set(id, toastId);
+          offer(id, entry.label);
           return id;
+        },
+        amend(id: string, label: string | undefined) {
+          if (!stack.amend(id, label)) return;
+          const shown = entryToasts.get(id);
+          // A message that has gone by itself is not shown again.
+          if (shown === undefined || !toasts.has(shown)) return;
+          if (label !== undefined) return offer(id, label, shown);
+          toast.dismiss(shown);
+          toasts.delete(shown);
+          entryToasts.delete(id);
         },
         undo: (scopes: readonly string[]) => report(() => stack.undo(first(scopes, stack.canUndo))),
         redo: (scopes: readonly string[]) =>
@@ -154,6 +172,7 @@ export function useOptionalUndo(): UndoActions | null {
     () =>
       context && {
         push: (entry: ScopedUndoEntry) => context.push({ ...entry, scope }),
+        amend: context.amend,
         pushShell: (entry: ScopedUndoEntry) => context.push({ ...entry, scope: SHELL_UNDO_SCOPE }),
         undo: () => context.undo([scope, SHELL_UNDO_SCOPE]),
         redo: () => context.redo([scope, SHELL_UNDO_SCOPE]),

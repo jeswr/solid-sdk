@@ -8,8 +8,10 @@ import {
   restoreItems,
 } from "../../src/apps/drive/lib/operations/operations";
 import { closePictures } from "../../src/apps/slides/lib/data/close-pictures";
+import { CommentAccess, commentsFolder } from "../../src/apps/slides/lib/data/comment-access";
 import { connectSlides } from "../../src/apps/slides/lib/data/connect";
 import { deletingToTrash } from "../../src/apps/slides/lib/data/trash";
+import { DeckVersions, keepingVersions } from "../../src/apps/slides/lib/data/versions";
 import { DeckSharingAdapter } from "../../src/apps/slides/lib/sharing";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
@@ -202,7 +204,7 @@ it("says so when the pictures of a presentation that is already gone can't be re
   await repository.remove(item);
   expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
     "Untitled presentation",
-    1,
+    { pictures: 1, comments: false },
     expect.any(Function),
   );
 });
@@ -213,11 +215,15 @@ it("says how many pictures others may still open, and tries again when asked", a
   );
   await repository.remove(await opened.read(item.url));
   expect(await audience(picture)).toEqual(["link", FRIEND]);
-  expect(stillOpen).toHaveBeenCalledExactlyOnceWith("Board figures", 1, expect.any(Function));
-  const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<number>;
-  expect(await retry()).toBe(1);
+  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+    "Board figures",
+    { pictures: 1, comments: false },
+    expect.any(Function),
+  );
+  const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+  expect(await retry()).toEqual({ pictures: 1, comments: false });
   refusing = false;
-  expect(await retry()).toBe(0);
+  expect(await retry()).toBeUndefined();
   expect(await audience(picture)).toEqual(["restricted"]);
 });
 it("counts a presentation whose pictures can't be listed, and a picture a group can open", async () => {
@@ -225,7 +231,11 @@ it("counts a presentation whose pictures can't be listed, and a picture a group 
   const item = await repository.create({ ...newDeck(), name: "" });
   vi.spyOn(opened, "pictures").mockRejectedValue(new Error("offline"));
   await repository.remove(item);
-  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(expect.any(String), 1, expect.any(Function));
+  expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    { pictures: 1, comments: false },
+    expect.any(Function),
+  );
   const grouped = {
     load: async () => ({
       people: [{ webId: session.webId, role: "manager" as const }],
@@ -240,4 +250,145 @@ it("counts a presentation whose pictures can't be listed, and a picture a group 
     1,
   );
   expect(grouped.setPerson).not.toHaveBeenCalled();
+});
+it("closes the comments of a deleted presentation, or says that others may still read them", async () => {
+  let refusing = false;
+  let busy = false;
+  const { opened, session, repository, stillOpen } = await setup(
+    (method, url) =>
+      (busy && method === "HEAD") ||
+      (refusing && method === "PUT" && url.includes("/slides/comments/")),
+  );
+  for (refusing of [false, true]) {
+    const item = await opened.create({ ...newDeck(), name: "Talk" });
+    const access = new CommentAccess(session, item.url);
+    await access.write(new Map([[FRIEND, "editor"]]));
+    await repository.remove(item);
+    // They used to stay open to everyone the presentation had been shared with.
+    expect([...(await access.read()).keys()]).toEqual(refusing ? [FRIEND] : []);
+    if (refusing) {
+      expect(stillOpen).toHaveBeenCalledExactlyOnceWith(
+        "Talk",
+        { pictures: 0, comments: true },
+        expect.any(Function),
+      );
+      refusing = false;
+      const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+      // It may have been restored and shared again: only "gone" says that it is still deleted.
+      busy = true;
+      await expect(retry()).rejects.toThrow("Couldn't look for the presentation");
+      busy = false;
+      expect([...(await access.read()).keys()]).toEqual([FRIEND]);
+      expect(await retry()).toBeUndefined();
+      expect([...(await access.read()).keys()]).toEqual([]);
+    } else expect(stillOpen).not.toHaveBeenCalled();
+  }
+});
+it("removes the comments and earlier versions with a presentation deleted forever, and no others", async () => {
+  const { opened, session, repository, client, drive, pod } = await setup();
+  const versions = new DeckVersions(session, opened.container);
+  const made = [];
+  for (const name of ["Gone", "Kept"]) {
+    const item = await opened.create({ ...newDeck(), name });
+    await new CommentAccess(session, item.url).write(new Map([[FRIEND, "commenter"]]));
+    made.push(await keepingVersions(opened, versions).save(item, { ...item.deck, name: "Later" }));
+    expect(await versions.list(item.url)).toHaveLength(1);
+  }
+  const [gone, kept] = made as [(typeof made)[0], (typeof made)[0]];
+  await repository.remove(gone);
+  expect((await deleteForever(client, drive, await listTrash(client, drive))).failed).toEqual([]);
+  expect((await pod.fetch(commentsFolder(gone.url))).status).toBe(404);
+  expect((await pod.fetch(commentsFolder(kept.url))).status).toBe(200);
+  expect(await versions.list(gone.url)).toEqual([]);
+  expect(await versions.list(kept.url)).toHaveLength(1);
+});
+it("closes what belongs to a presentation whose deletion was interrupted after the move", async () => {
+  const { opened, repository, item, picture, audience, session, client, drive } = await shared();
+  const access = new CommentAccess(session, item.url);
+  await access.write(new Map([[FRIEND, "editor"]]));
+  const current = await opened.read(item.url);
+  // The page closed once the file was in Trash; the next visit used to take that as finished.
+  await opened.remove(current);
+  await repository.remove(current);
+  expect(await audience(picture)).toEqual(["restricted"]);
+  expect([...(await access.read()).keys()]).toEqual([]);
+  expect(await listTrash(client, drive)).toEqual([]);
+});
+
+/** Drive on the same pod, which refuses some requests. */
+const refusingDrive = (
+  { pod }: Pick<Awaited<ReturnType<typeof setup>>, "pod">,
+  refuse: (method: string, url: string) => boolean,
+) =>
+  createSolidDriveClient({
+    storageUrl: DEMO_ROOT,
+    webId: DEMO_WEBID,
+    fetch: async (input, init) =>
+      refuse(init?.method ?? "GET", String(input instanceof Request ? input.url : input))
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+  });
+it("names what couldn't be removed with a presentation deleted forever", async () => {
+  const all = await shared();
+  const { opened, repository, client, drive, item, picture, session } = all;
+  await new CommentAccess(session, item.url).write(new Map([[FRIEND, "commenter"]]));
+  const versions = new DeckVersions(session, opened.container);
+  await keepingVersions(opened, versions).save(await opened.read(item.url), item.deck);
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const parts = refusingDrive(
+    all,
+    (method, url) => method === "DELETE" && url.startsWith(opened.container),
+  );
+  const { done, failed } = await deleteForever(parts, drive, entries);
+  expect(done).toHaveLength(1);
+  expect(failed.map(({ url }) => url)).toEqual([picture, commentsFolder(item.url), item.url]);
+});
+it("says so when what lies beside a presentation deleted forever can't be listed", async () => {
+  const all = await shared();
+  const { opened, repository, client, drive, item } = all;
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const { failed } = await deleteForever(
+    refusingDrive(all, (method, url) => method === "GET" && url === opened.container),
+    drive,
+    entries,
+  );
+  expect(failed.map(({ url }) => url)).toEqual([item.url]);
+});
+it("keeps the pictures beside a file that isn't a presentation, and not for one that is gone", async () => {
+  const { repository, opened, client, drive, item, picture, pod } = await shared();
+  const lost = await opened.create(newDeck());
+  await repository.remove(lost);
+  const other = new URL("other.ttl", opened.container);
+  await pod.fetch(other, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "<#a> <#b> <#c>.",
+  });
+  await repository.remove(await opened.read(item.url));
+  const [first, second] = await listTrash(client, drive);
+  const [gone, deck] = first?.original === lost.url ? [first, second] : [second, first];
+  await pod.fetch(gone?.url as string, { method: "DELETE" });
+  await deleteForever(client, drive, [deck as NonNullable<typeof deck>]);
+  expect((await pod.fetch(picture)).status).toBe(200);
+});
+it("removes the pictures when Trash has no list any more and the server names no file types", async () => {
+  const { repository, opened, client, drive, item, picture, pod } = await shared();
+  await repository.remove(await opened.read(item.url));
+  const entries = await listTrash(client, drive);
+  const list = client.list.bind(client);
+  const readRdf = client.readRdf.bind(client);
+  let emptied = false;
+  vi.spyOn(client, "list").mockImplementation(async (...args) => {
+    // Another window empties Trash while what lies beside the presentation is looked up.
+    emptied ||= args[0] === opened.container;
+    return (await list(...args)).map(({ contentType: _type, ...file }) => file);
+  });
+  vi.spyOn(client, "readRdf").mockImplementation(async (...args) =>
+    emptied && args[0].includes("rash") ? undefined : readRdf(...args),
+  );
+  expect((await deleteForever(client, drive, entries)).failed).toEqual([]);
+  expect(emptied).toBe(true);
+  expect((await pod.fetch(picture)).status).toBe(404);
 });

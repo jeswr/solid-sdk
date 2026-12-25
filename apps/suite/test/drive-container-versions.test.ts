@@ -92,3 +92,10 @@ it.each([
   if (failure === "offline") await expect(versions.prepare(child)).rejects.toThrow("Offline");
   else expect(await versions.prepare(child)).toEqual([]);
 });
+
+it("takes no version for a folder it doesn't follow", () => {
+  const versions = containerVersions(vi.fn<typeof fetch>(), captureEndpoint);
+  versions.advance(root, '"first"', '"second"');
+  versions.track(root);
+  expect(versions.current(root, '"first"')).toBe('"first"');
+});

@@ -27,13 +27,12 @@ async function resetDemo(page: Page) {
 }
 
 /** Add a raw WebID with a role through the shared dialog's picker. */
-async function add(page: Page, dialog: Locator, webId: string, role = "Viewer") {
+async function add(_page: Page, dialog: Locator, webId: string, role = "Viewer") {
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(webId);
   await picker.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role" }).click();
-  await page.getByRole("option", { name: role, exact: true }).click();
-  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
+  await dialog.getByRole("radio", { name: role, exact: true }).check();
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
 }
 const person = (dialog: Locator, name: string | RegExp) =>
   dialog.getByRole("listitem", { name, exact: true });
@@ -100,17 +99,17 @@ test("the first click on Add shares with an address that was just typed", async 
     .click();
   const dialog = page.getByRole("dialog", { name: "Share notes.md" });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).pressSequentially(BOB);
-  const button = dialog.getByRole("button", { name: "Add", exact: true });
+  const button = dialog.getByRole("button", { name: "Share", exact: true });
   const at = await button.boundingBox();
-  if (!at) throw new Error("Add is not on screen");
+  if (!at) throw new Error("Share is not on screen");
   // One press where the button is: `click()` would wait for it, and try again if it moved.
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2, { delay: 60 });
   // The press counted: the address was looked up, and nobody answers at it.
-  await dialog.getByRole("button", { name: "Add anyway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Viewer");
 });
 
-test("a double-click on Add takes only the person whose name was typed", async ({ page }) => {
+test("a double-click on Share takes only the person whose name was typed", async ({ page }) => {
   await resetDemo(page);
   await page.goto("/drive");
   const row = page
@@ -128,15 +127,12 @@ test("a double-click on Add takes only the person whose name was typed", async (
   const name = (await dialog.getByRole("option").first().locator("strong").innerText()).trim();
   for (const gap of [0, 700]) {
     await box.pressSequentially(name);
-    const at = await dialog.getByRole("button", { name: "Add", exact: true }).boundingBox();
-    if (!at) throw new Error("Add is not on screen");
+    const at = await dialog.getByRole("button", { name: "Share", exact: true }).boundingBox();
+    if (!at) throw new Error("Share is not on screen");
     const press = () => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
     await press();
     await page.waitForTimeout(gap);
     await press();
-    // The role's own menu can be what the second click opens.
-    if (await page.getByRole("option", { name: "Viewer" }).isVisible())
-      await page.keyboard.press("Escape");
     const chosen = dialog.getByRole("list", { name: /selected/i }).getByRole("listitem");
     await expect(chosen).toHaveCount(1);
     await expect(chosen).toContainText(name);

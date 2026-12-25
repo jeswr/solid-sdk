@@ -3,10 +3,12 @@
 // AUTHORED-BY Claude Opus 5.6
 
 import { expect, type Page } from "@playwright/test";
-import { editSavedPod } from "../demo-storage";
+import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
+import { editSavedPod, savedText } from "../demo-storage";
 import {
   accessible,
   cardAction,
+  contactCount,
   expectNoSearch,
   navigateContacts as navigation,
   openSidebar,
@@ -83,6 +85,52 @@ test("labels filter the current list and search highlights matching text", async
   await search(page, "doesnotexist987");
   await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
   await accessible(page);
+});
+
+// Searching used to ask the server for the page again. Inside a label that started Contacts afresh:
+// the list was replaced by "Loading contacts" and every contact was read again.
+test("searching inside a label doesn't load the address book again", async ({ page }) => {
+  await open(page);
+  await navigation(page, /^Family/);
+  await expect(contactCount(page)).toHaveText("14 contacts");
+  const label = new URL(page.url()).pathname;
+  await page.evaluate(() => {
+    const seen = window as unknown as { loadedAgain: boolean };
+    seen.loadedAgain = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Loading contacts"]')) seen.loadedAgain = true;
+    }).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === label && url.searchParams.has("q")) asked.push(url.search);
+  });
+  const matches = (query: string, count: number) =>
+    expect(contactCount(page)).toHaveText(
+      `${count} contact${count === 1 ? "" : "s"} matching “${query}”`,
+    );
+  await search(page, "ada");
+  await matches("ada", 1);
+  await search(page, "no-such-contact-987");
+  await matches("no-such-contact-987", 0);
+  // Each search is a step to go back to.
+  await page.goBack();
+  await matches("ada", 1);
+  await page.goBack();
+  await expect(contactCount(page)).toHaveText("14 contacts");
+  // Without Enter the address follows by itself. Phones search from a sheet, only with Enter.
+  const box = page.getByRole("combobox", { name: "Search Contacts", exact: true });
+  if (await box.isVisible()) {
+    await box.fill("ada");
+    await expect(page).toHaveURL(/[?]q=ada$/);
+    await matches("ada", 1);
+  }
+  await page.waitForLoadState("networkidle");
+  expect(asked).toEqual([]);
+  expect(
+    await page.evaluate(() => (window as unknown as { loadedAgain: boolean }).loadedAgain),
+  ).toBe(false);
 });
 
 test("an unknown label shows a not-found state with a link back to All contacts", async ({
@@ -201,9 +249,9 @@ test("PM contacts move into the address book and the dismissible banner disappea
   page,
 }) => {
   await open(page);
-  const banner = page.getByRole("region", { name: "Pod Manager contacts", exact: true });
-  await expect(banner).toContainText("2 contacts are still in Pod Manager");
-  await banner.getByRole("button", { name: "Move them", exact: true }).click();
+  const banner = page.getByRole("region", { name: "Contacts saved by another app", exact: true });
+  await expect(banner).toContainText("Another app saved 2 contacts outside your address book");
+  await banner.getByRole("button", { name: "Move them here", exact: true }).click();
   await expect(banner).toBeHidden({ timeout: 30000 });
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("42 contacts");
   await search(page, "Pax Orchard");
@@ -212,51 +260,20 @@ test("PM contacts move into the address book and the dismissible banner disappea
   await expect(banner).toBeHidden();
 });
 
-test("missing and empty address books offer clear actions and working creation/import routes", async ({
-  page,
-}) => {
-  await open(page, "contacts-no-book");
-  await expect(
-    page.getByRole("heading", { name: "Create your address book", exact: true }),
-  ).toBeVisible();
-  await accessible(page);
-  await page.getByRole("button", { name: "Create address book", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
-  await accessible(page);
-  await page.locator("main").getByRole("link", { name: "New contact", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
-  await page.goto("/contacts/import");
-  await expect(page.getByRole("heading", { name: "Choose a source", exact: true })).toBeVisible();
-});
-
-test("an existing book exposes registration retry when the private Type Index is missing", async ({
+// This used to show "Finish setup so other apps can find it" with a "Retry registration" button.
+test("an address book that other apps can't find is listed for them without a word", async ({
   page,
 }) => {
   await open(page);
   await removePrivateIndex(page);
-  const registration = page.getByRole("region", { name: "Address book registration", exact: true });
-  await expect(registration).toBeVisible();
   await expect(row(page, "Ada Fern")).toBeVisible();
-  await registration.getByRole("button", { name: "Retry registration", exact: true }).click();
-  await expect(registration).toBeHidden();
+  await expect
+    .poll(() => savedText(page, `${DEMO_ROOT}settings/privateTypeIndex.ttl`))
+    .toContain("contacts/book.ttl");
+  await expect(page.getByText(/Finish setup|registration/i)).toHaveCount(0);
   await page.reload();
   await expect(row(page, "Ada Fern")).toBeVisible();
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
-  await expect(registration).toBeHidden();
-});
-
-test("first-use creation bootstraps a missing private Type Index", async ({ page }) => {
-  await open(page, "contacts-no-book");
-  await expect(
-    page.getByRole("button", { name: "Create address book", exact: true }),
-  ).toBeVisible();
-  await removePrivateIndex(page);
-  await page.getByRole("button", { name: "Create address book", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry registration", exact: true })).toBeHidden();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "No contacts yet", exact: true })).toBeVisible();
-  await accessible(page);
 });
 
 test("a public profile stays a link and label edits persist", async ({ page }) => {
@@ -306,4 +323,18 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
   await expect(page).toHaveURL(/\/contacts$/);
   await expect(count).toHaveText("40 contacts");
   await expectNoSearch(page);
+});
+
+test("stars are kept in the address book, not only on this device", async ({ page }) => {
+  await open(page);
+  await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
+  await expect(page.locator(".con-save")).toHaveText("");
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("solid-suite:contacts:starred:")) localStorage.removeItem(key);
+  });
+  await page.goto("/contacts/starred");
+  await expect(row(page, "Ada Fern")).toBeVisible();
+  // Starred has its own view, so it isn't listed among the labels too.
+  await expect(page.getByRole("button", { name: "Manage Starred", exact: true })).toHaveCount(0);
 });

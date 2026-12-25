@@ -6,6 +6,7 @@ import { CapabilitiesError } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
 import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
+import { SIDE_BY_SIDE } from "../side-by-side.js";
 import { abortableFetch } from "./abort.js";
 import { createWacImportStorage } from "./storage-pod-writer.js";
 import type { PodWriter } from "./types.js";
@@ -80,6 +81,7 @@ export function createSessionPrivateDestinationChecks(
     podRoot: root,
     ownerWebId: webId,
     openStorage,
+    shareReads: SIDE_BY_SIDE > 1,
     ...(signal && { signal }),
   });
 }

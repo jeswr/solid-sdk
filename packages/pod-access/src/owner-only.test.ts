@@ -1,15 +1,19 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import type { LinkTarget, ReadResult, StorageClient } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
+import { fromAbove } from "./above.js";
 import {
+  checkAudienceWithin,
   checkOwnerOnly,
   checkOwnerOnlyAuto,
   createOwnerOnlySweep,
   type OwnerOnlyOptions,
   type OwnerOnlyResult,
+  type SignedInAbove,
 } from "./index.js";
 import { ACL, ACP } from "./rdf.js";
 
@@ -1136,5 +1140,136 @@ describe("rules above a CSS-dialect ACP pod", () => {
     const ess = await fixture("acp", { [FILE]: acp(FILE, "ess") }, "ess");
     await checkOwnerOnly({ ...ess.options, publicFetch });
     expect(publicFetch).not.toHaveBeenCalled();
+  });
+
+  // CSS answers the public 401 here whatever the folders above give to signed-in accounts, so a
+  // server root open to every account (acp:AuthenticatedAgent) used to look closed.
+  describe("asked as the signed-in owner", () => {
+    const asking = (answer: Awaited<ReturnType<SignedInAbove>>) =>
+      vi.fn<SignedInAbove>(async () => answer);
+    // Control, as on a real server: it is what shows checkOwnerOnlyAuto the dialect.
+    const css = () =>
+      fixture("acp", { [FILE]: acp(FILE, "css", undefined, "acl:Read, acl:Control") });
+
+    test.each([
+      ["closed", { private: true }],
+      ["open", refusal("unknown")],
+      ["unknown", refusal("unknown")],
+      ["none", refusal("unknown")],
+      [undefined, refusal("unknown")],
+    ] as const)("%s", async (answer, expected) => {
+      const { options } = await css();
+      const signedInAbove = asking(answer);
+      const { signal } = new AbortController();
+      const asked = { ...options, publicFetch: answering(401), signedInAbove, signal };
+      expect(await checkOwnerOnly(asked)).toEqual(expected);
+      expect(signedInAbove.mock.calls).toEqual([[ROOT, signal]]);
+      const auto = await checkOwnerOnlyAuto(asked);
+      expect(auto).toMatchObject({ ...expected, detected: { model: "acp", dialect: "css" } });
+    });
+
+    test("a session that lacks the call refuses, wired as documented", async () => {
+      const { options } = await css();
+      const auth: { accessAboveStorage?(): Promise<"closed"> } = {};
+      const asked = {
+        ...options,
+        publicFetch: answering(401),
+        signedInAbove: () => auth.accessAboveStorage?.(),
+      };
+      expect(await checkOwnerOnly(asked)).toEqual(refusal("unknown"));
+    });
+
+    test("without the option the answer is the public's alone", async () => {
+      const { options } = await css();
+      expect(await checkOwnerOnly({ ...options, publicFetch: answering(401) })).toEqual({
+        private: true,
+      });
+    });
+
+    test("is not asked once the public's own request says no", async () => {
+      const { options } = await css();
+      const signedInAbove = asking("closed");
+      for (const status of [404, 500])
+        expect(
+          (await checkOwnerOnly({ ...options, publicFetch: answering(status), signedInAbove }))
+            .private,
+        ).toBe(false);
+      expect(signedInAbove).not.toHaveBeenCalled();
+    });
+
+    test("a failure refuses, and an aborted check rejects", async () => {
+      const { options } = await css();
+      const publicFetch = answering(401);
+      const failing = vi.fn<SignedInAbove>(() => Promise.reject(new Error("offline")));
+      expect(await checkOwnerOnly({ ...options, publicFetch, signedInAbove: failing })).toEqual(
+        refusal("unknown"),
+      );
+      const controller = new AbortController();
+      const never = vi.fn<SignedInAbove>(() => {
+        controller.abort(new Error("stop"));
+        return new Promise(() => {});
+      });
+      await expect(
+        checkOwnerOnly({
+          ...options,
+          publicFetch,
+          signedInAbove: never,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow("stop");
+    });
+
+    test("is asked once per sweep, and never answered by a check that did not ask", async () => {
+      const { options } = await css();
+      const publicFetch = answering(401);
+      const sweep = createOwnerOnlySweep();
+      const signedInAbove = asking("open");
+      expect((await checkOwnerOnly({ ...options, sweep, publicFetch })).private).toBe(true);
+      for (const url of [FILE, FOLDER])
+        expect(
+          (await checkOwnerOnly({ ...options, url, sweep, publicFetch, signedInAbove })).private,
+        ).toBe(false);
+      expect(signedInAbove).toHaveBeenCalledOnce();
+    });
+
+    test("is never asked about WAC, ESS or a non-owner grant", async () => {
+      const signedInAbove = asking("open");
+      const publicFetch = answering(401);
+      const wac = await fixture();
+      expect((await checkOwnerOnly({ ...wac.options, publicFetch, signedInAbove })).private).toBe(
+        true,
+      );
+      const ess = await fixture("acp", { [FILE]: acp(FILE, "ess") }, "ess");
+      await checkOwnerOnly({ ...ess.options, publicFetch, signedInAbove });
+      const bob = await fixture("acp", { [FILE]: acp(FILE, "css", `acp:agent <${BOB}>`) });
+      await checkOwnerOnly({ ...bob.options, publicFetch, signedInAbove });
+      expect(signedInAbove).not.toHaveBeenCalled();
+    });
+
+    test("nothing is asked about a pod at its origin's root", async () => {
+      const publicAbove = vi.fn(async () => "public" as const);
+      const signedInAbove = asking("open");
+      expect(await fromAbove("https://alice.example/", publicAbove, signedInAbove, undefined)).toBe(
+        "closed",
+      );
+      expect(publicAbove).not.toHaveBeenCalled();
+      expect(signedInAbove).not.toHaveBeenCalled();
+    });
+
+    test("decides for a copy's destination too", async () => {
+      const { options } = await css();
+      const within = (answer: "closed" | "open") =>
+        checkAudienceWithin({
+          storage: options.storage,
+          source: FILE,
+          destination: FILE,
+          ownerWebId: OWNER,
+          acpDialect: "css",
+          publicFetch: answering(401),
+          signedInAbove: asking(answer),
+        });
+      expect(await within("closed")).toEqual({ within: true });
+      expect(await within("open")).toEqual({ within: false, reason: "undecided" });
+    });
   });
 });

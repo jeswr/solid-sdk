@@ -1745,6 +1745,9 @@ a.suite-chip {
 .suite-chip-card p {
   margin-block: var(--space-2);
 }
+.suite-chip-card button {
+  margin-inline-start: 8px;
+}
 .suite-chip-card a {
   color: var(--primary);
   text-decoration: underline;
@@ -2154,4 +2157,10 @@ a.suite-chip[data-unreadable="true"] {
   :is([data-slot="input"], [data-slot="textarea"], .suite-input, [data-global-search], select) {
     font-size: 16px;
   }
+}
+
+/* A menu that opens beside another has little room on a phone: long words wrap instead of running
+   off the screen. */
+[data-slot="dropdown-menu-sub-content"] {
+  max-width: max(9rem, var(--radix-dropdown-menu-content-available-width));
 }

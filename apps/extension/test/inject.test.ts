@@ -91,10 +91,22 @@ describe('inject — installs window.solid + patches fetch', () => {
     await importInject();
     expect('solid' in dom.window).toBe(true);
     expect(typeof (dom.window as { solid?: { fetch?: unknown } }).solid?.fetch).toBe('function');
-    // It asked the worker for state on load.
-    expect(posted.some((m) => m.type === 'SOLID_GET_STATE')).toBe(true);
+    // A site with no access asks nothing, so that visiting it doesn't start the worker.
+    expect(posted.some((m) => m.type === 'SOLID_GET_STATE')).toBe(false);
     // The global fetch is no longer the pristine sentinel.
     expect(dom.window.fetch).not.toBe(nativeFetch);
+  });
+
+  it.each([
+    'before',
+    'after',
+  ])('asks for the site’s account where it has access: fetch-patch %s inject', async (order) => {
+    vi.resetModules();
+    const patch = () => import('../src/inject/fetch-patch');
+    if (order === 'before') await patch();
+    await import('../src/inject/inject');
+    if (order === 'after') await patch();
+    expect(posted.filter((m) => m.type === 'SOLID_GET_STATE')).toHaveLength(1);
   });
 
   it('announces presence: a sticky <html data-solid-extension> marker + a solid-extension:ready event', async () => {
@@ -1165,7 +1177,13 @@ describe('inject — binary bodies and Request inputs', () => {
       const init = { body, method: 'POST' };
       await expect(solidApi().fetch(input, init)).rejects.toThrow(REQUEST_BODY_LIMIT_ERROR);
       await dom.window.fetch(input, init);
-      expect(nativeFetch).toHaveBeenLastCalledWith(input, expect.objectContaining({ body }));
+      // Compare by identity: Vitest 4 walks equal bodies element by element, which takes minutes here.
+      const [nativeInput, nativeInit] = nativeFetch.mock.lastCall as [
+        Request | string,
+        RequestInit,
+      ];
+      expect(nativeInput).toBe(input);
+      expect(nativeInit.body).toBe(body);
     }
     expect(nativeFetch).toHaveBeenCalledTimes(2);
     expect(construct).not.toHaveBeenCalled();

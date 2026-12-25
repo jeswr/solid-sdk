@@ -98,7 +98,7 @@ export const es = {
     ends: "El acceso finaliza el",
     profile: "Cargando perfil…",
     selected: "Personas seleccionadas",
-    added: "Se añadió a {name}",
+    added: "{name}: selección hecha",
     removed: "Se quitó a {name}",
     duplicate: "Esta persona ya se ha añadido",
     lookup: "Busca contactos o introduce un correo o ID de cuenta",
@@ -325,6 +325,32 @@ export const es = {
     retry: "Reintentar",
     close: "Cerrar",
   },
+  picker: {
+    title:
+      "{kind, select, pictures {Añadir imágenes} picture {Añadir una imagen} files {Añadir archivos} other {Añadir un archivo}}",
+    description: "Elige desde este dispositivo, {drive} o {photos}.",
+    device: "Este dispositivo",
+    search: "Buscar en {place}",
+    recent: "Recientes",
+    folder: "Todos los archivos",
+    openFolder: "Carpeta {name}",
+    more: "Mostrar más",
+    add: "{count, plural, =0 {Añadir} one {Añadir # elemento} other {Añadir # elementos}}",
+    chosen: "{count, plural, one {# elegido} other {# elegidos}}",
+    adding: "Añadiendo {name}…",
+    failed: "No se pudo añadir {name}. Inténtalo de nuevo.",
+    unreadable: "No se pudo abrir {place}.",
+    offline: "No tienes conexión. Aún puedes elegir desde este dispositivo.",
+    tooLarge: "{name} es demasiado grande. El máximo es {size}.",
+    type: "{name} es un tipo de archivo que no se puede usar aquí.",
+    hidden:
+      "{count, plural, one {# archivo no se puede usar aquí.} other {# archivos no se pueden usar aquí.}}",
+    noFiles: "No hay archivos que mostrar aquí.",
+    noPhotos: "No hay fotos que mostrar aquí.",
+    noMatch: "No se encontró nada para «{query}».",
+    documents:
+      "Los documentos, las hojas de cálculo y las presentaciones se deben descargar antes desde su aplicación.",
+  },
   signin: {
     signingOut: "Terminando de cerrar sesión…",
     storage: {
@@ -337,6 +363,12 @@ export const es = {
       unavailable: "El inicio de sesión no está disponible aquí. Inténtalo de nuevo.",
       "issuer-not-authorized":
         "Esa cuenta no confía en este proveedor. Prueba con tu propio proveedor o tu WebID.",
+      "provider-unconfirmed":
+        "Ese proveedor no confirmó que el inicio de sesión fuera suyo, así que lo detuvimos. Elige otro proveedor o pide a ese que actualice su software.",
+      "provider-mismatch":
+        "Otro proveedor respondió a este inicio de sesión, así que lo detuvimos. Comprueba la dirección de tu proveedor e inténtalo de nuevo.",
+      "provider-unsupported":
+        "Ese proveedor no admite el inicio de sesión protegido que necesita esta aplicación. Elige otro proveedor.",
       "ambiguous-issuer":
         "Tu WebID indica varios proveedores. Introduce la dirección de tu proveedor para continuar.",
       cancelled: "Se canceló el inicio de sesión.",

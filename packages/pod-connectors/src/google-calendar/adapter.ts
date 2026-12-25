@@ -86,6 +86,12 @@ export function calendarEvents(
   existing?: DatasetCore,
 ): { dataset: Store; skipped: number } {
   const events = copyDataset(existing);
+  // Which events the document holds, so that a new one doesn't cost a look through all of it.
+  const held = new Set<string>();
+  for (const q of events) held.add(eventOf(q.subject.value));
+  const removeHeld = (iri: string) => {
+    if (held.delete(iri)) removeEvent(events, iri);
+  };
   const deletedMasters = new Set<string>();
   const cancelledInstances: { parent: string; date: string }[] = [];
   let skipped = 0;
@@ -96,7 +102,7 @@ export function calendarEvents(
     }
     const iri = eventIri(doc, item.id);
     if (item.status === "cancelled") {
-      removeEvent(events, iri);
+      removeHeld(iri);
       if (item.recurringEventId) {
         const date = item.originalStartTime
           ? eventDate(item.originalStartTime, calendarTimeZone)
@@ -122,7 +128,8 @@ export function calendarEvents(
     const rules = parseRecurrence(item.recurrence ?? [], timeZone);
     // Only instance exclusions survive a master replacement; its EXDATEs are authoritative.
     const previousInstanceExclusions = [...instanceExclusions(events, iri).dates];
-    removeEvent(events, iri);
+    removeHeld(iri);
+    held.add(iri);
     const event = new GoogleCalendarEvent(iri, events, DataFactory).mark();
     event.identifier = item.id;
     event.summary = item.summary ?? "(no title)";
@@ -158,8 +165,8 @@ export function calendarEvents(
         DataFactory.namedNode(iri),
       ),
     ])
-      removeEvent(events, q.subject.value);
-    removeEvent(events, iri);
+      removeHeld(eventOf(q.subject.value));
+    removeHeld(iri);
   }
   for (const { parent, date } of cancelledInstances) addInstanceException(events, parent, date);
   addInstanceExceptions(events);
@@ -207,6 +214,12 @@ function invalidPage(): never {
 
 function eventIri(doc: string, id: string): string {
   return `${doc}#event-${encodeURIComponent(id)}`;
+}
+
+/** The event a subject belongs to: ids are encoded, so a slash after the "#" starts a part of it. */
+function eventOf(subject: string): string {
+  const part = subject.indexOf("/", subject.indexOf("#") + 1);
+  return subject.includes("#") && part > 0 ? subject.slice(0, part) : subject;
 }
 
 function eventDate(value: GCalEventDateTime, calendarTimeZone?: string): string | undefined {

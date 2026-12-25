@@ -93,8 +93,18 @@ sample aliasing are validated before mutation. Inconsistent or unresolved layout
 with `VideoLocationError` (the message says what was refused and why, and does not recommend turning the option off); refusal leaves the buffer
 untouched. No sizes change, so retained media and chunk offsets stay valid.
 
-A track whose loss would change the video (audio in an unlisted format, subtitle, caption or
-chapter tracks, unknown handler kinds, a track with no sample description, a metadata-handler
+Subtitle and chapter tracks (`tx3g`, QuickTime `text`, `wvtt`) are kept when `movie-text.ts` reads
+every byte of every sample and finds no position in any text or in all of them together: decimal
+pairs, degrees, compass letters, NMEA sentences, map links, plus codes and the like. Any that hold
+one, or can't be read in full (other formats, movies in fragments), are removed with the references
+to them, like chapter pictures and `chpl` lists. `removeVideoLocation` returns what went and why, and the upload panel
+says it. A place named in words ("Lunch in Geneva") is not looked for, as with captions.
+
+Spatial audio (`apac`) is kept unchanged when its entry has one `dapa` configuration and only
+boxes that are known; the configuration has no public layout, so it is searched for a position
+rather than parsed. AMR (`samr`, `sawb`), `.mp3` and `ima4` are kept too.
+
+A track whose loss would change the video (audio in an unlisted format, unknown handler kinds, a track with no sample description, a metadata-handler
 track whose entries are not metadata formats) is refused rather than silently dropped. The
 refusal says what to do next (export or convert the video without that track), never to turn the
 option off. Timed-metadata tracks (`mebx`, `gpmd`, `djmd`, `rtmd`, `gps `, `camm`, `mett`,
@@ -104,7 +114,8 @@ Still pictures are refused: any retained track using `jpeg`/`mjpa`/`mjpb` sample
 or `mp4a` entry whose `esds` (read from the descriptor chain, strictly bounded; also inside
 `wave`) is missing, unparseable, or has an object type outside the allow-list. Allowed:
 MPEG-4 Visual 0x20, MPEG-2 Visual 0x60-0x65, MPEG-1 Visual 0x6A for `mp4v`; MPEG-4 AAC 0x40,
-MPEG-2 AAC 0x66-0x68, MPEG-2 audio 0x69, MPEG-1 audio 0x6B for `mp4a`. JPEG (0x6C), PNG (0x6D),
+MPEG-2 AAC 0x66-0x68, MPEG-2 audio 0x69, MPEG-1 audio 0x6B and the registered speech, Dolby and
+DTS types (`AUDIO_OBJECT_TYPES` in `mp4.ts`) for `mp4a`. JPEG (0x6C), PNG (0x6D),
 JPEG 2000 (0x6E) and the rest refuse. A `fLaC` entry is kept only when its `dfLa` holds nothing
 but the 34-byte STREAMINFO block (tags and pictures live in other blocks); otherwise it refuses.
 

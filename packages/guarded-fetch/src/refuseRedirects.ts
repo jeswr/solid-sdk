@@ -51,7 +51,7 @@
  * **Pure core, no platform:** only the WHATWG `fetch` / `Response` globals — browser-safe, no
  * `node:*` import. Exported from the default `.` entry and re-exported from `./node`.
  */
-import { isRedirect, sanitizeUrl } from "./redirect.js";
+import { isOpaqueRedirect, isRedirect, sanitizeUrl } from "./redirect.js";
 import { snapshotFetchInput } from "./request-snapshot.js";
 
 /**
@@ -144,7 +144,7 @@ export function refuseRedirects(
     const { url } = snapshot;
     const res = await fetch(snapshot.input, { ...snapshot.init, redirect: "manual" });
 
-    const opaqueRedirect = res.type === "opaqueredirect";
+    const opaqueRedirect = isOpaqueRedirect(res);
     // Preserve the legacy clients' broader refusal as well as standard moved
     // statuses without Location. Never loosen a credentialed client's boundary.
     const locatedRedirect =

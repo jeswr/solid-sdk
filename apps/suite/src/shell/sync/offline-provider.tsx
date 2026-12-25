@@ -39,19 +39,23 @@ import {
   type OutboxSnapshot,
   outboxKey,
 } from "../lib/outbox";
-import { isRecordablePath, parseRecentItems, recordRecentItem } from "../lib/recent-items";
+import {
+  isRecordablePath,
+  parseRecentItems,
+  recentHref,
+  recordRecentItem,
+} from "../lib/recent-items";
 import { clearRecentItems, recentItemsKey } from "../lib/recent-items-storage";
+import { appForPath } from "../lib/registry";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences } from "../settings/preferences";
 import { ConnectionContext, useConnectionState } from "./connection-state";
+import { offlineHint } from "./offline-words";
 import { useOutboxSession } from "./outbox-session";
 import { rememberPage } from "./service-worker";
 
 export { useConnectionState } from "./connection-state";
-
-export const OFFLINE_HINT =
-  "You're offline. Changes are saved on this device and sync when you reconnect.";
 
 const timers = {
   setTimeout: (callback: () => void, ms: number) => window.setTimeout(callback, ms),
@@ -314,7 +318,7 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     if (state !== "offline" || !ready || !accountId || preferences.offlineHintSeen) return;
     if (hinted.current === accountId) return;
     hinted.current = accountId;
-    hint.current = toast(OFFLINE_HINT, { duration: 8000 });
+    hint.current = toast(offlineHint(appForPath(pathname)), { duration: 8000 });
     update("offlineHintSeen", true);
   }, [state, ready, accountId, preferences.offlineHintSeen]);
   // Titles and paths only: the index behind /offline.
@@ -347,18 +351,20 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     }
     if (inherited === pathname || !isRecordablePath(pathname)) return;
     // Next may apply a route's title after its pathname changes, including streamed metadata.
-    let recordedTitle: string | undefined;
+    let recorded: { title: string; href: string } | undefined;
     const record = () => {
       // Account changes invalidate writes synchronously, before React cleans up this effect.
       if (!isActiveAccount(accountId)) return;
       const title = pageDocumentTitle() ?? pageTitle ?? document.title;
-      if (title === recordedTitle) return;
-      recordedTitle = title;
+      // Slides and some other apps show one item or another on one path.
+      const href = recentHref(pathname, window.location.search);
+      if (title === recorded?.title && href === recorded.href) return;
+      recorded = { title, href };
       try {
         const key = recentItemsKey(accountId);
         const next = recordRecentItem(
           parseRecentItems(localStorage.getItem(key)),
-          { title, href: pathname },
+          { title, href },
           new Date(),
         );
         localStorage.setItem(key, JSON.stringify(next));

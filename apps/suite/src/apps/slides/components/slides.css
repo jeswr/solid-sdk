@@ -84,10 +84,22 @@
   font-weight: 700;
   letter-spacing: -0.02em;
 }
-.sld-slide[data-theme="warm"] .sld-title .sld-fit {
+.sld-slide[data-heading="serif"] .sld-title .sld-fit {
   font-family: var(--font-serif, Georgia, serif);
   font-weight: 600;
   letter-spacing: -0.012em;
+}
+.sld-slide[data-heading="mono"] .sld-title .sld-fit {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.sld-slide[data-text="serif"] {
+  font-family: var(--font-serif, Georgia, serif);
+}
+/* On nearly every computer, and what PowerPoint shows by default. */
+.sld-slide[data-text="plain"] {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
 }
 .sld-slide .sld-title h2 {
   margin: 0;
@@ -171,7 +183,7 @@
   font-size: 1.2em;
   line-height: 1.35;
 }
-.sld-slide[data-theme="warm"] .sld-markdown blockquote {
+.sld-slide[data-heading="serif"] .sld-markdown blockquote {
   font-family: var(--font-serif, Georgia, serif);
 }
 .sld-markdown blockquote > * + * {
@@ -914,6 +926,44 @@
     0 0 0 3px var(--primary),
     var(--shadow-3);
 }
+.sld-film-slide[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.sld-film-slide[aria-pressed="true"] .sld-film-picture {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+/* The others chosen, while one of them is dragged. */
+.sld-film > ol > li[data-together]:not([data-dragging]) {
+  opacity: 0.45;
+}
+.sld-film-count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: auto;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+.sld-picking {
+  position: sticky;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
 .sld-film-hidden {
   position: absolute;
   inset: 0;
@@ -928,7 +978,10 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
+  /* The handles of something half off its slide stay off the toolbar and the other slides. */
+  overflow: clip;
+  /* In a low window the editor scrolls, so that the notes can be reached. */
+  min-height: min-content;
 }
 .sld-work[data-ratio="4:3"] {
   --sld-ratio: calc(4 / 3);
@@ -996,15 +1049,241 @@
   flex-basis: 100%;
 }
 
+/* ---- Comments ---- */
+.sld-editor[data-comments] {
+  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
+  grid-template-areas:
+    "notice notice notice"
+    "toolbar toolbar toolbar"
+    "film work comments";
+}
+.sld-film-comments {
+  position: absolute;
+  inset-block-start: 0.1875rem;
+  inset-inline-end: 0.1875rem;
+  min-width: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 9999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 1.125rem;
+  text-align: center;
+}
+.sld-comments {
+  grid-area: comments;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.75rem 1rem;
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.sld-comments :is(.docs-comments-sidebar, .docs-comment-message) > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sld-comments .docs-comments-sidebar > header {
+  justify-content: space-between;
+}
+.sld-comments h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.sld-comments .docs-comment-filters,
+.sld-comments .docs-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-block: 0.5rem;
+}
+.sld-comments .docs-comment-thread {
+  margin-block: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+.sld-comments .docs-comment-thread-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.sld-comments .docs-comment-quote[data-slot] {
+  justify-content: start;
+  width: 100%;
+  height: auto;
+  padding-inline: 0.375rem;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  text-align: start;
+  white-space: normal;
+}
+.sld-comments blockquote {
+  color: var(--foreground-muted);
+}
+.sld-comments .docs-comment-message {
+  margin-block: 0.5rem;
+}
+.sld-comments .docs-comment-message > header > span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.sld-comments .docs-comment-message > header > time {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.sld-comments .docs-comment-message > p {
+  white-space: pre-wrap;
+}
+.sld-comments .docs-mention {
+  margin-inline-end: 0.375rem;
+  color: var(--primary);
+}
+.sld-comments .docs-comment-menu {
+  position: relative;
+}
+.sld-comments .docs-comment-menu-items {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: 0;
+  display: grid;
+  min-width: 9rem;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.sld-comments textarea {
+  width: 100%;
+  min-height: 5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.sld-comments .docs-comment-unanchored {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.sld-comments .docs-comment-unanchored h3 {
+  font-weight: 600;
+}
+.sld-comment-add {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  margin-top: 0.75rem;
+}
+
+/* ---- Version history ---- */
+.sld-history[data-slot] {
+  display: flex;
+  flex-direction: column;
+  width: min(72rem, calc(100vw - 2rem));
+  max-width: none;
+  height: min(52rem, calc(100dvh - 2rem));
+}
+.sld-history-parts {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1rem;
+  min-height: 0;
+}
+.sld-history-slides,
+.sld-history-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.sld-history-slides {
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.sld-history-slides ol {
+  display: grid;
+  gap: 1rem;
+  max-width: 44rem;
+  margin: 0 auto;
+}
+.sld-history-slides li > p {
+  margin-bottom: 0.25rem;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sld-history-slides li[data-changed] > p > span {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.sld-history-summary {
+  max-width: 44rem;
+  margin: 0 auto 0.75rem;
+  font-size: var(--text-sm);
+}
+.sld-history-list > button,
+.sld-history-actions > button {
+  width: 100%;
+}
+.sld-history-list ul {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0.75rem 0;
+}
+.sld-history-list li button {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-md);
+  text-align: start;
+}
+.sld-history-list li button:hover {
+  background: var(--surface-2);
+}
+.sld-history-list li button[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-weight: 600;
+}
+.sld-history-list li small {
+  display: block;
+  font-weight: 400;
+}
+.sld-history-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  background: var(--popover, var(--surface));
+}
+
 /* ---- Choosing and asking ---- */
 .sld-popover[data-slot] {
   width: min(24rem, calc(100vw - 1.5rem));
+  max-height: var(--radix-popover-content-available-height);
   padding: 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sld-popover[data-wide] {
+  width: min(33rem, calc(100vw - 1.5rem));
+  container-type: inline-size;
 }
 .sld-choices {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem;
+}
+@container (min-width: 28rem) {
+  .sld-popover[data-wide] .sld-choices {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 .sld-choice,
 .sld-templates button {
@@ -1058,6 +1337,105 @@
 .sld-shape-picture path,
 .sld-shape-picture circle {
   fill: var(--surface);
+}
+.sld-look {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.sld-look > h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.sld-fonts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: 0.375rem;
+}
+.sld-fonts button {
+  display: grid;
+  justify-items: center;
+  gap: 0.125rem;
+  min-height: 3.5rem;
+  padding: 0.375rem 0.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.sld-fonts button > :first-child {
+  font-size: 1.375rem;
+  line-height: 1.2;
+}
+.sld-fonts [data-typeface="serif"] {
+  font-family: var(--font-serif, Georgia, serif);
+}
+.sld-fonts [data-typeface="mono"] {
+  font-family: var(--font-mono, monospace);
+}
+.sld-fonts [data-typeface="plain"] {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
+}
+.sld-fonts button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--primary);
+}
+.sld-fonts button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--primary);
+  font-weight: 650;
+}
+.sld-accents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.sld-accents :is(button, label) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--swatch, none);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  color: white;
+  cursor: pointer;
+}
+.sld-accents button[data-own] {
+  width: auto;
+  padding-inline: 0.75rem;
+  border-radius: 999px;
+  color: inherit;
+}
+.sld-accents label:not([data-chosen]) {
+  background: conic-gradient(firebrick, darkorange, green, teal, royalblue, purple, firebrick);
+}
+.sld-accents :is([aria-pressed="true"], [data-chosen]) {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.sld-accents label:has(:focus-visible),
+:is(.sld-accents, .sld-fonts) button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.sld-accents input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .sld-accents :is(button, label) {
+    min-width: 2.75rem;
+    height: 2.75rem;
+  }
 }
 .sld-ratio {
   margin: 0.75rem 0 0;
@@ -1140,6 +1518,7 @@
 }
 .sld-library > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
   margin-bottom: 1.25rem;
@@ -1283,6 +1662,103 @@
   cursor: pointer;
 }
 
+/* ---- Cropping a picture ---- */
+.sld-crop[data-slot] {
+  width: min(48rem, calc(100vw - 1.5rem));
+  max-width: none;
+}
+.sld-crop-note {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.sld-crop-area {
+  display: grid;
+  place-items: center;
+  /* Room for the handles, which reach over the picture's edges. */
+  padding: 0.75rem;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.sld-crop-picture {
+  position: relative;
+  clip-path: inset(-0.75rem);
+  touch-action: none;
+  user-select: none;
+}
+.sld-crop-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60dvh, 32rem);
+}
+.sld-crop-frame {
+  position: absolute;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 100vmax color-mix(in srgb, black 55%, transparent);
+}
+.sld-crop-frame button {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.sld-crop-move {
+  inset: 0;
+  cursor: move;
+}
+.sld-crop-handle {
+  --at-x: 50%;
+  --at-y: 50%;
+  left: var(--at-x);
+  top: var(--at-y);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  translate: -50% -50%;
+}
+.sld-crop-handle::after {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.sld-crop-handle[data-sides~="left"] {
+  --at-x: 0%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="right"] {
+  --at-x: 100%;
+  cursor: ew-resize;
+}
+.sld-crop-handle[data-sides~="top"] {
+  --at-y: 0%;
+  cursor: ns-resize;
+}
+.sld-crop-handle[data-sides~="bottom"] {
+  --at-y: 100%;
+  cursor: ns-resize;
+}
+.sld-crop-handle:is([data-sides="top left"], [data-sides="bottom right"]) {
+  cursor: nwse-resize;
+}
+.sld-crop-handle:is([data-sides="top right"], [data-sides="bottom left"]) {
+  cursor: nesw-resize;
+}
+.sld-crop-frame button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .sld-crop-handle {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
 /* ---- Presenting ---- */
 .sld-present {
   position: fixed;
@@ -1306,6 +1782,99 @@
 }
 .sld-present-slide[hidden] {
   display: none;
+}
+.sld-present-slide,
+.sld-presenter-current {
+  position: relative;
+}
+.sld-present[data-laser] {
+  touch-action: none;
+}
+.sld-present[data-laser] .sld-present-slide,
+.sld-presenter-current[data-laser] {
+  cursor: none;
+  touch-action: none;
+}
+.sld-present-slide {
+  --sld-turn: 450ms;
+  overflow: hidden;
+}
+.sld-turned {
+  position: absolute;
+  inset: 0;
+}
+[data-turn] {
+  position: relative;
+  animation: var(--sld-turn) var(--ease-standard) both;
+}
+[data-turn="fade"] {
+  animation-name: sld-fade;
+}
+[data-turn="slide"] {
+  --sld-from: 100% 0;
+  animation-name: sld-move;
+}
+[data-turn="slide"][data-back] {
+  --sld-from: -100% 0;
+}
+[data-turn="rise"] {
+  --sld-from: 0 100%;
+  animation-name: sld-move;
+}
+[data-turn="rise"][data-back] {
+  --sld-from: 0 -100%;
+}
+@keyframes sld-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sld-move {
+  from {
+    translate: var(--sld-from);
+  }
+}
+/* Red on every theme, with a pale ring so that it shows on red pictures too. */
+.sld-laser {
+  position: absolute;
+  z-index: 1;
+  width: clamp(0.75rem, 1.4vw, 1.5rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, red 90%, transparent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, white 70%, transparent),
+    0 0 1rem 0.375rem color-mix(in srgb, red 55%, transparent);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.sld-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 3.75rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+.sld-picker:hover {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+}
+.sld-picker:has(:focus-visible) {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+/* The browser's own list, over the numbers: it works in full screen and on every phone. */
+.sld-picker select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.sld-picker option {
+  background: var(--surface-1, Canvas);
+  color: var(--foreground, CanvasText);
 }
 .sld-present-controls {
   position: absolute;
@@ -1333,12 +1902,6 @@
 .sld-present-controls :focus-visible {
   outline: 2px solid white;
   outline-offset: -2px;
-}
-.sld-present-controls > [role="status"] {
-  min-width: 3.5rem;
-  font-size: var(--text-md);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
 }
 .sld-present[data-idle] .sld-present-controls:not(:hover, :has(:focus-visible)) {
   opacity: 0;
@@ -1421,6 +1984,40 @@
 }
 /* A phone: the slide first, then the tools, the strip and the notes. */
 @media (max-width: 767px) {
+  /* Comments come up over the lower half, so the slide they are about stays in sight. */
+  .sld-comments {
+    position: fixed;
+    z-index: 30;
+    inset: auto 0 0;
+    max-height: 60dvh;
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-3);
+  }
+  .sld-comments textarea {
+    font-size: 1rem;
+  }
+  .sld-comments [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+  /* The versions first, then the slides of the one chosen. */
+  .sld-history[data-slot] {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+  .sld-history-parts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .sld-history-list {
+    order: -1;
+  }
+  .sld-history-slides {
+    padding: 0.5rem;
+  }
   .sld-editor {
     display: flex;
     flex-direction: column;
@@ -1562,7 +2159,15 @@
     padding-bottom: 7rem;
   }
   .sld-library > header {
+    row-gap: 0.5rem;
     margin-bottom: 1rem;
+  }
+  .sld-trash > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .sld-templates {
     grid-template-columns: none;

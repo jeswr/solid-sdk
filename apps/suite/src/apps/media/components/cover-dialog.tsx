@@ -19,6 +19,7 @@ import { useMediaApp } from "../state/media-context";
 import { podImage, useLocalImage, useNear } from "./cover";
 import { coverPicture } from "./cover-image";
 import { Field, formReader, saveError } from "./fields";
+import { useLeaving } from "./leaving";
 
 interface Choice {
   id: string;
@@ -79,6 +80,8 @@ export function CoverDialog({
   const [canStore, setCanStore] = useState(true);
   const [photos, setPhotos] = useState<Choice[] | "loading" | "failed">();
   const previous = record.data.cover;
+  const [typed, setTyped] = useState(false);
+  const { onOpenChange, question } = useLeaving({ entered: typed, saving: busy, onClose });
   useEffect(() => {
     void files().then(
       (opened) => setCanStore(opened.canStore),
@@ -104,9 +107,36 @@ export function CoverDialog({
   };
   const store = (read: () => Promise<Blob>) =>
     save(async () => (await files()).saveCover(await coverPicture(await read())));
+  const ready = canStore && !busy && !offline;
+  /** The first picture among what was pasted or dropped. */
+  const take = (data: DataTransfer | null) => {
+    const picture = [...(data?.files ?? [])].find(({ type }) => type.startsWith("image/"));
+    if (picture) void store(async () => picture);
+    return !!picture;
+  };
+  const pasted = useRef<(event: ClipboardEvent) => void>(undefined);
+  pasted.current = (event) => {
+    if (ready && take(event.clipboardData)) event.preventDefault();
+  };
+  useEffect(() => {
+    const listen = (event: ClipboardEvent) => pasted.current?.(event);
+    document.addEventListener("paste", listen);
+    return () => document.removeEventListener("paste", listen);
+  }, []);
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="media-dialog">
+    <Dialog open backLayer onOpenChange={onOpenChange}>
+      <DialogContent
+        className="media-dialog"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          // Without this the browser would leave the page to show the picture.
+          event.preventDefault();
+          if (ready && !take(event.dataTransfer))
+            setError("That isn't a picture that can be used here.");
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Cover</DialogTitle>
           <DialogDescription>
@@ -149,6 +179,11 @@ export function CoverDialog({
             )}
           </div>
         )}
+        {canStore && (
+          <p className="media-small media-paste-hint">
+            You can also copy a picture anywhere and paste it here, or drop a file.
+          </p>
+        )}
         {photos === "loading" && <LoadingSkeleton preset="grid" label="Loading your photos" />}
         {photos === "failed" && (
           <p role="alert">Couldn't open your photos. Close this and try again.</p>
@@ -173,6 +208,7 @@ export function CoverDialog({
           <summary>Use an address</summary>
           <form
             className="media-form"
+            onInput={(event) => setTyped(!!formReader(event.currentTarget).text("address"))}
             onSubmit={(event) => {
               event.preventDefault();
               const address = formReader(event.currentTarget).text("address");
@@ -216,6 +252,7 @@ export function CoverDialog({
             Remove this cover
           </Button>
         )}
+        {question}
       </DialogContent>
     </Dialog>
   );

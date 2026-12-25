@@ -14,6 +14,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+import { BackLayerProvider } from "@jeswr/suite-ui";
+import { openSharedLayer, watchLayers } from "../../src/shell/lib/back-layer";
 import { AppSearch } from "../../src/shell/search/app-search";
 import { GlobalSearch } from "../../src/shell/search/global-search";
 
@@ -49,8 +51,11 @@ it.each([
       disconnect() {}
     },
   );
+  watchLayers();
   history.pushState({ page: "contacts" }, "", "/contacts");
-  const { unmount } = render(search);
+  const { unmount } = render(
+    <BackLayerProvider value={openSharedLayer}>{search}</BackLayerProvider>,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   expect(screen.getByRole("dialog")).toBeTruthy();
   await waitFor(() => expect(history.state).toHaveProperty("suiteLayer"));

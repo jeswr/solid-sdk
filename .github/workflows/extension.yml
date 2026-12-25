@@ -58,8 +58,24 @@ jobs:
           # apt mirrors are unreachable, fall back to the browser download alone.
           timeout 600 pnpm exec playwright install --with-deps chromium \
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
-      - name: Run e2e
-        run: pnpm --filter @jeswr/app-extension run test:e2e
+      # Builds, checks and packs what the stores get, then tests the unpacked zip itself.
+      - name: Pack the store zips
+        working-directory: apps/extension
+        run: |
+          pnpm run package:store
+          mkdir "$RUNNER_TEMP/packed"
+          unzip -q store/solid-extension-chrome-*.zip -d "$RUNNER_TEMP/packed"
+      - name: Run e2e on the packed extension
+        working-directory: apps/extension
+        env:
+          EXTENSION_DIR: ${{ runner.temp }}/packed
+        run: pnpm exec playwright test --config e2e/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: extension-store-zips
+          path: apps/extension/store/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: success()
         with:

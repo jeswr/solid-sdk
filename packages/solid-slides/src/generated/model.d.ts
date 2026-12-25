@@ -11,8 +11,11 @@ export interface PresentationData {
   "description"?: string;
   "slideUrls"?: string[];
   "name": string;
+  "accent"?: string;
   "aspectRatio": "16:9" | "4:3";
-  "theme": "light" | "dark" | "contrast" | "warm";
+  "fonts"?: "modern" | "editorial" | "classic" | "plain" | "technical";
+  "theme": "light" | "dark" | "contrast" | "warm" | "forest" | "ocean" | "berry" | "slate" | "citrus" | "dusk";
+  "transition"?: "fade" | "slide" | "rise";
 }
 
 export interface PresentationWrapper extends EntityWrapper {
@@ -21,8 +24,11 @@ export interface PresentationWrapper extends EntityWrapper {
   "description"?: string;
   readonly "slideUrls": Set<string>;
   "name"?: string;
+  "accent"?: string;
   "aspectRatio"?: "16:9" | "4:3";
-  "theme"?: "light" | "dark" | "contrast" | "warm";
+  "fonts"?: "modern" | "editorial" | "classic" | "plain" | "technical";
+  "theme"?: "light" | "dark" | "contrast" | "warm" | "forest" | "ocean" | "berry" | "slate" | "citrus" | "dusk";
+  "transition"?: "fade" | "slide" | "rise";
 }
 
 export interface PresentationEntity {

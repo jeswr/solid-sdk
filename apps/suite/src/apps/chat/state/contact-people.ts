@@ -8,6 +8,9 @@ import type { ChatClient } from "../lib/client";
 /** Contacts offered in the people picker: each one is a request of its own. */
 export const MAX_PICKER_CONTACTS = 200;
 
+/** Contacts of the same name read to find a person. */
+const MAX_NAMESAKES = 20;
+
 /** One read per account and visit; a failed read is tried again the next time it is needed. */
 function cached<T>(load: (client: ChatClient) => Promise<T>) {
   const kept = new WeakMap<ChatClient, Promise<T>>();
@@ -71,6 +74,30 @@ export const loadPeople = cached(async (client): Promise<ContactPeople> => {
 /** The name Contacts has for an account already offered by a picker, without any request. */
 export const contactName = (client: ChatClient, webId: string): string | undefined =>
   contactNames.get(client)?.get(webId);
+/**
+ * What Contacts calls somebody, looked for among those who go by `name`: a name alone says
+ * nothing about who it is, so only an entry with their WebID counts.
+ */
+export async function findContact(
+  client: ChatClient,
+  webId: string,
+  name: string,
+): Promise<string | undefined> {
+  const offered = contactName(client, webId);
+  if (offered) return offered;
+  const wanted = name.trim().toLowerCase();
+  const namesakes = (await loadNames(client)).filter(
+    (entry) => entry.name.trim().toLowerCase() === wanted,
+  );
+  const book = model(client);
+  const found = await mapConcurrent(
+    namesakes.slice(0, MAX_NAMESAKES),
+    // One unreadable contact must not hide the others.
+    (entry) => book.loadContact(entry.id).catch(() => undefined),
+    6,
+  );
+  return found.find((contact) => contact?.data.webId === webId)?.data.name;
+}
 /** Whether somebody is one of those contacts; the address book is read once, when first asked. */
 export const isContact = async (client: ChatClient, webId: string): Promise<boolean> =>
   (await loadPeople(client)).people.some((person) => person.webId === webId);

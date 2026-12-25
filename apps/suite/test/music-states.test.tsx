@@ -17,19 +17,32 @@ import {
 import { preferencesStore } from "../src/apps/music/lib/data/preferences";
 import { createPlaylist } from "../src/apps/music/lib/data/playlists";
 import { Album, historyShard, Store, Track } from "../src/apps/music/lib/model";
+import { AddMusicProvider } from "../src/apps/music/components/add-files";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 vi.stubGlobal("matchMedia", window.matchMedia);
 
+const listeners = new Set<(url: string) => void>();
 const auth = vi.hoisted(() => ({ reauth: vi.fn(), active: { kind: "solid" } }));
 vi.mock("@/shell/session/accounts-context", () => ({ useOptionalAccounts: () => auth }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/music",
+}));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
-  createAudioEngine: () => ({ load: vi.fn(), stop: vi.fn(), dispose: vi.fn(), volume: vi.fn() }),
+  mediaPosition: () => {},
+  createAudioEngine: () => ({
+    prepare: vi.fn(),
+    load: vi.fn(),
+    stop: vi.fn(),
+    dispose: vi.fn(),
+    volume: vi.fn(),
+  }),
 }));
 
 const root = "https://states.test/";
@@ -81,7 +94,10 @@ async function open({
     displayName: "Listener",
     storageUrl: root,
     fetch: wrap(pod.fetch),
-    subscribe: () => () => {},
+    subscribe: (listener: (url: string) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
   const screen = () => (view === "import" ? h(ScrobbleImport) : h(MusicScreen, { view, query }));
   const ui = await mount(
@@ -89,7 +105,12 @@ async function open({
       session,
       children: h(PlayerProvider, {
         session,
-        children: h("div", { className: "mus-content" }, h(Probe), screen()),
+        children: h(SharingProvider, {
+          session,
+          children: h(AddMusicProvider, {
+            children: h("div", { className: "mus-content" }, h(Probe), screen()),
+          }),
+        }),
       }),
     }),
   );
@@ -128,9 +149,7 @@ it.each(
     expect(document.activeElement).toBe(action);
     if (view === "tracks") {
       await click(action);
-      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-        "Choose audio files and lyrics",
-      );
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Choose files");
     }
     await ui.unmount();
   }
@@ -151,6 +170,27 @@ it("announces loading without flashing an empty state", async () => {
   expect(ui.host.textContent).toContain("No songs yet");
 });
 
+// A phone opens on saved answers and says that the pod can be reached by naming the storage. Music
+// used to look only at addresses inside its own folder, and stayed without a connection.
+it("reads again when a folder above Music may have changed", async () => {
+  let reads = 0;
+  await open({
+    songs: true,
+    wrap: (fetch) => (input, init) => {
+      if (String(input) === base) reads++;
+      return fetch(input, init);
+    },
+  });
+  await loaded("ready");
+  const tell = async (url: string) => {
+    const before = reads;
+    for (const listener of listeners) listener(url);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return reads - before;
+  };
+  expect(await tell(new URL("../notes/", base).href)).toBe(0);
+  expect(await tell(new URL("../", base).href)).toBeGreaterThan(0);
+});
 it.each([
   401,
   403,
@@ -328,7 +368,9 @@ it("lets an empty playlist's song picker add the library's first files", async (
   await loaded();
   await act(async () => music.create("Empty playlist", ""));
   await ui.unmount();
-  const view = await mount(h(MusicProvider, { session, children: h(Picker) }));
+  const view = await mount(
+    h(MusicProvider, { session, children: h(AddMusicProvider, { children: h(Picker) }) }),
+  );
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(view.host.textContent).toContain("Add songs");

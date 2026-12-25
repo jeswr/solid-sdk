@@ -1,9 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
-import { Check } from "lucide-react";
 import { AlertDialog, Checkbox } from "radix-ui";
 import { type ButtonHTMLAttributes, type ReactNode, type RefObject, useId, useRef } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
+import { CheckboxMark } from "../lib/checkbox-mark.js";
 
 export function Button({ className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" className={`su-button ${className}`} {...props} />;
@@ -30,8 +31,8 @@ export function CheckField({
         disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
       >
-        <Checkbox.Indicator>
-          <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+        <Checkbox.Indicator asChild>
+          <CheckboxMark size={16} />
         </Checkbox.Indicator>
       </Checkbox.Root>
       <span>{children}</span>
@@ -65,8 +66,9 @@ export function ConfirmAction({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const confirmed = useRef(false);
+  const layer = useBackLayerRoot({});
   return (
-    <AlertDialog.Root>
+    <AlertDialog.Root {...layer}>
       <AlertDialog.Trigger asChild ref={triggerRef}>
         <Button disabled={disabled} className={destructive ? "su-destructive" : ""}>
           {trigger}

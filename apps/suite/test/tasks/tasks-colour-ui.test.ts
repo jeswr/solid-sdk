@@ -19,15 +19,14 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     renameProject: cache.renameProject,
     archiveProject: cache.archiveProject,
     deleteProject: cache.deleteProject.bind(cache),
-  }),
+  })),
 }));
 
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";

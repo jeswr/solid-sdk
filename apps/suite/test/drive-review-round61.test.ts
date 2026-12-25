@@ -683,6 +683,7 @@ it("round 61: Retry verifies the narrower policy actually installed before faile
     http: f.fetch,
     access,
     readRdf: client.readRdf,
+    onVersion: () => {},
     putFolder: async () => {
       throw new Error("Unexpected PUT");
     },

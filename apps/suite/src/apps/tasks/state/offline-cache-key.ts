@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { clearFiredRemindersFor } from "../lib/reminders/fired-store";
+import { forgetSavedDocuments } from "./saved-documents";
 
 /** The Tasks read cache's localStorage keys, kept apart from the store so the shell can purge them. */
 export const CACHE_PREFIX = "suite.tasks.cache.v1.";
@@ -42,11 +44,15 @@ export function replayStateOnly(raw: string | null): string | undefined {
     return undefined;
   }
 }
-/** Remove a cache record, keeping its replay state when it has any. Archive journals go too. */
+/**
+ * Remove a cache record, keeping its replay state when it has any, and the documents saved with it
+ * (`SavedDocuments`). Archive journals go too.
+ */
 export function purgeCacheKey(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
   key: string,
 ) {
+  void forgetSavedDocuments({ key: key.slice(CACHE_PREFIX.length) });
   const kept =
     key.slice(CACHE_PREFIX.length).split("\u0000").length === 2
       ? replayStateOnly(storage.getItem(key))
@@ -73,7 +79,10 @@ export function clearTasksCachesFor(
   fired: Parameters<typeof clearFiredRemindersFor>[1] = browserFiredStores(),
   boundMs = FIRED_CLEANUP_BOUND_MS,
 ): Promise<void> {
-  const cleanup = clearFiredRemindersFor(webId, fired).catch(() => {});
+  const cleanup = Promise.all([
+    clearFiredRemindersFor(webId, fired).catch(() => {}),
+    forgetSavedDocuments({ webId }, fired?.indexedDB),
+  ]).then(() => {});
   try {
     const target = storage ?? globalThis.localStorage;
     const prefix = `${CACHE_PREFIX}${webId}\u0000`;

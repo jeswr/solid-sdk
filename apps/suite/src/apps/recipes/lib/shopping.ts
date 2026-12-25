@@ -1,16 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
 import {
-  DAYS,
+  AISLES,
+  aisleOf,
+  type Meal,
   type PlanRecord,
   type RecipeRecord,
-  recipeSubject,
+  SHOPPING_LIST_LIMITS,
   type ShoppingItem,
+  type ShoppingListData,
+  type ShoppingListOperation,
   shoppingLine,
   shoppingList,
 } from "@jeswr/solid-recipe";
+import { type Dish, dishesOfWeek } from "./meals";
 import { weekDays } from "./recipes";
 
-/** One shopping list, as this device remembers it. */
+/** One shopping list, as this device remembers it: only a single recipe's, since weeks are in the pod. */
 export interface ListMemory {
   ticked: string[];
   /** Meals switched on or off by hand, by `PlannedMeal.key`. */
@@ -70,55 +75,257 @@ export function changeList(
   );
 }
 
+/** Something to shop for: a planned dish, or a recipe added to the week's list by hand. */
 export interface PlannedMeal {
-  /** The day and the recipe, so that choosing another recipe starts afresh. */
+  /** What its amount is kept under. Another recipe on the same day starts afresh. */
   key: string;
   day?: string | undefined;
+  meal?: Meal | undefined;
   recipe: RecipeRecord;
   factor: number;
   included: boolean;
 }
-/** The week's meals to shop for. Days that have passed start switched off. */
+type Amounts = ShoppingListData["amounts"];
+const mealKey = (week: string, { date, meal, record }: Dish & { record: RecipeRecord }) =>
+  `${week} ${date} ${meal === "dinner" ? "" : `${meal} `}${record.url}`;
+/** The key of a recipe that is on a week's list without being planned. */
+export const extraKey = (week: string, recipe: string) => `${week} extra ${recipe}`;
+/** What to shop for in a week. Days that have passed start switched off. */
 export function weekMeals(
   plan: PlanRecord | undefined,
   recipes: readonly RecipeRecord[],
   week: string,
   today: string,
-  list: ListMemory,
+  amounts: Amounts,
 ): PlannedMeal[] {
-  const days = weekDays(week);
-  return DAYS.flatMap((name, index) => {
-    const subject = plan?.data[name];
-    const recipe = subject && recipes.find((item) => subjectOf(item) === subject);
-    if (!recipe) return [];
-    const day = days[index] as string;
-    const key = `${day} ${recipe.url}`;
-    return [
-      {
-        key,
-        day,
-        recipe,
-        factor: list.factors[key] ?? 1,
-        included: list.include[key] ?? day >= today,
-      },
-    ];
-  });
+  const shop = (key: string, recipe: RecipeRecord, usual: boolean) => {
+    const amount = amounts[key];
+    return {
+      key,
+      recipe,
+      factor: amount || 1,
+      included: amount === undefined ? usual : amount > 0,
+    };
+  };
+  const planned = dishesOfWeek(plan, recipes, week)
+    .filter((dish): dish is Dish & { record: RecipeRecord } => !!dish.record)
+    .map((dish) => ({
+      ...shop(mealKey(week, dish), dish.record, dish.date >= today),
+      day: dish.date,
+      meal: dish.meal,
+    }));
+  const extras = recipes
+    .filter(({ url }) => amounts[extraKey(week, url)] !== undefined)
+    .sort((a, b) => a.data.name.localeCompare(b.data.name))
+    .map((recipe) => shop(extraKey(week, recipe.url), recipe, true));
+  return [...planned, ...extras];
 }
-/** A recipe still being saved has no address yet, so no plan can point at it. */
-export const subjectOf = ({ url }: Pick<RecipeRecord, "url">): string | undefined =>
-  url.startsWith("local:") ? undefined : recipeSubject(url);
 
 export function itemsFor(meals: readonly PlannedMeal[]): ShoppingItem[] {
   return shoppingList(
     meals
       .filter((meal) => meal.included)
       .flatMap(({ recipe, factor }) =>
-        recipe.data.ingredients.map((line) => ({ line, factor, from: recipe.data.name })),
+        recipe.data.ingredients.map((line) => ({ from: recipe.data.name, line, factor })),
       ),
   );
 }
+
+/** One line of the list: something the meals need, or something typed in. */
+export interface ListRow extends Pick<ShoppingItem, "name" | "amount" | "aisle" | "from"> {
+  id: string;
+  /** What to tick it off with. */
+  key: string;
+  ticked: boolean;
+  /** Every tick that counts for it, for taking them away. */
+  ticks: string[];
+  /** The text of something typed in, which can be changed and deleted. */
+  own?: string | undefined;
+}
+/** A tick for something typed in holds in every week, like the thing itself. */
+const ownKey = (text: string) => `own ${text}`;
+const goneKey = (week: string, key: string) => `${week} |gone ${key}`;
+const idOf = (key: string) => key.slice(0, key.lastIndexOf("|"));
+
+/**
+ * A week's list. `cleared` holds what was ticked off and then cleared away.
+ *
+ * A tick belongs to an amount, so that needing more of something shows it again. As the days
+ * pass, their meals leave the list and the amounts shrink. That alone doesn't bring back what was
+ * bought for the whole week.
+ */
+export function weekList(
+  plan: PlanRecord | undefined,
+  recipes: readonly RecipeRecord[],
+  week: string,
+  today: string,
+  list: ShoppingListData,
+): { meals: PlannedMeal[]; rows: ListRow[]; cleared: ListRow[] } {
+  const got = new Set(list.got);
+  const mealsOn = (day: string) => weekMeals(plan, recipes, week, day, list.amounts);
+  const meals = mealsOn(today);
+  const earlier = new Map<string, Set<string>>();
+  for (const day of weekDays(week).filter((day) => day < today))
+    for (const { key } of itemsFor(mealsOn(day)))
+      earlier.set(idOf(key), (earlier.get(idOf(key)) ?? new Set()).add(key));
+  const needed = itemsFor(meals).map((item) => {
+    const keys = [...(earlier.get(idOf(item.key)) ?? new Set()).add(item.key)];
+    const ticks = keys.map((key) => `${week} ${key}`).filter((key) => got.has(key));
+    return {
+      ...item,
+      id: item.key,
+      key: `${week} ${item.key}`,
+      ticks,
+      ticked: ticks.length > 0,
+      gone: keys.map((key) => goneKey(week, key)).filter((key) => got.has(key)),
+    };
+  });
+  const from = new Map(needed.map((item) => [idOf(item.id), item.from]));
+  const own = list.ownItems.map((text) => {
+    const [read] = shoppingList([{ from: "", line: text }]);
+    const key = ownKey(text);
+    return {
+      id: key,
+      key,
+      name: text,
+      amount: "",
+      aisle: aisleOf(text),
+      // Said beside it, since it is easily bought twice.
+      from: read ? (from.get(idOf(read.key)) ?? []) : [],
+      ticked: got.has(key),
+      ticks: got.has(key) ? [key] : [],
+      own: text,
+      sort: read?.name ?? text,
+    };
+  });
+  const rows = [
+    ...needed.filter(({ gone }) => !gone.length).map((item) => ({ ...item, sort: item.name })),
+    ...own,
+  ].sort(
+    (a, b) => AISLES.indexOf(a.aisle) - AISLES.indexOf(b.aisle) || a.sort.localeCompare(b.sort),
+  );
+  return {
+    meals,
+    rows,
+    cleared: needed
+      .filter(({ gone }) => gone.length)
+      .map(({ gone, ...item }) => ({ ...item, ticks: gone })),
+  };
+}
+
+const untick = (key: string): ShoppingListOperation => ({ op: "untick", key });
+const tick = (key: string): ShoppingListOperation => ({ op: "tick", key });
+export const tickRow = (row: ListRow, ticked: boolean): ShoppingListOperation[] =>
+  ticked ? [tick(row.key)] : row.ticks.map(untick);
+/** Take ticked things off the list, and what puts them back. */
+export function clearRows(week: string, rows: readonly ListRow[]) {
+  const gone = (row: ListRow) => goneKey(week, row.id);
+  return {
+    changes: rows.flatMap((row) =>
+      row.own === undefined ? [tick(gone(row))] : removeItem(row).changes,
+    ),
+    undo: rows.flatMap((row) =>
+      row.own === undefined ? [untick(gone(row))] : removeItem(row).undo,
+    ),
+  };
+}
+export function removeItem({ own, ticks }: ListRow) {
+  const text = own as string;
+  return {
+    changes: [{ op: "removeItem", text } as const, ...ticks.map(untick)],
+    undo: [{ op: "addItem", text } as const, ...ticks.map(tick)],
+  };
+}
+export function renameItem({ own, ticks }: ListRow, to: string): ShoppingListOperation[] {
+  return [
+    { op: "renameItem", from: own as string, to },
+    ...ticks.map(untick),
+    ...ticks.map(() => tick(ownKey(to))),
+  ];
+}
+
+/** An item as the list keeps it. */
+export const tidyItem = (text: string) =>
+  text.replace(/\s+/g, " ").trim().slice(0, SHOPPING_LIST_LIMITS.itemLength).trim();
+/** The items of a pasted list, without its bullets, boxes and numbers. */
+export const pastedItems = (text: string): string[] =>
+  text
+    .split(/[\r\n]+/)
+    .map((line) =>
+      tidyItem(
+        line
+          .replace(/^\s*(?:[-*•–◦]\s+)?(?:\[[ xX]?\]\s*|[☐☑✓✔]\s*)?/, "")
+          .replace(/^\d+[.)]\s+/, ""),
+      ),
+    )
+    .filter(Boolean);
+/** Put things on the list. One that was ticked off is wanted again; one that is there stays. */
+export function addItems(list: ShoppingListData, texts: readonly string[]) {
+  const plain = (text: string) => text.toLowerCase();
+  const known = new Map(list.ownItems.map((text) => [plain(text), text]));
+  const got = new Set(list.got);
+  const changes: ShoppingListOperation[] = [];
+  const undo: ShoppingListOperation[] = [];
+  const added: string[] = [];
+  const already: string[] = [];
+  for (const text of texts) {
+    const there = known.get(plain(text));
+    const key = ownKey(there ?? text);
+    if (there !== undefined && !got.has(key)) {
+      already.push(there);
+      continue;
+    }
+    known.set(plain(text), there ?? text);
+    added.push(there ?? text);
+    if (there === undefined) {
+      changes.push({ op: "addItem", text });
+      undo.push({ op: "removeItem", text });
+    }
+    if (got.delete(key)) {
+      changes.push(untick(key));
+      if (there !== undefined) undo.push(tick(key));
+    }
+  }
+  return { changes, undo, added, already };
+}
+
+const WEEK = /^\d{4}-\d{2}-\d{2}(?= )/;
+/** Forgets the ticks and amounts of weeks long gone. Sent along with another change. */
+export function forgetOld(list: ShoppingListData, today: string): ShoppingListOperation[] {
+  const oldest = weekDays(today, -KEEP_LISTS)[0] as string;
+  const weeks = [...list.got, ...Object.keys(list.amounts)].flatMap((key) => WEEK.exec(key) ?? []);
+  return [...new Set(weeks)]
+    .filter((week) => week < oldest)
+    .map((scope) => ({ op: "forget", scope }));
+}
+/**
+ * Earlier versions kept each week's list on the device alone. This is that memory as changes for
+ * the list in the pod, and what stays on the device: the lists of single recipes.
+ */
+export function moveToPod(memory: ShoppingMemory): {
+  changes: ShoppingListOperation[];
+  kept: ShoppingMemory;
+} {
+  const isWeek = ([scope]: [string, unknown]) => WEEK.test(`${scope} `);
+  const lists = Object.entries(memory);
+  return {
+    kept: Object.fromEntries(lists.filter((entry) => !isWeek(entry))),
+    changes: lists.filter(isWeek).flatMap(([week, { ticked, include, factors }]) => [
+      ...ticked.map((key) => tick(`${week} ${key}`)),
+      ...[...new Set([...Object.keys(include), ...Object.keys(factors)])].map(
+        (key): ShoppingListOperation => ({
+          op: "setAmount",
+          key: `${week} ${key}`,
+          amount: include[key] === false ? 0 : (factors[key] ?? 1),
+        }),
+      ),
+    ]),
+  };
+}
+
 /** The list as text for a message or a note, one item to a line. */
-export const listText = (items: readonly ShoppingItem[]) => items.map(shoppingLine).join("\n");
+export type Line = Pick<ShoppingItem, "name" | "amount">;
+export const listText = (items: readonly Line[]) => items.map(shoppingLine).join("\n");
 
 interface ShoppingProject {
   tracker: {
@@ -148,9 +355,9 @@ export const SHOPPING_PROJECT = "Shopping";
  */
 export async function sendToShopping<Project extends ShoppingProject>(
   store: ShoppingTasks<Project>,
-  items: readonly ShoppingItem[],
+  items: readonly Line[],
   creator: string,
-): Promise<{ project: Project; added: number; existing: number; failed: ShoppingItem[] }> {
+): Promise<{ project: Project; added: number; existing: number; failed: Line[] }> {
   let unread = false;
   const projects = await store.listProjects(() => {
     unread = true;
@@ -167,7 +374,7 @@ export async function sendToShopping<Project extends ShoppingProject>(
   let rank = Math.max(0, ...current.map(({ task }) => task.rank ?? 0));
   let added = 0;
   let existing = 0;
-  const failed: ShoppingItem[] = [];
+  const failed: Line[] = [];
   for (const item of items) {
     const title = shoppingLine(item);
     if (open.has(title)) {

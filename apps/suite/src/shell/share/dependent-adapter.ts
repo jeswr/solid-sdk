@@ -97,7 +97,8 @@ function scopedDependents(options: DependentSharingOptions): string[] {
  * only ever given viewer access.
  */
 export class DependentSharingAdapter implements SharingAdapter {
-  readonly supportsCommenter = false;
+  /** Set by a subclass that has somewhere for comments to go. */
+  supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
   readonly dependents: readonly string[];
   private readonly noun: string;

@@ -9,43 +9,49 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { UNDO_MS, undoHovered } from "@/apps/bookmarks/state/undo-window";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { reportUnsaved, type Unsaved } from "@/shell/lib/unsaved";
 import { ensureSample } from "../demo/sample";
 import {
   type AlbumDetails,
+  deleteUnused,
   editAlbum,
   editTrack,
+  type RemovedTracks,
   removeTracks,
   renameArtist,
+  restoreTracks,
   type TrackDetails,
 } from "../lib/data/catalog";
 import { loadHistory } from "../lib/data/history";
+import { type ImportOutcome, importMusic, importProblem, type MusicFile } from "../lib/data/import";
 import {
   type Library,
   loadLibrary,
   type MusicReadFailure,
+  type MusicTrack,
   musicRoot,
   provision,
 } from "../lib/data/library";
 import { LikedSyncPendingError, retryLikedSync, setLiked } from "../lib/data/liked";
 import {
-  addDriveAudio,
   type DriveAudio,
   listDriveAudio,
-  type OwnedFile,
   OwnedRecordingConflictError,
-  type OwnedUploadResult,
-  uploadMusicFile,
+  readDriveAudio,
 } from "../lib/data/owned";
 import {
   createPlaylist,
   type DeletedPlaylist,
   deletePlaylist,
+  editedTracks,
   editPlaylist,
   listPlaylists,
   type MusicPlaylist,
@@ -56,7 +62,14 @@ import { type PreferencesSnapshot, preferencesStore } from "../lib/data/preferen
 import { type ScrobblePlan, saveScrobbles } from "../lib/data/scrobbles";
 import { ShownError } from "../lib/errors";
 import { type MusicDocument, MusicWriteError, type Playback } from "../lib/model";
+import { sharedRoot } from "../lib/shared/address";
+import { sharingStore } from "../lib/shared/links";
+import { moveSharing } from "../lib/shared/sharing";
 import { type SavedSmartPlaylist, type SmartSnapshot, smartStore } from "../lib/smart/saved";
+import { type Added, type Adding, createAddingStore } from "../playback/adding";
+import { PlaybackContext } from "../playback/store";
+import { useDownloads } from "./downloads-context";
+import { deletedFiles } from "./unfinished";
 
 export interface MusicSnapshot {
   library: Library;
@@ -67,6 +80,34 @@ export interface MusicSnapshot {
   smart?: SmartSnapshot | undefined;
   failures?: MusicReadFailure[];
   libraryError?: unknown;
+  /** Read from this device's copy: only songs that are downloaded can be played. */
+  offline?: boolean;
+  /** Some of it is from this device's copy, so it can't say that a song is gone. */
+  copied?: boolean;
+  /** The files of the songs that are kept on this device. */
+  downloaded?: ReadonlyMap<string, number>;
+}
+/** Without a connection, only what is on this device can be played. */
+function withDownloads(snapshot: MusicSnapshot, kept: ReadonlyMap<string, number>): MusicSnapshot {
+  if (!snapshot.offline) return kept.size ? { ...snapshot, downloaded: kept } : snapshot;
+  const { library } = snapshot;
+  const here = <T extends { contentUrl?: string | undefined }>(tracks: readonly T[]) =>
+    tracks.map((track) =>
+      track.contentUrl && !kept.has(track.contentUrl) ? { ...track, contentUrl: undefined } : track,
+    );
+  return {
+    ...snapshot,
+    downloaded: kept,
+    library: {
+      ...library,
+      tracks: here(library.tracks),
+      albums: library.albums.map((album) => ({
+        ...album,
+        tracks: here(album.tracks as MusicTrack[]),
+      })),
+      artists: library.artists.map((artist) => ({ ...artist, tracks: here(artist.tracks) })),
+    },
+  };
 }
 type Patch = (snapshot: MusicSnapshot) => MusicSnapshot;
 type Work = (current: MusicSnapshot) => Promise<ConfirmedWrite> | Promise<void>;
@@ -95,18 +136,26 @@ interface MusicContextValue extends State {
   notice: string;
   refresh(): Promise<void>;
   like(id: string, loved: boolean): void;
-  create(name: string, description: string): Promise<string | undefined>;
+  create(
+    name: string,
+    description: string,
+    tracks?: readonly string[],
+  ): Promise<string | undefined>;
   /** Whether the change was saved. A failure has already been shown. */
   edit(playlist: MusicPlaylist, edit: PlaylistEdit): Promise<boolean>;
+  /** Takes the songs at these positions out of a playlist; the answer puts them back. */
+  takeOut(playlist: MusicPlaylist, positions: readonly number[]): Promise<Undo | undefined>;
   /** Deletes at once; the answer puts the playlist back. */
   remove(playlist: MusicPlaylist): Promise<Undo | undefined>;
   artwork(enabled: boolean): void;
   /** Replace, add or (with only an id) delete a smart playlist. */
   saveSmart(playlist: SavedSmartPlaylist | { id: string }): Promise<boolean>;
   editTrack(id: string, details: TrackDetails): Promise<boolean>;
-  editAlbum(id: string, details: AlbumDetails): Promise<boolean>;
+  /** Answers with the album's identity, which is another one when two albums became one. */
+  editAlbum(id: string, details: AlbumDetails): Promise<string | undefined>;
   renameArtist(id: string, name: string): Promise<boolean>;
-  removeTracks(ids: readonly string[]): Promise<boolean>;
+  /** Deletes songs. Their files go once Undo is no longer offered. */
+  removeTracks(ids: readonly string[]): Promise<DeletedSongs | undefined>;
   /** The pod storage root Music reads and writes. */
   storage: string;
   /** Saves imported listens, then reloads Music so they appear. */
@@ -114,16 +163,43 @@ interface MusicContextValue extends State {
     plan: ScrobblePlan,
     onProgress?: (done: number, total: number) => void,
   ): Promise<{ added: number; existing: number }>;
-  importFile(file: OwnedFile): Promise<OwnedUploadResult | false>;
-  fromDrive(url: string): Promise<boolean>;
+  /** Songs on their way into the library. */
+  adding: Adding | undefined;
+  /** How the last addition ended, until the next begins. */
+  added: Added | undefined;
+  /** Adds files one after another; the answer says how it went, file by file. */
+  addFiles(files: readonly MusicFile[], unsupported?: readonly string[]): Promise<Added>;
+  /** Leaves out the files that are not being added yet. */
+  stopAdding(): void;
+  /** The last addition ended elsewhere in the suite, and the person asked how. */
+  showResult: boolean;
+  /** Shows how the last addition ended as soon as Music is open again. */
+  showWhenOpened(): void;
+  /** Requests that also work after Music has closed, for songs that are being added. */
+  lastingFetch: typeof globalThis.fetch;
   driveFiles(): Promise<DriveAudio[]>;
+  readDrive(url: string): Promise<ArrayBuffer>;
   older(): Promise<void>;
   olderLoading: boolean;
   olderError: boolean;
 }
 /** Takes a change back. It rejects when that could not be saved. */
 export type Undo = () => Promise<void>;
+export interface DeletedSongs {
+  /** Puts the songs back as they were. */
+  readonly undo: Undo;
+  /** Undo is being offered. `ended` is told when it has become too late for it. */
+  offered(ended: () => void): void;
+  /** Albums that went with their last song. */
+  readonly albums: readonly string[];
+}
+/** The demo's music. Without a connection it can't be asked for, and what this device keeps is read. */
+const prepared = (session: PodSession) =>
+  ensureSample(session).catch((error: unknown) => {
+    if (!(error instanceof TypeError)) throw error;
+  });
 const Context = createContext<MusicContextValue | undefined>(undefined);
+const LIKED_LATER = "Your Liked songs are saved. Other apps may show the earlier list for a while.";
 const named = (kind: string, name: string | undefined) => (name ? `${kind} ${name}` : kind);
 export function optimisticPlaylist(
   snapshot: MusicSnapshot,
@@ -140,15 +216,33 @@ export function optimisticPlaylist(
           ...(edit.name !== undefined ? { name: edit.name.trim() } : {}),
           ...(edit.description !== undefined ? { description: edit.description.trim() } : {}),
         };
+      if (edit.kind !== "move") return { ...playlist, tracks: editedTracks(playlist.tracks, edit) };
       const tracks = [...playlist.tracks];
-      if (edit.kind === "add") tracks.push(...edit.tracks);
-      else if (edit.kind === "remove") tracks.splice(edit.position, 1);
-      else {
-        const [track] = tracks.splice(edit.from, 1);
-        if (track) tracks.splice(edit.to, 0, track);
-      }
+      const [track] = tracks.splice(edit.from, 1);
+      if (track) tracks.splice(edit.to, 0, track);
       return { ...playlist, tracks };
     }),
+  };
+}
+
+function withoutTracks(snapshot: MusicSnapshot, going: ReadonlySet<string>): MusicSnapshot {
+  const { library } = snapshot;
+  const left = <T extends { id: string }>(tracks: readonly T[]) =>
+    tracks.filter(({ id }) => !going.has(id));
+  return {
+    ...snapshot,
+    playlists: snapshot.playlists.map((playlist) => ({
+      ...playlist,
+      tracks: playlist.tracks.filter((id) => !going.has(id)),
+    })),
+    library: {
+      ...library,
+      tracks: left(library.tracks),
+      albums: library.albums.flatMap((album) => {
+        const tracks = left(album.tracks as MusicTrack[]);
+        return tracks.length || !album.tracks.length ? { ...album, tracks } : [];
+      }),
+    },
   };
 }
 
@@ -158,6 +252,16 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const [notice, setNotice] = useState("");
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState(false);
+  const [ownWork] = useState(createAddingStore);
+  // Standalone previews have nothing above Music, so there the work ends with it.
+  const work = useContext(PlaybackContext)?.adding ?? ownWork;
+  const { adding, added } = useSyncExternalStore(work.subscribe, work.getState, work.getState);
+  const lastingFetch = useMemo(() => work.lastingFetch(session), [work, session]);
+  const files = useMemo(
+    () => deletedFiles(session, (urls) => deleteUnused(lastingFetch, session.storageUrl, urls)),
+    [session, lastingFetch],
+  );
+  const [showResult, setShowResult] = useState(false);
   const baseline = useRef<MusicSnapshot | undefined>(undefined);
   const patches = useRef<{ id: number; apply: Patch; positionalFor?: string | undefined }[]>([]);
   const serial = useRef<Promise<unknown>>(Promise.resolve());
@@ -170,9 +274,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const reconciliationPending = useRef(false);
   /** The content that the last successful retry left, by subject, and which change it was. */
   const retried = useRef(new Map<string, { at: number; content: string | undefined }>());
+  const downloads = useDownloads();
+  const latestDownloads = useRef(downloads);
+  latestDownloads.current = downloads;
   const publish = useCallback(() => {
     if (!mounted.current || !baseline.current) return;
-    const snapshot = patches.current.reduce((value, patch) => patch.apply(value), baseline.current);
+    const snapshot = withDownloads(
+      patches.current.reduce((value, patch) => patch.apply(value), baseline.current),
+      latestDownloads.current.kept,
+    );
     setState({
       status: snapshot.libraryError ? "error" : snapshot.library.tracks.length ? "ready" : "empty",
       snapshot,
@@ -186,9 +296,10 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const failures: MusicReadFailure[] = [];
       const report = (failure: MusicReadFailure) => failures.push(failure);
       let libraryError: unknown;
+      const reading = await latestDownloads.current.reading(session.fetch);
       const [library, history, preferences, smart] = await Promise.all([
         loadLibrary(
-          session.fetch,
+          reading.fetch,
           session.storageUrl,
           report,
           baseline.current?.library.documents,
@@ -205,8 +316,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             }
           );
         }),
-        loadHistory(session.fetch, session.storageUrl, new Date(), range, 0, report),
-        preferencesStore(session.fetch, session.storageUrl)
+        loadHistory(reading.fetch, session.storageUrl, new Date(), range, 0, report),
+        preferencesStore(reading.fetch, session.storageUrl)
           .load()
           .catch((error: unknown) => {
             report({
@@ -218,7 +329,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
               baseline.current?.preferences ?? { value: { artwork: "none" as const }, etag: null }
             );
           }),
-        smartStore(session.fetch, session.storageUrl)
+        smartStore(reading.fetch, session.storageUrl)
           .load()
           .catch((error: unknown) => {
             report({
@@ -232,6 +343,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       // A pagination request may have extended the range while this read was in flight.
       // Retry the complete snapshot so neither refresh nor write reconciliation drops it.
       if (range !== months.current) return read();
+      if (!libraryError && !failures.length) latestDownloads.current.settle(library, reading);
       return {
         snapshot: {
           library,
@@ -242,6 +354,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           smart,
           failures,
           libraryError,
+          offline: reading.offline(),
+          copied: reading.copied(),
         },
         months: range,
       };
@@ -256,7 +370,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     dirty.current = false;
     const request = ++generation.current;
     try {
-      await ensureSample(session);
+      await prepared(session);
       let loaded = await read();
       try {
         if (
@@ -264,16 +378,17 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           (await retryLikedSync(session.fetch, session.storageUrl, loaded.snapshot.library))
         ) {
           loaded = await read();
-          setNotice("Liked songs playlist synchronized.");
         }
       } catch {
-        setNotice("Liked songs are saved. Playlist synchronization is pending; refresh to retry.");
+        // Only the list for other apps is behind, and the next look tries again.
+        setNotice(LIKED_LATER);
       }
       while (loaded.months !== months.current) loaded = await read();
       if (mounted.current && request === generation.current && !patches.current.length) {
         baseline.current = loaded.snapshot;
         reconciliationPending.current = false;
         publish();
+        if (!loaded.snapshot.offline) void files.takeUp().catch(() => {});
       }
     } catch (error) {
       if (mounted.current && request === generation.current && !patches.current.length) {
@@ -285,12 +400,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         }));
       }
     }
-  }, [read, publish, session]);
+  }, [read, publish, session, files]);
   useEffect(() => {
     mounted.current = true;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
-    void ensureSample(session).then(
+    void prepared(session).then(
       () => {
         if (live) void refresh();
       },
@@ -299,8 +414,15 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       },
     );
     const unsubscribe = session.subscribe((url) => {
+      // Copies for other people are no news about the library.
+      if (url.startsWith(sharedRoot(session.storageUrl)) || url.endsWith("/music/sharing.json"))
+        return;
+      const root = musicRoot(session.storageUrl);
       if (
-        url.startsWith(musicRoot(session.storageUrl)) ||
+        url.startsWith(root) ||
+        // A folder above Music: what was read from it may be out of date, also after a page that
+        // opened on saved answers has reached the pod.
+        (url.endsWith("/") && root.startsWith(url)) ||
         url.startsWith(new URL("integrations/spotify/", session.storageUrl).href)
       ) {
         clearTimeout(timer);
@@ -313,6 +435,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       void refresh();
     };
     window.addEventListener("focus", focus);
+    window.addEventListener("online", focus);
     return () => {
       mounted.current = false;
       live = false;
@@ -320,8 +443,20 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       clearTimeout(timer);
       unsubscribe();
       window.removeEventListener("focus", focus);
+      window.removeEventListener("online", focus);
     };
   }, [session, refresh]);
+
+  const { kept } = downloads;
+  const any = kept.size > 0;
+  const hadAny = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: What is kept decides what is shown.
+  useEffect(() => {
+    publish();
+    // The first download needs a copy of the library beside it.
+    if (any && !hadAny.current && baseline.current) void refresh();
+    hadAny.current = any;
+  }, [kept, any, publish, refresh]);
 
   /** Closing the page would break off work that takes a while, and leave it half done. */
   async function uninterrupted<T>(work: () => Promise<T>): Promise<T> {
@@ -351,6 +486,39 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
     }
     baseline.current = next;
   }
+
+  /** Read everything again after a change, so the next one starts from what is there now. */
+  async function reconcile(): Promise<boolean> {
+    try {
+      let loaded = await read();
+      while (loaded.months !== months.current) loaded = await read();
+      if (loaded.snapshot.libraryError) throw loaded.snapshot.libraryError;
+      baseline.current = loaded.snapshot;
+      reconciliationPending.current = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Save a group of new songs in turn with other changes, and show them. */
+  function commit(save: () => Promise<void>): Promise<void> {
+    const task = serial.current.then(async () => {
+      ++generation.current;
+      await save();
+      if (!(await reconcile())) reconciliationPending.current = true;
+      publish();
+    });
+    serial.current = task.catch(() => undefined);
+    return task;
+  }
+
+  const turns = useRef(commit);
+  turns.current = commit;
+  useEffect(() => {
+    const { showResult, close } = work.open((save) => turns.current(save));
+    if (showResult) setShowResult(true);
+    return close;
+  }, [work]);
 
   /** What to tell someone who has left Music, with the way to try again. */
   function lost(
@@ -439,17 +607,18 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         if (error instanceof LikedSyncPendingError) {
           confirm({ apply, document: error.document });
           ok = true;
-          message = "Liked songs are saved. Playlist synchronization is pending; refresh to retry.";
+          message = LIKED_LATER;
         } else {
           message =
             error instanceof OwnedRecordingConflictError || error instanceof ShownError
               ? error.message
               : error instanceof MusicWriteError && error.status === 412
-                ? "This item changed elsewhere. We refreshed it; try your change again."
+                ? "This was changed somewhere else in the meantime. You see the latest now; try your change again."
                 : "Couldn’t save your change. Please try again.";
           if (playlistId) {
             patches.current = patches.current.filter((patch) => patch.positionalFor !== playlistId);
-            message += " Queued song moves and removals were cancelled; please try them again.";
+            message +=
+              " Your other moves and removals in this playlist were not made; please try them again.";
           }
           if (!mounted.current) tell(error);
         }
@@ -457,17 +626,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       }
       // Reconciliation cannot turn a committed write into a failed save. Keep its
       // result (including fresh playlist ETags) and retry reads on refresh/focus.
-      try {
-        let loaded = await read();
-        while (loaded.months !== months.current) loaded = await read();
-        if (loaded.snapshot.libraryError) throw loaded.snapshot.libraryError;
-        baseline.current = loaded.snapshot;
-        reconciliationPending.current = false;
-      } catch {
-        if (ok) {
-          reconciliationPending.current = true;
-          message += " Saved changes are shown; refresh Music to retry loading from your pod.";
-        }
+      if (!(await reconcile()) && ok) {
+        reconciliationPending.current = true;
+        message = `${message.replace(/\.$/u, "")}. It is saved, but the latest from your pod couldn’t be loaded. Music tries again by itself.`;
       }
       if (mounted.current) setNotice(message);
       patches.current = patches.current.filter((patch) => patch.id !== id);
@@ -516,7 +677,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         loved ? "Added to Liked songs" : "Removed from Liked songs",
       );
     },
-    async create(name, description) {
+    async create(name, description, tracks) {
       let id: string | undefined;
       const key = crypto.randomUUID();
       const created = await mutate(
@@ -535,6 +696,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             key,
             name,
             description,
+            tracks,
           );
           id = playlist.id;
           return {
@@ -600,6 +762,28 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         playlist.id,
         edit.kind === "move" || edit.kind === "remove",
       );
+    },
+    async takeOut(playlist, positions) {
+      const songs = positions.flatMap((position) => {
+        const track = playlist.tracks[position];
+        return track ? [{ position, track }] : [];
+      });
+      const ids = () => new Set(baseline.current?.library.tracks.map(({ id }) => id));
+      const before = ids();
+      if (!(await value.edit(playlist, { kind: "remove", position: positions }))) return undefined;
+      return async () => {
+        // The playlist can have changed since, so the songs join what is in it now.
+        const now = baseline.current?.playlists.find(({ id }) => id === playlist.id);
+        const whole =
+          !baseline.current?.copied &&
+          !baseline.current?.failures?.some((failure) => failure.area === "library");
+        const there = ids();
+        // Without those that were deleted from the library in between.
+        const left = songs.filter(({ track }) => !whole || !before.has(track) || there.has(track));
+        if (!left.length) throw new ShownError("The songs are no longer in your library");
+        if (!now || !(await value.edit(now, { kind: "insert", songs: left })))
+          throw new Error("The songs were not put back");
+      };
     },
     async remove(playlist) {
       let deleted: DeletedPlaylist | undefined;
@@ -710,7 +894,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         snapshot?.library.tracks.find((track) => track.id === id);
       const seen = (snapshot: MusicSnapshot) => {
         const now = track(snapshot);
-        return now && [now.title, now.artist, now.albumTitle, now.genre];
+        return (
+          now && [now.title, now.artist, now.albumTitle, now.genre, now.trackNumber, now.discNumber]
+        );
       };
       return mutate(
         { id, part: "details", what: named("song", track(baseline.current)?.title), seen },
@@ -719,15 +905,25 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         "Song details saved",
       );
     },
-    editAlbum(id, details) {
+    async editAlbum(id, details) {
+      let now = id;
       const album = (snapshot?: MusicSnapshot) =>
         snapshot?.library.albums.find((album) => album.id === id);
-      return mutate(
+      const saved = await mutate(
         { id, what: named("album", album(baseline.current)?.title), seen: album },
         (snapshot) => snapshot,
-        () => editAlbum(session.fetch, session.storageUrl, id, details),
+        async ({ library }) => {
+          now = await editAlbum(session.fetch, session.storageUrl, library, id, details);
+          // People who can open the album can open the one that it has become. If this fails, the
+          // sharing ends with the album that is gone.
+          if (now !== id)
+            await moveSharing(id, now, sharingStore(session.fetch, session.storageUrl)).catch(
+              () => {},
+            );
+        },
         "Album details saved",
       );
+      return saved ? now : undefined;
     },
     renameArtist(id, name) {
       const artist = (snapshot?: MusicSnapshot) =>
@@ -739,62 +935,96 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
         "Artist renamed",
       );
     },
-    removeTracks(ids) {
-      const removed = new Set(ids);
+    async removeTracks(ids) {
+      const going = new Set(ids);
       const tracks = (snapshot?: MusicSnapshot) =>
-        snapshot?.library.tracks.filter((track) => removed.has(track.id));
-      return mutate(
-        {
-          id: ids.join(" "),
-          what:
-            removed.size === 1
-              ? named("song", tracks(baseline.current)?.[0]?.title)
-              : `${removed.size} songs`,
-          act: "delete",
-          seen: tracks,
+        snapshot?.library.tracks.filter((track) => going.has(track.id));
+      const what =
+        going.size === 1
+          ? named("song", tracks(baseline.current)?.[0]?.title)
+          : `${going.size} songs`;
+      const id = ids.join(" ");
+      const downloaded = tracks(baseline.current)?.flatMap(({ contentUrl }) =>
+        contentUrl && latestDownloads.current.kept.has(contentUrl) ? contentUrl : [],
+      );
+      let removed: RemovedTracks | undefined;
+      let kept = "";
+      const ok = await mutate(
+        { id, what, act: "delete", seen: tracks },
+        (snapshot) => withoutTracks(snapshot, going),
+        async (snapshot) => {
+          removed = await removeTracks(session.fetch, session.storageUrl, going, snapshot.library);
+          kept = files.keep(removed.files);
         },
-        (snapshot) => ({
-          ...snapshot,
-          library: {
-            ...snapshot.library,
-            tracks: snapshot.library.tracks.filter((track) => !removed.has(track.id)),
-          },
+        going.size === 1 ? "Deleted the song" : `Deleted ${going.size} songs`,
+      );
+      if (!ok || !removed) return undefined;
+      const former = removed;
+      let ended = () => {};
+      const offer = () => files.whileOffered(kept, UNDO_MS, undoHovered, () => ended());
+      return {
+        albums: former.albums,
+        offered(listener) {
+          ended = listener;
+          offer();
+        },
+        async undo() {
+          if (former.files.length && !(await files.take(kept)))
+            throw new ShownError("The files of these songs have been deleted");
+          const restored = await mutate(
+            {
+              id,
+              what,
+              act: "put back",
+              seen: tracks,
+              there: (snapshot) => tracks(snapshot)?.length === going.size,
+            },
+            (snapshot) => snapshot,
+            () => restoreTracks(lastingFetch, session.storageUrl, former),
+            going.size === 1 ? "Restored the song" : `Restored ${going.size} songs`,
+          );
+          if (!restored) {
+            // Half of them may be back. The rest can be put back for as long as this is offered.
+            files.keep(former.files, kept);
+            offer();
+            throw new Error("The songs were not restored");
+          }
+          if (downloaded?.length) latestDownloads.current.download(downloaded);
+        },
+      };
+    },
+    adding,
+    added,
+    showResult,
+    showWhenOpened: work.showWhenOpened,
+    async addFiles(chosen, unsupported = []) {
+      const { storageUrl: storage } = session;
+      const result = await work.start(chosen, unsupported, (options) =>
+        importMusic(chosen, {
+          ...options,
+          fetch: lastingFetch,
+          storage,
+          owner: session,
+          needed: files.needed,
+        }).catch((error: unknown): ImportOutcome => {
+          // Without the library itself there is no telling which songs are new.
+          const problem = importProblem(error);
+          return {
+            added: [],
+            existing: [],
+            failed: chosen.map((file) => ({ file, problem, error })),
+            left: [],
+          };
         }),
-        () => removeTracks(session.fetch, session.storageUrl, removed),
-        removed.size === 1 ? "Deleted the song" : `Deleted ${removed.size} songs`,
       );
+      return result;
     },
-    async importFile(file) {
-      let result: OwnedUploadResult | false = false;
-      const ok = await uninterrupted(() =>
-        mutate(
-          // Uploading again finds a song that an earlier try had already added.
-          { id: file.name, what: named("song", file.name), seen: () => undefined },
-          (snapshot) => snapshot,
-          async () => {
-            result = await uploadMusicFile(session.fetch, session.storageUrl, file, session);
-          },
-          () =>
-            result && result.status === "already-owned"
-              ? "Already in your library"
-              : "Music file added",
-        ),
-      );
-      return ok ? result : false;
-    },
-    fromDrive(url) {
-      return mutate(
-        { id: url, what: "song from Drive", seen: () => undefined },
-        (snapshot) => snapshot,
-        async () => {
-          await addDriveAudio(session.fetch, session.storageUrl, url, session);
-        },
-        "Added from Drive",
-      );
-    },
+    stopAdding: work.stop,
+    lastingFetch,
     driveFiles() {
       return listDriveAudio(session.fetch, session.storageUrl);
     },
+    readDrive: (url) => readDriveAudio(lastingFetch, session.storageUrl, url),
     storage: session.storageUrl,
     async importListens(plan, onProgress) {
       try {

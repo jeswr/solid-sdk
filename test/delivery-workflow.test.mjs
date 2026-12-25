@@ -87,9 +87,10 @@ describe("delivery plan", () => {
     expect(acp).toEqual({
       name: "suite-live-acp",
       access: "acp",
-      specs: "e2e/live/accounts.spec.ts",
+      specs: "e2e/live/accounts.spec.ts e2e/live/chat-access.spec.ts",
     });
-    expect(existsSync(new URL(`../apps/suite/${acp.specs}`, import.meta.url))).toBe(true);
+    for (const spec of acp.specs.split(" "))
+      expect(existsSync(new URL(`../apps/suite/${spec}`, import.meta.url)), spec).toBe(true);
   });
 
   it("runs the specs of the apps a pull request touches, on a desktop and on a phone", () => {
@@ -123,7 +124,9 @@ describe("delivery plan", () => {
   it("splits every spec between runners when a pull request changes shared code", () => {
     const shards = (rows) => rows.filter(({ shard }) => shard);
     const wide = plan({ suite: true, browser: { all: true, specs: ["e2e/trips.spec.ts"] } });
-    expect(shards(wide).map(({ shard }) => shard)).toEqual(["1/3", "2/3", "3/3"]);
+    expect(shards(wide).map(({ shard }) => shard)).toEqual(
+      [1, 2, 3, 4, 5, 6].map((shard) => `${shard}/6`),
+    );
     for (const row of shards(wide)) {
       expect(row.specs).toBeUndefined();
       expect(row.project).toBe("1280-light");
@@ -229,7 +232,7 @@ describe("delivery plan", () => {
       rows
         .filter(({ specs }) => specs === "e2e/home/requests.spec.ts")
         .map(({ caps }) => JSON.parse(caps)),
-    ).toEqual([{ accessRequests: true }, { accessRequests: true, grantExpiry: true }]);
+    ).toEqual([{ accessRequests: false }, { accessRequests: true, grantExpiry: true }]);
     expect(rows.map(({ name }) => name)).toEqual(
       expect.arrayContaining(["relay-redis", "relay-e2e", "tasks-css"]),
     );

@@ -7,6 +7,7 @@ import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { toDocx } from "../src/apps/docs/lib/convert/docx-export";
 import { importDocx } from "../src/apps/docs/lib/convert/docx-import";
 import { openDocx } from "../src/apps/docs/lib/convert/docx-parts";
+import { PAGE_BREAK_CLASS, tidyDocx } from "../src/apps/docs/lib/convert/docx-tidy";
 import { exportMarkdown, importMarkdown } from "../src/apps/docs/lib/convert/markdown";
 import { importHtml } from "../src/apps/docs/lib/convert/schema";
 import {
@@ -262,6 +263,27 @@ describe("files", () => {
       "Eight",
     ]);
     expect(json.content?.[3]?.content?.[0]?.marks?.[0]?.type).toBe("bold");
+  });
+
+  it("leaves out a page break in a table, and one outside any text", () => {
+    const mark = `<br class="${PAGE_BREAK_CLASS}">`;
+    const html = tidyDocx(`${mark}<table><tr><td><p>One${mark}Two</p></td></tr></table>`, []);
+    expect(outline(importHtml(html).json)).not.toContain("page-break");
+    expect(html).toContain("<p>OneTwo</p>");
+  });
+
+  it("reads a table whose spans and widths don't add up", () => {
+    const html = tidyDocx(
+      `<table data-widths="100,200"><tr><td colspan="0" rowspan="0"><p>A</p></td><td><p>B</p></td><td><p>C</p></td></tr></table>`,
+      [],
+    );
+    expect([...html.matchAll(/colwidth="([^"]*)"/g)].map(([, width]) => width)).toEqual([
+      "100",
+      "200",
+    ]);
+    // Two widths for a cell that covers one column.
+    const { json } = importHtml(`<table><tr><td colwidth="100,200"><p>A</p></td></tr></table>`);
+    expect(json.content?.[0]?.content?.[0]?.content?.[0]?.attrs?.colwidth).toBeNull();
   });
 
   it("keeps the column widths of a Word table, merged cells included", async () => {

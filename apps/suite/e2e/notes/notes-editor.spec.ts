@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { fileURLToPath } from "node:url";
 import {
   audit,
@@ -11,6 +12,7 @@ import {
   test,
   trashNote,
 } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 test("edits a captured note and remembers list and grid views across reload", async ({ page }) => {
   await page.goto("/notes");
@@ -135,10 +137,10 @@ test("opens Keep import, reviews a fixture and imports its text and checklist", 
     dialog.getByRole("button", { name: "Choose Keep folder", exact: true }),
   ).toBeEnabled();
   await expect(
-    dialog.getByRole("button", { name: "Choose note files", exact: true }),
+    dialog.getByRole("button", { name: "Choose ZIP or note files", exact: true }),
   ).toBeEnabled();
   await dialog
-    .getByLabel("Keep note files", { exact: true })
+    .getByLabel("Takeout ZIP or note files", { exact: true })
     .setInputFiles(fileURLToPath(new URL("../fixtures/notes-keep.json", import.meta.url)));
   await expect(dialog.getByRole("status")).toHaveText("1 note ready to import.");
   await dialog.getByRole("button", { name: "Import 1 note", exact: true }).click();
@@ -181,7 +183,7 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
 
   const dialog = await openNote(page, "Packing");
   const body = dialog.getByRole("textbox", { name: "Note body", exact: true });
-  await body.getByText("Socks", { exact: true }).click();
+  await body.getByRole("paragraph").filter({ hasText: "Socks" }).click();
   await page.keyboard.press("Alt+Shift+ArrowUp");
   await expect(body.locator("li p")).toHaveText(["Clothes", "Socks", "Tickets"]);
   await page.keyboard.press("ControlOrMeta+]");
@@ -193,9 +195,9 @@ test("moves, nests and folds checklist items by keyboard, and undoes a move", as
   await expect(dialog.getByRole("status")).toHaveText("Saved");
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await openNote(page, "Packing");
-  await expect(body.getByText("Tickets", { exact: true })).toBeHidden();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeHidden();
   await dialog.getByRole("button", { name: "1 ticked", exact: true }).click();
-  await expect(body.getByText("Tickets", { exact: true })).toBeVisible();
+  await expect(body.getByRole("paragraph").filter({ hasText: "Tickets" })).toBeVisible();
   await audit(page, "editor-checklist");
 });
 
@@ -219,6 +221,7 @@ test("a pasted image and typed list are captured and survive a reload", async ({
   await audit(page, "capture-with-image");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(card(page, "Shed")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
   await page.reload();
   await expect(card(page, "Shed").getByRole("img", { name: "The old shed" })).toBeVisible();
   const dialog = await openNote(page, "Shed");

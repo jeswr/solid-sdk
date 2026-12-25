@@ -43,12 +43,33 @@ const track = (page: Page) => {
   page.on("pageerror", (error) => {
     // WebKit also reports each request that leaving a page cuts off, in these words, though the
     // page handles the refusal. A request the server does refuse still fails its journey's steps.
-    if (LIVE_BROWSER === "webkit" && / due to access control checks\.?$/.test(error.message))
+    // A request that fails without a connection is another it reports by itself, once for the
+    // worker that passed it on. What stands before the last colon can be taken for the error's name.
+    const words = `${error.name}: ${error.message}`;
+    if (
+      LIVE_BROWSER === "webkit" &&
+      (/ due to access control checks\.?$/.test(words) ||
+        /FetchEvent\.respondWith received an error: TypeError: Load failed$/.test(words))
+    )
       return;
-    pageErrors.push(`${page.url()} ${error.stack ?? error.message}`);
+    // The browser's own notice that sizes settle in the next frame: no code has thrown.
+    if (error.message === "ResizeObserver loop completed with undelivered notifications.") return;
+    // WebKit can leave the stack empty.
+    pageErrors.push(`${page.url()} ${error.stack || `${error.name}: ${error.message}`}`);
   });
   const active = new Set<Request>();
   const lines: string[] = [];
+  // An error screen says nothing of its cause, but the browser's console does.
+  page.on("console", (message) => {
+    // The requests are listed with their answers already.
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource"))
+      lines.push(
+        `console: ${message
+          .text()
+          .replace(/[?#][^\s)]*/g, "")
+          .slice(0, 600)}`,
+      );
+  });
   let reads = 0;
   pending.set(page, active);
   history.set(page, lines);
@@ -127,22 +148,37 @@ export async function newContext(browser: Browser, options: { width?: number } =
   // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
     const direct = window.fetch;
-    const counted = window as { unanswered?: number };
+    const counted = window as { unanswered?: number; asked?: Set<{ url: string; at: number }> };
     counted.unanswered = 0;
+    counted.asked = new Set();
     const send: typeof fetch = async (input, init) => {
       counted.unanswered = (counted.unanswered ?? 0) + 1;
+      const { origin, pathname } = new URL(
+        input instanceof window.Request ? input.url : String(input),
+        location.href,
+      );
+      // One of its own for each request: the same address can be asked for twice at once.
+      const asked = { url: `${origin}${pathname}`, at: Date.now() };
+      counted.asked?.add(asked);
       try {
         return await direct(input, init);
       } finally {
         counted.unanswered -= 1;
+        counted.asked?.delete(asked);
       }
     };
     window.fetch = async (input, init) => {
-      const { answerWrite } = window as { answerWrite?: (write: object) => Promise<WriteAnswer> };
+      const { answerWrite, answerRequest } = window as {
+        answerWrite?: (write: object) => Promise<WriteAnswer>;
+        answerRequest?: (request: object) => Promise<number | undefined>;
+      };
       const request = input instanceof window.Request ? input : undefined;
       const method = init?.method ?? request?.method ?? "GET";
-      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
       const url = request?.url ?? new URL(String(input), location.href).href;
+      const status = await answerRequest?.({ method: method.toUpperCase(), url });
+      if (status === 0) throw new TypeError("Failed to fetch");
+      if (status) return Object.defineProperty(new Response("", { status }), "url", { value: url });
+      if (!answerWrite || /^(get|head|options)$/i.test(method)) return send(input, init);
       const answer = await answerWrite({ method, url });
       if (answer === "refuse") throw new TypeError("Failed to fetch");
       return answer === "send" ? send(input, init) : send(input, { ...init, body: answer.body });
@@ -162,6 +198,29 @@ export const onWrite = (
   page: Page,
   answer: (write: { method: string; url: string }) => WriteAnswer | Promise<WriteAnswer>,
 ) => page.exposeFunction("answerWrite", answer);
+
+/** What a pod says instead of its own answer: a status, or 0 for a connection that fails. */
+type Trouble = (request: {
+  method: string;
+  url: string;
+}) => number | undefined | Promise<number | undefined>;
+const troubles = new WeakMap<Page | BrowserContext, { now?: Trouble | undefined }>();
+/**
+ * The pod is in trouble for a page, or for every page of a context, until this is called again
+ * without any. Asked inside the page, for the reason given at `onWrite`.
+ */
+export async function podTrouble(on: Page | BrowserContext, trouble?: Trouble) {
+  let current = troubles.get(on);
+  if (!current) {
+    const made: { now?: Trouble | undefined } = {};
+    current = made;
+    troubles.set(on, made);
+    await on.exposeFunction("answerRequest", (request: Parameters<Trouble>[0]) =>
+      made.now?.(request),
+    );
+  }
+  current.now = trouble;
+}
 
 /**
  * Runs in a page of the identity provider: requests with client credentials and DPoP, as the
@@ -221,9 +280,8 @@ export async function requestAs(options: {
   return refused;
 }
 
-/** Creates an account through the server's account API, from a page on the server's own origin. */
-export async function register(page: Page, { email, password }: Person) {
-  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+/** The server's account API, asked from a page on the server's own origin. */
+function accountApi(page: Page) {
   const call = (url: string, body?: unknown) =>
     page.evaluate(
       async ({ url, body }: { url: string; body?: unknown }) => {
@@ -246,6 +304,37 @@ export async function register(page: Page, { email, password }: Person) {
     if (!ok) throw new Error(`Account API ${status}`);
     return answer;
   };
+  return { call, must };
+}
+
+/** Sends requests as `person`, outside the suite; answers which of them were refused. */
+export async function requestsAs(
+  browser: Browser,
+  person: Person,
+  requests: { method: string; url: string; body?: string }[],
+): Promise<string[]> {
+  const context = await newContext(browser);
+  try {
+    const page = await context.newPage();
+    await page.goto(`${POD_ORIGIN}/.account/login/password/`);
+    const { must } = accountApi(page);
+    await must("/.account/login/password/", { email: person.email, password: person.password });
+    const { controls } = await must("/.account/");
+    const { id, secret } = await must(controls.account.clientCredentials, {
+      name: "outside",
+      webId: person.webId,
+    });
+    const endpoint = `${POD_ORIGIN}/.oidc/token`;
+    return await page.evaluate(requestAs, { id, secret, endpoint, requests });
+  } finally {
+    await context.close();
+  }
+}
+
+/** Creates an account through the server's account API, from a page on the server's own origin. */
+export async function register(page: Page, { email, password }: Person) {
+  await page.goto(`${POD_ORIGIN}/.account/login/password/register/`);
+  const { call, must } = accountApi(page);
   await must("/.account/account/", {});
   const { controls } = await must("/.account/");
   await must(controls.password.create, { email, password });
@@ -256,6 +345,17 @@ export async function register(page: Page, { email, password }: Person) {
       const { answer } = await call(controls.account.webId, { webId });
       await publish(answer.details.quad);
       await must(controls.account.webId, { webId });
+    },
+    /** What the server refuses this WebID when it asks to read these addresses. */
+    async refusedTo(webId: string, urls: readonly string[]): Promise<string[]> {
+      const { id, secret } = await must(controls.account.clientCredentials, {
+        name: "reader",
+        webId,
+      });
+      return page.evaluate(requestAs, {
+        ...{ id, secret, endpoint: `${POD_ORIGIN}/.oidc/token` },
+        requests: urls.map((url) => ({ method: "GET", url })),
+      });
     },
     /** Creates documents as the WebID's owner, for state an app should find already there. */
     async put(webId: string, documents: Record<string, string>) {
@@ -273,7 +373,11 @@ export async function register(page: Page, { email, password }: Person) {
 }
 
 /** Create an account and a pod through the server's account API, in a throwaway browser context. */
-export async function createPerson(browser: Browser, label = "Robin"): Promise<Person> {
+export async function createPerson(
+  browser: Browser,
+  label = "Robin",
+  documents?: (person: Person) => Record<string, string>,
+): Promise<Person> {
   const id = randomUUID().slice(0, 8);
   const slug = `${label.toLowerCase()}-${id}`;
   const person: Person = {
@@ -288,11 +392,31 @@ export async function createPerson(browser: Browser, label = "Robin"): Promise<P
     const page = await context.newPage();
     const account = await register(page, person);
     await account.pod({ name: slug, settings: { name: person.name, linkStorage: true } });
+    if (documents) await account.put(person.webId, documents(person));
   } finally {
     await context.close();
   }
   return person;
 }
+
+/**
+ * An inbox that anyone may leave a notice in, named in the profile, as many servers give every
+ * account; this one's accounts have none. For a server that keeps access rules in `.acl` files.
+ */
+export const withInbox = ({ name, storage, webId }: Person): Record<string, string> => ({
+  [`${storage}inbox/`]: "",
+  [`${storage}inbox/.acl`]: `
+    @prefix acl: <http://www.w3.org/ns/auth/acl#>.
+    <#owner> a acl:Authorization; acl:agent <${webId}>; acl:accessTo <./>; acl:default <./>;
+      acl:mode acl:Read, acl:Write, acl:Control.
+    <#anyone> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>;
+      acl:accessTo <./>; acl:mode acl:Append.`,
+  [webId.split("#")[0] as string]: `
+    <#me> a <http://xmlns.com/foaf/0.1/Person>; <http://xmlns.com/foaf/0.1/name> "${name}";
+      <http://www.w3.org/ns/solid/terms#oidcIssuer> <${POD_ORIGIN}/>;
+      <http://www.w3.org/ns/pim/space#storage> <${storage}>;
+      <http://www.w3.org/ns/ldp#inbox> <${storage}inbox/>.`,
+});
 
 /** Complete the server's own login page, and its consent page when it asks. */
 export async function logIn(page: Page, start: () => Promise<void>, person: Person) {
@@ -365,9 +489,15 @@ export async function signedIn(browser: Browser, label?: string): Promise<Signed
  * first has the page answer: one busy preparing something sends nothing, but has not finished.
  */
 export async function settled(page: Page) {
+  // WebKit may report a request's start and never its end once a service worker has the page.
+  // The page's own count, above, still says when each was answered, though not when all of an
+  // answer had arrived: so WebKit has to be quiet for longer.
+  const waiting = () => (LIVE_BROWSER === "webkit" ? 0 : (pending.get(page)?.size ?? 0));
   let quiet = 0;
+  let longest = 0;
+  let looks = 0;
   let seen = begun.get(page);
-  await expect
+  const watched = expect
     .poll(
       async () => {
         const answered = await page
@@ -383,12 +513,28 @@ export async function settled(page: Page) {
         // One that came and went between two looks counts too.
         const same = seen === begun.get(page);
         seen = begun.get(page);
-        quiet = answered && same && !pending.get(page)?.size ? quiet + 1 : 0;
+        quiet = answered && same && !waiting() ? quiet + 1 : 0;
+        longest = Math.max(longest, quiet);
+        looks++;
         return quiet;
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
-    .toBeGreaterThan(6);
+    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 15 : 6);
+  await watched.catch(async (error) => {
+    const asked = await page
+      .evaluate(() =>
+        [...((window as { asked?: Set<{ url: string; at: number }> }).asked ?? [])].map(
+          ({ url, at }) => `${url} (${Math.round((Date.now() - at) / 1000)} s)`,
+        ),
+      )
+      .catch(() => []);
+    console.log(
+      `${new URL(page.url()).pathname} still waits for: ${asked.join(", ") || "nothing"}; ` +
+        `quiet for ${longest} of ${looks} looks at most`,
+    );
+    throw error;
+  });
 }
 
 /** Everything the page asked the pod since the last call, in order, once it has settled. */
@@ -431,6 +577,93 @@ export async function sidebar(page: Page) {
   if (PHONE) await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
 }
 
+const calendars = (page: Page) => page.getByRole("navigation", { name: "Calendar navigation" });
+/** Calendar's list of calendars, which a phone keeps in the sidebar. */
+export async function showCalendars(page: Page) {
+  if (PHONE && !(await calendars(page).isVisible())) await sidebar(page);
+  await expect(calendars(page)).toBeVisible();
+}
+/** Back to the events, which the sidebar covers on a phone. */
+export async function hideCalendars(page: Page) {
+  if (!PHONE || !(await calendars(page).isVisible())) return;
+  await page.keyboard.press("Escape");
+  await expect(calendars(page)).toBeHidden();
+}
+
+/** The bell: a tray beside the page, or on a phone the page of all notices. */
+export const bell = (page: Page) =>
+  page.getByRole(PHONE ? "link" : "button", { name: /^Notifications/ });
+
+/** Opens the share dialog of a Tasks project, which a phone keeps in the project's menu. */
+export async function shareProject(page: Page) {
+  if (PHONE) {
+    await page.getByRole("main").getByRole("button", { name: "More options", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  } else await page.getByRole("button", { name: "Share", exact: true }).click();
+}
+
+/** Opens the share dialog of a board, which a phone keeps in the board's menu. */
+export async function shareBoard(page: Page) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "Board menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  } else await page.getByRole("button", { name: "Share", exact: true }).click();
+}
+
+/** Opens the row for a new task: by its key, or on a phone by the round button. */
+export async function quickAdd(page: Page) {
+  if (PHONE)
+    await page
+      .getByRole("button", { name: "Add task", exact: true })
+      .filter({ visible: true })
+      .last()
+      .click();
+  else await page.keyboard.press("q");
+}
+
+/** Opens Drive's dialog for a new folder, which a phone has under the round New button. */
+export async function newFolder(page: Page) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^New folder/ }).click();
+  } else await page.getByRole("button", { name: "New folder", exact: true }).first().click();
+}
+
+/** Opens the menu of a file in Drive: a right click, or on a phone the button at the row's end. By
+ * finger, because a mouse left lying over a menu keeps choosing what is under it. */
+export const fileMenu = (row: Locator) =>
+  PHONE
+    ? row.getByRole("button", { name: /^More actions for / }).tap()
+    : row.click({ button: "right" });
+
+/** Opens a file in Drive with this app, from the file's menu. */
+export async function openWith(row: Locator, app: RegExp) {
+  await fileMenu(row);
+  const page = row.page();
+  const others = page.getByRole("menuitem", { name: "Open with", exact: true });
+  const chosen = page.getByRole("menuitem", { name: app });
+  if (PHONE) {
+    await others.tap();
+    await chosen.tap();
+  } else {
+    await others.press("ArrowRight");
+    await chosen.click();
+  }
+}
+
+/** Holds a finger on something, as a phone opens the menu a mouse finds beside it. */
+export async function hold(on: Locator) {
+  const { x, y, width, height } = (await on.boundingBox()) as NonNullable<
+    Awaited<ReturnType<Locator["boundingBox"]>>
+  >;
+  const finger = await on.page().context().newCDPSession(on.page());
+  const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+  await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
+  await on.page().waitForTimeout(700);
+  await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await finger.detach();
+}
+
 /** Types in the search box at the top, which a phone opens from a button. */
 export async function searchFor(page: Page, text: string) {
   if (PHONE)
@@ -447,17 +680,42 @@ export async function sendMessage(page: Page, composer: Locator) {
   else await composer.press("Enter");
 }
 
+/** Opens one of the menus of a spreadsheet. A phone has one button for all of them. */
+export async function sheetMenu(page: Page, name: string) {
+  if (PHONE) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  } else
+    await page
+      .getByRole("navigation", { name: "Spreadsheet menus" })
+      .getByRole("button", { name, exact: true })
+      .click();
+}
+
 /** The open spreadsheet as the CSV a person can download: its cells are drawn on a canvas. */
 export async function sheetCsv(page: Page): Promise<string> {
   await page.locator('canvas[id^="univer-sheet-main-canvas"]').first().waitFor();
-  // A phone has one button for all the menus.
-  if (PHONE) await page.getByRole("button", { name: "Menu", exact: true }).click();
-  await page.getByRole(PHONE ? "menuitem" : "button", { name: "File", exact: true }).click();
+  await sheetMenu(page, "File");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("menuitem", { name: "Download current sheet as CSV", exact: true }).click(),
   ]);
   return (await readFile(await download.path(), "utf8")).trim();
+}
+
+/** Why a journey failed, in the log: the pictures and traces stay on the machine that ran it. */
+export async function describePage(page: Page) {
+  // A hosted account is somebody's: nothing it holds belongs in a public log.
+  if (HOST) return;
+  const shown = await page
+    .getByRole("main")
+    .first()
+    .innerText({ timeout: 2_000 })
+    .catch(() => "(no main part)");
+  const requests = history.get(page)?.join("\n");
+  console.log(
+    `${new URL(page.url()).pathname} showed:\n${shown.slice(0, 1_500)}\nThe page's last pod requests and errors:\n${requests}`,
+  );
 }
 
 /**
@@ -491,8 +749,7 @@ export const test = base.extend<{ page: Page }, { me: SignedIn }>({
         problems.push(`${response.status()} ${response.request().method()} ${response.url()}`);
     });
     await use(page);
-    if (info.status !== info.expectedStatus)
-      console.log(`The page's last pod requests:\n${history.get(page)?.join("\n")}`);
+    if (info.status !== info.expectedStatus) await describePage(page);
     await page.close();
     expect.soft(problems.splice(0)).toEqual([]);
   },

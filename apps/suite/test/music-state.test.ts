@@ -30,18 +30,26 @@ import {
 } from "../src/apps/music/lib/model";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
+import { SharingProvider } from "../src/apps/music/state/sharing-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 
 const mocks = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  toast: { error: mocks.error },
+  toast: Object.assign(vi.fn(), { error: mocks.error }),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/music/lib/browser/audio", () => ({
   mediaPlaybackState: vi.fn(),
-  createAudioEngine: () => ({ load: vi.fn(), stop: vi.fn(), dispose: vi.fn(), volume: vi.fn() }),
+  mediaPosition: () => {},
+  createAudioEngine: () => ({
+    prepare: vi.fn(),
+    load: vi.fn(),
+    stop: vi.fn(),
+    dispose: vi.fn(),
+    volume: vi.fn(),
+  }),
 }));
 const root = "https://state.test/";
 const owner = { webId: `${root}profile#me`, mode: "demo" as const };
@@ -93,7 +101,13 @@ async function fixture(
     reset: async () => {},
   };
   const view = await mount(
-    h(MusicProvider, { session, children: h(PlayerProvider, { session, children: child }) }),
+    h(MusicProvider, {
+      session,
+      children: h(PlayerProvider, {
+        session,
+        children: h(SharingProvider, { session, children: child }),
+      }),
+    }),
   );
   return { pod, tracks, view };
 }
@@ -177,7 +191,7 @@ it("refetches after a 412, reports the conflict, and refreshes for pod events", 
   await act(async () => music.like(tracks[0] as string, true));
   await settled();
   expect(music.snapshot?.library.tracks[0]?.loved).toBe(false);
-  expect(music.notice).toContain("changed elsewhere");
+  expect(music.notice).toContain("changed somewhere else");
   const dataset = new Store();
   new Track(`${musicRoot(root)}tracks/new.ttl#it`, dataset).stampType().title = "New song";
   await act(async () =>
@@ -280,7 +294,7 @@ it.each([
   expect(writes).toBe(1);
   expect(music.snapshot?.playlists[0]?.tracks).toEqual(tracks);
   expect(listPlaylists(await loadLibrary(pod.fetch, root))[0]?.tracks).toEqual(tracks);
-  expect(music.notice).toContain("Queued song moves and removals were cancelled");
+  expect(music.notice).toContain("other moves and removals in this playlist were not made");
   rejectMove = false;
   await act(async () => {
     void music.edit(music.snapshot?.playlists[0] as MusicPlaylist, { kind: "remove", position: 1 });
@@ -299,8 +313,8 @@ it("rejects positional edits captured while a failed move is still reconciling",
   const { tracks } = await fixture((fetch) => async (input, init) => {
     if (String(input).endsWith("playlists/one.ttl")) {
       if (moving && init?.method === "PUT" && ++writes === 1) return move.promise;
+      // Every read waits, whoever asks first, so that reconciling can't finish unseen.
       if (slowRead && !init?.method) {
-        slowRead = false;
         reading = true;
         await read.promise;
       }
@@ -320,12 +334,14 @@ it("rejects positional edits captured while a failed move is still reconciling",
       to: 1,
     });
   });
+  await vi.waitFor(() => expect(writes).toBe(1));
   slowRead = true;
   await act(async () => move.resolve(new Response(null, { status: 412 })));
   await vi.waitFor(() => expect(reading).toBe(true));
   await act(async () => {
     void music.edit(music.snapshot?.playlists[0] as MusicPlaylist, { kind: "remove", position: 0 });
   });
+  slowRead = false;
   await act(async () => read.resolve());
   await settled();
   expect(writes).toBe(1);
@@ -348,7 +364,7 @@ it("returns a committed playlist and retains it when subsequent GETs fail, then 
   });
   expect(created).toBeDefined();
   expect(music.snapshot?.playlists.find((p) => p.id === created)?.name).toBe("Committed once");
-  expect(music.notice).toContain("refresh Music to retry");
+  expect(music.notice).toContain("couldn’t be loaded");
   expect(mocks.error).not.toHaveBeenCalled();
   await act(async () => music.refresh());
   expect(music.status).toBe("error");
@@ -375,7 +391,7 @@ it("reports a committed like with pending mirror work and repairs it on refresh"
   await act(async () => music.like(tracks[0] as string, true));
   await settled();
   expect(music.snapshot?.library.tracks[0]?.loved).toBe(true);
-  expect(music.notice).toContain("Playlist synchronization is pending");
+  expect(music.notice).toContain("Your Liked songs are saved");
   fail = false;
   await act(async () => music.refresh());
   expect(
@@ -522,8 +538,8 @@ it.each([
   await act(async () => music.refresh());
   mocks.error.mockClear();
   await submitDetails();
-  expect(music.notice).toContain("changed elsewhere");
-  expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("changed elsewhere"));
+  expect(music.notice).toContain("changed somewhere else");
+  expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("changed somewhere else"));
   expect(
     listPlaylists(await loadLibrary(pod.fetch, root))[0]?.[
       field === "Name" ? "name" : "description"
@@ -731,14 +747,22 @@ it("reports duplicate uploads as already in the library and keeps a specific aud
     body: await serializeMusic(doc.dataset),
   });
   await ready();
-  const file = { name: "song.flac", type: "audio/flac", bytes: flac().buffer };
+  const file = {
+    path: "song.flac",
+    type: "audio/flac",
+    read: async () => flac().buffer as ArrayBuffer,
+  };
   race = true;
-  await act(async () => expect(await music.importFile(file)).toBe(false));
-  expect(music.notice).toBe("This song already has an audio file. Its existing file was kept.");
-  expect(mocks.error).toHaveBeenLastCalledWith(music.notice);
+  await act(async () =>
+    expect(await music.addFiles([file])).toMatchObject({
+      added: [],
+      failed: [{ problem: "conflict" }],
+    }),
+  );
   race = false;
   await act(async () =>
-    expect(await music.importFile(file)).toMatchObject({ status: "already-owned" }),
+    expect(await music.addFiles([file])).toMatchObject({ added: [], failed: [], existing: tracks }),
   );
-  expect(music.notice).toBe("Already in your library");
+  expect(music.added).toMatchObject({ total: 1, existing: tracks });
+  expect(music.adding).toBeUndefined();
 });

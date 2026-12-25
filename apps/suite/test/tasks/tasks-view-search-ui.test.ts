@@ -2,7 +2,6 @@
 // 06-tasks §1 "Search tasks", §3 "No tasks match '{q}'" + Clear, §8 `f`; plus the archived
 // projects list with Restore (§5.2) and the productivity view.
 import "./en-gb-reader";
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, click, h, key, mount } from "../drive-ui-dom";
@@ -24,9 +23,8 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 vi.mock("../../src/apps/tasks/state/clock", () => ({ useNow: () => now }));
 let cache: TasksCache;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     inboxUrl: cache.inboxUrl,
     createTask: cache.createTask.bind(cache),
@@ -34,7 +32,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     updateProject: cache.updateProject.bind(cache),
     deleteTask: cache.deleteTask.bind(cache),
     addSection: cache.addSection,
-  }),
+  })),
 }));
 
 import { BoardView } from "../../src/apps/tasks/components/board/board-view";
@@ -268,4 +266,26 @@ it("shows productivity stats from completed tasks", async () => {
   }
   expect(host.textContent).toContain("Days in a row2");
   expect(host.textContent).toContain("1 by this day last week");
+});
+
+// Only "no match" was said; a filter that did match was silent (a11y T5).
+it("says how many tasks the filter shows, once typing pauses", async () => {
+  await cache.createTask(frame.inbox, { title: "Pay rent" });
+  await cache.createTask(frame.inbox, { title: "Pay gas" });
+  await cache.createTask(frame.inbox, { title: "Call plumber" });
+  await mount(app(h(ProjectView, { inbox: true })));
+  await key(document.body, "f");
+  await frames();
+  const pause = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 450)));
+  const said = () => document.querySelector(".tsk-view-search-count")?.textContent;
+  await type("pay");
+  expect(said()).toBe("");
+  await pause();
+  expect(said()).toBe("2 tasks");
+  await type("gas");
+  await pause();
+  expect(said()).toBe("1 task");
+  await type("nothing");
+  await pause();
+  expect(said()).toBe("");
 });

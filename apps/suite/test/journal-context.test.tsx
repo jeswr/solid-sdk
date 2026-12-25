@@ -9,6 +9,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/journal/demo/sample";
 import { openJournalData } from "../src/apps/journal/lib/data/store";
+import { createJournalDrafts } from "../src/apps/journal/lib/drafts";
 import { JournalProvider, useDrafts, useJournal } from "../src/apps/journal/state/journal-context";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -78,10 +79,14 @@ it("initialises, seeds and loads, rechecks on journal and storage-root changes, 
     expect.objectContaining({ container: store.container }),
   );
   const notify = vi.mocked(session.subscribe).mock.calls[0]?.[0];
-  await act(async () => notify?.("https://pod.example/other/file"));
-  expect(store.list).toHaveBeenCalledOnce();
-  await act(async () => notify?.("https://pod.example/journal/change.ttl"));
+  // An empty demo is read, given its samples, and read again.
   expect(store.list).toHaveBeenCalledTimes(2);
+  await act(async () => notify?.("https://pod.example/other/file"));
+  expect(store.list).toHaveBeenCalledTimes(2);
+  await act(async () => notify?.("https://pod.example/journal/change.ttl"));
+  expect(store.list).toHaveBeenCalledTimes(3);
+  // Only what changed is read again.
+  expect(store.list).toHaveBeenLastCalledWith(expect.objectContaining({ onlyChanged: true }));
   // The next reload waits a moment, for changes that come in bursts.
   await act(() => new Promise((done) => setTimeout(done, RELOAD_GAP_MS + 20)));
   vi.mocked(store.list).mockResolvedValueOnce([
@@ -96,7 +101,7 @@ it("initialises, seeds and loads, rechecks on journal and storage-root changes, 
   });
   await act(async () => notify?.(session.storageUrl));
   expect(host.textContent).toBe("0 entries");
-  expect(store.list).toHaveBeenCalledTimes(4);
+  expect(store.list).toHaveBeenCalledTimes(5);
   await act(async () => root.unmount());
   expect(vi.mocked(session.subscribe).mock.results[0]?.value).toHaveBeenCalledOnce();
   root = createRoot(host);
@@ -122,9 +127,9 @@ it("rechecks access after a pending save settles when focus returns mid-save", a
   expect(store.save).toHaveBeenCalledOnce();
   const notify = vi.mocked(session.subscribe).mock.calls[0]?.[0];
   await act(async () => notify?.(session.storageUrl));
-  expect(store.list).toHaveBeenCalledOnce();
-  await act(async () => rejectSave(new Error("offline")));
   expect(store.list).toHaveBeenCalledTimes(2);
+  await act(async () => rejectSave(new Error("offline")));
+  expect(store.list).toHaveBeenCalledTimes(3);
   expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("kept here for retry"));
 });
 it("shows a recoverable setup error and retries", async () => {
@@ -314,24 +319,26 @@ it("doesn't register a journal whose folder check failed", async () => {
   expect(store.register).not.toHaveBeenCalled();
 });
 
-it("shows the listing the demo's sample check read, and reads again when that failed", async () => {
+it("opens a demo journal that has entries without checking for samples", async () => {
+  vi.mocked(store.list).mockResolvedValueOnce([
+    { created: new Date(), url: `${store.container}one.ttl`, etag: '"1"', text: "Words" },
+  ]);
+  await render();
+  expect(host.textContent).toBe("1 entries");
+  expect(ensureSample).not.toHaveBeenCalled();
+  expect(store.list).toHaveBeenCalledOnce();
+});
+
+it("shows what the sample check of an empty demo read, without reading it again", async () => {
   vi.mocked(ensureSample).mockImplementationOnce(async (_, given) => {
     await given.list();
   });
   await render();
   expect(host.textContent).toBe("0 entries");
-  expect(store.list).toHaveBeenCalledOnce();
-  await act(async () => root.unmount());
-  root = createRoot(host);
-  // A shared entry refuses a listing nobody can report it to; the journal reports it itself.
-  vi.mocked(store.list).mockClear();
-  vi.mocked(store.list).mockRejectedValueOnce(new JournalPrivacyError("shared entry"));
-  await render();
-  expect(host.textContent).toBe("0 entries");
-  expect(vi.mocked(store.list).mock.calls).toEqual([[], [{ onPrivacySkip: expect.any(Function) }]]);
+  expect(store.list).toHaveBeenCalledTimes(2);
 });
 
-it("lists a real account's journal once, reporting skipped entries", async () => {
+it("lists a real account's journal once, reporting skipped entries, and adds no samples", async () => {
   const solid = { ...session, mode: "solid" } as PodSession;
   await act(async () =>
     root.render(
@@ -341,7 +348,24 @@ it("lists a real account's journal once, reporting skipped entries", async () =>
     ),
   );
   expect(host.textContent).toBe("0 entries");
-  expect(store.list).toHaveBeenCalledExactlyOnceWith({ onPrivacySkip: expect.any(Function) });
+  expect(ensureSample).not.toHaveBeenCalled();
+  expect(store.list).toHaveBeenCalledExactlyOnceWith({
+    onPrivacySkip: expect.any(Function),
+    onProgress: expect.any(Function),
+  });
+});
+
+it("reads a photo once while the page is open", async () => {
+  vi.mocked(store.photo).mockResolvedValue(new Blob(["photo"]));
+  let photo: ((url: string) => Promise<Blob>) | undefined;
+  function PhotoProbe() {
+    photo = useJournal().photo;
+    return null;
+  }
+  await render(<PhotoProbe />);
+  const url = `${store.container}one.png`;
+  expect(await photo?.(url)).toBe(await photo?.(url));
+  expect(store.photo).toHaveBeenCalledExactlyOnceWith(url);
 });
 
 it("keeps drafts for the open account and refuses them once it is signed out", async () => {
@@ -396,6 +420,45 @@ it("keeps drafts for the open account and refuses them once it is signed out", a
     expect(host.textContent).toBe("Words 1");
   } finally {
     Reflect.deleteProperty(session, "active");
+    localStorage.clear();
+  }
+});
+
+it("offers drafts of another storage only while nobody uses it here", async () => {
+  localStorage.clear();
+  const draft = {
+    id: "one",
+    updated: 0,
+    created: "2026-12-23T18:00:00.000Z",
+    title: "",
+    text: "Words",
+    tags: [],
+    location: "",
+    weather: "",
+    images: [],
+  };
+  const earlier = "https://earlier.example/";
+  createJournalDrafts(() => localStorage, { ...session, storageUrl: earlier }).put(draft);
+  const account = { id: "one", webId: session.webId, name: "Alice", kind: "demo" };
+  const here = { ...account, storageUrl: session.storageUrl };
+  const signedIn = (...accounts: object[]) =>
+    localStorage.setItem("suite.accounts.v1", JSON.stringify({ accounts, activeId: "one" }));
+  function StrandedProbe() {
+    return <p>{useJournal().drafts.getStranded().length} left behind</p>;
+  }
+  try {
+    // Also in a browser that doesn't list its accounts.
+    for (const list of [() => {}, () => signedIn(here)]) {
+      list();
+      await render(<StrandedProbe />);
+      expect(host.textContent).toBe("1 left behind");
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+    signedIn(here, { ...account, id: "two", storageUrl: earlier });
+    await render(<StrandedProbe />);
+    expect(host.textContent).toBe("0 left behind");
+  } finally {
     localStorage.clear();
   }
 });

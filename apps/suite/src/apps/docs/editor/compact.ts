@@ -6,10 +6,17 @@ import { mapConcurrent } from "../../../lib/parallel";
 import { type DriveClient, DriveError } from "../../drive/lib/client/client";
 import { assertUpdateIdentities } from "../lib/model/update-store";
 
+/** An ETag the server checks a change against. A weak one, or none, never holds anything still. */
+const strong = (etag: string | null | undefined): etag is string =>
+  !!etag && !etag.startsWith("W/");
+const sameBytes = (one: Uint8Array | null, other: Uint8Array) =>
+  one?.length === other.length && one.every((byte, index) => byte === other[index]);
+
 /**
  * Fold immutable Yjs updates before Drive has to copy and verify each one.
  * Preserve pending CRDT structs with mergeUpdates (rather than re-encoding a Doc).
- * A verified, durable merged update precedes every conditional source deletion.
+ * A verified, durable merged update precedes every source deletion. Where the server can't hold a
+ * version still (a weak ETag, or none), both are read again right before it and compared.
  * Concurrent appends are outside this snapshot and remain in the log.
  */
 export async function compactDocumentLog(
@@ -27,12 +34,8 @@ export async function compactDocumentLog(
     container,
     fetch: async (input, init) => {
       const response = await http(input, init);
-      if (response.ok) {
-        const etag = response.headers.get("etag");
-        if (!etag || etag.startsWith("W/"))
-          throw new DriveError("missing-validator", 409, String(input));
-        versions.set(String(input), etag);
-      }
+      const etag = response.headers.get("etag");
+      if (response.ok && strong(etag)) versions.set(String(input), etag);
       return response;
     },
   });
@@ -41,7 +44,7 @@ export async function compactDocumentLog(
     async ({ url }) => {
       const update = await store.readUpdate(url);
       if (!update) throw new DriveError("not-found", 404, url);
-      return { url, etag: versions.get(url) as string, update };
+      return { url, etag: versions.get(url), update };
     },
     64,
   );
@@ -54,7 +57,7 @@ export async function compactDocumentLog(
     return;
   }
   const destination = `${container}${Date.now()}-${crypto.randomUUID()}`;
-  const { etag } = await client.write(
+  await client.write(
     destination,
     new Blob([new Uint8Array(merged)]),
     {
@@ -63,23 +66,28 @@ export async function compactDocumentLog(
     },
     { kind: "protect-ancestors" },
   );
-  if (!etag || etag.startsWith("W/")) throw new DriveError("missing-validator", 409, destination);
-  const copy = await store.readUpdate(destination);
-  if (
-    !copy ||
-    copy.length !== merged.length ||
-    !copy.every((byte, index) => byte === merged[index])
-  )
+  if (!sameBytes(await store.readUpdate(destination), merged))
     throw new DriveError("conflict", 409, destination);
+  const etag = versions.get(destination);
+  const verify = async () => {
+    if (!etag) {
+      if (!sameBytes(await store.readUpdate(destination), merged))
+        throw new DriveError("conflict", 412, destination);
+      return;
+    }
+    const verified = await http(destination, { method: "HEAD", headers: { "if-match": etag } });
+    if (!verified.ok || verified.headers.get("etag") !== etag)
+      throw new DriveError("conflict", 412, destination);
+  };
   await mapConcurrent(
     stored,
     async (source) => {
-      const verified = await http(destination, { method: "HEAD", headers: { "if-match": etag } });
-      if (!verified.ok || verified.headers.get("etag") !== etag)
-        throw new DriveError("conflict", 412, destination);
+      await verify();
+      if (!source.etag && !sameBytes(await store.readUpdate(source.url), source.update))
+        throw new DriveError("conflict", 412, source.url);
       const removed = await http(source.url, {
         method: "DELETE",
-        headers: { "if-match": source.etag },
+        ...(source.etag ? { headers: { "if-match": source.etag } } : {}),
       });
       if (!removed.ok) throw new DriveError("conflict", removed.status, source.url);
     },

@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
 vi.mock("../src/shell/groups/client", () => ({
-  groupDirectory: async () => ({ list: mocks.groups }),
+  groupDirectory: async () => ({
+    listing: async () => ({ groups: await mocks.groups(), unreadable: [] }),
+  }),
 }));
 vi.mock("@jeswr/suite-ui", () => ({
   toast: { success: mocks.success, error: mocks.error, info: mocks.info },
@@ -29,7 +31,11 @@ vi.mock("../src/apps/home/lib/permissions", async (original) => ({
   resolveClientName: mocks.client,
 }));
 
-import { PartialRevokeError, RestoreConflictError } from "../src/apps/home/lib/permissions";
+import {
+  PartialRevokeError,
+  ProfileNotKeptError,
+  RestoreConflictError,
+} from "../src/apps/home/lib/permissions";
 import { type PermissionsBinding, usePermissions } from "../src/apps/home/state/permissions";
 
 const ROOT = "https://pod.test/";
@@ -245,6 +251,50 @@ it("makePrivate leaves the groups folder public, says so, and no switch can take
   );
 });
 
+it("leaves the profile readable, says so, and closes it only by its own line", async () => {
+  const grant = (key: string, url: string) => ({
+    ...(bob.lines[0] as (typeof bob.lines)[0]),
+    key,
+    resources: [
+      {
+        ...(bob.lines[0]?.resources[0] as (typeof bob.lines)[0]["resources"][0]),
+        url,
+        source: `${url}.acl`,
+        subject: { kind: "public" as const },
+      },
+    ],
+  });
+  const profile = grant("profile", `${ROOT}profile`);
+  const open: AgentRow = {
+    key: "public",
+    id: "public",
+    kind: "public",
+    lines: [grant("work", `${ROOT}drive/Work/`), profile],
+  };
+  mocks.load.mockResolvedValue({ ...snapshot, rows: [open] });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValue(pending.promise);
+  await act(() => binding.revoke("makePrivate"));
+  const resources = (call: number) =>
+    mocks.apply.mock.calls[call]?.[0].changes.map(({ resource }: { resource: string }) => resource);
+  expect(resources(0)).toEqual([`${ROOT}drive/Work/`]);
+  expect(binding.rows).toEqual([{ ...open, lines: [profile] }]);
+  expect(mocks.success).toHaveBeenCalledWith(
+    "Other public and signed-in access removed",
+    expect.objectContaining({ description: expect.stringContaining("profile stays public") }),
+  );
+  await act(() => binding.revoke(profile));
+  expect(resources(1)).toEqual([`${ROOT}profile`]);
+  expect(mocks.success.mock.lastCall?.[1].description).toBeUndefined();
+  mocks.apply.mockRejectedValueOnce(new ProfileNotKeptError());
+  await act(() => binding.revoke("makePrivate"));
+  expect(mocks.error).toHaveBeenCalledWith(
+    "Nothing was changed, because your profile couldn't be kept public.",
+    expect.anything(),
+  );
+});
+
 it("checks the rest of a large pod on request, and as far again on later checks", async () => {
   mocks.load.mockResolvedValue({ ...snapshot, truncated: true, unchecked: [`${ROOT}docs/a`] });
   await mount(h(Probe));
@@ -257,7 +307,7 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   await act(() => {
     checking = binding.checkRest();
   });
-  expect(binding.checking).toBe(true);
+  expect(binding).toMatchObject({ checking: true, thorough: true });
   await act(async () => {
     pending.resolve(snapshot);
     await checking;
@@ -267,6 +317,50 @@ it("checks the rest of a large pod on request, and as far again on later checks"
   for (const [options] of mocks.load.mock.calls.slice(1)) {
     expect(options.maxDepth).toBeGreaterThan(first.maxDepth);
     expect(options.maxRequests).toBeGreaterThan(1024);
+  }
+});
+
+it("lets a check of the whole pod that nobody asked for finish, however much changes meanwhile", async () => {
+  mocks.load.mockResolvedValue({ ...snapshot, truncated: true });
+  await mount(h(Probe));
+  const pending = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(pending.promise);
+  vi.useFakeTimers();
+  await act(() => {
+    void binding.checkRest(true);
+  });
+  const { signal, maxDepth } = mocks.load.mock.lastCall?.[0] ?? {};
+  const change = async () => {
+    for (const listener of listeners) listener(`${ROOT}drive/file`);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+  };
+  for (let i = 0; i < 3; i++) await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  expect(signal.aborted).toBe(false);
+  mocks.load.mockResolvedValue(snapshot);
+  await act(async () => pending.resolve(snapshot));
+  expect(binding).toMatchObject({ checking: false, truncated: false, thorough: true });
+  // What changed is checked once, after a pause, and as far.
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  await change();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(mocks.load).toHaveBeenCalledTimes(3);
+  expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  // On a connection that asks for little, it goes that far only when the person asks.
+  Object.defineProperty(navigator, "connection", {
+    value: { saveData: true },
+    configurable: true,
+  });
+  try {
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBeLessThan(maxDepth);
+    expect(binding.thorough).toBe(false);
+    await act(() => binding.checkRest());
+    await act(() => binding.refresh());
+    expect(mocks.load.mock.lastCall?.[0].maxDepth).toBe(maxDepth);
+  } finally {
+    Reflect.deleteProperty(navigator, "connection");
   }
 });
 

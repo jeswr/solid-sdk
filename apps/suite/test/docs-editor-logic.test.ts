@@ -60,6 +60,15 @@ describe("Docs editor decisions", () => {
       }
     }
   });
+  it("says that a refused change is kept here, and still says so when the device is offline", () => {
+    expect(saveStatus("failed", "saved", true, 0, 0, false, true)).toBe(
+      "Not saved. Kept on this device",
+    );
+    expect(saveStatus("failed", "saving", true, 0, 0, false, true)).toBe("Saving on this device…");
+    expect(saveStatus("failed", "saved", false, 0, 0, false, true)).toBe(
+      "Offline. Saved on this device",
+    );
+  });
   it("filters slash commands and requires a valid boundary", () => {
     expect(filterSlash(" TAB ")).toEqual(["Table", "Table of contents"]);
     expect(filterSlash("")).toEqual(slashItems);

@@ -11,6 +11,7 @@ import {
   type AccessModesSnapshot,
   addGrant,
   isGrantableTarget,
+  isRoleError,
   isSealed,
   isSecuring,
   readAccessModes,
@@ -37,6 +38,21 @@ export interface SharedGroup {
   name: string;
   members: string[];
   family: boolean;
+}
+/** A document in the groups folder that can't be used as a group, and why. */
+export interface UnreadableGroup {
+  id: string;
+  /**
+   * The name it gives itself, when it could be read. Its access may differ from the other groups',
+   * so someone else may have written it.
+   */
+  name?: string;
+  /** `access`: who can open or change it isn't what a group needs. `content`: it isn't readable. */
+  reason: "access" | "content";
+}
+export interface GroupListing {
+  groups: SharedGroup[];
+  unreadable: UnreadableGroup[];
 }
 export interface GroupSession {
   storage: StorageClient;
@@ -128,8 +144,10 @@ export const GROUP_TARGET =
 export const NOTICE_LIMIT = 2000;
 /** The private settings document is read with this byte cap (C-24); larger settings fail closed. */
 export const SETTINGS_MAX_BYTES = 4 * 1024 * 1024;
-/** Resources recorded as following collections; access past this is given but not recorded. */
+/** Resources recorded as following collections; past this, `extend` gives no more access. */
 export const FOLLOWED_LIMIT = 10_000;
+export const FOLLOWED_FULL =
+  "Too many shared items are being kept track of, so these weren't opened to the group. Stop sharing a collection you no longer need, then try again.";
 /** Resources `retract` works on at once: each takes several requests in turn. */
 const RETRACT_CONCURRENCY = 4;
 /** Unverified documents read for the owner's preview, per folder. */
@@ -174,6 +192,16 @@ function nameOf(value: string) {
 function missing(error: unknown) {
   return error instanceof StorageError && error.code === "not-found";
 }
+/**
+ * Whether a failed read says something about that one document. A lost connection, a session that
+ * ended or a busy server says nothing about it.
+ */
+function broken(error: unknown): boolean {
+  if (!(error instanceof StorageError)) return false;
+  return !error.retryable && error.code !== "network" && error.code !== "unauthenticated";
+}
+const unusable = ({ reason }: UnreadableGroup) =>
+  new Error(reason === "access" ? GROUP_UNSAFE : "A shareable group is unreadable");
 const auxiliary = (url: string) => /\.(acl|acr|meta)$/.test(url);
 type Verdict = (snapshot: AccessModesSnapshot, webId: string) => boolean;
 function check(result: SetGrantsResult) {
@@ -739,29 +767,88 @@ export class GroupDirectory {
       });
     return current.data;
   }
-  async list(): Promise<SharedGroup[]> {
+  /**
+   * Every group that can be used, and those that can't be: one odd document never hides the rest.
+   * What is wrong with the folder or the settings as a whole, a lost connection and a refused
+   * request still fail the listing.
+   */
+  async listing(): Promise<GroupListing> {
     const settings = await this.settings();
     const groups: SharedGroup[] = [];
-    if (!(await this.exists(this.container))) return [];
+    const unreadable: UnreadableGroup[] = [];
+    if (!(await this.exists(this.container))) return { groups, unreadable };
     for await (const entry of this.session.storage.listAll(this.container)) {
       if (entry.kind !== "resource" || !entry.url.endsWith(".ttl")) continue;
-      if (groups.length >= 500) throw new Error("Too many groups to list safely");
+      const found = groups.length + unreadable.length;
+      if (found >= 500) throw new Error("Too many groups to list safely");
       const id = `${entry.url}#this`;
       // An empty, not yet provisioned folder lists nothing; any group needs a sealed, safe folder.
-      if (!groups.length) await this.assertFolder("groups");
-      if (!(await this.inherits(this.document(id), this.container, publicReadModes)))
-        throw new Error(GROUP_UNSAFE);
-      const read = await this.session.storage.readRdf(entry.url);
-      const data = parseGroup(entry.url, read.dataset);
-      if (!data) throw new Error("A shareable group is unreadable");
-      groups.push({
-        id,
-        name: data.name,
-        members: (data.members ?? []).map(memberWebId),
-        family: settings.data.family === id,
+      if (!found) await this.assertFolder("groups");
+      let document: string;
+      try {
+        document = this.document(id);
+      } catch {
+        // No group has such an address, so what is there is neither read nor trusted.
+        unreadable.push({ id, reason: "content" });
+        continue;
+      }
+      const safe = await this.inherits(document, this.container, publicReadModes).catch((error) => {
+        // Rules of its own that can't be understood are not the folder's.
+        if (isRoleError(error)) return false;
+        throw error;
       });
+      const group = await this.readGroup(document);
+      if (safe && group?.members)
+        groups.push({
+          id,
+          name: group.name,
+          members: group.members,
+          family: settings.data.family === id,
+        });
+      // Named, but never listed as a group: nothing may be shared with it.
+      else
+        unreadable.push({
+          id,
+          reason: safe ? "content" : "access",
+          ...(group ? { name: group.name } : {}),
+        });
     }
-    return groups.sort((a, b) => a.name.localeCompare(b.name));
+    return { groups: groups.sort((a, b) => a.name.localeCompare(b.name)), unreadable };
+  }
+  /** A listed document's group: null when it holds none, no `members` when one isn't a person. */
+  private async readGroup(url: string): Promise<{ name: string; members?: string[] } | null> {
+    let read: Awaited<ReturnType<StorageClient["readRdf"]>>;
+    try {
+      read = await this.session.storage.readRdf(url);
+    } catch (error) {
+      if (broken(error)) return null;
+      throw error;
+    }
+    let name: string | undefined;
+    try {
+      const data = parseGroup(url, read.dataset);
+      if (!data) return null;
+      name = data.name;
+      return { name, members: (data.members ?? []).map(memberWebId) };
+    } catch {
+      return name === undefined ? null : { name };
+    }
+  }
+  /** Every group, or an error when any of them can't be used. */
+  async list(): Promise<SharedGroup[]> {
+    const { groups, unreadable } = await this.listing();
+    const [first] = unreadable;
+    if (first) throw unusable(first);
+    return groups;
+  }
+  /** One group to act on, whatever is wrong with the others. */
+  private async usable(id: string): Promise<SharedGroup> {
+    const { groups, unreadable } = await this.listing();
+    const odd = unreadable.find((group) => group.id === id);
+    if (odd) throw unusable(odd);
+    const group = groups.find((group) => group.id === id);
+    if (!group) throw new Error("Group not found");
+    return group;
   }
   create(name: string, members: readonly string[] = []) {
     const label = nameOf(name);
@@ -922,8 +1009,7 @@ export class GroupDirectory {
   notifyOnce(id: string, target: string, summary: string) {
     this.document(id);
     return this.serial(async () => {
-      const group = (await this.list()).find((group) => group.id === id);
-      if (!group) throw new Error("Group not found");
+      const group = await this.usable(id);
       const results: NotifyResult[] = [];
       for (const member of group.members.filter((member) => member !== this.session.webId)) {
         const key = JSON.stringify([id, member, target]);
@@ -966,7 +1052,7 @@ export class GroupDirectory {
     const target = resources[0];
     if (!target) throw new Error("Choose a resource to share");
     for (const url of resources) this.target(url);
-    if (!(await this.list()).some((group) => group.id === id)) throw new Error("Group not found");
+    await this.usable(id);
     // Access given here is the owner's own choice: it no longer follows a collection.
     await this.serial(async () => {
       const { extended } = (await this.settings()).data;
@@ -996,6 +1082,8 @@ export class GroupDirectory {
    * `within` is the application space (e.g. the Photos library) that must contain the source
    * and every resource, so a collection never extends access outside its own space. The access
    * given is recorded for `retract`; access a group already had is the owner's and is not.
+   * At `FOLLOWED_LIMIT` the records of deleted groups and collections are dropped first. If that
+   * is not enough nothing is given (`FOLLOWED_FULL`): access never goes without its record.
    */
   async extend(
     source: string,
@@ -1014,11 +1102,13 @@ export class GroupDirectory {
     const targets = [...new Set(resources)].map(inside);
     const held = new Set(await this.holders(source));
     if (!held.size || !targets.length) return [];
-    const granted = (await this.list()).map((group) => group.id).filter((group) => held.has(group));
+    const granted = (await this.listing()).groups
+      .map((group) => group.id)
+      .filter((group) => held.has(group));
     const already = new Map<string, string[]>();
     for (const url of targets) already.set(url, await this.holders(url));
     await this.serial(async () => {
-      const recorded = Object.entries((await this.settings()).data.extended);
+      let recorded = Object.entries((await this.settings()).data.extended);
       const follows = (id: string, url: string) =>
         recorded.some(([key, urls]) => receipt(key)[0] === id && urls.includes(url));
       const added = granted.flatMap((id) => {
@@ -1030,12 +1120,16 @@ export class GroupDirectory {
           )
           .map((url) => ({ key, url }));
       });
-      const room = FOLLOWED_LIMIT - recorded.reduce((sum, [, urls]) => sum + urls.length, 0);
-      const kept = added.slice(0, Math.max(0, room));
+      const full = () =>
+        recorded.reduce((sum, [, urls]) => sum + urls.length, added.length) > FOLLOWED_LIMIT;
+      const gone = added.length && full() ? await this.goneKeys(recorded) : new Set<string>();
+      recorded = recorded.filter(([key]) => !gone.has(key));
+      if (added.length && full()) throw new Error(FOLLOWED_FULL);
       // Recorded before it is given, so a grant is never left without its record.
-      if (kept.length)
+      if (added.length)
         await this.updateSettings((data) => {
-          for (const { key, url } of kept)
+          unfollow(data, (key) => gone.has(key));
+          for (const { key, url } of added)
             data.extended[key] = [...(data.extended[key] ?? []), url];
         });
     });
@@ -1049,6 +1143,38 @@ export class GroupDirectory {
           ),
         );
     return granted;
+  }
+  /** The records whose group or collection no longer exists. Unreadable is not gone. */
+  private async goneKeys(recorded: readonly [string, string[]][]): Promise<Set<string>> {
+    const groups = new Set((await this.list()).map((group) => group.id));
+    const there = new Map<string, Promise<boolean>>();
+    const gone = new Set<string>();
+    for (const [key] of recorded) {
+      const [group, collection] = receipt(key);
+      if (typeof group !== "string" || typeof collection !== "string" || !groups.has(group)) {
+        gone.add(key);
+        continue;
+      }
+      const exists = there.get(collection) ?? this.exists(collection).catch(() => true);
+      there.set(collection, exists);
+      if (!(await exists)) gone.add(key);
+    }
+    return gone;
+  }
+  /**
+   * Drop the records of access that an application has itself confirmed to be gone. It changes no
+   * access; `retract` is for access that is still there.
+   */
+  forget(match: (group: string, url: string) => boolean): Promise<void> {
+    return this.serial(async () => {
+      const matches = (key: string, url: string) => {
+        const group = receipt(key)[0];
+        return typeof group === "string" && match(group, url);
+      };
+      const { extended } = (await this.settings()).data;
+      if (Object.entries(extended).some(([key, urls]) => urls.some((url) => matches(key, url))))
+        await this.updateSettings((data) => unfollow(data, matches));
+    });
   }
   /** The groups with access to `url`, inherited access included. */
   async holders(url: string): Promise<string[]> {

@@ -5,6 +5,7 @@
 "use client";
 
 /** Shared shell account adapter for web and native app sessions. */
+import type { GrantResourceOptions } from "@jeswr/pod-auth";
 import {
   createContext,
   type ReactNode,
@@ -23,6 +24,7 @@ import { accountFetch } from "./account-fetch";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
+import { noteChange } from "./pod-changes";
 import { forgetPodDescription, sharePodDescription } from "./pod-client";
 import { revalidated } from "./revalidate";
 import type { PodSession, SessionState } from "./types";
@@ -151,7 +153,12 @@ export function ShellPodSessionProvider({
       return response;
     };
     sharePodDescription(fetch, account);
-    const subscribe = (listener: (url: string) => void) => {
+    const subscribe = (tell: (url: string) => void) => {
+      // Who has access may have changed too, and nothing would ask again later.
+      const listener = (url: string) => {
+        noteChange();
+        tell(url);
+      };
       const onChange = (url: string) => {
         if (usable()) listener(url);
       };
@@ -197,6 +204,7 @@ export function ShellPodSessionProvider({
       return {
         ...common,
         mode: "demo",
+        made: getDemoPod,
         reset: async () => {
           if (usable()) {
             await resetDemoPod();
@@ -212,10 +220,10 @@ export function ShellPodSessionProvider({
         disconnect: () => latest.current.signOut(account.id),
       };
     const grantResource = canGrant
-      ? async (url: string) => {
+      ? async (url: string, options?: GrantResourceOptions) => {
           const grant = latest.current.grantResource;
           if (!usable() || !grant) throw new Error("Sign in to continue");
-          return grant(url);
+          return options ? grant(url, options) : grant(url);
         }
       : undefined;
     return {

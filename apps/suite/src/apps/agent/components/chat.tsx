@@ -32,12 +32,23 @@ import {
 } from "react";
 import { proposalSentence } from "../lib/approval-details";
 import {
+  againFiles,
+  type DraftFile,
+  draftFile,
+  type FileRefused,
+  MAX_FILES,
+  messageWords,
+  names,
+  storedAt,
+} from "../lib/attachments";
+import {
   asChange,
   chatWork,
   dropChatWork,
   focusNew,
   openChatWork,
   type PendingTurn,
+  refusedFor,
   takenBack,
   turnTime,
   withoutChange,
@@ -50,9 +61,12 @@ import {
   isSameMessage,
   knownThread,
   newConversation,
+  progressPollDelay,
   readConversationList,
   readThread,
+  releaseFile,
   TURN_TEXT_LIMIT,
+  tidyConversation,
 } from "../lib/conversation";
 import { deviceState, readMarkerKey, saveDeviceState } from "../lib/device-state";
 import { formatWhen } from "../lib/format";
@@ -67,7 +81,7 @@ import {
 import { replyRequest } from "../lib/inbox";
 import { type KeptMemory, memoryRequests, readMemories, readMemoryRequests } from "../lib/memory";
 import { resourceSlug } from "../lib/paths";
-import { loadedRecords, readAccounts, readInboxes } from "../lib/readers";
+import { loadedRecords, readAccounts, readInboxes, readProgress } from "../lib/readers";
 import { RESTART_STEPS, SETUP_STEPS } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
 import { useRequestRecords } from "../lib/use-requests";
@@ -76,11 +90,14 @@ import { AgentControl } from "./agent-control";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 import { useOutlook } from "./approved-note";
 import { Composer } from "./chat-composer";
+import { DraftFiles } from "./chat-files";
 import { ConversationList } from "./chat-list";
 import { Thread, type ThreadRequests } from "./chat-thread";
 import { useMemoryDecisions } from "./memories";
+import { redrawPicture } from "./redraw-picture";
 import { SetupSteps } from "./setup-steps";
 import { useDaemonStatus } from "./status-pill";
+import { useFileDrop } from "./use-file-drop";
 import "./chat.css";
 
 const STARTERS = [
@@ -145,7 +162,11 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const link = message ? `about ${message}` : question ? `q ${question}` : undefined;
   // What is typed or not saved yet outlives this screen, so it is held outside it.
   const [work] = useState(() => chatWork(session, id, link));
-  const { text, about, pending, saved } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  const { text, about, files, pending, saved } = useSyncExternalStore(
+    work.subscribe,
+    work.get,
+    work.get,
+  );
   const setText = (words: string) => work.set({ text: words });
   const [stopRequest, setStopRequest] = useState(0);
   const [markers, setMarkers] = useState<Record<string, number>>({});
@@ -316,26 +337,75 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           () => new Date(turn.at),
           turn.about ? [turn.about.id] : [],
           tried,
+          turn.files,
         );
         if (!id) openChatWork(session, work, slug);
         work.set((current) => ({
           saved: [...current.saved, record],
           pending: current.pending.filter(({ key }) => key !== turn.key),
         }));
-      } catch {
+      } catch (error) {
+        const refused = refusedFor(error);
         work.set((current) => ({
           pending: current.pending.map((row) =>
-            row.key === turn.key ? { ...row, from: tried.from, failed: true } : row,
+            row.key === turn.key ? { ...row, from: tried.from, failed: true, refused } : row,
           ),
         }));
         // It may have been saved although no answer came back.
         if (id && mounted.current) reload();
       }
     });
+  const removeFile = (file: DraftFile) => {
+    work.set((current) => ({ files: current.files.filter(({ key }) => key !== file.key) }));
+    composer.current?.focus();
+    if (!storedAt(file)) return;
+    // An earlier try had sent it already, so it is taken out of the pod too.
+    void work.queue(async () => {
+      const { files: others, pending: unsaved, saved: sent } = work.get();
+      const slug = work.slug;
+      if (!slug || [...others, ...unsaved.flatMap((turn) => turn.files ?? [])].includes(file))
+        return;
+      try {
+        await releaseFile(client, slug, file);
+        if (id || others.length || unsaved.length || sent.length) return;
+        // Nothing is left of a first message: neither is its conversation.
+        work.slug = undefined;
+        await tidyConversation(client, client.paths.resolveSlug("conversations", slug));
+      } catch {
+        // It stays until the conversation is deleted.
+      }
+    });
+  };
+  const [preparing, setPreparing] = useState(0);
+  const addFiles = async (chosen: File[]) => {
+    if (!chosen.length) return;
+    composer.current?.focus();
+    // More than can be sent are not worth opening, and the first ones are enough to say so.
+    const room = Math.max(0, MAX_FILES - work.get().files.length - preparing);
+    if (chosen.length > room) toast.error(`A message can bring ${MAX_FILES} files.`);
+    const taken = chosen.slice(0, room);
+    setPreparing((count) => count + taken.length);
+    for (const file of taken) {
+      try {
+        const ready = await draftFile(file, redrawPicture);
+        work.set((current) => ({ files: [...current.files, ready] }));
+      } catch (error) {
+        toast.error((error as FileRefused).message);
+      }
+      setPreparing((count) => count - 1);
+    }
+  };
+  const drop = useFileDrop((dropped) => void addFiles(dropped));
   const send = (words = text) => {
-    if (!words.trim() || words.length > TURN_TEXT_LIMIT) return;
     // A suggestion is sent as it is. Anything typed stays in the box.
     const typed = words === text;
+    const brings = typed ? files : [];
+    if ((!words.trim() && !brings.length) || words.length > TURN_TEXT_LIMIT) return;
+    if (brings.length && /^\s*\/remember\b/i.test(words)) {
+      toast.error("Your agent remembers words only. Remove the files to send this.");
+      return;
+    }
+    if (typed && (preparing > 0 || brings.length > MAX_FILES)) return;
     if (words.trim().toLowerCase() === "/stop") {
       setText("");
       setStopRequest((count) => count + 1);
@@ -347,10 +417,11 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
       at: turnTime(work.get()),
       failed: false,
       about: typed ? about : undefined,
+      files: brings.length ? brings : undefined,
     };
     work.set((current) => ({
       pending: [...current.pending, turn],
-      ...(typed ? { text: "", about: undefined } : {}),
+      ...(typed ? { text: "", about: undefined, files: [] } : {}),
     }));
     composer.current?.focus();
     void save(turn);
@@ -432,15 +503,27 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     };
   }, [proposals, progress, lookup, records.reload, outlook, accounts, deciding, decide, work]);
 
-  const takeBack = ({ text: words, about: request }: Pick<PendingTurn, "text" | "about">) => {
-    work.set((current) => takenBack(current, words, request));
+  const takeBack = ({
+    text: words,
+    about: request,
+    files: brought,
+  }: Pick<PendingTurn, "text" | "about" | "files">) => {
+    work.set((current) => takenBack(current, words, request, brought));
     composer.current?.focus();
   };
   // "Change: make it shorter" stays about the draft that it was about. When that can't be read,
   // the words come back alone, so that they never change another draft.
-  const again = ({ text: words, refersToProposal: [ref] }: ConversationTurn) => {
+  const again = (turn: ConversationTurn) => {
+    const {
+      text: words,
+      refersToProposal: [ref],
+    } = turn;
     const request = ref ? requests.find(ref)?.proposal : undefined;
-    takeBack({ text: ref && !request ? withoutChange(words) : words, about: request });
+    takeBack({
+      text: ref && !request ? withoutChange(words) : words,
+      about: request,
+      files: againFiles(turn),
+    });
   };
   const discard = (turn: PendingTurn) => {
     work.set((current) => ({
@@ -455,6 +538,35 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     if (sent) again(sent);
   };
   const waiting = latest?.role === "owner" && unsent.length === 0;
+  const expecting = waiting && status.state === "running" ? latest.id : undefined;
+  const progressKey = expecting ? client.paths.progress : `${client.paths.progress}#none`;
+  const telling = useAgentQuery(
+    progressKey,
+    (c) => (expecting ? readProgress(c) : Promise.resolve(undefined)),
+    100,
+  );
+  const says = telling.status !== "ready" || telling.data !== null;
+  useBackoffPoll(
+    expecting,
+    () => invalidate(progressKey, true),
+    (attempt) => progressPollDelay(attempt, says),
+  );
+  const told =
+    telling.status === "ready" && telling.data?.answering === expecting
+      ? (telling.data ?? undefined)
+      : undefined;
+  // It ends when the answer is there to read. Until that has been read, what was shown stays.
+  const [last, setLast] = useState(told);
+  if (told && told !== last) setLast(told);
+  const doing = told ?? (last?.answering === expecting ? last : undefined);
+  const ended = telling.status === "ready" && !told && doing !== undefined;
+  useEffect(() => {
+    if (!ended) return;
+    invalidate(threadKey, true);
+    // A try that failed ends in the same way, without an answer.
+    const timer = setTimeout(() => setLast(undefined), 10_000);
+    return () => clearTimeout(timer);
+  }, [ended, invalidate, threadKey]);
   const stopped = status.state === "stopped";
   const quiet = stopped || status.state === "paused";
   let notice: ReactNode = null;
@@ -477,6 +589,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
   const gone = id !== undefined && thread.status === "ready" && !thread.failed && !loaded?.length;
   /** What was written here and is in no conversation. */
   const left = [...unsent.map((turn) => turn.text), text].filter((words) => words.trim());
+  // Files of its own messages went with it.
+  const leftFiles: DraftFile[] = [...unsent.flatMap((turn) => turn.files ?? []), ...files].filter(
+    ({ blob }) => blob,
+  );
   const started = !gone && (turns.length > 0 || unsent.length > 0);
   const composing =
     id !== undefined || question !== "" || ["new", "about"].some((name) => params.has(name));
@@ -484,7 +600,10 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
     conversations.status === "ready" &&
     loadedRecords(conversations.data).find((row) => row.id === threadKey)?.title;
   const title = id
-    ? named || conversationTitle(turns[0]?.text ?? unsent[0]?.text)
+    ? named ||
+      conversationTitle(
+        turns[0] ? messageWords(turns[0]) : unsent[0]?.text || names(unsent[0]?.files ?? []),
+      )
     : "New conversation";
   const subtitle = {
     running: status.demo ? "Demo agent: fixed rules, not AI" : "Running",
@@ -509,7 +628,12 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           router.replace("/agent/chat");
         }}
       />
-      <div className="agent-chat-main">
+      <div className="agent-chat-main" {...drop.area}>
+        {drop.over && (
+          <p className="agent-drop" aria-hidden="true">
+            Drop to add to your message
+          </p>
+        )}
         <header className="agent-chat-header">
           <TooltipProvider>
             <Tooltip>
@@ -572,13 +696,17 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
           <div className="agent-chat-scroller agent-chat-welcome">
             <h3>There is nothing here</h3>
             <p>This conversation has no messages. It may have been deleted.</p>
-            {left.length > 0 && <p>What you were writing is kept for a new conversation.</p>}
+            {left.length + leftFiles.length > 0 && (
+              <p>What you were writing is kept for a new conversation.</p>
+            )}
             <Button
               variant="outline"
               onClick={() => {
                 const next = chatWork(session, undefined);
                 if (left.length)
                   next.set({ text: left.concat(next.get().text).join("\n\n").trim() });
+                if (leftFiles.length)
+                  next.set(({ files: waiting }) => ({ files: [...leftFiles, ...waiting] }));
                 dropChatWork(session, id);
                 router.push("/agent/chat?new=1");
               }}
@@ -593,9 +721,11 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             pending={unsent}
             requests={{ ...requests, memories, busy: deciding || remember.busy }}
             session={session}
+            client={client}
             now={now}
             at={params.get("at") ?? undefined}
-            waiting={waiting && status.state === "running"}
+            waiting={expecting !== undefined}
+            progress={doing}
             notice={notice}
             retry={(turn) => {
               work.set((current) => ({
@@ -640,6 +770,12 @@ function Chat({ id, move }: { id?: string | undefined; move(slug: string): void 
             send={() => send()}
             recall={recall}
             stop={() => setStopRequest((count) => count + 1)}
+            count={files.length}
+            busy={preparing > 0}
+            add={(chosen) => void addFiles(chosen)}
+            files={
+              <DraftFiles client={client} files={files} preparing={preparing} remove={removeFile} />
+            }
           />
         )}
       </div>

@@ -6,82 +6,9 @@ import { buildAlbum, buildPhoto } from "@jeswr/solid-photos";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import type { Quad } from "@rdfjs/types";
 import { Writer } from "n3";
+import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { scenes } from "../../test/photos-scenes";
 import { seedDemoSession } from "../demo-session";
-
-// AUTHORED-BY Codex GPT-6.1-Sol
-/** One existing WebP's VP8 keyframe muxed into a two-second WebM; no binary fixture or codec dependency. */
-function tinyVideo(): Buffer {
-  const element = (id: number[], payload: Buffer) => {
-    let width = 1;
-    while (payload.length >= 2 ** (7 * width) - 1) width++;
-    const size = Buffer.alloc(width);
-    let remaining = payload.length;
-    for (let index = width - 1; index >= 0; index--) {
-      size[index] = remaining & 255;
-      remaining = Math.floor(remaining / 256);
-    }
-    size[0] = (size[0] ?? 0) | (1 << (8 - width));
-    return Buffer.concat([Buffer.from(id), size, payload]);
-  };
-  const uint = (id: number[], value: number) => {
-    const bytes = Buffer.alloc(value > 255 ? 4 : 1);
-    bytes.writeUIntBE(value, 0, bytes.length);
-    return element(id, bytes);
-  };
-  const string = (id: number[], value: string) => element(id, Buffer.from(value));
-  const webp = Buffer.from(scenes[0][1], "base64");
-  expect(webp.toString("ascii", 12, 16)).toBe("VP8 ");
-  const frame = webp.subarray(20, 20 + webp.readUInt32LE(16));
-  const header = element(
-    [0x1a, 0x45, 0xdf, 0xa3],
-    Buffer.concat([
-      uint([0x42, 0x86], 1),
-      uint([0x42, 0xf7], 1),
-      uint([0x42, 0xf2], 4),
-      uint([0x42, 0xf3], 8),
-      string([0x42, 0x82], "webm"),
-      uint([0x42, 0x87], 2),
-      uint([0x42, 0x85], 2),
-    ]),
-  );
-  const duration = Buffer.alloc(8);
-  duration.writeDoubleBE(2000);
-  const info = element(
-    [0x15, 0x49, 0xa9, 0x66],
-    Buffer.concat([
-      uint([0x2a, 0xd7, 0xb1], 1000000),
-      element([0x44, 0x89], duration),
-      string([0x4d, 0x80], "Solid Suite"),
-      string([0x57, 0x41], "Solid Suite"),
-    ]),
-  );
-  const tracks = element(
-    [0x16, 0x54, 0xae, 0x6b],
-    element(
-      [0xae],
-      Buffer.concat([
-        uint([0xd7], 1),
-        uint([0x73, 0xc5], 1),
-        uint([0x83], 1),
-        string([0x86], "V_VP8"),
-        element([0xe0], Buffer.concat([uint([0xb0], 160), uint([0xba], 100)])),
-      ]),
-    ),
-  );
-  const cluster = element(
-    [0x1f, 0x43, 0xb6, 0x75],
-    Buffer.concat([
-      uint([0xe7], 0),
-      element([0xa3], Buffer.concat([Buffer.from([0x81, 0, 0, 0x80]), frame])),
-      element([0xa3], Buffer.concat([Buffer.from([0x81, 3, 232, 0x80]), frame])),
-    ]),
-  );
-  return Buffer.concat([
-    header,
-    element([0x18, 0x53, 0x80, 0x67], Buffer.concat([info, tracks, cluster])),
-  ]);
-}
 
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
@@ -112,7 +39,7 @@ test("plays the demo video and an uploaded one, and keeps videos in collections"
   page,
 }, info) => {
   await page.goto("/photos");
-  await expect(opens(page).first()).toBeVisible();
+  await holds(page, 30);
   const demo = page.getByRole("link", { name: /^Open Evening at the harbour, video, 0:08/ });
   await expect(demo.locator(".pho-video-badge")).toHaveText("0:08");
   await demo.click();
@@ -203,10 +130,11 @@ async function navigate(page: Page, name: string) {
 const opens = (page: Page) => page.locator(".pho-page a[data-photo-ref]");
 const total = (page: Page) => page.locator(".pho-page .pho-grid");
 async function holds(page: Page, count: number) {
-  await expect(total(page)).toHaveAttribute("data-count", String(count));
+  // The demo puts its sample photos there first, which takes a busy machine longer.
+  await expect(total(page)).toHaveAttribute("data-count", String(count), { timeout: 30_000 });
 }
 async function saved(page: Page) {
-  await expect(page.locator(".pho-save-status")).not.toHaveText("Saving…");
+  await expect(page.locator(".pho-save-status")).not.toHaveText(/^(Saving|Deleting|Restoring)/);
 }
 
 test("upload, keyboard lightbox, undo, albums, reorder, cover, favourites and trash persist", async ({
@@ -711,12 +639,17 @@ test("sharing an album opens its photos too, and removing the person closes them
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await expect(dialog.getByText(/People can view and download the 8 photos/)).toBeVisible();
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("Shared with 1 person")).toBeVisible();
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
   await capture(page, info, "shared-album");
+  // The list of albums says so too.
+  const card = page.getByRole("link", { name: /^Ghent trip/ });
+  await page.goto("/photos/albums");
+  await expect(card).toContainText("Shared with 1 person");
+  await card.click();
   // A photo in the album is now open to Carol, and one outside it is not.
   await opens(page).first().click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
@@ -736,6 +669,9 @@ test("sharing an album opens its photos too, and removing the person closes them
   await page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByText("Alice Wilder (you)")).toBeVisible();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toHaveCount(0);
+  await page.goto("/photos/albums");
+  await expect(card).toBeVisible();
+  await expect(card).not.toContainText("Shared");
 });
 
 test("deleting a shared album asks first and closes its photos to the person", async ({ page }) => {
@@ -747,7 +683,7 @@ test("deleting a shared album asks first and closes its photos to the person", a
   await page.getByRole("button", { name: "Share album", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /^Share/ });
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill(CAROL);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog.getByRole("listitem", { name: CAROL_SHOWN })).toBeVisible();
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.locator(".pho-save-status")).not.toContainText("Updating who can open");
@@ -827,7 +763,7 @@ test("someone who opens a shared album sees its photos, what is missing, and can
   await expect(viewer.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
   await viewer.getByRole("button", { name: "Save to my photos", exact: true }).click();
   await viewer.getByRole("button", { name: "Close photo", exact: true }).click();
-  await expect(page.getByText("1 of 1 uploaded")).toBeVisible();
+  await expect(page.getByText("1 uploaded", { exact: true }).first()).toBeVisible();
   await page.goto(`/photos/a/${encodeRef(`${carol}albums/private.ttl`)}`);
   await page.getByRole("button", { name: "Open album", exact: true }).click();
   await expect(page.getByRole("heading", { name: "You can't open this album" })).toBeVisible();
@@ -842,7 +778,9 @@ test("places groups photos by where they were taken without asking a map server"
       outside.push(request.url());
   });
   await page.goto("/photos/places");
-  await expect(page.getByRole("link", { name: /^Ghent/ })).toContainText("8 photos");
+  await expect(page.getByRole("link", { name: /^Ghent/ })).toContainText("8 photos", {
+    timeout: 30_000,
+  });
   await capture(page, info, "places");
   await page.getByRole("link", { name: /^Ghent/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Ghent", exact: true })).toBeVisible();
@@ -854,7 +792,9 @@ test("search suggests months, places, keywords and types that find something", a
   page,
 }, info) => {
   await page.goto("/photos/search");
-  await expect(page.getByRole("link", { name: "Ghent", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ghent", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   await capture(page, info, "search-suggestions");
   await page.getByRole("link", { name: "Ghent", exact: true }).click();
   await holds(page, 8);

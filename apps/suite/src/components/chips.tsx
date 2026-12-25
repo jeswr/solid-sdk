@@ -13,6 +13,7 @@ import { createChipExtension } from "@jeswr/suite-sdk/chips/tiptap";
 import { isOwnPodIri, podScopedFetch } from "@jeswr/suite-sdk/pod-scoped-fetch";
 import {
   Chip,
+  type ChipRange,
   ChipEditorTools as SharedChipEditorTools,
   ChipText as SharedChipText,
   ChipTextarea as SharedChipTextarea,
@@ -20,12 +21,13 @@ import {
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import {
   type Editor,
+  type EditorEvents,
   type NodeViewProps,
   NodeViewWrapper,
   ReactNodeViewRenderer,
   useEditorState,
 } from "@tiptap/react";
-import { type ComponentProps, useCallback, useMemo } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo } from "react";
 import { ContactsModel } from "@/apps/contacts/lib/model";
 import { isDemoAddress } from "@/lib/demo-pod/constants";
 import { suitePageFor } from "@/lib/pod-links";
@@ -37,7 +39,10 @@ export const chipHref = (ref: ChipRef) => sdkChipHref(ref, encodeRef);
 export function SuiteChip({
   reference,
   ...editing
-}: { reference: ChipRef } & Pick<ComponentProps<typeof Chip>, "selected" | "onSelect">) {
+}: { reference: ChipRef } & Pick<
+  ComponentProps<typeof Chip>,
+  "selected" | "onSelect" | "onRemove"
+>) {
   const state = usePodSessionState();
   const session = state.status === "ready" ? state.session : undefined;
   const authenticatedFetch = session?.fetch;
@@ -98,9 +103,22 @@ function ChipNode({ node, editor, getPos }: NodeViewProps) {
     editor.view.focus();
     return editor.commands.setNodeSelection(position);
   }, [editor, getPos]);
+  // The item's name stays in the text, as ordinary words.
+  const remove = () => {
+    const position = getPos();
+    if (!editor.isEditable || position === undefined) return;
+    const words = label ? [editor.schema.text(label)] : [];
+    editor.view.dispatch(editor.state.tr.replaceWith(position, position + 1, words));
+    editor.view.focus();
+  };
   return (
     <NodeViewWrapper as="span" contentEditable={false}>
-      <SuiteChip reference={reference} selected={selected} onSelect={select} />
+      <SuiteChip
+        reference={reference}
+        selected={selected}
+        onSelect={select}
+        onRemove={editor.isEditable ? remove : undefined}
+      />
     </NodeViewWrapper>
   );
 }
@@ -147,6 +165,15 @@ export function suiteChipExtension() {
   });
 }
 
+const PICK_ITEM = "suitePickItem";
+/** Offers the items that "@" does, at the cursor. */
+export function pickItem(editor: Editor) {
+  // The menu this was chosen from gives the text its focus back first; the list then takes it.
+  setTimeout(() => {
+    if (editor.isDestroyed || !editor.isEditable) return;
+    editor.view.dispatch(editor.state.tr.setMeta(PICK_ITEM, true));
+  }, 60);
+}
 export function useChipSearch(session?: PodSession, webIdsOnly = false) {
   const source = useOptionalShellSearchSource();
   const people = useMemo(
@@ -190,57 +217,100 @@ export function ChipTextarea(props: ComponentProps<"textarea">) {
 export function ChipEditorTools({
   editor,
   session,
+  linkPasted,
 }: {
   editor: Editor | null;
   session: PodSession;
+  /** `linkPastedItems`, from the editor: apps without one show chips too, and must not load it. */
+  linkPasted: (editor: Editor, session: PodSession) => () => void;
 }) {
   const search = useChipSearch(session);
-  const adapter = useMemo(
-    () =>
-      editor
-        ? {
-            query() {
-              if (
-                !editor.isFocused ||
-                !editor.isEditable ||
-                !editor.state.selection.empty ||
-                editor.isActive("codeBlock") ||
-                editor.isActive("code")
-              )
-                return null;
-              const { $from } = editor.state.selection;
-              const query = chipQuery(
-                $from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc"),
-                $from.parentOffset,
-              );
-              return query ? { ...query, from: $from.start() + query.from, to: $from.pos } : null;
-            },
-            subscribe(update: () => void) {
-              editor.on("update", update);
-              editor.on("selectionUpdate", update);
-              return () => {
-                editor.off("update", update);
-                editor.off("selectionUpdate", update);
-              };
-            },
-            focus() {
-              editor.commands.focus();
-            },
-            insert(range: { from: number; to: number }, reference: ChipRef) {
-              if (editor.isEditable)
-                editor
-                  .chain()
-                  .focus()
-                  .insertContentAt(range, [
-                    { type: "chip", attrs: reference },
-                    { type: "text", text: " " },
-                  ])
-                  .run();
-            },
-          }
-        : null,
-    [editor],
-  );
+  useEffect(() => {
+    if (!editor) return;
+    return linkPasted(editor, session);
+  }, [editor, session, linkPasted]);
+  const adapter = useMemo(() => {
+    let asked = false;
+    /**
+     * Where the words being completed are now. The cursor stays after them while the list is open,
+     * whatever other people write meanwhile, but their position in the document doesn't.
+     */
+    const completed = (editor: Editor, range: ChipRange) => {
+      const { doc, selection } = editor.state;
+      if (range.asked) return { from: selection.from, to: selection.to };
+      const { to } = selection;
+      const from = to - (range.to - range.from);
+      const words =
+        selection.empty &&
+        from >= selection.$to.start() &&
+        doc.textBetween(from, to, "\n", "\ufffc") === `@${range.query}`;
+      return { from: words ? from : to, to };
+    };
+    return editor
+      ? {
+          query() {
+            if (asked && editor.isEditable) {
+              asked = false;
+              const { from, to } = editor.state.selection;
+              return { query: "", from, to, asked: true };
+            }
+            if (
+              !editor.isFocused ||
+              !editor.isEditable ||
+              !editor.state.selection.empty ||
+              editor.isActive("codeBlock") ||
+              editor.isActive("code")
+            )
+              return null;
+            const { $from } = editor.state.selection;
+            const query = chipQuery(
+              $from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc"),
+              $from.parentOffset,
+            );
+            return query ? { ...query, from: $from.start() + query.from, to: $from.pos } : null;
+          },
+          subscribe(update: () => void) {
+            editor.on("update", update);
+            editor.on("selectionUpdate", update);
+            const pick = ({ transaction }: EditorEvents["transaction"]) => {
+              if (!transaction.getMeta(PICK_ITEM)) return;
+              asked = true;
+              update();
+            };
+            editor.on("transaction", pick);
+            return () => {
+              editor.off("transaction", pick);
+              editor.off("update", update);
+              editor.off("selectionUpdate", update);
+            };
+          },
+          focus() {
+            editor.commands.focus();
+          },
+          place(range: ChipRange) {
+            if (editor.isDestroyed) return undefined;
+            const { left, top, bottom } = editor.view.coordsAtPos(completed(editor, range).from);
+            return new DOMRect(left, top, 0, bottom - top);
+          },
+          insert(range: ChipRange, reference: ChipRef) {
+            if (!editor.isEditable) return;
+            const { from, to } = completed(editor, range);
+            // Selected words stay as they are and lead to the item, as they do from the Link box.
+            if (range.asked && from !== to)
+              editor.chain().focus().setLink({ href: reference.iri }).run();
+            else
+              editor
+                .chain()
+                .focus()
+                .insertContentAt({ from, to }, [
+                  { type: "chip", attrs: reference },
+                  { type: "text", text: " " },
+                ])
+                .run();
+          },
+        }
+      : null;
+  }, [editor]);
   return <SharedChipEditorTools editor={adapter} search={search} />;
 }
 

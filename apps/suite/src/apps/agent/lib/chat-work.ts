@@ -1,5 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { ActionProposal, ConversationTurn } from "@jeswr/agent-model";
+import { askWhileSaving } from "../../../lib/ask-while-saving";
+import type { DraftFile } from "./attachments";
+import { AgentWriteError } from "./client";
 import type { TurnAttempt } from "./conversation";
 
 /** A message on its way to the pod. */
@@ -9,11 +12,16 @@ export interface PendingTurn extends TurnAttempt {
   /** When it was sent. It is saved with this time, however many tries that takes. */
   at: string;
   failed: boolean;
+  /** Why the pod wouldn't take it, when it said so. */
+  refused?: "full" | "large" | undefined;
   /** The request it is about, such as the draft it changes. */
   about?: ActionProposal | undefined;
+  files?: readonly DraftFile[] | undefined;
 }
 export interface ChatState {
   text: string;
+  /** The pictures and files that go with it. */
+  files: readonly DraftFile[];
   about?: ActionProposal | undefined;
   pending: readonly PendingTurn[];
   /** Messages saved from here, shown until the pod's own listing holds them. */
@@ -38,9 +46,17 @@ export interface ChatWork {
   link: string | undefined;
 }
 
+/** What the pod said about a message it wouldn't take, if trying again won't help. */
+export function refusedFor(error: unknown): PendingTurn["refused"] {
+  if (!(error instanceof AgentWriteError)) return undefined;
+  return error.status === 507 ? "full" : error.status === 413 ? "large" : undefined;
+}
+
 export function createChatWork(slug?: string): ChatWork {
-  let state: ChatState = { text: "", pending: [], saved: [] };
+  let state: ChatState = { text: "", files: [], pending: [], saved: [] };
   let tail = Promise.resolve();
+  let queued = 0;
+  const ask = askWhileSaving();
   const listeners = new Set<() => void>();
   return {
     get: () => state,
@@ -55,7 +71,10 @@ export function createChatWork(slug?: string): ChatWork {
       };
     },
     queue(job) {
-      tail = tail.then(job);
+      if (!queued++) ask(true);
+      tail = tail.then(job).finally(() => {
+        if (!--queued) ask(false);
+      });
       return tail;
     },
     slug,
@@ -107,12 +126,14 @@ export const takeFocusNew = (session: object) => refocus.delete(session);
 
 /** The box with an earlier message in it. What it was about comes along, unless other words wait. */
 export function takenBack(
-  { text, about }: ChatState,
+  { text, about, files }: ChatState,
   words: string,
   request: ActionProposal | undefined,
-): Pick<ChatState, "text" | "about"> {
-  if (!withoutChange(text).trim()) return { text: words, about: request };
-  return { text: backInBox(words, text), about: about ?? request };
+  brought: readonly DraftFile[] = [],
+): Pick<ChatState, "text" | "about" | "files"> {
+  const all = [...brought, ...files.filter(({ key }) => !brought.some((file) => file.key === key))];
+  if (!withoutChange(text).trim()) return { text: words, about: request, files: all };
+  return { text: backInBox(words, text), about: about ?? request, files: all };
 }
 
 /** The time to save a message under: later than any other from here, so each can be told apart. */
@@ -132,5 +153,6 @@ export const withoutChange = (text: string) => text.replace(CHANGE, "");
 /** Put a message back in the box, once, above anything written since. */
 export const backInBox = (words: string, text: string) => {
   if (!text.trim()) return words;
+  if (!words.trim()) return text;
   return text === words || text.startsWith(`${words}\n\n`) ? text : `${words}\n\n${text}`;
 };

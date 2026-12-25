@@ -13,7 +13,7 @@ import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
 import { onBlockedListChange } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createBlockedSenders } from "@/shell/notifications/blocked-senders";
-import { onInboxChange } from "./inbox-setup";
+import { onInboxChange } from "./inbox-change";
 
 /** Container revalidations and remounts reuse a read younger than this. */
 export const INBOX_REFRESH_MS = 60_000;
@@ -29,6 +29,12 @@ export interface SharedInboxStore {
   /** The read in flight, else a read younger than {@link INBOX_REFRESH_MS}, else a new read. */
   current(): Promise<SharedInboxRead>;
 }
+
+/** Goes up when this tab turns the inbox on or off: what was read before says nothing now. */
+let inboxVersion = 0;
+onInboxChange(() => {
+  inboxVersion += 1;
+});
 
 const stores = new WeakMap<PodSession, SharedInboxStore>();
 
@@ -48,7 +54,10 @@ function within(base: string, url: string): boolean {
 function createStore(session: PodSession): SharedInboxStore {
   let snapshot: SharedInboxRead | undefined;
   let readAt = 0;
-  let pending: { controller: AbortController; promise: Promise<SharedInboxRead> } | undefined;
+  let readVersion = 0;
+  let pending:
+    | { controller: AbortController; promise: Promise<SharedInboxRead>; version: number }
+    | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let detach: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -67,9 +76,16 @@ function createStore(session: PodSession): SharedInboxStore {
     };
   };
 
+  /**
+   * The demo is made in the browser before its first answer, which on a slow device takes longer
+   * than the reader waits for one. A pod that can't be opened fails in the read itself.
+   */
+  const opening = session.mode === "demo" ? session.made : undefined;
+
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
     const controller = new AbortController();
+    const version = inboxVersion;
     const transport =
       (fetchImpl: typeof fetch): typeof fetch =>
       (input, init) => {
@@ -79,13 +95,15 @@ function createStore(session: PodSession): SharedInboxStore {
           : controller.signal;
         return fetchImpl(input, { ...init, signal });
       };
-    const promise = readSharedInbox({
-      webId: session.webId,
-      storageUrl: session.storageUrl,
-      fetch: transport(session.fetch),
-      ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
-      signal: controller.signal,
-    })
+    const start = () =>
+      readSharedInbox({
+        webId: session.webId,
+        storageUrl: session.storageUrl,
+        fetch: transport(session.fetch),
+        ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
+        signal: controller.signal,
+      });
+    const promise = (opening ? opening().then(start, start) : start())
       .then(withoutBlocked)
       .catch((): SharedInboxRead => ({ status: "failed", reason: "network" }))
       .then((read) => {
@@ -94,17 +112,19 @@ function createStore(session: PodSession): SharedInboxStore {
           pending = undefined;
           snapshot = read;
           readAt = Date.now();
+          readVersion = version;
           for (const listener of listeners) listener();
         }
         return read;
       });
-    pending = { controller, promise };
+    pending = { controller, promise, version };
     return promise;
   };
   // A failed read is never reused: remounts, revalidations and current() read again.
   const fresh = () =>
     snapshot !== undefined &&
     snapshot.status !== "failed" &&
+    readVersion === inboxVersion &&
     Date.now() - readAt < INBOX_REFRESH_MS;
   const later = () => {
     clearTimeout(timer);
@@ -141,6 +161,7 @@ function createStore(session: PodSession): SharedInboxStore {
     },
     refresh: load,
     current: () =>
-      pending?.promise ?? (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
+      (pending?.version === inboxVersion ? pending.promise : undefined) ??
+      (fresh() ? Promise.resolve(snapshot as SharedInboxRead) : load()),
   };
 }

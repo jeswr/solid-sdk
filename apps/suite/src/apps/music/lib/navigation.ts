@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { encodeRef } from "../../../lib/refs";
+import { sharedHref } from "./shared/address";
 
 const routes = {
   album: ["a", "albums"],
@@ -20,6 +21,9 @@ export function musicHref(kind: keyof typeof routes, id: string): string {
   return `/music/${collection}`;
 }
 
+/** Where a song belongs: on its album, or in the list that someone shared. */
+export const songHref = ({ albumId, shared }: { albumId: string; shared?: string | undefined }) =>
+  shared ? sharedHref(shared) : albumHref(albumId);
 export const albumHref = (id: string) => musicHref("album", id);
 export const artistHref = (id: string) => musicHref("artist", id);
 export const playlistHref = (id: string) => musicHref("playlist", id);

@@ -11,13 +11,13 @@ import {
   EmptyState,
   IconButton,
 } from "@jeswr/suite-ui";
-import { ArrowRight, MoreHorizontal, Music2, Sparkles } from "lucide-react";
+import { ArrowRight, MoreHorizontal, Music2, Share2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useMemo, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { playlistSongs, type SmartList, smartLists } from "../lib/collections";
+import { LIKED, playlistSongs, type SmartList, smartLists } from "../lib/collections";
 import { computeTopArtists, mostPlayedTracks, recentlyPlayed } from "../lib/data/history";
 import { type Library, type MusicTrack, matcher, search } from "../lib/data/library";
 import type { MusicPlaylist } from "../lib/data/playlists";
@@ -28,6 +28,8 @@ import { smartId } from "../lib/smart/saved";
 import { counted, facts, playingTime, songs } from "../lib/words";
 import { type MusicSnapshot, useMusic } from "../state/music-context";
 import { usePlayer } from "../state/player-context";
+import { usePlaylistSort } from "../state/playlist-view";
+import { type ShareTarget, useShared, useSharing } from "../state/sharing-context";
 import { AddMusicFiles } from "./add-files";
 import { Artwork, PlaylistArtwork } from "./artwork";
 import {
@@ -38,14 +40,17 @@ import {
   type Listed,
   PlaylistCards,
 } from "./cards";
-import { useDeletePlaylist } from "./deleting";
+import { useDeleteAlbum, useDeletePlaylist } from "./deleting";
+import { DownloadButton } from "./downloads";
 import { HistoryView } from "./history-view";
 import { MusicSurface } from "./music-states";
 import { PlayCollection } from "./player";
 import { AddSongs, AddToPlaylist, CreatePlaylist, EditPlaylistDetails } from "./playlist-dialogs";
+import { inOrder } from "./playlist-tools";
 import { Segmented } from "./segmented";
+import { DeleteShared, SharingStatus } from "./sharing-status";
 import { SmartPlaylistDialog } from "./smart-playlist-dialog";
-import { EditAlbum, RemoveTracks, RenameArtist } from "./track-dialogs";
+import { EditAlbum, RenameArtist } from "./track-dialogs";
 import { PlaylistTracks, TrackList } from "./track-list";
 
 export type MusicView =
@@ -274,7 +279,11 @@ function NewSmartPlaylist() {
 }
 function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
   const { storage } = useMusic();
-  const own = listPlaylistCards(snapshot);
+  const { sharing, keeper } = useSharing();
+  const own = listPlaylistCards(snapshot).map((list) => ({
+    ...list,
+    detail: facts(list.detail, sharing && keeper.folder(list.id) && "Shared"),
+  }));
   return (
     <>
       {own.length ? (
@@ -286,6 +295,9 @@ function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
           primaryAction={<CreatePlaylist />}
         />
       )}
+      <Suspense fallback={null}>
+        <SharedPlaylists />
+      </Suspense>
       {/* They would all be empty until there are songs to choose from. */}
       {snapshot.library.tracks.length > 0 && (
         <section className="mus-section mus-section-next" aria-labelledby="mus-smart-title">
@@ -306,7 +318,7 @@ function Playlists({ snapshot }: { snapshot: MusicSnapshot }) {
   );
 }
 
-function Songs({ library }: { library: Library }) {
+function Songs({ library, offline }: { library: Library; offline: boolean }) {
   const [files, setFiles] = useState<"all" | "files">("all");
   const playable = useMemo(
     () => library.tracks.filter((track) => track.contentUrl),
@@ -322,7 +334,7 @@ function Songs({ library }: { library: Library }) {
           label="Songs to show"
           options={[
             { id: "all", label: "All songs" },
-            { id: "files", label: "Your files" },
+            { id: "files", label: offline ? "Downloaded" : "Your files" },
           ]}
           value={files}
           onChange={setFiles}
@@ -425,11 +437,14 @@ function CollectionMenu({
   edit,
   remove,
   dialogs,
+  share,
 }: {
   name: string;
   tracks: readonly MusicTrack[];
+  /** What others can be given: an album or a playlist that a person made. */
+  share?: ShareTarget | undefined;
   edit?: string | undefined;
-  /** Songs and their files can't be brought back, so deleting them asks first, in a dialog. */
+  /** The end of a list's sharing can't be undone, so deleting a shared one asks first. */
   remove?: "ask" | (() => void) | undefined;
   dialogs: (
     open: MenuDialog,
@@ -441,6 +456,8 @@ function CollectionMenu({
   ) => ReactNode;
 }) {
   const player = usePlayer();
+  const { snapshot } = useMusic();
+  const sharing = useSharing();
   const [open, setOpen] = useState<MenuDialog>();
   const trigger = useRef<HTMLButtonElement>(null);
   const choose = (dialog: MenuDialog) => () => setTimeout(() => setOpen(dialog), 0);
@@ -470,6 +487,14 @@ function CollectionMenu({
           <DropdownMenuItem disabled={!tracks.length} onSelect={choose("add")}>
             Add to playlist…
           </DropdownMenuItem>
+          {share && (
+            <DropdownMenuItem
+              disabled={!sharing.sharing || Boolean(snapshot?.offline)}
+              onSelect={() => setTimeout(() => sharing.share(share), 0)}
+            >
+              Share…
+            </DropdownMenuItem>
+          )}
           {(edit || remove) && <DropdownMenuSeparator />}
           {edit && <DropdownMenuItem onSelect={choose("edit")}>{edit}</DropdownMenuItem>}
           {remove && (
@@ -488,6 +513,23 @@ function CollectionMenu({
   );
 }
 
+/** Sharing is one press away, not a menu away. */
+function ShareButton({ target }: { target: ShareTarget }) {
+  const { sharing, share } = useSharing();
+  const { folder } = useShared(target.id);
+  const { snapshot } = useMusic();
+  return (
+    <IconButton
+      label={folder ? `Manage sharing of ${target.name}` : `Share ${target.name}`}
+      variant="ghost"
+      disabled={!sharing || Boolean(snapshot?.offline)}
+      onClick={() => share(target)}
+    >
+      <Share2 size={20} aria-hidden="true" />
+    </IconButton>
+  );
+}
+
 /** An album, artist or playlist: its picture, its facts and what can be done with it. */
 interface Detail {
   title: string;
@@ -495,32 +537,25 @@ interface Detail {
   about?: ReactNode;
   line: string;
   actions: ReactNode;
+  share?: ShareTarget;
   content: ReactNode;
 }
 function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
   const tracks = album.tracks as MusicTrack[];
   const described = snapshot.library.models.albums.some((node) => node.value === album.id);
   const artist = snapshot.library.artists.find((artist) => artist.name === album.artist);
+  const share: ShareTarget = { id: album.id, name: album.title, kind: "album" };
   return {
+    share,
     title: album.title,
     picture: <Artwork identity={album.id} name={album.title} image={album.imageUrl} />,
     about: artist ? <Link href={artistHref(artist.id)}>{album.artist}</Link> : album.artist,
     line: facts("Album", album.year, songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
-        <CollectionMenu
-          name={album.title}
-          tracks={tracks}
-          edit={described ? "Edit album…" : undefined}
-          remove={tracks.length ? "ask" : undefined}
-          dialogs={(open, props) =>
-            open === "edit" ? (
-              <EditAlbum album={album} {...props} />
-            ) : (
-              <RemoveAlbum album={album} {...props} />
-            )
-          }
-        />
+        <DownloadButton id={album.id} name={album.title} tracks={tracks} />
+        <ShareButton target={share} />
+        <AlbumMenu album={album} share={share} edit={described} />
       </PlayCollection>
     ),
     content: (
@@ -533,17 +568,33 @@ function albumDetail(snapshot: MusicSnapshot, album: LibraryAlbum): Detail {
     ),
   };
 }
-function RemoveAlbum({
+function AlbumMenu({
   album,
-  ...props
-}: { album: LibraryAlbum } & Omit<Parameters<typeof RemoveTracks>[0], "tracks">) {
-  const router = useRouter();
+  share,
+  edit,
+}: {
+  album: LibraryAlbum;
+  share: ShareTarget;
+  edit: boolean;
+}) {
+  const remove = useDeleteAlbum();
+  const { folder } = useShared(album.id);
+  const tracks = album.tracks as MusicTrack[];
+  const deleteIt = () => void remove(album);
   return (
-    <RemoveTracks
-      tracks={album.tracks as MusicTrack[]}
+    <CollectionMenu
       name={album.title}
-      onRemoved={() => router.push("/music/albums")}
-      {...props}
+      tracks={tracks}
+      share={share}
+      edit={edit ? "Edit album…" : undefined}
+      remove={!tracks.length ? undefined : folder ? "ask" : deleteIt}
+      dialogs={(open, props) =>
+        open === "edit" ? (
+          <EditAlbum album={album} {...props} />
+        ) : (
+          <DeleteShared target={share} remove={deleteIt} {...props} />
+        )
+      }
     />
   );
 }
@@ -612,14 +663,36 @@ function PlaylistMenu({
   tracks: readonly MusicTrack[];
 }) {
   const remove = useDeletePlaylist();
+  const share: ShareTarget = { id: playlist.id, name: playlist.name, kind: "playlist" };
+  const { folder } = useShared(playlist.id);
   return (
     <CollectionMenu
       name={playlist.name}
       tracks={tracks}
+      share={share}
       edit="Edit details…"
-      remove={() => void remove.playlist(playlist)}
-      dialogs={(_open, props) => <EditPlaylistDetails playlist={playlist} {...props} />}
+      remove={folder ? "ask" : () => void remove.playlist(playlist)}
+      dialogs={(open, props) =>
+        open === "remove" ? (
+          <DeleteShared target={share} remove={() => void remove.playlist(playlist)} {...props} />
+        ) : (
+          <EditPlaylistDetails playlist={playlist} {...props} />
+        )
+      }
     />
+  );
+}
+/** Play follows the order in which the songs are shown. */
+function PlaylistActions(props: { playlist: MusicPlaylist; tracks: readonly MusicTrack[] }) {
+  const { playlist, tracks } = props;
+  const [sort] = usePlaylistSort(playlist.id);
+  const played = useMemo(() => inOrder(tracks, sort, (track) => track), [tracks, sort]);
+  return (
+    <PlayCollection tracks={played} total={playlist.tracks.length}>
+      <DownloadButton id={playlist.id} name={playlist.name} tracks={tracks} />
+      <ShareButton target={{ id: playlist.id, name: playlist.name, kind: "playlist" }} />
+      <PlaylistMenu playlist={playlist} tracks={played} />
+    </PlayCollection>
   );
 }
 function PlaylistContent({ playlist }: { playlist: MusicPlaylist }) {
@@ -652,14 +725,11 @@ function playlistDetail(snapshot: MusicSnapshot, playlist: MusicPlaylist): Detai
   const tracks = playlistSongs(snapshot, playlist.tracks);
   return {
     title: playlist.name,
+    share: { id: playlist.id, name: playlist.name, kind: "playlist" },
     picture: <PlaylistArtwork id={playlist.id} covers={coversOf(tracks)} />,
     about: playlist.description || undefined,
     line: facts("Playlist", songs(playlist.tracks.length), total(tracks)),
-    actions: (
-      <PlayCollection tracks={tracks} total={playlist.tracks.length}>
-        <PlaylistMenu playlist={playlist} tracks={tracks} />
-      </PlayCollection>
-    ),
+    actions: <PlaylistActions playlist={playlist} tracks={tracks} />,
     content: <PlaylistContent key={playlist.id} playlist={playlist} />,
   };
 }
@@ -684,6 +754,7 @@ function smartDetail(list: SmartList): Detail {
     line: facts("Smart playlist", songs(tracks.length), total(tracks)),
     actions: (
       <PlayCollection tracks={tracks}>
+        <DownloadButton id={list.id} name={list.name} tracks={tracks} />
         <SmartMenu list={list} />
       </PlayCollection>
     ),
@@ -720,6 +791,14 @@ function detailOf(
   return undefined;
 }
 
+// The suite's list of shared things reads the inbox, for which the library doesn't wait.
+const SharedPlaylists = lazy(() =>
+  import("./shared-with-you").then(
+    ({ SharedPlaylists }) => ({ default: SharedPlaylists }),
+    // Someone who opens this page without a connection still finds their own playlists.
+    () => ({ default: () => null }),
+  ),
+);
 const FIRST_RUN: Partial<Record<MusicView, readonly [string, string]>> = {
   home: ["No music yet", "Add your songs to play them here and see what you listen to."],
   tracks: ["No songs yet", "Add your music files to start your library."],
@@ -747,7 +826,7 @@ function Content({ view, query }: { view: MusicView; query: string }) {
     case "home":
       return <Home snapshot={snapshot} />;
     case "tracks":
-      return <Songs library={library} />;
+      return <Songs library={library} offline={Boolean(snapshot.offline)} />;
     case "albums":
       return <AlbumCards albums={library.albums} />;
     case "artists":
@@ -762,7 +841,9 @@ function Content({ view, query }: { view: MusicView; query: string }) {
       const liked = library.tracks.filter((track) => track.loved);
       return liked.length ? (
         <TrackList tracks={liked} label="Liked songs">
-          <PlayCollection tracks={liked} />
+          <PlayCollection tracks={liked}>
+            <DownloadButton id={LIKED} name="Liked songs" tracks={liked} />
+          </PlayCollection>
         </TrackList>
       ) : (
         <Empty title="No liked songs yet" body="Use the heart beside a song to keep it here." />
@@ -886,6 +967,7 @@ export function MusicScreen({
         area={view === "history" ? "history" : view === "home" ? "all" : "library"}
         hasData={hasData}
       >
+        {detail?.share && <SharingStatus target={detail.share} />}
         {detail ? detail.content : <Content view={view} query={query} />}
       </MusicSurface>
     </>

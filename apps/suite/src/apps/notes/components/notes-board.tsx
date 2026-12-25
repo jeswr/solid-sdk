@@ -10,9 +10,11 @@ import {
 } from "react";
 import { moveCard } from "../lib/ui/card-order";
 import { gridColumns, packCards } from "../lib/ui/masonry";
+import { LONG_PRESS_MS, LONG_PRESS_SLOP } from "../state/use-long-press";
 
 const DRAG_START = 6;
 const EDGE = 72;
+const CONTROLS = "a, input, label, button:not(.notes-card-body)";
 
 function scrollParent(element: HTMLElement): HTMLElement {
   let parent = element.parentElement;
@@ -29,19 +31,25 @@ function scrollParent(element: HTMLElement): HTMLElement {
 
 /**
  * One section of cards, packed into columns without gaps while the document keeps reading order.
- * With `onReorder`, a card can be dragged with a mouse; the keyboard and the card's menu reach the
- * same moves (see notes-shortcuts.tsx and note-card.tsx).
+ * With `onReorder`, a card can be dragged with a mouse, or by touch after pressing and holding it;
+ * the keyboard and the card's menu reach the same moves (see notes-shortcuts.tsx and note-card.tsx).
  */
 export function NotesBoard({
   urls,
+  drawn = urls.length,
   list,
   onReorder,
+  onLift,
   children,
 }: {
   urls: readonly string[];
+  /** How many of them are drawn so far. */
+  drawn?: number;
   /** One readable column, laid out by CSS alone. */
   list: boolean;
   onReorder?: ((urls: string[]) => void) | undefined;
+  /** A finger that held a card, which selected it, goes on to move it instead. */
+  onLift?: ((url: string) => void) | undefined;
   children: ReactNode;
 }) {
   const grid = useRef<HTMLDivElement>(null);
@@ -73,7 +81,7 @@ export function NotesBoard({
     });
     element.style.height = `${height}px`;
   }, [list]);
-  const key = urls.join("\n");
+  const key = urls.slice(0, drawn).join("\n");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the cards themselves change with their addresses
   useLayoutEffect(() => {
     const element = grid.current;
@@ -93,16 +101,45 @@ export function NotesBoard({
 
   const stop = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => stop.current?.(), []);
+  /** A finger has held a card for long enough: its next move is the card's, not the page's. */
+  const held = useRef(false);
+  const reorders = !!onReorder;
+  useEffect(() => {
+    const element = grid.current;
+    if (!element || !reorders) return;
+    // Only a listener that is there before the touch begins can keep the page from scrolling.
+    const hold = (event: TouchEvent) => {
+      if (held.current && event.cancelable) event.preventDefault();
+    };
+    element.addEventListener("touchmove", hold, { passive: false });
+    return () => element.removeEventListener("touchmove", hold);
+  }, [reorders]);
   const drag = (down: ReactPointerEvent) => {
-    if (!onReorder || down.pointerType !== "mouse" || down.button !== 0) return;
+    // A second finger means something else than moving a card.
+    stop.current?.();
+    const touch = down.pointerType !== "mouse";
+    if (!onReorder || down.button !== 0 || (touch && !down.isPrimary)) return;
     const target = down.target as HTMLElement;
     const card = target.closest<HTMLElement>(".notes-card");
-    // Controls keep their own press; the card's text and its free area start a drag.
     if (!card || !grid.current?.contains(card)) return;
-    if (target.closest("a, input, label, button:not(.notes-card-body)")) return;
+    if (touch && card.getAttribute("aria-busy") === "true") return;
+    // Controls keep their own press; the card's text and its free area start a drag. A finger
+    // that holds an item of a list means the card.
+    if (target.closest(touch ? "a, button:not(.notes-card-body)" : CONTROLS)) return;
     const element = grid.current;
     const scroller = scrollParent(element);
     const top = scroller.scrollTop;
+    const view = () =>
+      scroller === document.documentElement
+        ? { top: 0, bottom: window.innerHeight }
+        : scroller.getBoundingClientRect();
+    held.current = !touch;
+    const holding = touch
+      ? setTimeout(() => {
+          held.current = true;
+        }, LONG_PRESS_MS)
+      : undefined;
+    let edge: ReturnType<typeof setInterval> | undefined;
     const from = [...element.children].indexOf(card);
     let to = from;
     let active = false;
@@ -115,14 +152,24 @@ export function NotesBoard({
     const move = (event: PointerEvent) => {
       const dx = event.clientX - down.clientX;
       const dy = event.clientY - down.clientY;
+      if (!held.current) {
+        // The page scrolls, as it does when a finger sets off at once.
+        if (Math.hypot(dx, dy) > LONG_PRESS_SLOP) end();
+        return;
+      }
       if (!active) {
-        if (Math.hypot(dx, dy) < DRAG_START) return;
+        if (Math.hypot(dx, dy) < (touch ? LONG_PRESS_SLOP : DRAG_START)) return;
         active = true;
+        if (touch) onLift?.(card.dataset.noteUrl as string);
         card.dataset.dragging = "true";
         window.getSelection()?.removeAllRanges();
       }
-      if (event.clientY < EDGE) scroller.scrollTop -= 16;
-      else if (event.clientY > window.innerHeight - EDGE) scroller.scrollTop += 16;
+      const { top: above, bottom: below } = view();
+      const step = event.clientY < above + EDGE ? -16 : event.clientY > below - EDGE ? 16 : 0;
+      scroller.scrollTop += step;
+      // A finger that waits at the edge sends nothing more, but means to go on.
+      clearInterval(edge);
+      if (step && touch) edge = setInterval(() => move(event), 32);
       card.style.transform = `translate(${dx}px, ${dy + scroller.scrollTop - top}px)`;
       const over = ([...element.children] as HTMLElement[]).find((item) => {
         if (item === card) return false;
@@ -147,6 +194,9 @@ export function NotesBoard({
       mark(over, side);
     };
     const end = () => {
+      clearTimeout(holding);
+      clearInterval(edge);
+      held.current = false;
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", drop);
       removeEventListener("pointercancel", end);

@@ -85,10 +85,14 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   setOutline: (value: boolean) => void;
   zoom: number;
   setZoom: (value: number) => void;
+  lightPage?: boolean;
+  /** Present while the suite is dark, when the page can be light or dark. */
+  setLightPage?: ((value: boolean) => void) | undefined;
   rename: () => void;
   copy: () => void;
   saveTemplate?: () => void;
   fromTemplate?: () => void;
+  pageSetup?: () => void;
   remove: () => void;
   importFile: () => void;
   print: () => void;
@@ -209,6 +213,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
         )}
         {item("Delete", props.remove, "", readOnly || props.draft)}
         <DropdownMenuSeparator />
+        {props.pageSetup && item("Page setup…", props.pageSetup)}
         {item("Print", props.print, "Mod+P", false)}
       </>
     ),
@@ -268,6 +273,14 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuCheckboxItem checked={props.outline} onCheckedChange={props.setOutline}>
           Show outline
         </DropdownMenuCheckboxItem>
+        {props.setLightPage && (
+          <DropdownMenuCheckboxItem
+            checked={props.lightPage ?? false}
+            onCheckedChange={props.setLightPage}
+          >
+            Light page
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Zoom</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="docs-editor-menu">
@@ -302,6 +315,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
           "Insert image",
           "Insert table",
           "Link",
+          "Link to an item",
           "Horizontal rule",
           "Page break",
           "Table of contents",

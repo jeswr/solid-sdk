@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
-import { EXTRA_ACCENTS, newSlide, type SlideObject } from "@jeswr/solid-slides";
+import { EXTRA_ACCENTS, newSlide, type Slide, type SlideObject } from "@jeswr/solid-slides";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   newShape,
@@ -7,6 +7,7 @@ import {
   pastedText,
   pictureSize,
   UNKNOWN_SIZE,
+  withCropped,
   withPictures,
   withReplaced,
 } from "../../src/apps/slides/lib/adding";
@@ -383,6 +384,45 @@ describe("adding pictures", () => {
     expect(await pictureSize(new Blob([], { type: "text/html" }))).toEqual(UNKNOWN_SIZE);
     expect(revoke).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
+  });
+});
+describe("cropping a picture on its slide", () => {
+  const crop = { left: 0.25, right: 0.25, top: 0, bottom: 0.5 };
+  const picture: SlideObject = { id: "p", image: "a", x: 100, y: 100, width: 200, height: 100 };
+  const sole = (slide: Slide | undefined) => slide?.objects?.[0] as SlideObject;
+  it("leaves what is kept exactly where it was", () => {
+    const text: SlideObject = { id: "t", text: "Hi", x: 0, y: 0, width: 50, height: 20 };
+    const slide = { ...newSlide("s"), objects: [picture, text] };
+    const next = withCropped(slide, "p", "a", "b", crop);
+    expect(next?.objects).toEqual([
+      { ...picture, image: "b", x: 150, y: 100, width: 100, height: 50 },
+      text,
+    ]);
+    // A quarter turn: what was cut from the bottom of the picture was at the left of the slide.
+    const turned = { ...newSlide("s"), objects: [{ ...picture, rotation: 90 }] };
+    const kept = sole(withCropped(turned, "p", "a", "b", crop));
+    expect([kept.x + kept.width / 2, kept.y + kept.height / 2]).toEqual([225, 150]);
+  });
+  it("crops the picture beside the text, and the same one placed on the slide", () => {
+    const slide = { ...newSlide("s"), image: "a" };
+    expect(withCropped(slide, undefined, "a", "b", crop)?.image).toBe("b");
+    const both = withCropped({ ...slide, objects: [picture] }, "p", "a", "b", crop);
+    expect([both?.image, sole(both).image]).toEqual(["b", "b"]);
+  });
+  it("changes a slide's own picture where someone has put it meanwhile", () => {
+    const slide = { ...newSlide("s"), image: "a", objects: [picture] };
+    // The slide used to end up with both the old picture and the new one.
+    for (const next of [
+      withCropped(slide, undefined, "a", "b", crop),
+      withReplaced(slide, "", { url: "b", width: 10, height: 10 }),
+    ])
+      expect([next?.image, sole(next).image]).toEqual(["b", "b"]);
+  });
+  it("changes nothing when the picture was replaced or removed meanwhile", () => {
+    const slide = { ...newSlide("s"), image: "c", objects: [{ ...picture, image: "c" }] };
+    expect(withCropped(slide, undefined, "a", "b", crop)).toBeUndefined();
+    expect(withCropped(slide, "p", "a", "b", crop)).toBeUndefined();
+    expect(withCropped(newSlide("s"), "p", "a", "b", crop)).toBeUndefined();
   });
 });
 describe("adding text and shapes", () => {

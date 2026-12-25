@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -40,6 +41,7 @@ import {
 import { createAgentSession, createCidSession } from "./agent-session.js";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
+import { abortable } from "./documents.js";
 import { ResourceGrantError } from "./grants.js";
 import { injectedFetchFailure, isPublicRequest, viaSupplied } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
@@ -53,6 +55,7 @@ import {
   sessionStorage,
 } from "./sessions.js";
 import type {
+  AboveStorage,
   CidSubject,
   GrantOwner,
   Identity,
@@ -399,6 +402,18 @@ export function createAgentProviders(
       established = true;
     },
   };
+}
+
+/**
+ * The session ended on this device, but its issuer has not confirmed revoking it yet. What is needed
+ * to revoke it is kept; see `LogoutOptions.keepUnrevoked`.
+ */
+export class RevocationPendingError extends Error {
+  /** `unlockRefused`: it was not asked, because the person declined to unlock the stored sign-in. */
+  constructor(readonly unlockRefused = false) {
+    super("Logout cleanup failed: revocation is still to be confirmed");
+    this.name = "RevocationPendingError";
+  }
 }
 
 export class AmbiguousIssuerError extends Error {
@@ -815,7 +830,9 @@ export function createProviders(
             terminal =
               code === "invalid_client" ||
               code === "invalid_grant" ||
-              code === "unauthorized_client";
+              code === "unauthorized_client" ||
+              // RFC 7009 section 2.2.1: the issuer never revokes this kind of token.
+              code === "unsupported_token_type";
           }
           return response;
         },
@@ -1064,74 +1081,9 @@ export function createProviders(
         return result;
       }),
     fetchFor: (origins: readonly string[], account: Identity, assertSession: () => void) => {
-      if (
-        account.protocol !== "solid-oidc" ||
-        account.webId === null ||
-        sessionRequest === undefined
-      )
-        throw new Error("Extra resource origins require a Solid-OIDC account");
-      const target = sessionRequest;
-      const selected = { ...hint };
-      const context = contextFor(target, selected);
+      const { target, selected, managerFor } = pinnedSession(account, assertSession);
       const resources = new CredentialBoundary(origins.map((origin) => `${origin}/`));
-      const provider = new DPoPTokenProvider(
-        redirectUri,
-        {
-          getCode: async () => {
-            throw new Error("Account session is unavailable");
-          },
-        },
-        {
-          getAuthorizationServer: async (request) =>
-            es256(
-              await asFor(selected).getAuthorizationServer(
-                new Request(target.url, { signal: request.signal }),
-              ),
-            ),
-        },
-        clientProvider,
-        // Share the normal provider's grant cache and its ownership checks.
-        persistence.credentials,
-        { ...sessionOptions, context: async () => await context, silentAfterRefreshFailure: false },
-      );
-      const assertIdentity = async (request: Request) => {
-        const identity = await provider.identity(request);
-        assertSession();
-        if (
-          identity?.webId !== account.webId ||
-          identity.issuer !== account.issuer ||
-          identity.subject !== account.subject ||
-          (identity.clientId ?? null) !== account.clientId
-        )
-          throw new Error("Account session is unavailable");
-      };
-      const scoped = new ReactiveFetchManager({
-        ...(options.maxReplayBodyBytes === undefined
-          ? {}
-          : { maxReplayBodyBytes: options.maxReplayBodyBytes }),
-        boundary: resources,
-        fetch: transport,
-        fence,
-        providers: [
-          {
-            fence,
-            // Reuse the normal Solid-only matcher (including exchange rejection), but without the
-            // application `challenge` event: extra origins are not pods, and listeners written
-            // for pod challenges (session UI, storage learning) must not see relay URLs.
-            matches: observe(provider, "solid-oidc", true, false).matches,
-            upgrade: async (request, challenge) => {
-              assertSession();
-              // Inspect claims without starting a flow, then recheck after any refresh.
-              await assertIdentity(request);
-              const upgraded = await provider.upgrade(request, challenge);
-              await assertIdentity(request);
-              return upgraded;
-            },
-            invalidate: async (request) => await provider.invalidate(request),
-            assertAllowed: assertSession,
-          },
-        ],
-      });
+      const scoped = managerFor(resources, transport, true);
       return async (input: RequestInfo | URL, init?: RequestInit) => {
         const body = init?.body;
         const request = new Request(input, init);
@@ -1168,6 +1120,52 @@ export function createProviders(
       };
     },
     /**
+     * What the pinned account gets for a name that does not exist in the folder above `root`, one
+     * of its verified storages. The boundary picks the address and this request alone may carry
+     * credentials there: HEAD, no redirects, no sign-in or picker, Solid-OIDC only.
+     *
+     * Only a 403 to a request that carried the account's token says "closed". The first attempt
+     * goes out without credentials and must have been challenged (401) for a token to be attached,
+     * so the server told the two apart. A 401 never counts: a dropped, expired or refused token
+     * gives one too. Community Solid Server answers 403 to an agent without access, 401 to a
+     * request without credentials and 400 to a token it does not accept.
+     */
+    accessAbove: async (
+      root: string,
+      account: Identity,
+      assertSession: () => void,
+      signal: AbortSignal,
+    ): Promise<AboveStorage> => {
+      const url = boundary.aboveStorage(root);
+      if (url === "none") return "none";
+      if (url === undefined) return "unknown";
+      const { target, selected, managerFor } = pinnedSession(account, assertSession);
+      await assertNoPicker(target, selected);
+      let credentialed = false;
+      const manager = managerFor(
+        new CredentialBoundary([url], { allowInsecureHttp: insecure }),
+        (input, init) => {
+          credentialed = new Request(input, init).headers.has("authorization");
+          return transport(input, init);
+        },
+        // A folder above the pod cannot make the account's session renew by refusing its token.
+        false,
+      );
+      const response = await manager.client.fetch(
+        new Request(url, {
+          method: "HEAD",
+          redirect: "error",
+          credentials: "omit",
+          cache: "no-store",
+          signal,
+        }),
+        undefined,
+        { interactive: false },
+      );
+      if (response.status === 403 && credentialed) return "closed";
+      return response.ok || response.status === 404 ? "open" : "unknown";
+    },
+    /**
      * Checks and records a consented resource grant for the signed-in account. The issuer's
      * metadata names the endpoints a grant may not contain. `current` is checked synchronously
      * just before the grant is recorded, after every await.
@@ -1178,6 +1176,7 @@ export function createProviders(
       signal: AbortSignal,
       created: () => number,
       current: () => boolean,
+      exact: boolean,
     ) => {
       const started = boundary.generation();
       const generation = fence.signal;
@@ -1198,6 +1197,7 @@ export function createProviders(
         { issuer, endpoints: [as.issuer, ...discoveryUrls(issuer), ...endpoints] },
         started,
         generation,
+        exact,
       );
     },
     restore: async (account: import("./sessions.js").ActiveAccount, signal: AbortSignal) => {
@@ -1225,7 +1225,11 @@ export function createProviders(
       setSession(request, true);
       return claims;
     },
-    logout: async () => await persistence.exclusive(logout),
+    logout: async (keepUnrevoked: boolean) =>
+      await persistence.exclusive(
+        keepUnrevoked ? async () => await persistence.raw(purgeRevoked) : logout,
+      ),
+    unlock: persistence.unlock,
     /** Whether a pointer write is the running login's own publication (or no login is running). */
     publishing: (request: Request) => loginRequest === undefined || loginRequest === request,
     /**
@@ -1290,9 +1294,125 @@ export function createProviders(
       }
     },
   };
+  /**
+   * The established Solid-OIDC session, pinned to `account`: its managers use cached and refreshed
+   * credentials only, never a sign-in, and stop once `assertSession` throws.
+   */
+  function pinnedSession(account: Identity, assertSession: () => void) {
+    if (account.protocol !== "solid-oidc" || account.webId === null || sessionRequest === undefined)
+      throw new Error("Extra resource origins require a Solid-OIDC account");
+    const target = sessionRequest;
+    const selected = { ...hint };
+    const context = contextFor(target, selected);
+    const provider = new DPoPTokenProvider(
+      redirectUri,
+      {
+        getCode: async () => {
+          throw new Error("Account session is unavailable");
+        },
+      },
+      {
+        getAuthorizationServer: async (request) =>
+          es256(
+            await asFor(selected).getAuthorizationServer(
+              new Request(target.url, { signal: request.signal }),
+            ),
+          ),
+      },
+      clientProvider,
+      // Share the normal provider's grant cache and its ownership checks.
+      persistence.credentials,
+      { ...sessionOptions, context: async () => await context, silentAfterRefreshFailure: false },
+    );
+    const assertIdentity = async (request: Request) => {
+      const identity = await provider.identity(request);
+      assertSession();
+      if (
+        identity?.webId !== account.webId ||
+        identity.issuer !== account.issuer ||
+        identity.subject !== account.subject ||
+        (identity.clientId ?? null) !== account.clientId
+      )
+        throw new Error("Account session is unavailable");
+    };
+    /** The provider's own upgraded request, which `invalidate` knows it by. */
+    const signedBy = new WeakMap<Request, Request>();
+    /** `renew`: whether a 401 to its token makes the session renew it and try once more. */
+    const managerFor = (
+      resources: CredentialBoundary,
+      send: typeof globalThis.fetch,
+      renew: boolean,
+    ) =>
+      new ReactiveFetchManager({
+        ...(options.maxReplayBodyBytes === undefined
+          ? {}
+          : { maxReplayBodyBytes: options.maxReplayBodyBytes }),
+        boundary: resources,
+        fetch: send,
+        fence,
+        providers: [
+          {
+            fence,
+            // Reuse the normal Solid-only matcher (including exchange rejection), but without the
+            // application `challenge` event: these addresses are not pods, and listeners written
+            // for pod challenges (session UI, storage learning) must not see them.
+            matches: observe(provider, "solid-oidc", true, false).matches,
+            upgrade: async (request, challenge) => {
+              assertSession();
+              // Only the end of the session or of this instance may cancel a refresh. If the
+              // request's own signal cut one off after the issuer rotated the refresh token, the
+              // new token would be lost and the next refresh would end the session. An aborted
+              // request stops waiting at once; the refresh then finishes and is kept without it.
+              const session = AbortSignal.any([lifetime, fence.signal]);
+              // Inspect claims without starting a flow, then recheck after any refresh.
+              await assertIdentity(request);
+              const signed = await abortable(request.signal, () =>
+                provider.upgrade(new Request(request, { signal: session }), challenge),
+              );
+              await assertIdentity(request);
+              const upgraded = new Request(signed, { signal: request.signal });
+              signedBy.set(upgraded, signed);
+              return upgraded;
+            },
+            ...(renew
+              ? {
+                  invalidate: async (request: Request) =>
+                    await provider.invalidate(signedBy.get(request)!),
+                }
+              : {}),
+            assertAllowed: assertSession,
+          },
+        ],
+      });
+    return { target, selected, managerFor };
+  }
   /** Revocation and cleanup read every stored credential, including one a reauthorization bypasses. */
   async function logout() {
     await persistence.raw(purge);
+  }
+  /** Logout that deletes only what the issuer revoked, and parks the rest for another try. */
+  async function purgeRevoked() {
+    lifetime.throwIfAborted();
+    boundary.clear();
+    // Unless every credential is parked first, the engine's own cleanup below would delete them.
+    await fence.supersede(persistence.park);
+    const failures: unknown[] = [];
+    let pending: Awaited<ReturnType<typeof persistence.revokeParked>> = false;
+    try {
+      pending = await persistence.revokeParked(revokeReplaced);
+    } catch (error) {
+      failures.push(error);
+    }
+    // Disposed meanwhile: what is parked stays, and the caller learns why it was not revoked.
+    lifetime.throwIfAborted();
+    try {
+      await manager.logout();
+    } catch (error) {
+      failures.push(error);
+    }
+    reset();
+    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
+    if (pending) throw new RevocationPendingError(pending === "locked");
   }
   async function purge() {
     lifetime.throwIfAborted();
@@ -1315,6 +1435,10 @@ export function createProviders(
     } catch (error) {
       failures.push(error);
     }
+    reset();
+    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
+  }
+  function reset() {
     hint = {};
     restoredContext = undefined;
     loginContext = undefined;
@@ -1322,7 +1446,6 @@ export function createProviders(
     selections.clear();
     authorizationServers.clear();
     issuerCaches.clear();
-    if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
   }
   async function loginAttempt(
     value: LoginHint,

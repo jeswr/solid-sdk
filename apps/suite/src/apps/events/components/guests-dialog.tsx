@@ -25,12 +25,13 @@ import { useState } from "react";
 import { shortWebId } from "@/lib/profile/display-name";
 import { count } from "../lib/format";
 import { inviteesFrom } from "../lib/forms";
+import type { FormGuest } from "../lib/kept-form";
 import { useEvents } from "../state/events-context";
 import { GuestPicker } from "./guest-picker";
 import { InviteInstead } from "./invite-instead";
 import { sendInvitations } from "./send-invitations";
 
-export const guestName = (guest: InviteeData) => guest.displayName ?? shortWebId(guest.webId);
+export const guestName = (guest: FormGuest) => guest.displayName ?? shortWebId(guest.webId);
 
 /** Who is invited to an existing event: add people, or take someone off. */
 export function GuestsDialog({

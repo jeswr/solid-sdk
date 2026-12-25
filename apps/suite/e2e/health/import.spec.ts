@@ -104,7 +104,9 @@ test("another file doesn't replace or add to a day's steps", async ({ page }) =>
 
 test("the same Apple Health file doesn't bring back a deleted reading", async ({ page }) => {
   const importExport = async () => {
-    await page.getByLabel("Choose or drop an XML file").setInputFiles(fixture("export.xml"));
+    await page
+      .getByLabel("Choose or drop your Apple Health export")
+      .setInputFiles(fixture("export.xml"));
     await page.getByRole("button", { name: "Import 50 measurements", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Import complete", exact: true })).toBeVisible();
   };
@@ -155,4 +157,59 @@ test("a reading with a date alone shows no time, and is exported with none", asy
       resource.valueQuantity?.value === 70.3,
   );
   expect(sent.resource.effectiveDateTime).toBe("2026-10-30");
+});
+
+test("workouts come in with an Apple Health export, once, and one that is deleted stays away", async ({
+  page,
+}) => {
+  const choose = async () => {
+    // Chosen as a person does: the click is what lets the same file be chosen again.
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByLabel("Choose or drop your Apple Health export").click();
+    await (await chooser).setFiles(fixture("export-workouts.xml"));
+    await expect(page.getByRole("status", { name: "Apple Health preview status" })).toHaveText(
+      "Apple Health preview complete. 1 measurement and 3 workouts ready to import.",
+    );
+  };
+  const save = page.getByRole("button", { name: "Import 1 measurement and 3 workouts" });
+  await choose();
+  await expect(page.getByText("3 workouts", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Routes aren't imported\.$/)).toBeVisible();
+  const too = page.getByRole("checkbox", { name: "Import the workouts" });
+  await too.uncheck();
+  await expect(page.getByRole("button", { name: "Import 1 measurement" })).toBeVisible();
+  await too.check();
+  const measurements = page.getByRole("checkbox", { name: "Import the measurements" });
+  await measurements.uncheck();
+  await expect(page.getByRole("button", { name: "Import 3 workouts" })).toBeVisible();
+  await measurements.check();
+  await accessible(page);
+  await save.click();
+  await expect(page.getByText("3 workouts saved.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo the workouts", exact: true }).click();
+  await expect(page.getByText("Removed 3 workouts.", { exact: true })).toBeFocused();
+  await expect(page.getByText("3 workouts saved.", { exact: true })).toHaveCount(0);
+
+  // Undo left no mark, so they can come back.
+  await choose();
+  await save.click();
+  await expect(page.getByText("3 workouts saved.", { exact: true })).toBeVisible();
+  await ready(page, "/health/workouts", "Workouts");
+  const list = page.getByRole("list", { name: "Workouts", exact: true });
+  await expect(list.getByRole("link", { name: "Swimming", exact: true })).toHaveCount(2);
+  await list.getByRole("link", { name: "Stair climbing", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Stair climbing" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Workouts" })).toBeVisible();
+  await expect(page.getByText("Deleted “Stair climbing”").first()).toBeVisible();
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+
+  await ready(page, "/health/import", "Import");
+  await choose();
+  await save.click();
+  await expect(page.getByText("2 workouts were already in Health.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("1 workout left out because you had deleted it.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo the workouts" })).toHaveCount(0);
 });

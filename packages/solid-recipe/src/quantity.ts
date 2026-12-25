@@ -49,7 +49,7 @@ define("spoon", "tsp", 1, "tsps", "teaspoon", "teaspoons");
 define("spoon", "tbsp", 3, "tbsps", "tbs", "tablespoon", "tablespoons");
 define("cup", "cup", 1, "cups");
 const COUNTED =
-  "tin can jar packet pack bag bottle clove slice rasher sprig stick stalk bunch handful pinch dash knob head bulb piece sheet fillet";
+  "tin can jar packet pack bag bottle clove slice rasher sprig stick stalk bunch handful pinch dash knob head bulb piece sheet fillet pint carton punnet tub block";
 for (const word of COUNTED.split(" ")) define("count", word, 1, plural(word));
 
 const NUMBER = `(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d*\\s*[${Object.keys(FRACTIONS).join("")}]|\\d+(?:\\.\\d+)?)`;

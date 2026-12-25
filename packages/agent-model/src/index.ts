@@ -3,6 +3,7 @@
 /** Public channel-neutral agent model API. */
 
 export * from "./account-descriptors.js";
+export * from "./attachments.js";
 export * from "./binding-controls.js";
 export * from "./core/canonical.js";
 export * from "./core/conversation.js";

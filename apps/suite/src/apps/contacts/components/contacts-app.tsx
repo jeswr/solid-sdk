@@ -6,35 +6,44 @@
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { PodSessionProvider } from "@/lib/session/pod-session";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
-import { ContactsProvider, useAddressBook, useContactMutations } from "../state/contacts-context";
+import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
+import { useAppSearchItems } from "@/shell/search/search-context";
+import { useShortcut } from "@/shell/shortcuts/provider";
+import type { ListContact } from "../lib/list";
+import {
+  ContactsProvider,
+  useAddressBook,
+  useContactMutations,
+  useContacts,
+} from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef } from "../state/data";
+import { searchItems } from "../state/search-fields";
 import { UsageProvider } from "../state/use-usage";
 import { ContactDetail } from "./contact-detail";
 import { ContactNotices } from "./contact-load-error";
 import { ContactsList } from "./contacts-list";
 import { ContactsSidebar } from "./contacts-sidebar";
 
-const ignoreFailure = () => {}; // The controller reports and reconciles write errors.
 function MigrationBanner() {
-  const { data, book } = useAddressBook();
+  const { data } = useAddressBook();
   const mutations = useContactMutations();
   const [dismissed, setDismissed] = useState(false);
   const [moving, setMoving] = useState(false);
   if (dismissed || !data.flat.length) return null;
   return (
-    <section className="con-migration" aria-label="Pod Manager contacts">
+    <section className="con-migration" aria-label="Contacts saved by another app">
       <p>
         {data.flat.length === 1
-          ? "1 contact is still in Pod Manager"
-          : `${data.flat.length} contacts are still in Pod Manager`}
+          ? "Another app saved 1 contact outside your address book"
+          : `Another app saved ${data.flat.length} contacts outside your address book`}
       </p>
       <Button
         variant="outline"
         size="sm"
-        disabled={!book || moving}
+        disabled={moving}
         onClick={() => {
           setMoving(true);
           void mutations
@@ -48,10 +57,12 @@ function MigrationBanner() {
                     : `${moved} contacts moved into your address book.`,
               );
             })
+            // The controller says why the address book couldn't be made.
+            .catch(() => {})
             .finally(() => setMoving(false));
         }}
       >
-        {moving ? "Moving…" : "Move them"}
+        {moving ? "Moving…" : data.flat.length === 1 ? "Move it here" : "Move them here"}
       </Button>
       <button
         type="button"
@@ -64,6 +75,31 @@ function MigrationBanner() {
     </section>
   );
 }
+/** Lets the header's box list matching people while someone types. */
+function HeaderSearch() {
+  const { contacts, bookUrl: address, status } = useContacts();
+  const session = usePodSessionState();
+  const webId = session.status === "ready" ? session.session.webId : "";
+  const bookUrl = status === "ready" ? address : undefined;
+  const items = useMemo(
+    () => (bookUrl ? searchItems(contacts, bookUrl, webId) : undefined),
+    [contacts, bookUrl, webId],
+  );
+  useAppSearchItems(webId, "contacts", items);
+  return null;
+}
+/** Inside the frame, where the suite's keyboard shortcuts are. */
+function NewContactKey({ when, run }: { when: boolean; run(): void }) {
+  useShortcut({
+    id: "contacts.new",
+    keys: "c",
+    label: "New contact",
+    group: "Contacts",
+    run,
+    when: () => when && !isShortcutLayerTarget(document.activeElement),
+  });
+  return null;
+}
 function ContactsChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname().replace(/\/+$/, "");
   const router = useRouter();
@@ -75,8 +111,82 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const [wide, setWide] = useState(false);
   const returnPath = useRef("/contacts");
   const openedId = useRef<string | null>(null);
+  // The list filters while someone types. The address follows once they pause, so that going back
+  // and reloading find the same list.
+  const sought = params.get("q") ?? "";
+  const [typed, setTyped] = useState<string>();
+  const written = useRef(sought);
+  /** What Enter was last pressed for. Going to a search from a link counts too. */
+  const entered = useRef(sought);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Puts what was typed in the address, while that is still to be done. */
+  const unwritten = useRef<() => void>(undefined);
+  const forget = useCallback(() => {
+    clearTimeout(pause.current);
+    unwritten.current = undefined;
+  }, []);
+  // Whatever someone does next may go elsewhere, so the address is written first: afterwards it
+  // would take them back to the list.
+  useEffect(() => {
+    const write = (event: Event) => {
+      if (
+        event instanceof KeyboardEvent &&
+        event.key !== "Escape" &&
+        event.target instanceof HTMLInputElement
+      )
+        return;
+      const run = unwritten.current;
+      forget();
+      run?.();
+    };
+    // Back can come before the page has caught up with the search it leaves, which would then stay
+    // in the box: nothing else would tell that the address changed.
+    const back = () => {
+      forget();
+      const q = new URLSearchParams(window.location.search).get("q") ?? "";
+      if (q === written.current) return;
+      written.current = q;
+      setTyped(undefined);
+    };
+    addEventListener("click", write, true);
+    addEventListener("keydown", write, true);
+    addEventListener("popstate", back);
+    return () => {
+      forget();
+      removeEventListener("click", write, true);
+      removeEventListener("keydown", write, true);
+      removeEventListener("popstate", back);
+    };
+  }, [forget]);
+  useEffect(() => {
+    // Another address than the one written here: that one says what to look for.
+    if (sought === written.current) return;
+    written.current = sought;
+    forget();
+    setTyped(undefined);
+  }, [sought, forget]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another page is the trigger.
+  useEffect(forget, [pathname]);
   const restoreFocus = useRef(false);
   const listHost = useRef<HTMLDivElement>(null);
+  /** The best match of the search in the list, once it is shown. */
+  const bestMatch = useRef<ListContact>(undefined);
+  /** The address's own choices, with this to look for. */
+  const withQuery = (text: string) => {
+    const next = new URLSearchParams(params.toString());
+    const q = text.trim();
+    if (q) next.set("q", q);
+    else next.delete("q");
+    written.current = q;
+    return next.toString() && `?${next}`;
+  };
+  const open = (contact: ListContact) => {
+    openedId.current = contact.id;
+    forget();
+    const query = withQuery(typed ?? sought);
+    returnPath.current = basePath + query;
+    router.push(`/contacts/c/${encodeContactRef(state.bookUrl, contact.id)}${query}`);
+  };
   useEffect(() => {
     const query = matchMedia("(min-width: 1024px)");
     const change = () => setWide(query.matches);
@@ -91,9 +201,21 @@ function ContactsChrome({ children }: { children: ReactNode }) {
     pathname.startsWith("/contacts/label/");
   if (listRoute) returnPath.current = pathname + (params.toString() ? `?${params.toString()}` : "");
   if (pathname === "/contacts/new") returnPath.current = "/contacts";
+  const basePath: string =
+    ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another view is the trigger.
+  useEffect(() => {
+    forget();
+    setTyped(undefined);
+  }, [basePath]);
   const close = () => {
     restoreFocus.current = true;
     router.push(returnPath.current);
+  };
+  /** The contact is gone, so going back must not return to its card. */
+  const leave = () => {
+    restoreFocus.current = true;
+    router.replace(returnPath.current);
   };
   // Route completion makes the mobile list visible. Its virtual rows may arrive (or be replaced)
   // after layout, and a hidden row ignores focus(); keep retrying by identity until focus has
@@ -117,6 +239,10 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         person?.closest<HTMLElement>("[data-collection-item]") ??
         host?.querySelector<HTMLElement>("[data-collection-item][tabindex='0']") ??
         host?.querySelector<HTMLElement>("[data-collection-item]") ??
+        // Nobody is listed: what the empty list offers. The + above it isn't shown everywhere.
+        host?.querySelector<HTMLElement>(
+          ".con-list .suite-async-state button, .con-list .suite-async-state a",
+        ) ??
         host?.querySelector<HTMLElement>(".con-list button, .con-list a")
       );
     }
@@ -179,12 +305,28 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   });
   let openId: string | undefined;
   try {
-    if (ref && state.book) openId = `${decodeContactRef(state.book.url, ref)}#this`;
+    if (ref) openId = `${decodeContactRef(state.bookUrl, ref)}#this`;
   } catch {
     /* An invalid link opens the not-found card, and marks no row. */
   }
-  const detail = ref ? <ContactDetail contactRef={ref} onClose={close} /> : undefined;
-  const basePath = ref || formRoute ? (returnPath.current.split("?")[0] as string) : pathname;
+  const detail = ref ? (
+    <ContactDetail contactRef={ref} onClose={close} onDeleted={leave} />
+  ) : undefined;
+  const filter = (text: string) => {
+    setTyped(text);
+    forget();
+    // Another search: its first Enter keeps to the matches.
+    if (text.trim() !== entered.current) entered.current = "";
+    if (text.trim() === sought) return;
+    const write = () => {
+      unwritten.current = undefined;
+      const query = withQuery(text);
+      returnPath.current = basePath + query;
+      window.history.replaceState(null, "", pathname + query);
+    };
+    unwritten.current = write;
+    pause.current = setTimeout(write, 400);
+  };
   return (
     <AppFrame
       app="contacts"
@@ -194,11 +336,30 @@ function ContactsChrome({ children }: { children: ReactNode }) {
         placeholder: "Search Contacts",
         action: basePath,
         scopeLabel: "Contacts",
-        query: params.get("q") ?? "",
+        query: typed ?? sought,
+        ...(formRoute ? {} : { onChange: filter }),
+        suggest: true,
+        onSubmit: (q) => {
+          forget();
+          // Enter keeps to the matches; Enter again opens the first of them.
+          const again = q && q === entered.current;
+          entered.current = q;
+          if (again && bestMatch.current) open(bestMatch.current);
+          else {
+            const href = basePath + withQuery(q);
+            // Going to another search of the same list through the router asks the server for the
+            // page, and on a label the address book then loads again.
+            if (basePath !== pathname) router.push(href);
+            else if (href !== pathname + window.location.search)
+              window.history.pushState(null, "", href);
+          }
+        },
       }}
       details={wide ? detail : undefined}
       onDetailsClose={close}
     >
+      <HeaderSearch />
+      <NewContactKey when={!formRoute} run={() => router.push("/contacts/new")} />
       <div className="con-app">
         <div className="con-save" role="status" aria-live="polite">
           {state.saving ? "Saving…" : ""}
@@ -260,30 +421,12 @@ function ContactsChrome({ children }: { children: ReactNode }) {
               className={ref && !wide ? "con-list-host con-hidden" : "con-list-host"}
             >
               <MigrationBanner />
-              {state.book && state.data.registrationPending && (
-                <section className="con-migration" aria-label="Address book registration">
-                  <p>Your address book is ready. Finish setup so other apps can find it.</p>
-                  <Button
-                    variant="outline"
-                    disabled={state.saving}
-                    onClick={() => {
-                      void state.createAddressBook().catch(ignoreFailure);
-                    }}
-                  >
-                    Retry registration
-                  </Button>
-                </section>
-              )}
               <ContactsList
                 path={basePath}
+                query={typed ?? sought}
                 openId={openId}
-                onOpen={(contact) => {
-                  if (!state.book) return;
-                  openedId.current = contact.id;
-                  router.push(
-                    `/contacts/c/${encodeContactRef(state.book.url, contact.id)}${params.toString() ? `?${params.toString()}` : ""}`,
-                  );
-                }}
+                onOpen={open}
+                bestMatch={bestMatch}
               />
             </div>
             {!wide && detail}

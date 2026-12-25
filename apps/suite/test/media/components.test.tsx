@@ -2,7 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { MAX_IMPORT_CHARS, type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
+import { strToU8, zipSync } from "fflate";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -30,7 +31,7 @@ import { StarInput } from "../../src/apps/media/components/stars";
 import { YearView } from "../../src/apps/media/components/year-view";
 import { readFilters } from "../../src/apps/media/lib/view";
 import { useMediaApp } from "../../src/apps/media/state/media-context";
-import { mediaContext, record, within } from "./kit";
+import { mediaContext, record, savedRecord, within } from "./kit";
 
 afterEach(() => {
   cleanup();
@@ -193,7 +194,7 @@ describe("an item's page", () => {
     vi.useFakeTimers();
     const item = record({ status: "finished" });
     const { context, unmount } = show(item);
-    const review = screen.getByLabelText("Review and notes");
+    const review = screen.getByLabelText("Review");
     fireEvent.change(review, { target: { value: "Loved" } });
     expect(context.change).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -209,7 +210,7 @@ describe("an item's page", () => {
   it("leaves a trailing space or blank line in the box while it has focus", async () => {
     vi.useFakeTimers();
     const { context } = show(record({ status: "finished" }));
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.focus(review);
     fireEvent.change(review, { target: { value: "I loved it.\n\n" } });
     await act(() => vi.advanceTimersByTimeAsync(1300));
@@ -226,7 +227,7 @@ describe("an item's page", () => {
     const context = mediaContext({ records: [item] });
     vi.mocked(context.change).mockRejectedValueOnce(new Error("Offline"));
     show(item, context);
-    const review = screen.getByLabelText<HTMLTextAreaElement>("Review and notes");
+    const review = screen.getByLabelText<HTMLTextAreaElement>("Review");
     fireEvent.change(review, { target: { value: "Loved it" } });
     fireEvent.blur(review);
     expect(await screen.findByText(/Couldn't save your review/)).toBeTruthy();
@@ -290,7 +291,7 @@ describe("rating", () => {
 
 describe("adding and finishing", () => {
   it("adds from a title alone, then another, and reuses an attempt only for a retry", async () => {
-    const save = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Offline"));
+    const save = vi.fn(savedRecord).mockRejectedValueOnce(new Error("Offline"));
     const close = vi.fn();
     render(within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={save} />));
     const title = screen.getByLabelText<HTMLInputElement>("Title");
@@ -315,6 +316,21 @@ describe("adding and finishing", () => {
     expect(calls[0]?.[1]).toBe(calls[1]?.[1]);
     expect(calls[1]?.[1]).not.toBe(calls[2]?.[1]);
   });
+  it("asks before typed text is lost, and closes at once without any", async () => {
+    const close = vi.fn();
+    render(
+      within(mediaContext(), <AddDialog initialKind="book" onClose={close} onSave={savedRecord} />),
+    );
+    const title = screen.getByLabelText<HTMLInputElement>("Title");
+    fireEvent.change(title, { target: { value: "Winter Kitchen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(title.value).toBe("Winter Kitchen");
+    fireEvent.change(title, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("asks for a rating and date only when something is finished, and notices repeats", () => {
     render(
       within(
@@ -323,7 +339,7 @@ describe("adding and finishing", () => {
           initialKind="film"
           initialTitle="the copper shore"
           onClose={noop}
-          onSave={async () => {}}
+          onSave={savedRecord}
         />,
       ),
     );
@@ -375,7 +391,7 @@ describe("the year", () => {
   });
   it("sets, shows and clears a goal", async () => {
     let goals: Record<string, number> = {};
-    const saveGoal = vi.fn(async (year: number, goal?: number) => {
+    const saveGoal = vi.fn(async (year: string, goal?: number) => {
       goals = goal === undefined ? {} : { [year]: goal };
       return goals;
     });
@@ -395,7 +411,7 @@ describe("the year", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn't save your goal");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Set a goal" })).toBeTruthy();
-    expect(saveGoal).toHaveBeenLastCalledWith(2022, undefined);
+    expect(saveGoal).toHaveBeenLastCalledWith("2022", undefined);
   });
   it("opens on this year with its goal, even before anything is finished in it", async () => {
     const files = vi.fn(async () => ({ canStore: true, goals: async () => ({}) }));
@@ -411,7 +427,7 @@ describe("the year", () => {
 });
 
 function chooseCsv(...files: [name: string, bytes: Uint8Array | string][]) {
-  fireEvent.change(screen.getByLabelText("CSV files"), {
+  fireEvent.change(screen.getByLabelText("Export files"), {
     target: {
       files: files.map(([name, content]) => {
         const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
@@ -494,6 +510,20 @@ describe("importing and exporting", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
     expect(onImport.mock.calls[0]?.[0]).toHaveLength(1);
+  });
+  it("names a list in a ZIP that is too large, beside the one that is read", async () => {
+    show();
+    const large = strToU8("Name,Year\n".padEnd(MAX_IMPORT_CHARS + 1, "A,2020\n"));
+    const choose = (files: Record<string, Uint8Array>) =>
+      fireEvent.change(screen.getByLabelText("Export files"), {
+        target: { files: [new File([zipSync(files).slice()], "export.zip")] },
+      });
+    choose({ "diary.csv": large, "watched.csv": strToU8("Name,Year\nThe Copper Shore,2025") });
+    expect((await screen.findByText(/^Left out/)).textContent).toContain(
+      "diary.csv (Choose a CSV smaller than 4 MiB)",
+    );
+    choose({ "diary.csv": large });
+    expect((await screen.findByRole("alert")).textContent).toBe("Choose a CSV smaller than 4 MiB");
   });
   it("says what is wrong when none of the files is known", async () => {
     show();

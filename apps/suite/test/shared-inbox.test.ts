@@ -9,7 +9,7 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed } from "../src/lib/demo-pod/seed";
 import { seedFriendsPod } from "../src/lib/demo-pod/seed-friends";
 
-it("the real demo inbox yields four named shares outside the demo storage, with roles, dates and usable sheet data", async () => {
+it("the real demo inbox yields six named shares outside the demo storage, with roles, dates and usable sheet data", async () => {
   const now = Date.parse("2026-11-11T12:00:00Z");
   const seed = await buildDemoSeed(now, { calendar: false });
   // Host the inbox transport at an IP literal so this Node test never needs DNS.
@@ -27,6 +27,8 @@ it("the real demo inbox yields four named shares outside the demo storage, with 
     ["Weekend plans", "tasks", "Editor"],
     ["Team calendar", "calendar", "Viewer"],
     ["A seed library for Little Lantern", "slides", "Viewer"],
+    // A folder like any other to the suite; its link opens it in Music.
+    ["Songs for the road", "drive", "Viewer"],
   ]);
   expect(items.every((item) => item.sharedAt && item.sharedBy)).toBe(true);
   expect(items.every((item) => item.url.startsWith(FRIENDS_ROOT))).toBe(true);

@@ -10,7 +10,7 @@ import { StorageError, toStorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -24,7 +24,9 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
+  lists: {},
   undo: vi.fn(),
+  amend: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   connection: "online",
@@ -38,7 +40,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@jeswr/solid-media-log", async (original) => ({
   ...(await original<typeof import("@jeswr/solid-media-log")>()),
-  createMediaRepository: async () => ({ load: mocks.load, save: mocks.save, remove: mocks.remove }),
+  createMediaRepository: async () => ({
+    load: mocks.load,
+    save: mocks.save,
+    remove: mocks.remove,
+    ...mocks.lists,
+  }),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
@@ -60,7 +67,9 @@ vi.mock("next/navigation", async () => {
     useRouter: () => address,
   };
 });
-vi.mock("@/shell/undo/provider", () => ({ useOptionalUndo: () => ({ push: mocks.undo }) }));
+vi.mock("@/shell/undo/provider", () => ({
+  useOptionalUndo: () => ({ push: mocks.undo, amend: mocks.amend }),
+}));
 vi.mock("@/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -82,7 +91,10 @@ beforeEach(() => {
   mocks.load.mockReset().mockResolvedValue({ records: [], incomplete: false, skipped: [] });
   mocks.save.mockReset();
   mocks.remove.mockReset();
+  mocks.lists = {};
   mocks.undo.mockReset();
+  mocks.undo.mockReturnValue("undo-1");
+  mocks.amend.mockReset();
   address.current = "/media";
   mocks.connection = "online";
   mocks.toastError.mockReset();
@@ -115,7 +127,7 @@ it("shows a quiet unreadable-items notice while keeping the readable library", a
   });
   render(<MediaApp />);
   expect(
-    await screen.findByText("1 file in your media folder couldn't be read as an item."),
+    await screen.findByText("1 file in your media folder couldn't be read as an item or a list."),
   ).toBeTruthy();
   expect(screen.getAllByRole("link", { name: "The Copper Shore" })[0]).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Everything", level: 2 })).toBeTruthy();
@@ -142,7 +154,7 @@ async function importCsv() {
   Object.defineProperty(file, "arrayBuffer", {
     value: async () => new TextEncoder().encode("Name,Year\nA New Film,2025").buffer,
   });
-  fireEvent.change(screen.getByLabelText("CSV files"), {
+  fireEvent.change(screen.getByLabelText("Export files"), {
     target: { files: [file] },
   });
   await screen.findByText(/1 to add from/);
@@ -249,7 +261,7 @@ it("loads a connector WatchAction, non-RDF file and 403 item as a complete scan,
   mocks.save.mockImplementation(repo.save);
   render(<MediaApp />);
   expect(
-    await screen.findByText("2 files in your media folder couldn't be read as an item."),
+    await screen.findByText("2 files in your media folder couldn't be read as an item or a list."),
   ).toBeTruthy();
   expect(screen.queryByText(/Some of your library couldn't be read yet/)).toBeNull();
   await importCsv();
@@ -306,7 +318,7 @@ it("keeps a stale review draft visible and retries it over the refreshed record"
   mocks.save.mockImplementation(repo.save);
   address.current = itemHref(original);
   render(<MediaApp />);
-  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Review");
   // The same field, changed on another device since this page was opened.
   const other = await repo.save({ ...original.data, review: "Hm." }, original);
   fireEvent.change(draft, { target: { value: "Loved the ending" } });
@@ -352,6 +364,154 @@ it("deletes an item, goes back to the shelf and puts it back on undo", async () 
   act(() => address.push(itemHref(original)));
   expect(await screen.findByRole("heading", { level: 1, name: "Paper Moons" })).toBeTruthy();
 });
+// Ctrl+Z used to undo the change before it while a deletion was still on its way.
+it("can undo a deletion as soon as the item is gone, also when it then fails", async () => {
+  const item = {
+    id: "https://pod.example/media/1",
+    url: "https://pod.example/media/1",
+    etag: '"1"',
+    data: { title: "Paper Moons", kind: "film", status: "want" },
+  };
+  mocks.load.mockResolvedValue({ records: [item], incomplete: false, skipped: [] });
+  mocks.save.mockResolvedValue(item);
+  const removing: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  mocks.remove.mockImplementation(
+    () => new Promise<void>((resolve, reject) => removing.push({ resolve, reject })),
+  );
+  address.current = itemHref(item);
+  render(<MediaApp />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  expect(mocks.undo).toHaveBeenCalledOnce();
+  await waitFor(() => expect(removing).toHaveLength(1));
+  const undoing = mocks.undo.mock.lastCall?.[0].undo() as Promise<void>;
+  await act(async () => {});
+  expect(mocks.save).not.toHaveBeenCalled();
+  removing[0]?.resolve();
+  await act(() => undoing);
+  expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.amend).not.toHaveBeenCalled();
+
+  act(() => address.push(itemHref(item)));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(removing).toHaveLength(2));
+  removing[1]?.reject(new Error("Server error"));
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
+  // It is on the shelf still, so there is nothing to put back, and "Deleted" is no longer said.
+  expect(mocks.amend).toHaveBeenCalledExactlyOnceWith("undo-1", undefined);
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  expect(mocks.save).toHaveBeenCalledOnce();
+});
+it("offers to undo what adding a title changed in an item", async () => {
+  // The frame, which has the button on wide screens, isn't part of this test.
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const { stored } = await openItem("Glass Orchard", {
+    status: "in-progress",
+    review: "Notes",
+    finished: undefined,
+  });
+  act(() => address.push("/media"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Add item" })[0] as HTMLElement);
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "glass orchard" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Finished" }));
+  fireEvent.input(screen.getByLabelText("Review"), { target: { value: "Loved it" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(mocks.undo).toHaveBeenCalledOnce());
+  expect(await stored()).toMatchObject([{ status: "finished", review: "Loved it" }]);
+  expect(mocks.undo.mock.lastCall?.[0].label).toBe("Updated Glass Orchard");
+  expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  await act(mocks.undo.mock.lastCall?.[0].undo);
+  const [back] = await stored();
+  expect(back).toMatchObject({ status: "in-progress", review: "Notes" });
+  expect(back?.finished).toBeUndefined();
+});
+describe("adding from a list", () => {
+  async function openList(entries: MediaEntry[]) {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.scrollIntoView ??= () => {};
+    vi.stubGlobal("Blob", NodeBlob);
+    const storage = createMemoryStorage({ root: mocks.session.storageUrl, protocol: "solid" });
+    const repo = mediaRepository(storage, undefined, async () => true);
+    const records = [];
+    for (const entry of entries) records.push(await repo.save(entry));
+    const { url } = await repo.createList(() => ({
+      title: "Flight",
+      purpose: "collection",
+      items: [],
+    }));
+    for (const name of ["load", "save", "remove"] as const)
+      mocks[name].mockImplementation(repo[name] as never);
+    mocks.lists = { createList: repo.createList, editList: repo.editList };
+    address.current = `/media/list?${new URLSearchParams({ ref: url })}`;
+    render(<MediaApp />);
+    await screen.findByRole("heading", { name: "Flight" });
+    const listed = async () =>
+      (await repo.load()).lists?.[0]?.data.items.map(({ item }) => item.replace("#work", ""));
+    const begin = (title: string) => {
+      const box = screen.getByRole("combobox", { name: "Add a title to this list" });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: title } });
+      fireEvent.click(screen.getByRole("option", { name: /^Add “/ }));
+    };
+    return { repo, records, listed, begin };
+  }
+  // It was looked up by its name, and the other book of that name went on the list.
+  it("puts the entry that was saved on the list, not another work of its name", async () => {
+    const { repo, records, listed, begin } = await openList([
+      { title: "Emma", kind: "film", status: "want", year: 1996 },
+      { title: "Emma", kind: "film", status: "want", year: 2009 },
+    ]);
+    begin("Emma");
+    fireEvent.change(screen.getByLabelText("Year"), { target: { value: "1996" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Watching" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(async () => expect(await listed()).toEqual([records[0]?.url]));
+    expect((await repo.load()).records).toHaveLength(2);
+  });
+  // Only the last one, which closed the form, went on the list.
+  it("puts each one on the list while the form stays open for another", async () => {
+    const { repo, listed, begin } = await openList([]);
+    begin("Tide");
+    fireEvent.click(screen.getByRole("button", { name: "Add another" }));
+    await screen.findByText("Added Tide.");
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Ebb" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(async () => expect(await listed()).toHaveLength(2));
+    const { records } = await repo.load();
+    const named = (title: string) => records.find(({ data }) => data.title === title)?.url;
+    expect(await listed()).toEqual([named("Tide"), named("Ebb")]);
+  });
+  it("puts what is on the shelf already on the list, unchanged", async () => {
+    const { listed, records, begin } = await openList([
+      { title: "Tide", kind: "film", status: "in-progress" },
+    ]);
+    begin("tide");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(async () => expect(await listed()).toEqual([records[0]?.url]));
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.undo).not.toHaveBeenCalled();
+  });
+});
+// Every page but one item's list opened as the shelf in the phone app.
+it.each([
+  ["diary", /^Diary/],
+  ["year", /year|20\d\d/i],
+  ["lists", "Lists"],
+])("opens %s at the phone app's address, which ends in a slash", async (page, name) => {
+  address.current = `/media/${page}/`;
+  render(<MediaApp />);
+  expect(await screen.findByRole("heading", { level: 1, name })).toBeTruthy();
+});
 it("says when an address names nothing on the shelf", async () => {
   address.current = "/media/item?ref=https%3A%2F%2Fpod.example%2Fmedia%2Fgone";
   render(<MediaApp />);
@@ -368,7 +528,7 @@ async function openItem(title: string, data: Partial<MediaEntry> = {}) {
   mocks.remove.mockImplementation(repo.remove);
   address.current = itemHref(original);
   const view = render(<MediaApp />);
-  const box = await screen.findByLabelText<HTMLTextAreaElement>("Review and notes");
+  const box = await screen.findByLabelText<HTMLTextAreaElement>("Review");
   const stored = async () => (await repo.load()).records.map(({ data }) => data);
   return { repo, original, box, stored, ...view };
 }

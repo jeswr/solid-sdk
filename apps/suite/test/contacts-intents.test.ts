@@ -3,6 +3,7 @@
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
+import { ContactsModel } from "../src/apps/contacts/lib/model";
 import { openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
 import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
@@ -17,6 +18,7 @@ import {
   GROUPS,
   INDEX,
   MemoryIntentStorage,
+  MemoryPod,
   PEOPLE,
   PM,
   ROOT,
@@ -207,17 +209,22 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(pod.writes.filter((write) => write.method === "DELETE")).toEqual([]);
     expect(storage.length).toBe(0);
     expect(deleted).not.toHaveBeenCalled();
-    expect(errors).toHaveBeenCalledOnce();
-    expect(errors).toHaveBeenCalledWith(
-      expect.stringContaining("unfinished operation was stopped"),
-    );
-    const writes = pod.writes.length;
+    // A record of making the address book, from an earlier version, stops nothing: the book is
+    // there, and listing it for other apps is tried again without a word.
+    const reported = kind === "book" ? 0 : 1;
+    expect(errors).toHaveBeenCalledTimes(reported);
+    if (reported)
+      expect(errors).toHaveBeenCalledWith(
+        expect.stringContaining("unfinished operation was stopped"),
+      );
+    const contacts = () => pod.writes.filter(({ url }) => url !== INDEX).length;
+    const writes = contacts();
     await reopened.refresh();
     const again = fresh();
     await again.refresh();
     ready(again);
-    expect(pod.writes).toHaveLength(writes);
-    expect(errors).toHaveBeenCalledOnce();
+    expect(contacts()).toBe(writes);
+    expect(errors).toHaveBeenCalledTimes(reported);
   });
 
   it("releases nested partial-write conflicts during a mutation without replaying or showing a second toast", async () => {
@@ -417,21 +424,28 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     PREFS,
     PROFILE,
   ])("resumes address-book bootstrap failed at %s across a fresh controller", async (failedUrl) => {
-    const { controller, pod, fresh, storage } = await harness();
+    const { controller, pod, fresh, storage, errors } = await harness();
     for (const url of [BOOK, PEOPLE, GROUPS, INDEX]) pod.files.delete(url);
     pod.seed(PROFILE, "");
     await controller.refresh();
     pod.fail = (url, method) =>
       url === failedUrl && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
-    await expect(controller.createBook()).rejects.toThrow();
-    expect(storage.length).toBe(1);
+    // The book itself is needed; listing it for other apps can wait for the next visit.
+    const book = failedUrl === GROUPS || failedUrl === BOOK;
+    if (book) await expect(controller.createBook()).rejects.toThrow();
+    else await controller.createBook();
+    // Nothing is kept on the device: what the pod holds says how far it got.
+    expect(storage.length).toBe(0);
+    expect(errors).toHaveBeenCalledTimes(book ? 1 : 0);
     const peopleEtag = pod.files.get(PEOPLE)?.etag;
     pod.fail = undefined;
     const reopened = fresh();
     await reopened.refresh();
     ready(reopened);
+    if (book) await reopened.createBook();
     expect(reopened.getSnapshot().data.book?.url).toBe(BOOK);
-    expect(reopened.getSnapshot().data.registrationPending).toBe(false);
+    await vi.waitFor(() => expect(reopened.getSnapshot().data.registrationPending).toBe(false));
+    expect(errors).toHaveBeenCalledTimes(book ? 1 : 0);
     expect(pod.files.get(PEOPLE)?.etag).toBe(peopleEtag);
     expect(pod.files.get(PROFILE)?.body).toContain("preferencesFile");
     expect(pod.files.get(INDEX)?.body).toContain("contacts-");
@@ -511,14 +525,16 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(storage.length).toBe(0);
   });
 
-  it("registers an existing book, and retains transport-confirmed partial steps", async () => {
+  it("leaves an existing book as it is, and retains transport-confirmed partial steps", async () => {
     const { controller, storage, pod } = await harness();
     const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
     const runner = new IntentRunner(controller.model, WEBID, vi.fn());
     const intent = newIntent("book", BOOK, INDEX);
     journal.put(intent);
+    const written = pod.writes.length;
     await runner.run(journal, intent);
-    expect(pod.files.get(INDEX)?.body).toContain("contacts-");
+    expect(pod.writes).toHaveLength(written);
+    expect(storage.length).toBe(0);
     const plan = await controller.model.planContact(
       await controller.model.loadAddressBook(),
       { name: "Mira" },
@@ -535,6 +551,19 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     await expect(runner.run(journal, create)).rejects.toBeInstanceOf(PartialWriteError);
     expect(journal.list()[0]?.completed).toContain(plan.document.url);
     await runner.run(journal, journal.list()[0] as Intent);
+    expect(storage.length).toBe(0);
+  });
+
+  it("makes the address book that an earlier version had begun, also when a list it made is gone", async () => {
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "<#me> <https://example.org/p> <https://example.org/o> .");
+    const storage = new MemoryIntentStorage();
+    const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    const intent = newIntent("book", BOOK, INDEX);
+    intent.completed = [PEOPLE];
+    journal.put(intent);
+    await new IntentRunner(new ContactsModel(pod.fetch, ROOT), WEBID, vi.fn()).run(journal, intent);
+    expect([PEOPLE, GROUPS, BOOK].every((url) => pod.files.has(url))).toBe(true);
     expect(storage.length).toBe(0);
   });
 

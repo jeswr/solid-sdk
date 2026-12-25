@@ -8,57 +8,73 @@ import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { normaliseAddress } from "../address";
-import { sanitizeMessageHtml } from "../mime";
+import { readMessageHtml } from "../mime";
 import {
+  AlreadyImportedError,
   attachmentStore,
   attachToDraft,
+  type ChangeResult,
+  changeDocument,
+  changeMessage,
+  changeMessages,
   createDraft,
   type Draft,
   type DraftCreation,
   type DraftInput,
-  deleteForever,
+  deleteMessages,
   detachFromDraft,
   discardCreation,
   discardDraft,
   documentOf,
   editOwnerAddresses,
   importMbox,
+  introduction,
   isAppDraft,
+  isUnsentDraft,
+  loadConversations,
+  loadFiled,
   loadFolders,
   loadThread,
   loadThreads,
   MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
+  type MailSource,
   MailStore,
   type Message,
+  type MessageChange,
   mailDocument,
   mailRoot,
-  type Place,
+  OtherMessageError,
   persistImportedMail,
+  type RecentMail,
   readDraft,
   readOwnerAddresses,
+  recentMail,
   recordOwnerAddresses,
   reportingLostConnection,
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
-  setLabel,
-  setPlaces,
-  setRead,
-  setStarred,
   snapshotPresent,
-  unavailableThread,
+  systemFolder,
   updateDraft,
 } from "../model";
-import { mailAddressName, mailAttachments, privateMailIndex } from "../model/client-support";
+import {
+  attachmentViews,
+  mailAddressName,
+  mailAttachments,
+  privateMailIndex,
+} from "../model/client-support";
 import { type QuotedText, QuoteError, splitQuotedText } from "../quotes";
-import { evaluateQuery, parseQuery } from "../search";
+import { asksForPutAway, evaluateQuery, excerpt, parseQuery, wantedWords } from "../search";
 import { isMissing } from "./errors";
 import { folderIriFromKey, folderKey, SYSTEM_KEYS } from "./keys";
 import { OwnerTally } from "./owner";
 import type {
   BatchResult,
+  FiledMessage,
   FolderView,
+  ImportFailure,
   ImportOptions,
   ImportResult,
   MessageView,
@@ -97,9 +113,13 @@ function address(iri: string): string {
 }
 /** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
 type Own = ReadonlySet<string>;
+const isOwn = (iri: string | undefined, owner: Own) =>
+  iri !== undefined && owner.has(address(iri).toLowerCase());
 function displayAddress(message: Message, iri: string, owner: Own): string {
-  if (owner.has(address(iri).toLowerCase())) return "me";
-  return mailAddressName(message, iri) ?? address(iri);
+  if (isOwn(iri, owner)) return "me";
+  const name = mailAddressName(message, iri)?.trim();
+  // "me" is the reader's own word: someone else who goes by it is shown by their address.
+  return name && name.toLowerCase() !== "me" ? name : address(iri);
 }
 function headerAddress(message: Message, iri: string, owner: Own): string {
   const label = displayAddress(message, iri, owner);
@@ -131,19 +151,47 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
     };
   }
 }
+/** What the message itself says at its start, or the history when it says nothing else. */
+function snippet(body: string): string {
+  const start = body.slice(0, 2000);
+  const line = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 140);
+  return line(quotedBody(start).quoted.visibleText) || line(start);
+}
 /** The people of a conversation: who wrote, or who it went to when only the reader wrote. */
 function people(newest: readonly Message[], owner: Own) {
   const names = (iris: (message: Message) => Iterable<string>) => [
     ...new Set(newest.flatMap((m) => [...iris(m)].map((iri) => displayAddress(m, iri, owner)))),
   ];
   const participants = names((m) => (m.sender ? [m.sender] : []));
-  return participants.length && participants.every((name) => name === "me")
-    ? { participants, recipients: names((m) => [...m.to, ...m.cc]) }
+  return participants.length && newest.every((m) => !m.sender || isOwn(m.sender, owner))
+    ? { participants, recipients: names((m) => [...m.to, ...m.cc, ...m.bcc]) }
     : { participants };
 }
+/** The keys of the folders a message is filed under. */
+function keysOf(message: Message): string[] {
+  return [...message.folderIris].flatMap((iri) => {
+    try {
+      return [folderKey(iri)];
+    } catch {
+      // Another app may have written an address that is no folder of ours.
+      return [];
+    }
+  });
+}
+const away = (key: string) => key === "trash" || key === "spam";
 /** Mail in Trash and Spam is left out of search and suggestions, as it is out of every other folder. */
-const putAway = (message: Message) =>
-  [...message.folderIris].some((folder) => ["trash", "spam"].includes(folderKey(folder)));
+const putAway = (message: Message) => keysOf(message).some(away);
+/** The folders a conversation shows in: mail in Trash or Spam shows only there. */
+function shownKeys(messages: readonly Message[]): string[] {
+  return [
+    ...new Set(
+      messages.flatMap((message) => {
+        const keys = keysOf(message);
+        return keys.some(away) ? keys.filter(away) : keys;
+      }),
+    ),
+  ];
+}
 function row(iri: string, messages: Message[], owner: Own): ThreadRow {
   const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
@@ -151,17 +199,21 @@ function row(iri: string, messages: Message[], owner: Own): ThreadRow {
     iri,
     subject: latest?.subjectLine ?? "(No subject)",
     ...people(newest, owner),
-    snippet: (latest?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
+    snippet: snippet(latest?.body ?? ""),
     latest: latest?.dateSent ?? new Date(0),
+    ...(latest?.dateSent ? {} : { undated: true as const }),
     count: messages.length,
     unread: messages.some((m) => !m.isRead),
-    starred: messages.some((m) => [...m.folderIris].some((f) => folderKey(f) === "starred")),
+    starred: messages.some((m) => keysOf(m).includes("starred")),
     hasAttachment: messages.some((m) => m.attachments.size > 0),
+    folders: shownKeys(messages),
   };
 }
 function newestFirst(a: Message, b: Message): number {
   return (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0);
 }
+/** How many of an account's newest messages a search looks through. */
+export const SEARCHED_MESSAGES = 5000;
 export class MailClient {
   readonly store: MailStore;
   readonly binaryFetch: typeof globalThis.fetch;
@@ -312,7 +364,7 @@ export class MailClient {
     if (this.rootOf(folderIri) !== this.root(account))
       throw new TypeError("Invalid account folder");
     // Only the folder's 404 means an empty page; dangling members must surface errors.
-    const folder = await this.store.load(documentOf(folderIri), true);
+    const folder = await this.store.recall(documentOf(folderIri), true);
     if (!folder.exists) return { items: [], total: 0, next: null };
     const [page, own] = await Promise.all([
       loadThreads(this.store, folderIri, offset, limit),
@@ -322,6 +374,10 @@ export class MailClient {
       ...page,
       items: page.items.map(({ id, messages }) => row(id, messages, own)),
     };
+  }
+  /** The account's newest messages with what is around them, to be read without the pod. */
+  recent(account: string, since: Date, limit: number): Promise<RecentMail> {
+    return recentMail(this.store, this.root(account), since, limit);
   }
   async thread(threadIri: string): Promise<ThreadView> {
     const [own, messages] = await Promise.all([
@@ -335,12 +391,17 @@ export class MailClient {
       views.push({
         iri: message.value,
         from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
+        fromMe: isOwn(message.sender, own),
         to: [...message.to].map((iri) => headerAddress(message, iri, own)),
         cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
+        ...(message.bcc.size
+          ? { bcc: [...message.bcc].map((iri) => headerAddress(message, iri, own)) }
+          : {}),
         date: message.dateSent ?? new Date(0),
+        ...(message.dateSent ? {} : { undated: true as const }),
         subject: message.subjectLine ?? "(No subject)",
         text,
-        ...(message.bodyHtml === undefined ? {} : { html: sanitizeMessageHtml(message.bodyHtml) }),
+        ...(message.bodyHtml === undefined ? {} : readMessageHtml(message.bodyHtml)),
         quoted: body.quoted,
         truncated: body.truncated,
         ...(message.encoding === undefined ? {} : { originalUrl: message.encoding }),
@@ -353,55 +414,83 @@ export class MailClient {
           isAppDraft(this.rootOf(message.value), message.value) &&
           message.folderIris.has(folderIriFromKey(this.rootOf(message.value), "sent")),
         labels: [...message.folderIris],
-        attachments: await mailAttachments(this.store, message.value),
+        attachments: attachmentViews(message),
       });
     }
     return { iri: threadIri, subject: views[0]?.subject ?? "(No subject)", messages: views };
   }
-  private async batch(
-    iris: string[],
-    operation: (iri: string) => Promise<void>,
-  ): Promise<BatchResult> {
-    const result: BatchResult = { done: [], failed: [] };
+  /** Changes messages of any accounts, each account in as few saves as possible. */
+  async change(
+    changes: ReadonlyMap<string, MessageChange>,
+    at: Date = new Date(),
+  ): Promise<ChangeResult> {
+    const result: ChangeResult = { done: [], failed: [] };
+    for (const [root, iris] of this.byAccount(changes.keys(), result)) {
+      const own = new Map(iris.map((iri) => [iri, changes.get(iri) as MessageChange]));
+      const { done, failed } = await changeMessages(this.store, root, own, at);
+      result.done.push(...done);
+      result.failed.push(...failed);
+    }
+    return result;
+  }
+  /** An address that is no mail of this storage fails by itself. */
+  private byAccount(iris: Iterable<string>, result: ChangeResult): Map<string, string[]> {
+    const accounts = new Map<string, string[]>();
     for (const iri of new Set(iris)) {
       try {
-        await operation(iri);
-        result.done.push(iri);
+        const root = this.rootOf(iri);
+        accounts.set(root, [...(accounts.get(root) ?? []), iri]);
       } catch (error) {
         result.failed.push({ iri, error });
       }
     }
-    return result;
+    return accounts;
   }
   markRead(iris: string[], read: boolean): Promise<BatchResult> {
-    return this.batch(iris, async (iri) => {
-      this.rootOf(iri);
-      await setRead(this.store, iri, read, new Date());
-    });
+    return this.change(new Map(iris.map((iri) => [iri, { read }])));
   }
   async star(iri: string, on: boolean): Promise<void> {
-    await setStarred(this.store, this.rootOf(iri), iri, on);
+    const root = this.rootOf(iri);
+    const folders = { [systemFolder(root, "starred")]: on };
+    await changeMessage(this.store, root, iri, { folders });
   }
   /** Files each message in exactly the given places; one that fails doesn't stop the rest. */
   file(placement: Placement): Promise<BatchResult> {
-    const places = new Map(placement.map((item) => [item.iri, item.places]));
-    return this.batch([...places.keys()], (iri) =>
-      setPlaces(this.store, this.rootOf(iri), iri, places.get(iri) as Place[]),
-    );
+    return this.change(new Map(placement.map(({ iri, places }) => [iri, { places }])));
   }
   /**
    * Deletes the messages kept in this place from the pod; the others only leave its list.
-   * `deleted` counts what went. This can't be undone.
+   * `gone` names what went, and `deleted` counts it. This can't be undone.
    */
   async deleteForever(
     iris: string[],
     place: "trash" | "spam",
-  ): Promise<BatchResult & { deleted: number }> {
-    let deleted = 0;
-    const result = await this.batch(iris, async (iri) => {
-      if (await deleteForever(this.store, this.rootOf(iri), iri, place, this.remove)) deleted++;
-    });
-    return { ...result, deleted };
+  ): Promise<BatchResult & { deleted: number; gone: string[] }> {
+    const result: ChangeResult = { done: [], failed: [] };
+    const all: string[] = [];
+    for (const [root, own] of this.byAccount(iris, result)) {
+      const { done, failed, gone } = await deleteMessages(
+        this.store,
+        root,
+        own,
+        place,
+        this.remove,
+      );
+      result.done.push(...done);
+      result.failed.push(...failed);
+      all.push(...gone);
+    }
+    return { ...result, deleted: all.length, gone: all };
+  }
+  /** What a change to whole conversations needs to know of their messages, and nothing more. */
+  async filed(threadIri: string): Promise<FiledMessage[]> {
+    const root = this.rootOf(threadIri);
+    return (await loadThread(this.store, threadIri)).map((message) => ({
+      iri: message.value,
+      labels: [...message.folderIris],
+      read: message.isRead,
+      draft: isAppDraft(root, message.value) && isUnsentDraft(root, message),
+    }));
   }
   /** Every message listed in Trash or Spam, for emptying it. */
   async messagesIn(account: string, place: "trash" | "spam"): Promise<string[]> {
@@ -413,7 +502,7 @@ export class MailClient {
     const root = this.rootOf(iri);
     if (root !== this.rootOf(folderIri))
       throw new TypeError("Labels must belong to the same account");
-    await setLabel(this.store, root, iri, folderIri, on);
+    await changeMessage(this.store, root, iri, { folders: { [folderIri]: on } });
   }
   /**
    * Saves a new draft (no `draft`) or rewrites the version the caller read (its ETag); returns
@@ -450,7 +539,7 @@ export class MailClient {
     const response = await this.binaryFetch(url, {
       method: "DELETE",
       ...(etag ? { headers: { "if-match": etag } } : {}),
-    });
+    }).finally(() => this.store.changed(url));
     if (!response.ok && response.status !== 404)
       throw new MailError(
         response.status === 401 || response.status === 403
@@ -533,7 +622,8 @@ export class MailClient {
   ): Promise<SavedDraft & { leftover: boolean }> {
     return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
-  async createLabel(account: string, title: string): Promise<string> {
+  /** A name for a label that no other folder of the account has. */
+  private async labelName(account: string, title: string, renamed?: string): Promise<string> {
     const name = title.trim();
     if (
       !name ||
@@ -543,15 +633,71 @@ export class MailClient {
     )
       throw new TypeError("Choose a label of 1–100 characters without a reserved system: prefix");
     const folders = await this.folders(account);
-    if (folders.some((f) => f.title.toLocaleLowerCase() === name.toLocaleLowerCase()))
+    const same = (f: FolderView) => f.title.toLocaleLowerCase() === name.toLocaleLowerCase();
+    if (folders.some((f) => f.iri !== renamed && same(f)))
       throw new TypeError("A label with this name already exists");
-    const url = mailDocument(this.root(account), "folders", name);
-    const loaded = await this.store.load(url, true);
-    if (loaded.exists) throw new MailError("conflict", 412);
-    const iri = `${url}#it`;
-    loaded.mailbox.createFolder(iri).title = name;
-    await this.store.save(loaded);
-    return iri;
+    return name;
+  }
+  async createLabel(account: string, title: string): Promise<string> {
+    const name = await this.labelName(account, title);
+    // A label keeps its address when it is renamed, so its first name can be in use under another.
+    for (let copy = 1; ; copy++) {
+      const url = mailDocument(
+        this.root(account),
+        "folders",
+        copy === 1 ? name : `${name} ${copy}`,
+      );
+      const iri = `${url}#it`;
+      const loaded = await this.store.load(url, true);
+      if (loaded.exists) {
+        const other = loaded.mailbox.findFolder(iri)?.title;
+        if (other === undefined || other === name) throw new MailError("conflict", 412);
+        continue;
+      }
+      loaded.mailbox.createFolder(iri).title = name;
+      await this.store.save(loaded);
+      return iri;
+    }
+  }
+  private labelOf(iri: string): string {
+    if (!folderKey(iri).startsWith("label:")) throw new TypeError("Only labels can be changed");
+    return this.rootOf(iri);
+  }
+  /** Gives a label another name. The messages with it stay as they are. */
+  async renameLabel(iri: string, title: string): Promise<void> {
+    this.labelOf(iri);
+    const name = await this.labelName(this.accountOf(iri), title, iri);
+    await changeDocument(this.store, documentOf(iri), ({ mailbox }) => {
+      const folder = mailbox.findFolder(iri);
+      if (!folder) throw new MailError("not-found", 404);
+      if (folder.title === name) return false;
+      folder.title = name;
+      return true;
+    });
+  }
+  /**
+   * Takes a label off every message with it, then deletes it. The messages stay; one that is in no
+   * other folder is archived, so that it can still be found. While some can't be changed the label
+   * stays too, and deleting it again finishes the work.
+   */
+  async deleteLabel(iri: string): Promise<ChangeResult> {
+    const root = this.labelOf(iri);
+    const loaded = await this.store.load(documentOf(iri), true);
+    const messages = [...(loaded.mailbox.findFolder(iri)?.messageIris ?? [])];
+    const present = await snapshotPresent(this.store, messages.map(documentOf));
+    const changes = new Map<string, MessageChange>();
+    for (const message of present.messages) {
+      const only = [...message.folderIris].every((folder) => folder === iri);
+      changes.set(message.value, {
+        folders: { [iri]: false },
+        ...(only ? { places: ["archive"] } : {}),
+      });
+    }
+    const result = await changeMessages(this.store, root, changes);
+    if (result.failed.length) return result;
+    const emptied = await this.store.load(documentOf(iri), true);
+    if (emptied.exists) await this.remove(documentOf(iri), emptied.etag);
+    return result;
   }
   /**
    * At most `cap` messages from the given folders, in folder order, newest first. Only those
@@ -581,53 +727,49 @@ export class MailClient {
     }
     return messages.sort(newestFirst);
   }
-  /** The account's newest messages across its folders, at most `cap`, newest first. */
-  async newestMessages(account: string, cap: number): Promise<Message[]> {
-    const folders = await this.folders(account);
-    const snapshot = await this.store.snapshot(
-      folders.filter((f) => f.stored).map((f) => documentOf(f.iri)),
-    );
-    const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    // A few reads at a time; a member whose document is gone is skipped, not fatal to search.
-    return [...(await snapshotPresent(this.store, iris)).messages].sort(newestFirst).slice(0, cap);
-  }
+  /**
+   * Conversations with a message that fits the query, the latest first. Whole messages are
+   * searched, at most the account's newest {@link SEARCHED_MESSAGES}.
+   */
   async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
     const ast = parseQuery(query);
     if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
-    const messages = await this.newestMessages(account, 5000);
-    const matches = messages.filter(
-      (m) =>
-        !putAway(m) &&
-        evaluateQuery(ast, {
-          from: m.sender ? searchAddress(m, m.sender) : "",
-          to: [...m.to, ...m.cc].map((iri) => searchAddress(m, iri)),
-          subject: m.subjectLine ?? "",
-          snippet: (m.body ?? "").replace(/\s+/g, " ").slice(0, 140),
-          hasAttachment: m.attachments.size > 0,
-          unread: !m.isRead,
-          dateSent: m.dateSent?.getTime() ?? 0,
-        }),
-    );
-    const own = await this.own(this.root(account));
+    const root = this.root(account);
+    const [{ folders, messages }, own] = await Promise.all([
+      loadFiled(this.store, root),
+      this.own(root),
+    ]);
+    const titles = new Map([...folders.folders].map((f) => [f.value, f.title]));
+    const everywhere = asksForPutAway(ast);
+    const matches = [...messages.messages]
+      .sort(newestFirst)
+      .slice(0, SEARCHED_MESSAGES)
+      .filter(
+        (m) =>
+          (everywhere || !putAway(m)) &&
+          evaluateQuery(ast, {
+            from: m.sender ? searchAddress(m, m.sender) : "",
+            to: [...m.to, ...m.cc, ...m.bcc].map((iri) => searchAddress(m, iri)),
+            subject: m.subjectLine ?? "",
+            body: m.body ?? "",
+            folders: [...keysOf(m), ...[...m.folderIris].flatMap((iri) => titles.get(iri) ?? [])],
+            hasAttachment: m.attachments.size > 0,
+            unread: !m.isRead,
+            starred: keysOf(m).includes("starred"),
+            dateSent: m.dateSent?.getTime() ?? 0,
+          }),
+      );
+    const conversations = await loadConversations(this.store, messages, matches);
+    const words = wantedWords(ast);
     const rows = new Map<string, ThreadRow>();
-    const threads = new Map<string, Message[] | undefined>();
     for (const message of matches) {
-      const iri = message.partOfThread;
-      if (!iri) {
-        rows.set(message.value, row(message.value, [message], own));
-        continue;
-      }
-      if (!threads.has(iri)) {
-        try {
-          threads.set(iri, await loadThread(this.store, iri));
-        } catch (error) {
-          if (!unavailableThread(error)) throw error;
-          threads.set(iri, undefined);
-        }
-      }
-      const loaded = threads.get(iri);
-      const key = loaded ? iri : message.value;
-      rows.set(key, row(key, loaded ?? [message], own));
+      const thread = message.partOfThread;
+      const members = thread === undefined ? undefined : conversations.get(thread);
+      const key = members && thread ? thread : message.value;
+      const found = rows.get(key) ?? row(key, members ?? [message], own);
+      // The newest message that has the words shows them.
+      const shown = words.length && !rows.has(key) ? excerpt(message.body ?? "", words) : undefined;
+      rows.set(key, shown ? { ...found, snippet: shown } : found);
     }
     return [...rows.values()]
       .sort((a, b) => b.latest.getTime() - a.latest.getTime() || a.iri.localeCompare(b.iri))
@@ -639,17 +781,22 @@ export class MailClient {
     await this.store.register(index, this.root(account));
     return "registered";
   }
+  /**
+   * Imports a mailbox, or several files, into an account. Messages without a Message-ID are named
+   * by their content, so importing one again finds it.
+   */
   async importMailbox(
     account: string,
-    source: AsyncIterable<Uint8Array>,
+    source: AsyncIterable<Uint8Array> | readonly MailSource[],
     options: ImportOptions = {},
   ): Promise<ImportResult> {
-    this.root(account);
+    const root = this.root(account);
     const result: ImportResult = {
       messages: 0,
       attachments: 0,
       bytes: 0,
       failed: 0,
+      already: 0,
       failures: [],
       aborted: false,
       typeIndex: "missing",
@@ -660,42 +807,92 @@ export class MailClient {
         attachments: result.attachments,
         bytes: result.bytes,
         failed: result.failed,
+        already: result.already,
       });
-    const mint = options.mintId ?? (() => crypto.randomUUID());
     const owner = new OwnerTally();
     const storage = this.storageUrl;
-    async function* counted() {
-      for await (const chunk of source) {
+    async function* counted(chunks: AsyncIterable<Uint8Array>) {
+      for await (const chunk of chunks) {
         if (options.signal?.aborted) return;
         result.bytes += chunk.byteLength;
         yield chunk;
       }
     }
+    /** Messages read before this one, whatever became of them. */
+    const position = () => result.messages + result.already + result.failed;
+    const reading: Promise<void>[] = [];
+    const own = options.own ?? [];
+    const known = await this.ownerAddresses(account).catch(() => []);
     // A single splitter owns recovery and ancestry; no lookahead can discard its predecessor.
-    for await (const item of importMbox(counted(), storage, account, mint, {
-      onError: (error) => {
-        result.failed++;
-        result.failures.push({ iri: `Message ${result.messages + result.failed}`, error });
-        progress();
+    const items = importMbox(
+      Array.isArray(source)
+        ? (source as readonly MailSource[]).map((file) => ({
+            ...file,
+            chunks: counted(file.chunks),
+          }))
+        : counted(source as AsyncIterable<Uint8Array>),
+      storage,
+      account,
+      options.mintId,
+      {
+        own: [...known, ...own],
+        onError: (error, start) => {
+          // What wasn't read any more because the person stopped didn't fail.
+          if (options.signal?.aborted) return;
+          result.failed++;
+          const failure: ImportFailure = {
+            iri: `Message ${position()}`,
+            error,
+            position: position(),
+          };
+          result.failures.push(failure);
+          reading.push(introduction(start).then((said) => void Object.assign(failure, said)));
+          progress();
+        },
       },
-    })) {
+    );
+    async function* untilStopped() {
+      try {
+        yield* items;
+      } catch (error) {
+        // A file left half read when the person stopped is no fault of the file.
+        if (!options.signal?.aborted) throw error;
+      }
+    }
+    for await (const item of untilStopped()) {
       if (options.signal?.aborted) break;
       try {
-        await persistImportedMail(this.store, item);
+        await persistImportedMail(this.store, item).catch(async (error: unknown) => {
+          if (!(error instanceof OtherMessageError)) throw error;
+          await persistImportedMail(this.store, await item.renamed());
+        });
         owner.observe(item);
         result.messages++;
         result.attachments += item.attachments.length;
       } catch (error) {
         // The whole folder is refused, so no other message can be saved either.
         if (error instanceof PrivateContainerError && !result.messages) throw error;
-        result.failed++;
-        result.failures.push({ iri: item.message, error });
+        if (error instanceof AlreadyImportedError) {
+          owner.observe(item);
+          result.already++;
+        } else {
+          result.failed++;
+          const message = item.mailbox.message(item.message);
+          result.failures.push({
+            iri: item.message,
+            error,
+            position: position(),
+            ...(message.subjectLine ? { subject: message.subjectLine } : {}),
+            ...(message.sender ? { from: displayAddress(message, message.sender, new Set()) } : {}),
+          });
+        }
       }
       progress();
     }
+    await Promise.all(reading);
     result.aborted = options.signal?.aborted === true;
     try {
-      await recordOwnerAddresses(this.store, this.root(account), owner.addresses());
+      await recordOwnerAddresses(this.store, root, [...own, ...owner.addresses()]);
     } catch {
       // Own addresses only refine Reply all; the imported mail is complete without them.
     }

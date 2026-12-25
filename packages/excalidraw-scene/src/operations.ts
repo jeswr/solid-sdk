@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-import { boundLinks, detachDeleted, followMoved, withLabels } from "./connect.js";
+import { boundLinks, detachDeleted, followMoved, withLabels, withMembers } from "./connect.js";
 import { elementCentre, localBounds, rotatePoint } from "./geometry.js";
 import { pruneFiles } from "./images.js";
-import { validateScene } from "./parse.js";
+import { isKnown, validateScene } from "./parse.js";
+import { polygonOf } from "./shapes.js";
 import {
   DEFAULT_STYLE,
-  ELEMENT_TYPES,
   type ElementType,
   LIMITS,
   type Point,
@@ -16,6 +16,8 @@ import {
 export function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
+/** What Excalidraw draws the edge of a section in. */
+const FRAME_COLOUR = "#bbb";
 const randomNonce = () => Math.floor(Math.random() * 2147483647);
 export function createElement(
   type: ElementType,
@@ -72,9 +74,11 @@ export function createElement(
           endBinding: null,
           startArrowhead: null,
           endArrowhead: type === "arrow" ? "arrow" : null,
+          ...(type === "arrow" ? { elbowed: false } : {}),
         }
       : {}),
     ...(type === "freedraw" ? { pressures: [], simulatePressure: true } : {}),
+    ...(type === "frame" ? { name: null, strokeWidth: 2, strokeColor: FRAME_COLOUR } : {}),
     ...(type === "image" ? { fileId: null, status: "saved", scale: [1, 1] } : {}),
     // Copied, so two shapes made with the same options never share an object.
     ...structuredClone(options),
@@ -173,9 +177,7 @@ export function isFull(scene: Scene, more = 1): boolean {
  * are left alone.
  */
 export function dropDeleted(scene: Scene): Scene {
-  const elements = scene.elements.filter(
-    (e) => !(e.isDeleted === true && (ELEMENT_TYPES as readonly string[]).includes(e.type)),
-  );
+  const elements = scene.elements.filter((e) => !(e.isDeleted === true && isKnown(e)));
   return elements.length === scene.elements.length ? scene : { ...scene, elements };
 }
 export function addElement(scene: Scene, element: SceneElement, revision: Revision = {}): Scene {
@@ -221,12 +223,16 @@ export function shiftElements(
   by: ReadonlyMap<string, Point>,
   revision: Revision = {},
 ) {
-  const all = withLabels(scene, [...by.keys()]);
+  const all = withMembers(scene, [...by.keys()]);
+  const holders = new Map(scene.elements.map((e) => [e.id, e.frameId]));
   const next = updateElements(
     scene,
     all,
     (e) => {
-      const [dx, dy] = (by.get(e.id) ?? by.get(e.containerId as string)) as Point;
+      const [dx, dy] = (by.get(e.id) ??
+        by.get(e.containerId as string) ??
+        by.get(e.frameId as string) ??
+        by.get(holders.get(e.containerId as string) as string)) as Point;
       return { x: e.x + dx, y: e.y + dy };
     },
     revision,
@@ -238,12 +244,15 @@ function checkSize(width: number, height: number) {
     throw new TypeError("Invalid dimensions");
 }
 
-function resizePatch(
+/** What changes to give a shape another size. A path keeps its first point where it is. */
+export function resizePatch(
   e: SceneElement,
   width: number,
   height: number,
   slope = 1,
 ): Partial<SceneElement> {
+  // One squeezed flat would have no shape left to come back to.
+  if (polygonOf(e)) [width, height] = [Math.max(1, width), Math.max(1, height)];
   const patch: Partial<SceneElement> = { width, height };
   if (e.points?.length) {
     const bounds = localBounds(e);
@@ -319,15 +328,15 @@ export function duplicateElements(
   destination: Scene = scene,
 ): { scene: Scene; ids: string[] } {
   const [dx, dy] = typeof offset === "number" ? [offset, offset] : offset;
-  const selected = new Set(withLabels(scene, ids));
+  const selected = new Set(withMembers(scene, ids));
   const chosen = scene.elements.filter((e) => selected.has(e.id) && !e.isDeleted);
+  const there = new Set(destination.elements.map((e) => e.id));
   if (isFull(destination, chosen.length)) throw new TypeError("Too many elements");
   const mapping = new Map(chosen.map((e) => [e.id, newId()]));
   const groups = new Map(chosen.flatMap((e) => e.groupIds ?? []).map((g) => [g, newId()]));
   const copies = chosen.map((e) => {
     const copy = JSON.parse(JSON.stringify(e)) as SceneElement;
-    if (!(ELEMENT_TYPES as readonly string[]).includes(e.type))
-      return { ...copy, id: mapping.get(e.id) as string };
+    if (!isKnown(e)) return { ...copy, id: mapping.get(e.id) as string };
     for (const key of ["startBinding", "endBinding"]) {
       const binding = copy[key] as { elementId?: string } | null;
       if (binding)
@@ -342,6 +351,9 @@ export function duplicateElements(
       : null;
     copy.containerId =
       typeof copy.containerId === "string" ? (mapping.get(copy.containerId) ?? null) : null;
+    // A copy stays in its section, or goes with the section's own copy.
+    if (typeof copy.frameId === "string")
+      copy.frameId = mapping.get(copy.frameId) ?? (there.has(copy.frameId) ? copy.frameId : null);
     return {
       ...changed(
         copy,

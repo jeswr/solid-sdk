@@ -96,6 +96,30 @@
   margin-bottom: var(--space-4);
   font-size: var(--text-sm);
 }
+/* Over the page, so that the photos don't move when it goes. */
+.pho-reading {
+  position: fixed;
+  z-index: 30;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.pho-reading progress {
+  width: 72px;
+  height: 4px;
+  accent-color: var(--primary);
+}
 .pho-field {
   display: grid;
   gap: var(--space-2);
@@ -160,6 +184,10 @@
   width: 100%;
   height: 100%;
 }
+/* A press belongs to the link around it: the picture may take the placeholder's place meanwhile. */
+.pho-image > * {
+  pointer-events: none;
+}
 .pho-image-placeholder {
   display: grid;
   place-items: center;
@@ -177,7 +205,7 @@
   position: absolute;
   inset-inline: 0;
 }
-.pho-month > h2 {
+.pho-month-head {
   position: sticky;
   top: 0;
   z-index: 3;
@@ -191,7 +219,12 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.pho-page[data-selecting="true"] .pho-month > h2 {
+.pho-month-head > h2 {
+  margin: 0 auto 0 0;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.pho-page[data-selecting="true"] .pho-month-head {
   top: 56px;
 }
 .pho-month ul {
@@ -337,6 +370,12 @@
   .pho-tile:hover .pho-select,
   .pho-tile:focus-within .pho-select {
     opacity: 1;
+  }
+}
+/* Nothing can hover on a touch screen: until something is being selected, a tap there opens the photo. */
+@media (hover: none) {
+  .pho-tile .pho-select:not([data-visible="true"]) {
+    pointer-events: none;
   }
 }
 .pho-tile-caption {
@@ -486,6 +525,9 @@
   padding: 0 var(--space-2);
   background: var(--background);
   border-bottom: 1px solid var(--border);
+}
+.pho-selection-more {
+  display: none;
 }
 .pho-selection p {
   margin: 0;
@@ -767,19 +809,105 @@
   right: var(--space-4);
   bottom: var(--space-4);
   z-index: 30;
-  width: min(360px, calc(100% - var(--space-8)));
-  max-height: calc(100dvh - var(--space-16));
-  overflow-y: auto;
-  display: grid;
-  justify-items: end;
-  gap: var(--space-2);
-  border-radius: var(--radius-lg);
+  width: min(380px, calc(100% - var(--space-8)));
 }
-.pho-dock-actions {
-  position: sticky;
-  bottom: 0;
+.pho-uploads {
   display: flex;
+  flex-direction: column;
+  max-height: min(70dvh, 520px);
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.dark .pho-uploads {
+  background: var(--surface-3);
+}
+.pho-uploads-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 56px;
+  padding-left: var(--space-3);
+}
+.pho-uploads-line > svg {
+  flex: none;
+}
+.pho-uploads-line > svg[data-problem="true"] {
+  color: var(--destructive);
+}
+.pho-uploads-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pho-uploads-text span,
+.pho-uploads-note,
+.pho-uploads small {
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.pho-uploads-bar {
+  flex: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  background: var(--surface-2);
+  accent-color: var(--primary);
+  appearance: none;
+}
+.pho-uploads-bar::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+.pho-uploads-bar::-webkit-progress-value {
+  background: var(--primary);
+}
+.pho-uploads-bar::-moz-progress-bar {
+  background: var(--primary);
+}
+.pho-uploads-details {
+  overflow-y: auto;
+  padding: 0 var(--space-3);
+}
+.pho-uploads-details section,
+.pho-uploads-details > p {
+  padding: var(--space-3) 0;
+}
+.pho-uploads-details header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
+}
+.pho-uploads-details h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.pho-uploads-details ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.pho-uploads-details li {
+  display: grid;
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+.pho-uploads-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
 }
 .pho-share-notice {
   margin: 0;
@@ -825,7 +953,7 @@
   grid-template-columns: minmax(0, 1fr) 360px;
 }
 /* These names are worked out where the page's own theme is set, so the dark parts repeat them. */
-:is(.pho-lightbox, .pho-viewer-menu).dark {
+:is(.pho-lightbox, .pho-viewer-menu, .pho-editor).dark {
   --popover: var(--surface);
   --popover-foreground: var(--foreground);
   --muted: var(--surface-2);
@@ -834,6 +962,240 @@
   --accent-foreground: var(--primary-soft-foreground);
   --secondary: var(--surface-2);
   --secondary-foreground: var(--foreground);
+}
+/* The photo editor: the picture first, with the changes under it, or beside it on a wide screen. */
+.pho-editor {
+  position: fixed;
+  inset: 0;
+  translate: none;
+  transform: none;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--background);
+  color: var(--foreground);
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  overflow: hidden;
+}
+.pho-editor > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-3) var(--space-2);
+}
+.pho-edit-stage {
+  min-height: 0;
+  padding: var(--space-5);
+}
+.pho-edit-room {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+}
+.pho-edit-frame {
+  position: relative;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pho-edit-frame > canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.pho-edit-crop {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid white;
+  cursor: move;
+  touch-action: none;
+  /* Thirds, to line things up with. */
+  background:
+    linear-gradient(
+      to right,
+      transparent calc(33.33% - 1px),
+      color-mix(in srgb, white 40%, transparent) 33.33%,
+      transparent calc(33.33% + 1px),
+      transparent calc(66.66% - 1px),
+      color-mix(in srgb, white 40%, transparent) 66.66%,
+      transparent calc(66.66% + 1px)
+    ),
+    linear-gradient(
+      transparent calc(33.33% - 1px),
+      color-mix(in srgb, white 40%, transparent) 33.33%,
+      transparent calc(33.33% + 1px),
+      transparent calc(66.66% - 1px),
+      color-mix(in srgb, white 40%, transparent) 66.66%,
+      transparent calc(66.66% + 1px)
+    );
+}
+/* What is left out is dimmed. */
+.pho-edit-dim {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.pho-edit-dim > div {
+  position: absolute;
+  box-shadow: 0 0 0 200vmax color-mix(in srgb, black 60%, transparent);
+}
+.pho-editor > header h2 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.pho-edit-crop > button {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.pho-edit-crop > button::after {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border-radius: var(--radius-full);
+  background: white;
+  box-shadow: 0 0 3px color-mix(in srgb, black 60%, transparent);
+}
+.pho-edit-crop > [data-corner^="top"] {
+  top: -22px;
+}
+.pho-edit-crop > [data-corner^="bottom"] {
+  bottom: -22px;
+}
+.pho-edit-crop > [data-corner$="left"] {
+  left: -22px;
+}
+.pho-edit-crop > [data-corner$="right"] {
+  right: -22px;
+}
+.pho-edit-crop > :is([data-corner="top-left"], [data-corner="bottom-right"]) {
+  cursor: nwse-resize;
+}
+.pho-edit-crop > :is([data-corner="top-right"], [data-corner="bottom-left"]) {
+  cursor: nesw-resize;
+}
+.pho-editor :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pho-edit-tools {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  background: var(--surface);
+  display: grid;
+  gap: var(--space-2);
+}
+.pho-edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.pho-edit-row > :last-child {
+  margin-left: auto;
+}
+.pho-edit-shapes {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: var(--space-1);
+}
+.pho-edit-shapes label {
+  position: relative;
+  flex: none;
+}
+.pho-edit-shapes :is(input, input[type]) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pho-edit-shapes span {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+}
+.pho-edit-shapes input:checked + span {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  border-color: transparent;
+}
+.pho-edit-shapes input:focus-visible + span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pho-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.pho-edit-slide {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  font-size: var(--text-sm);
+}
+.pho-edit-slide output {
+  color: var(--foreground-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pho-edit-slide :is(input, input[type]) {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+.pho-editor button[aria-disabled="true"] {
+  opacity: 0.6;
+}
+/* A very small window, or one that is zoomed in a lot: everything scrolls. */
+@media (max-width: 559px) and (max-height: 600px) {
+  .pho-editor {
+    display: block;
+    overflow-y: auto;
+  }
+  .pho-edit-stage {
+    height: max(60vh, 160px);
+  }
+}
+@media (min-width: 900px), (min-width: 560px) and (orientation: landscape) and (max-height: 500px) {
+  .pho-editor {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 320px;
+  }
+  .pho-editor > header {
+    grid-column: 1 / -1;
+  }
+  .pho-edit-tools {
+    align-content: start;
+    gap: var(--space-4);
+    overflow-y: auto;
+  }
+  .pho-edit-shapes {
+    flex-wrap: wrap;
+  }
 }
 /* Messages stay usable over the photo, though the rest of the page is out of reach. */
 body:has(.pho-lightbox) [data-sonner-toast] {
@@ -969,6 +1331,13 @@ body:has(.pho-lightbox) [data-sonner-toast] {
 }
 .pho-next {
   right: var(--space-3);
+}
+.pho-lightbox :is(.pho-previous, .pho-next)[data-end="true"]:not(:focus-within) {
+  visibility: hidden;
+}
+.pho-lightbox :is(.pho-previous, .pho-next)[data-end="true"] button {
+  opacity: 0.4;
+  cursor: default;
 }
 .pho-lightbox :is(.pho-previous, .pho-next) button {
   width: 48px;
@@ -1143,11 +1512,17 @@ form.pho-date {
   .pho-selection > div {
     gap: 0;
   }
+  .pho-selection .pho-selection-extra {
+    display: none;
+  }
+  .pho-selection .pho-selection-more {
+    display: inline-flex;
+  }
   /* Photos run from edge to edge. */
   .pho-page > .pho-grid {
     margin-inline: calc(-1 * var(--space-3));
   }
-  .pho-month > h2 {
+  .pho-month-head {
     margin: 0;
     padding: 0 var(--space-3);
   }
@@ -1328,7 +1703,36 @@ form.pho-date {
   .pho-dock {
     bottom: calc(72px + env(safe-area-inset-bottom));
   }
+  /* Both kinds of message stand above the uploads, and toasts above the round button too. */
+  :root:has(.pho-dock) .pho-save-status {
+    bottom: calc(72px + var(--pho-dock-h, 56px) + var(--space-2) + env(safe-area-inset-bottom));
+  }
+  html:root:has(.suite-shell .pho-dock) [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(
+      72px +
+      max(88px + 56px, var(--pho-dock-h, 56px)) +
+      var(--space-4) +
+      env(safe-area-inset-bottom)
+    );
+  }
+  /* Beside the round upload button. */
+  .pho-reading {
+    right: auto;
+    left: var(--space-4);
+    bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+  .pho-reading progress {
+    width: 48px;
+  }
+  /* More can be added while an upload goes on. */
   :root:has(.pho-dock) .pho-upload-mobile {
+    bottom: calc(72px + 88px + env(safe-area-inset-bottom));
+  }
+  /* It would cover Storage's delete buttons, an upload's details and photos being chosen. */
+  :root:has(.pho-storage) .pho-upload-mobile,
+  :root:has(.pho-dock [aria-expanded="true"]) .pho-upload-mobile,
+  :root:has(.pho-uploads-actions) .pho-upload-mobile,
+  :root:has(.pho-selection) .pho-upload-mobile {
     display: none;
   }
   .pho-page {

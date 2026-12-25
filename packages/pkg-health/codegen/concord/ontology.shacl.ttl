@@ -1,0 +1,547 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pkghealthsh: <https://jeswr.org/ns/profiles/pkg-health/shapes#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/pkg-health/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Health records for a personal assistant"@en ;
+    dcterms:source <https://jeswr.org/ns/profiles/pkg-health/1.0.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+pkghealthsh:AllergyIntoleranceShape a sh:NodeShape ;
+    sh:codeIdentifier "AllergyIntolerance" ;
+    sh:name "Allergy or intolerance"@en ;
+    sh:property [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ;
+    sh:targetClass <http://hl7.org/fhir/AllergyIntolerance> .
+
+pkghealthsh:AnnotationShape a sh:NodeShape ;
+    sh:codeIdentifier "Annotation" ;
+    sh:name "Annotation"@en ;
+    sh:property [ sh:codeIdentifier "hasTarget" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasTarget> ] ;
+    sh:targetClass <http://www.w3.org/ns/oa#Annotation> .
+
+pkghealthsh:AssistantDateFieldsShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantDateFields" ;
+    sh:name "Imported dates"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "validFrom" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path schema:validFrom ] ,
+        [ sh:codeIdentifier "validThrough" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path schema:validThrough ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateFields> .
+
+pkghealthsh:AssistantDateTimeFieldsShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantDateTimeFields" ;
+    sh:name "Imported dates and times"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "validFrom" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:validFrom ] ,
+        [ sh:codeIdentifier "validThrough" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:validThrough ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields> .
+
+pkghealthsh:AssistantOwnerShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantOwner" ;
+    sh:name "Owner of an imported note"@en ;
+    sh:property [ sh:codeIdentifier "additionalProperty" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:additionalProperty ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantOwner> .
+
+pkghealthsh:AssistantSourceMetadataShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantSourceMetadata" ;
+    sh:name "Imported source details"@en ;
+    sh:property [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "instrument" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:instrument ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata> .
+
+pkghealthsh:AssistantTextFieldsShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantTextFields" ;
+    sh:name "Imported text"@en ;
+    sh:property [ sh:codeIdentifier "description" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:description ] ,
+        [ sh:codeIdentifier "doseSchedule" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:doseSchedule ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextFields> .
+
+pkghealthsh:AssistantTextValueShape a sh:NodeShape ;
+    sh:codeIdentifier "AssistantTextValue" ;
+    sh:name "Imported text value"@en ;
+    sh:property [ sh:codeIdentifier "value_" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/pkg-health/import#AssistantTextValue> .
+
+pkghealthsh:CodeableConceptShape a sh:NodeShape ;
+    sh:codeIdentifier "CodeableConcept" ;
+    sh:name "Coded concept"@en ;
+    sh:property [ sh:codeIdentifier "exactMatch" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path skos:exactMatch ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/core#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#CodeableConcept> .
+
+pkghealthsh:ConditionShape a sh:NodeShape ;
+    sh:codeIdentifier "Condition" ;
+    sh:name "Condition"@en ;
+    sh:property [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Condition> .
+
+pkghealthsh:DigitalDocumentShape a sh:NodeShape ;
+    sh:codeIdentifier "DigitalDocument" ;
+    sh:name "Digital document"@en ;
+    sh:property [ sh:codeIdentifier "about" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:about ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:dateCreated ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ;
+    sh:targetClass schema:DigitalDocument .
+
+pkghealthsh:EncounterShape a sh:NodeShape ;
+    sh:codeIdentifier "Encounter" ;
+    sh:name "Encounter"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "recordedBy" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#recordedBy> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Encounter> .
+
+pkghealthsh:HeartRateObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "HeartRateObservation" ;
+    sh:name "Heart rate observation"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#HeartRateObservation> .
+
+pkghealthsh:ImmunizationShape a sh:NodeShape ;
+    sh:codeIdentifier "Immunization" ;
+    sh:name "Immunization"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "medication" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#medication> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Immunization> .
+
+pkghealthsh:InstantShape a sh:NodeShape ;
+    sh:codeIdentifier "Instant" ;
+    sh:name "Moment"@en ;
+    sh:property [ sh:codeIdentifier "inXSDDateTime" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://www.w3.org/2006/time#inXSDDateTime> ] ;
+    sh:targetClass <http://www.w3.org/2006/time#Instant> .
+
+pkghealthsh:MedicationStatementShape a sh:NodeShape ;
+    sh:codeIdentifier "MedicationStatement" ;
+    sh:name "Medication statement"@en ;
+    sh:property [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "medication" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#medication> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#MedicationStatement> .
+
+pkghealthsh:MedicinalProductShape a sh:NodeShape ;
+    sh:codeIdentifier "MedicinalProduct" ;
+    sh:name "Medicinal product"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#MedicinalProduct> .
+
+pkghealthsh:ObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "Observation" ;
+    sh:name "Observation"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#Observation> .
+
+pkghealthsh:PropertyValueShape a sh:NodeShape ;
+    sh:codeIdentifier "PropertyValue" ;
+    sh:name "Property and value"@en ;
+    sh:property [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "propertyID" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:propertyID ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:value ] ;
+    sh:targetClass schema:PropertyValue .
+
+pkghealthsh:SleepObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "SleepObservation" ;
+    sh:name "Sleep observation"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#SleepObservation> .
+
+pkghealthsh:SpecificResourceShape a sh:NodeShape ;
+    sh:codeIdentifier "SpecificResource" ;
+    sh:name "Specific resource"@en ;
+    sh:property [ sh:codeIdentifier "hasSelector" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasSelector> ] ,
+        [ sh:codeIdentifier "hasSource" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://www.w3.org/ns/oa#hasSource> ] ;
+    sh:targetClass <http://www.w3.org/ns/oa#SpecificResource> .
+
+pkghealthsh:StepCountObservationShape a sh:NodeShape ;
+    sh:codeIdentifier "StepCountObservation" ;
+    sh:name "Step count observation"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#StepCountObservation> .
+
+pkghealthsh:TextQuoteSelectorShape a sh:NodeShape ;
+    sh:codeIdentifier "TextQuoteSelector" ;
+    sh:name "Quoted text"@en ;
+    sh:property [ sh:codeIdentifier "exact" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://www.w3.org/ns/oa#exact> ] ;
+    sh:targetClass <http://www.w3.org/ns/oa#TextQuoteSelector> .
+
+pkghealthsh:VitalSignShape a sh:NodeShape ;
+    sh:codeIdentifier "VitalSign" ;
+    sh:name "Vital sign"@en ;
+    sh:property [ sh:codeIdentifier "effectiveTime" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#effectiveTime> ] ,
+        [ sh:codeIdentifier "hasCode" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasCode> ] ,
+        [ sh:codeIdentifier "hasUnit" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#hasUnit> ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "patient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <https://jeswr.org/ns/sectors/health#patient> ] ,
+        [ sh:codeIdentifier "unitCode" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <https://jeswr.org/ns/sectors/health#unitCode> ] ,
+        [ sh:codeIdentifier "value_" ;
+            sh:maxCount 1 ;
+            sh:or (
+                    [ sh:datatype xsd:decimal ]
+                    [ sh:datatype xsd:integer ]
+                    [ sh:datatype xsd:nonPositiveInteger ]
+                    [ sh:datatype xsd:negativeInteger ]
+                    [ sh:datatype xsd:long ]
+                    [ sh:datatype xsd:int ]
+                    [ sh:datatype xsd:short ]
+                    [ sh:datatype xsd:byte ]
+                    [ sh:datatype xsd:nonNegativeInteger ]
+                    [ sh:datatype xsd:unsignedLong ]
+                    [ sh:datatype xsd:unsignedInt ]
+                    [ sh:datatype xsd:unsignedShort ]
+                    [ sh:datatype xsd:unsignedByte ]
+                    [ sh:datatype xsd:positiveInteger ]
+                ) ;
+            sh:path <https://jeswr.org/ns/sectors/health#value> ] ;
+    sh:targetClass <https://jeswr.org/ns/sectors/health#VitalSign> .

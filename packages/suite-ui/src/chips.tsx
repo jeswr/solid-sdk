@@ -13,11 +13,14 @@ import {
 import {
   Calendar,
   CheckSquare,
+  ClipboardList,
   File,
   FileText,
   Link,
   Lock,
+  Mail,
   MapPin,
+  Presentation,
   Sheet,
   StickyNote,
   User,
@@ -28,10 +31,12 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "./components/ui/button.js";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./components/ui/hover-card.js";
 import { Input } from "./components/ui/input.js";
 import { Textarea } from "./components/ui/textarea.js";
@@ -41,6 +46,9 @@ const icons = {
   file: File,
   doc: FileText,
   sheet: Sheet,
+  presentation: Presentation,
+  form: ClipboardList,
+  email: Mail,
   note: StickyNote,
   event: Calendar,
   task: CheckSquare,
@@ -53,6 +61,9 @@ const kindNames: Record<ChipKind, string> = {
   file: "File",
   doc: "Document",
   sheet: "Spreadsheet",
+  presentation: "Presentation",
+  form: "Form",
+  email: "Email",
   note: "Note",
   event: "Event",
   task: "Task",
@@ -67,6 +78,7 @@ export function Chip({
   resolveOnMount = false,
   selected = false,
   onSelect,
+  onRemove,
 }: {
   reference: ChipRef;
   resolve?: ((ref: ChipRef) => Promise<ResolvedChip>) | undefined;
@@ -80,6 +92,8 @@ export function Chip({
    * the text is only read, and a click opens the item. Also gives focus back from the card.
    */
   onSelect?: (() => boolean) | undefined;
+  /** Takes the link out of the text. Offered once the item is known to be gone. */
+  onRemove?: (() => void) | undefined;
 }) {
   const [live, setLive] = useState<ResolvedChip>();
   const [open, setOpen] = useState(false);
@@ -196,7 +210,9 @@ export function Chip({
         <strong>{label}</strong>
         <p>
           {live?.readable === false
-            ? "Private or unavailable"
+            ? live.gone
+              ? "Deleted, or not shared with you"
+              : "Private or unavailable"
             : kindNames[live?.kind ?? reference.kind]}
         </p>
         {live?.owner && <p>Owner: {live.owner}</p>}
@@ -212,10 +228,22 @@ export function Chip({
         >
           Open {label}
         </a>
+        {live?.gone && onRemove && (
+          <Button size="sm" variant="outline" onClick={onRemove}>
+            Remove link
+          </Button>
+        )}
       </HoverCardContent>
     </HoverCard>
   );
 }
+
+/** Finds what may be linked. `early` hears what was found while the search is still going on. */
+export type ChipSearch = (
+  query: string,
+  signal: AbortSignal,
+  early?: (refs: ChipRef[]) => void,
+) => Promise<ChipRef[]>;
 
 /** A focused combobox keeps the editor's captured insertion range stable while searching. */
 export function ChipPicker({
@@ -224,7 +252,7 @@ export function ChipPicker({
   onChoose,
   onClose,
 }: {
-  search: (query: string, signal: AbortSignal) => Promise<ChipRef[]>;
+  search: ChipSearch;
   initialQuery?: string;
   onChoose: (ref: ChipRef) => void;
   onClose: (restoreFocus?: boolean) => void;
@@ -235,6 +263,9 @@ export function ChipPicker({
   const [items, setItems] = useState<ChipRef[]>([]);
   const [active, setActive] = useState(0);
   const [status, setStatus] = useState("Searching…");
+  /** The item that Enter would take, which stays the one when more are found. */
+  const current = useRef<string>(undefined);
+  current.current = items[active]?.iri;
   useEffect(() => {
     input.current?.focus();
   }, []);
@@ -243,11 +274,22 @@ export function ChipPicker({
     setItems([]);
     setActive(0);
     setStatus("Searching…");
+    const show = (refs: ChipRef[]) => {
+      setItems(refs);
+      setActive(
+        Math.max(
+          0,
+          refs.findIndex(({ iri }) => iri === current.current),
+        ),
+      );
+    };
     const timer = setTimeout(() => {
-      void search(query, abort.signal)
+      void search(query, abort.signal, (refs) => {
+        if (!abort.signal.aborted) show(refs);
+      })
         .then((refs) => {
           if (abort.signal.aborted) return;
-          setItems(refs);
+          show(refs);
           setStatus(refs.length ? "" : "No matches");
         })
         .catch(() => {
@@ -307,7 +349,7 @@ export function ChipPicker({
               tabIndex={-1}
               key={ref.iri}
               role="option"
-              aria-label={`${ref.label} (${ref.kind})`}
+              aria-label={`${ref.label} (${kindNames[ref.kind].toLowerCase()})`}
               id={`${id}-${index}`}
               aria-selected={active === index}
               onMouseMove={() => setActive(index)}
@@ -316,7 +358,7 @@ export function ChipPicker({
             >
               <Icon size={16} aria-hidden="true" />
               <span>{ref.label}</span>
-              <small>{ref.kind}</small>
+              <small>{kindNames[ref.kind].toLowerCase()}</small>
             </button>
           );
         })}
@@ -326,14 +368,87 @@ export function ChipPicker({
   );
 }
 
+const GAP = 8;
+/** Room for the search box and a useful part of the list. */
+const ROOM = 320;
+
+/**
+ * Puts the picker under the words it is for, or over them where there is more room, and inside
+ * both the part of the window that can be seen and the dialog that would cut it off.
+ */
+function placeBeside(node: HTMLElement, words: DOMRect, dialog: DOMRect | undefined) {
+  const view = window.visualViewport;
+  const seen = {
+    top: view?.offsetTop ?? 0,
+    left: view?.offsetLeft ?? 0,
+    width: view?.width ?? window.innerWidth,
+    height: view?.height ?? window.innerHeight,
+  };
+  const top = Math.max(seen.top, dialog?.top ?? 0) + GAP;
+  const left = Math.max(seen.left, dialog?.left ?? 0) + GAP;
+  const right = Math.min(seen.left + seen.width, dialog?.right ?? Number.POSITIVE_INFINITY) - GAP;
+  const bottom = Math.min(seen.top + seen.height, dialog?.bottom ?? Number.POSITIVE_INFINITY) - GAP;
+  // Words scrolled out of sight still leave the picker in it.
+  const under = Math.min(Math.max(words.bottom + GAP / 2, top), bottom);
+  const over = Math.max(Math.min(words.top - GAP / 2, bottom), top);
+  const below = bottom - under >= ROOM || bottom - under >= over - top;
+  const { style } = node;
+  style.bottom = "auto";
+  style.left = "0px";
+  style.top = "0px";
+  style.maxHeight = `${below ? bottom - under : over - top}px`;
+  // Zero is the window's corner, or that of a dialog which moves what is fixed inside it.
+  const { x, y, width, height } = node.getBoundingClientRect();
+  style.left = `${Math.max(left, Math.min(words.left, right - width)) - x}px`;
+  style.top = `${(below ? under : over - height) - y}px`;
+}
+
 /** Shared portal positioning for text and rich-text composers. */
-export function ChipPickerAnchor({ children }: { children: ReactNode }) {
+export function ChipPickerAnchor({
+  children,
+  beside,
+}: {
+  children: ReactNode;
+  /** Where the words being completed are. Without it the picker sits in the lower corner. */
+  beside?: (() => DOMRect | undefined) | undefined;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const words = useRef(beside);
+  words.current = beside;
   // A dialog keeps focus and clicks inside itself, so a picker for its text has to be there too.
   const [host] = useState(
     () => document.activeElement?.closest<HTMLElement>('[role="dialog"]') ?? document.body,
   );
+  useLayoutEffect(() => {
+    const node = anchor.current;
+    if (!node || !words.current) return;
+    const place = () => {
+      const at = words.current?.();
+      if (at)
+        placeBeside(node, at, host === document.body ? undefined : host.getBoundingClientRect());
+    };
+    const scrolled = (event: Event) => {
+      if (!(event.target instanceof Node) || !node.contains(event.target)) place();
+    };
+    place();
+    // The list grows as results come in.
+    const grown = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    grown?.observe(node);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", scrolled, true);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return () => {
+      grown?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", scrolled, true);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
+    };
+  }, [host]);
   return createPortal(
     <div
+      ref={anchor}
       className="suite-chip-picker-anchor"
       style={{ position: "fixed", bottom: "var(--space-4)", left: "var(--space-4)", zIndex: 100 }}
     >
@@ -343,13 +458,17 @@ export function ChipPickerAnchor({ children }: { children: ReactNode }) {
   );
 }
 
-export type ChipSearch = (query: string, signal: AbortSignal) => Promise<ChipRef[]>;
-type ChipRange = NonNullable<ReturnType<typeof chipQuery>>;
+export interface ChipRange extends NonNullable<ReturnType<typeof chipQuery>> {
+  /** The list was asked for from a menu, so it opens even where an "@" was dismissed. */
+  asked?: boolean;
+}
 export interface ChipEditorAdapter {
   query(): ChipRange | null;
   subscribe(listener: () => void): () => void;
   focus(): void;
   insert(range: ChipRange, ref: ChipRef): void;
+  /** Where the words being completed are on the screen, so that the picker opens beside them. */
+  place?(range: ChipRange): DOMRect | undefined;
 }
 /** Editor-specific transaction access stays in the caller's small adapter. */
 export function ChipEditorTools({
@@ -370,12 +489,12 @@ export function ChipEditorTools({
         dismissed.current = null;
         return;
       }
-      if (dismissed.current !== query.from) setRange(query);
+      if (query.asked || dismissed.current !== query.from) setRange(query);
     });
   }, [editor]);
   if (!range || !editor) return null;
   return (
-    <ChipPickerAnchor>
+    <ChipPickerAnchor beside={editor.place && (() => editor.place?.(range))}>
       <ChipPicker
         initialQuery={range.query}
         search={search}

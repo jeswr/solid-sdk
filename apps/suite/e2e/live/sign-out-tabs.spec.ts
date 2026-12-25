@@ -9,6 +9,7 @@ import {
   onWrite,
   type Person,
   pageErrors,
+  podTrouble,
   type SignedIn,
   settled,
   sheetCsv,
@@ -256,3 +257,28 @@ for (const closed of [false, true])
       await expect.poll(() => traces(page, "Quincewort"), { timeout: 20_000 }).toEqual([]);
     await me.close();
   });
+
+// sst-6c4a: the sign-in used to be deleted here while the provider went on accepting it.
+test("signing out while the provider is out of reach ends the sign-in there later", async ({
+  browser,
+}) => {
+  const me = await signedIn(browser, "Wren");
+  const page = await me.context.newPage();
+  const revocation = /\/token\/revocation$/;
+  await podTrouble(me.context, ({ url }) => (revocation.test(url) ? 0 : undefined));
+  await signOut(page, me.person);
+  await expect(
+    page.getByText("it will try again when you're back online", { exact: false }),
+  ).toBeVisible();
+  // Signed out here for good: a reload does not bring the account back.
+  await page.goto("/home");
+  await page.waitForURL(/\/(signin|welcome)/);
+  await settled(page);
+  await podTrouble(me.context);
+  const ended = me.context.waitForEvent("response", (response) => revocation.test(response.url()));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect((await ended).status()).toBe(200);
+  // The same person can sign in again, on a sign-in of its own.
+  await signIn(page, me.person);
+  await me.close();
+});

@@ -2,8 +2,9 @@
 // Who can read a site is decided by the server, so it is asked here, as a visitor who has never
 // signed in: nothing of a draft, everything of a published page, and nothing again afterwards.
 import type { Browser, Page } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
 import { POD_ORIGIN } from "./origins";
-import { expect, newContext, settled, test } from "./people";
+import { expect, newContext, podTrouble, settled, test } from "./people";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 /** The first site is offered as "Create site"; another journey may have made this person one. */
@@ -52,6 +53,8 @@ async function newVisitor(browser: Browser) {
 }
 type Visitor = Awaited<ReturnType<typeof newVisitor>>;
 const status = async (visitor: Visitor, url: string) => (await visitor.get(url)).status;
+
+test.beforeEach(() => markKnownGap(test.info()));
 
 test("a visitor can read a post and its picture only while it is published", async ({
   page,
@@ -121,11 +124,27 @@ test("a visitor can read a post and its picture only while it is published", asy
 
   await button(page, "More").click();
   await page.getByRole("menuitem", { name: "Unpublish", exact: true }).click();
+  // While readers can still open the page, it isn't called a draft yet.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const changing = /^(?:PUT|POST|PATCH|DELETE)$/;
+  await page.route(`${POD_ORIGIN}/**`, async (route) => {
+    if (changing.test(route.request().method())) await held;
+    await route.continue();
+  });
   await page.getByRole("alertdialog").getByRole("button", { name: "Unpublish" }).click();
-  // The editor says "Draft" at once; only this message means that the public copy is gone.
-  await expect(page.getByText("Unpublished. It is a private draft again.")).toBeVisible({
+  await expect(page.locator(".pub-status")).toHaveText("Unpublishing…");
+  await expect(page.getByText(/^Unpublishing… Readers can still open it/)).toBeVisible();
+  expect(await status(visitor, address)).toBe(200);
+  release();
+  await expect(page.getByText(/^Unpublished\. It is a private draft again/)).toBeVisible({
     timeout: 45_000,
   });
+  await page.unroute(`${POD_ORIGIN}/**`);
+  await expect(page.locator(".pub-status")).toHaveText("Draft");
+  await expect(button(page, "Publish")).toBeEnabled();
   await settled(page);
   for (const url of [address, copy, `${root}index.html`, `${root}feed.xml`, source, original])
     expect(GONE, url).toContain(await status(visitor, url));
@@ -159,5 +178,104 @@ test("a new look reaches readers without publishing again", async ({ page, me, b
   await expect
     .poll(async () => (await visitor.get(address)).text, { timeout: 30_000 })
     .toMatch(/class="garden"[\s\S]*Dry at last/);
+  await visitor.close();
+});
+
+test("a site made private in Permissions stays private until it is opened again", async ({
+  page,
+  me,
+  browser,
+}) => {
+  // Publish went on saying "Public", and the next change of any kind made it public again.
+  test.slow();
+  const visitor = await newVisitor(browser);
+  await page.goto("/publish");
+  await startSite(page);
+  const create = page.getByRole("dialog", { name: "Create a site" });
+  await create.getByLabel("Site name", { exact: true }).fill("Family news");
+  await create.getByRole("button", { name: "Create site", exact: true }).click();
+  await button(page, "New post").first().click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Baby photos");
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click({ timeout: 30_000 });
+  const root = `${me.person.storage}public/sites/family-news/`;
+  const address = `${root}baby-photos/index.html`;
+  expect(await status(visitor, address)).toBe(200);
+  const site = new URL(page.url());
+
+  await page.goto("/permissions/a/public");
+  await page
+    .locator(".hm-permission-line")
+    .filter({ hasText: "Family news" })
+    .getByRole("switch")
+    .click();
+  await expect.poll(() => status(visitor, address), { timeout: 30_000 }).toBe(401);
+
+  await page.goto("/publish");
+  await expect(page.getByRole("article").filter({ hasText: "Family news" })).toContainText(
+    "Closed",
+  );
+  await page.goto(`${site.pathname}${site.search}`);
+  await expect(page.getByText(/Readers can't open this site/)).toBeVisible();
+  await button(page, "Settings").click();
+  await page.getByLabel("Tagline", { exact: true }).fill("Just for us");
+  await button(page, "Save settings").click();
+  await settled(page);
+  await expect(page.getByText(/Readers can't open this site/)).toBeVisible();
+  expect(await status(visitor, address)).toBe(401);
+
+  await button(page, "Make it public again").click();
+  await expect(page.getByText("Your site is public again.")).toBeVisible();
+  expect((await visitor.get(address)).text).toContain("Just for us");
+  await visitor.close();
+});
+
+test("a storage that fails takes neither Publish's own frame nor the way out of it", async ({
+  page,
+  me,
+}) => {
+  await podTrouble(page, ({ url }) => (url.startsWith(me.person.storage) ? 500 : undefined));
+  await page.goto("/publish");
+  await expect(button(page, "Try again")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("banner")).toBeVisible();
+});
+
+test("a site of pages alone gives readers its first page, with its table", async ({
+  page,
+  me,
+  browser,
+}) => {
+  test.slow();
+  const visitor = await newVisitor(browser);
+  await page.goto("/publish");
+  await startSite(page);
+  const create = page.getByRole("dialog", { name: "Create a site" });
+  await create.getByLabel("Site name", { exact: true }).fill("Village hall");
+  await create.getByRole("button", { name: "Create site", exact: true }).click();
+  await button(page, "New page").click();
+  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Opening hours");
+  await page.getByRole("textbox", { name: "Title", exact: true }).press("Enter");
+  await button(page, "Table").click();
+  for (const words of ["Day", "From", "To", "Monday", "9:00", "17:00"]) {
+    await page.keyboard.type(words);
+    await page.keyboard.press("Tab");
+  }
+  await button(page, "Publish").click();
+  await button(page, "Publish now").click();
+  await button(page, "Go to the site").click({ timeout: 30_000 });
+  const front = await visitor.get(`${me.person.storage}public/sites/village-hall/index.html`);
+  expect(front.status).toBe(200);
+  expect(front.text).toMatch(/<th[^>]*>Day<\/th>[\s\S]*<td[^>]*>17:00<\/td>/);
+
+  // The copy is private until it is published, like any other draft.
+  const copies = seen(page, /\/publish\/village-hall\/pages\/[0-9a-f-]{36}\.ttl$/);
+  const known = new Set(copies);
+  await button(page, "More for Opening hours").click();
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(page.getByText("Made “Copy of Opening hours”")).toBeVisible();
+  const made = [...copies].filter((url) => !known.has(url));
+  expect(made.length).toBeGreaterThan(0);
+  for (const url of made) expect(PRIVATE, url).toContain(await status(visitor, url));
   await visitor.close();
 });

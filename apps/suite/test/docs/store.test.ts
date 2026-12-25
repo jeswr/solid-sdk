@@ -367,6 +367,21 @@ describe("store creation and scope", () => {
       status: 409,
     });
   });
+  it("takes another name when the server says with a 409 that the folder is there", async () => {
+    const s = await server();
+    let taken = "";
+    const f: typeof fetch = async (url, init) => {
+      const address = String(url);
+      if (address.endsWith("/updates/") && (!taken || address === taken)) {
+        taken = address;
+        return new Response(null, { status: init?.method === "PUT" ? 409 : 200 });
+      }
+      return s.fetchImpl(url, init);
+    };
+    const { url } = await new DocsStore(POD, WEBID, f).create({ title: "Plan" });
+    expect(taken).toBeTruthy();
+    expect(taken.startsWith(url.replace(/\.ttl$/, "/"))).toBe(false);
+  });
   it("permits legacy reads but rejects writes and foreign resources before fetch", async () => {
     const s = await server();
     const legacy = `${POD}pod-docs/old.ttl`;
@@ -452,6 +467,18 @@ describe("listing", () => {
     folder("7");
     await s.store.list(listed);
     expect(reads()).toBe(2);
+  });
+  it("reads a document once when its folder gives a date and no size", async () => {
+    const s = await server();
+    s.resources.set(`${POD}docs/`, {
+      body: `${listing([DOC])} <${DOC}> <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+      etag: '"c"',
+      contentType: "text/turtle",
+    });
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(s.calls.filter(({ url }) => url === DOC)).toHaveLength(1);
   });
   it("ignores unregistered legacy containers and absent canonical locations", async () => {
     for (const status of [404]) {

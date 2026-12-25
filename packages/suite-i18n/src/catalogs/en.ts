@@ -95,7 +95,7 @@ export const en = {
     ends: "Access ends on",
     profile: "Loading profile…",
     selected: "Selected people",
-    added: "Added {name}",
+    added: "{name} chosen",
     removed: "Removed {name}",
     duplicate: "This person is already added",
     lookup: "Search contacts or enter an email or account ID",
@@ -318,6 +318,31 @@ export const en = {
     retry: "Retry",
     close: "Close",
   },
+  picker: {
+    title:
+      "{kind, select, pictures {Add pictures} picture {Add a picture} files {Add files} other {Add a file}}",
+    description: "Choose from this device, {drive} or {photos}.",
+    device: "This device",
+    search: "Search {place}",
+    recent: "Recent",
+    folder: "All files",
+    openFolder: "Folder {name}",
+    more: "Show more",
+    add: "{count, plural, =0 {Add} one {Add # item} other {Add # items}}",
+    chosen: "{count, plural, one {# chosen} other {# chosen}}",
+    adding: "Adding {name}…",
+    failed: "Couldn't add {name}. Try again.",
+    unreadable: "Couldn't open {place}.",
+    offline: "You're offline. You can still choose from this device.",
+    tooLarge: "{name} is too large. The most is {size}.",
+    type: "{name} is a kind of file that can't be used here.",
+    hidden: "{count, plural, one {# file can't be used here.} other {# files can't be used here.}}",
+    noFiles: "No files to show here.",
+    noPhotos: "No photos to show here.",
+    noMatch: "Nothing found for “{query}”.",
+    documents:
+      "Documents, spreadsheets and presentations have to be downloaded from their app first.",
+  },
   signin: {
     signingOut: "Finishing signing out…",
     storage: {
@@ -330,6 +355,12 @@ export const en = {
       unavailable: "Sign-in isn't available here. Please try again.",
       "issuer-not-authorized":
         "That account doesn't trust this provider. Try your own provider or your WebID.",
+      "provider-unconfirmed":
+        "That provider didn't confirm the sign-in was its own, so we stopped it. Choose another provider, or ask that one to update its software.",
+      "provider-mismatch":
+        "A different provider answered this sign-in, so we stopped it. Check your provider's address, then try again.",
+      "provider-unsupported":
+        "That provider doesn't support the protected sign-in this app needs. Choose another provider.",
       "ambiguous-issuer":
         "Your WebID lists several providers. Enter your provider's address to continue.",
       cancelled: "Sign-in was cancelled.",

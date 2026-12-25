@@ -223,6 +223,33 @@ describe("delete with undo", () => {
     store.dispose();
     next.store.dispose();
   });
+  // The next visit used to stop at saving, so what belonged to the presentation stayed shared.
+  it("carries on with a deletion that a closing page interrupted after the last save", async () => {
+    const { store, repo, persist } = setup();
+    vi.mocked(repo.remove).mockReturnValueOnce(new Promise(() => {}));
+    store.edit(item().url, newDeck("Edited"));
+    const written = () => persist.mock.calls.at(-1)?.[0] as string;
+    store.remove(item().url);
+    const unsaved = written();
+    await vi.advanceTimersByTimeAsync(6000);
+    const once = setup([]);
+    once.store.restore(written());
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(once.repo.save).not.toHaveBeenCalled();
+    expect(once.repo.remove).toHaveBeenCalledOnce();
+    // Even if that wasn't written down: the file is in Trash, so there is nothing to save.
+    const late = setup([]);
+    vi.mocked(late.repo.save).mockRejectedValue(
+      Object.assign(new Error("gone"), { code: "not-found" }),
+    );
+    late.store.restore(unsaved);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(late.repo.remove).toHaveBeenCalledOnce();
+    expect(late.report).not.toHaveBeenCalled();
+    expect(late.store.getSnapshot().decks).toEqual([]);
+    once.store.dispose();
+    late.store.dispose();
+  });
   it("moves a file once, and can't take it back while it moves", async () => {
     const { store, repo, report } = setup();
     const move = deferred<void>();
@@ -1232,4 +1259,17 @@ describe("presentations outside the collection", () => {
     expect(store.getSnapshot().conflict).toMatchObject({ url, local: { name: "Mine" } });
     expect(report).toHaveBeenCalledTimes(1);
   });
+});
+it("says whether the pod has every edit, before an earlier version replaces them", async () => {
+  const { store, repo } = setup([item()]);
+  const { url } = item();
+  await expect(store.settle(url)).resolves.toBe(true);
+  expect(repo.save).not.toHaveBeenCalled();
+  store.edit(url, newDeck("Edited"));
+  // Going back used to continue after a failed save, and what was on screen was kept nowhere.
+  vi.mocked(repo.save).mockRejectedValue(new Error("offline"));
+  await expect(store.settle(url)).resolves.toBe(false);
+  vi.mocked(repo.save).mockImplementation(async (current, deck) => ({ ...current, deck }));
+  await expect(store.settle(url)).resolves.toBe(true);
+  await store.dispose();
 });

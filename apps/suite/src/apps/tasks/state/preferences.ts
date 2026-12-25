@@ -88,12 +88,15 @@ export function useTasksPreferences() {
       } catch {
         /* In-memory preferences still work when storage is disabled. */
       }
-      snapshot = {
+      const next = {
         ...global,
         sharedProjects: readShared(),
         favourites: readFavourites(),
         sharedOwner: identity,
       };
+      // Every row reads this as it appears: finding the same again must not draw all the others.
+      if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+      snapshot = next;
       emit();
     };
     read();

@@ -321,10 +321,46 @@ export async function publishAccess(
   }
 }
 
+/** Let everyone read the guest list of a link invitation, and confirm that nobody was given more:
+ * the document is the organiser's own, sealed when it was made. */
+export async function publishGuestList(
+  storage: StorageClient,
+  listUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  await sharing(storage, acpDialect).share(
+    listUrl,
+    { agent: { public: true }, modes: ["read"] },
+    {},
+  );
+  if (!(await isPublicList(storage, listUrl, owner, acpDialect)))
+    throw new Error("Couldn't confirm who can read the guest list");
+}
+
+/** Whether a guest list is open to everyone for reading and to nobody for anything else. */
+export async function isPublicList(
+  storage: StorageClient,
+  listUrl: string,
+  owner: string,
+  acpDialect?: AcpDialect,
+): Promise<boolean> {
+  const grants = await sharing(storage, acpDialect).grants(listUrl);
+  requireOrganizer(grants, owner);
+  const others = grants.filter(({ agent }) => agent !== owner);
+  return (
+    others.length > 0 &&
+    others.every(
+      ({ agent, modes }) =>
+        typeof agent === "object" && "public" in agent && modes.every((mode) => mode === "read"),
+    )
+  );
+}
+
 const documentsOf = (eventUrl: string) => [eventUrl, new URL("rsvps/", eventUrl).href];
 /** Whether there is nothing at an address; fails when that can't be told. */
 export const isGone = (storage: StorageClient, url: string): Promise<boolean> =>
-  storage.head(url).then(
+  storage.head(url, { revalidate: true }).then(
     () => false,
     (error: unknown) => {
       if (error instanceof StorageError && error.code === "not-found") return true;
@@ -414,6 +450,22 @@ export async function revokeAccess(
   await withdraw(storage, eventUrl, owner, () => true, acpDialect);
   if (sharing(storage, acpDialect).model() === "acp")
     await confirmParent(storage, eventUrl, owner, acpDialect);
+}
+
+/** Prove that both documents are the organiser's alone, from the rules the server applies to each.
+ * Throws when anyone else has access, or when that can't be told. On ACP `revokeAccess` has just
+ * done so, from the active rules and the folder's; unlinked ones it leaves behind give nothing. */
+export async function confirmPrivate(
+  storage: StorageClient,
+  eventUrl: string,
+  ownerWebId: string,
+  acpDialect?: AcpDialect,
+): Promise<void> {
+  if (sharing(storage, acpDialect).model() === "acp") return;
+  for (const url of documentsOf(eventUrl)) {
+    const { private: closed } = await checkOwnerOnly({ storage, url, ownerWebId });
+    if (!closed) throw new Error("Couldn't confirm that the invitation is private");
+  }
 }
 
 /** Withdraw some named guests from an invitation that stays shared with everyone else. */

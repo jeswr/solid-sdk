@@ -2,55 +2,45 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
-import { ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
+import { Button, IconButton, Input, toast, useBackLayer } from "@jeswr/suite-ui";
+import { Camera, ImagePlus, ListTodo, Pin, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { z } from "zod";
 import { validateImage } from "@/apps/docs/lib/editor/logic";
+import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import type { ChecklistItem } from "../lib/capture";
-import { NoteColour } from "../lib/model/prefs";
+import type { NoteColour } from "../lib/model/prefs";
+import {
+  captureDraft,
+  DRAFT_SETTLED,
+  draftSettled,
+  forOtherStorage,
+  type KeptCaptureDraft,
+  listCaptureDrafts,
+  submittingDrafts as submitting,
+} from "../lib/offline/capture-drafts";
+import type { QueuedPicture } from "../lib/offline/capture-queue";
+import { CAPTURE_DRAFT_PREFIX } from "../lib/offline/keys";
+import { splitImages } from "../lib/offline/pictures";
+import { isNetworkFailure } from "../lib/offline/snapshot";
 import { type CaptureImage, captureToNote, recoveredNote } from "../lib/ui/capture";
 import { continueList, itemsToText, textToItems } from "../lib/ui/capture-text";
 import { getPendingDrafts, heartbeatLive } from "../state/draft-registry";
+import { OPEN_CAPTURE } from "../state/focus-capture";
 import { useNotesContext } from "../state/notes-context";
 import { CaptureList } from "./capture-list";
 import { ColourPicker, LabelChips, LabelPicker } from "./controls";
 import { NoteCover } from "./note-cover";
 
-const capturePrefix = "notes-capture-draft";
-const submitting = new Set<string>();
+const capturePrefix = CAPTURE_DRAFT_PREFIX;
 const MAYBE_SAVED =
   "This note may already have been saved before the page closed. Check your notes before adding it again.";
-const recovering = new Set<string>();
-const captureSettled = "notes-capture-settled";
+const UNKNOWN_STORAGE =
+  "This text was kept without the storage it was for. Save it to the storage you have open, or discard it.";
+/** The argument of `create` for pictures that only this device has, when there are any. */
+const extra = (kept: QueuedPicture[]): [QueuedPicture[]?] => (kept.length ? [kept] : []);
 const captureRetry = "notes-capture-retry";
-const captureDraft = z.object({
-  webId: z.string(),
-  title: z.string(),
-  body: z.string(),
-  items: z
-    .array(
-      z.object({
-        text: z.string(),
-        checked: z.boolean(),
-        indent: z.number().int().positive().optional(),
-      }),
-    )
-    .optional(),
-  images: z.array(z.object({ src: z.string(), alt: z.string() })).optional(),
-  labels: z.array(z.string()),
-  pinned: z.boolean(),
-  colour: NoteColour,
-  error: z.string().optional(),
-  tabId: z.string().optional(),
-  updatedAt: z.number().finite().optional(),
-  submitting: z.boolean().optional(),
-  /** Its create may have reached the pod before the page closed: never save it without asking. */
-  maybeSaved: z.boolean().optional(),
-});
-
 /** Whether the kept draft is still the text a failed save stored; unreadable storage counts as unchanged. */
 function keptUnchanged(key: string, kept: string | null) {
   try {
@@ -61,7 +51,7 @@ function keptUnchanged(key: string, kept: string | null) {
 }
 
 export function CaptureBar({ label }: { label?: string }) {
-  const { create, session, store } = useNotesContext();
+  const { create, session, store, pictures: onDevice } = useNotesContext();
   const connection = useConnectionState();
   const createNote = useRef(create);
   createNote.current = create;
@@ -82,6 +72,13 @@ export function CaptureBar({ label }: { label?: string }) {
   const [uploading, setUploading] = useState(0);
   const [dropping, setDropping] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  /** Shows a picture that is on this device only, by the id it has there. */
+  const readKept = useCallback(
+    async (input: RequestInfo | URL) =>
+      new Response((await onDevice.read(String(input))) ?? null, { status: 200 }),
+    [onDevice],
+  );
   const textInput = useRef<HTMLTextAreaElement>(null);
   /** The same content as text and as items, so that switching and switching back loses nothing. */
   const switched = useRef<{ text: string; items: ChecklistItem[] } | undefined>(undefined);
@@ -97,6 +94,7 @@ export function CaptureBar({ label }: { label?: string }) {
   const captureText = expanded
     ? JSON.stringify({
         webId: session.webId,
+        podRoot: session.storageUrl,
         title,
         body,
         items,
@@ -131,6 +129,8 @@ export function CaptureBar({ label }: { label?: string }) {
   const mounted = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const opening = useRef<HTMLInputElement>(null);
+  /** Closed with the keyboard, which goes back to the closed box once the pod has the note. */
+  const byKey = useRef(false);
   const latestClose = useRef(() => {});
   const reset = () => {
     setExpanded(false);
@@ -166,17 +166,19 @@ export function CaptureBar({ label }: { label?: string }) {
       if (mounted.current) setBusy(false);
     }
     const pictures = latestImages.current;
+    const { sent, kept } = splitImages(pictures);
+    const onlyKept = kept.length ? { title: "", body: "" } : undefined;
     let input: ReturnType<typeof captureToNote>;
     let settled = false;
     try {
-      input = captureToNote(title, body, items, pictures);
+      input = captureToNote(title, body, items, sent) ?? onlyKept;
     } catch {
       if (mounted.current) {
         toast.error("Couldn't capture this text. Check the checklist markers and try again.");
         return;
       }
       // Navigation has removed the form, so nobody can be asked to correct the text.
-      input = recoveredNote(title, body, items, pictures);
+      input = recoveredNote(title, body, items, sent) ?? onlyKept;
     }
     if (input) {
       const saved = { ...input, labels };
@@ -185,12 +187,13 @@ export function CaptureBar({ label }: { label?: string }) {
       persistCapture();
       if (mounted.current) setBusy(true);
       try {
-        await create(saved, pinned, colour);
+        await create(saved, pinned, colour, ...extra(kept));
       } catch {
         const message = "Couldn't create your note. Your text has been kept.";
         try {
           const text = JSON.stringify({
             webId: session.webId,
+            podRoot: session.storageUrl,
             title,
             body,
             items,
@@ -218,7 +221,12 @@ export function CaptureBar({ label }: { label?: string }) {
           action: {
             label: "Retry",
             onClick: () => {
-              const detail = { key: captureKey, webId: session.webId, handled: false };
+              const detail = {
+                key: captureKey,
+                webId: session.webId,
+                podRoot: session.storageUrl,
+                handled: false,
+              };
               window.dispatchEvent(new CustomEvent(captureRetry, { detail }));
               // No capture bar is mounted for this key: retry from this closure, but
               // only while the kept text is still the one this failure stored
@@ -228,7 +236,7 @@ export function CaptureBar({ label }: { label?: string }) {
             },
           },
         });
-        window.dispatchEvent(new CustomEvent(captureSettled, { detail: captureKey }));
+        draftSettled(captureKey);
         return;
       }
       captureSnapshot.current = null;
@@ -257,7 +265,7 @@ export function CaptureBar({ label }: { label?: string }) {
     // Announce settlement only after this form has reset, so a capture that
     // restore() recovers into the bar is not wiped by the reset below.
     const announce = () => {
-      if (settled) window.dispatchEvent(new CustomEvent(captureSettled, { detail: captureKey }));
+      if (settled) draftSettled(captureKey);
     };
     if (!mounted.current) {
       announce();
@@ -269,6 +277,8 @@ export function CaptureBar({ label }: { label?: string }) {
     announce();
   };
   latestClose.current = finish;
+  // Back keeps the note, as a press outside the box does.
+  useBackLayer(expanded, () => void latestClose.current());
   useEffect(() => {
     const removeExact = (key: string, text: string) => {
       if (localStorage.getItem(key) === text) localStorage.removeItem(key);
@@ -298,42 +308,39 @@ export function CaptureBar({ label }: { label?: string }) {
           );
           removeExact(capturePrefix, legacy as string);
         }
-        const drafts: { key: string; text: string; saved: z.infer<typeof captureDraft> }[] = [];
-        for (const key of Object.keys(localStorage)) {
-          if (!key.startsWith(`${capturePrefix}:`) || submitting.has(key) || recovering.has(key))
-            continue;
-          try {
-            const text = localStorage.getItem(key) as string;
-            const saved = captureDraft.parse(JSON.parse(text));
-            if (saved.webId !== session.webId || key !== `${capturePrefix}:${saved.tabId}`)
-              continue;
-            if (
-              key !== captureKey &&
-              heartbeatLive(localStorage, saved.tabId as string, Date.now())
-            )
-              continue;
-            drafts.push({ key, text, saved });
-          } catch {
-            // A damaged or foreign draft cannot hide valid captures.
+        // Free this tab's slot only after its older text has a durable home.
+        const setAside = (draft: KeptCaptureDraft) => {
+          const id = crypto.randomUUID();
+          const key = `${capturePrefix}:${id}`;
+          const text = JSON.stringify({ ...draft.saved, tabId: id });
+          localStorage.setItem(key, text);
+          removeExact(draft.key, draft.text);
+          draft.key = key;
+          draft.text = text;
+        };
+        const drafts = listCaptureDrafts(localStorage, session.webId).filter((draft) => {
+          const { key, saved } = draft;
+          if (submitting.has(key)) return false;
+          if (key !== captureKey && heartbeatLive(localStorage, saved.tabId as string, Date.now()))
+            return false;
+          if (!forOtherStorage(draft, session.storageUrl)) return true;
+          // It waits for its own storage (`waiting-elsewhere.ts`), out of this box's way.
+          if (key === captureKey) {
+            setAside(draft);
+            draftSettled(draft.key);
           }
-        }
+          return false;
+        });
+        const unknown = ({ podRoot }: KeptCaptureDraft["saved"]) => podRoot !== session.storageUrl;
         drafts.sort((a, b) => (b.saved.updatedAt ?? 0) - (a.saved.updatedAt ?? 0));
         const newest = drafts.shift();
         if (newest) {
           const { saved } = newest;
           const own = drafts.find((draft) => draft.key === captureKey);
-          if (own) {
-            // Free this tab's slot only after its older text has a durable home.
-            const id = crypto.randomUUID();
-            const key = `${capturePrefix}:${id}`;
-            const text = JSON.stringify({ ...own.saved, tabId: id });
-            localStorage.setItem(key, text);
-            removeExact(own.key, own.text);
-            own.key = key;
-            own.text = text;
-          }
+          if (own) setAside(own);
           // Copy before removing an orphan so the restored form remains durable.
           const flagged = Boolean(saved.submitting || saved.maybeSaved);
+          const hold = flagged || unknown(saved);
           const text = JSON.stringify({ ...saved, tabId, submitting: false, maybeSaved: flagged });
           localStorage.setItem(captureKey, text);
           if (newest.key !== captureKey) removeExact(newest.key, newest.text);
@@ -347,28 +354,34 @@ export function CaptureBar({ label }: { label?: string }) {
           setPinned(saved.pinned);
           setColour(saved.colour);
           // The page closed while this capture's create was in flight; it may exist already.
-          setMaybeSaved(flagged);
-          setError(flagged ? MAYBE_SAVED : saved.error);
+          setMaybeSaved(hold);
+          setError(flagged ? MAYBE_SAVED : hold ? UNKNOWN_STORAGE : saved.error);
           setExpanded(true);
         }
         for (const orphan of drafts) {
           // Never auto-create a capture that may already have been saved; it
           // waits to be offered in the bar with a warning.
-          if (orphan.saved.submitting || orphan.saved.maybeSaved) continue;
+          if (orphan.saved.submitting || orphan.saved.maybeSaved || unknown(orphan.saved)) continue;
           const { title, body, items, images, labels, pinned, colour } = orphan.saved;
-          const input = recoveredNote(title, body, items, images);
+          const { sent, kept } = splitImages(images ?? []);
+          const input =
+            recoveredNote(title, body, items, sent) ??
+            (kept.length ? { title: "", body: "" } : undefined);
           if (!input) {
             removeExact(orphan.key, orphan.text);
             continue;
           }
-          recovering.add(orphan.key);
+          submitting.add(orphan.key);
           void createNote
-            .current({ ...input, labels }, pinned, colour)
+            .current({ ...input, labels }, pinned, colour, ...extra(kept))
             .then(() => removeExact(orphan.key, orphan.text))
             .catch(() => {
               /* Keep failed recoveries for the next mount. */
             })
-            .finally(() => recovering.delete(orphan.key));
+            .finally(() => {
+              submitting.delete(orphan.key);
+              draftSettled(orphan.key);
+            });
         }
       } catch {
         // Empty, invalid or unavailable storage leaves a fresh capture form.
@@ -379,19 +392,25 @@ export function CaptureBar({ label }: { label?: string }) {
       if ((event as CustomEvent<string>).detail === captureKey) restore();
     };
     const retry = (event: Event) => {
-      const detail = (event as CustomEvent<{ key: string; webId: string; handled: boolean }>)
-        .detail;
-      if (detail.key !== captureKey || detail.webId !== session.webId) return;
+      const detail = (
+        event as CustomEvent<{ key: string; webId: string; podRoot: string; handled: boolean }>
+      ).detail;
+      if (
+        detail.key !== captureKey ||
+        detail.webId !== session.webId ||
+        detail.podRoot !== session.storageUrl
+      )
+        return;
       detail.handled = true;
       void latestClose.current();
     };
-    window.addEventListener(captureSettled, settled);
+    window.addEventListener(DRAFT_SETTLED, settled);
     window.addEventListener(captureRetry, retry);
     return () => {
-      window.removeEventListener(captureSettled, settled);
+      window.removeEventListener(DRAFT_SETTLED, settled);
       window.removeEventListener(captureRetry, retry);
     };
-  }, [session.webId, captureKey, tabId]);
+  }, [session.webId, session.storageUrl, captureKey, tabId]);
   useEffect(() => {
     if (captureText === null) return;
     persistTimer.current = setTimeout(persistCapture, 200);
@@ -427,6 +446,18 @@ export function CaptureBar({ label }: { label?: string }) {
     field?.focus();
     field?.setSelectionRange(field.value.length, field.value.length);
   }, [expanded]);
+  useEffect(() => {
+    if (expanded || busy || !byKey.current) return;
+    byKey.current = false;
+    const { activeElement } = document;
+    if (!activeElement || activeElement === document.body) opening.current?.focus();
+  }, [expanded, busy]);
+  useEffect(() => {
+    const box = root.current;
+    const open = () => setExpanded(true);
+    box?.addEventListener(OPEN_CAPTURE, open);
+    return () => box?.removeEventListener(OPEN_CAPTURE, open);
+  }, []);
   /** Opens the box with what was entered in the closed one. */
   const carryOn = (text: string) => {
     if (!text) return;
@@ -437,8 +468,9 @@ export function CaptureBar({ label }: { label?: string }) {
     (target: EventTarget | null) =>
       target instanceof Element &&
       (root.current?.contains(target) ||
+        // A dialog can only have been opened from the box, as the one for choosing a picture is.
         target.closest(
-          '[data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
+          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]',
         )),
     [],
   );
@@ -458,6 +490,7 @@ export function CaptureBar({ label }: { label?: string }) {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
+        byKey.current = true;
         latestClose.current();
         (
           opening.current ??
@@ -489,24 +522,31 @@ export function CaptureBar({ label }: { label?: string }) {
         toast.error(invalid);
         continue;
       }
-      if (connection !== "online") {
-        toast.error("Images need a connection. Add this one when you're back online.");
-        return;
-      }
       setExpanded(true);
       setUploading((count) => count + 1);
-      const upload = store
-        .uploadImage(file)
-        .then(
-          (src) => keepImages([...latestImages.current, { src, alt: "" }]),
-          () => {
-            toast.error("Couldn't add this image. Try again.");
-          },
-        )
-        .finally(() => {
-          uploads.current.delete(upload);
-          setUploading((count) => count - 1);
-        });
+      const add = (image: CaptureImage) => keepImages([...latestImages.current, image]);
+      const keep = async () => {
+        try {
+          add({ src: "", alt: "", picture: await onDevice.keep(file) });
+        } catch {
+          toast.error("This device can't keep the image. Add it when you're back online.");
+        }
+      };
+      // Without an answer from the pod the image stays on this device and goes with the note.
+      const upload = (
+        connection === "online"
+          ? store.uploadImage(file).then(
+              (src) => add({ src, alt: "" }),
+              (error) => {
+                if (isNetworkFailure(error)) return keep();
+                toast.error("Couldn't add this image. Try again.");
+              },
+            )
+          : keep()
+      ).finally(() => {
+        uploads.current.delete(upload);
+        setUploading((count) => count - 1);
+      });
       uploads.current.add(upload);
     }
   };
@@ -550,6 +590,19 @@ export function CaptureBar({ label }: { label?: string }) {
       data-note-colour={colour}
       data-expanded={expanded || undefined}
     >
+      {/* `capture` opens the phone's own camera, which asks for no permission. */}
+      <input
+        ref={cameraInput}
+        type="file"
+        hidden
+        capture="environment"
+        aria-label="Photo from the camera"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={(event) => {
+          addImages(event.target.files ?? []);
+          event.target.value = "";
+        }}
+      />
       {!expanded ? (
         <div className="notes-capture-collapsed">
           <Input
@@ -561,6 +614,9 @@ export function CaptureBar({ label }: { label?: string }) {
             // back from another window.
             onClick={() => setExpanded(true)}
             onKeyDown={(event) => {
+              // Out of the box, so that the next letter is a shortcut and not the start of a note.
+              if (event.key === "Escape" && !event.nativeEvent.isComposing)
+                return event.currentTarget.blur();
               const altGr = event.getModifierState("AltGraph");
               if (!altGr && (event.ctrlKey || event.metaKey || event.altKey)) return;
               // What is typed goes on into the box, which takes the focus at once.
@@ -584,6 +640,15 @@ export function CaptureBar({ label }: { label?: string }) {
             }}
           >
             <ListTodo size={22} aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            disabled={busy}
+            className="notes-camera"
+            label="Take a photo"
+            variant="ghost"
+            onClick={() => cameraInput.current?.click()}
+          >
+            <Camera size={22} aria-hidden="true" />
           </IconButton>
         </div>
       ) : (
@@ -635,8 +700,12 @@ export function CaptureBar({ label }: { label?: string }) {
           {(images.length > 0 || uploading > 0) && (
             <ul className="notes-capture-images">
               {images.map((image, index) => (
-                <li key={image.src}>
-                  <NoteCover src={image.src} alt="" fetchImpl={session.fetch} />
+                <li key={image.picture ?? image.src}>
+                  <NoteCover
+                    src={image.picture ?? image.src}
+                    alt=""
+                    fetchImpl={image.picture ? readKept : session.fetch}
+                  />
                   <Input
                     disabled={busy}
                     aria-label={`Description of image ${index + 1}`}
@@ -654,7 +723,10 @@ export function CaptureBar({ label }: { label?: string }) {
                     label={`Remove image ${index + 1}`}
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => keepImages(images.filter((_, at) => at !== index))}
+                    onClick={() => {
+                      keepImages(images.filter((_, at) => at !== index));
+                      if (image.picture) void onDevice.tidy([image.picture]);
+                    }}
                   >
                     <X size={16} aria-hidden="true" />
                   </IconButton>
@@ -709,9 +781,18 @@ export function CaptureBar({ label }: { label?: string }) {
               disabled={busy}
               label="Add image"
               variant="ghost"
-              onClick={() => imageInput.current?.click()}
+              onClick={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
             >
               <ImagePlus size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              disabled={busy}
+              className="notes-camera"
+              label="Take a photo"
+              variant="ghost"
+              onClick={() => cameraInput.current?.click()}
+            >
+              <Camera size={18} aria-hidden="true" />
             </IconButton>
             <IconButton
               disabled={busy}
@@ -755,7 +836,10 @@ export function CaptureBar({ label }: { label?: string }) {
               variant="ghost"
               className="notes-close-capture"
               disabled={busy}
-              onClick={() => void finish()}
+              onClick={(event) => {
+                byKey.current = event.detail === 0;
+                void finish();
+              }}
             >
               Close
             </Button>

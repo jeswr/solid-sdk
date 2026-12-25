@@ -205,6 +205,29 @@ it("looks again at a change that could not be read, without waiting for the next
   expect(found.partial).toBeUndefined();
 });
 
+it("does not ask for ever while a change that can't be read is slow to fail", async () => {
+  await put("notes/a.ttl", "Tulips");
+  await search("tulips");
+  const changed = `${root}notes/a.ttl`;
+  request.mockImplementation(async (input, init) => {
+    if (String(input) !== changed) return pod.fetch(input, init);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return new Response(null, { status: 503 });
+  });
+  source.changed(changed);
+  request.mockClear();
+  const found = await search("tulips");
+  expect(found).toMatchObject({ titles: ["Tulips"], partial: true });
+  expect(found.indexing).toBeUndefined();
+  // Once for the change, and at most once more on the way to an answer.
+  expect(read().filter((url) => url === changed).length).toBeLessThanOrEqual(2);
+  // A new change to it counts as one to wait for again.
+  request.mockImplementation((input, init) => pod.fetch(input, init));
+  await put("notes/a.ttl", "Daffodils");
+  source.changed(changed);
+  await vi.waitFor(async () => expect((await search("daffodils")).titles).toEqual(["Daffodils"]));
+});
+
 it("says a document too large to read was not searched", async () => {
   await put("notes/a.ttl", "Tulips");
   await search("tulips");

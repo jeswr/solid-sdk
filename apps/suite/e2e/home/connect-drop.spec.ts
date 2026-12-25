@@ -46,6 +46,11 @@ test("a dropped Netflix file is recognised, added and shown in Media", async ({ 
   // Only the columns speak for it, so this is a question.
   await expect(answer(page)).toHaveText("Is this your Netflix viewing history?");
   await expect(answer(page)).toBeFocused();
+  // What is in it, before anything is added.
+  await expect(page.getByRole("heading", { name: "In this file" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "titles you watched" })).toHaveText(
+    /^2 titles you watched \(.*2026\): “Harbour Lights: Season 1: The Tide” and “Paper Lanterns”$/,
+  );
   await accessible(page);
   await page.getByRole("button", { name: "Add to my pod" }).click();
   await expect(page).toHaveURL("/connect/netflix");
@@ -107,9 +112,7 @@ test("a dropped bank statement goes into a Money account, once", async ({ page }
     "Monzo (GBP)",
   );
   await page.getByRole("button", { name: /^Add \d+ transactions?$/ }).click();
-  await expect(
-    page.getByRole("heading", { name: "You already have everything in this file" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You already have all of this" })).toBeVisible();
 });
 
 test("statements from a bank we don't know are checked with the person, then added to one account", async ({
@@ -128,9 +131,10 @@ test("statements from a bank we don't know are checked with the person, then add
   await expect(answer(page)).toHaveText("This looks like a bank statement");
   await expect(page.getByText("february.csv and january.csv")).toBeVisible();
   await page.getByRole("button", { name: "Add to my pod" }).click();
-  await expect(page.getByRole("heading", { name: "Your bank statements" })).toBeFocused();
   const dates = page.getByRole("group", { name: "Which is right for the dates in february.csv?" });
   await expect(dates).toBeVisible();
+  // Once the files had been read, the focused heading used to be replaced by another.
+  await expect(page.getByRole("heading", { name: "Your bank statements" })).toBeFocused();
   await page.getByRole("button", { name: "Add transactions" }).click();
   await expect(dates.getByRole("alert")).toHaveText("Choose which dates are right.");
   await expect(dates.getByRole("radio").first()).toBeFocused();
@@ -210,6 +214,41 @@ test("a dropped Google Takeout archive is recognised and listed in Home", async 
   await expect(page.getByText("Alex Example").first()).toBeVisible();
 });
 
+test("a long history is counted without stopping the page, and can be left at any time", async ({
+  page,
+}) => {
+  // Counting this took the page more than ten seconds while it was done on the page itself.
+  const watched = Array.from({ length: 20_000 }, (_, at) => ({
+    header: "YouTube",
+    title: `Watched film ${at}`,
+    titleUrl: `https://www.youtube.com/watch?v=${String(at).padStart(11, "a")}`,
+    time: new Date(Date.UTC(2024, 0, 1, 0, at)).toISOString(),
+  }));
+  await drop(
+    page,
+    Buffer.from(
+      zipOf({
+        "Takeout/YouTube and YouTube Music/history/watch-history.json": JSON.stringify(watched),
+      }),
+    ),
+  );
+  await expect(answer(page)).toHaveText("This looks like a Google Takeout archive");
+  const longest = await page.evaluate(async () => {
+    let [worst, last] = [0, performance.now()];
+    for (const end = last + 3000; last < end; ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+    }
+    return worst;
+  });
+  // Usually under a third of a second. A busy runner alone can add most of a second.
+  expect(longest).toBeLessThan(2500);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(answer(page)).toHaveCount(0);
+});
+
 test("a file for another service, an unknown one and a PDF each get a helpful answer by keyboard", async ({
   page,
 }) => {
@@ -229,9 +268,14 @@ test("a file for another service, an unknown one and a PDF each get a helpful an
   await expect(answer(page)).toHaveText("Where is this file from?");
   await expect(answer(page)).toBeFocused();
   await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
-  await page.getByLabel("Which service is it from?").selectOption("Goodreads");
-  await page.getByRole("button", { name: "Add to my pod" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Goodreads sync didn't finish" })).toBeFocused();
+  // A wrong answer is found out before anything is added, and another can be given at once.
+  const service = page.getByLabel("Which service is it from?");
+  await service.selectOption("Goodreads");
+  await expect(page.locator(".hm-connect-contents")).toHaveText(
+    "We found nothing in this file that can be added.",
+  );
+  await expect(page.getByRole("button", { name: "Add to my pod" })).toHaveCount(0);
+  await expect(service).toHaveValue(/./);
   await accessible(page);
 
   await drop(page, Buffer.from("%PDF-1.7\n1 0 obj"), "statement.csv");

@@ -397,6 +397,22 @@ a.hm-connect-card-link:focus-visible::after {
   color: var(--foreground-muted);
   overflow-wrap: anywhere;
 }
+/* Takes no room while empty, but stays there: a status that only appears with its text goes unsaid. */
+.hm-connect-contents:empty {
+  position: absolute;
+}
+.hm-connect-contents h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+.hm-connect-contents ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+.hm-connect-contents li {
+  overflow-wrap: anywhere;
+}
 .hm-connect-facts {
   display: grid;
   gap: var(--space-1) var(--space-4);

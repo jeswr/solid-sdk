@@ -26,6 +26,7 @@ import { useDateFormat } from "@/lib/use-date-format";
 import { CopyButton } from "@/shell/account/account-card";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
+import { readFailure } from "@/shell/lib/read-failure";
 import { useOnline } from "@/shell/lib/use-online";
 import { ConnectedAssistants } from "./connected";
 import { assistantSetup, CHANGES, hardToReach, LOOK_UPS } from "./copy";
@@ -106,7 +107,12 @@ function Abilities() {
           from services such as Fitbit, Garmin or Apple Health. It can read rides and journeys
           imported from Strava, and anything about your health in notes, events or other files.
         </li>
-        <li>It can't delete your files, change who can see them, or invite anyone.</li>
+        <li>
+          If you allow changes, it can remove events, tasks, contacts, notes and saved links. Notes
+          and contacts go to the Trash, where you can get them back. Events, tasks and links are
+          deleted for good. Assistants can make mistakes, so check before you approve a removal. It
+          can't delete any other files, change who can see your files, or invite anyone.
+        </li>
       </ul>
     </div>
   );
@@ -218,7 +224,12 @@ export function ConnectAssistant({
 
 type AuditState =
   | { session: PodSession; attempt: number; status: "ready"; rows: PersonalDataRead[] }
-  | { session: PodSession; attempt: number; status: "error" };
+  | {
+      session: PodSession;
+      attempt: number;
+      status: "error";
+      error: ReturnType<typeof readFailure>;
+    };
 export function PersonalDataReads({
   session,
   serverUrl,
@@ -248,8 +259,8 @@ export function PersonalDataReads({
       (rows) => {
         if (live) setState({ session, attempt, status: "ready", rows });
       },
-      () => {
-        if (live) setState({ session, attempt, status: "error" });
+      (error: unknown) => {
+        if (live) setState({ session, attempt, status: "error", error: readFailure(error) });
       },
     );
     return () => {
@@ -276,7 +287,7 @@ export function PersonalDataReads({
         <LoadingSkeleton preset="list" count={3} label="Loading sensitive data reads" />
       ) : current.status === "error" ? (
         <ErrorState
-          error="unreachable"
+          error={current.error}
           actions={{ retry: () => setAttempt((value) => value + 1) }}
         />
       ) : current.rows.length === 0 ? (

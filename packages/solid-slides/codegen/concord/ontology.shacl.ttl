@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/slides/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Slides"@en ;
-    dcterms:source <https://jeswr.org/ns/slides/0.2.0> .
+    dcterms:source <https://jeswr.org/ns/slides/1.0.0> .
 
 #################################################################
 ### Shapes
@@ -22,7 +22,11 @@
 slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
     sh:codeIdentifier "PresentationDigitalDocument" ;
     sh:name "Presentation digital document"@en ;
-    sh:property [ sh:codeIdentifier "aspectRatio" ;
+    sh:property [ sh:codeIdentifier "accentColour" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path slides:accentColour ] ,
+        [ sh:codeIdentifier "aspectRatio" ;
             sh:datatype xsd:string ;
             sh:in ( "16:9" "4:3" ) ;
             sh:maxCount 1 ;
@@ -37,6 +41,11 @@ slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path sdo:description ] ,
+        [ sh:codeIdentifier "fonts" ;
+            sh:datatype xsd:string ;
+            sh:in ( "modern" "editorial" "classic" "plain" "technical" ) ;
+            sh:maxCount 1 ;
+            sh:path slides:fonts ] ,
         [ sh:codeIdentifier "hasPart" ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path sdo:hasPart ] ,
@@ -52,10 +61,26 @@ slidessh:PresentationDigitalDocumentShape a sh:NodeShape ;
             sh:path sdo:name ] ,
         [ sh:codeIdentifier "theme" ;
             sh:datatype xsd:string ;
-            sh:in ( "light" "dark" "contrast" "warm" ) ;
+            sh:in (
+                    "light"
+                    "dark"
+                    "contrast"
+                    "warm"
+                    "forest"
+                    "ocean"
+                    "berry"
+                    "slate"
+                    "citrus"
+                    "dusk"
+                ) ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
-            sh:path slides:theme ] ;
+            sh:path slides:theme ] ,
+        [ sh:codeIdentifier "transition" ;
+            sh:datatype xsd:string ;
+            sh:in ( "fade" "slide" "rise" ) ;
+            sh:maxCount 1 ;
+            sh:path slides:transition ] ;
     sh:targetClass sdo:PresentationDigitalDocument .
 
 slidessh:SlideObjectShape a sh:NodeShape ;

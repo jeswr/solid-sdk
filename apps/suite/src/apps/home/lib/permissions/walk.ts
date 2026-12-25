@@ -5,15 +5,17 @@
 // ported from apps/access-manager/src/lib/acl.ts (readEffectiveAcl).
 import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { type EffectivePolicy, type PodImplementation, readAcp, readWac } from "@jeswr/pod-access";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { AclResource, ContainerDataset } from "@solid/object";
+import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { classifySubject } from "../model/classify";
 import { type Classification, classificationForClass } from "../model/domains";
 import { primarySubject, readResource, subjectOf } from "../model/rdf";
 import type { RegisteredLocation } from "../model/type-index";
 import { aggregateHoldings, classifyAgent } from "./aggregate";
+import { namedBy } from "./kept-items";
 import { readGrantRecords, recordsFrom } from "./records";
 import type { GrantRecordIndex, PermissionsSnapshot, WalkedAccess } from "./types";
 import { ACL, ACP, AccessNode, isExposureCondition, UnsupportedAccessError } from "./vocab";
@@ -192,6 +194,7 @@ export async function loadPermissions(
     if (url) classes.set(url, classificationForClass(location.forClass));
   }
   const names = new Map<string, string>();
+  const albums = new Map<string, string[]>();
   const nodes: WalkedAccess[] = [];
   const aclDatasets = new Map<WalkedAccess, DatasetCore>();
   // Reuse parsed documents as well as responses: reparsing changes blank-node
@@ -249,11 +252,18 @@ export async function loadPermissions(
         contents.delete(visit.url);
         const primary = primarySubject(resource.dataset, visit.url);
         if (primary?.name && !visit.isContainer) names.set(visit.url, primary.name);
+        if (visit.url.startsWith(`${storage}photos/albums/`))
+          albums.set(visit.url, [
+            ...new Set(
+              [...resource.dataset].flatMap(({ object }) =>
+                object.termType === "NamedNode" ? [object.value.split("#")[0] as string] : [],
+              ),
+            ),
+          ]);
         if (!classes.get(visit.url)?.dataType && primary)
           classes.set(visit.url, classifySubject(primary, options.webId));
         if (visit.isContainer && !options.resource) {
-          const container = new ContainerDataset(resource.dataset, DataFactory).container;
-          for (const member of container?.contains ?? []) {
+          for (const member of containedResources(resource.dataset, visit.url)) {
             try {
               if (member.termType !== "NamedNode") throw new TypeError("Expected a member IRI");
               const url = assertWithinPodScope(storage, new URL(member.id, visit.url).href);
@@ -431,9 +441,11 @@ export async function loadPermissions(
       // A document's parts are kept beside it, and a workbook is the folder around its index.
       nameOf: (url) =>
         names.get(url) ??
+        names.get(namedBy(url, storage) ?? "") ??
         (url.endsWith("/")
           ? (names.get(`${url}index.ttl`) ?? names.get(`${url.slice(0, -1)}.ttl`))
           : undefined),
+      photosOf: (album) => albums.get(album),
       ...(records ? { records } : {}),
     }),
     // One entry per item: several children can reach the same failing document.

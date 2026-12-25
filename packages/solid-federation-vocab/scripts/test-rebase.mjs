@@ -42,7 +42,14 @@ for (const file of mainFiles) {
     currentTerms.set(q.subject.value, types);
   }
 }
-assert.equal(currentTerms.size, 784, "774 rebased terms plus 10 new environment terms");
+// Terms given to a rebased sector since; they have no legacy predecessor to map.
+const addedTerms = ["sectors/scheduling#bySetPos"].map((term) => newRoot + term);
+for (const term of addedTerms) assert.ok(currentTerms.has(term), `added term must exist: ${term}`);
+assert.equal(
+  currentTerms.size - addedTerms.length,
+  784,
+  "774 rebased terms plus 10 new environment terms",
+);
 const legacy = parse(join(ROOT, legacyFile));
 assert.equal(legacy.size, 774, "new sectors must not add invented pre-rebase mappings");
 const seen = new Set();

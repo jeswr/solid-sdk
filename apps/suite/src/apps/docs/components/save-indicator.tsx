@@ -1,49 +1,63 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CollabMode } from "../editor/collaboration";
 import type { SaveState } from "../lib/editor/logic";
 import { collabHint } from "../lib/editor/poll-merge";
-/** Visual feedback follows every write; saved announcements are capped at once per 30 seconds. */
+/**
+ * The words follow every write, for whoever looks. Out loud it says only what needs attention:
+ * that saving failed, that the connection went, and that all is well again.
+ */
 export function SaveIndicator({
   status,
   state,
+  offline = false,
   detail,
 }: {
   status: string;
   state: SaveState;
+  offline?: boolean;
   /** How other people's changes arrive, shown with the full status on hover. */
   detail?: string | undefined;
 }) {
   const [announcement, setAnnouncement] = useState("");
-  const lastSaved = useRef(0);
+  const trouble = useRef<"failed" | "offline" | undefined>(undefined);
+  const failed = state === "failed" || state === "retrying";
+  // Without the age of the save, which changes by itself.
+  const words = status.split(" · ")[0] as string;
   useEffect(() => {
-    if (status.startsWith("Saved to your pod")) {
-      const now = Date.now();
-      if (now - lastSaved.current < 30_000) {
-        setAnnouncement("");
-        return;
-      }
-      lastSaved.current = now;
+    if (failed) {
+      trouble.current = "failed";
+      setAnnouncement(words);
+    } else if (offline) {
+      trouble.current = "offline";
+      setAnnouncement("You're offline");
+    } else if (state === "saved" && trouble.current) {
+      setAnnouncement(trouble.current === "offline" ? `Back online. ${words}` : words);
+      trouble.current = undefined;
     }
-    setAnnouncement(status);
-  }, [status]);
+  }, [failed, offline, state, words]);
   const Icon = state === "saved" ? Check : state === "saving" ? LoaderCircle : TriangleAlert;
   return (
-    <div
-      className="docs-save"
-      data-state={state}
-      role="status"
-      aria-live="polite"
-      title={detail ? `${status}. ${detail}` : status}
-    >
-      <Icon size={16} aria-hidden="true" />
-      <span aria-hidden="true">{status}</span>
-      <span className="sr-only">{announcement}</span>
-    </div>
+    <>
+      <div
+        className="docs-save"
+        data-state={state}
+        role="status"
+        aria-live="off"
+        title={detail ? `${status}. ${detail}` : status}
+      >
+        <Icon size={16} aria-hidden="true" />
+        <span>{status}</span>
+      </div>
+      <span className="sr-only docs-save-news" aria-live="polite">
+        {announcement}
+      </span>
+    </>
   );
 }
 

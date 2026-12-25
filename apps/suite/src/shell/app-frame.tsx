@@ -9,6 +9,7 @@ import { appFolder, hasAppFolder } from "@/lib/app-folder";
 import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { LazyGuard, LazyShell } from "./app-frame-loaders";
 import { BootFrame } from "./boot-frame";
+import { PickerHost } from "./pickers/picker-host";
 import { AppSearch } from "./search/app-search";
 import { useOptionalAccounts } from "./session/accounts-context";
 
@@ -107,6 +108,7 @@ export function AppFrame({
 }: AppFrameProps) {
   const t = useT();
   const accounts = useOptionalAccounts();
+  const pod = usePodSessionState();
   useFolderCheck(props.app);
   const flush = flushProp || editor;
   const title = pageTitle ?? t(`apps.${props.app}`);
@@ -152,6 +154,7 @@ export function AppFrame({
           : {})}
       >
         {props.children}
+        {pod.status === "ready" && <PickerHost session={pod.session} />}
       </LazyShell>
     </Suspense>
   );

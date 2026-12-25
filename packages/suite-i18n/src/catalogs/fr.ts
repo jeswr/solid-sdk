@@ -98,7 +98,7 @@ export const fr = {
     ends: "Fin de l’accès le",
     profile: "Chargement du profil…",
     selected: "Personnes sélectionnées",
-    added: "Ajout de {name}",
+    added: "{name} : choix fait",
     removed: "Suppression de {name}",
     duplicate: "Cette personne est déjà ajoutée",
     lookup: "Recherchez un contact ou saisissez un e-mail ou un identifiant de compte",
@@ -325,6 +325,32 @@ export const fr = {
     retry: "Réessayer",
     close: "Fermer",
   },
+  picker: {
+    title:
+      "{kind, select, pictures {Ajouter des images} picture {Ajouter une image} files {Ajouter des fichiers} other {Ajouter un fichier}}",
+    description: "Choisissez depuis cet appareil, {drive} ou {photos}.",
+    device: "Cet appareil",
+    search: "Rechercher dans {place}",
+    recent: "Récents",
+    folder: "Tous les fichiers",
+    openFolder: "Dossier {name}",
+    more: "Afficher plus",
+    add: "{count, plural, =0 {Ajouter} one {Ajouter # élément} other {Ajouter # éléments}}",
+    chosen: "{count, plural, one {# choisi} other {# choisis}}",
+    adding: "Ajout de {name}…",
+    failed: "Impossible d'ajouter {name}. Réessayez.",
+    unreadable: "Impossible d'ouvrir {place}.",
+    offline: "Vous êtes hors ligne. Vous pouvez toujours choisir depuis cet appareil.",
+    tooLarge: "{name} est trop volumineux. Le maximum est de {size}.",
+    type: "{name} est d'un type qui ne peut pas être utilisé ici.",
+    hidden:
+      "{count, plural, one {# fichier ne peut pas être utilisé ici.} other {# fichiers ne peuvent pas être utilisés ici.}}",
+    noFiles: "Aucun fichier à afficher ici.",
+    noPhotos: "Aucune photo à afficher ici.",
+    noMatch: "Aucun résultat pour « {query} ».",
+    documents:
+      "Les documents, feuilles de calcul et présentations doivent d'abord être téléchargés depuis leur application.",
+  },
   signin: {
     signingOut: "Fin de la déconnexion…",
     storage: {
@@ -337,6 +363,12 @@ export const fr = {
       unavailable: "La connexion n'est pas disponible ici. Veuillez réessayer.",
       "issuer-not-authorized":
         "Ce compte ne fait pas confiance à ce fournisseur. Essayez votre propre fournisseur ou votre WebID.",
+      "provider-unconfirmed":
+        "Ce fournisseur n'a pas confirmé que la connexion venait de lui, nous l'avons donc arrêtée. Choisissez un autre fournisseur ou demandez à celui-ci de mettre à jour son logiciel.",
+      "provider-mismatch":
+        "Un autre fournisseur a répondu à cette connexion, nous l'avons donc arrêtée. Vérifiez l'adresse de votre fournisseur, puis réessayez.",
+      "provider-unsupported":
+        "Ce fournisseur ne prend pas en charge la connexion protégée dont cette application a besoin. Choisissez un autre fournisseur.",
       "ambiguous-issuer":
         "Votre WebID indique plusieurs fournisseurs. Saisissez l'adresse de votre fournisseur pour continuer.",
       cancelled: "La connexion a été annulée.",

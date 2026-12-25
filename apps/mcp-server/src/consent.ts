@@ -10,8 +10,13 @@ const READS = [
 /** Reading a health fact must be recorded in the pod, so a read-only server always refuses it. */
 const facts = (readOnly: boolean) =>
   `Read your profile, and facts assistants have saved about you, such as your address${readOnly ? "" : " or health"}, but only where your pod's rules allow it`;
+/**
+ * Raise this whenever CHANGES comes to allow something new. A connection approved under an older
+ * list, or under a read-only page, is asked for again before it can change anything.
+ */
+export const CHANGES_VERSION = 2;
 const CHANGES = [
-  "Add calendar events, tasks, notes and links, and tick off or edit tasks",
+  "Add, change and remove calendar events, tasks, contacts, notes and saved links. Notes and contacts it removes go to the Trash, but removed events, tasks and links can't be brought back",
   "Create files in your pod, and replace what is in an existing file",
   "Save conversations, and remember or forget facts about you",
   "Put text where other people can see it, if you share the place it saves to",
@@ -34,8 +39,10 @@ export function consentContent(context: ConsentContext, readOnly: boolean): stri
 ${list([...READS, facts(readOnly), ...(readOnly ? [] : CHANGES)])}
 <h2>It won't be able to</h2>
 ${list([
-  ...(readOnly ? ["Add, change or remove your events, tasks, notes, links or files"] : []),
-  ...(readOnly ? [] : ["Delete your files"]),
+  ...(readOnly
+    ? ["Add, change or remove your events, tasks, contacts, notes, links or files"]
+    : []),
+  ...(readOnly ? [] : ["Delete any other files"]),
   "Open the files your Health app keeps, or health readings and workouts imported from services such as Fitbit, Garmin or Apple Health",
   "Change who can see your files, or invite anyone",
 ])}

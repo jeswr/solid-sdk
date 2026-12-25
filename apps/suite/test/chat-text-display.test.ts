@@ -44,6 +44,9 @@ describe("messagePreview", () => {
   it("is one line, cut at a whole character", () => {
     expect(messagePreview("Hello\n\n*there*  you")).toBe("Hello there you");
     expect(messagePreview(PHOTO, ROOM)).toBe("beds.png");
+    // A reply that quotes what it answers is told by its own words; a quote alone by itself.
+    expect(messagePreview("> Lunch on Sunday?\n\nYes please")).toBe("Yes please");
+    expect(messagePreview("> Lunch on Sunday?")).toBe("Lunch on Sunday?");
     const long = messagePreview("🌱".repeat(MAX_PREVIEW_LENGTH + 1));
     expect([...long]).toHaveLength(MAX_PREVIEW_LENGTH);
     expect(long.endsWith("🌱…")).toBe(true);
@@ -73,7 +76,7 @@ describe("avatars", () => {
 describe("shortWhen", () => {
   const now = new Date(2026, 11, 23, 12, 0);
   it.each([
-    [new Date(2026, 11, 23, 9, 5), "9:05"],
+    [new Date(2026, 11, 23, 9, 5), "09:05"],
     [new Date(2026, 11, 23, 12, 1), "12:01"],
     [new Date(2026, 11, 22, 23, 59), "Yesterday"],
     [new Date(2026, 11, 18, 1, 0), "Fri"],

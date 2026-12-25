@@ -31,7 +31,11 @@ export default defineConfig({
       },
     },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
-    setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    setupFiles: [
+      "test/drive-locks.setup.ts",
+      "test/setup-web-crypto.ts",
+      "test/settle-imports.setup.ts",
+    ],
     // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
     sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
@@ -41,6 +45,7 @@ export default defineConfig({
       provider: "v8",
       include: [
         "src/lib/profile/**/*.ts",
+        "src/lib/other-pods/agreements.ts",
         "src/apps/bookmarks/lib/**/*.ts",
         "src/apps/bookmarks/state/*.{ts,tsx}",
         "src/apps/forms/lib/**/*.ts",
@@ -114,6 +119,7 @@ export default defineConfig({
         "src/apps/sheets/lib/pending-saves.ts",
         "src/apps/sheets/lib/sharing.ts",
         "src/apps/sheets/lib/routes.ts",
+        "src/shell/pickers/{choices,list-keys,pick,sources}.ts",
         "src/shell/share/verified-wac-adapter.ts",
         "src/shell/share/dependent-adapter.ts",
         "src/apps/sheets/hooks/use-workbook.ts",
@@ -179,6 +185,7 @@ export default defineConfig({
         "src/apps/docs/lib/markdown/**/*.ts",
         "src/apps/docs/lib/outline/**/*.ts",
         "src/apps/drive/lib/files/**/*.ts",
+        "src/apps/drive/lib/find/**/*.ts",
         "src/apps/sheets/lib/refs/**/*.ts",
         "src/apps/sheets/lib/print/**/*.ts",
         "src/apps/sheets/lib/structure/**/*.ts",

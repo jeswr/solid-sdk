@@ -30,6 +30,7 @@ import {
 import { FitText, RefitContext } from "../../src/apps/slides/components/slide-text";
 import { DrawingError } from "../../src/apps/slides/lib/data/drawing";
 
+vi.stubGlobal("matchMedia", () => ({ matches: false }));
 const deck = newDeck("Deck", new Date(0));
 const drawing = "https://pod.example/whiteboard/board.ttl";
 /** Pictures are remembered per session, so every view here signs in afresh. */

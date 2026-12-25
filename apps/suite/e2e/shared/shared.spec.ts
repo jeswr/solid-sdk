@@ -5,7 +5,7 @@ import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
-test("demo Home card opens Shared with me, filters apps and previews a friend's document", async ({
+test("demo Home card opens Shared with me, filters apps and opens a friend's document in Docs", async ({
   page,
 }) => {
   await page.goto("/home");
@@ -19,7 +19,7 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   ).toBeVisible();
   await expect(page).toHaveTitle(/Shared with me/);
   const list = page.getByRole("list", { name: "Shared items" });
-  await expect(list.getByRole("listitem")).toHaveCount(5);
+  await expect(list.getByRole("listitem")).toHaveCount(6);
   await expect(list.getByText("Bob Meadow shared a document", { exact: false })).toBeVisible();
   await page
     .getByRole("group", { name: "Filter shared items by app" })
@@ -37,24 +37,32 @@ test("demo Home card opens Shared with me, filters apps and previews a friend's 
   ).toEqual([]);
   await list.getByRole("link", { name: "Launch plan", exact: true }).focus();
   await page.keyboard.press("Enter");
-  // The document lives in a friend's pod, outside the demo storage: it opens in the preview,
-  // never in the native editor.
-  await expect(page).toHaveURL(/\/drive\/p\//);
-  await expect(page.getByText("Launch plan").first()).toBeVisible();
+  // The document lives in a friend's pod, outside the demo storage: Docs opens it view-only.
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  const paper = page.getByRole("article", { name: "Document page", exact: true });
+  await expect(paper.getByRole("heading", { name: "Launch plan", exact: true })).toBeVisible();
+  await expect(paper.getByRole("heading", { name: "On the day", exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "View only. You can read, copy and download it. Ask its owner if you need to edit.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 test("removing a share persists across the page and Home card", async ({ page }) => {
   await page.goto("/shared");
   const list = page.getByRole("list", { name: "Shared items" });
-  await expect(list.getByRole("listitem")).toHaveCount(5);
+  await expect(list.getByRole("listitem")).toHaveCount(6);
   await page
     .getByRole("button", { name: "Remove Trip budget from Shared with me", exact: true })
     .click();
-  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
   await page.reload();
-  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
   await page.goto("/home");
   const card = page.getByRole("region", { name: "Shared with you", exact: true });
-  await expect(card.getByRole("listitem")).toHaveCount(4);
+  // The card shows the first five.
+  await expect(card.getByRole("listitem")).toHaveCount(5);
   await expect(card.getByRole("link", { name: "Trip budget", exact: true })).toHaveCount(0);
 });

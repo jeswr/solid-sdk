@@ -20,6 +20,14 @@ export const SCENE_FILLS = [
 ] as const;
 /** The usual sticky-note yellow, one of the fills. */
 export const SCENE_NOTE_FILL = "#ffec99";
+/** Strong enough to show through at half strength, for a highlighter. */
+export const SCENE_HIGHLIGHTS = [
+  { name: "Yellow", hex: "#ffd43b" },
+  { name: "Green", hex: "#69db7c" },
+  { name: "Blue", hex: "#4dabf7" },
+  { name: "Pink", hex: "#f783ac" },
+  { name: "Orange", hex: "#ffa94d" },
+] as const;
 /** Colours for the board itself. All are light, so Ink reads on each; the first is the default. */
 export const SCENE_BACKGROUNDS = [
   { name: "White", hex: "#ffffff" },

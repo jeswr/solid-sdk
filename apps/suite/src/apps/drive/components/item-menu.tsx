@@ -12,6 +12,7 @@
 import {
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuShortcut,
   ContextMenuSub,
@@ -19,6 +20,7 @@ import {
   ContextMenuSubTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
@@ -37,7 +39,9 @@ import {
   Download,
   FileText,
   FolderInput,
+  FolderMinus,
   FolderOpen,
+  FolderPlus,
   Info,
   Link,
   Link2,
@@ -53,6 +57,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
+import { type MouseEvent, type PointerEvent, useRef } from "react";
 import { useOnline } from "@/shell/lib/use-online";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
@@ -112,6 +117,12 @@ export function useItemMenu(
   const hasWorkbook = targets.some(isWorkbookLike);
   const movable = rules.canMove(targets);
   const deletable = rules.canDelete(targets);
+  /** Documents of Docs, Sheets, Slides and Notes, here or in the folder that a shortcut is in. */
+  const documents = targets.filter((item) => item.workbook || item.target || item.app);
+  const allDocuments =
+    documents.length === targets.length &&
+    targets.every((item) => isOwnStorage(item.url, session.storageUrl));
+  const allPlaced = targets.every((item) => item.target);
   // Another app's files are moved, renamed and deleted in that app, and Drive's folder stays.
   const kept = targets.some(
     (item) => isOwnStorage(item.url, session.storageUrl) && !rules.canDelete([item]),
@@ -121,7 +132,7 @@ export function useItemMenu(
   const [first] = targets;
   if (!first) return [];
   const single = targets.length === 1;
-  const allStarred = targets.every((item) => actions.starred.has(item.url));
+  const allStarred = targets.every(actions.isStarred);
   const entries: MenuEntry[] = [];
   if (single) {
     entries.push({
@@ -219,7 +230,8 @@ export function useItemMenu(
       icon: Link2,
       onSelect: () => void actions.copyLink(first),
     });
-    if (first.kind === "file") {
+    // The file that puts a document in a folder is of no use on its own.
+    if (first.kind === "file" && !first.target) {
       entries.push({
         id: "download",
         label: "Download",
@@ -237,18 +249,18 @@ export function useItemMenu(
       });
     }
     entries.push("separator");
-    if (!hasWorkbook && !kept)
+    if (rules.canRename(first) || (!hasWorkbook && !kept))
       entries.push({
         id: "rename",
-        disabled: !movable,
+        disabled: !rules.canRename(first),
         label: "Rename",
         icon: Pencil,
         shortcut: "F2",
-        onSelect: () => ui.openDialog({ kind: "rename", item: first }),
+        onSelect: () => ui.startRename(first),
       });
   }
   // A workbook is a container of Sheets' internal files: as for one, never zipped.
-  if (!single && !hasWorkbook)
+  if (!single && !hasWorkbook && !allPlaced)
     entries.push({
       id: "download",
       label: "Download",
@@ -256,7 +268,15 @@ export function useItemMenu(
       hint: "As a ZIP file",
       onSelect: () => void actions.downloadZip(targets),
     });
-  if (!hasWorkbook && !kept)
+  // A document stays in its app: it is added to folders, and only its place in one can move.
+  if (allDocuments)
+    entries.push({
+      id: "place",
+      label: "Add to folder…",
+      icon: FolderPlus,
+      onSelect: () => ui.openDialog({ kind: "place", items: [...targets] }),
+    });
+  if (movable || (!hasWorkbook && !kept && !allDocuments))
     entries.push({
       id: "move",
       disabled: !movable,
@@ -265,7 +285,7 @@ export function useItemMenu(
       shortcut: "M",
       onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
     });
-  if (!hasWorkbook && !kept)
+  if (!allDocuments && !hasWorkbook && !kept)
     entries.push({
       id: "copy-items",
       disabled: !movable,
@@ -274,10 +294,10 @@ export function useItemMenu(
       shortcut: COPY_SHORTCUT,
       onSelect: () => actions.copyItems(targets),
     });
-  if (single && !hasWorkbook && !kept) {
+  if (single && (rules.canRename(first) || (!hasWorkbook && !kept))) {
     entries.push({
       id: "copy",
-      disabled: !movable,
+      disabled: !rules.canRename(first),
       label: "Make a copy",
       icon: Copy,
       onSelect: () => void actions.makeCopy(first),
@@ -293,6 +313,7 @@ export function useItemMenu(
   if (
     single &&
     !hasWorkbook &&
+    !first.target &&
     !first.protectionRequired &&
     !("announced" in first && first.announced) &&
     (personal || (first.kind === "file" && "publicFetch" in session)) &&
@@ -375,7 +396,14 @@ export function useItemMenu(
       ui.setDetailsOpen(true);
     },
   });
-  if (!kept)
+  if (allPlaced)
+    entries.push({
+      id: "unplace",
+      label: "Remove from folder",
+      icon: FolderMinus,
+      onSelect: () => void actions.unplace(targets),
+    });
+  if (!kept && (deletable || !allDocuments))
     entries.push({
       id: "trash",
       disabled: !deletable,
@@ -419,11 +447,12 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
       <DropdownMenuSeparator key={`sep-${index}`} />
     ) : "submenu" in entry ? (
       <DropdownMenuSub key={entry.id}>
-        <DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger className="gap-2">
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="drv-menu">
+        <DropdownMenuSubContent className="drv-menu drv-menu-sheet">
+          <DropdownMenuLabel className="drv-menu-title">{entry.label}</DropdownMenuLabel>
           <DropdownItems entries={entry.submenu} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -446,9 +475,39 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function DropdownEntries({ entries }: { entries: readonly MenuEntry[] }) {
+/** Where `.drv-menu-sheet` makes a menu a sheet. */
+const SHEET = "(max-width: 767px) and (pointer: coarse)";
+/**
+ * For the button of a menu that comes up as a sheet. A menu opens as soon as it is pressed, and
+ * here that puts an action under the finger that is still on the glass: letting go would choose it.
+ * So a touch opens the menu once it has ended, and so does a pen or a mouse on such a screen.
+ */
+export function useSheetTrigger(open: () => void) {
+  const touched = useRef(false);
+  return {
+    onPointerDown: (event: PointerEvent) => {
+      touched.current =
+        event.pointerType === "touch" || (event.button === 0 && window.matchMedia(SHEET).matches);
+      if (touched.current) event.preventDefault();
+    },
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      if (touched.current) open();
+      touched.current = false;
+    },
+  };
+}
+
+interface ItemEntries {
+  entries: readonly MenuEntry[];
+  /** What the actions are for: on a phone the menu covers the row it came from. */
+  title?: string;
+}
+
+export function DropdownEntries({ entries, title }: ItemEntries) {
   return (
-    <DropdownMenuContent align="end" className="drv-menu">
+    <DropdownMenuContent align="end" className="drv-menu drv-menu-sheet">
+      {title ? <DropdownMenuLabel className="drv-menu-title">{title}</DropdownMenuLabel> : null}
       <DropdownItems entries={entries} />
     </DropdownMenuContent>
   );
@@ -461,11 +520,12 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
       <ContextMenuSeparator key={`sep-${index}`} />
     ) : "submenu" in entry ? (
       <ContextMenuSub key={entry.id}>
-        <ContextMenuSubTrigger>
+        <ContextMenuSubTrigger className="gap-2">
           <entry.icon aria-hidden="true" size={16} />
           {entry.label}
         </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="drv-menu">
+        <ContextMenuSubContent className="drv-menu drv-menu-sheet">
+          <ContextMenuLabel className="drv-menu-title">{entry.label}</ContextMenuLabel>
           <ContextItems entries={entry.submenu} />
         </ContextMenuSubContent>
       </ContextMenuSub>
@@ -488,9 +548,10 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
   );
 }
 
-export function ContextEntries({ entries }: { entries: readonly MenuEntry[] }) {
+export function ContextEntries({ entries, title }: ItemEntries) {
   return (
-    <ContextMenuContent className="drv-menu">
+    <ContextMenuContent className="drv-menu drv-menu-sheet">
+      {title ? <ContextMenuLabel className="drv-menu-title">{title}</ContextMenuLabel> : null}
       <ContextItems entries={entries} />
     </ContextMenuContent>
   );

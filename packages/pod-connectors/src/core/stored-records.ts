@@ -19,6 +19,7 @@ const NAMES = [
   "http://www.w3.org/2006/vcard/ns#fn",
 ];
 const MAX_NAMES = 3;
+const BIRTHDAY = "http://www.w3.org/2006/vcard/ns#bday";
 
 /**
  * Records a write would drop: they are in the stored document, are not in the new one, and were
@@ -159,6 +160,35 @@ export function sampleQuestion(
   };
 }
 
+/** How many records these are, a few of their names, and the dates they span. */
+export function datedRecords(
+  parts: Iterable<{ readonly dataset: DatasetCore; readonly subjects: ReadonlySet<string> }>,
+): { items: number; names: string[]; from?: Date; to?: Date } {
+  const all = new Set<string>();
+  const names: string[] = [];
+  let from: Date | undefined;
+  let to: Date | undefined;
+  for (const { dataset, subjects } of parts) {
+    for (const subject of subjects) all.add(subject);
+    for (const { subject, predicate, object } of dataset) {
+      if (!subjects.has(subject.value) || object.termType !== "Literal") continue;
+      if (NAMES.includes(predicate.value)) {
+        if (names.length < MAX_NAMES && !names.includes(object.value)) names.push(object.value);
+        continue;
+      }
+      // A birthday says nothing about when a contact was made or kept.
+      if (predicate.value === BIRTHDAY) continue;
+      if (object.datatype.value !== `${XSD}date` && object.datatype.value !== `${XSD}dateTime`)
+        continue;
+      const date = new Date(object.value);
+      if (Number.isNaN(date.getTime())) continue;
+      if (!from || date < from) from = date;
+      if (!to || date > to) to = date;
+    }
+  }
+  return { items: all.size, names, ...(from && to && { from, to }) };
+}
+
 /**
  * What a replacement would drop. `"parts"`: only pieces of records it still holds (a song's place
  * in a playlist), or index entries for records kept in other documents. Those can stay unasked.
@@ -199,22 +229,7 @@ export function replacementLoss(
     [...subjects].filter((subject) => stored.has(subject) && subject.startsWith(`${url}#`)),
   );
   if (!counted.size) return "parts";
-  const names: string[] = [];
-  let from: Date | undefined;
-  let to: Date | undefined;
-  for (const { subject, predicate, object } of previous) {
-    if (!counted.has(subject.value) || object.termType !== "Literal") continue;
-    if (NAMES.includes(predicate.value)) {
-      if (names.length < MAX_NAMES && !names.includes(object.value)) names.push(object.value);
-      continue;
-    }
-    if (object.datatype.value !== `${XSD}date` && object.datatype.value !== `${XSD}dateTime`)
-      continue;
-    const date = new Date(object.value);
-    if (Number.isNaN(date.getTime())) continue;
-    if (!from || date < from) from = date;
-    if (!to || date > to) to = date;
-  }
+  const { names, from, to } = datedRecords([{ dataset: previous, subjects: counted }]);
   return {
     url,
     category: doc.category,

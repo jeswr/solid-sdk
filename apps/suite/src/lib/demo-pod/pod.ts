@@ -34,7 +34,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store, Writer } from "n3";
-import { assetOf, assetStream, storedSize } from "./assets";
+import { assetOf, assetStream, storedBody, storedSize } from "./assets";
 
 const LDP = "http://www.w3.org/ns/ldp#";
 const POSIX = "http://www.w3.org/ns/posix/stat#";
@@ -443,7 +443,23 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
-      return respond(200, headers, head ? undefined : new Uint8Array(resource.body));
+      const body = new Uint8Array(resource.body);
+      const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");
+      if (part) {
+        const start = Number(part[1]);
+        const end = part[2] ? Number(part[2]) : body.length - 1;
+        // As strict as Community Solid Server, so that what works here works there.
+        if (start >= body.length || end >= body.length || (part[2] && end <= start))
+          return respond(416, { "content-range": `bytes */${body.length}` });
+        const some = body.slice(start, end + 1);
+        const range = `bytes ${start}-${start + some.length - 1}/${body.length}`;
+        return respond(
+          206,
+          { ...headers, "content-length": String(some.length), "content-range": range },
+          some,
+        );
+      }
+      return respond(200, headers, head ? undefined : body);
     }
     if (containers.has(url)) {
       const meta = containers.get(url) as { modified: number };
@@ -474,7 +490,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     if (reservedDescriptionPath(url)) return respond(409);
     // All asynchronous body work precedes the precondition and mutation. No
     // await is allowed in the critical section below (including notifications).
-    const body = await bodyBytes(init.body);
+    const body = await storedBody(await bodyBytes(init.body));
     if (preconditionFails(url, headers)) return respond(412);
     // A path through an existing file cannot become a container.
     for (let parent = parentOf(url); parent; parent = parentOf(parent)) {

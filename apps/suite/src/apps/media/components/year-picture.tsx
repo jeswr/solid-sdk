@@ -98,7 +98,7 @@ export function YearPictureDialog({
   const frame = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open backLayer onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="media-dialog">
         <DialogHeader>
           <DialogTitle>Your {review.year} as a picture</DialogTitle>

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Album, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,7 +13,9 @@ import { albumPhotos, countItems, dateRange, recentAlbums } from "../lib/data/co
 import type { LibraryPhoto } from "../lib/data/library";
 import { usePhotos } from "../state/photos-context";
 import { AlbumDialog } from "./album-dialogs";
+import { LibraryFailure } from "./library-state";
 import { PhotoImage } from "./photo-image";
+import { SharedMark } from "./share-photos";
 import { VideoBadge } from "./video-badge";
 
 /** The picture for an album: the chosen cover, or its first photo that is still there. */
@@ -74,9 +76,12 @@ export function AlbumsScreen() {
       {state.status === "loading" ? (
         <LoadingSkeleton preset="grid" label="Loading albums…" />
       ) : state.status === "error" || (failed > 0 && !albums.length) ? (
-        <ErrorState error="unreachable" actions={{ retry }}>
+        <LibraryFailure
+          failure={state.status === "error" ? state.failure : "unreachable"}
+          retry={retry}
+        >
           {failed > 0 && <p>{failure}</p>}
-        </ErrorState>
+        </LibraryFailure>
       ) : !albums.length ? (
         <EmptyState
           icon={<Album size={24} />}
@@ -95,6 +100,7 @@ export function AlbumsScreen() {
                   <h2>{album.name}</h2>
                   <p>{countItems(photos)}</p>
                   {range && <p>{range}</p>}
+                  <SharedMark url={album.url} />
                 </Link>
               </li>
             );

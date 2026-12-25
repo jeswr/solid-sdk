@@ -11,7 +11,9 @@
   "entities": [
     {
       "name": "Template",
-      "typeIris": ["https://jeswr.org/ns/templates#Template"],
+      "typeIris": [
+        "https://jeswr.org/ns/templates#Template"
+      ],
       "subject": {
         "convention": "hash-it"
       },
@@ -49,7 +51,12 @@
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "minCount": 1,
           "maxCount": 1,
-          "in": ["docs", "sheets", "notes", "tasks"],
+          "in": [
+            "docs",
+            "sheets",
+            "notes",
+            "tasks"
+          ],
           "guards": {
             "requiredFailClosed": true
           }

@@ -169,3 +169,28 @@ it("keeps quiet about collaboration until a live connection drops", () => {
     3,
   );
 });
+
+it("speaks of saving only when it stops and when it is well again", () => {
+  const at = (props: Omit<Parameters<typeof SaveIndicator>[0], "status"> & { status?: string }) => (
+    <SaveIndicator status="Saved to your pod · just now" {...props} />
+  );
+  const view = render(at({ state: "saved" }));
+  const news = () => view.container.querySelector("[aria-live=polite]")?.textContent;
+  expect(screen.getByRole("status").getAttribute("aria-live")).toBe("off");
+  for (const state of ["saving", "saved", "saving", "saved"] as const) {
+    view.rerender(at({ state }));
+    expect(news()).toBe("");
+  }
+  view.rerender(at({ state: "retrying", status: "Couldn't save. Trying again" }));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  expect(news()).toBe("Couldn't save. Trying again");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Saved to your pod");
+  view.rerender(at({ state: "saved", offline: true, status: "Offline. Saved on this device" }));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saving", status: "Saving…" }));
+  expect(news()).toBe("You're offline");
+  view.rerender(at({ state: "saved" }));
+  expect(news()).toBe("Back online. Saved to your pod");
+});

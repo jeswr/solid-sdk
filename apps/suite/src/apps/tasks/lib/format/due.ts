@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 
 import type { TaskView } from "../views/types";
-import { formatTime, readerLocale } from "./locale";
+import { formatLocal, formatTime, readerLocale } from "./locale";
 
 type Due = Pick<TaskView, "due" | "allDay">;
 /** Calendar dates, rather than elapsed 24-hour periods, survive DST transitions. */
@@ -25,8 +25,8 @@ export function formatDue(view: Due, now: Date, locale = readerLocale()): string
       : days === 1
         ? "Tomorrow"
         : days > 1 && days <= 6
-          ? due.toLocaleDateString(locale, { weekday: "short" })
-          : due.toLocaleDateString(locale, {
+          ? formatLocal(due, locale, { weekday: "short" })
+          : formatLocal(due, locale, {
               day: "numeric",
               month: "short",
               ...(due.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),

@@ -14,9 +14,9 @@ const server = {
 
 const GAPS: { on: (at: typeof server) => boolean; reason: string; titles: string[] }[] = [
   {
-    on: () => true,
-    reason: "Drive needs an ETag from the save that makes Trash, which this server doesn't send",
-    titles: ["Slides brings a deleted presentation back from Trash"],
+    on: ({ acp }) => acp,
+    reason: "Permissions can't take back rules it reads from an ACP server yet (bead sst-2g8n)",
+    titles: ["a site made private in Permissions stays private until it is opened again"],
   },
 ];
 

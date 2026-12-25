@@ -7,6 +7,7 @@ import {
   AddressTakenError,
   EVENT_STATUS,
   type EventData,
+  GuestListError,
   type Invitation,
   InviteesError,
   PublicationError,
@@ -54,9 +55,15 @@ function fixture() {
     registerInTypeIndex: vi.fn(),
     reshare: vi.fn(),
     unshare: vi.fn(),
+    openToLink: vi.fn(),
+    showGuestList: vi.fn(),
+    hideGuestList: vi.fn(),
+    guestList: vi.fn(),
+    updateGuestList: vi.fn(),
     isShared: vi.fn(),
     addInvitees: vi.fn(),
     removeInvitee: vi.fn(),
+    removeReply: vi.fn(),
     remove: vi.fn(),
     read: vi.fn().mockRejectedValue(new Error("offline")),
   };
@@ -313,6 +320,21 @@ it("stops sharing through the repository, queued like reshare (sst-4dzw)", async
   repository.unshare.mockRejectedValueOnce(error);
   await expect(controller.unshare(event)).resolves.toBe(false);
   expect(failure).toHaveBeenCalledWith(error);
+});
+it("shows the guest list and hides it again, and says when that isn't sure", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const shown = { ...event, guestListVisible: true, etag: '"two"' };
+  repository.showGuestList.mockResolvedValueOnce(shown);
+  await expect(controller.showGuests(event, true)).resolves.toBe(true);
+  expect(repository.showGuestList).toHaveBeenCalledWith(event);
+  const error = new GuestListError("hide", false, undefined);
+  repository.hideGuestList.mockRejectedValueOnce(error);
+  await expect(controller.showGuests(shown, false)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledWith(error);
+  expect(explain(error)).toBe(error.message);
+  repository.hideGuestList.mockResolvedValueOnce({ ...event, etag: '"three"' });
+  await expect(controller.showGuests(shown, false)).resolves.toBe(true);
 });
 it("opens with a listing already under way, unless it is empty, failed or overtaken", async () => {
   const opened = fixture();
@@ -639,4 +661,15 @@ it("remembers the guests that a deletion took before it stopped, until they are 
   expect(await controller.guestsToKeep(event)).toEqual([tavi, ann]);
   await controller.restore(event, [tavi, ann]);
   expect(await controller.guestsToKeep(event)).toEqual([]);
+});
+it("opens an event to its link through the repository, and says when that failed", async () => {
+  const { repository, controller, failure } = fixture();
+  await controller.refresh();
+  const opened = { ...event, etag: '"two"' };
+  repository.openToLink.mockResolvedValueOnce(opened).mockRejectedValueOnce(new Error("offline"));
+  repository.list.mockResolvedValue([opened]);
+  await expect(controller.openToLink(event)).resolves.toBe(true);
+  expect(repository.openToLink).toHaveBeenCalledWith(event);
+  await expect(controller.openToLink(opened)).resolves.toBe(false);
+  expect(failure).toHaveBeenCalledOnce();
 });

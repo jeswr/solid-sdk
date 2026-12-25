@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
 import { useHandFile } from "../src/lib/handed-file";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 let snapshot: LibrarySnapshot;
 const retryImport = vi.hoisted(() => vi.fn());
@@ -34,7 +35,10 @@ vi.mock("../src/apps/bookmarks/state/bookmarks-context", () => ({
 }));
 vi.mock("../src/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
-  usePodSessionState: () => ({ status: "ready", session: {} }),
+  usePodSessionState: () => ({
+    status: "ready",
+    session: { webId: "https://me.example/#i", storageUrl: "https://me.example/" },
+  }),
 }));
 vi.mock("../src/shell/app-frame", () => ({
   AppSessionGuard: ({ children }: { children: ReactNode }) => children,
@@ -78,6 +82,7 @@ beforeEach(() => {
     error: null,
     saving: 0,
     importRemaining: 0,
+    progress: null,
   };
   vi.stubGlobal(
     "ResizeObserver",
@@ -90,6 +95,7 @@ beforeEach(() => {
   address = "";
   history.replaceState(null, "", "/bookmarks");
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
   host = document.createElement("div");
   document.body.append(host);
@@ -159,6 +165,15 @@ it("starts selecting from one bookmark, selects all and leaves with Done", async
   expect(bar()).toBeNull();
 });
 
+it("warns before a typed link is lost by leaving", async () => {
+  await render();
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(field("Link to save"), "https://example.com/half-ty");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type(field("Link to save"), "");
+  expect(leavingNeedsWarning()).toBe(false);
+});
+
 it("saves a pasted link once, with a title from its address, and warns about a repeat", async () => {
   await render();
   await paste("not a link");
@@ -202,7 +217,11 @@ it("adds typed tags, refuses text that is not a link and brings a failed link ba
     }),
   ]);
   expect(link.value).toBe("example.com/a #reading #weekend");
-  expect(toast.dismiss).toHaveBeenCalledOnce();
+  // Never "Saved" beside "Couldn't save your change".
+  expect(toast).not.toHaveBeenCalled();
+  vi.mocked(store.add).mockResolvedValueOnce(true);
+  await save();
+  expect(toast).toHaveBeenCalledExactlyOnceWith("Saved “example.com”", expect.anything());
 });
 
 it("fills in a link shared through the address but waits for Save", async () => {
@@ -320,9 +339,33 @@ it("shows a large library in steps", async () => {
     data: { url: `https://example.org/${index}` },
   }));
   await render();
-  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await click(button("Show 50 more"));
   await click(button("Show 30 more"));
   expect(host.querySelectorAll(".bkm-item")).toHaveLength(130);
+});
+
+it("brings the next bookmarks before the end of the list is reached", async () => {
+  let reach: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof reach) {
+        reach = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  snapshot.items = Array.from({ length: 130 }, (_, index) => ({
+    id: `item-${index}`,
+    data: { url: `https://example.org/${index}` },
+  }));
+  await render();
+  await act(async () => reach?.([{ isIntersecting: false }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(50);
+  await act(async () => reach?.([{ isIntersecting: true }]));
+  expect(host.querySelectorAll(".bkm-item")).toHaveLength(100);
 });
 
 it("announces only debounced user filter count changes, keeping the message stable during reads and selection", async () => {
@@ -630,14 +673,262 @@ it("does not import a link that is already saved under another spelling", async 
     '<DL><DT><A HREF="http://www.example.org">Same</A><DT><A HREF="https://example.com/new">New</A></DL>';
   const picker = input("#bkm-import");
   Object.defineProperty(picker, "files", {
-    value: [{ size: html.length, text: async () => html }],
+    value: [
+      {
+        name: "bookmarks.html",
+        size: html.length,
+        arrayBuffer: async () => new TextEncoder().encode(html).buffer,
+      },
+    ],
   });
   await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
-  expect(document.querySelector("[role=dialog] [role=status]")?.textContent).toContain(
-    "1 bookmark to import. 1 duplicates",
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=dialog] p[role=status]")?.textContent).toBe(
+      "1 bookmark to import. 1 already saved.",
+    ),
   );
+});
+
+const unsentKey = "suite.bookmarks.unsent.v1:https://me.example/#i\u0000https://me.example/";
+const leftBehind = (id: string, url: string, more = {}) => ({
+  id,
+  data: { url, tags: [], created: "2026-12-24T10:00:00.000Z", archived: false, ...more },
+});
+// The list showed the link at once, so a reload before the pod had it lost what looked saved.
+it("keeps a link until the pod has it, also when the page closing is what failed it", async () => {
+  await render();
+  const kept = () => JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").length;
+  let answer = (_ok: boolean) => {};
+  const slow = () => new Promise<boolean>((resolve) => (answer = resolve));
+  vi.mocked(store.add).mockImplementationOnce(slow);
+  await type(field("Link to save"), "example.com/slow");
+  await click(button("Save"));
+  expect(kept()).toBe(1);
+  await act(async () => answer(true));
+  expect(kept()).toBe(0);
+  vi.useFakeTimers();
+  vi.mocked(store.add).mockImplementationOnce(slow);
+  await type(field("Link to save"), "example.com/cut-off");
+  await click(button("Save"));
+  await act(async () => answer(false));
+  expect(kept()).toBe(1);
+  // The link is back in the box, and a reload would empty that: the copy stays as long.
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(kept()).toBe(1);
+  expect(field("Link to save").value).toBe("example.com/cut-off");
+  await type(field("Link to save"), "");
+  expect(kept()).toBe(0);
+});
+
+it("keeps a failed link for next time when the box can't take it back", async () => {
+  sessionStorage.setItem(
+    unsentKey,
+    JSON.stringify(["a", "b"].map((id) => leftBehind(id, `https://example.com/${id}`))),
+  );
+  vi.useFakeTimers();
+  vi.mocked(store.add).mockResolvedValue(false);
+  await render();
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(store.add).toHaveBeenCalledTimes(2);
+  expect(field("Link to save").value).toBe("https://example.com/a");
+  const kept = () =>
+    JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]").map(({ id }: { id: string }) => id);
+  expect(kept()).toEqual(["a", "b"]);
+  // Opening another app or account closes the box while the links are still being saved.
+  const answers: ((ok: boolean) => void)[] = [];
+  vi.mocked(store.add).mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(4);
+  await act(async () => root.unmount());
+  await act(async () => {
+    for (const answer of answers) answer(false);
+  });
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(kept()).toEqual(["a", "b"]);
+  root = createRoot(host);
+  vi.mocked(store.add).mockImplementation(async () => true);
+  await render();
+  expect(store.add).toHaveBeenCalledTimes(6);
+  expect(kept()).toEqual([]);
+});
+
+it("does not bring back a link that was deleted while it was still being saved", async () => {
+  sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
+  vi.mocked(store.add).mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  expect(sessionStorage.getItem(unsentKey)).not.toBeNull();
+  await rowAction("First", "Delete");
+  expect(store.remove).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem(unsentKey)).toBeNull();
+});
+
+it("finishes saving the links that an earlier page left, once the list is known", async () => {
+  const items = [
+    leftBehind("saved", "https://example.org/"),
+    leftBehind("lost", "https://example.com/lost", { title: "Lost", tags: ["later"], notes: "n" }),
+  ];
+  sessionStorage.setItem(unsentKey, JSON.stringify(items));
+  snapshot.status = "loading";
+  await render();
+  expect(store.add).not.toHaveBeenCalled();
+  snapshot = { ...snapshot, status: "ready" };
+  vi.mocked(store.add).mockResolvedValueOnce(false);
+  await render();
+  // The first is in the list: only its answer was lost.
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    { id: "lost", data: { ...items[1]?.data, created: new Date("2026-12-24T10:00:00.000Z") } },
+  ]);
+  // It failed again, and comes back as it was typed.
+  expect(field("Link to save").value).toBe("https://example.com/lost #later");
+  expect(field("Title").value).toBe("Lost");
+  expect(field("Notes").value).toBe("n");
+});
+
+it("takes a link from the browser's button, with its title and the words chosen there", async () => {
+  const page = { add: "https://example.com/", title: "Bread", note: "Chosen words" };
+  history.replaceState(null, "", "/bookmarks?view=unread");
+  location.hash = new URLSearchParams(page).toString();
+  await render();
+  expect(location.href).toMatch(/\/bookmarks\?view=unread$/);
+  expect(field("Notes").value).toBe("Chosen words");
+  vi.mocked(store.add).mockResolvedValueOnce(false);
+  await click(button("Save"));
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      data: expect.objectContaining({ title: "Bread", notes: "Chosen words" }),
+    }),
+  ]);
+  // A failed save gives back all of it, not only the link.
+  expect(field("Title").value).toBe("Bread");
+  expect(field("Notes").value).toBe("Chosen words");
+});
+
+it("shows one site's links when its name is pressed, without naming it in the address", async () => {
+  await render();
+  await click(button("example.net"));
+  expect(titles()).toEqual(["Second"]);
+  expect(location.search).toBe("");
+  await click(button("Stop showing only example.net"));
+  expect(titles()).toHaveLength(2);
+});
+
+it("starts the sidebar with the most used tags and offers the rest", async () => {
+  snapshot.items = Array.from({ length: 30 }, (_, index) => ({
+    id: `${index}`,
+    data: {
+      url: `https://example.org/${index}`,
+      tags: Array.from({ length: index + 1 }, (_, tag) => `tag-${`${tag}`.padStart(2, "0")}`),
+    },
+  }));
+  await render();
+  const names = () => host.querySelectorAll("[aria-label='Bookmark tags'] a").length;
+  expect(names()).toBe(20);
+  await click(button("Show all 30 tags"));
+  expect(names()).toBe(30);
+  await click(button("Show fewer tags"));
+  expect(names()).toBe(20);
+});
+
+it("shows how far a long change has come, and the bookmarks that arrived while opening", async () => {
+  snapshot = {
+    ...snapshot,
+    status: "loading",
+    saving: 1,
+    progress: { done: 1200, total: 3000 },
+  };
+  await render();
+  expect(titles()).toHaveLength(2);
+  expect(host.textContent).toContain("Loading more bookmarks…");
+  expect(host.textContent).toContain("Saved 1,200 of 3,000 bookmarks.");
+});
+
+it("explains the browser button and copies its code", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  await render();
+  await menuAction("Bookmark options", "Save from your browser");
+  const dialog = document.querySelector("[role=dialog]") as Element;
+  expect(dialog.querySelector("a")?.getAttribute("href")).toMatch(/^javascript:/);
+  writeText.mockRejectedValueOnce(new Error("denied"));
+  await click(button("Copy", dialog));
+  expect(dialog.querySelector("[role=status]")?.textContent).toContain("Couldn't copy");
+  await click(button("Copy", dialog));
+  expect(writeText).toHaveBeenLastCalledWith(dialog.querySelector("a")?.getAttribute("href"));
+  expect(dialog.querySelector("[role=status]")?.textContent).toBe("Copied.");
 });
 it("keeps the help under the link box in place, so the list never jumps from under a click", () => {
   const css = readFileSync("src/apps/bookmarks/components/bookmarks.css", "utf8");
   expect(css).not.toMatch(/\.bkm-quick-help\s*\{[^}]*display:/);
+});
+
+it("ties the message about a bad link to the box, and takes the reader back there", async () => {
+  await render();
+  const box = field("Link to save");
+  await type(box, "buy some bread");
+  await click(button("Save"));
+  const described = () =>
+    (box.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+  expect(described()).toEqual([
+    expect.stringContaining("doesn't look like a link"),
+    expect.stringContaining("Add tags after the link"),
+  ]);
+  expect(document.activeElement).toBe(box);
+  await type(box, "example.com");
+  expect(described()).toEqual([expect.stringContaining("Add tags after the link")]);
+});
+
+it("saves a copied link with one press, and shows nothing else that was copied", async () => {
+  const readText = vi.fn(async () => "Worth a read: https://example.com/slow-bread-at-home.");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  await render();
+  const pasteCopied = () => click(button("Paste and save the link you copied"));
+  await pasteCopied();
+  expect(store.add).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      data: expect.objectContaining({ url: "https://example.com/slow-bread-at-home" }),
+    }),
+  ]);
+  readText.mockResolvedValueOnce("hunter2");
+  await pasteCopied();
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("isn't a link");
+  expect(host.innerHTML).not.toContain("hunter2");
+  readText.mockRejectedValueOnce(new Error("denied"));
+  await pasteCopied();
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("Paste the link into the box");
+  expect(store.add).toHaveBeenCalledOnce();
+  await type(field("Link to save"), "e");
+  expect(host.querySelector(".bkm-paste")).toBeNull();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("saves a copied link once when Paste is pressed again while the browser asks", async () => {
+  let allow = (_text: string) => {};
+  const readText = vi.fn(() => new Promise<string>((resolve) => (allow = resolve)));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  await render();
+  await click(button("Paste and save the link you copied"));
+  await click(button("Paste and save the link you copied"));
+  await act(async () => allow("https://example.com/once"));
+  expect(readText).toHaveBeenCalledOnce();
+  expect(store.add).toHaveBeenCalledOnce();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+it("says how long ago a recent bookmark was saved, with the day at hand", async () => {
+  const day = 86_400_000;
+  snapshot.items = [
+    { id: "a", data: { url: "https://a.example/", created: new Date(Date.now() - 2 * day) } },
+    { id: "b", data: { url: "https://b.example/", created: new Date(Date.now() - 60 * day) } },
+  ];
+  await render();
+  const times = [...host.querySelectorAll(".bkm-item time")];
+  expect(times.map((time) => time.textContent)).toEqual([
+    "2 days ago",
+    times[1]?.getAttribute("title"),
+  ]);
+  expect(times[0]?.getAttribute("title")).toMatch(/\d{4}/);
 });

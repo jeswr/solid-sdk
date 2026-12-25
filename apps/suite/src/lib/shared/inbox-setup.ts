@@ -17,6 +17,7 @@ import { saveFormEdits } from "@/apps/home/lib/forms/write";
 import { containerExists } from "@/lib/existing-container";
 import type { PodSession } from "@/lib/session/types";
 import { refusalMessage, wacView } from "@/lib/wac-view";
+import { canHaveInbox, inboxChanged } from "./inbox-change";
 
 const LDP_INBOX = "http://www.w3.org/ns/ldp#inbox";
 const LDP_CONTAINS = "http://www.w3.org/ns/ldp#contains";
@@ -44,20 +45,6 @@ export class InboxSetupError extends Error {
     super(refusalMessage(options?.cause) ?? PROBLEMS[problem], options);
     this.name = "InboxSetupError";
   }
-}
-
-const listeners = new Set<() => void>();
-/** Runs `listener` when this tab has turned the inbox on or off. */
-export function onInboxChange(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-/** Whether this account could have an inbox: the profile that names it must be in its storage. */
-export function canHaveInbox(session: Pick<PodSession, "mode" | "webId" | "storageUrl">): boolean {
-  return session.mode !== "demo" && session.webId.startsWith(session.storageUrl);
 }
 
 async function profileOf(session: PodSession) {
@@ -182,9 +169,6 @@ async function keepsNoticesPrivate(session: PodSession, url: string): Promise<bo
 
 const asSetupError = (cause: unknown) =>
   cause instanceof InboxSetupError ? cause : new InboxSetupError("failed", { cause });
-const changed = () => {
-  for (const listener of listeners) listener();
-};
 
 /** The inbox to use: the one the profile names, if it is a folder here, or else a new one. */
 function inboxOf({ storageUrl }: PodSession, named: readonly string[]): string {
@@ -254,7 +238,7 @@ export async function setUpInbox(session: PodSession): Promise<void> {
     throw asSetupError(cause);
   } finally {
     // Also when it failed: what was undone may not all have been.
-    changed();
+    inboxChanged();
   }
 }
 
@@ -273,6 +257,6 @@ export async function turnOffInbox(session: PodSession): Promise<void> {
   } catch (cause) {
     throw asSetupError(cause);
   } finally {
-    changed();
+    inboxChanged();
   }
 }

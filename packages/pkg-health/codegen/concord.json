@@ -1,0 +1,433 @@
+{
+  "olderTypes": {
+    "https://jeswr.org/ns/sectors/health#Condition": [
+      "https://w3id.org/jeswr/sectors/health#Condition",
+      "https://schema.org/MedicalCondition"
+    ],
+    "https://jeswr.org/ns/sectors/health#MedicationStatement": [
+      "https://w3id.org/jeswr/sectors/health#MedicationStatement"
+    ],
+    "https://jeswr.org/ns/sectors/health#MedicinalProduct": [
+      "https://w3id.org/jeswr/sectors/health#MedicinalProduct",
+      "https://schema.org/Drug"
+    ],
+    "https://jeswr.org/ns/sectors/health#Observation": [
+      "https://w3id.org/jeswr/sectors/health#Observation",
+      "http://hl7.org/fhir/Observation",
+      "https://schema.org/Observation"
+    ],
+    "https://jeswr.org/ns/sectors/health#Immunization": [
+      "https://w3id.org/jeswr/sectors/health#Immunization"
+    ],
+    "https://jeswr.org/ns/sectors/health#Encounter": [
+      "https://w3id.org/jeswr/sectors/health#Encounter"
+    ],
+    "https://jeswr.org/ns/sectors/health#CodeableConcept": [
+      "https://w3id.org/jeswr/sectors/health#CodeableConcept"
+    ],
+    "https://jeswr.org/ns/sectors/health#VitalSign": [
+      "https://w3id.org/jeswr/sectors/health#VitalSign"
+    ],
+    "https://jeswr.org/ns/sectors/health#HeartRateObservation": [
+      "https://w3id.org/jeswr/sectors/health#HeartRateObservation"
+    ],
+    "https://jeswr.org/ns/sectors/health#StepCountObservation": [
+      "https://w3id.org/jeswr/sectors/health#StepCountObservation"
+    ],
+    "https://jeswr.org/ns/sectors/health#SleepObservation": [
+      "https://w3id.org/jeswr/sectors/health#SleepObservation"
+    ]
+  },
+  "fields": {
+    "https://jeswr.org/ns/sectors/health#Condition": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#MedicationStatement": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#medication": {
+        "name": "medication",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#MedicinalProduct": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#Observation": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasUnit": {
+        "name": "hasUnit",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#unitCode": {
+        "name": "unitCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "numericValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#Immunization": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#medication": {
+        "name": "medication",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#Encounter": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#recordedBy": {
+        "name": "recordedBy",
+        "severity": "info",
+        "also": ["https://w3id.org/jeswr/sectors/health#recordedBy"]
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#CodeableConcept": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/core#value": {
+        "name": "codeValue",
+        "severity": "info",
+        "also": ["https://w3id.org/jeswr/core#value"]
+      },
+      "http://www.w3.org/2004/02/skos/core#exactMatch": {
+        "name": "exactMatch",
+        "severity": "info"
+      }
+    },
+    "http://hl7.org/fhir/AllergyIntolerance": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      }
+    },
+    "http://www.w3.org/2006/time#Instant": {
+      "http://www.w3.org/2006/time#inXSDDateTime": {
+        "name": "inXSDDateTime",
+        "severity": "info"
+      }
+    },
+    "https://schema.org/DigitalDocument": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/about": {
+        "name": "about",
+        "severity": "info"
+      },
+      "https://schema.org/dateCreated": {
+        "name": "dateCreated",
+        "severity": "info"
+      }
+    },
+    "https://schema.org/PropertyValue": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/propertyID": {
+        "name": "propertyID",
+        "severity": "info"
+      },
+      "https://schema.org/value": {
+        "name": "textValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#VitalSign": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasUnit": {
+        "name": "hasUnit",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#unitCode": {
+        "name": "unitCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "numericValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#HeartRateObservation": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasUnit": {
+        "name": "hasUnit",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#unitCode": {
+        "name": "unitCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "numericValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#StepCountObservation": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasUnit": {
+        "name": "hasUnit",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#unitCode": {
+        "name": "unitCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "numericValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/sectors/health#SleepObservation": {
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#patient": {
+        "name": "patient",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasCode": {
+        "name": "hasCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#hasUnit": {
+        "name": "hasUnit",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#unitCode": {
+        "name": "unitCode",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "numericValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantTextValue": {
+      "https://jeswr.org/ns/sectors/health#value": {
+        "name": "textValue",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantTextFields": {
+      "https://schema.org/description": {
+        "name": "description",
+        "severity": "info"
+      },
+      "https://schema.org/name": {
+        "name": "name",
+        "severity": "info"
+      },
+      "https://schema.org/doseSchedule": {
+        "name": "doseSchedule",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantSourceMetadata": {
+      "https://schema.org/instrument": {
+        "name": "instrument",
+        "severity": "info"
+      },
+      "https://schema.org/dateCreated": {
+        "name": "dateCreated",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantOwner": {
+      "https://schema.org/additionalProperty": {
+        "name": "additionalProperty",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantDateFields": {
+      "https://schema.org/validFrom": {
+        "name": "validFrom",
+        "severity": "info"
+      },
+      "https://schema.org/validThrough": {
+        "name": "validThrough",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      }
+    },
+    "https://jeswr.org/ns/pkg-health/import#AssistantDateTimeFields": {
+      "https://schema.org/validFrom": {
+        "name": "validFrom",
+        "severity": "info"
+      },
+      "https://schema.org/validThrough": {
+        "name": "validThrough",
+        "severity": "info"
+      },
+      "https://jeswr.org/ns/sectors/health#effectiveTime": {
+        "name": "effectiveTime",
+        "severity": "info"
+      }
+    },
+    "http://www.w3.org/ns/oa#Annotation": {
+      "http://www.w3.org/ns/oa#hasTarget": {
+        "name": "hasTarget",
+        "severity": "info"
+      }
+    },
+    "http://www.w3.org/ns/oa#SpecificResource": {
+      "http://www.w3.org/ns/oa#hasSource": {
+        "name": "hasSource",
+        "severity": "info"
+      },
+      "http://www.w3.org/ns/oa#hasSelector": {
+        "name": "hasSelector",
+        "severity": "info"
+      }
+    },
+    "http://www.w3.org/ns/oa#TextQuoteSelector": {
+      "http://www.w3.org/ns/oa#exact": {
+        "name": "exact",
+        "severity": "info"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/pkg-health",
+    "version": "1.0.0",
+    "sha256": {
+      "ontology.ttl": "0f93a0d488720e804af70b01aeb71af0823793bdc6e353e3606f2ff0e12e1f90",
+      "ontology.shacl.ttl": "37d87f14e59bbbe6bd0ad2db3974cf20fd9d6c8825bcc00b2ee4f74ccbdab852"
+    }
+  }
+}
