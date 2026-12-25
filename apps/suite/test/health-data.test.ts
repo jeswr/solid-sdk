@@ -275,7 +275,9 @@ describe("Apple Health preview and streaming writes", () => {
     expect(total).toMatchObject({ buckets: [{ value: 3600, count: 3 }], overlapping: 1 });
     const shard = await store.read("observations/2026-11.ttl");
     expect(
-      [...shard.document.observations].every((entry) => /#apple-[a-f0-9]{64}$/.test(entry.value)),
+      [...shard.document.observations].every((entry) =>
+        /#apple-v2-[a-f0-9]{64}$/.test(entry.value),
+      ),
     ).toBe(true);
   });
   // Every reading was saved a second time: the device's memory address and the time zone of the
@@ -290,7 +292,10 @@ describe("Apple Health preview and streaming writes", () => {
       .replace("Watch6,1", "Watch7,2")
       .replace(/creationDate="[^"]*"/, 'creationDate="then"');
     for (const rows of [summer, winter, winter + other])
-      await importHealth(store, OWNER, chunks(`<HealthData>${rows}</HealthData>`), { fingerprint });
+      await importHealth(store, OWNER, chunks(`<HealthData>${rows}</HealthData>`), {
+        preview: false,
+        fingerprint,
+      });
     expect((await loadMetric(store, "steps", RANGE)).entries).toHaveLength(2);
   });
   it("previews counts and date bounds without writing, then batches and merges conditionally", async () => {
@@ -332,14 +337,14 @@ describe("Apple Health preview and streaming writes", () => {
   });
   it("reports exactly the committed samples after malformed late XML, a failed shard and a network failure", async () => {
     const { store } = fixture();
-    const first = Array.from({ length: 250 }, (_, index) => apple(String(70 + index / 100))).join(
-      "",
-    );
+    const first = Array.from({ length: 250 }, (_, index) =>
+      apple(String(70 + index), "BodyMass", `2026-11-0${1 + (index % 9)} 08:00:00 +0000`),
+    ).join("");
     const error = await importHealth(
       store,
       OWNER,
       chunks(`<HealthData>${first}`, apple(), "<broken></HealthData>"),
-      { preview: false, fingerprint },
+      { preview: false, fingerprint, mostHeld: 250 },
     ).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(PartialImportError);
     expect((error as PartialImportError).progress).toMatchObject({

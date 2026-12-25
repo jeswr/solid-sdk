@@ -47,23 +47,39 @@ export function parseAppleDate(raw: string): Date {
   if (!Number.isFinite(date.getTime())) throw new TypeError("Invalid Apple Health date");
   return date;
 }
+/** Whether the unit of this kind, and so the number beside it, is as the person has it set. */
+export const inChosenUnit = (kind: MetricKind): boolean => UNITS[kind] !== undefined;
 /**
  * What makes one reading of an export different from another: all that the export says of it, in
  * the same words whenever it was exported. The phone writes every time in the zone it is in on the
- * day of the export, and puts an address in its own memory into `device`.
+ * day of the export, and puts an address in its own memory into `device`. A weight and the like is
+ * written in the unit set at the time, so its value is no part of this: two that differ in nothing
+ * else have one identity, and whoever saves them has to tell them apart.
  */
 export function appleIdentity(attributes: Readonly<Record<string, string>>): string {
-  const lasting = Object.entries(attributes).map(([name, value]) => {
-    if (name === "device") return [name, value.replace(/^<<HKDevice: 0x[\da-f]+>, /i, "<")];
-    if (!name.endsWith("Date")) return [name, value];
-    try {
-      return [name, parseAppleDate(value).toISOString()];
-    } catch {
-      return [name, value];
-    }
-  }) as [string, string][];
+  const kind = TYPES.get(attributes.type as string);
+  const measured = kind !== undefined && inChosenUnit(kind) ? ["value", "unit"] : [];
+  const lasting = Object.entries(attributes)
+    .filter(([name]) => !measured.includes(name))
+    .map(([name, value]): [string, string] => {
+      if (name === "device") return [name, value.replace(/^<<HKDevice: 0x[\da-f]+>, /i, "<")];
+      if (!name.endsWith("Date")) return [name, value];
+      try {
+        return [name, parseAppleDate(value).toISOString()];
+      } catch {
+        return [name, value];
+      }
+    });
   return JSON.stringify(lasting.sort(([a], [b]) => a.localeCompare(b)));
 }
+/**
+ * The identity Health used at first: the words of the export as they are, escaped. Readings saved
+ * then still have the address made from it. It must not change.
+ */
+export const firstAppleIdentity = (attributes: Readonly<Record<string, string>>): string =>
+  encodeURIComponent(
+    JSON.stringify(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b))),
+  );
 function record(attributes: Record<string, string>, iri: string): Measurement | undefined {
   const kind = TYPES.get(attributes.type ?? "");
   if (kind === undefined) return undefined;

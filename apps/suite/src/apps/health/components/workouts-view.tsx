@@ -237,7 +237,7 @@ export function WorkoutsView() {
           <Button variant="outline" asChild>
             <Link href="/health/import">
               <Upload size={16} aria-hidden="true" />
-              Import GPX
+              Import
             </Link>
           </Button>
         </div>
@@ -250,11 +250,11 @@ export function WorkoutsView() {
       ) : state.status === "empty" ? (
         <EmptyState
           title="No workouts yet"
-          body="Add one yourself, or import a GPX file from a watch or running app to see its route, pace and climb."
+          body="Add one yourself, or import an Apple Health export, or a GPX file from a watch or running app to see its route, pace and climb."
           primaryAction={<Button onClick={() => setAdding(true)}>Add workout</Button>}
           secondaryAction={
             <Button variant="outline" asChild>
-              <Link href="/health/import">Import GPX</Link>
+              <Link href="/health/import">Import workouts</Link>
             </Button>
           }
         />

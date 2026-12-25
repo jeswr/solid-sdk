@@ -19,7 +19,8 @@ import {
   workouts,
 } from "../model";
 import { pause } from "../pause";
-import { changeShard, type HealthStore } from "./metrics";
+import { changeShard, type HealthStore, readShard } from "./metrics";
+import { UnansweredDeleteError } from "./unanswered-delete";
 
 /** Where in Health's folder a workout is kept, and its name there: "apple-2026.ttl#apple-…". */
 const PLACE = /^(apple-\d{4}\.ttl)#(apple-[A-Za-z0-9_-]+)$/;
@@ -155,7 +156,8 @@ export async function deleteAppleWorkout(
   seen: WorkoutSummary,
 ): Promise<HealthDocument | null> {
   const removed: { taken?: HealthDocument } = {};
-  await changeShard(store, pathOf(place), (document) => {
+  const path = pathOf(place);
+  const remove = changeShard(store, path, (document) => {
     const now = byAddress(document).get(seen.iri);
     // An earlier attempt that took it landed, and only its answer was lost.
     if (!now) return false;
@@ -166,6 +168,18 @@ export async function deleteAppleWorkout(
     markDeleted(document, seen.iri);
     return true;
   });
+  try {
+    await remove;
+  } catch (error) {
+    const { taken } = removed;
+    // Refused, so it is still there.
+    if (!taken || (error instanceof HealthIoError && error.status < 500)) throw error;
+    // Otherwise the answer may be all that was lost.
+    const left = await readShard(store, path).catch(() => undefined);
+    if (!left)
+      throw new UnansweredDeleteError(() => restoreAppleWorkout(store, place, taken), error);
+    if (!isDeleted(left.document, seen.iri)) throw error;
+  }
   return removed.taken ?? null;
 }
 /** Puts back what `deleteAppleWorkout` returned. One that is there again already stays as it is. */

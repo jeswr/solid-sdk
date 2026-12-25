@@ -163,9 +163,10 @@ test("workouts come in with an Apple Health export, once, and one that is delete
   page,
 }) => {
   const choose = async () => {
-    await page
-      .getByLabel("Choose or drop your Apple Health export")
-      .setInputFiles(fixture("export-workouts.xml"));
+    // Chosen as a person does: the click is what lets the same file be chosen again.
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByLabel("Choose or drop your Apple Health export").click();
+    await (await chooser).setFiles(fixture("export-workouts.xml"));
     await expect(page.getByRole("status", { name: "Apple Health preview status" })).toHaveText(
       "Apple Health preview complete. 1 measurement and 3 workouts ready to import.",
     );
@@ -174,15 +175,20 @@ test("workouts come in with an Apple Health export, once, and one that is delete
   await choose();
   await expect(page.getByText("3 workouts", { exact: true })).toBeVisible();
   await expect(page.getByText(/Routes aren't imported\.$/)).toBeVisible();
-  const too = page.getByRole("checkbox", { name: "Import the workouts too" });
+  const too = page.getByRole("checkbox", { name: "Import the workouts" });
   await too.uncheck();
   await expect(page.getByRole("button", { name: "Import 1 measurement" })).toBeVisible();
   await too.check();
+  const measurements = page.getByRole("checkbox", { name: "Import the measurements" });
+  await measurements.uncheck();
+  await expect(page.getByRole("button", { name: "Import 3 workouts" })).toBeVisible();
+  await measurements.check();
   await accessible(page);
   await save.click();
   await expect(page.getByText("3 workouts saved.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo the workouts", exact: true }).click();
-  await expect(page.getByText("The workouts from this import are gone again.")).toBeVisible();
+  await expect(page.getByText("Removed 3 workouts.", { exact: true })).toBeFocused();
+  await expect(page.getByText("3 workouts saved.", { exact: true })).toHaveCount(0);
 
   // Undo left no mark, so they can come back.
   await choose();

@@ -14,7 +14,10 @@ import {
   workouts,
 } from "../model";
 import { type HealthStore, MANUAL, readShard } from "./metrics";
+import { UnansweredDeleteError } from "./unanswered-delete";
 import { importedId } from "./workouts";
+
+export { UnansweredDeleteError };
 
 /** What to choose from. A kind the model has no word for is stored as "Other", with its name. */
 export interface WorkoutKind {
@@ -193,16 +196,6 @@ export async function labelImportedWorkout(
   );
   label(document, seen.iri, words);
   await store.write(path, document, { etag });
-}
-/** Nobody can tell whether a workout was deleted: its answer was lost, and so was the check. */
-export class UnansweredDeleteError extends Error {
-  constructor(
-    /** Puts the workout back if it did go. */
-    readonly restore: () => Promise<void>,
-    readonly cause: unknown,
-  ) {
-    super("Couldn't tell whether the workout was deleted.");
-  }
 }
 /** Deletes a workout, and returns what puts it back exactly as it was. */
 export async function deleteOwnWorkout(

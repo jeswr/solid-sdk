@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { healthHref } from "../src/apps/health/lib/address";
 import {
   deleteAppleWorkout,
@@ -15,6 +15,7 @@ import {
   SOMETHING_ELSE,
 } from "../src/apps/health/lib/data/own-workouts";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { UnansweredDeleteError } from "../src/apps/health/lib/data/unanswered-delete";
 import { countedWorkouts, secondsOf, workoutName } from "../src/apps/health/lib/data/workout-stats";
 import { deleteWorkout, importedId, restoreWorkout } from "../src/apps/health/lib/data/workouts";
 import {
@@ -360,4 +361,54 @@ it("doesn't delete what an earlier try took, or a workout of another app", async
   ).toBeNull();
   for (const iri of [`${YEAR}#it`, `${ROOT}else/apple-2026.ttl#apple-x`])
     expect(importedId(store, { iri, gpx: undefined })).toBeUndefined();
+});
+
+describe("a delete whose answer is lost", () => {
+  const imported = async () => {
+    const fault: { put?: "refuse" | "lose"; get?: "refuse" } = {};
+    const pod = setup((url, method) =>
+      url !== YEAR
+        ? undefined
+        : method === "PUT"
+          ? fault.put
+          : method === "GET"
+            ? fault.get
+            : undefined,
+    );
+    await pod.run();
+    const [, watch] = (await pod.all()) as [WorkoutSummary, WorkoutSummary];
+    return { ...pod, fault, watch };
+  };
+  // It was gone, the message said that nothing had changed, and there was no Undo.
+  it("counts as deleted when the workout is gone, and can be undone", async () => {
+    const { all, store, fetch, fault, watch } = await imported();
+    fault.put = "lose";
+    const gone = await deleteWorkout(store, watch, fetch);
+    fault.put = undefined;
+    expect(await all()).toHaveLength(2);
+    await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
+    expect((await all())[1]).toEqual(watch);
+  });
+  it("is a failure when the workout is still there", async () => {
+    const { all, store, fetch, fault, watch } = await imported();
+    fault.put = "refuse";
+    await expect(deleteWorkout(store, watch, fetch)).rejects.toMatchObject({ status: 503 });
+    expect(await all()).toHaveLength(3);
+  });
+  it("hands back the copy when nobody can tell", async () => {
+    const { all, store, fetch, fault, watch } = await imported();
+    fault.put = "lose";
+    const reading = store.read.bind(store);
+    let reads = 0;
+    vi.spyOn(store, "read").mockImplementation((path) =>
+      ++reads > 1 ? Promise.reject(new TypeError("Offline")) : reading(path),
+    );
+    const error = await deleteWorkout(store, watch, fetch).catch((cause) => cause);
+    expect(error).toBeInstanceOf(UnansweredDeleteError);
+    vi.restoreAllMocks();
+    fault.put = undefined;
+    expect(await all()).toHaveLength(2);
+    await error.restore();
+    expect(await all()).toHaveLength(3);
+  });
 });

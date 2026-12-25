@@ -37,8 +37,26 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   samples, so callers choose preview/staging versus partial-import reporting.
   The `iriFor(index, attributes)` callback also receives the decoded source-record attributes,
   allowing callers to derive identities independent of export filename, ordering and chunking.
-  HLT-01 fingerprints sorted attributes with injected SHA-256 before persistence, so repeated or
-  overlapping exports replace the same observations without saving the XML or its attributes.
+  `../data/import.ts` fingerprints `appleIdentity(attributes)` with injected SHA-256, so repeated or
+  overlapping exports find the same observations without saving the XML or its attributes.
+- Addresses of Apple Health readings (`../data/apple-readings.ts`): `#apple-v2-<fingerprint>` in the
+  document of their month. The identity leaves out what differs between two exports of the same
+  reading: the device's address in the phone's memory, the time zone, and for weight, height, blood
+  glucose and body temperature the value and unit, which follow the unit that is set. Two readings
+  that only their value sets apart are both kept, the second as `…-2`; values within two parts in
+  100,000 are one value, written in two units.
+  Readings saved before this have `#apple-<fingerprint>`, made from the attributes as written
+  (`firstAppleIdentity`, which must not change), and keep it. The same file finds them by that,
+  with their deletion marks and corrections. A newer export has other words, so there a reading
+  counts as known when its month holds an old one of the same kind, moment, source and value; a
+  corrected one when kind, moment and source agree, or kind, day, source and value. Each stored
+  reading stands for one reading of the file. A newer export can't recognise an old reading that
+  was deleted (its mark says nothing of what was measured), moved to another month, or corrected in
+  both value and time. Those are saved again, once: deleted or corrected again they stay so.
+- Order and memory of an import (`importHealth`): workouts first when the preview's `found` is given,
+  then the readings, a month at a time, with at most `mostHeld` (50,000) in memory. A month's
+  document is written once unless there are more than that. `signal` cancels it: a write that has
+  begun is waited for, no other starts, and the result says what was saved.
 - `createHealthStore(fetch, storageRoot, owner)`: pod-scoped, redirect-refusing I/O;
   a fourth argument `{ demoSample: true }` is only for filling the in-browser demo pod: it sets
   folders up once and skips the check after each write, but not the one before it.

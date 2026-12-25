@@ -6,6 +6,7 @@ import {
   appleIdentity,
   editReading,
   emptyHealthDocument,
+  firstAppleIdentity,
   importAppleHealth,
   type Measurement,
   mentions,
@@ -15,6 +16,7 @@ import {
   type WorkoutSummary,
 } from "../model";
 import { pause } from "../pause";
+import { APPLE_NAME, type AppleReading, appleAddresses, sameValue } from "./apple-readings";
 import { saveAppleWorkouts } from "./apple-workouts";
 import {
   changeShard,
@@ -54,19 +56,31 @@ export interface WorkoutProgress {
   /** Those this import saved, or may have saved when an answer was lost. Undo needs them. */
   saved: readonly WorkoutSummary[];
 }
+export interface ImportResult extends ImportProgress {
+  /** The workouts in the file. Given back to the import after a preview, they are saved first. */
+  found: readonly AppleWorkout[];
+  /** Whether it was cancelled. What was saved by then is counted as always. */
+  cancelled: boolean;
+}
 const some = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 export class PartialImportError extends Error {
   constructor(
     readonly progress: ImportProgress,
     readonly cause: unknown,
   ) {
+    const { samplesWritten, workouts } = progress;
+    const saved = [
+      ...(samplesWritten || !workouts.written ? [some(samplesWritten, "measurement")] : []),
+      ...(workouts.written ? [some(workouts.written, "workout")] : []),
+    ].join(" and ");
     super(
-      `Import stopped. ${some(progress.samplesWritten, "measurement")}${progress.workouts.written ? ` and ${some(progress.workouts.written, "workout")}` : ""} saved. ${progress.workouts.written ? "What was saved is" : "Saved measurements are"} kept. You can safely import the whole file again: nothing is saved twice.`,
+      `Import stopped. ${saved} saved. What was saved is kept. You can safely import the whole file again: nothing is saved twice.`,
     );
   }
 }
-function byMonth(samples: readonly Measurement[]): Map<string, Measurement[]> {
-  const groups = new Map<string, Measurement[]>();
+type FromFile = Measurement | AppleReading;
+function byMonth<T extends Measurement>(samples: readonly T[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
   for (const sample of samples) {
     const key = monthKey(sample.at);
     const group = groups.get(key);
@@ -88,8 +102,8 @@ const nameOf = (iri: string) => iri.slice(iri.indexOf("#") + 1);
  */
 async function byKnownMonth(
   store: HealthStore,
-  samples: readonly Measurement[],
-): Promise<Map<string, Measurement[]>> {
+  samples: readonly FromFile[],
+): Promise<Map<string, FromFile[]>> {
   const groups = byMonth(samples);
   const names = new Map<string, Set<string>>();
   const known = async (month: string) => {
@@ -101,7 +115,7 @@ async function byKnownMonth(
     names.set(month, all);
     return all;
   };
-  const result = new Map<string, Measurement[]>();
+  const result = new Map<string, FromFile[]>();
   for (const [month, group] of groups) {
     for (const sample of group) {
       let home = month;
@@ -152,14 +166,16 @@ export const nothingSaved = (): SavedMonth => ({
  * Saves readings from a file, each at the address the file always gives it. One that is there
  * already is not saved again, and one the person deleted, corrected or moved stays as they left
  * it. A month with nothing new is not written. `onTry` is told what is about to be saved: when the
- * answer is lost, that may be in the pod all the same.
+ * answer is lost, that may be in the pod all the same. `signal` stops it between two months, or
+ * before the write of the one it is at: a write that has begun is waited for.
  */
 export async function saveImported(
   store: HealthStore,
-  samples: readonly Measurement[],
+  samples: readonly FromFile[],
   owner: string,
   onMonth: (saved: SavedMonth) => void,
   onTry: (saved: SavedMonth) => void = () => {},
+  signal?: AbortSignal,
 ): Promise<void> {
   await store.initialize();
   // Once is enough for all the months.
@@ -171,10 +187,20 @@ export async function saveImported(
       // Afresh for each attempt: another device may have written the month meanwhile.
       saved = nothingSaved();
       let room = MOST_IN_A_MONTH - [...document.observations].length;
+      const places = await appleAddresses(
+        document,
+        `${store.base}${path}`,
+        group.filter((sample) => "firstName" in sample),
+      );
       for (const [index, sample] of group.entries()) {
-        if (index % AT_ONCE === AT_ONCE - 1) await pause();
-        const iri = `${store.base}${path}#${nameOf(sample.iri)}`;
-        const reading = { ...sample, iri };
+        if (index % AT_ONCE === AT_ONCE - 1) {
+          await pause();
+          signal?.throwIfAborted();
+        }
+        const place = places.get(sample);
+        const iri = place ?? `${store.base}${path}#${nameOf(sample.iri)}`;
+        const { firstName: _, ...said } = { firstName: "", ...sample };
+        const reading: Measurement = { ...said, iri };
         const there = storedReading(document, reading);
         // Something there that isn't one of our readings is a mark that it was deleted, or what
         // another app made of it.
@@ -188,9 +214,11 @@ export async function saveImported(
           addMeasurement(document, reading);
           document.observation(iri).patient = owner;
           saved.added.push(reading);
-        } else if (there.value === reading.value) saved.known.push(reading);
+        } else if (place ? sameValue(there, reading) : there.value === reading.value)
+          saved.known.push(reading);
         // Another file may count another device, so neither its lower nor its higher total is better.
-        else if (there.source !== reading.source || there.value > reading.value)
+        // A reading from Apple Health is no total that grows: another app gave it this value.
+        else if (place || there.source !== reading.source || there.value > reading.value)
           saved.standing.push(reading);
         else {
           const at = monthKey(reading.at) === key ? reading.at : there.at;
@@ -199,11 +227,13 @@ export async function saveImported(
           saved.updated.push({ from: there, to });
         }
       }
+      signal?.throwIfAborted();
       onTry(saved);
       return saved.added.length + saved.updated.length > 0;
     });
     onMonth(saved);
     await pause();
+    signal?.throwIfAborted();
   }
 }
 /** Bounded batches; unknown RDF and existing samples survive every conditional write. */
@@ -232,18 +262,45 @@ export async function writeSamples(
     onShard(group.length);
   }
 }
+/**
+ * Readings held in memory before some are saved. A month's document is read, written and checked as
+ * a whole, so readings that go into it together take far less time than a few at a time; an export
+ * lists them by kind, and only then by date.
+ */
+const MOST_HELD = 50_000;
+/** Readings between two reports of how far the file has been read. */
+const REPORT_EVERY = 1000;
+async function* until<T>(signal: AbortSignal | undefined, items: AsyncIterable<T>) {
+  for await (const item of items) {
+    signal?.throwIfAborted();
+    yield item;
+  }
+}
 export async function importHealth(
   store: HealthStore,
   owner: string,
   chunks: AsyncIterable<string>,
   options: {
     preview: boolean;
-    /** Whether to save the workouts as well as the readings, which is what happens by default. */
+    /** Whether to save the readings, which is what happens by default. */
+    measurements?: boolean;
+    /** Whether to save the workouts, which is what happens by default. */
     workouts?: boolean;
+    /**
+     * The workouts a preview found in this file. An export has them after all of its readings, so
+     * only with these can they be saved first, and without reading the file when that is all.
+     */
+    found?: readonly AppleWorkout[];
     fingerprint: (sourceRecord: string) => Promise<string>;
     onProgress?: (progress: ImportProgress) => void;
+    /** Cancels a preview or an import, which then returns what it had done. */
+    signal?: AbortSignal;
+    mostHeld?: number;
   },
-) {
+): Promise<ImportResult> {
+  const { found, signal, mostHeld = MOST_HELD } = options;
+  const withReadings = options.measurements !== false;
+  const withWorkouts = options.workouts !== false;
   const progress: ImportProgress = {
     samplesRead: 0,
     samplesWritten: 0,
@@ -266,7 +323,7 @@ export async function importHealth(
       saved: [],
     },
   };
-  // Unlike the readings these are kept until the end: they are few, and a year is written once.
+  // Unlike the readings these are all kept: they are few, and a year is written once.
   const workouts = new Map<string, AppleWorkout>();
   const count = progress.workouts;
   const onWorkout = (workout: AppleWorkout | undefined) => {
@@ -281,6 +338,17 @@ export async function importHealth(
     if (count.start === null || at < count.start) count.start = at;
     if (count.end === null || at > count.end) count.end = at;
   };
+  const current = (): ImportProgress => ({
+    ...progress,
+    counts: { ...progress.counts },
+    workouts: { ...count },
+  });
+  const result = (cancelled: boolean): ImportResult => ({
+    ...current(),
+    found: [...workouts.values()],
+    cancelled,
+  });
+  const report = () => options.onProgress?.(current());
   const saveWorkouts = async () => {
     let trying: readonly WorkoutSummary[] = [];
     try {
@@ -297,6 +365,7 @@ export async function importHealth(
           count.tooMany += tooMany;
           trying = [];
           report();
+          signal?.throwIfAborted();
         },
         (added) => {
           trying = added;
@@ -307,17 +376,20 @@ export async function importHealth(
       throw error;
     }
   };
-  let batch: Measurement[] = [];
-  const current = (): ImportProgress => ({
-    ...progress,
-    counts: { ...progress.counts },
-    workouts: { ...count },
-  });
-  const report = () => options.onProgress?.(current());
-  const flush = async () => {
+  const waiting = new Map<string, AppleReading[]>();
+  let held = 0;
+  /** Saves the fullest months until no more than `most` readings wait for others of their month. */
+  const saveReadings = async (most: number) => {
+    const batch: AppleReading[][] = [];
+    for (const [month, group] of [...waiting].sort(([, a], [, b]) => b.length - a.length)) {
+      if (held <= most) break;
+      waiting.delete(month);
+      held -= group.length;
+      batch.push(group);
+    }
     await saveImported(
       store,
-      batch,
+      batch.flat(),
       owner,
       ({ added, updated, known, standing, leftOut, tooMany }) => {
         const written = added.length + updated.length;
@@ -328,38 +400,65 @@ export async function importHealth(
         if (written) progress.shardsWritten++;
         report();
       },
+      undefined,
+      signal,
     );
-    batch = [];
   };
-  try {
+  const readFile = async () => {
+    // What the file says of each reading that is on its way; none of it is saved.
+    const said = new Map<string, Readonly<Record<string, string>>>();
+    let last = Number.NaN;
     for await (const sample of importAppleHealth(
-      chunks,
-      // Neither the order of the export nor the day it was made is source identity. All other
-      // attributes (including end/creation time and device) distinguish readings
-      // with equal values. The temporary identity is never persisted as RDF.
-      (_index, attributes) =>
-        `${store.base}observations/import#${encodeURIComponent(appleIdentity(attributes))}`,
-      onWorkout,
+      until(signal, chunks),
+      (index, attributes) => {
+        const iri = `${store.base}observations/import#${index}`;
+        said.set(iri, attributes);
+        return iri;
+      },
+      found ? undefined : onWorkout,
     )) {
+      const attributes = said.get(sample.iri) as Readonly<Record<string, string>>;
+      said.delete(sample.iri);
       progress.samplesRead++;
       progress.counts[sample.kind] = (progress.counts[sample.kind] ?? 0) + 1;
       const date = sample.at.toISOString();
       if (progress.start === null || date < progress.start) progress.start = date;
       if (progress.end === null || date > progress.end) progress.end = date;
-      if (!options.preview) {
-        const identity = sample.iri.slice(sample.iri.indexOf("#") + 1);
-        batch.push({
+      if (!options.preview && withReadings) {
+        const at = sample.at.getTime();
+        // Readings of the same moment are saved together, or two alike would pass for one.
+        if (held >= mostHeld && at !== last) await saveReadings(mostHeld / 2);
+        last = at;
+        const [name, firstName] = await Promise.all([
+          options.fingerprint(appleIdentity(attributes)),
+          options.fingerprint(firstAppleIdentity(attributes)),
+        ]);
+        const reading: AppleReading = {
           ...sample,
-          iri: `${store.base}observations/import#apple-${await options.fingerprint(identity)}`,
-        });
-        if (batch.length === 250) await flush();
+          iri: `${store.base}observations/import#${APPLE_NAME}${name}`,
+          firstName: `apple-${firstName}`,
+        };
+        const month = monthKey(sample.at);
+        const group = waiting.get(month);
+        if (group) group.push(reading);
+        else waiting.set(month, [reading]);
+        held++;
       }
-      report();
+      if (progress.samplesRead % REPORT_EVERY === 0) report();
     }
-    if (batch.length) await flush();
-    if (!options.preview && options.workouts !== false) await saveWorkouts();
-    return progress;
+    if (held) await saveReadings(0);
+  };
+  try {
+    signal?.throwIfAborted();
+    if (found && withWorkouts) {
+      for (const workout of found) onWorkout(workout);
+      await saveWorkouts();
+    }
+    if (withReadings || !found) await readFile();
+    if (!found && !options.preview && withWorkouts) await saveWorkouts();
+    return result(false);
   } catch (error) {
+    if (signal?.aborted && error === signal.reason) return result(true);
     throw new PartialImportError(current(), error);
   }
 }

@@ -44,7 +44,7 @@ const save = () => click(control("Save workout"));
 it("adds a workout, counts it this week, and opens, changes, deletes and restores it", async () => {
   const { store, show } = await healthUi("https://own-ui.test/");
   const list = await show(h(WorkoutsView));
-  await says(list.host, "Add one yourself, or import a GPX file");
+  await says(list.host, "Add one yourself, or import an Apple Health export");
   await click(control("Add workout"));
   // It says what is missing, and keeps the form.
   await save();

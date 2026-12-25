@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -9,14 +9,21 @@ import { encodeRef } from "@/lib/refs";
 import { ExportFileError, exportChunks } from "../lib/browser/apple-export";
 import { fingerprint } from "../lib/browser/chunks";
 import { undoAppleWorkouts } from "../lib/data/apple-workouts";
-import { type ImportProgress, importHealth, PartialImportError } from "../lib/data/import";
+import {
+  type ImportProgress,
+  type ImportResult,
+  importHealth,
+  PartialImportError,
+} from "../lib/data/import";
 import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
+import { countingBytes } from "../lib/file-progress";
 import { climbText, dateText, distanceText } from "../lib/format";
 import type { WorkoutSummary } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { CsvImport } from "./csv-import";
 import { ImportOutcome, WorkoutOutcome } from "./import-outcome";
+import { ImportProgressBar, Outcome, useFileProgress } from "./import-progress";
 
 const LABELS: Record<string, string> = {
   steps: "Steps",
@@ -63,21 +70,70 @@ const previewError = (cause: unknown) => {
     ? reason.message
     : "Couldn't preview this file. No data was saved. Check that it is a complete Apple Health export.";
 };
+/** Each pick makes a new File, also of the same one. */
+const sameFile = (a: File, b: File) =>
+  a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+/** Both lists by address: a second try can save what the answer to the first was lost for. */
+const together = (before: readonly WorkoutSummary[], more: readonly WorkoutSummary[]) => [
+  ...new Map([...before, ...more].map((workout) => [workout.iri, workout])).values(),
+];
+const cancelledText = ({ samplesWritten, workouts: { written } }: ImportProgress) => {
+  const saved = [
+    ...(samplesWritten ? [plural(samplesWritten, "measurement")] : []),
+    ...(written ? [plural(written, "workout")] : []),
+  ].join(" and ");
+  if (!saved) return "Import cancelled. Nothing was saved.";
+  const one = samplesWritten + written === 1;
+  return `Import cancelled. ${saved} ${one ? "was" : "were"} saved and ${one ? "is" : "are"} kept. You can import the file again to add the rest: nothing is saved twice.`;
+};
+const removedText = (removed: number | undefined) => {
+  if (removed === undefined) return "Removed the workouts from this import.";
+  return removed ? `Removed ${plural(removed, "workout")}.` : "No workouts removed.";
+};
+const undoneText = ({ removed, kept }: Undone) =>
+  `${removedText(removed)}${
+    kept
+      ? ` ${kept} that you changed or deleted since ${kept === 1 ? "was left as it is" : "were left as they are"}.`
+      : ""
+  }`;
+interface Undone {
+  /** Undefined when an answer was lost, so that nobody knows how many had been saved. */
+  removed: number | undefined;
+  kept: number;
+}
 function AppleImport() {
   const { store, session, mutate } = useHealth();
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<ImportProgress | null>(null);
+  const [preview, setPreview] = useState<ImportResult | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [phase, setPhase] = useState<
-    "idle" | "previewing" | "preview" | "importing" | "done" | "error"
+    "idle" | "previewing" | "preview" | "importing" | "cancelled" | "done" | "error"
   >("idle");
   const [error, setError] = useState("");
+  const [cancelled, setCancelled] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const stop = useRef<AbortController>(null);
+  const reading = useFileProgress();
+  const [withReadings, setWithReadings] = useState(true);
   const [withWorkouts, setWithWorkouts] = useState(true);
   // From every try with this file: one that finishes an import that stopped is undone with it.
   const [saved, setSaved] = useState<readonly WorkoutSummary[]>([]);
-  const [undo, setUndo] = useState<"no" | "undoing" | "failed" | { kept: number }>("no");
+  // Whether some of them may never have been saved.
+  const [unsure, setUnsure] = useState(false);
+  const [undo, setUndo] = useState<"no" | "undoing" | "failed" | Undone>("no");
   const generation = useRef(0);
   const busy = phase === "previewing" || phase === "importing" || undo === "undoing";
+  /** The file's text, and what cancels reading it. */
+  const open = (chosenFile: File, total?: number) => {
+    const controller = new AbortController();
+    stop.current = controller;
+    setCancelling(false);
+    setCancelled("");
+    setError("");
+    reading.start({ bytes: 0, size: chosenFile.size, ...(total ? { total } : {}) });
+    const chunks = exportChunks(countingBytes(chosenFile, (bytes) => reading.update({ bytes })));
+    return { chunks, signal: controller.signal };
+  };
   const choose = async (next: File | undefined) => {
     if (!next) return;
     const request = ++generation.current;
@@ -85,8 +141,13 @@ function AppleImport() {
     setPreview(null);
     setProgress(null);
     setError("");
+    setCancelled("");
+    setWithReadings(true);
     setWithWorkouts(true);
-    if (next !== file) setSaved([]);
+    if (!file || !sameFile(next, file)) {
+      setSaved([]);
+      setUnsure(false);
+    }
     setUndo("no");
     if (!/\.(?:xml|zip)$/i.test(next.name)) {
       setError("Choose your Apple Health export, usually named export.zip or export.xml.");
@@ -95,11 +156,17 @@ function AppleImport() {
     }
     setPhase("previewing");
     try {
-      const result = await importHealth(store, session.webId, exportChunks(next), {
+      const { chunks, signal } = open(next);
+      const result = await importHealth(store, session.webId, chunks, {
         preview: true,
         fingerprint,
+        signal,
       });
-      if (generation.current === request) {
+      if (generation.current !== request) return;
+      if (result.cancelled) {
+        setCancelled("Preview cancelled. Nothing was saved.");
+        setPhase("cancelled");
+      } else {
         setPreview(result);
         setPhase("preview");
       }
@@ -111,21 +178,75 @@ function AppleImport() {
     }
   };
   const workouts = preview?.workouts;
-  const chosen = [
-    ...(preview?.samplesRead || !(withWorkouts && workouts?.read)
-      ? [plural(preview?.samplesRead ?? 0, "measurement")]
-      : []),
-    ...(withWorkouts && workouts?.read ? [plural(workouts.read, "workout")] : []),
+  const both = !!preview?.samplesRead && !!workouts?.read;
+  const selected = [
+    ...(preview?.samplesRead && withReadings ? [plural(preview.samplesRead, "measurement")] : []),
+    ...(workouts?.read && withWorkouts ? [plural(workouts.read, "workout")] : []),
   ].join(" and ");
+  const save = async () => {
+    if (!file || !preview) return;
+    setPhase("importing");
+    setProgress(null);
+    setUndo("no");
+    const { chunks, signal } = open(file, withReadings ? preview.samplesRead : 0);
+    try {
+      const result = await mutate(() =>
+        importHealth(store, session.webId, chunks, {
+          preview: false,
+          measurements: withReadings && preview.samplesRead > 0,
+          workouts: withWorkouts,
+          found: preview.found,
+          fingerprint,
+          signal,
+          onProgress: ({ samplesWritten, samplesKnown, samplesLeftOut, samplesTooMany }) =>
+            reading.update({
+              done: samplesWritten + samplesKnown + samplesLeftOut + samplesTooMany,
+            }),
+        }),
+      );
+      setProgress(result);
+      setSaved((before) => together(before, result.workouts.saved));
+      if (result.cancelled) {
+        setCancelled(cancelledText(result));
+        setPhase("cancelled");
+      } else {
+        toast.success("Health import complete");
+        setPhase("done");
+      }
+    } catch (cause) {
+      if (cause instanceof PartialImportError) {
+        const stopped = cause.progress;
+        setProgress(stopped);
+        setSaved((before) => together(before, stopped.workouts.saved));
+        if (stopped.workouts.saved.length > stopped.workouts.written) setUnsure(true);
+        setError(cause.message);
+      } else
+        setError(
+          "Couldn't import this file. Check your storage connection and private access, then try again.",
+        );
+      setPhase("error");
+    }
+  };
   const undoWorkouts = async () => {
     setUndo("undoing");
     try {
-      setUndo({ kept: await mutate(() => undoAppleWorkouts(store, saved)) });
+      const kept = await mutate(() => undoAppleWorkouts(store, saved));
+      setUndo({ removed: unsure ? undefined : saved.length - kept, kept });
       setSaved([]);
+      setUnsure(false);
+      // They say how many workouts were saved, which is no longer so.
+      setError("");
+      setCancelled("");
     } catch {
       setUndo("failed");
     }
   };
+  const cancel = () => {
+    setCancelling(true);
+    stop.current?.abort();
+  };
+  const undone = typeof undo === "object" ? undo : null;
+  const ready = !!preview && (phase === "preview" || phase === "cancelled");
   return (
     <section className="hlt-panel hlt-import-card">
       <div className="hlt-import-icon">
@@ -152,7 +273,9 @@ function AppleImport() {
       />
       <p role="status" aria-label="Apple Health preview status" aria-atomic="true">
         {phase === "preview" && preview
-          ? `Apple Health preview complete. ${chosen} ready to import.`
+          ? both && !selected
+            ? "Choose measurements, workouts or both to import."
+            : `Apple Health preview complete. ${selected || "0 measurements"} ready to import.`
           : ""}
       </p>
       {phase === "idle" && (
@@ -162,7 +285,15 @@ function AppleImport() {
         />
       )}
       {phase === "previewing" && (
-        <LoadingSkeleton label="Reading Apple Health export for preview" count={2} />
+        <>
+          <LoadingSkeleton label="Reading Apple Health export for preview" count={2} />
+          <ImportProgressBar
+            label="Reading your Apple Health export"
+            progress={reading.shown}
+            cancelling={cancelling}
+            onCancel={cancel}
+          />
+        </>
       )}
       {preview && (
         <div className="hlt-import-preview">
@@ -191,16 +322,6 @@ function AppleImport() {
                 Health saves what each workout was, when it started, how long it took and how far
                 you went. Routes aren't imported.
               </p>
-              {phase === "preview" && (
-                <label className="hlt-check">
-                  <input
-                    type="checkbox"
-                    checked={withWorkouts}
-                    onChange={(event) => setWithWorkouts(event.target.checked)}
-                  />
-                  Import the workouts too
-                </label>
-              )}
             </>
           )}
           {!!workouts?.unreadable && (
@@ -209,75 +330,74 @@ function AppleImport() {
               {workouts.unreadable === 1 ? "its" : "their"} time can't be read.
             </p>
           )}
-        </div>
-      )}
-      {progress && (
-        <div role="status">
-          <p>
-            {progress.samplesRead} read · {progress.samplesWritten} saved
-          </p>
-          {phase !== "importing" && (
+          {both && ready && (
             <>
-              <ImportOutcome
-                known={progress.samplesKnown}
-                leftOut={progress.samplesLeftOut}
-                tooMany={progress.samplesTooMany}
-              />
-              {withWorkouts && <WorkoutOutcome workouts={progress.workouts} />}
+              <label className="hlt-check">
+                <input
+                  type="checkbox"
+                  checked={withReadings}
+                  onChange={(event) => setWithReadings(event.target.checked)}
+                />
+                Import the measurements
+              </label>
+              <label className="hlt-check">
+                <input
+                  type="checkbox"
+                  checked={withWorkouts}
+                  onChange={(event) => setWithWorkouts(event.target.checked)}
+                />
+                Import the workouts
+              </label>
             </>
           )}
         </div>
       )}
-      {phase === "importing" && <p role="status">Importing {chosen}. Keep this page open…</p>}
-      {error && (
-        <div role="alert">
-          <p>{error}</p>
-          {phase === "error" && file && /\.(?:xml|zip)$/i.test(file.name) && (
-            <Button size="sm" variant="outline" onClick={() => void choose(file)}>
-              Retry preview
-            </Button>
+      {progress && phase !== "importing" && phase !== "cancelled" && (
+        <div role="status">
+          {(progress.samplesRead > 0 || !withWorkouts) && (
+            <p>
+              {progress.samplesRead} read · {progress.samplesWritten} saved
+            </p>
           )}
+          <ImportOutcome
+            known={progress.samplesKnown}
+            leftOut={progress.samplesLeftOut}
+            tooMany={progress.samplesTooMany}
+          />
+          {withWorkouts && !undone && <WorkoutOutcome workouts={progress.workouts} />}
         </div>
       )}
-      {phase === "preview" && (
-        <Button
-          disabled={!preview?.samplesRead && !(withWorkouts && workouts?.read)}
-          onClick={async () => {
-            if (!file) return;
-            setPhase("importing");
-            setError("");
-            try {
-              const result = await mutate(
-                () =>
-                  importHealth(store, session.webId, exportChunks(file), {
-                    preview: false,
-                    workouts: withWorkouts,
-                    fingerprint,
-                    onProgress: setProgress,
-                  }),
-                "Health import complete",
-              );
-              setProgress(result);
-              setSaved((before) => [...before, ...result.workouts.saved]);
-              setPhase("done");
-            } catch (cause) {
-              if (cause instanceof PartialImportError) {
-                const stopped = cause.progress;
-                setProgress(stopped);
-                setSaved((before) => [...before, ...stopped.workouts.saved]);
-                setError(cause.message);
-              } else
-                setError(
-                  "Couldn't import this file. Check your storage connection and private access, then try again.",
-                );
-              setPhase("error");
-            }
-          }}
-        >
-          Import {chosen}
+      {phase === "importing" && (
+        <>
+          <p role="status">Importing {selected}. Keep this page open…</p>
+          <ImportProgressBar
+            label="Importing from Apple Health"
+            progress={reading.shown}
+            cancelling={cancelling}
+            onCancel={cancel}
+          />
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {cancelled && <Outcome>{cancelled}</Outcome>}
+      {ready && (
+        <Button disabled={!selected || undo === "undoing"} onClick={() => void save()}>
+          {both && !selected ? "Import" : `Import ${selected || "0 measurements"}`}
         </Button>
       )}
-      {saved.length > 0 && (phase === "done" || phase === "error") && (
+      {(phase === "error" || (phase === "cancelled" && !preview)) &&
+        file &&
+        /\.(?:xml|zip)$/i.test(file.name) && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={undo === "undoing"}
+            onClick={() => void choose(file)}
+          >
+            Retry preview
+          </Button>
+        )}
+      {saved.length > 0 && ["done", "error", "cancelled"].includes(phase) && (
         <Button variant="outline" disabled={undo === "undoing"} onClick={() => void undoWorkouts()}>
           {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
         </Button>
@@ -285,13 +405,7 @@ function AppleImport() {
       {undo === "failed" && (
         <p role="alert">Undo didn't finish. Check your connection and try again.</p>
       )}
-      {typeof undo === "object" && (
-        <p role="status">
-          The workouts from this import are gone again.
-          {undo.kept > 0 &&
-            ` ${plural(undo.kept, "workout")} that you changed or deleted since stayed as ${undo.kept === 1 ? "it is" : "they are"}.`}
-        </p>
-      )}
+      {undone && <Outcome>{undoneText(undone)}</Outcome>}
       {phase === "done" && <Link href="/health">View your summary</Link>}
     </section>
   );

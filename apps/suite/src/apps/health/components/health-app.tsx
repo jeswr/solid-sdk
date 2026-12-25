@@ -221,7 +221,8 @@ function Chrome({ children }: { children: ReactNode }) {
             <ErrorState error="unreachable" actions={{ retry: retryBoot }}>
               <p>
                 We couldn't confirm that your Health storage is private. Nothing else will be saved
-                until only-you access is set up. Check your storage permissions and try again.
+                until that is certain. Your storage may only be busy, so try again first. If it
+                stays like this, check your storage permissions.
               </p>
               <FolderRepair store={store} onSealed={retryBoot} />
             </ErrorState>
