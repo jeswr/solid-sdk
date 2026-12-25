@@ -37,7 +37,7 @@ import {
 import { tripChangesKey } from "../lib/data/offline-key";
 import { openTrips } from "../lib/data/open";
 import { forgetTrips, keepTrips, recallTrips, savedTripsKey, unreachable } from "../lib/data/saved";
-import { spareTickets, ticketCopies } from "../lib/data/tickets";
+import { namedTickets, spareTickets, ticketCopies, ticketUploads } from "../lib/data/tickets";
 import { tripAccess } from "../lib/sharing";
 import { tellReplayed } from "./replay-notices";
 import type { SharedTripState } from "./shared-trip-state";
@@ -93,6 +93,17 @@ export function TripsProvider({
     () => keptChanges(device, tripChangesKey(session.webId, session.storageUrl)),
     [session],
   );
+  const uploads = useMemo(
+    () => (copyable ? ticketUploads(session.webId, session.storageUrl) : undefined),
+    [copyable, session],
+  );
+  useEffect(() => {
+    if (!uploads) return;
+    void uploads
+      .tidy(() => namedTickets(changes.read()?.now ?? { reservations: [] }))
+      .catch(() => {});
+    return () => uploads.close();
+  }, [uploads, changes]);
   const report = useCallback(() => {
     if (copyable) reportAppQueue("trips", queued(changes.read()));
   }, [changes, copyable]);
@@ -191,6 +202,14 @@ export function TripsProvider({
             tripAccess(session),
             {
               seen: waiting?.base,
+              prepareTickets:
+                uploads &&
+                ((input) =>
+                  uploads.prepare(
+                    input,
+                    store,
+                    spareTickets(device, session.webId, session.storageUrl),
+                  )),
               keepUnsent: (confirmed, now) => {
                 if (!keeps.current) return false;
                 const after = addressed(now, session.storageUrl);
@@ -198,7 +217,7 @@ export function TripsProvider({
                 report();
                 stop.abort();
                 state?.dispose();
-                showKept(after, Date.now());
+                showKept(over(changes.read(), confirmed), Date.now());
                 return true;
               },
             },
@@ -241,7 +260,7 @@ export function TripsProvider({
       stop.abort();
       state?.dispose();
     };
-  }, [session, attempt, copyable, key, retry, changes, showKept, report]);
+  }, [session, attempt, copyable, key, retry, changes, showKept, report, uploads]);
   const following = useMemo(() => {
     if (!ready) return undefined;
     const { webId, storageUrl } = ready.session;
@@ -252,12 +271,14 @@ export function TripsProvider({
       ...createTripTickets({
         store: ready.store,
         copies,
+        uploads,
+        offline: saved,
         // Until the settings are known, copies are only read.
         keep: keep === true,
         spare: copyable && !saved ? spareTickets(device, webId, storageUrl) : undefined,
       }),
     };
-  }, [ready, copyable, keep]);
+  }, [ready, copyable, keep, uploads]);
   useEffect(() => {
     if (!following || !ready) return;
     // The copies are all there is while the pod can't be reached.
@@ -267,13 +288,14 @@ export function TripsProvider({
       if (!now.saving && !now.incomplete && !now.outdated) following.follow(now);
     };
     follow();
-    void following.tidy();
+    // A file might be uploaded while the booking that names it is still waiting.
+    if (!changes.read()) void following.tidy();
     const stop = ready.state.subscribe(follow);
     return () => {
       stop();
       following.copies?.close();
     };
-  }, [following, ready]);
+  }, [following, ready, changes]);
   // A trip that others may edit changes without this page doing it.
   const watched = useRef("");
   const editable = useCallback(

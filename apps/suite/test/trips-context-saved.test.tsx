@@ -545,3 +545,85 @@ it("tries again when a lost connection comes back without a browser offline even
   expect(text()).toBe("Faro live edit");
   expect(localStorage.getItem(changes)).toBeNull();
 });
+
+it("keeps a ticket with an offline booking through a reopen and retries a refused upload", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => vi.unstubAllGlobals());
+  const { IDBFactory } = createRequire(resolve("../../packages/solid-offline/package.json"))(
+    "fake-indexeddb",
+  ) as { IDBFactory: new () => IDBFactory };
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("Blob", NodeBlob);
+  const url = new URL("trips/tickets/pass.pdf", session.storageUrl).href;
+  const data = opened();
+  const upload = vi
+    .fn(async (file: Blob) => {
+      expect(await file.text()).toBe("%PDF-1.7 seat 12");
+      return { url, name: "Ticket" };
+    })
+    .mockRejectedValueOnce(new Error("No upload this time"));
+  data.store.addTicket = upload;
+  saved();
+  connection = "offline";
+  vi.mocked(openTrips)
+    .mockRejectedValueOnce(gone)
+    .mockRejectedValueOnce(gone)
+    .mockResolvedValue(data);
+  let page!: ReturnType<typeof useTrips>;
+  function Booking() {
+    page = useTrips();
+    return (
+      <button type="button" onClick={page.retry}>
+        Retry
+      </button>
+    );
+  }
+  const renderBooking = () =>
+    act(async () => {
+      chosen.settings = { ready: true, preferences: { offline: true } };
+      root.render(
+        <ConnectionContext value={context}>
+          <TripsProvider session={session} fallback={() => null}>
+            <Booking />
+          </TripsProvider>
+        </ConnectionContext>,
+      );
+    });
+  await renderBooking();
+  const ticket = await page.tickets!.add(
+    Object.assign(new NodeBlob(["%PDF-1.7 seat 12"]), {
+      name: "Window seat.pdf",
+    }) as unknown as File,
+  );
+  expect(ticket.name).toBe("Window seat");
+  await act(async () =>
+    page.state.editBooking(booking.id as string, {
+      kind: "FoodEstablishmentReservation",
+      title: "Tea",
+      tickets: [ticket],
+    }),
+  );
+  expect(page.tickets!.owns(ticket)).toBe(true);
+  expect(upload).not.toHaveBeenCalled();
+  const changes = tripChangesKey(session.webId, session.storageUrl);
+  expect(localStorage.getItem(changes)).toContain("Window seat");
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await renderBooking();
+  expect(page.reservations[0]?.tickets).toEqual([ticket]);
+  expect(await (await page.tickets!.open(ticket)).text()).toBe("%PDF-1.7 seat 12");
+  await setConnection("online");
+  await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  expect(data.store.updateReservation).not.toHaveBeenCalled();
+  expect(localStorage.getItem(changes)).toContain("Window seat");
+  await press("Retry");
+  await vi.waitFor(() =>
+    expect(data.store.updateReservation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: booking.id }),
+      expect.objectContaining({ title: "Tea", tickets: [{ name: "Window seat", url }] }),
+    ),
+  );
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(changes)).toBeNull();
+});

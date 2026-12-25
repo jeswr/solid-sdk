@@ -1,14 +1,23 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  TICKET_UPLOADS_PREFIX,
+  ticketsWait,
+  tripChangesKey,
+} from "../src/apps/trips/lib/data/offline-key";
+import {
   neededTickets,
+  pendingTicket,
   SPARE_FOR,
   SPARE_TICKETS_PREFIX,
   spareTickets,
   TICKET_COPIES_PREFIX,
+  TicketStorageError,
   ticketCopies,
+  ticketUploads,
 } from "../src/apps/trips/lib/data/tickets";
 import { createTripTickets } from "../src/apps/trips/state/trip-tickets";
 import { DEVICE_DATABASES } from "../src/lib/session/device-databases";
@@ -255,5 +264,102 @@ describe("the tickets of an account", () => {
     bare.follow(shown);
     bare.follow({ trips: [], reservations: [] });
     await bare.tidy();
+  });
+});
+
+describe("tickets added offline", () => {
+  const file = new File(["%PDF-1.7 seat"], " Aisle 1.pdf", { type: "text/html" });
+  it("validates bytes before keeping them and sends each file once, including after a retry", async () => {
+    const held = ticketUploads(ME, POD);
+    const spare = spareTickets(memory().storage, ME, POD);
+    const server = {
+      addTicket: vi.fn(async (blob: Blob) => {
+        expect(blob.type).toBe("application/pdf");
+        expect(await blob.text()).toBe("%PDF-1.7 seat");
+        return { url: B, name: "Ticket" };
+      }),
+      ownsTicket: (url: string) => url === B,
+    };
+    await held.tidy(() => new Set());
+    await expect(held.add(new File(["<html>"], "pass.pdf"))).rejects.toThrow();
+    const ticket = await held.add(file);
+    expect(pendingTicket(ticket)).toBe(true);
+    expect(ticket.name).toBe("Aisle 1");
+    expect(await (await held.open(ticket.url)).text()).toBe("%PDF-1.7 seat");
+    const old = { url: A, name: "Already there" };
+    const plain = { kind: "FlightReservation" as const, tickets: [old] };
+    expect(await held.prepare(plain, server, spare)).toBe(plain);
+    const withBoth = { ...plain, tickets: [old, ticket] };
+    const prepared = await held.prepare(withBoth, server, spare);
+    expect(prepared.tickets).toEqual([old, { url: B, name: "Aisle 1" }]);
+    held.close();
+    const later = ticketUploads(ME, POD);
+    expect(await later.prepare(withBoth, server, spare)).toEqual(prepared);
+    expect(server.addTicket).toHaveBeenCalledOnce();
+    expect(spare.due(Number.MAX_VALUE)).toContain(B);
+    await expect(
+      later.prepare(withBoth, { ...server, ownsTicket: () => false }, spare),
+    ).rejects.toThrow("Unexpected ticket location");
+    const other = ticketUploads("someone-else", POD);
+    await expect(other.open(ticket.url)).rejects.toThrow("no longer has");
+    other.close();
+    await later.tidy(() => new Set());
+    await later.tidy(() => new Set([ticket.url]), Number.MAX_VALUE);
+    expect((await later.open(ticket.url)).size).toBe(file.size);
+    await later.tidy(() => new Set(), Number.MAX_VALUE);
+    await expect(later.open(ticket.url)).rejects.toThrow();
+    later.close();
+    await later.tidy(() => new Set());
+    await expect(later.add(file)).rejects.toBeInstanceOf(TicketStorageError);
+  });
+  it("keeps waiting uploads when saved copies are cleared, counted with their booking", async () => {
+    const { items, storage } = memory();
+    vi.stubGlobal("localStorage", {
+      ...storage(),
+      key: (at: number) => [...items.keys()][at],
+      get length() {
+        return items.size;
+      },
+    });
+    const held = ticketUploads(ME, POD);
+    const pending = await held.add(file);
+    const name = (await names()).find((name) => name?.startsWith(TICKET_UPLOADS_PREFIX)) as string;
+    const entry = DEVICE_DATABASES.find(({ prefix }) => name.startsWith(prefix));
+    expect(entry?.read(name.slice(TICKET_UPLOADS_PREFIX.length))).toEqual({ webId: ME, item: POD });
+    expect(entry?.waits?.(ME)).toBe(false);
+    items.set(tripChangesKey("other", POD), JSON.stringify(pending));
+    items.set(tripChangesKey(ME, POD), "{}");
+    expect(ticketsWait(ME)).toBe(false);
+    items.set(tripChangesKey(ME, POD), JSON.stringify(pending));
+    expect(ticketsWait(ME)).toBe(true);
+    vi.stubGlobal("localStorage", undefined);
+    expect(ticketsWait(ME)).toBe(true);
+    held.close();
+  });
+  it("switches a dropped connection to a local file only when allowed", async () => {
+    const uploads = ticketUploads(ME, POD);
+    const down = vi.fn(async () => {
+      throw new TypeError("Not connected");
+    });
+    const store = {
+      ownsTicket: () => false,
+      addTicket: down,
+      readTicket: down,
+      removeUnusedTickets: down,
+    };
+    const live = createTripTickets({ uploads, store, keep: true }).tickets;
+    const local = await live.add(file);
+    expect(live.owns(local)).toBe(true);
+    expect(await (await live.open(local)).text()).toBe("%PDF-1.7 seat");
+    const off = createTripTickets({ uploads, store, keep: true, offline: true }).tickets;
+    expect(pendingTicket(await off.add(file))).toBe(true);
+    expect(down).toHaveBeenCalledOnce();
+    const disabled = createTripTickets({ uploads, store, keep: false, offline: true }).tickets;
+    expect(disabled.canWait).toBe(false);
+    await expect(disabled.add(file)).rejects.toThrow("Not connected");
+    await expect(createTripTickets({ store, keep: true }).tickets.add(file)).rejects.toThrow();
+    store.addTicket.mockRejectedValueOnce(new Error("Not private"));
+    await expect(live.add(file)).rejects.toThrow("Not private");
+    uploads.close();
   });
 });

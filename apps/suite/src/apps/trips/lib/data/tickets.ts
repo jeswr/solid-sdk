@@ -1,10 +1,20 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Tickets on this device: copies to open at the gate with no connection, and a list of those that
  * may no longer be on any booking. A ticket's file never changes, so a copy is never out of date.
  */
-import type { Trip, TripSnapshot } from "@jeswr/solid-trips";
+import {
+  type ReservationInput,
+  type TicketFile,
+  type Trip,
+  type TripSnapshot,
+  type TripsStore,
+  ticketBlob,
+  ticketName,
+} from "@jeswr/solid-trips";
 import { localDay } from "../when";
+import { PENDING_TICKET, TICKET_UPLOADS_PREFIX } from "./offline-key";
 
 /** `<prefix>[webId, storageUrl]`. Listed in `lib/session/device-databases.ts`. */
 export const TICKET_COPIES_PREFIX = "suite.trips.tickets:";
@@ -27,8 +37,7 @@ interface Copy {
   bytes: ArrayBuffer;
   type: string;
 }
-export function ticketCopies(webId: string, storageUrl: string): TicketCopies {
-  const name = `${TICKET_COPIES_PREFIX}${JSON.stringify([webId, storageUrl])}`;
+function files(name: string) {
   let connection: Promise<IDBDatabase> | undefined;
   /** Closed, or the copies were deleted at sign-out, which nothing here may undo. */
   let over = false;
@@ -64,25 +73,8 @@ export function ticketCopies(webId: string, storageUrl: string): TicketCopies {
     });
   };
   return {
-    async get(url) {
-      const copy = await run<Copy | undefined>("readonly", (store) => store.get(url));
-      return copy && new Blob([copy.bytes], { type: copy.type });
-    },
-    async keep(urls, read) {
-      const kept = new Set(await run("readonly", (store) => store.getAllKeys()));
-      for (const url of kept)
-        if (!urls.includes(String(url))) await run("readwrite", (store) => store.delete(url));
-      for (const url of new Set(urls)) {
-        if (kept.has(url) || over) continue;
-        try {
-          const file = await read(url);
-          const copy: Copy = { bytes: await file.arrayBuffer(), type: file.type };
-          await run("readwrite", (store) => store.put(copy, url));
-        } catch {
-          // The next time Trips opens, it is tried again.
-        }
-      }
-    },
+    run,
+    closed: () => over,
     async forget() {
       over = true;
       (await connection)?.close();
@@ -97,6 +89,33 @@ export function ticketCopies(webId: string, storageUrl: string): TicketCopies {
         (db) => db.close(),
         () => {},
       );
+    },
+  };
+}
+export function ticketCopies(webId: string, storageUrl: string): TicketCopies {
+  const name = `${TICKET_COPIES_PREFIX}${JSON.stringify([webId, storageUrl])}`;
+  const { run, close, forget, closed } = files(name);
+  return {
+    close,
+    forget,
+    async get(url) {
+      const copy = await run<Copy | undefined>("readonly", (store) => store.get(url));
+      return copy && new Blob([copy.bytes], { type: copy.type });
+    },
+    async keep(urls, read) {
+      const kept = new Set(await run("readonly", (store) => store.getAllKeys()));
+      for (const url of kept)
+        if (!urls.includes(String(url))) await run("readwrite", (store) => store.delete(url));
+      for (const url of new Set(urls)) {
+        if (kept.has(url) || closed()) continue;
+        try {
+          const file = await read(url);
+          const copy: Copy = { bytes: await file.arrayBuffer(), type: file.type };
+          await run("readwrite", (store) => store.put(copy, url));
+        } catch {
+          // The next time Trips opens, it is tried again.
+        }
+      }
     },
   };
 }
@@ -154,3 +173,76 @@ export function spareTickets(storage: Store, webId: string, storageUrl: string) 
     },
   };
 }
+
+export const pendingTicket = (ticket: TicketFile) => ticket.url.startsWith(PENDING_TICKET);
+export class TicketStorageError extends Error {}
+/**
+ * Local addresses belong to this account's database only. Resolve them before writing a
+ * booking. A retry can reuse an already uploaded file even after a refused booking save.
+ */
+export function ticketUploads(webId: string, storageUrl: string) {
+  const name = `${TICKET_UPLOADS_PREFIX}${JSON.stringify([webId, storageUrl])}`;
+  const { run, close } = files(name);
+  interface Upload extends Copy {
+    uploaded?: string;
+  }
+  const get = async (url: string) => {
+    const found = await run<Upload | undefined>("readonly", (store) => store.get(url));
+    if (!found) throw new TicketStorageError("This device no longer has the file");
+    return found;
+  };
+  const put = async (url: string, record: Upload) => {
+    if (!(await run("readwrite", (store) => store.put(record, url))))
+      throw new TicketStorageError();
+  };
+  const blob = ({ bytes, type }: Copy) => new Blob([bytes], { type });
+  return {
+    close,
+    async add(file: File): Promise<TicketFile> {
+      const checked = await ticketBlob(file);
+      const url = `${PENDING_TICKET}${Date.now()}:${crypto.randomUUID()}`;
+      try {
+        await put(url, { bytes: await checked.arrayBuffer(), type: checked.type });
+      } catch {
+        throw new TicketStorageError("This device couldn't keep your file");
+      }
+      return { url, name: ticketName(file.name) };
+    },
+    async open(url: string) {
+      return ticketBlob(blob(await get(url)));
+    },
+    async prepare(
+      input: ReservationInput,
+      store: Pick<TripsStore, "addTicket" | "ownsTicket">,
+      spare: ReturnType<typeof spareTickets>,
+    ): Promise<ReservationInput> {
+      if (!input.tickets?.some(pendingTicket)) return input;
+      const tickets: TicketFile[] = [];
+      for (const ticket of input.tickets) {
+        if (!pendingTicket(ticket)) {
+          tickets.push(ticket);
+          continue;
+        }
+        const copy = await get(ticket.url);
+        const url = copy.uploaded ?? (await store.addTicket(blob(copy))).url;
+        if (!store.ownsTicket(url)) throw new TicketStorageError("Unexpected ticket location");
+        spare.note([url], Date.now());
+        if (!copy.uploaded) await put(ticket.url, { ...copy, uploaded: url });
+        tickets.push({ ...ticket, url });
+      }
+      return { ...input, tickets };
+    },
+    /** Keep pending and recently attached files across an undo, a retry or another open tab. */
+    async tidy(waiting: () => ReadonlySet<string>, at = Date.now()) {
+      if (!(await indexedDB.databases()).some((db) => db.name === name)) return;
+      const keys = await run("readonly", (store) => store.getAllKeys());
+      for (const key of keys ?? []) {
+        const url = String(key);
+        const since = Number(url.split(":")[1]);
+        if (at - since >= SPARE_FOR && !waiting().has(url))
+          await run("readwrite", (store) => store.delete(key));
+      }
+    },
+  };
+}
+export type TicketUploads = ReturnType<typeof ticketUploads>;

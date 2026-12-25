@@ -161,6 +161,7 @@ export function createTripsState(
   {
     seen,
     keepUnsent,
+    prepareTickets,
   }: {
     /** What was on screen before: a form open on a record that differs now is not saved over it. */
     seen?: Pick<TripSnapshot, "trips" | "reservations"> | undefined;
@@ -169,6 +170,8 @@ export function createTripsState(
      * can't be reached. True if they were kept, and then nothing more is sent from here.
      */
     keepUnsent?: ((confirmed: TripSnapshot, now: TripSnapshot) => boolean) | undefined;
+    /** Resolve files added offline before any reservation is written to the pod. */
+    prepareTickets?: ((input: ReservationInput) => Promise<ReservationInput>) | undefined;
   } = {},
 ) {
   let confirmed = initial;
@@ -487,15 +490,18 @@ export function createTripsState(
   ): Promise<TripSnapshot> {
     const added: Reservation[] = [];
     try {
-      for (const item of create)
+      for (const item of create) {
+        const input = bookingInput(item);
+        const ready = prepareTickets ? await prepareTickets(input) : input;
         added.push(
           await (item.id.startsWith("pending:")
-            ? store.addReservation(bookingInput(item))
+            ? store.addReservation(ready)
             : exact
-              ? store.addReservation(bookingInput(item), item.id, { exact })
+              ? store.addReservation(ready, item.id, { exact })
               : // One that was deleted goes back where it was.
-                store.addReservation(bookingInput(item), item.id)),
+                store.addReservation(ready, item.id)),
         );
+      }
       const saved = await store.saveTrip(onto(trip, [...link, ...added]));
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
       for (const { id } of added) addedHere.set(id, saved.id);
@@ -1021,7 +1027,10 @@ export function createTripsState(
         if (!current) throw missing(reservationId, "Booking no longer exists");
         if (expected !== undefined && expected !== versionOf(reservationId))
           throw new ChangedSinceOpenedError();
-        const written = await store.updateReservation(current, input);
+        const written = await store.updateReservation(
+          current,
+          prepareTickets ? await prepareTickets(input) : input,
+        );
         wrote(reservationId, ["booking"], at);
         return {
           ...snapshot,

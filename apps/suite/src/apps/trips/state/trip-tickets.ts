@@ -1,14 +1,20 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** The tickets of one account while Trips is open: adding, opening and tidying up after them. */
 import type { TicketFile, TripSnapshot, TripsStore } from "@jeswr/solid-trips";
+import { unreachable } from "../lib/data/saved";
 import {
   namedTickets,
   neededTickets,
+  pendingTicket,
   type spareTickets,
   type TicketCopies,
+  type TicketUploads,
 } from "../lib/data/tickets";
 
 export interface TripTickets {
+  /** A new file can be kept here until the booking reaches the pod. */
+  canWait?: boolean;
   add(file: File): Promise<TicketFile>;
   /** The file, from this device if it is here. */
   open(ticket: TicketFile): Promise<Blob>;
@@ -20,26 +26,45 @@ interface Parts {
   store: Pick<TripsStore, "addTicket" | "readTicket" | "removeUnusedTickets" | "ownsTicket">;
   /** Absent where nothing is kept on this device. */
   copies?: TicketCopies | undefined;
+  uploads?: TicketUploads | undefined;
+  offline?: boolean;
   /** Whether new copies are made. */
   keep: boolean;
   /** Absent where no file is deleted, as while saved trips are shown. */
   spare?: ReturnType<typeof spareTickets> | undefined;
   now?: () => Date;
 }
-export function createTripTickets({ store, copies, keep, spare, now = () => new Date() }: Parts) {
+export function createTripTickets({
+  store,
+  copies,
+  keep,
+  spare,
+  uploads,
+  offline,
+  now = () => new Date(),
+}: Parts) {
   let named = new Set<string>();
   let last: Shown | undefined;
   let keeping = Promise.resolve();
   const read = (url: string) => store.readTicket(url);
   const tickets: TripTickets = {
-    owns: ({ url }) => store.ownsTicket(url),
+    canWait: !!uploads && keep,
+    owns: (ticket) => (!!uploads && pendingTicket(ticket)) || store.ownsTicket(ticket.url),
     async add(file) {
-      const ticket = await store.addTicket(file);
-      // Until a booking with it is saved, nothing names it.
-      spare?.note([ticket.url], now().getTime());
-      return ticket;
+      if (offline && uploads && keep) return uploads.add(file);
+      try {
+        const ticket = await store.addTicket(file);
+        // Until a booking with it is saved, nothing names it.
+        spare?.note([ticket.url], now().getTime());
+        return ticket;
+      } catch (cause) {
+        if (uploads && keep && unreachable(cause)) return uploads.add(file);
+        throw cause;
+      }
     },
-    async open({ url }) {
+    async open(ticket) {
+      const { url } = ticket;
+      if (uploads && pendingTicket(ticket)) return uploads.open(url);
       const copy = await copies?.get(url).catch(() => undefined);
       return copy ?? read(url);
     },

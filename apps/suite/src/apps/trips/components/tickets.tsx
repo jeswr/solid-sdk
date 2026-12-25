@@ -28,18 +28,21 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useAccountEpoch } from "@/lib/native/account-epoch";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
+import { pendingTicket, TicketStorageError } from "../lib/data/tickets";
 import { useTrips } from "../state/trips-context";
 
 const reasonFor = (cause: unknown, name: string) =>
-  cause instanceof TicketFileError
-    ? cause.reason === "type"
-      ? `“${name}” can't be added. A ticket is a PDF or a PNG, JPEG or WebP picture.`
-      : `“${name}” can't be added because it is empty or larger than 20 MB.`
-    : cause instanceof TripsPrivacyError
-      ? `“${name}” wasn't added because your tickets folder is shared, or that couldn't be checked. Look at the sharing of trips/tickets in Drive, then try again.`
-      : `“${name}” couldn't be added. Check your connection, then try again.`;
+  cause instanceof TicketStorageError
+    ? `“${name}” couldn't be kept on this device. Check its free space and try again.`
+    : cause instanceof TicketFileError
+      ? cause.reason === "type"
+        ? `“${name}” can't be added. A ticket is a PDF or a PNG, JPEG or WebP picture.`
+        : `“${name}” can't be added because it is empty or larger than 20 MB.`
+      : cause instanceof TripsPrivacyError
+        ? `“${name}” wasn't added because your tickets folder is shared, or that couldn't be checked. Look at the sharing of trips/tickets in Drive, then try again.`
+        : `“${name}” couldn't be added. Check your connection, then try again.`;
 
-/** Tickets in a booking's form. A file is in the pod as soon as it is listed here. */
+/** A file held on this device waits for the booking to be saved. */
 export function TicketField({
   tickets,
   onChange,
@@ -120,11 +123,16 @@ export function TicketField({
         variant="outline"
         size="sm"
         aria-disabled={!!adding || undefined}
-        disabled={connection.disabled || room <= 0}
+        disabled={(connection.disabled && !files.canWait) || room <= 0}
         onClick={() => !adding && chooseFiles(input.current, { maxBytes: MAX_TICKET_BYTES })}
       >
         Add a ticket
       </Button>
+      {tickets.some(pendingTicket) && (
+        <p role="status" className="tr-hint">
+          On this device. Save the booking to send the ticket when you’re online.
+        </p>
+      )}
       {adding && (
         <p role="status" className="tr-hint">
           Adding {adding}…

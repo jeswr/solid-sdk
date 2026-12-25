@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
@@ -9,6 +10,7 @@ import {
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
+import { TICKET_UPLOADS_PREFIX, ticketsWait } from "@/apps/trips/lib/data/offline-key";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -65,6 +67,14 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  // Pending tickets are part of the unsaved booking already counted in Trips.
+  {
+    prefix: TICKET_UPLOADS_PREFIX,
+    holds: "document",
+    as: "copy",
+    waits: ticketsWait,
+    read: webIdFirst,
+  },
   // Tickets of coming trips, to open without a connection.
   { prefix: "suite.trips.tickets:", holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import {
@@ -10,6 +11,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TicketButton, TicketField } from "../src/apps/trips/components/tickets";
+import { TicketStorageError } from "../src/apps/trips/lib/data/tickets";
 
 const tickets = {
   add: vi.fn(),
@@ -78,6 +80,7 @@ it("says why a file wasn't added", async () => {
     [new TicketFileError("size"), "larger than 20 MB"],
     [new TripsPrivacyError("", "shared"), "folder is shared"],
     [new TypeError("no connection"), "Check your connection"],
+    [new TicketStorageError(), "free space"],
   ] as const) {
     tickets.add.mockRejectedValueOnce(cause);
     choose(new File(["x"], "Seat.pdf"));
@@ -116,4 +119,13 @@ it("offers several in a menu, and none that Trips doesn't keep", () => {
   expect(screen.getByRole("button", { name: "2 tickets for To Lisbon" })).toBeTruthy();
   rerender(<TicketButton item={booking(elsewhere)} />);
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("says that an offline ticket still needs its booking to be saved", async () => {
+  tickets.add.mockResolvedValueOnce({ url: "pending-ticket:seat", name: "Seat" });
+  render(<Form />);
+  choose(new File(["%PDF-1.7"], "Seat.pdf"));
+  expect(await screen.findByText(/On this device. Save the booking/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove Seat" }));
+  expect(screen.queryByText(/On this device. Save the booking/)).toBeNull();
 });
