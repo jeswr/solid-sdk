@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
 .ev-page,
 .ev-public {
   max-width: 1120px;
@@ -454,6 +455,17 @@
   display: grid;
   gap: var(--space-4);
 }
+/* A description brought over from Mail can contain a single very long address. The dialog
+ * and its form must size their tracks to the available width, including the sticky actions. */
+.ev-dialog.ev-form-dialog,
+.ev-form {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.ev-form textarea {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ev-rsvp label,
 .ev-form label {
   margin-bottom: var(--space-1);
@@ -696,6 +708,7 @@
 }
 .ev-dates-one {
   position: relative;
+  scroll-margin-inline: var(--space-1);
   display: grid;
   flex: none;
   align-content: center;

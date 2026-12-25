@@ -79,6 +79,14 @@ export function EventDates({
                 name={`${id}-date`}
                 value={date.day}
                 checked={date.day === day}
+                // The radio is a single hidden pixel. Reveal its whole label for arrow keys
+                // and when More dates moves the keyboard into the newly displayed dates.
+                onFocus={(event) =>
+                  event.currentTarget.parentElement?.scrollIntoView?.({
+                    block: "nearest",
+                    inline: "nearest",
+                  })
+                }
                 onChange={() => onPick(date.day)}
               />
               {date.skipped ? <s>{when}</s> : <span>{when}</span>}

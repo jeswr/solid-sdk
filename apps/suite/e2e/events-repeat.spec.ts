@@ -1,0 +1,327 @@
+// AUTHORED-BY Codex GPT-6
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { EVENT_STATUS, entities, RSVP_RESPONSE, type RsvpData } from "@jeswr/solid-events";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
+
+test.use({ locale: "en-GB", timezoneId: "Europe/London", actionTimeout: 20_000 });
+test.setTimeout(150_000);
+
+const dates = (page: Page) => page.getByRole("radiogroup", { name: "Dates" });
+const day = (page: Page, index: number) => dates(page).getByRole("radio").nth(index);
+const button = (where: Page | Locator, name: string) =>
+  where.getByRole("button", { name, exact: true });
+const saved = (page: Page) => expect(page.getByText("Saving…", { exact: true })).toHaveCount(0);
+
+/** The radio is visually hidden. Its entire label, including the focus outline, must be visible. */
+async function visibleDay(page: Page, index: number) {
+  await expect(day(page, index)).toBeFocused();
+  await expect(dates(page).locator("label").nth(index)).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()?.width as number,
+  );
+}
+
+async function accessible(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState !== "running" ||
+          animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY,
+      ),
+  );
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+}
+
+test.describe("hosting a series", () => {
+  test.beforeEach(({ page }) => seedDemoSession(page));
+
+  test("a long address from Mail fits in New event, with the description and actions intact", async ({
+    page,
+  }) => {
+    const description = `From the email\nhttps://suite.example/mail/t/${"bWFpbGJveA".repeat(40)}`;
+    const name = "Choir rehearsal";
+    await page.goto(`/events?${new URLSearchParams({ new: "1", name, description })}`);
+    const form = page.getByRole("dialog", { name: "New event" });
+    await expect(form.getByLabel(/^Description/)).toHaveValue(description, { timeout: 60_000 });
+    expect(
+      await form.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    for (const field of [
+      form.getByLabel("Start time", { exact: true }),
+      form.getByLabel("End time", { exact: true }),
+      button(form, "Cancel"),
+      button(form, "Save draft"),
+      button(form, "Publish"),
+    ]) {
+      await field.focus();
+      await expect(field).toBeInViewport({ ratio: 1 });
+      expect(await form.evaluate((dialog) => dialog.scrollLeft)).toBe(0);
+    }
+    await button(form, "Save draft").press("Enter");
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+    await saved(page);
+    await page.reload();
+    await expect(page.getByText(description, { exact: true })).toBeVisible();
+  });
+
+  test("Custom keeps its weekday and count, and the keyboard reaches dates beyond the first eight", async ({
+    page,
+  }) => {
+    const name = "Studio mornings";
+    await page.goto("/events");
+    await button(page, "New event").click({ timeout: 60_000 });
+    const form = page.getByRole("dialog", { name: "New event" });
+    await form.getByLabel("Name", { exact: true }).fill(name);
+    await form.getByLabel("Start date", { exact: true }).fill("2030-01-08");
+    await form.getByLabel("Start time", { exact: true }).fill("10:30");
+    await form.getByLabel("Repeats", { exact: true }).selectOption({ label: "Custom…" });
+    await form.getByLabel("Every how many").fill("2");
+    await form.getByLabel("Days, weeks or months").selectOption("month");
+    await form.getByLabel("On", { exact: true }).selectOption({ label: "the second Tuesday" });
+    await form.getByLabel("Ends repeating").selectOption("count");
+    // Neither a valid rule nor its defaults can recover an unfinished schedule.
+    await form.getByLabel(/^Number of dates/).fill("");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await button(page, "New event").click();
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue(name);
+    await expect(form.getByLabel("Every how many")).toHaveValue("2");
+    await expect(form.getByLabel("Days, weeks or months")).toHaveValue("month");
+    await expect(form.getByLabel("On", { exact: true })).toHaveValue("weekday");
+    await expect(form.getByLabel("Ends repeating")).toHaveValue("count");
+    await expect(form.getByLabel(/^Number of dates/)).toHaveValue("");
+    await form.getByLabel(/^Number of dates/).fill("12");
+    await form.getByLabel(/^Anyone with the link/).check();
+    await accessible(page);
+    await button(form, "Publish").click();
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+    await saved(page);
+    const summary = page.getByText("Every 2 months on the second Tuesday, 12 dates in all");
+    await expect(summary).toBeVisible();
+    await page.reload();
+    await expect(summary).toBeVisible();
+    await expect(dates(page).getByRole("radio")).toHaveCount(8);
+    await day(page, 0).focus();
+    for (let i = 1; i <= 7; i++) {
+      await page.keyboard.press("ArrowRight");
+      await expect(day(page, i)).toBeChecked();
+      await visibleDay(page, i);
+    }
+    await page.keyboard.press("Tab");
+    await expect(button(dates(page), "More dates")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dates(page).getByRole("radio")).toHaveCount(12);
+    await visibleDay(page, 8);
+    await page.keyboard.press("Space");
+    await expect(day(page, 8)).toBeChecked();
+    await expect(day(page, 8)).toHaveValue("2031-05-13");
+    await expect(
+      page.locator("time").filter({ hasText: "Tuesday 13 May 2031, 10:30" }),
+    ).toBeVisible();
+    await button(page, "Edit").click();
+    const edit = page.getByRole("dialog", { name: "Edit event" });
+    await expect(edit.getByLabel("Repeats", { exact: true })).toHaveValue("custom");
+    await expect(edit.getByLabel(/^Number of dates/)).toHaveValue("12");
+    await edit.getByLabel("Place", { exact: true }).fill("Studio 3");
+    await button(edit, "Save changes").click();
+    await expect(page.getByText("Studio 3", { exact: true })).toBeVisible();
+    await saved(page);
+    await expect(summary).toBeVisible();
+    await accessible(page);
+  });
+
+  test("a host sees each date's replies and can call off just one date or bring it back", async ({
+    page,
+  }) => {
+    const title = "Board games night";
+    await page.goto("/events");
+    await page.getByRole("article", { name: title }).getByRole("link").click({ timeout: 60_000 });
+    const replies = page.getByRole("region", { name: /^Replies for / });
+    await expect(replies).toContainText("At my sister's this time.");
+    await day(page, 0).press("ArrowRight");
+    await expect(day(page, 1)).toBeChecked();
+    await expect(replies).not.toContainText("At my sister's this time.");
+    await expect(replies).toContainText("I'll bring Harbour Lines.");
+    await button(page, "Call off this date").click();
+    const question = page.getByRole("alertdialog");
+    await expect(question).toHaveAccessibleName(/^Call off Tuesday/);
+    await button(question, "Call it off").click();
+    const prompt = page.getByRole("region", { name: "Tell your guests?" });
+    await expect(prompt).toContainText(/Tuesday .* is called off\./);
+    await expect(prompt).not.toContainText("You changed the time");
+    await expect(button(prompt, "Tell 3 guests")).toBeVisible();
+    await button(prompt, "Not now").click();
+    await page.reload();
+    await expect(day(page, 1)).toHaveAccessibleName(/Called off/);
+    await expect(day(page, 0)).toBeChecked();
+    await day(page, 0).press("ArrowRight");
+    await button(page, "Bring it back").click();
+    await expect(prompt).toContainText(/Tuesday .* is on again\./);
+    await button(prompt, "Not now").click();
+    await page.reload();
+    await expect(day(page, 1)).toHaveAccessibleName(/Tue .*19:00/);
+    await expect(day(page, 1)).not.toHaveAccessibleName(/Called off/);
+  });
+});
+
+test("Calendar opens the picked meeting, keeps the series and leaves out a called-off date", async ({
+  page,
+}) => {
+  await seedDemoSession(page, { story: true });
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00:00Z"));
+  const title = "Board games night";
+  const games = page.getByRole("button", { name: /^Board games night,/ });
+  const details = page.locator(".cal-details");
+  await page.goto("/events");
+  await expect(page.getByRole("article", { name: title })).toBeVisible({ timeout: 60_000 });
+  // It started in September. The hosted layer shows the next meeting without a second copy.
+  await page.goto("/calendar/week?d=2027-01-12");
+  await expect(games).toHaveCount(1, { timeout: 30_000 });
+  await games.click();
+  await expect(details).toContainText("You're hosting");
+  await details.getByRole("link", { name: "Open in Events", exact: true }).click();
+  await expect(day(page, 0)).toHaveValue("2027-01-12");
+  await day(page, 0).press("ArrowRight");
+  await expect(day(page, 1)).toHaveValue("2027-02-09");
+  await button(page, "Call off this date").click();
+  await button(page.getByRole("alertdialog"), "Call it off").click();
+  await button(page.getByRole("region", { name: "Tell your guests?" }), "Not now").click();
+  await day(page, 1).press("ArrowRight");
+  await expect(day(page, 2)).toBeChecked();
+  await expect(day(page, 2)).toHaveValue("2027-03-09");
+  await button(page, "Add to calendar").click();
+  await button(page, "Add event").click();
+  await expect(page.getByText(/^Added to /).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "Add to calendar").click();
+  await button(page, "Add event").click();
+  await expect(page.getByText(/^Already in /).first()).toBeVisible();
+  await page.getByRole("link", { name: "Open in Calendar" }).click();
+  await expect(page).toHaveURL(/\/calendar\/week\?d=2027-03-09&event=.+&at=/);
+  await expect(details).toContainText("9 March 2027");
+  await expect(details).toContainText("Monthly on the second Tue");
+  await page.reload();
+  await expect(details).toContainText("9 March 2027");
+  // On phones Details is a modal. Its background is hidden from the accessibility tree.
+  await button(details, "Close event details").click();
+  await expect(details).toHaveCount(0);
+  await expect(games).toHaveCount(1);
+  await page.goto("/calendar/week?d=2027-02-09");
+  await expect(page.getByText(/events loaded/)).toBeAttached({ timeout: 30_000 });
+  await expect(games).toHaveCount(0);
+  await page.goto("/calendar/week?d=2027-01-12");
+  await expect(games).toHaveCount(1);
+});
+
+test("a guest downloads the series, replies to every date and changes just one", async ({
+  page,
+}) => {
+  const pod = "https://garden.example/";
+  const url = `${pod}events/walk/index.ttl`;
+  const body = await entities.Event.serialize(url, {
+    name: "Thursday walk",
+    organizer: `${pod}profile/card#me`,
+    startDate: new Date("2030-03-21T18:00:00Z"),
+    endDate: new Date("2030-03-21T19:00:00Z"),
+    timeZone: "Europe/London",
+    repeats: "FREQ=WEEKLY;COUNT=4",
+    skippedDates: [new Date("2030-04-04")],
+    eventStatus: EVENT_STATUS.scheduled,
+    visibility: "link",
+    publication: "published",
+    guestListVisible: false,
+    created: new Date("2030-01-01"),
+    modified: new Date("2030-01-01"),
+  });
+  const replies: RsvpData[] = [];
+  let fail = false;
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*",
+    "access-control-expose-headers": "*",
+  };
+  await page.route(`${pod}**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (request.method() === "POST") {
+      if (fail) return route.fulfill({ status: 503, headers });
+      const location = new URL(request.headers().slug as string, request.url()).href;
+      const data = await parseRdf(request.postData() as string, "text/turtle", {
+        baseIRI: location,
+      });
+      const reply = entities.Rsvp.parse(location, data);
+      if (reply) replies.push(reply);
+      return route.fulfill({ status: 201, headers: { ...headers, location } });
+    }
+    if (request.url() !== url) return route.fulfill({ status: 404, headers });
+    return route.fulfill({
+      headers: { ...headers, "content-type": "text/turtle", etag: '"one"' },
+      body,
+    });
+  });
+  await page.goto(`/events/view?event=${encodeURIComponent(url)}`);
+  await expect(page.getByRole("heading", { name: "Thursday walk" })).toBeVisible({
+    timeout: 60_000,
+  });
+  const file = page.waitForEvent("download");
+  await button(page, "Add to calendar").click();
+  const calendar = await readFile(await (await file).path(), "utf8");
+  expect(calendar).toContain("RRULE:FREQ=WEEKLY;COUNT=4");
+  expect(calendar).toContain('EXDATE;TZID="Europe/London":20300404T180000');
+  await expect(page.getByLabel("Every date", { exact: true })).toBeChecked();
+  const note = page.getByLabel("Note for the host (optional)");
+  await page.getByLabel("Your name", { exact: true }).fill("Lou Lake");
+  await note.fill("Bringing the map");
+  await button(page, "Send reply").click();
+  const answered = (answer: string) =>
+    page.getByRole("heading", { name: `You replied: ${answer}` });
+  await expect(answered("Going")).toBeVisible();
+  expect(replies[0]?.onDate).toBeUndefined();
+  await day(page, 0).press("ArrowRight");
+  await page.getByLabel(/^Only Thursday 28 March/).check();
+  await button(page, "Maybe").click();
+  await note.fill("Waiting for a lift");
+  await day(page, 1).press("ArrowRight");
+  await expect(page.getByRole("heading", { name: /4 April .*called off/ })).toBeVisible();
+  await expect(button(page, "Update reply")).toHaveCount(0);
+  await day(page, 2).press("ArrowLeft");
+  await expect(note).toHaveValue("Waiting for a lift");
+  fail = true;
+  await button(page, "Update reply").click();
+  await expect(page.getByText(/Couldn't send your reply/).first()).toBeVisible();
+  await expect(answered("Going")).toBeVisible();
+  await expect(note).toHaveValue("Waiting for a lift");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(answered("Going")).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await expect(note).toHaveValue("Waiting for a lift");
+  await expect(page.getByLabel(/^Only Thursday 28 March/)).toBeChecked();
+  await expect(button(page, "Maybe")).toHaveAttribute("aria-pressed", "true");
+  expect(replies).toHaveLength(1);
+  await button(page, "Update reply").click();
+  await expect(page.getByText(/Couldn't send your reply/).first()).toBeVisible();
+  fail = false;
+  await button(page, "Update reply").click();
+  await expect(answered("Maybe")).toBeVisible();
+  await expect(page.getByText(/Couldn't send your reply/)).toHaveCount(0);
+  expect(replies).toMatchObject([
+    { response: RSVP_RESPONSE.yes, comment: "Bringing the map" },
+    {
+      response: RSVP_RESPONSE.maybe,
+      onDate: new Date("2030-03-28"),
+      comment: "Waiting for a lift",
+    },
+  ]);
+  await page.reload();
+  await expect(answered("Going")).toBeVisible();
+  await day(page, 0).press("ArrowRight");
+  await expect(answered("Maybe")).toBeVisible();
+  await expect(note).toHaveValue("Waiting for a lift");
+  await accessible(page);
+});
