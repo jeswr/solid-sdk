@@ -140,6 +140,35 @@ describe("Tasks refresh isolation and project creation retry", () => {
     expect(load?.refreshing).toBeFalsy();
   });
 
+  it("waits for a save that is still going on when the overtaken read ends", async () => {
+    const { cache, store, inbox } = await frameCache();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Missing Home");
+    let answer!: (tasks: []) => void;
+    let save!: () => void;
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const create = store.createTask.bind(store);
+    const creating = vi.spyOn(store, "createTask").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        save = resolve;
+      });
+      return create(...args);
+    });
+    void cache.loadTasks(home, true);
+    const settled = cache.settleTasks(home);
+    const saving = cache.createTask(inbox, { title: "Slow save" });
+    await vi.waitFor(() => expect(creating).toHaveBeenCalled());
+    answer([]);
+    await new Promise((resolve) => setTimeout(resolve));
+    save();
+    await Promise.all([settled, saving]);
+    expect(cache.getSnapshot().tasks[home.url]).toMatchObject({ status: "ready", items: [] });
+  });
+
   it("does not wait for the tasks of a project that cannot be read", async () => {
     const { cache, store, inbox } = await frameCache();
     vi.spyOn(store, "listTasks").mockRejectedValue(new ModelError(403, inbox.url));
