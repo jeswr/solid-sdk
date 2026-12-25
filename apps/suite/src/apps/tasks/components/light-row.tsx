@@ -1,13 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type CSSProperties, memo } from "react";
 import { encodeRef } from "@/lib/refs";
-import { formatDue, isOverdue, rowName } from "../lib/format/due";
+import { isOverdue } from "../lib/format/due";
+import { rowName } from "../lib/format/row-name";
 import { firstLine } from "../lib/views/first-line";
 import type { TaskView } from "../lib/views/types";
 import { useNow } from "../state/clock";
+import { TaskLink } from "./task-link";
+import { DueText, PriorityTag } from "./task-signs";
 
 /** A row far from view: enough to find, link and select it, at the height of the full row. */
 export const LightRow = memo(function LightRow({
@@ -30,12 +32,12 @@ export const LightRow = memo(function LightRow({
     <tr
       ref={watch}
       className="tsk-row"
-      aria-label={rowName(task, now)}
       data-tsk-row={task.url}
       data-task-url={task.url}
       data-depth={depth}
       data-closed={task.state === "closed" || undefined}
       style={{ "--tsk-depth": depth } as CSSProperties}
+      aria-label={rowName(task, now)}
       aria-selected={selected}
       tabIndex={tabIndex}
     >
@@ -43,20 +45,26 @@ export const LightRow = memo(function LightRow({
         <span className="tsk-check-target" />
       </td>
       <td className="tsk-row-body">
-        <Link
+        <TaskLink
           className="tsk-task-title"
           tabIndex={-1}
           prefetch={false}
           href={`${pathname}?task=${encodeRef(task.url)}`}
         >
           {task.title}
-        </Link>
+        </TaskLink>
         {note && <p className="tsk-row-note">{note}</p>}
-        {(task.due || task.allDay) && (
+        {(task.due || task.allDay || task.priority < 4) && (
           <div className="tsk-meta">
-            <span className="tsk-due" data-overdue={isOverdue(task, now) || undefined}>
-              {formatDue(task, now)}
-            </span>
+            {(task.due || task.allDay) && (
+              <span
+                className="tsk-due"
+                data-overdue={(task.state === "open" && isOverdue(task, now)) || undefined}
+              >
+                <DueText task={task} now={now} />
+              </span>
+            )}
+            <PriorityTag priority={task.priority} />
           </div>
         )}
       </td>

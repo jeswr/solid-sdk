@@ -98,3 +98,23 @@ taken from that copy or from memory instead of being fetched again (`TaskStore.l
 Local storage holds only changes that are not yet sent. Both copies go at sign-out
 (`state/offline-cache-key.ts`). `TasksCache.loadEveryProject` reads four projects at a time, so
 Today and Upcoming fill in as projects arrive.
+
+# What draws again after a change
+
+`useTasks` draws its component again at every change to any task. Anything there can be dozens
+or thousands of (a row, a board card, a project in the sidebar) reads its own part instead, with
+`useTaskData((tasks) => …)` in `state/task-data.ts`, and takes actions from `useTasksNow()`, a
+function that returns the current tasks and never draws anything. A component whose dialogs are
+usually closed reads tasks inside the dialog, not beside it.
+
+# Changes made elsewhere
+
+A shared project listens for changes in the pod and, because a listener can go quiet, also asks
+every 8 seconds while the page is visible. An edit made offline is held until it can be sent; if
+someone else changed the same part, a dialog shows both and asks.
+
+# Keys and Undo
+
+Tab leaves the list. `Ctrl+]` and `Ctrl+[` (or `Alt+Shift+→` and `Alt+Shift+←`) nest a task and
+bring it out. Every move between projects or sections, by drag, menu or details, can be undone
+from its message; `state/undo-move.ts` puts the task back in its old project, section and place.
