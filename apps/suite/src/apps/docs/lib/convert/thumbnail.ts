@@ -2,6 +2,14 @@
 import { sanitiseImport } from "./sanitise";
 
 export const THUMBNAIL_CHARACTERS = 400;
+/** A few lines have no room for notes, and their numbers would run into the words. */
+function withoutFootnotes(body: string): string {
+  if (!body.includes('role="doc-noteref"')) return body;
+  const page = new DOMParser().parseFromString(body, "text/html").body;
+  for (const part of page.querySelectorAll('[role="doc-noteref"],section[data-footnotes]'))
+    part.remove();
+  return page.innerHTML;
+}
 const BLOCKS = "p,h1,h2,h3,li,tr,pre,blockquote,br,hr";
 
 /**
@@ -19,7 +27,10 @@ export function thumbnailLines(
   let separator = "\n";
   if (format === "text/html") {
     separator = "\u2028";
-    const parsed = new DOMParser().parseFromString(sanitiseImport(body), "text/html");
+    const parsed = new DOMParser().parseFromString(
+      sanitiseImport(withoutFootnotes(body)),
+      "text/html",
+    );
     for (const image of parsed.body.querySelectorAll("img")) image.remove();
     for (const block of parsed.body.querySelectorAll(BLOCKS)) block.after(separator);
     text = parsed.body.textContent;

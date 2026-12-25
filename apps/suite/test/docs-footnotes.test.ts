@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+// AUTHORED-BY Claude Opus 5.6
+import { getSchema, type JSONContent } from "@tiptap/react";
+import { Packer } from "docx";
+import { describe, expect, it } from "vitest";
+import { Doc } from "yjs";
+import { convertImport } from "../src/apps/docs/editor/import-document";
+import { toDocx } from "../src/apps/docs/lib/convert/docx-export";
+import { exportMarkdown, importMarkdown } from "../src/apps/docs/lib/convert/markdown";
+import { importHtml } from "../src/apps/docs/lib/convert/schema";
+import {
+  EMPTY_NOTE,
+  embedFootnotes,
+  footnoteHref,
+  footnoteId,
+  footnoteMap,
+  footnoteNumbers,
+  footnoteSigns,
+  footnotesAsList,
+  footnotesOf,
+  jsonFootnotes,
+  jsonWords,
+  newFootnoteId,
+  normaliseNote,
+  noteExtensions,
+  readNote,
+  SIGN,
+  takeFootnotes,
+  tidySigns,
+  withFootnotes,
+  withoutSigns,
+  wordsOf,
+  writeFootnotes,
+  writeNote,
+} from "../src/apps/docs/lib/editor/footnotes";
+import { parseDocumentHtml } from "../src/apps/docs/lib/editor/parse-html";
+import type { PodSession } from "../src/lib/session/pod-session";
+
+const link = (href: string) => ({ type: "link", attrs: { href } });
+const t = (text: string, ...marks: object[]): JSONContent =>
+  ({ type: "text", text, ...(marks.length ? { marks } : {}) }) as JSONContent;
+const p = (...content: JSONContent[]): JSONContent => ({
+  type: "paragraph",
+  ...(content.length ? { content } : {}),
+});
+const sign = (id: string, ...marks: object[]) => t(SIGN, link(footnoteHref(id)), ...marks);
+const doc = (content: JSONContent[], footnotes?: Record<string, JSONContent[]>): JSONContent => ({
+  type: "doc",
+  content,
+  ...(footnotes ? { footnotes } : {}),
+});
+/** The text with each sign as its note's words in brackets. */
+const read = (json: JSONContent): string[] => {
+  const show = (node: JSONContent): string => {
+    const id = jsonFootnotes(node)[0];
+    if (node.text !== undefined)
+      return id ? `{${(footnotesOf(json)[id] ?? []).map(jsonWords).join("/")}}` : node.text;
+    return (node.content ?? []).map(show).join("");
+  };
+  return (tidySigns(json).content ?? []).map(show);
+};
+
+describe("signs and notes", () => {
+  it("has an address that never answers and a name of its own for each", () => {
+    expect(new URL(footnoteHref("a")).hostname).toMatch(/\.invalid$/);
+    expect(footnoteId(footnoteHref("a1"))).toBe("a1");
+    for (const other of [undefined, null, "https://example.org/#a", "https://footnote.invalid/#"])
+      expect(footnoteId(other)).toBeUndefined();
+    expect(newFootnoteId()).not.toBe(newFootnoteId());
+  });
+  it("tells a sign from words that go on in its link", () => {
+    const json = doc([
+      p(t(`a${SIGN}b${SIGN}`, link(footnoteHref("x"))), t("c", link(footnoteHref("x"))), t(SIGN)),
+    ]);
+    const node = getSchema(noteExtensions).nodeFromJSON(json);
+    expect(footnoteSigns(node)).toEqual({
+      signs: [{ id: "x", from: 2 }],
+      stray: [
+        { from: 1, to: 2 },
+        { from: 3, to: 6 },
+      ],
+    });
+    expect(wordsOf(node)).toBe(`ab${SIGN}c${SIGN}`);
+    expect(tidySigns(json).content?.[0]?.content?.map(({ marks }) => marks?.length ?? 0)).toEqual([
+      0, 1, 0, 0, 0,
+    ]);
+    expect(jsonWords(withoutSigns(json))).toBe(`ab${SIGN}c${SIGN}`);
+    expect(withoutSigns(p())).toEqual(p());
+  });
+  it("gives two signs to one note the same number", () => {
+    expect([...footnoteNumbers(["b", "a", "b"])]).toEqual([
+      ["b", 1],
+      ["a", 2],
+    ]);
+  });
+  it("keeps paragraphs with basic formatting and links in a note, and the words of the rest", () => {
+    expect(
+      normaliseNote([
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [
+                p(
+                  t("One ", { type: "bold" }, { type: "textStyle", attrs: { color: "red" } }),
+                  t("two", link("https://example.org/a b")),
+                  t("three", link("javascript:alert(1)")),
+                  { type: "hardBreak" },
+                  { type: "chip", attrs: { label: "Ana" } },
+                  { type: "chip", attrs: {} },
+                  { type: "image", attrs: {} },
+                  sign("x"),
+                ),
+              ],
+            },
+          ],
+        },
+        p(),
+        { type: "horizontalRule" },
+      ]),
+    ).toMatchObject([
+      p(
+        t("One ", { type: "bold" }),
+        t("two", link("https://example.org/a%20b")),
+        t("three"),
+        { type: "hardBreak" },
+        t("Ana"),
+      ),
+      p(),
+    ]);
+    expect(normaliseNote([])).toEqual(EMPTY_NOTE);
+  });
+  it("shares notes beside the text and reads the ones that signs name", () => {
+    const shared = new Doc();
+    writeFootnotes(shared, { a: [p(t("One"))], b: [p(t("Two"))] });
+    expect(withFootnotes(doc([p(sign("b")), p(sign("gone"))]), shared).footnotes).toEqual({
+      b: [p(t("Two"))],
+    });
+    const plain = doc([p(t("No notes"))]);
+    expect(withFootnotes(plain, shared)).toBe(plain);
+    writeNote(shared, "a", []);
+    expect(readNote(shared, "a")).toEqual(EMPTY_NOTE);
+    footnoteMap(shared).set("odd", "text");
+    expect(readNote(shared, "odd")).toBeUndefined();
+  });
+  it("lists the notes after a line where a document is only shown", () => {
+    const json = doc([p(t("a"), sign("a"), sign("b"))], { a: [p(t("One"))] });
+    expect(footnotesAsList(json).content?.map(({ type }) => type)).toEqual([
+      "paragraph",
+      "horizontalRule",
+      "orderedList",
+    ]);
+    expect(footnotesAsList(doc([p()], {}))).toEqual(doc([p()]));
+    expect(footnotesAsList({ type: "doc" })).toEqual({ type: "doc" });
+  });
+});
+
+describe("HTML", () => {
+  const html = `<p>One<a href="${footnoteHref("a")}">${SIGN}</a> two<a href="${footnoteHref("b")}">${SIGN}</a><a href="${footnoteHref("a")}">${SIGN}</a><a href="${footnoteHref("a")}">x</a></p>`;
+  it("numbers the signs, links them to the notes and back, and reads them again", () => {
+    const notes = { a: [p(t("First")), p(t("More", { type: "bold" }))], b: [p()] };
+    const written = embedFootnotes(html, notes);
+    expect(written).toContain(
+      'One<sup><a id="fnref-a" href="#fn-a" role="doc-noteref">1</a></sup>',
+    );
+    expect(written).toContain('<sup><a href="#fn-a" role="doc-noteref">1</a></sup>x</p>');
+    expect(written).toContain(
+      '<section data-footnotes="" role="doc-endnotes"><hr><ol><li id="fn-a">',
+    );
+    const schema = getSchema(noteExtensions);
+    const back = parseDocumentHtml(written, noteExtensions);
+    expect(schema.nodeFromJSON(back).childCount).toBe(1);
+    expect(footnotesOf(back)).toEqual(notes);
+    expect(jsonFootnotes(back)).toEqual(["a", "b", "a"]);
+    const shared = new Doc();
+    writeFootnotes(shared, notes);
+    expect(embedFootnotes(html, shared)).toBe(written);
+    // A sign whose note is missing still has its number.
+    expect(embedFootnotes(html, {})).not.toContain("<section");
+    expect(parseDocumentHtml("<p>Plain</p>", noteExtensions).footnotes).toBeUndefined();
+  });
+  it.each([
+    [
+      "Word",
+      '<p>Text<a style="mso-footnote-id:ftn1" href="#_ftn1" name="_ftnref1" title=""><span><span>[1]</span></span></a></p><div style="mso-element:footnote-list"><br><hr><div style="mso-element:footnote" id="ftn1"><p><a style="mso-footnote-id:ftn1" href="#_ftnref1" name="_ftn1" title=""><span>[1]</span></a> The note</p></div></div>',
+    ],
+    [
+      "Google Docs",
+      '<p>Text<sup><a href="#ftnt1" id="ftnt_ref1">[1]</a></sup></p><hr><div><p><a href="#ftnt_ref1" id="ftnt1">[1]</a><span>&nbsp;The note</span></p></div>',
+    ],
+    [
+      "GitHub",
+      '<p>Text<sup><a href="#user-content-fn-1" id="user-content-fnref-1" data-footnote-ref>1</a></sup></p><section data-footnotes><h2>Footnotes</h2><ol><li id="user-content-fn-1"><p>The note <a href="#user-content-fnref-1" data-footnote-backref>↩</a></p></li></ol></section>',
+    ],
+    [
+      "Pandoc",
+      '<p>Text<a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p><section class="footnotes"><hr /><ol><li id="fn1" role="doc-endnote"><p>The note<a href="#fnref1">↩︎</a></p></li></ol></section>',
+    ],
+  ])("reads the footnotes of a page from %s", (_, source) => {
+    const { json } = importHtml(source);
+    expect(read(json)[0]).toBe("Text{The note}");
+    expect(jsonWords(json)).not.toContain("The note");
+    expect(jsonWords(json)).not.toContain("[1]");
+  });
+  it("leaves other links inside a page alone", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p><a href="#top">Up</a><a href="#later">Down</a><a href="#%zz">Odd</a></p><p id="later">Later</p>';
+    const before = root.innerHTML;
+    expect(takeFootnotes(root).size).toBe(0);
+    expect(root.innerHTML).toBe(before);
+    root.innerHTML = '<p><a href="#fn-x" role="doc-noteref">1</a></p>';
+    takeFootnotes(root);
+    expect(root.querySelector("a")?.textContent).toBe(SIGN);
+  });
+});
+
+const text = doc(
+  [
+    {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [t("Plan"), sign("h")],
+    },
+    p(t("Sales", { type: "bold" }), sign("a", { type: "bold" }), t(" rose"), sign("b"), t(".")),
+    {
+      type: "bulletList",
+      content: [{ type: "listItem", content: [p(t("Item"), sign("a"))] }],
+    },
+  ],
+  {
+    h: [p(t("On the title"))],
+    a: [
+      p(t("Audited", { type: "bold" }), t(" figures"), t("!", link("https://example.org/a"))),
+      p(t("Two")),
+    ],
+    b: [p()],
+  },
+);
+const session = { fetch: globalThis.fetch } as PodSession;
+const upload = async () => "https://pod.test/a.png";
+
+describe("Word", () => {
+  it("writes Word's own footnotes and reads them back", async () => {
+    const blob = await Packer.toBlob(await toDocx(text, upload as never));
+    const bytes = await blob.arrayBuffer();
+    const file = Object.assign(new File([bytes], "plan.docx"), { arrayBuffer: async () => bytes });
+    const back = await convertImport(file, session, upload, () => {});
+    expect(read(back.json)).toEqual([
+      "Plan{On the title}",
+      "Sales{Audited figures!/Two} rose{}.",
+      "Item{Audited figures!/Two}",
+    ]);
+    const marks = Object.values(footnotesOf(back.json))
+      .flat()
+      .flatMap(({ content }) => content ?? [])
+      .flatMap(({ marks }) => marks?.map(({ type }) => type) ?? []);
+    expect(new Set(marks)).toEqual(new Set(["bold", "link"]));
+    expect(back.skipped.filter(({ kept }) => kept)).toEqual([]);
+    expect(back.html).toContain('role="doc-endnotes"');
+  });
+});
+
+describe("Markdown", () => {
+  it("writes [^1] with the notes at the end and reads them back", () => {
+    const markdown = exportMarkdown(text);
+    expect(markdown).toBe(
+      "# Plan[^1]\n\n**Sales[^2]**&#32;rose[^3]\\.\n\n- Item[^2]\n\n[^1]: On the title\n\n[^2]: **Audited**&#32;figures[\\!](https://example.org/a)\n\n    Two\n\n[^3]:",
+    );
+    const { json, skipped } = importMarkdown(markdown, "plan.md");
+    expect(skipped).toEqual([]);
+    expect(read(json)).toEqual(read(text));
+  });
+  it("reads notes in any order, over several lines, in quotes, lists and tables", () => {
+    const { json, skipped } = importMarkdown(
+      "[^b]: Second\n    note\ncontinued\n\n    New *paragraph*\n[^a]: First\n\nOne[^a] two[^b] and[^a]\n\n> Quoted[^q]\n>\n> [^q]: In the quote\n\n| A[^t] | B |\n|---|---|\n| 1 | <span>x[^t]</span> |\n\n[^t]: In a table\n",
+      "a.md",
+    );
+    expect(skipped).toEqual([]);
+    expect(read(json)).toEqual([
+      "One{First} two{Second\nnote\ncontinued/New paragraph} and{First}",
+      "Quoted{In the quote}",
+      "A{In a table}B1x{In a table}",
+    ]);
+  });
+  it("keeps what is only a sign, only a note or a piece of code as text", () => {
+    const { json, skipped } = importMarkdown(
+      "Alone[^1] `[^2]`\n\n[^2]: Kept\n\n[^3]: Also kept\n\n<p>[^4] <code>[^5]</code> [^9]</p>\n\n[^4]: Four\n\n[^5]: Five\n",
+      "a.md",
+    );
+    expect(read(json).join("|")).toBe(
+      "Alone[^1] [^2]|[^2]: Kept|[^3]: Also kept|{Four} [^5] [^9]|[^5]: Five",
+    );
+    expect(skipped).toEqual([{ label: "Footnotes preserved as text", count: 3 }]);
+  });
+});

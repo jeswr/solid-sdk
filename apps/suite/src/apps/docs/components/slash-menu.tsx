@@ -11,6 +11,7 @@ import {
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import {
+  Asterisk,
   AtSign,
   CalendarDays,
   CheckSquare,
@@ -48,6 +49,7 @@ const ICONS: Record<SlashItem, LucideIcon> = {
   "Horizontal rule": Minus,
   "Page break": SeparatorHorizontal,
   "Table of contents": TableOfContents,
+  Footnote: Asterisk,
   Date: CalendarDays,
 };
 export interface SlashPosition {

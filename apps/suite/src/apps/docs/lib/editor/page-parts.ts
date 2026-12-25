@@ -2,6 +2,7 @@
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Editor, JSONContent, Node } from "@tiptap/react";
 import { type DocumentHeading, documentHeadings, goToHeading } from "../../editor/headings";
+import { jsonWords } from "./footnote-signs";
 
 /**
  * Page breaks and tables of contents are lines with a kind. An app or an open tab that doesn't
@@ -127,10 +128,9 @@ export function insertPagePart(editor: Editor, kind: RuleKind): boolean {
 export function contentsAsList(json: JSONContent): JSONContent {
   const headings: { text: string; level: number }[] = [];
   let found = false;
-  const text = (node: JSONContent): string => node.text ?? (node.content ?? []).map(text).join("");
   const visit = (node: JSONContent) => {
-    if (node.type === "heading" && text(node).trim())
-      headings.push({ text: text(node).trim(), level: Number(node.attrs?.level) });
+    if (node.type === "heading" && jsonWords(node).trim())
+      headings.push({ text: jsonWords(node).trim(), level: Number(node.attrs?.level) });
     if (node.type === "horizontalRule" && node.attrs?.kind === "contents") found = true;
     node.content?.forEach(visit);
   };

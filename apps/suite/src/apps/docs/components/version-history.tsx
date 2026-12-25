@@ -14,7 +14,7 @@ import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
 import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
 import { copyDocument } from "../editor/copy";
 import {
@@ -26,6 +26,12 @@ import { baseExtensions } from "../editor/extensions";
 import type { DocumentPersistence } from "../editor/persistence";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import type { DocumentNode } from "../lib/diff";
+import {
+  footnotesAsList,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import { suggestionAction } from "../lib/editor/suggestions";
 import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
 import { groupVersions } from "../lib/editor/version-groups";
@@ -45,7 +51,7 @@ const PREVIEW_ATTRIBUTES = {
 
 /** With `compare`, marks what changed from this version to that (current) document. */
 export function VersionPreview({
-  json,
+  json: version,
   http,
   images,
   compare,
@@ -55,6 +61,8 @@ export function VersionPreview({
   images: ImageConsent;
   compare?: JSONContent | undefined;
 }) {
+  // Notes are compared like the rest of the text, so they are part of it here.
+  const json = useMemo(() => footnotesAsList(version), [version]);
   const preview = useEditor(
     {
       immediatelyRender: false,
@@ -72,7 +80,7 @@ export function VersionPreview({
     let message: string | undefined;
     if (compare) {
       try {
-        const marks = versionDiffMarks(preview.state.doc, compare as DocumentNode);
+        const marks = versionDiffMarks(preview.state.doc, footnotesAsList(compare) as DocumentNode);
         decorations = versionDiffDecorations(preview.state.doc, marks);
         message =
           marks.length === 0
@@ -119,9 +127,12 @@ export function VersionHistory({
   initialVersion,
   onSelect,
   nameVersion,
+  footnotes,
 }: {
   runtime: DocumentPersistence;
   editor: Editor;
+  /** The notes under the text of the current version. */
+  footnotes?: ReactNode;
   title: string;
   zoom: number;
   /** Keep the page light where the suite is dark. */
@@ -171,8 +182,8 @@ export function VersionHistory({
   const [showChanges, setShowChanges] = useState(false);
   // The current document as it was when the comparison was requested.
   const compare = useMemo(
-    () => (showChanges && preview ? editor.getJSON() : undefined),
-    [showChanges, preview, editor],
+    () => (showChanges && preview ? withFootnotes(editor.getJSON(), runtime.doc) : undefined),
+    [showChanges, preview, editor, runtime.doc],
   );
   const groups = useMemo(() => groupVersions(versions, Date.now()), [versions]);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -253,9 +264,10 @@ export function VersionHistory({
         );
       const snapshot = await store.load(version, runtime.stored.data.instanceId);
       try {
-        const json = yXmlFragmentToProsemirrorJSON(
-          snapshot.getXmlFragment("prosemirror"),
-        ) as JSONContent;
+        const json = withFootnotes(
+          yXmlFragmentToProsemirrorJSON(snapshot.getXmlFragment("prosemirror")) as JSONContent,
+          snapshot,
+        );
         editor.schema.nodeFromJSON(json).check();
         if (sequence === request.current) setPreview(json);
       } finally {
@@ -322,10 +334,10 @@ export function VersionHistory({
       // the undo stack). stopCapturing keeps the restore its own undo step.
       yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
       // Tagged so suggesting mode neither blocks nor rewrites a restore.
-      runtime.doc.transact(
-        () => editor.chain().setMeta(suggestionAction, true).setContent(content).run(),
-        ySyncPluginKey,
-      );
+      runtime.doc.transact(() => {
+        writeFootnotes(runtime.doc, footnotesOf(content));
+        editor.chain().setMeta(suggestionAction, true).setContent(content).run();
+      }, ySyncPluginKey);
       await runtime.flush();
       setConfirm(false);
       close();
@@ -341,6 +353,7 @@ export function VersionHistory({
       <PageCanvas zoom={zoom} title={title} light={lightPage}>
         <div hidden={open && !!selected}>
           <EditorContent editor={editor} />
+          {footnotes}
         </div>
         {open &&
           selected &&

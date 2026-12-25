@@ -18,13 +18,30 @@ import { chipHref, useChipSearch } from "@/components/chips";
 import { suitePageFor } from "@/lib/pod-links";
 import type { PodSession } from "@/lib/session/pod-session";
 import { focusDocument } from "../editor/focus";
+import { footnoteStorage, textWithoutSigns } from "../editor/footnotes";
 import { normaliseImageLink } from "../editor/image-link";
 import { useDocumentChanges } from "../hooks/use-editor-changes";
 import { normaliseDestination } from "../lib/editor/destination";
+import { footnoteId, signOf } from "../lib/editor/footnote-signs";
+import { footnotesOf, withFootnotes } from "../lib/editor/footnotes";
 import { wordCount } from "../lib/editor/logic";
 import { DocsSelect } from "./docs-select";
 import { SelectionAnchor } from "./editor-anchor";
 import { EditorPopoverContent } from "./editor-popover-content";
+
+/** The link round the caret. The sign of a footnote is none. */
+function linkAround(editor: Editor) {
+  const { $from } = editor.state.selection;
+  const range = getMarkRange($from, editor.schema.marks.link as MarkType);
+  if (!range) return undefined;
+  const marks = editor.state.doc.nodeAt(range.from)?.marks;
+  return signOf(marks) ? undefined : range;
+}
+/** The address of the selected link, when it is one that somebody gave. */
+function linkAddress(editor: Editor): string {
+  const { href } = editor.getAttributes("link");
+  return footnoteId(href) ? "" : String(href ?? "");
+}
 export function LinkPopover({
   editor,
   session,
@@ -37,17 +54,12 @@ export function LinkPopover({
 }) {
   const image = editor.isActive("image");
   const imageLink = image ? editor.getAttributes("image").link : null;
-  const [url, setUrl] = useState(
-    String(imageLink?.href ?? editor.getAttributes("link").href ?? ""),
-  );
+  const [url, setUrl] = useState(String(imageLink?.href ?? linkAddress(editor)));
   const [error, setError] = useState(false);
   const id = useId();
   const empty = editor.state.selection.empty;
   // The whole link round the caret, whose words can be edited along with its address.
-  const linked =
-    !image && empty
-      ? getMarkRange(editor.state.selection.$from, editor.schema.marks.link as MarkType)
-      : undefined;
+  const linked = !image && empty ? linkAround(editor) : undefined;
   const words = linked ? editor.state.doc.textBetween(linked.from, linked.to) : "";
   const [text, setText] = useState(words);
   const destination = normaliseDestination(url.trim());
@@ -83,6 +95,16 @@ export function LinkPopover({
         .run();
     else if (linked) editor.chain().focus().setTextSelection(linked).setLink({ href }).run();
     else if (!empty) editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+    else if (!editor.schema.nodes.chip)
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: "text",
+          text: item.label,
+          marks: [{ type: "link", attrs: { href } }],
+        })
+        .run();
     else
       editor
         .chain()
@@ -237,6 +259,13 @@ export function WordPill({ editor, open }: { editor: Editor; open: () => void })
     </Button>
   );
 }
+/** Counted apart, as the limits people write to rarely include them. */
+function noteStatistics(editor: Editor): number | undefined {
+  const { document } = footnoteStorage(editor);
+  const notes = document && footnotesOf(withFootnotes(editor.getJSON(), document));
+  const content = Object.values(notes ?? {}).flat();
+  return content.length ? wordCount({ type: "doc", content }).words : undefined;
+}
 const COUNT_SCOPES = [
   { value: "document", label: "Whole document" },
   { value: "selection", label: "Selected text" },
@@ -256,9 +285,10 @@ export function CountPopover({
   const outside = useRef(false);
   const [scope, setScope] = useState(editor.state.selection.empty ? "document" : "selection");
   let stats: ReturnType<typeof wordCount>;
+  let inNotes: number | undefined;
   try {
     const { from, to } = editor.state.selection;
-    const text = editor.state.doc.textBetween(from, to, "\n", "\n");
+    const text = textWithoutSigns(editor, from, to);
     stats = wordCount(
       scope === "selection"
         ? {
@@ -269,6 +299,7 @@ export function CountPopover({
           }
         : editor.getJSON(),
     );
+    if (scope === "document") inNotes = noteStatistics(editor);
   } catch {
     toast.error("This document is too large to count.");
     return null;
@@ -300,6 +331,12 @@ export function CountPopover({
         <dl className="docs-statistics">
           <dt>Words</dt>
           <dd>{stats.words}</dd>
+          {inNotes !== undefined && (
+            <>
+              <dt>Words in footnotes</dt>
+              <dd>{inNotes}</dd>
+            </>
+          )}
           <dt>Characters</dt>
           <dd>{stats.characters}</dd>
           <dt>Characters without spaces</dt>

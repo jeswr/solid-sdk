@@ -7,6 +7,7 @@ import { Button, DropdownMenuItem, PeoplePicker, type SharingPerson } from "@jes
 import { Check, MessageSquareText, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
+import { SIGN } from "../lib/editor/footnote-signs";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
 import { ActionsMenu } from "./actions-menu";
 import { ModifiedTime } from "./modified-time";
@@ -129,7 +130,7 @@ export function CommentComposer({
         }
       }}
     >
-      {quote && <blockquote>{quote}</blockquote>}
+      {quote && <blockquote>{quote.replaceAll(SIGN, "")}</blockquote>}
       <label htmlFor={id}>{label}</label>
       <textarea
         id={id}
@@ -382,10 +383,10 @@ export function CommentsSidebar({
             ? "docs-comment-thread docs-comment-thread-active"
             : "docs-comment-thread"
         }
-        aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
+        aria-label={`${authorName(root.creator)}: ${root.anchor?.exact.replaceAll(SIGN, "")}`}
       >
         <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
-          {root.anchor?.exact}
+          {root.anchor?.exact.replaceAll(SIGN, "")}
         </Button>
         {root.resolved && <p>Resolved</p>}
         <CommentMessage

@@ -21,6 +21,13 @@ import { registerOpenCopy } from "@/lib/session/open-copies";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../../drive/lib/client/client";
 import { chipPeople } from "../lib/editor/chip-people";
+import {
+  embedFootnotes,
+  footnoteMap,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import { deriveTitle, type SaveState, wordCount } from "../lib/editor/logic";
 import {
   embeddedPageSetup,
@@ -257,6 +264,10 @@ export class DocumentPersistence {
       this.updates++;
       this.compactionUpdates++;
       this.bytes += update.byteLength;
+    });
+    // The editor reports what changes in the text; a note is written beside it.
+    footnoteMap(this.doc).observeDeep((_events, transaction) => {
+      if (transaction.local && this.opened && !this.readOnly) this.markDirty();
     });
   }
   private createMirror(name: string) {
@@ -744,13 +755,16 @@ export class DocumentPersistence {
     }
     return pending;
   }
+  private wholeJson() {
+    return withFootnotes(yDocToProsemirrorJSON(this.doc) as JSONContent, this.doc);
+  }
   private async preserveRetiredEdits(remote: StoredDocument) {
     await this.refreshLocalState();
     while (this.version !== this.savedVersion) {
       await this.refreshLocalState();
       const version = this.version;
       const source = this.stored ?? remote;
-      const json = yDocToProsemirrorJSON(this.doc) as JSONContent;
+      const json = this.wholeJson();
       const confirmed = encodeStateAsUpdate(this.doc);
       // A reservation carries its title. A late rename needs a new copy or
       // we would acknowledge an intent that the first copy never included.
@@ -799,8 +813,7 @@ export class DocumentPersistence {
       await this.refreshLocalState();
       if (this.version !== version) continue;
       if (this.title !== recovery.title) continue;
-      if (JSON.stringify(yDocToProsemirrorJSON(this.doc)) !== JSON.stringify(recovery.json))
-        continue;
+      if (JSON.stringify(this.wholeJson()) !== JSON.stringify(recovery.json)) continue;
       if (JSON.stringify(readPageSetup(this.doc)) !== JSON.stringify(recovery.page)) continue;
       // Compare the persisted updates and clear the marker in one transaction;
       // a closed tab's late write must stay pending until it too is recovered.
@@ -1210,7 +1223,9 @@ export class DocumentPersistence {
     this.title = remote.data.title;
     this.body = remote.data.body;
     const extensions = baseExtensions(this.session.fetch);
-    const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
+    const content = parseDocumentHtml(this.body, extensions);
+    const next = getSchema(extensions).nodeFromJSON(content);
+    writeFootnotes(this.doc, footnotesOf(content));
     this.doc.transact(() =>
       updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
         mapping: new Map(),
@@ -1264,11 +1279,9 @@ export class DocumentPersistence {
   }
   private seedSnapshot() {
     const extensions = baseExtensions(this.session.fetch);
-    const seed = prosemirrorJSONToYDoc(
-      getSchema(extensions),
-      parseDocumentHtml(this.body || "<p></p>", extensions),
-      "prosemirror",
-    );
+    const content = parseDocumentHtml(this.body || "<p></p>", extensions);
+    const seed = prosemirrorJSONToYDoc(getSchema(extensions), content, "prosemirror");
+    writeFootnotes(seed, footnotesOf(content));
     applyUpdate(this.doc, encodeStateAsUpdate(seed));
     seed.destroy();
     writePageSetup(this.doc, embeddedPageSetup(this.body));
@@ -1669,9 +1682,9 @@ export class DocumentPersistence {
       (wordCount(json).words > 0 || /<(?:img|hr|table|ul|ol|pre|blockquote)\b/.test(this.body))
     );
   }
-  /** What is saved for readers: the words, and how the pages are printed. */
+  /** What is saved for readers: the words and their footnotes, and how the pages are printed. */
   private get wholeBody() {
-    return embedPageSetup(this.body, readPageSetup(this.doc));
+    return embedPageSetup(embedFootnotes(this.body, this.doc), readPageSetup(this.doc));
   }
   private snapshot() {
     try {
@@ -2168,7 +2181,7 @@ export async function loadDocument(
     if (expected && !sameIncarnation(expected, runtime.stored as StoredDocument))
       throw new DocumentReplacedError();
     return {
-      json: yDocToProsemirrorJSON(runtime.doc) as JSONContent,
+      json: withFootnotes(yDocToProsemirrorJSON(runtime.doc) as JSONContent, runtime.doc),
       page: readPageSetup(runtime.doc),
     };
   } finally {

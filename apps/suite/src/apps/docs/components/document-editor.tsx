@@ -38,19 +38,21 @@ import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
 import { plainFileHref } from "../../drive/lib/files/urls";
-import { editorActions } from "../editor/actions";
+import { addFootnote, editorActions, noteActions } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
 import { type DownloadFormat, downloadDocument } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
+import { footnoteAtCaret, footnoteShortcut, footnoteStorage } from "../editor/footnotes";
 import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer";
 import { convertImport, uploadImportImage } from "../editor/import-document";
 import { insertPictures, type UndescribedPicture } from "../editor/insert-pictures";
 import { pasteMarkdown } from "../editor/paste-text";
 import type { DocumentPersistence } from "../editor/persistence";
 import { printDocument } from "../editor/print-document";
+import { useActiveNote } from "../hooks/use-active-note";
 import { useAutoTitle } from "../hooks/use-auto-title";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocument } from "../hooks/use-document";
@@ -63,6 +65,12 @@ import { returnToList } from "../hooks/use-list-place";
 import { useNow } from "../hooks/use-now";
 import { useStarred } from "../hooks/use-starred";
 import { commentNavigationKey } from "../lib/editor/comment-navigation";
+import {
+  embedFootnotes,
+  footnotesOf,
+  withFootnotes,
+  writeFootnotes,
+} from "../lib/editor/footnotes";
 import {
   deviceSaveStatus,
   editorShortcut,
@@ -83,6 +91,7 @@ import { EditorMenubar } from "./editor-menubar";
 import { CountPopover, LinkPopover, WordPill } from "./editor-popovers";
 import { BlockSelect, CommentButton, EditorToolbar, ToolButton } from "./editor-toolbar";
 import { FindBar } from "./find-bar";
+import { Footnotes, FootnoteToolbar } from "./footnotes";
 import { ImageUpload } from "./image-upload";
 import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
@@ -457,6 +466,7 @@ function HydratedEditor({
     },
     [runtime],
   );
+  const { note, setNote, noteFormatting } = useActiveNote(editor, history || runtime.readOnly);
   const nameByHand = useAutoTitle(runtime, editor);
   const comments = useDocumentComments(runtime, editor);
   // Window-level shortcuts read the latest comment controls and history state.
@@ -640,6 +650,15 @@ function HydratedEditor({
       }
       return false;
     }
+    const footnote = footnoteShortcut(event);
+    if (footnote && editor) {
+      event.preventDefault();
+      const beside = footnoteAtCaret(editor);
+      if (footnote === "insert" && !runtime.readOnly) addFootnote(editor);
+      if (footnote === "go" && beside)
+        footnoteStorage(editor).open?.(beside, { type: !runtime.readOnly });
+      return true;
+    }
     const action = editorShortcut(
       event.key,
       event.ctrlKey || event.metaKey,
@@ -663,6 +682,14 @@ function HydratedEditor({
     }
     return false;
   };
+  /** In a note Escape goes back to its sign, and comments have no place. */
+  const noteKeys = useCallback(
+    (event: KeyboardEvent) =>
+      !!editorShortcut(event.key, event.ctrlKey || event.metaKey, event.shiftKey, event.altKey) &&
+      handlers.current.key(event),
+    [],
+  );
+  const wholeJson = () => (editor ? withFootnotes(editor.getJSON(), runtime.doc) : undefined);
   const { starred, toggle } = useStarred();
   const now = useNow();
   const status = saveStatus(
@@ -707,9 +734,10 @@ function HydratedEditor({
     pageSetup: () => setSettingPage(true),
     download: (format: DownloadFormat) =>
       void act(async () => {
-        if (!editor) return;
+        const json = wholeJson();
+        if (!json) return;
         const message = await downloadDocument(
-          editor.getJSON(),
+          json,
           title,
           format,
           runtime.session,
@@ -732,7 +760,7 @@ function HydratedEditor({
           runtime.store,
           runtime.stored,
           runtime.session,
-          editor?.getJSON(),
+          wholeJson(),
         );
         router.push(`/docs/d/${encodeRef(copy.url)}`);
       }),
@@ -773,6 +801,7 @@ function HydratedEditor({
   // controls are built again only when something they show has changed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: formatting stands for the editor's state
   const actions = useMemo(() => {
+    if (editor && note) return noteActions(note, editor, controls);
     const list = editor ? editorActions(editor, controls) : [];
     if (editor?.isActive("image"))
       list.push({
@@ -783,7 +812,7 @@ function HydratedEditor({
         run: controls.details,
       });
     return list;
-  }, [editor, controls, formatting]);
+  }, [editor, note, controls, formatting, noteFormatting]);
   const selectionTool = (label: string) => {
     const action = actions.find((candidate) => candidate.label === label);
     return action && <ToolButton key={label} action={action} mac={mac} />;
@@ -796,6 +825,7 @@ function HydratedEditor({
       editor && (
         <EditorMenubar
           editor={editor}
+          note={note}
           actions={actions}
           mac={mac}
           online={online}
@@ -818,6 +848,7 @@ function HydratedEditor({
       ),
     [
       editor,
+      note,
       actions,
       mac,
       online,
@@ -837,7 +868,14 @@ function HydratedEditor({
   );
   const toolbar = useMemo(
     () =>
-      editor && (
+      editor &&
+      (note ? (
+        <FootnoteToolbar
+          actions={actions}
+          mac={mac}
+          back={() => note.commands.keyboardShortcut("Escape")}
+        />
+      ) : (
         <EditorToolbar
           editor={editor}
           actions={actions}
@@ -855,8 +893,8 @@ function HydratedEditor({
             />
           }
         />
-      ),
-    [editor, actions, mac, online, zoom, comments.reason, suggesting, controls],
+      )),
+    [editor, note, actions, mac, online, zoom, comments.reason, suggesting, controls],
   );
   const collaboration = runtime.collaboration?.mode ?? "poll";
   const live = useDocumentLive(runtime);
@@ -896,7 +934,10 @@ function HydratedEditor({
               body: await serializeTurtle(
                 buildDocument(resource, {
                   title,
-                  body: embedPageSetup(editor?.getHTML() ?? "", readPageSetup(runtime.doc)),
+                  body: embedPageSetup(
+                    embedFootnotes(editor?.getHTML() ?? "", runtime.doc),
+                    readPageSetup(runtime.doc),
+                  ),
                   creator: runtime.session.webId,
                 }),
               ),
@@ -1003,6 +1044,7 @@ function HydratedEditor({
                 },
                 progress,
               );
+              writeFootnotes(runtime.doc, footnotesOf(imported.json));
               // setContent is one Yjs transaction and remains undoable through Collaboration.
               // Tagged so suggesting mode neither blocks nor rewrites a whole-document import.
               editor
@@ -1114,6 +1156,16 @@ function HydratedEditor({
               initialVersion={historyRoute ? (params.get("version") ?? undefined) : undefined}
               onSelect={selectVersion}
               nameVersion={() => setNamingVersion(true)}
+              footnotes={
+                <Footnotes
+                  editor={editor}
+                  document={runtime.doc}
+                  editable={!runtime.readOnly && !history}
+                  suggesting={suggesting}
+                  keys={noteKeys}
+                  active={setNote}
+                />
+              }
             />
           ) : (
             <DocumentSkeleton message="Syncing…" />
@@ -1182,7 +1234,11 @@ function HydratedEditor({
           />
         )}
         {link && editor && (
-          <LinkPopover editor={editor} session={runtime.session} close={() => setLink(false)} />
+          <LinkPopover
+            editor={note ?? editor}
+            session={runtime.session}
+            close={() => setLink(false)}
+          />
         )}
         {count && editor && (
           <CountPopover

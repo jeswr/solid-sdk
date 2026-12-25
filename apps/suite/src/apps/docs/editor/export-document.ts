@@ -8,6 +8,7 @@ import { type ExportImage, toDocx } from "../lib/convert/docx-export";
 import { exportMarkdown } from "../lib/convert/markdown";
 import { htmlDocument } from "../lib/convert/schema";
 import { normaliseImageDestination } from "../lib/editor/destination";
+import { embedFootnotes, footnotesOf } from "../lib/editor/footnotes";
 import { contentsAsList } from "../lib/editor/page-parts";
 import { embedPageSetup, type PageSetup } from "../lib/editor/page-setup";
 import { documentScopedFetch, type ImageConsent, imageConsent } from "./document-fetch";
@@ -67,7 +68,10 @@ export async function downloadDocument(
             [
               htmlDocument(
                 embedPageSetup(
-                  generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                  embedFootnotes(
+                    generateHTML(contentsAsList(json), baseExtensions(globalThis.fetch)),
+                    footnotesOf(json),
+                  ),
                   page,
                 ),
                 title,

@@ -3,6 +3,7 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useRef } from "react";
 import type { DocumentPersistence } from "../editor/persistence";
+import { wordsOf } from "../lib/editor/footnote-signs";
 import { deriveTitle } from "../lib/editor/logic";
 
 /** The title the first line with words in it gives, and whether that line is finished. */
@@ -11,7 +12,7 @@ export function firstLine(editor: Editor): { title: string; finished: boolean } 
   let title = deriveTitle({ type: "doc", content: [] });
   editor.state.doc.descendants((node) => {
     if (node.type.name === "table") return false;
-    if (node.isTextblock && node.textContent.trim()) {
+    if (node.isTextblock && wordsOf(node).trim()) {
       if (!lines) title = deriveTitle({ type: "doc", content: [node.toJSON()] });
       lines++;
     }

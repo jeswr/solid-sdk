@@ -8,6 +8,7 @@ import {
   Document,
   ExternalHyperlink,
   Footer,
+  FootnoteReferenceRun,
   Header,
   HeadingLevel,
   ImageRun,
@@ -30,6 +31,7 @@ import {
   TextRun,
   WidthType,
 } from "docx";
+import { EMPTY_NOTE, footnotesOf, jsonFootnote, noteIn, tidySigns } from "../editor/footnotes";
 import { imageAlignment, imageCaption } from "../editor/image-figure";
 import { validLink } from "../editor/logic";
 import type { PageSetup } from "../editor/page-setup";
@@ -88,7 +90,7 @@ function hyperlink(href: unknown, runs: ParagraphChild[]): ParagraphChild[] {
   return link ? [new ExternalHyperlink({ link, children: runs })] : runs;
 }
 
-function inline(node: JSONContent): ParagraphChild[] {
+function inline(node: JSONContent, footnote: (id: string) => ParagraphChild): ParagraphChild[] {
   if (node.type === "hardBreak") return [new TextRun({ break: 1 })];
   if (node.type === "chip") {
     // Word has no chip: keep the label and the IRI as a native hyperlink (the kind is lost, so
@@ -99,7 +101,9 @@ function inline(node: JSONContent): ParagraphChild[] {
     if (!label) return [];
     return hyperlink(href, [new TextRun({ text: label, ...(href ? { style: "Hyperlink" } : {}) })]);
   }
-  if (node.type !== "text") return children(node).flatMap(inline);
+  if (node.type !== "text") return children(node).flatMap((child) => inline(child, footnote));
+  const note = jsonFootnote(node);
+  if (note) return [footnote(note)];
   const marks = new Set((node.marks ?? []).map((mark) => mark.type));
   const link = node.marks?.find((mark) => mark.type === "link");
   const href = validLink(String(link?.attrs?.href ?? ""));
@@ -178,6 +182,22 @@ export async function toDocx(
   readImage: ReadExportImage,
   page: PageSetup = {},
 ): Promise<Document> {
+  const footnotes: Record<string, { children: Paragraph[] }> = {};
+  let notes = 0;
+  // Word has a note for each sign, so a second sign to one note gets a copy of it.
+  const footnote = (id: string) => {
+    const paragraphs = noteIn(footnotesOf(json), id) ?? EMPTY_NOTE;
+    footnotes[++notes] = {
+      children: paragraphs.map(
+        (paragraph) =>
+          new Paragraph({
+            style: "FootnoteText",
+            children: children(paragraph).flatMap((child) => inline(child, footnote)),
+          }),
+      ),
+    };
+    return new FootnoteReferenceRun(notes);
+  };
   let listInstance = 0;
   let quoteInstance = 0;
   const numberingConfig = (
@@ -319,7 +339,7 @@ export async function toDocx(
             ...(node.type === "heading"
               ? { heading: headings[Number(node.attrs?.level) - 1] ?? HeadingLevel.HEADING_3 }
               : {}),
-            children: content.flatMap(inline),
+            children: content.flatMap((child) => inline(child, footnote)),
           });
           break;
         }
@@ -497,8 +517,9 @@ export async function toDocx(
     }
     return result;
   }
-  const content = await blocks(children(json));
+  const content = await blocks(children(tidySigns(json)));
   const document = new Document({
+    footnotes,
     numbering: { config },
     styles: {
       paragraphStyles: [

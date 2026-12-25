@@ -61,6 +61,7 @@ export const slashItems = [
   "Horizontal rule",
   "Page break",
   "Table of contents",
+  "Footnote",
   "Date",
 ] as const;
 export type SlashItem = (typeof slashItems)[number];
@@ -131,6 +132,8 @@ export const shortcuts = [
   ["Mod+Alt+C", "Code block"],
   ["Mod+Shift+L / E / R / J", "Align left / centre / right / justify"],
   ["Mod+K", "Insert or edit link"],
+  ["Mod+Alt+F", "Add footnote"],
+  ["Mod+Alt+Shift+F", "Go to footnote and back"],
   ["Enter", "Show the card of a selected linked item"],
   ["Mod+F / Mod+H", "Find and replace"],
   ["Mod+Shift+C", "Word count"],

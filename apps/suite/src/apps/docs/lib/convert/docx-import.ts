@@ -4,7 +4,9 @@ import { generateHTML } from "@tiptap/react";
 import mammoth from "mammoth/mammoth.browser";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageDestination } from "../editor/destination";
+import { embedFootnotes, footnotesFromHtml, noteExtensions } from "../editor/footnotes";
 import { imageAlignment } from "../editor/image-figure";
+import { parseDocumentHtml } from "../editor/parse-html";
 import { indentLevel as blockIndent, INDENT_STEP_PT } from "../editor/styles";
 import { DocxImportError, stripUnsupported } from "./docx-inspect";
 import { readMargins } from "./docx-margins";
@@ -324,8 +326,12 @@ export async function importDocx(data: ArrayBuffer, options: DocxImportOptions) 
     }
     options.progress({ completed: index + 1, total: images.length });
   }
+  const tidied = tidyDocx(html, inspected.skipped);
+  const footnotes = footnotesFromHtml(tidied.footnotes, (note) =>
+    parseDocumentHtml(sanitiseImport(note, inspected.skipped), noteExtensions),
+  );
   return {
-    html: sanitiseImport(figures(tidyDocx(html, inspected.skipped)), inspected.skipped),
+    html: embedFootnotes(sanitiseImport(figures(tidied.html), inspected.skipped), footnotes),
     skipped: inspected.skipped,
     page,
   };

@@ -922,6 +922,150 @@
   margin-block: 24px;
 }
 /* AUTHORED-BY Claude Opus 5.6 */
+/* The character itself stays for the caret and the clipboard; its number is drawn over it. */
+.docs-footnote-mark {
+  font-size: 0.7em;
+  font-weight: 500;
+  line-height: 0;
+  vertical-align: 0.5em;
+  letter-spacing: -0.5em;
+  white-space: nowrap;
+  -webkit-text-fill-color: transparent;
+  cursor: pointer;
+}
+.docs-footnote-mark::before {
+  padding-inline: 1px;
+  letter-spacing: normal;
+  -webkit-text-fill-color: var(--primary);
+  content: attr(data-number);
+}
+.docs-footnote-mark:hover::before {
+  text-decoration: underline;
+}
+.docs-footnotes {
+  margin-top: 24px;
+  font-family: var(--font-ui);
+  font-size: 13.333px;
+  line-height: 1.5;
+}
+.docs-footnotes::before {
+  display: block;
+  width: 33%;
+  margin-bottom: 8px;
+  border-top: 1px solid var(--border-strong);
+  content: "";
+}
+.docs-page .docs-footnotes > ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs-footnotes li {
+  display: flex;
+  gap: 4px;
+  padding-block: 2px;
+  border-radius: var(--radius-sm);
+  scroll-margin-block: 80px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .docs-footnotes li[data-arrived] {
+    animation: docs-footnote-arrived 1.6s ease-out;
+  }
+}
+@keyframes docs-footnote-arrived {
+  from {
+    background: var(--primary-soft);
+  }
+}
+.docs-footnote-number {
+  flex: none;
+  align-self: flex-start;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 24px;
+  text-align: right;
+  color: var(--primary);
+  cursor: pointer;
+}
+.docs-footnote-number:hover {
+  text-decoration: underline;
+}
+.docs-footnote-text {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.docs-footnote-text[role="textbox"] {
+  cursor: text;
+}
+.docs-page .docs-footnotes .tiptap {
+  min-height: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.docs-page .docs-footnote-text p {
+  min-height: 1.5em;
+  margin: 0;
+  padding-block: 2px;
+}
+.docs-footnote-text[role="textbox"]:has(> div > p:only-child:empty)::before,
+.docs-footnotes
+  .tiptap[contenteditable="true"]:has(
+    > p:only-child > br.ProseMirror-trailingBreak:only-child
+  )::before {
+  position: absolute;
+  top: 2px;
+  color: var(--foreground-muted);
+  content: "Write a footnote";
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .docs-footnote-mark {
+    position: relative;
+  }
+  /* A finger-sized target that doesn't push the words apart. */
+  .docs-footnote-mark::after {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 32px;
+    height: 32px;
+    translate: -50% -50%;
+    content: "";
+  }
+  .docs-footnote-number {
+    min-width: 44px;
+    height: 44px;
+    margin-block: -8px;
+    line-height: 44px;
+    text-align: center;
+  }
+  .docs-footnotes li {
+    padding-block: 8px;
+  }
+}
+@media print {
+  .docs-footnote-mark::before,
+  .docs-footnote-number {
+    color: inherit;
+    -webkit-text-fill-color: currentcolor;
+  }
+  .docs-footnotes {
+    break-before: avoid;
+    font-size: 9pt;
+  }
+  .docs-footnotes li {
+    break-inside: avoid;
+  }
+  .docs-footnotes .docs-footnote-text::before,
+  .docs-footnotes .tiptap::before {
+    content: none !important;
+  }
+}
 .docs-page-break {
   display: flex;
   align-items: center;
@@ -1270,6 +1414,13 @@
 .docs-find-active {
   background: var(--primary-soft);
   outline: 2px solid var(--primary);
+}
+::highlight(docs-find-note) {
+  background-color: var(--primary-soft);
+}
+::highlight(docs-find-note-active) {
+  background-color: var(--primary-soft);
+  text-decoration: underline 2px var(--primary);
 }
 .docs-find-note {
   color: var(--foreground-muted);
