@@ -213,7 +213,7 @@ export function recipeFromText(source: string): RecipeData {
     instructions: joinNotes(
       method < 0
         ? []
-        : section(steps, -1)
+        : section(steps, noted)
             .map((line) => strip(line.replace(STEP, "")))
             .filter(Boolean),
       notes,

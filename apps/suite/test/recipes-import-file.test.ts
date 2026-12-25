@@ -1,8 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
-import type { RecipeData } from "@jeswr/solid-recipe";
+import { MAX_BOX_DOCUMENTS, type RecipeData } from "@jeswr/solid-recipe";
 import { gzipSync, strToU8, zipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
-import { addRecipes, newRecipes, readImportFile } from "../src/apps/recipes/lib/import-file";
+import {
+  addRecipes,
+  newRecipes,
+  readImportFile,
+  roomFor,
+  withinRoom,
+} from "../src/apps/recipes/lib/import-file";
 
 const paprika = (name: string, more: object = {}) =>
   gzipSync(strToU8(JSON.stringify({ name, ingredients: "1 egg", directions: "Boil", ...more })));
@@ -24,6 +30,56 @@ describe("a file of recipes", () => {
     expect(unread).toBe(2);
     expect(await recipes[0]?.photo?.text()).toBe("photo");
     expect(recipes[1]?.photo).toBeUndefined();
+  });
+  it("counts recipes that share a name in the file, or are too large to unpack", async () => {
+    const zip = zipSync({
+      "Soup.paprikarecipe": paprika("Soup"),
+      "Sour.paprikarecipe": paprika("Another soup"),
+      "Vast.paprikarecipe": new Uint8Array(40_000_001),
+    });
+    // The same name twice, which this library can't write.
+    const same = Buffer.from(
+      Buffer.from(zip).toString("latin1").replaceAll("Sour.", "Soup."),
+      "latin1",
+    );
+    const { recipes, unread } = await readImportFile(file(same));
+    expect(names(recipes)).toEqual(["Soup"]);
+    expect(unread).toBe(2);
+  });
+  it("offers no more recipes than a box can hold, and counts the rest", async () => {
+    const more = MAX_BOX_DOCUMENTS + 3;
+    const egg = paprika("Egg");
+    const zip = zipSync(
+      Object.fromEntries(
+        Array.from({ length: more }, (_, index) => [`${index}.paprikarecipe`, egg]),
+      ),
+    );
+    const json = JSON.stringify(
+      Array.from({ length: more }, (_, index) => ({ "@type": "Recipe", name: `Egg ${index}` })),
+    );
+    for (const part of [zip, json]) {
+      const { recipes, unread } = await readImportFile(file(part));
+      expect([recipes.length, unread]).toEqual([MAX_BOX_DOCUMENTS, 3]);
+    }
+  });
+  it("unpacks only so much of one file, and counts what is left", async () => {
+    // Each is within the limit for one recipe.
+    const zeros = new Uint8Array(1000);
+    const entries = zipSync({
+      "a.paprikarecipe": zeros,
+      "b.paprikarecipe": paprika("Egg"),
+      "c.paprikarecipe": zeros,
+    });
+    const first = await readImportFile(file(entries), 1500);
+    expect([names(first.recipes), first.unread]).toEqual([["Egg"], 2]);
+    const filled = (name: string) => paprika(name, { notes: "a".repeat(100_000) });
+    const packed = zipSync({
+      "a.paprikarecipe": filled("A"),
+      "b.paprikarecipe": filled("B"),
+      "c.paprikarecipe": filled("C"),
+    });
+    const second = await readImportFile(file(packed), 210_000);
+    expect([names(second.recipes), second.unread]).toEqual([["A", "B"], 1]);
   });
   it("reads one Paprika recipe", async () => {
     expect(names((await readImportFile(file(paprika("Egg")))).recipes)).toEqual(["Egg"]);
@@ -69,6 +125,15 @@ it("offers what isn't in the box, once", () => {
       [{ data: data("Egg") }],
     ),
   ).toEqual([true, false, false, true]);
+});
+
+it("picks no more than there is room for beside recipes, meal plans and unreadable files", () => {
+  const some = (length: number) => Array.from({ length });
+  const full = { recipes: some(MAX_BOX_DOCUMENTS - 5), plans: some(2), skipped: some(1) };
+  expect(roomFor(full)).toBe(2);
+  expect(roomFor({ ...full, plans: some(9) })).toBe(0);
+  expect(withinRoom([true, false, true, true], 2)).toEqual([true, false, true, false]);
+  expect(withinRoom([true], 0)).toEqual([false]);
 });
 
 describe("adding several recipes", () => {

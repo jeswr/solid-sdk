@@ -20,19 +20,26 @@ describe("notes", () => {
   });
   it("keep the method as it was when there are none", () => {
     expect(joinNotes(["Mix"], [])).toEqual(["Mix"]);
-    expect(joinNotes(["Mix", "Notes:", "Old"], [])).toEqual(["Mix", "Notes:", "Old"]);
     expect(splitNotes(["Notes: use a big pan"])).toEqual({
       method: ["Notes: use a big pan"],
       notes: [],
     });
   });
-  it("add to notes that were typed into the method", () => {
-    expect(joinNotes(["Mix", "My notes:", "Old"], ["New"])).toEqual([
-      "Mix",
-      "Notes:",
-      "Old",
-      "New",
-    ]);
+  it("start at the exact heading this app writes, so other lines like it stay steps", () => {
+    const steps = ["Mix", "Note:", "notes:", "My notes:", "Notes", "Bake"];
+    expect(splitNotes(steps)).toEqual({ method: steps, notes: [] });
+    expect(joinNotes(steps, ["New"])).toEqual([...steps, "Notes:", "New"]);
+  });
+  it("never take steps with them when the method has a Notes: line of its own", () => {
+    const method = ["Mix", "Notes:", "Chill", "Bake"];
+    for (const notes of [["Less salt"], ["Less salt", "More lemon"], []]) {
+      const joined = joinNotes(method, notes);
+      expect(splitNotes(joined)).toEqual({ method, notes });
+      // Changing the notes, taking them away and doing so again leaves every step.
+      const cleared = joinNotes(splitNotes(joined).method, []);
+      expect(joinNotes(splitNotes(cleared).method, [])).toEqual(cleared);
+      expect(splitNotes(cleared)).toEqual({ method, notes: [] });
+    }
   });
 });
 
@@ -132,6 +139,14 @@ it("reads every recipe in a file of schema.org recipes", () => {
   ).toEqual(["A", "B"]);
   expect(() => recipesFromSchemaOrgJsonLd([{ "@type": "Recipe" }])).toThrow("needs a name");
   expect(() => recipesFromSchemaOrgJsonLd("[]")).toThrow("No schema.org Recipe found");
+});
+
+it("takes a copied notes part under any of its usual headings once, as notes", () => {
+  for (const heading of ["Note:", "My notes:", "Cook's Notes", "Recipe notes"])
+    expect(
+      recipeFromText(`Soup\nIngredients\n2 leeks\nMethod\nSimmer.\n${heading}\nFreezes well.`)
+        .instructions,
+    ).toEqual(["Simmer.", "Notes:", "Freezes well."]);
 });
 
 it("keeps the notes of a copied recipe, and not what the page puts after them", () => {

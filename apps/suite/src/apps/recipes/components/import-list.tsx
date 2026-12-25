@@ -3,7 +3,7 @@
 import type { RecipeData, RecipeRecord } from "@jeswr/solid-recipe";
 import { Button, Checkbox, Label } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
-import { addRecipes, type ImportedFile, newRecipes } from "../lib/import-file";
+import { addRecipes, FULL, type ImportedFile, newRecipes, withinRoom } from "../lib/import-file";
 import { totalTime } from "../lib/recipes";
 import { shrinkPicture } from "./shrink-picture";
 
@@ -16,6 +16,7 @@ export type SaveImported = (
 export function ImportList({
   file,
   box,
+  room,
   offline,
   save,
   onBusy,
@@ -23,6 +24,8 @@ export function ImportList({
 }: {
   file: ImportedFile;
   box: readonly RecipeRecord[];
+  /** How many more recipes the box can hold. */
+  room: number;
   offline: boolean;
   save: SaveImported;
   onBusy: (busy: boolean) => void;
@@ -30,8 +33,10 @@ export function ImportList({
   onDone: (added: RecipeRecord[], chosen: number) => void;
 }) {
   const { recipes, unread } = file;
+  // As it was when the file was opened: adding takes up the room.
+  const [space] = useState(room);
   const [fresh] = useState(() => newRecipes(recipes, box));
-  const [chosen, setChosen] = useState(fresh);
+  const [chosen, setChosen] = useState(() => withinRoom(fresh, space));
   const [done, setDone] = useState<number>();
   const stop = useRef(false);
   // Closing the list stops after the recipe that is being saved.
@@ -65,10 +70,17 @@ export function ImportList({
       }}
     >
       <p className="recipes-muted">
-        {`${recipes.length} recipes in this file.`}
+        {`${recipes.length} ${recipes.length === 1 ? "recipe" : "recipes"} in this file.`}
         {known > 0 && ` ${known === 1 ? "One is" : `${known} are`} already in your recipes.`}
         {unread > 0 && ` ${unread === 1 ? "One" : unread} couldn't be read.`}
       </p>
+      {(count > space || fresh.filter(Boolean).length > space) && (
+        <p role="status" className="recipes-form-error">
+          {space
+            ? `Your recipes have room for ${space} more.${count > space ? ` Choose ${count - space} fewer.` : ""}`
+            : FULL}
+        </p>
+      )}
       <span className="recipes-import-all">
         <Checkbox
           id="import-all"
@@ -119,7 +131,7 @@ export function ImportList({
             Stop
           </Button>
         ) : (
-          <Button type="submit" disabled={offline || !count}>
+          <Button type="submit" disabled={offline || !count || count > space}>
             {count === 1 ? "Add 1 recipe" : `Add ${count} recipes`}
           </Button>
         )}

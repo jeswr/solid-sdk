@@ -17,7 +17,7 @@ import { ExternalLink, FileUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { type ImportedFile, readImportFile } from "../lib/import-file";
+import { FULL, type ImportedFile, readImportFile } from "../lib/import-file";
 import { ImportList, type SaveImported } from "./import-list";
 import { shrinkPicture } from "./shrink-picture";
 
@@ -60,6 +60,7 @@ function pageAddress(text: string): string | undefined {
 export function ImportDialog({
   offline,
   box,
+  room,
   onClose,
   onImport,
   onSave,
@@ -68,6 +69,8 @@ export function ImportDialog({
   offline: boolean;
   /** The recipes that are there already. */
   box: readonly RecipeRecord[];
+  /** How many more recipes the box can hold. */
+  room: number;
   onClose: () => void;
   /** One recipe, to check before it is saved. */
   onImport: (data: RecipeData, picture?: Blob) => void;
@@ -90,6 +93,10 @@ export function ImportDialog({
   /** A site that would not let us read it: the link is kept as the recipe's source. */
   const [refused, setRefused] = useState<string>();
   const read = (text: string, page?: string) => {
+    if (!room) {
+      setError(FULL);
+      return;
+    }
     try {
       onImport(importRecipe(text, page));
     } catch (reason) {
@@ -126,7 +133,8 @@ export function ImportDialog({
     try {
       const found = await readImportFile(file);
       const [first] = found.recipes;
-      if (found.recipes.length > 1 || !first) setSeveral(found);
+      // The list also says what was left out, and that there is no room.
+      if (found.recipes.length > 1 || !first || found.unread || !room) setSeveral(found);
       else
         onImport(
           first.data,
@@ -156,6 +164,7 @@ export function ImportDialog({
           <ImportList
             file={several}
             box={box}
+            room={room}
             offline={offline}
             save={onSave}
             onBusy={setAdding}

@@ -209,11 +209,13 @@ without one there are no such lists, and a requested one is stored hidden.
 
 - The invitation says that there is a list before there is one, so guests are told before they answer.
   `dct:created` is when it began to say so, by the server's clock where it gives a date. `listedGuests` leaves out
-  everyone whose latest answer is not newer than that: they were told that only the organiser sees it.
+  everyone whose latest answer is not newer than that: they were told that only the organiser sees it. When the list is missing although the invitation speaks of it,
+  `showGuestList` and `reshare` save the invitation again first, so the list starts then.
 - `showGuestList` and `hideGuestList` change it for a published event; a draft is changed with `update`.
   Hiding deletes the document, confirms that it is gone, saves the invitation without it, and then checks again. `GuestListError`
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
 - `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
+  Hiding wins over it: a deletion that meets a newer version looks again, up to five times.
 - `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
   and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
 - Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.

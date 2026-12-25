@@ -187,7 +187,10 @@ the storage protocol through `createPodClient`.
 
 The model has no field for a cook's own notes. `joinNotes(method, notes)` puts them at the end of
 the method under a "Notes:" line, where any other app shows them, and `splitNotes(instructions)`
-takes them apart again. `recipeFromText` keeps a "Notes" part that follows the method.
+takes them apart again. Only the last line that is exactly "Notes:" starts them; "Note:" in a method
+stays a step. `recipeFromText` also takes other headings, such as "Cook's notes", after the method.
+
+A box can be listed with up to `MAX_BOX_DOCUMENTS` (2,000) files, meal plans included. Check the room before adding many.
 
 `fromPaprika(json)` reads one recipe of a Paprika export (`.paprikarecipe`), already unpacked, and
 returns its picture as base64. Categories become tags; difficulty and nutrition text become notes.

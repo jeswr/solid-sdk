@@ -11,6 +11,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { HOME, parseRoute, type RecipesRoute } from "../lib/address";
+import { roomFor } from "../lib/import-file";
 import { listDays, plannedDays } from "../lib/recipes";
 import { isElsewhere } from "../lib/shared-recipe";
 import type { RemovedRecipe } from "../state/recipe-state";
@@ -412,6 +413,7 @@ function Workspace() {
         <ImportDialog
           offline={offline}
           box={recipes}
+          room={roomFor({ recipes, plans, skipped })}
           onClose={() => setImporting(false)}
           onImport={(data, picture) => {
             setImporting(false);
