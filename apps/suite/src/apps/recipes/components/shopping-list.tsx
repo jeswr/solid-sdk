@@ -46,17 +46,18 @@ import { MEAL_NAMES } from "../lib/meals";
 import { isoDay, shortDay, weekDays } from "../lib/recipes";
 import {
   addItems,
+  addRecipe,
   changeList,
   clearRows,
   EMPTY_LIST,
   extraKey,
-  itemsFor,
   type Line,
   type ListRow,
   listText,
   type PlannedMeal,
   parseShopping,
   pastedItems,
+  recipeRows,
   removeItem,
   renameItem,
   sendToShopping,
@@ -262,30 +263,39 @@ export function RecipeShoppingList({
   const [memory, setMemory] = useDevice(session.webId, "shopping", parseShopping);
   const { factor } = route;
   const { ticked } = memory[only.url] ?? EMPTY_LIST;
-  const rows = itemsFor([{ key: only.url, recipe: only, factor, included: true }]).map((item) => ({
-    ...item,
-    id: item.key,
-    ticks: [],
-    ticked: ticked.includes(item.key),
-  }));
-  const left = rows.filter((row) => !row.ticked);
   const today = isoDay(new Date());
   const week = weekDays(today)[0] as string;
   const key = extraKey(week, only.url);
-  const planned = weekList(
-    plans.find(({ data }) => data.name === week),
-    recipes,
-    week,
-    today,
-    list,
-  ).meals.find((meal) => meal.recipe.url === only.url && meal.day && meal.included);
+  const plan = plans.find(({ data }) => data.name === week);
+  const project = (data: typeof list) => weekList(plan, recipes, week, today, data);
+  const weekly = project(list);
+  const rows = recipeRows(only, factor, ticked, weekly);
+  const left = rows.filter((row) => !row.ticked);
+  const planned = weekly.meals.find(
+    (meal) => meal.recipe.url === only.url && meal.day && meal.included,
+  );
   const there = list.amounts[key];
+  const remember = (ids: string[], on: boolean) =>
+    setMemory((current) =>
+      changeList(current, only.url, (before) => ({
+        ...before,
+        ticked: on
+          ? [...new Set([...before.ticked, ...ids])]
+          : before.ticked.filter((id) => !ids.includes(id)),
+      })),
+    );
   const add = () => {
-    if (!change([{ op: "setAmount", key, amount: factor }])) return sayFull();
+    const checked = rows.filter((row) => row.ticked && !row.shared).map((row) => row.id);
+    const { changes, undo, moved } = addRecipe(key, factor, list, checked, project);
+    if (!change(changes)) return sayFull();
+    if (moved.length) remember(moved, false);
     toast.success(`Added ${only.data.name} to your shopping list`, {
       action: {
         label: "Undo",
-        onClick: () => change([{ op: "setAmount", key, amount: there ?? null }]),
+        onClick: () => {
+          if (!change(undo)) return sayFull();
+          if (moved.length) remember(moved, true);
+        },
       },
     });
   };
@@ -315,6 +325,7 @@ export function RecipeShoppingList({
           </ListActions>
         )}
       </header>
+      <ListStatus offline={offline} />
       <div className="recipes-shopping">
         <section className="recipes-shopping-meals" data-shown aria-labelledby="shopping-for">
           <h2 id="shopping-for">For</h2>
@@ -330,7 +341,8 @@ export function RecipeShoppingList({
                 <p className="recipes-muted recipes-no-print">
                   {planned?.day
                     ? `On this week's list already, for ${shortDay(planned.day)}.`
-                    : "On this week's list."}
+                    : "On this week's list."}{" "}
+                  Ticks count for both lists when the amounts match.
                 </p>
               )}
             </li>
@@ -347,14 +359,11 @@ export function RecipeShoppingList({
           <Shelves
             rows={rows}
             several={false}
-            onTick={({ id }, on) =>
-              setMemory((current) =>
-                changeList(current, only.url, (list) => ({
-                  ...list,
-                  ticked: on ? [...list.ticked, id] : list.ticked.filter((item) => item !== id),
-                })),
-              )
-            }
+            onTick={(row, on) => {
+              if (!row.shared) return remember([row.id], on);
+              if (!change(tickRow(row, on))) return sayFull();
+              if (ticked.includes(row.id)) remember([row.id], false);
+            }}
           />
         </section>
       </div>

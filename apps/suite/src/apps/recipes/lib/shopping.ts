@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   AISLES,
   aisleOf,
@@ -139,6 +140,8 @@ export interface ListRow extends Pick<ShoppingItem, "name" | "amount" | "aisle" 
   ticked: boolean;
   /** Every tick that counts for it, for taking them away. */
   ticks: string[];
+  /** The recipe shows exactly the week's amount and uses the week's tick. */
+  shared?: boolean;
   /** The text of something typed in, which can be changed and deleted. */
   own?: string | undefined;
 }
@@ -160,7 +163,7 @@ export function weekList(
   week: string,
   today: string,
   list: ShoppingListData,
-): { meals: PlannedMeal[]; rows: ListRow[]; cleared: ListRow[] } {
+): { meals: PlannedMeal[]; rows: ListRow[]; cleared: (ListRow & { bought: string[] })[] } {
   const got = new Set(list.got);
   const mealsOn = (day: string) => weekMeals(plan, recipes, week, day, list.amounts);
   const meals = mealsOn(today);
@@ -209,7 +212,7 @@ export function weekList(
     rows,
     cleared: needed
       .filter(({ gone }) => gone.length)
-      .map(({ gone, ...item }) => ({ ...item, ticks: gone })),
+      .map(({ gone, ...item }) => ({ ...item, bought: item.ticks, ticks: gone })),
   };
 }
 
@@ -217,6 +220,51 @@ const untick = (key: string): ShoppingListOperation => ({ op: "untick", key });
 const tick = (key: string): ShoppingListOperation => ({ op: "tick", key });
 export const tickRow = (row: ListRow, ticked: boolean): ShoppingListOperation[] =>
   ticked ? [tick(row.key)] : row.ticks.map(untick);
+
+/** Buying two carrots for one dish doesn't buy the five needed for the week. When the
+ * amounts agree, both views can change the same tick, even after clearing the basket. */
+export function recipeRows(
+  recipe: RecipeRecord,
+  factor: number,
+  ticked: readonly string[],
+  { meals, rows, cleared }: ReturnType<typeof weekList>,
+): ListRow[] {
+  const included = meals.some(
+    (meal) => meal.included && meal.recipe.url === recipe.url && meal.factor === factor,
+  );
+  const byAmount = new Map(rows.map((row) => [row.id, row]));
+  for (const row of cleared) byAmount.set(row.id, { ...row, ticks: [...row.ticks, ...row.bought] });
+  return itemsFor([{ recipe, factor, included: true, key: recipe.url }]).map((item) => {
+    const row = included && byAmount.get(item.key);
+    return row
+      ? { ...row, shared: true }
+      : { ...item, id: item.key, ticks: [], ticked: ticked.includes(item.key), shared: false };
+  });
+}
+
+/** Add the chosen amount and just the matching preview ticks in one change. Undo leaves
+ * anything already in the basket alone. */
+export function addRecipe(
+  key: string,
+  factor: number,
+  list: ShoppingListData,
+  ticked: readonly string[],
+  project: (list: ShoppingListData) => ReturnType<typeof weekList>,
+) {
+  const after = project({ ...list, amounts: { ...list.amounts, [key]: factor } });
+  const moved = after.rows.filter((row) => !row.ticked && ticked.includes(row.id));
+  return {
+    changes: [
+      { op: "setAmount", key, amount: factor } as const,
+      ...moved.map((row) => tick(row.key)),
+    ],
+    undo: [
+      { op: "setAmount", key, amount: list.amounts[key] ?? null } as const,
+      ...moved.map((row) => untick(row.key)),
+    ],
+    moved: moved.map((row) => row.id),
+  };
+}
 /** Take ticked things off the list, and what puts them back. */
 export function clearRows(week: string, rows: readonly ListRow[]) {
   const gone = (row: ListRow) => goneKey(week, row.id);

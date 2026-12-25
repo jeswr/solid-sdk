@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   applyMealPlanOperations,
   applyShoppingListOperations,
@@ -20,12 +21,14 @@ import {
 import { longDay } from "../src/apps/recipes/lib/recipes";
 import {
   addItems,
+  addRecipe,
   clearRows,
   extraKey,
   forgetOld,
   type ListRow,
   moveToPod,
   pastedItems,
+  recipeRows,
   removeItem,
   renameItem,
   tickRow,
@@ -149,6 +152,48 @@ describe("the week's shopping list", () => {
     const meal = listOf(bought).meals[0];
     const more = apply(bought, [{ op: "setAmount", key: meal?.key as string, amount: 3 }]);
     expect(row(more, "carrots")).toMatchObject({ amount: "900 g", ticked: false });
+  });
+  it("shares ticks for the same amount without checking off the larger shop for two meals", () => {
+    const single = (data: ShoppingListData, ticked: string[] = []) =>
+      recipeRows(soup, 1, ticked, listOf(data));
+    const carrots = single(own).find(({ name }) => name === "carrots") as ListRow;
+    const onion = single(own).find(({ name }) => name === "onion") as ListRow;
+    expect(carrots).toMatchObject({ amount: "200 g", ticked: false, shared: false });
+    expect(onion).toMatchObject({ amount: "1", ticked: false, shared: true });
+    const bought = apply(own, tickRow(onion, true));
+    expect(row(bought, "onion").ticked).toBe(true);
+    expect(single(bought, [carrots.id]).every((item) => item.ticked)).toBe(true);
+    expect(row(bought, "carrots").ticked).toBe(false);
+    const gone = apply(bought, clearRows(WEEK, [row(bought, "onion")]).changes);
+    const cleared = single(gone).find(({ name }) => name === "onion") as ListRow;
+    expect(cleared).toMatchObject({ ticked: true, shared: true });
+    const back = apply(gone, tickRow(cleared, false));
+    expect(row(back, "onion").ticked).toBe(false);
+    expect(single(back, [onion.id]).some((item) => item.ticked)).toBe(false);
+    expect(recipeRows(soup, 2, [], listOf(bought)).some((item) => item.shared)).toBe(false);
+  });
+  it("adds a recipe's exact ticks but never a second meal's amount, and can undo both", () => {
+    const empty = weekList(undefined, box, WEEK, WEEK, own);
+    const ids = recipeRows(soup, 1, [], empty).map((item) => item.id);
+    const key = extraKey(WEEK, soup.url);
+    const other = extraKey(WEEK, stew.url);
+    const before = apply(own, [{ op: "setAmount", key: other, amount: 1 }]);
+    const offer = (data: ShoppingListData, factor: number) =>
+      addRecipe(key, factor, data, ids, (list) => weekList(undefined, box, WEEK, WEEK, list));
+    const { changes, undo, moved } = offer(before, 1);
+    const after = apply(before, changes);
+    const week = weekList(undefined, box, WEEK, WEEK, after);
+    expect(week.rows.find((item) => item.name === "onion")?.ticked).toBe(true);
+    expect(week.rows.find((item) => item.name === "carrots")).toMatchObject({
+      amount: "500 g",
+      ticked: false,
+    });
+    expect(moved).toEqual([week.rows.find((item) => item.name === "onion")?.id]);
+    expect(apply(after, undo)).toEqual(before);
+    expect(offer(after, 1).moved).toEqual([]);
+    const more = offer(after, 2);
+    expect(more.moved).toEqual([]);
+    expect(apply(apply(after, more.changes), more.undo)).toEqual(after);
   });
   it("keeps what was bought for the whole week ticked as its days pass", () => {
     const bought = apply(own, tickRow(row(own, "carrots"), true));
