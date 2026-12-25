@@ -52,6 +52,7 @@ import { useBackLayer } from "@/shell/lib/back-layer";
 import { useOnline } from "@/shell/lib/use-online";
 import type { PodSession } from "../../../lib/session/pod-session";
 import type { DriveClient, DriveItem } from "../lib/client/client";
+import { whenMade } from "../lib/client/source-operations";
 import { resolveContentType } from "../lib/files/resolve-content-type";
 import { decodePreviewText } from "../lib/files/text";
 import { indentJson } from "../lib/preview/json";
@@ -220,6 +221,7 @@ function useLoadedFile(
     }
     const controller = new AbortController();
     const run = async (): Promise<Loaded> => {
+      await whenMade(item.url, controller.signal);
       if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
         const { OFFICE_LIMIT, officePreview } = await import("../lib/preview/office");
         controller.signal.throwIfAborted();

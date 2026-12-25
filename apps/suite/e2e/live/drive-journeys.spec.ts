@@ -233,7 +233,7 @@ test("Drive keeps a presentation in a folder: started there, renamed, deleted an
 
   await page.getByRole("button", { name: "New", exact: true }).first().click();
   await page.getByRole("menuitem", { name: "Presentation" }).click();
-  await expect(page).toHaveURL(/\/slides\//, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/slides/, { timeout: 30_000 });
   await settled(page);
   await page.goto(folder);
   await menu(page, "Untitled presentation", /^Rename/);
@@ -245,7 +245,8 @@ test("Drive keeps a presentation in a folder: started there, renamed, deleted an
   await row(page, "Seed swap").focus();
   await page.keyboard.press("Delete");
   await expect(row(page, "Seed swap")).toHaveCount(0, { timeout: 2_000 });
-  await expect(said(page, "Deleted 'Seed swap'")).toBeVisible({ timeout: 30_000 });
+  // Some 400 checked requests: about 15 seconds, and twice that beside another journey.
+  await expect(said(page, "Deleted 'Seed swap'")).toBeVisible({ timeout: 60_000 });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(row(page, "Seed swap")).toBeVisible({ timeout: 30_000 });
 

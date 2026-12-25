@@ -62,6 +62,18 @@ export async function sourceOperation<T>(
   }
 }
 
+/**
+ * Once the item at `url` is no longer being made there, on its own or in a folder. A listing shows it
+ * while it is still empty, so whoever wants its contents waits.
+ */
+export async function whenMade(url: string, signal?: AbortSignal): Promise<void> {
+  const making = () =>
+    [...active].find(
+      ([made, ready]) => ready && (made === url || (made.endsWith("/") && url.startsWith(made))),
+    )?.[1];
+  for (let ready = making(); ready; ready = making()) await until(ready, signal);
+}
+
 /** An item of these that is in use, first one that can't be waited for. */
 function inUse(urls: readonly string[]) {
   const used = urls.filter((url) => active.has(url));

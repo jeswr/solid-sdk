@@ -8,6 +8,7 @@
 
 import { Zip, ZipPassThrough } from "fflate";
 import { type DriveClient, type DriveItem, ReadLimitError } from "../client/client";
+import { whenMade } from "../client/source-operations";
 import { isWorkbookLike } from "../client/workbook";
 import { isShortcut } from "../files/paths";
 import { isHidden } from "../operations/operations";
@@ -189,6 +190,7 @@ export async function buildZip(
         continue;
       }
       let blob: Blob | undefined;
+      await whenMade(entry.url, signal);
       try {
         blob = await client.read(entry.url, {
           limit: maxBytes - bytes,

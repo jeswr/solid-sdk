@@ -48,7 +48,7 @@ import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isCheckedTag } from "../lib/client/server-gaps";
-import { DriveOperationInProgressError, until } from "../lib/client/source-operations";
+import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
 import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
 import { type ManagedApp, managedBy } from "../lib/documents/rules";
 import { appOfDocument, placeDocument, readShortcut, subjectOf } from "../lib/documents/shortcuts";
@@ -773,6 +773,7 @@ export function useDriveActions() {
   const download = useCallback(
     async (item: DriveItem) => {
       try {
+        await whenMade(item.url);
         if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {
           // No blob: download in the shells: stage the file and open the share sheet instead.
           // One save at a time: a second staging could evict the file the open sheet points at.
