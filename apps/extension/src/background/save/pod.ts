@@ -11,7 +11,12 @@ import { DataFactory } from 'n3';
 import { authenticatedFetch, type FetchSession } from '../core/authenticated-fetch';
 import { safePathUrl } from '../core/class-path';
 import { isLoopbackHost, isTokenEndpoint, isValidClientIdUrl } from '../core/origin-policy';
+<<<<<<< HEAD
 import { NoAnswerError, SaveError } from './errors';
+=======
+import { SaveError } from './errors';
+import type { PodView, RecentReads } from './recent';
+>>>>>>> ext/speed
 
 const MAX_PROFILE_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 1_500_000;
@@ -25,6 +30,14 @@ export interface SavePod {
   readonly storageUrl: string;
   readonly fetch: typeof fetch;
   readonly signal: AbortSignal;
+  /** What this account's saves read a moment ago. `fetch` itself always asks the pod. */
+  readonly reads?: RecentReads;
+  readonly ahead?: PodView['ahead'];
+}
+
+/** The same pod, with `fetch` answering from what was just read, or read from now on. */
+export function quickly(pod: SavePod, fresh = false): SavePod {
+  return pod.reads ? { ...pod, ...pod.reads.view(pod.storageUrl, pod.fetch, fresh) } : pod;
 }
 
 export interface SavePodOptions {

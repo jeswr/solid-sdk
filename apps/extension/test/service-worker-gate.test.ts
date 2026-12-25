@@ -1528,6 +1528,50 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(reading?.aborted).toBe(true);
   });
 
+  it('uses what it just read again for the same sign-in only', async () => {
+    const { store, a } = await twoProfiles();
+    await loadWorker();
+    const webId = a.session.webId;
+    const storageUrl = new URL('/', webId).href;
+    const asked: string[] = [];
+    fetchImpl = async (url, init) => {
+      asked.push(`${init?.method ?? 'GET'} ${url}`);
+      const type = '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+      const headers = {
+        'content-type': 'text/turtle',
+        etag: '"1"',
+        'updates-via': 'wss://pod.example/',
+      };
+      if (String(url) === webId.split('#')[0])
+        return new Response(
+          `<${webId}> <http://www.w3.org/ns/pim/space#storage> <${storageUrl}> .`,
+          { headers },
+        );
+      const link = `${type}, <${url}.acl>; rel="acl"`;
+      return new Response(null, {
+        status: String(url) === storageUrl ? 200 : 404,
+        headers: { ...headers, link, 'wac-allow': 'user="read write append control"' },
+      });
+    };
+    const check = async () => {
+      await sendMessage(
+        { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: 'https://a.example/' },
+        { ...PROFILE_OWNER, id: EXTENSION_ID } as CapturedSender,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const rules = () => asked.filter((request) => request.endsWith('/bookmarks/.acl')).length;
+    await check();
+    expect(rules()).toBe(1);
+    await check();
+    expect(rules()).toBe(1);
+    // Signing in again brings a new key.
+    const again = await profileCredentials();
+    await store.login(again.session, again.keyPair, { ...again.display, photoUrl: null });
+    await check();
+    expect(rules()).toBe(2);
+  });
+
   it('broadcasts each identity only to its own granted tabs', async () => {
     const { a, b } = await twoProfiles();
     const tabs = [

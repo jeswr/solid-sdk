@@ -41,13 +41,23 @@ import {
   calendarAudience,
   findSaved,
   listCalendars,
+<<<<<<< HEAD
+=======
+  prepareSave,
+  registerSaved,
+  type SavedResource,
+>>>>>>> ext/speed
   type Seen,
   type SeenStore,
   saveItem,
   undoSave,
 } from './library';
+<<<<<<< HEAD
 import type { SavePod } from './pod';
 import { isOffline, SaveQueue } from './queue';
+=======
+import { quickly, type SavePod } from './pod';
+>>>>>>> ext/speed
 
 const DRAFTS = 'solid:save-drafts';
 const RECEIPTS = 'solid:save-receipts';
@@ -56,6 +66,8 @@ const COLLECTIONS = 'solid:save-collections';
 const MAX_DRAFTS = 5;
 const MAX_RECEIPTS = 20;
 const CHECK_TIMEOUT_MS = 8_000;
+/** Less than the 30 seconds Chrome keeps an idle worker for. */
+const AFTER_SAVE_MS = 25_000;
 /** Refusals that hold whatever became of an earlier request in the same save. */
 const DEFINITE: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
   'private',
@@ -291,7 +303,9 @@ export class SaveWorker {
     const url = savableAddress(message.url);
     if (!url || !KINDS.has(kind)) return { ok: true };
     const result = await this.deps.withPod(message.profileId, async (pod) => {
-      const calendars = kind === 'event' ? await listCalendars(pod) : undefined;
+      // The form asks this when it opens: get ready for the save alongside.
+      void prepareSave(quickly(pod), kind).catch(() => {});
+      const calendars = kind === 'event' ? await listCalendars(quickly(pod)) : undefined;
       const timeout = AbortSignal.timeout(CHECK_TIMEOUT_MS);
       const progress = { made: false };
       try {
@@ -333,7 +347,9 @@ export class SaveWorker {
   }
 
   private async calendars(profileId: string): Promise<SaveCalendarsResponse> {
-    const result = await this.deps.withPod(profileId, async (pod) => {
+    const result = await this.deps.withPod(profileId, async (account) => {
+      // What the form says about who can see a calendar is read as it is asked.
+      const pod = quickly(account, true);
       const { calendars, incomplete } = await listCalendars(pod);
       return {
         ok: true,
@@ -405,10 +421,16 @@ export class SaveWorker {
     const writes = { sent: false, unanswered: false, silent: false };
     let saved: SavedResource | null;
     try {
+<<<<<<< HEAD
       saved = await this.deps.withPod(profileId, (pod) => {
         if (webId !== undefined && pod.webId !== webId) throw new SaveError('signed-out');
         return saveItem({ ...pod, fetch: watchWrites(pod.fetch, writes) }, item, settings);
       });
+=======
+      saved = await this.deps.withPod(profileId, (pod) =>
+        saveItem(quickly({ ...pod, fetch: watchWrites(pod.fetch, writes) }), item, settings),
+      );
+>>>>>>> ext/speed
     } catch (error) {
       const code = saveErrorCode(error);
       if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
@@ -421,9 +443,13 @@ export class SaveWorker {
       if (writes.sent) throw new SaveError('unconfirmed');
       throw await this.ended(profileId, new SaveError('stopped'));
     }
+<<<<<<< HEAD
 =======
     const saved = await this.write(profileId, (pod) => saveItem(pod, item, settings));
 >>>>>>> ext/edit
+=======
+    void this.afterSave(profileId, saved.kind, settings);
+>>>>>>> ext/speed
     const { etag } = saved;
     if (!etag) return { ok: true, openUrl: saved.openUrl };
     const undoId = crypto.randomUUID();
@@ -435,6 +461,7 @@ export class SaveWorker {
     return { ok: true, openUrl: saved.openUrl, undoId };
   }
 
+<<<<<<< HEAD
   private keep(undoId: string, receipt: Receipt): Promise<void> {
     return this.update<Receipt>(RECEIPTS, (receipts) => ({
       ...latest(receipts, MAX_RECEIPTS - 1),
@@ -488,14 +515,37 @@ export class SaveWorker {
       throw await this.ended(profileId, new SaveError('stopped'));
     }
     return done.value;
+=======
+  /** What the save itself doesn't depend on. The person has already been told it is saved. */
+  private async afterSave(
+    profileId: string,
+    kind: SaveKind,
+    settings: CollectionSettings,
+  ): Promise<void> {
+    const limit = AbortSignal.timeout(AFTER_SAVE_MS);
+    await this.deps
+      .withPod(profileId, async (pod) => {
+        const send: typeof fetch = (input, init) => {
+          const own = init?.signal;
+          return pod.fetch(input, { ...init, signal: own ? AbortSignal.any([own, limit]) : limit });
+        };
+        // Its failure says nothing about where the pod is, so it doesn't end the operation.
+        await registerSaved(quickly({ ...pod, fetch: send }), kind, settings).catch(() => {});
+      })
+      .catch(() => {});
+>>>>>>> ext/speed
   }
 
   private async undo(undoId: string): Promise<SaveUndoResponse> {
     const receipt = own(await this.session<Receipt>(RECEIPTS), undoId);
     if (!receipt) return { error: 'This save can no longer be undone here.' };
     const done = await this.deps.withPod(receipt.profileId, async (pod) => {
+<<<<<<< HEAD
       if (receipt.removed === undefined) await undoSave(pod, receipt.url, receipt.etag);
       else await restoreBookmark(pod, receipt.url, receipt.removed);
+=======
+      await undoSave(quickly(pod), receipt.url, receipt.etag);
+>>>>>>> ext/speed
       return true;
     });
     if (!done)

@@ -122,7 +122,12 @@ import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority } from './profile-authority';
 import { openSavePod } from './save/pod';
+<<<<<<< HEAD
 import { isSaveSurface, SaveWorker, typedSave } from './save/worker';
+=======
+import { RecentReads } from './save/recent';
+import { SaveWorker } from './save/worker';
+>>>>>>> ext/speed
 import {
   forgetRecentAccount,
   loadClientIdMode,
@@ -2593,8 +2598,11 @@ const formFill = new FormFillWorker({
   commit: withProfileTask,
 });
 
-/** Where each account's pod is, for its current session key only. Rebuilt on wake. */
-const savePods = new Map<string, { jkt: string | undefined; storageUrl: string }>();
+/** Where each account's pod is and what was just read, for its current session key only. */
+const savePods = new Map<
+  string,
+  { readonly jkt: string | undefined; readonly reads: RecentReads; storageUrl?: string }
+>();
 
 const saves = new SaveWorker({
   profiles: async () => (await getProfiles()).list(),
@@ -2604,7 +2612,10 @@ const saves = new SaveWorker({
       const ctx = await ensureSession(profileId, signal);
       if (!ctx) return null;
       const session = await buildFetchSession(ctx.session, ctx.keyPair, profileId, signal);
-      const known = savePods.get(profileId);
+      const { dpopJkt: jkt } = ctx.session;
+      let known = savePods.get(profileId);
+      if (!known || known.jkt !== jkt) known = { jkt, reads: new RecentReads() };
+      savePods.set(profileId, known);
       const pod = await openSavePod({
         session,
         webId: ctx.session.webId,
@@ -2612,14 +2623,14 @@ const saves = new SaveWorker({
         podOrigins: await podOriginsFor(ctx.session, profileId, signal),
         signal,
         current: () => checkProfileSession(ctx, signal),
-        ...(known?.jkt === ctx.session.dpopJkt ? { storageUrl: known?.storageUrl } : {}),
+        storageUrl: known.storageUrl,
       });
-      savePods.set(profileId, { jkt: ctx.session.dpopJkt, storageUrl: pod.storageUrl });
+      known.storageUrl = pod.storageUrl;
       try {
-        return await task(pod);
+        return await task({ ...pod, reads: known.reads });
       } catch (error) {
         // The pod may have moved; look it up again next time.
-        savePods.delete(profileId);
+        if (savePods.get(profileId) === known) savePods.delete(profileId);
         throw error;
       }
     });

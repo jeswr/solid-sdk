@@ -18,6 +18,7 @@ import {
   type CalendarAccount,
   createCalendar,
   discoverCalendars,
+  eventContainer,
 } from '../../../../suite/src/apps/calendar/state/repository';
 import {
   type CalendarInfo,
@@ -31,6 +32,7 @@ import { savableAddress } from './address';
 import { boundedRecipe, isDay, line, paragraphs } from './details';
 import { SaveError } from './errors';
 import type { SavePod } from './pod';
+import { addressOf, methodOf } from './recent';
 
 export const FIRST_CALENDAR = 'My calendar';
 const MAX_ENTRIES = 2_000;
@@ -173,6 +175,20 @@ export async function calendarAudience(
   }
 }
 
+const folderOf = (storageUrl: string, kind: 'bookmark' | 'recipe') =>
+  new URL(kind === 'recipe' ? 'recipes/' : 'bookmarks/', storageUrl).href;
+
+/**
+ * Read what a save will need while the person fills in the form. It only reads. An event's
+ * calendars are read by the form itself.
+ */
+export async function prepareSave(pod: SavePod, kind: SaveKind): Promise<void> {
+  if (kind === 'event') return;
+  if ((await client(pod)).protocol !== 'solid') return;
+  pod.ahead?.(folderOf(pod.storageUrl, kind), true);
+  if (kind === 'recipe') pod.ahead?.(new URL('meal-plans/', pod.storageUrl).href, true);
+}
+
 /** The value two saves of the same page share. An event page can list more than one date. */
 function pageKey(url: string, start?: string): string {
   return start === undefined ? url : `${url} ${start}`;
@@ -234,7 +250,7 @@ export async function findSaved(
   const folders =
     kind === 'event'
       ? calendars.map((calendar) => calendar.container)
-      : [new URL(kind === 'recipe' ? 'recipes/' : 'bookmarks/', storage.root).href];
+      : [folderOf(storage.root, kind)];
   const events = calendarIO(pod.fetch, pod.storageUrl);
   const found = (seen: Record<string, Seen>): ExistingSave | undefined => {
     const match = Object.entries(seen).find(([, [, page]]) => page === wanted);
@@ -365,11 +381,15 @@ async function saveBookmark(
     tags: splitTags(item.tags),
   };
   const storage = await client(pod);
+  const solid = storage.protocol === 'solid';
+  if (solid) pod.ahead?.(folderOf(pod.storageUrl, 'bookmark'), true);
   const repository = createBookmarkRepository({
     storage,
     fetch: pod.fetch,
     profile: pod.webId,
     collectionStorage: settings,
+    // `registerSaved` does this after the save. An LWS registration sends nothing.
+    ...(solid ? { index: { register: async () => undefined } } : {}),
   });
   const saved = await repository.create(data);
   let etag = strong(saved.etag);
@@ -426,10 +446,24 @@ async function saveRecipe(
     created: now,
     modified: now,
   };
+  const solid = (await client(pod)).protocol === 'solid';
+  const folders = ['recipes/', 'meal-plans/'].map((name) => new URL(name, pod.storageUrl).href);
+  // The store doesn't take back an empty file it made in a folder others can read, so unlike for
+  // a bookmark nothing is made until the folder has been read again.
+  if (solid) for (const folder of folders) pod.ahead?.(folder);
+  const profile = pod.webId.split('#')[0];
   const store = await openRecipeStore({
-    fetch: pod.fetch,
+    // The Type Index is found through the profile; `registerSaved` does that after the save.
+    fetch: async (input, init) => {
+      const url = addressOf(input);
+      const read = ['GET', 'HEAD', 'OPTIONS'].includes(methodOf(input, init));
+      if (solid && (read ? url === profile : !folders.some((folder) => url.startsWith(folder))))
+        throw new TypeError('After the save');
+      return pod.fetch(input, init);
+    },
     storageUrl: pod.storageUrl,
     webId: pod.webId,
+    deferRegistration: true,
   });
   const saved = await store.create(data);
   return {
@@ -481,6 +515,11 @@ async function saveEvent(
   item: Extract<SaveItem, { kind: 'event' }>,
 ): Promise<SavedResource> {
   const data = calendarEvent(item);
+  if (typeof item.calendarUrl === 'string' && item.calendarUrl.endsWith('.ttl')) {
+    // Who can see it is read again now, while the calendars are being found.
+    pod.ahead?.(item.calendarUrl);
+    pod.ahead?.(eventContainer(item.calendarUrl));
+  }
   const { calendars, incomplete } = await listCalendars(pod);
   let calendar: CalendarInfo | undefined;
   if (item.calendarUrl) {
@@ -527,6 +566,30 @@ export function saveItem(
     default:
       throw new SaveError('invalid');
   }
+}
+
+/**
+ * List the folder a save went to in the person's Type Index, which only helps other apps find
+ * it. The packages check that the index is private first. A failure leaves the save as it is,
+ * and the next save of the same kind tries again. An event's calendar is listed when it is made.
+ */
+export async function registerSaved(
+  pod: SavePod,
+  kind: SaveKind,
+  settings: CollectionSettings,
+): Promise<void> {
+  if (kind === 'event') return;
+  const storage = await client(pod);
+  if (storage.protocol !== 'solid') return;
+  const { fetch, webId, storageUrl } = pod;
+  if (kind === 'recipe') await openRecipeStore({ fetch, storageUrl, webId });
+  else
+    await createBookmarkRepository({
+      storage,
+      fetch,
+      profile: webId,
+      collectionStorage: settings,
+    }).initialize();
 }
 
 /** Take a save back, only while the pod still holds the version this save made. */

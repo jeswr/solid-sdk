@@ -71,6 +71,7 @@ one could not be loaded.
 When a write leaves without a usable answer, or the worker stops, the form says that the save can't
 be confirmed and looks in the pod before offering to save again.
 
+<<<<<<< HEAD
 When nothing left the computer, because it is offline or the pod gave no answer before any write,
 the save is kept in `chrome.storage.local` and sent when the connection returns, the extension next
 runs, or the popup, side panel or save window opens. All three list what is waiting, where each
@@ -85,6 +86,22 @@ page can be saved now or removed.
 - An event goes only to the calendar it was saved to, and only while no more people can see it than
   the form said. An event keeps its moment if the computer changes time zone.
 - A refusal, such as a full pod, stays in the list with its reason and is not tried again by itself.
+=======
+A save is quick because most of its reading is done while the form is open: finding the pod, whether
+the folder is there and who can see it, and for an event the calendars. `recent.ts` keeps those
+answers in memory for at most 60 seconds, per account and sign-in key. A write forgets whatever it
+may have changed, and a failed save, signing out or a stopped worker forgets everything. The answers
+from before Save only decide whether an empty bookmark file may be made in the folder. Who can see
+the new file and its folder is read again, side by side, before anything the person wrote is sent; for an event,
+who can see the chosen calendar is read again at the save too, and a recipe's folder is read again
+even before its empty file is made.
+
+Listing the bookmark or recipe folder in the person's Type Index happens after the form says that
+the page is saved, because it only helps other apps find the folder. It gets 25 seconds, less than
+the 30 Chrome gives an idle worker. If it fails or is cut short the save stands, **Undo** still
+works, and the next save of that kind tries again. A first calendar is still listed before its event
+is saved.
+>>>>>>> ext/speed
 
 How it stays safe (`src/background/save/`):
 
