@@ -13,6 +13,8 @@
  */
 import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
+import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
+import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy";
 import {
   CAPTURE_QUEUE_PREFIX,
   CHANGE_QUEUE_PREFIX,
@@ -23,6 +25,7 @@ import {
   purgeCacheKey,
   CACHE_PREFIX as TASKS_CACHE_PREFIX,
 } from "@/apps/tasks/state/offline-cache-key";
+import { WALLET_CACHE_PREFIX } from "@/apps/wallet/state/offline-cache-key";
 import type { SuiteAccount } from "@/shell/session/types";
 
 export type DeviceAccount = Pick<SuiteAccount, "id" | "webId" | "storageUrl" | "kind">;
@@ -47,13 +50,19 @@ interface Base {
   owns: Owns;
   /** Whether it was written while no one was signed in, so no sign-out removes it. */
   signedOut?: (rest: string) => boolean;
-  /** Keyed by the WebID alone, so another listed account of that WebID still uses it. */
-  shared?: true;
+  /**
+   * Still used by another listed account: of that WebID, for what is keyed by the WebID alone, or
+   * with "storage" only of that WebID and storage (`<webId>\0<storage>`).
+   */
+  shared?: true | "storage";
 }
 interface Deleted extends Base {
   atSignOut: "delete";
-  /** A copy of what the pod holds, which "Clear saved copies" removes as well. */
-  copy?: true;
+  /**
+   * A copy of what the pod holds, which "Clear saved copies" removes as well. "offline": kept
+   * only while Settings > Offline is on, under `<webId>\0<storage>`.
+   */
+  copy?: true | "offline";
   /** For keys of which a part must outlive the copy. */
   remove?: (storage: DeviceStorage, key: string) => void;
 }
@@ -83,6 +92,8 @@ const byWebId: Owns = (rest, { webId }) =>
   rest === webId || [":", ".", "\u0000"].some((mark) => rest.startsWith(`${webId}${mark}`));
 const byEncodedWebId: Owns = (rest, { webId }) =>
   rest === encodeURIComponent(webId) || rest.startsWith(`${encodeURIComponent(webId)}:`);
+const webIdAndStorage = ({ webId, storageUrl }: Pick<DeviceAccount, "webId" | "storageUrl">) =>
+  `${webId}\u0000${storageUrl}`;
 /** `[webId, …]` */
 const byJson: Owns = (rest, { webId }) => {
   const parts = parsed(rest);
@@ -148,21 +159,35 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
     owns: byWebId,
     shared: true,
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
   },
   {
     prefix: CONTACTS_CACHE_PREFIX,
     owns: byWebId,
-    shared: true,
+    shared: "storage",
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
   },
   {
     prefix: CALENDAR_CACHE_PREFIX,
     owns: byWebId,
-    shared: true,
+    shared: "storage",
     atSignOut: "delete",
-    copy: true,
+    copy: "offline",
+  },
+  {
+    prefix: WALLET_CACHE_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
+  },
+  {
+    prefix: HOME_TODAY_PREFIX,
+    owns: byWebId,
+    shared: "storage",
+    atSignOut: "delete",
+    copy: "offline",
   },
   {
     prefix: TASKS_CACHE_PREFIX,
@@ -359,6 +384,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.tasks.shared:", byEncodedWebId, "projects opened from a link"],
       ["suite.places.map-images.v1:", byEncodedWebId, "whether the map may load images"],
       ["suite.shared.hidden:", byEncodedWebId, "shared items hidden from lists"],
+      ["suite.shared.inbox-offer:", byEncodedWebId, "that the offer of an inbox was dismissed"],
       ["solid-suite:contacts:starred:", byWebId, "starred contacts, kept only on this device"],
       ["solid-suite:contacts:not-duplicates:", byWebId, "duplicate suggestions turned down"],
       ["solid-suite:contacts:usage:", byWebId, "the order of frequent contacts"],
@@ -378,8 +404,10 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
+      [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],
       ["agent.lastRead:", byWebId, "how far each conversation was read"],
       ["agent.archived:", byWebId, "messages archived"],
+      ["suite.insights.off.", byWebId, "apps that Insights was told not to read"],
     ] as const
   ).map(([prefix, owns, why]) => ({ prefix, owns, why, atSignOut: "kept" as const })),
 ];
@@ -428,19 +456,22 @@ function browserStorages(): DeviceStorage[] {
 
 /**
  * Remove what goes with `account`, or, without one, with every account. `listed` are the accounts
- * still signed in: what is keyed by a WebID alone stays while one of them has that WebID.
+ * still signed in: what is keyed by a WebID alone stays while one of them has that WebID, and a
+ * copy of one storage while one of them has that storage too.
  */
 export function purgeDeviceKeys(
   account?: DeviceAccount,
-  listed: readonly Pick<DeviceAccount, "webId">[] = [],
+  listed: readonly Pick<DeviceAccount, "webId" | "storageUrl">[] = [],
   storages: readonly DeviceStorage[] = browserStorages(),
 ): void {
   const inUse = listed.some(({ webId }) => webId === account?.webId);
   for (const storage of storages) {
     eachKey(
       storage,
-      (entry) => entry.atSignOut === "delete" && !(entry.shared && inUse),
+      (entry) => entry.atSignOut === "delete" && !(entry.shared === true && inUse),
       (entry, key, rest) => {
+        if (entry.shared === "storage" && listed.some((other) => rest === webIdAndStorage(other)))
+          return;
         const mine = account
           ? entry.owns(rest, account, () => storage.getItem(key))
           : !entry.signedOut?.(rest);
@@ -478,6 +509,20 @@ export function clearCopiedKeys(
         else storage?.removeItem(key);
       },
     );
+}
+
+/** Settings > Offline was turned off for this account: its apps' offline copies go at once. */
+export function clearOfflineCopies(
+  account: Pick<DeviceAccount, "webId" | "storageUrl">,
+  storage: DeviceStorage | undefined = browserStorages()[0],
+): void {
+  eachKey(
+    storage,
+    (entry) => entry.atSignOut === "delete" && entry.copy === "offline",
+    (_entry, key, rest) => {
+      if (rest === webIdAndStorage(account)) storage?.removeItem(key);
+    },
+  );
 }
 
 /** The unsaved work of these WebIDs that this list counts, by kind. Kinds with none are absent. */

@@ -445,9 +445,11 @@ export function sharedItemsFromInbox(
         {
           url: notification.object,
           name:
-            // A notice that quotes the name in its summary carries a message in its content.
-            senderText(given.name ?? notification.content, SHARED_NAME_MAX_LENGTH) ||
-            sharedItemName(notification.object),
+            // The name is quoted in the summary, or on the first line; a message may follow it.
+            senderText(
+              given.name ?? notification.content?.trim().split("\n")[0],
+              SHARED_NAME_MAX_LENGTH,
+            ) || sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor
             ? {

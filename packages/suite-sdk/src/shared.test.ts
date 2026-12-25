@@ -97,10 +97,11 @@ describe("classification", () => {
 
 it("strips control and bidi characters from sender text and caps its length (sst-5hfh)", () => {
   const base = { url: "https://alice.example/inbox/1", type: "Announce", object: url };
+  // The name is on the first line; the sharer's message after it is not part of it.
   const [spoofed] = sharedItemsFromInbox([
     {
       ...base,
-      content: "Invoice\u202Efdp.exe\u2066 \u200Bfinal\u0007\nversion",
+      content: "Invoice\u202Efdp.exe\u2066 \u200Bfinal\u0007 version\nHave a look\u202E",
       summary: "Shared with you as \u202EEditor\u202C",
     },
   ]);

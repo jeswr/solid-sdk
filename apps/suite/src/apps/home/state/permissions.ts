@@ -40,6 +40,7 @@ import {
   consequenceText,
   GROUPS_STAY_PUBLIC,
   GROUPS_STOPPED,
+  keptLines,
   type LabelCaps,
   leftText,
   type PermissionsView,
@@ -714,7 +715,13 @@ export function usePermissions() {
           .join(" ");
         toast.success(
           line
-            ? consequenceText(line, name, session.storageUrl, capsRef.current)
+            ? consequenceText(
+                line,
+                name,
+                session.storageUrl,
+                capsRef.current,
+                keptLines(row, line, current.removed),
+              )
             : target === "makePrivate"
               ? left.incomplete
                 ? "The public and signed-in access found was removed"

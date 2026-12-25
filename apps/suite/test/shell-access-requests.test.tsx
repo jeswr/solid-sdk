@@ -386,6 +386,16 @@ describe("asking from a page that can't be opened", () => {
     await screen.findByText("Open this link again later to see whether you can open it.");
   });
 
+  // Asking used to make an inbox anyone can add to, without saying so.
+  it("offers notices when an answer can't arrive, and says so once they are on", async () => {
+    const offerNotices = (onReady: () => void) => h("button", { onClick: onReady }, "Turn on");
+    show({ canBeTold: async () => false, offerNotices });
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    await screen.findByText("Their answer will appear in your notifications.");
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+  });
+
   it("says that you asked already, and lets you ask again", async () => {
     rememberAsked(webId, { url, page, at: Date.parse("2026-12-20T12:00:00Z") });
     show();

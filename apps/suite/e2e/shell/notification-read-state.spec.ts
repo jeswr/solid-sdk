@@ -3,9 +3,10 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDigestNotifications } from "../../src/shell/notifications/demo-digest";
 
 const digestItems = seedDigestNotifications(new Date());
-// Plus the six in src/shell/notifications/demo-story.ts, four of them unread.
-const demoItems = { length: digestItems.length + 6 };
-const demoUnread = digestItems.filter((item) => !item.read).length + 4;
+// Plus five in src/shell/notifications/demo-story.ts, three of them unread. Its access request is
+// left out where Permissions can't answer it, as here.
+const demoItems = { length: digestItems.length + 5 };
+const demoUnread = digestItems.filter((item) => !item.read).length + 3;
 
 // The demo pod's seeded legacy plan raises its own tray warning only while a warning window is
 // open, which depends on the calendar date, so the fixed demo list is counted without it.

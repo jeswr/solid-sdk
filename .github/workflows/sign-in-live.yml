@@ -4,7 +4,9 @@
 # advertised without an entry). Runs daily, on demand, and on changes to the checks themselves.
 #
 #   protocol  every provider × every app client: discovery, CORS, JWKS, and the app's real
-#             authorization request reaching the provider's login page (no account needed).
+#             authorization request reaching the provider's login page (no account needed). Also
+#             what a page may read and send at the storages Pod Migrator moves pods from and to.
+#             The log lists every value those servers sent.
 # Public providers get the protocol check only. Full sign-in (a real browser, email and password,
 # consent) runs against a local Community Solid Server in sign-in-local.yml.
 name: sign-in-live

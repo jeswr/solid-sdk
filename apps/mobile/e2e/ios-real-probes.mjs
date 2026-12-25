@@ -150,7 +150,7 @@ async function observeSuite(config, page, sourcesRefused, checkPolicy, chunks) {
     if (path() === "/") await wait(() => path() === "/signin");
     if (path() === "/signin") {
       const input = await wait(() =>
-        query('form[aria-label="Sign in with your WebID"] input:not(:disabled)'),
+        query('form[aria-label="Sign in with your account ID"] input:not(:disabled)'),
       );
       state.entry ??= path();
       state.form = true;

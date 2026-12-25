@@ -118,7 +118,16 @@ export class PodConnection {
         if (generation !== this.generation || this.session?.webId !== webId) return;
         if (identity?.webId === webId) unique = [...new Set(identity.storages.map(storageRoot))];
       }
-      if (unique.length === 0) throw new Error("No storage roots");
+      if (unique.length === 0) {
+        this.publish({
+          ...emptyState(),
+          status: "error",
+          webId,
+          error:
+            "You are signed in, but your account doesn’t say where your pod is. Open your pod service’s own website, make sure your account has a pod there, and then try again.",
+        });
+        return;
+      }
       this.publish({ ...emptyState(), status: "choose-storage", webId, roots: unique });
       if (unique.length === 1 && unique[0]) await this.selectStorage(unique[0]);
     } catch {
@@ -128,7 +137,7 @@ export class PodConnection {
           status: "error",
           webId,
           error:
-            "Could not read a safe storage location from your WebID profile. Check its storage links and access, then retry.",
+            "Your account’s profile could not be read, so this app can’t tell where your pod is. Check your connection, then try again.",
         });
       }
     }

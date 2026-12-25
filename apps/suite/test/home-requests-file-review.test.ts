@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   item: vi.fn(),
   companions: vi.fn(),
-  hasInbox: vi.fn(),
-  ensureInbox: vi.fn(),
+  inboxState: vi.fn(),
+  setUpInbox: vi.fn(),
   toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => mocks.session }));
@@ -22,9 +22,10 @@ vi.mock("../src/shell/share/asked-item", () => ({
   readAskedItem: mocks.item,
   askedCompanions: mocks.companions,
 }));
-vi.mock("../src/shell/share/inbox", () => ({
-  hasInbox: mocks.hasInbox,
-  ensureInbox: mocks.ensureInbox,
+vi.mock("../src/lib/shared/inbox-setup", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  inboxState: mocks.inboxState,
+  setUpInbox: mocks.setUpInbox,
 }));
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -67,11 +68,7 @@ import {
   RequestReview,
   VIEWER_INSTEAD,
 } from "../src/apps/home/components/requests/request-review";
-import {
-  REQUESTS_FAILED,
-  REQUESTS_OFF,
-  RequestsPage,
-} from "../src/apps/home/components/requests/requests-page";
+import { REQUESTS_OFF, RequestsPage } from "../src/apps/home/components/requests/requests-page";
 
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
 vi.stubGlobal("HTMLButtonElement", window.HTMLButtonElement);
@@ -108,7 +105,7 @@ beforeEach(() => {
     publicFetch: vi.fn(),
     subscribe: () => () => {},
   } as unknown as PodSession;
-  mocks.hasInbox.mockResolvedValue(true);
+  mocks.inboxState.mockResolvedValue("on");
   mocks.item.mockImplementation(async (_session, url: string) => ({
     url,
     thing: "document",
@@ -530,16 +527,16 @@ it("waits for the owner to check again when its parts couldn't be read", async (
 
 it("lists the request by name, and offers to turn requests on when nobody can send one", async () => {
   mocks.list.mockResolvedValue([request()]);
-  mocks.hasInbox.mockResolvedValue(false);
-  mocks.ensureInbox.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  mocks.inboxState.mockResolvedValue("off");
+  mocks.setUpInbox.mockRejectedValueOnce(new Error("That didn't work. Try again."));
   const view = await mount(h(RequestsPage));
   await settle();
   expect(view.host.textContent).toContain("Bob would like to edit Trip plan");
   expect(view.host.textContent).toContain(REQUESTS_OFF);
-  expect(mocks.ensureInbox).not.toHaveBeenCalled();
+  expect(mocks.setUpInbox).not.toHaveBeenCalled();
   await click(button(view.host, "Turn on requests"));
   await settle();
-  expect(view.host.textContent).toContain(REQUESTS_FAILED);
+  expect(view.host.textContent).toContain("That didn't work. Try again.");
   await click(button(view.host, "Turn on requests"));
   await settle();
   expect(mocks.toast.success).toHaveBeenCalledWith("People can now ask you for access");

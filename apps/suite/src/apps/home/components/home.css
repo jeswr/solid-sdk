@@ -42,13 +42,8 @@
 .hm-nav-item {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-full);
   color: var(--foreground);
   text-decoration: none;
-  font-size: var(--text-sm);
 }
 .hm-nav-item:hover {
   background: var(--surface-2);
@@ -188,6 +183,8 @@
   min-width: 0;
 }
 .hm-domain-row {
+  /* Holds the hidden words of the items scrolled out of view, or the page grows to reach them. */
+  position: relative;
   display: flex;
   overflow-x: auto;
   gap: var(--space-2);
@@ -476,6 +473,11 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
+.hm-today-partial {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
 .hm-today-card h2 {
   margin: 0;
   font-size: var(--text-base);
@@ -501,6 +503,9 @@
   gap: var(--space-3);
   align-items: baseline;
   padding-block: var(--space-2);
+}
+.hm-get-started li {
+  grid-template-columns: 1.25rem minmax(0, 1fr);
 }
 .hm-today-when {
   color: var(--foreground-muted);

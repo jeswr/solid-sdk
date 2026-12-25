@@ -409,15 +409,15 @@ test.describe("a request for one file", () => {
 test.describe("scenario 10: requests hidden (accessRequests off)", () => {
   test.skip(caps.accessRequests !== false, "Runs with accessRequests off");
 
-  test("no Requests tab, and the route redirects to Permissions", async ({ page }) => {
+  test("no Requests tab, and the route says why there is nothing to show", async ({ page }) => {
     await page.goto("/permissions");
     await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Permissions" })).toBeVisible();
     await expect(page.getByRole("link", { name: /^Requests/ })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /^Requests/ })).toHaveCount(0);
     await page.goto("/permissions/requests");
-    await expect(page).toHaveURL("/permissions");
-    await expect(page.getByRole("heading", { level: 1, name: "Permissions" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Requests" })).toBeVisible();
+    await expect(page.getByText("This storage can't receive access requests")).toBeVisible();
     await accessible(page);
   });
 });

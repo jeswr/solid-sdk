@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 
 export const V = {
@@ -24,4 +25,10 @@ export const V = {
   derivedFrom: `${NS.PROV}wasDerivedFrom`,
   debitAccount: `${NS.FINANCE}debitAccount`,
   creditAccount: `${NS.FINANCE}creditAccount`,
+  part: `${NS.SCHEMA}hasPart`,
+  closedAccountClass: `${NS.FINANCE}ClosedFinancialAccount`,
+  closedOn: `${NS.SCHEMA}endDate`,
+  concept: `${NS.FINANCE}categoryConcept`,
+  income: `${NS.FINANCE}class-income`,
+  expense: `${NS.FINANCE}class-expense`,
 } as const;

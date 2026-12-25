@@ -29,8 +29,14 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  canHaveInbox,
+  type InboxSetupError,
+  inboxState,
+  onInboxChange,
+  setUpInbox,
+} from "@/lib/shared/inbox-setup";
 import { AppHeading } from "@/shell/app-frame";
-import { ensureInbox, hasInbox } from "@/shell/share/inbox";
 import { permissionDate } from "../../lib/permissions/view";
 import { requestedDurationText } from "../../lib/requests/duration";
 import {
@@ -167,35 +173,48 @@ function RequestDeepLink({
 
 export const REQUESTS_OFF =
   "People can't ask you for access yet. Turn on requests to let anyone who knows your address send you one. Only you can read them.";
-export const REQUESTS_FAILED =
-  "Requests couldn't be turned on for this account. Try again, or share files from their own Share menu.";
 /** A new account has nowhere for a request to arrive until its owner wants one. */
 export function RequestsOff() {
   const session = useHomeSession();
-  const [state, setState] = useState<"unknown" | "off" | "saving" | "failed" | "on">("unknown");
+  const [off, setOff] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
   useEffect(() => {
-    if (session.mode !== "solid") return;
+    if (!canHaveInbox(session)) return;
     let live = true;
-    void hasInbox(session).then((on) => live && on === false && setState("off"));
+    const check = () =>
+      void inboxState(session).then(
+        (state) => live && setOff(state === "off"),
+        () => undefined,
+      );
+    check();
+    const stop = onInboxChange(check);
     return () => {
       live = false;
+      stop();
     };
   }, [session]);
-  if (state === "unknown" || state === "on") return null;
+  if (!off) return null;
   return (
     <div className="hm-request-note">
-      <p role={state === "failed" ? "alert" : undefined}>
-        {state === "failed" ? REQUESTS_FAILED : REQUESTS_OFF}
-      </p>
+      <p>{REQUESTS_OFF}</p>
+      {problem && <p role="alert">{problem}</p>}
       <Button
         variant="outline"
-        disabled={state === "saving"}
-        aria-busy={state === "saving" || undefined}
+        disabled={saving}
+        aria-busy={saving || undefined}
         onClick={async () => {
-          setState("saving");
-          const on = await ensureInbox(session);
-          if (on) toast.success("People can now ask you for access");
-          setState(on ? "on" : "failed");
+          setSaving(true);
+          setProblem("");
+          try {
+            await setUpInbox(session);
+            toast.success("People can now ask you for access");
+            setOff(false);
+          } catch (error) {
+            setProblem((error as InboxSetupError).message);
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         Turn on requests

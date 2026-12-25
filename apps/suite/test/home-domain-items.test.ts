@@ -1,6 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { domainStore, type HomeSession } from "../src/apps/home/state/use-domain-items";
+import {
+  domainStore,
+  type HomeSession,
+  PROFILE_TIMEOUT_MS,
+} from "../src/apps/home/state/use-domain-items";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 
@@ -15,6 +19,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function setup(liveUpdates = true) {
@@ -264,8 +269,9 @@ describe("Home session discovery cache", () => {
     await store.refresh();
     expect(store.getSnapshot().status).toBe("error");
     fetch.mockImplementation(pod.fetch);
+    // This press may join the automatic second read, which began before the pod answered.
     await store.refresh();
-    expect(store.getSnapshot().status).toBe("ready");
+    await vi.waitFor(() => expect(store.getSnapshot().status).toBe("ready"));
   });
   it.each([
     "timeout",
@@ -287,17 +293,40 @@ describe("Home session discovery cache", () => {
     expect(result.counts.get("media")).toBe(3);
     expect(result.items.some((item) => item.title === "Launch plan")).toBe(true);
     expect(result.failures).toEqual([{ url: profile, error: expect.any(Error) }]);
-    expect(fetch.mock.calls.filter(([input]) => String(input) === profile)).toHaveLength(1);
+    const asked = () => fetch.mock.calls.filter(([input]) => String(input) === profile).length;
+    // It is read once more without being asked, and only once.
+    await vi.waitFor(() => expect(store.getSnapshot().loadedAt).toBeDefined());
+    await vi.waitFor(() => expect(store.getSnapshot().updated).toBe(1));
+    expect(store.getSnapshot().refreshing).toBe(false);
+    expect(asked()).toBe(2);
     fetch.mockImplementation(pod.fetch);
     await store.refresh();
     expect(store.getSnapshot().failures).toEqual([]);
     expect(store.getSnapshot().counts.get("personal")).toBe(1);
   });
+  it("finds everything by itself after a profile that failed once", async () => {
+    const { store, session, fetch, pod } = await setup();
+    const profile = session.webId.split("#")[0];
+    fetch.mockImplementationOnce(async () => new Response(null, { status: 503 }));
+    await store.refresh();
+    expect(String(fetch.mock.calls[0]?.[0])).toBe(profile);
+    expect(store.getSnapshot().failures).toHaveLength(1);
+    await vi.waitFor(() => expect(store.getSnapshot().failures).toEqual([]));
+    expect(store.getSnapshot().counts.get("personal")).toBe(1);
+    // The next failure gets its own second try.
+    fetch.mockImplementationOnce(async () => new Response(null, { status: 503 }));
+    await store.refresh();
+    expect(store.getSnapshot().failures).toHaveLength(1);
+    fetch.mockImplementation(pod.fetch);
+    await vi.waitFor(() => expect(store.getSnapshot().failures).toEqual([]));
+  });
   it("gives container discovery a fresh deadline after the profile request times out", async () => {
     const { store, session, fetch, pod } = await setup();
     const controller = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockImplementationOnce((ms) => {
-      expect(ms).toBe(5_000);
+      // A slow phone took more than five seconds, and the cards then claimed to be incomplete.
+      expect(ms).toBe(PROFILE_TIMEOUT_MS);
+      expect(ms).toBeGreaterThanOrEqual(20_000);
       setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
       return controller.signal;
     });
@@ -311,7 +340,7 @@ describe("Home session discovery cache", () => {
         : pod.fetch(input, init),
     );
     const loading = store.refresh();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(PROFILE_TIMEOUT_MS);
     await loading;
     expect(store.getSnapshot().status).toBe("ready");
     expect(store.getSnapshot().counts.get("media")).toBe(3);
@@ -538,6 +567,33 @@ describe("Home session discovery cache", () => {
     await vi.waitFor(() => expect(cold.getSnapshot().status).toBe("offline"));
     expect(cold.getSnapshot().items).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows what the phone app saved when it opens offline, without dating it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+    const { session, fetch } = await setup();
+    vi.stubGlobal("navigator", { onLine: false });
+    // The phone's page cache answers in the session's own fetch.
+    const cold = domainStore({ ...session, mode: "solid" as const });
+    await cold.refresh();
+    expect(cold.getSnapshot().status).toBe("ready");
+    expect(cold.getSnapshot().items.length).toBeGreaterThan(0);
+    expect(cold.getSnapshot().loadedAt).toBeUndefined();
+    // Asking again offline would say the same.
+    fetch.mockClear();
+    await cold.refresh();
+    expect(fetch).not.toHaveBeenCalled();
+    // Nothing saved, whether the reads fail one by one or all at once.
+    for (const failing of [
+      vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError("Failed to fetch")),
+      vi.fn<typeof globalThis.fetch>(() => {
+        throw new TypeError("Failed to fetch");
+      }),
+    ]) {
+      const empty = domainStore({ ...session, mode: "solid" as const, fetch: failing });
+      await empty.refresh();
+      expect(empty.getSnapshot().status).toBe("offline");
+    }
   });
 
   it("settles an offline network cold open without reading the network or another account's cards", async () => {

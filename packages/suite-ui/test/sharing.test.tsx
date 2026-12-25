@@ -1198,6 +1198,22 @@ describe("contacts without an account", () => {
     fireEvent.click(input);
     expect(input.getAttribute("aria-expanded")).toBe("true");
   });
+  // AUTHORED-BY Claude Opus 5.6
+  it("says how many people were found, and keeps the list out of the Tab order", () => {
+    render(
+      <WithoutAccount
+        people={[{ webId: "https://ann.example/profile/card#me", displayName: "Amira Khan" }]}
+      />,
+    );
+    const statuses = () => screen.getAllByRole("status").map((status) => status.textContent);
+    type("ami");
+    expect(statuses()).toContain("2 results");
+    type("amira");
+    expect(statuses()).toContain("1 result");
+    // Browsers put a scrolling list in the Tab order, where it has no name and nothing to do.
+    expect(screen.getByRole("listbox").tabIndex).toBe(-1);
+    expect(screen.getByRole("listbox").getAttribute("tabindex")).toBe("-1");
+  });
   it("asks who is meant when somebody with an account has the same email", () => {
     const ann = {
       webId: "https://ann.example/#me",

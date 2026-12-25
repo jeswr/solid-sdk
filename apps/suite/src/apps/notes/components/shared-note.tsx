@@ -8,9 +8,10 @@ import { OpenWithAccount } from "@/components/open-with-account";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { AskForAccess } from "@/shell/share/ask-for-access";
 import type { RequestingSession } from "@/shell/share/request-props";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { notesExtensions } from "../editor/extensions";
 import type { StoredNote } from "../lib/model/store";
-import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
+import { NotANoteError, noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
 
 const anonymous: typeof fetch = (input, init) =>
   fetch(input, { ...init, credentials: "omit", redirect: "error" });
@@ -92,6 +93,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
             url={noteLink(reference, podRoot).url}
             viewOnly
           />
+        )}
+        {error instanceof NotANoteError && (
+          <Link href={plainFileHref(noteLink(reference, podRoot).url)}>Open in Drive</Link>
         )}
       </div>
     );

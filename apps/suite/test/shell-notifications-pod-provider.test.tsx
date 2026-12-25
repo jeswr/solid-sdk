@@ -356,10 +356,8 @@ it("keeps demo notifications and agent digest examples without reading a pod", a
   render(tree());
   await waitFor(() => expect(actions.items).toHaveLength(demoItems.length));
   expect(actions.unread).toBe(demoUnread);
-  // A request is reviewed on its own page, as on a real pod, not in the tray.
-  const request = actions.items.find((item) => item.id === "demo-request");
-  expect(request?.request).toBeUndefined();
-  expect(request?.href).toMatch(/^\/permissions\/requests\?request=/);
+  // The demo has no access requests, so it must not announce one it can't open.
+  expect(actions.items.some((item) => item.id === "demo-request")).toBe(false);
   expect(createPodNotificationSource).not.toHaveBeenCalled();
   expect(accounts.current.fetch).not.toHaveBeenCalled();
 });

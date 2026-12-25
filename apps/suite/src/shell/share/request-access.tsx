@@ -7,7 +7,7 @@ import {
   MAX_REQUEST_TEXT,
 } from "@jeswr/pod-access/requests-solid";
 import { Button, Input, Label, RoleSelect, Textarea } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useDateFormat } from "@/lib/use-date-format";
 import { useSyncSnapshot } from "../sync/online";
 import { askedBefore, rememberAsked } from "./asked-before";
@@ -24,11 +24,10 @@ export interface RequestAccessProps {
   onCopyAccountId?: (() => void | Promise<void>) | undefined;
   /** The account that asks: remembered on this device, and offered to copy when asking fails. */
   webId?: string | undefined;
-  /**
-   * Makes sure an answer can reach this account, and says whether it can. Runs when the person
-   * asks, and never holds up the request.
-   */
+  /** Whether an answer can reach this account. Never holds up the request. */
   canBeTold?: (() => Promise<boolean>) | undefined;
+  /** Shown when it can't: a way to turn notices on, which calls `onReady` once they are. */
+  offerNotices?: ((onReady: () => void) => ReactNode) | undefined;
   /** Ask to view only, for apps that open other people's items to read. */
   viewOnly?: boolean | undefined;
 }
@@ -54,6 +53,7 @@ function RequestForm({
   onCopyAccountId,
   webId,
   canBeTold,
+  offerNotices,
   viewOnly = false,
 }: RequestAccessProps) {
   const id = useId();
@@ -130,6 +130,7 @@ function RequestForm({
               : "Open this link again later to see whether you can open it."}
           </p>
         )}
+        {told === false && offerNotices?.(() => setTold(true))}
       </div>
     );
   if (asked)
@@ -156,7 +157,6 @@ function RequestForm({
         lock.current = true;
         setBusy(true);
         setError("");
-        // Started first, so that an owner who answers at once finds somewhere to send it.
         const answerable = canBeTold?.().catch(() => false);
         try {
           await request.call(adapter, url, {

@@ -8,8 +8,10 @@ import {
   inboxNotificationDate,
   notificationKind,
   projectInbox,
+  shareDetails,
   withAbortSignal,
 } from "@jeswr/pod-access/notify";
+import { sharedItemsFromInbox } from "@jeswr/suite-sdk/shared";
 import { sharedItemPage } from "../../lib/app-item";
 import { invitationRoomTarget as invitationRoom } from "../../lib/chat-invitation-room";
 import { chatPage } from "../../lib/chat-link";
@@ -17,6 +19,7 @@ import { eventInvitationHref } from "../../lib/event-invitation";
 import { watchLive } from "../../lib/live-watch";
 import { encodeRef } from "../../lib/refs";
 import { ANNOUNCED_QUERY } from "../../lib/shared/announced";
+import { onInboxChange } from "../../lib/shared/inbox-setup";
 import {
   type NotificationCleaner,
   type NotificationSource,
@@ -127,13 +130,20 @@ function suiteNotification(
   const invitation =
     type === "invitation" ? invitationOf(notification.object, storageUrl) : undefined;
   const kind = answer ? "shared" : presentation[type].kind;
-  const title =
-    answer?.title ||
-    notification.summary?.trim() ||
-    (invitation?.title ?? presentation[type].title);
+  // A share names the thing in its summary or on its first line; the sharer's message follows.
+  const [shared] = type === "share" ? sharedItemsFromInbox([notification]) : [];
+  const content = notification.content?.trim();
+  const body =
+    shared && !shareDetails(notification)?.name
+      ? content?.split("\n").slice(1).join("\n").trim()
+      : content;
+  const title = shared
+    ? `“${shared.name}” was shared with you`
+    : answer?.title ||
+      notification.summary?.trim() ||
+      (invitation?.title ?? presentation[type].title);
   // When it arrived, as far as anyone but the sender can tell; never a date in the future.
   const date = Date.parse(inboxNotificationDate(notification, now) ?? "");
-  const body = notification.content?.trim();
   const href = answer
     ? answer.href
     : type === "invitation"
@@ -217,19 +227,29 @@ export function createPodNotificationSource({
 }): NotificationSource & { dispose(): void } {
   const lifetime = new AbortController();
   const fetch = withAbortSignal(authenticatedFetch, lifetime.signal);
-  // Each refresh reads only inbox children this reader has not read (#600 F11).
   let cut: "items" | "bytes" | undefined;
-  const inbox = createInboxReader({
-    fetch,
-    remember: true,
-    newestFirst: true,
-    onTruncated: (_listed, _read, by) => {
-      cut = by;
-    },
-    ...(clock ? { clock } : {}),
-  });
-  const wanted = requestsElsewhere ? withoutRequests(inbox) : inbox;
-  const reader = blocked ? withoutBlocked(wanted, blocked) : wanted;
+  const open = () => {
+    // Each refresh reads only inbox children this reader has not read (#600 F11).
+    const inbox = createInboxReader({
+      fetch,
+      remember: true,
+      newestFirst: true,
+      onTruncated: (_listed, _read, by) => {
+        cut = by;
+      },
+      ...(clock ? { clock } : {}),
+    });
+    const wanted = requestsElsewhere ? withoutRequests(inbox) : inbox;
+    return { inbox, reader: blocked ? withoutBlocked(wanted, blocked) : wanted };
+  };
+  let { inbox, reader } = open();
+  // A reader remembers for a while that there is no inbox, or that there was one.
+  lifetime.signal.addEventListener(
+    "abort",
+    onInboxChange(() => {
+      ({ inbox, reader } = open());
+    }),
+  );
   let shown = TRAY_PAGE;
   let older: OlderNotifications | undefined;
   const now = clock ?? Date.now;

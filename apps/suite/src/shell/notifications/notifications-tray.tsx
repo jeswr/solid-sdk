@@ -13,7 +13,9 @@ import {
 } from "@jeswr/suite-ui";
 import { Bell, MoreVertical } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { InboxOfferOnce } from "@/lib/shared/inbox-offer";
 import { groupNotifications } from "../lib/notifications-model";
+import { useShareSession } from "../share/share-people";
 import { ClearOldNotifications } from "./clear-old";
 import { NotificationItem } from "./notification-item";
 import styles from "./notifications.module.css";
@@ -44,6 +46,7 @@ export function NotificationsTray({
     decide,
     showOlder,
   } = useNotifications();
+  const session = useShareSession();
   const list = useRef<HTMLDivElement>(null);
   const [clearing, setClearing] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -130,6 +133,7 @@ export function NotificationsTray({
       )}
       <div className={styles.list} ref={list} tabIndex={-1} aria-busy={loading}>
         <SummaryCard />
+        {session ? <InboxOfferOnce key={session.webId} session={session} /> : null}
         {loading && !items.length ? (
           <LoadingSkeleton preset="list" label={t("notifications.loading")} count={3} />
         ) : null}

@@ -2,31 +2,58 @@
 //
 // Changing one stored reading in place, taking it out of its document, and putting it into
 // another. Whatever other apps said about the reading stays with it.
+import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
+import { isDeleted } from "./deletions.js";
+import { emptyHealthDocument } from "./io.js";
 import {
   Details,
+  METRICS,
   type Measurement,
+  measurementOf,
   measurements,
   type Range,
   validateMeasurement,
 } from "./metrics.js";
 import type { HealthDocument } from "./model.js";
 
+/**
+ * How many statements there are about `subject`, or that point at `object`, up to `most`. Asking a
+ * store for the size of a match goes through all of it, which for each of a month's readings
+ * would stop the page.
+ */
+function statements(document: DatasetCore, most: number, subject?: Term, object?: Term): number {
+  let count = 0;
+  for (const _ of document.match(subject, undefined, object)) if (++count === most) break;
+  return count;
+}
+/** Whether the document says anything about this address. */
+export const mentions = (document: DatasetCore, iri: string): boolean =>
+  statements(document, 1, DataFactory.namedNode(iri)) > 0;
 const EVER: Range = { start: new Date(-8.64e15), end: new Date(8.64e15) };
-const sameReading = (a: Measurement, b: Measurement) =>
+export const sameReading = (a: Measurement, b: Measurement) =>
   a.at.getTime() === b.at.getTime() &&
   a.value === b.value &&
   a.source === b.source &&
   (a.note ?? "") === (b.note ?? "");
+/** The reading at this address as Health shows it, looked up without reading the whole month. */
+export function storedReading(
+  document: HealthDocument,
+  { iri, kind }: Pick<Measurement, "iri" | "kind">,
+): Measurement | undefined {
+  const observation = document.observation(iri);
+  return observation.kind && measurementOf(document, observation, kind, EVER, () => {});
+}
 /** Whether the document still holds this reading as it was last seen. */
 export function compareReading(
   document: HealthDocument,
   expected: Measurement,
 ): "same" | "gone" | "changed" {
-  if (!document.match(DataFactory.namedNode(expected.iri)).size) return "gone";
-  const stored = measurements(document, expected.kind, EVER).find(
+  if (!mentions(document, expected.iri)) return "gone";
+  if (isDeleted(document, expected.iri)) return "gone";
+  const stored = measurements(document, expected.kind, EVER, () => {}).find(
     ({ iri }) => iri === expected.iri,
   );
   return stored && sameReading(stored, expected) ? "same" : "changed";
@@ -56,9 +83,53 @@ export function takeReading(document: HealthDocument, iri: string, taken: Datase
   for (const term of linked) {
     if (seen.has(term.value)) continue;
     seen.add(term.value);
-    const shared = document.match(undefined, undefined, term).size > 0;
+    const shared = statements(document, 1, undefined, term) > 0;
     for (const quad of [...document.match(term)]) take(quad, shared);
   }
+}
+/**
+ * The document without these readings: what `takeReading` leaves behind, for any number of them.
+ * Taking a statement out of a store takes longer the more it holds, so for a whole import the rest
+ * is copied instead.
+ */
+export function withoutReadings(document: HealthDocument, iris: Iterable<string>): HealthDocument {
+  const keyOf = (term: Term) => `${term.termType} ${term.value}`;
+  const about = new Map<string, Quad[]>();
+  const pointedAt = new Map<string, number>();
+  for (const quad of document) {
+    const subject = keyOf(quad.subject);
+    const own = about.get(subject);
+    if (own) own.push(quad);
+    else about.set(subject, [quad]);
+    const object = keyOf(quad.object);
+    pointedAt.set(object, (pointedAt.get(object) ?? 0) + 1);
+  }
+  for (const iri of iris) {
+    const home = `${iri.split("#")[0]}#`;
+    const { code, effectiveTime } = document.observation(iri);
+    const parts = new Set([code, effectiveTime].flatMap((part) => (part ? [part.value] : [])));
+    const linked = [keyOf(DataFactory.namedNode(iri))];
+    // Grows as each part leads to others.
+    for (const term of linked) {
+      const own = about.get(term) ?? [];
+      about.delete(term);
+      for (const { object } of own) {
+        const key = keyOf(object);
+        const left = (pointedAt.get(key) as number) - 1;
+        pointedAt.set(key, left);
+        const part =
+          object.termType === "BlankNode" ||
+          (object.termType === "NamedNode" &&
+            object.value.startsWith(home) &&
+            parts.has(object.value));
+        // One that something else still points at stays.
+        if (part && left === 0) linked.push(key);
+      }
+    }
+  }
+  const rest = emptyHealthDocument();
+  for (const quads of about.values()) for (const quad of quads) rest.add(quad);
+  return rest;
 }
 /** Adds a reading taken out of one document to another, under its new address. */
 export function placeReading(
@@ -73,8 +144,7 @@ export function placeReading(
     [observation.code, `${to}-code`],
     [observation.effectiveTime, `${to}-time`],
   ] as const)
-    if (part?.termType === "NamedNode" && taken.match(DataFactory.namedNode(part.value)).size)
-      names.set(part.value, name);
+    if (part?.termType === "NamedNode" && mentions(taken, part.value)) names.set(part.value, name);
   copyInto(document, taken, names);
 }
 /**
@@ -117,12 +187,19 @@ function copyInto(
 export function editReading(document: HealthDocument, next: Measurement): void {
   validateMeasurement(next);
   const observation = document.observation(next.iri);
-  if (observation.measuredValue !== next.value) observation.measuredValue = next.value;
+  // Compared in Health's own unit: a value nobody changed stays in the unit another app gave it.
+  const before = storedReading(document, next);
+  if (before?.value !== next.value) {
+    const { unit, unitCode } = METRICS[next.kind];
+    observation.measuredValue = next.value;
+    observation.unit = `${NS.UNIT}${unit}`;
+    observation.unitCode = unitCode;
+  }
   const when = observation.effectiveTime as Term;
   let instant = document.instant(when);
-  if (instant.dateTime?.getTime() !== next.at.getTime()) {
+  if (before?.at.getTime() !== next.at.getTime()) {
     // Another reading may have been taken at the same stored moment, and that one hasn't moved.
-    if (document.match(undefined, undefined, when).size > 1) {
+    if (statements(document, 2, undefined, when) > 1) {
       instant = document.mintInstant(`${next.iri}-own-time`);
       observation.effectiveTime = instant as Term;
     }

@@ -164,9 +164,7 @@ describe("permission copy and navigation", () => {
     expect(placesText([at("alice/")], alice)).toBe("your whole pod");
     const whole = { ...at("alice/"), dataType: undefined, folderScope: "members" as const };
     expect(folderScopeLabel(whole, alice)).toBe("Everything in your pod");
-    expect(consequenceText(whole, "Bob", alice)).toBe(
-      "Bob will lose access to your Other data (everything in your pod)",
-    );
+    expect(consequenceText(whole, "Bob", alice)).toBe("Bob will lose access to your whole pod");
   });
   // Two folders with one name used to give two identical switches.
   it("gives every line's controls a different name", () => {

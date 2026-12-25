@@ -92,7 +92,7 @@ before storage operations; shared WAC targets still fail closed.
 On Solid, purpose/expiry and ACP groups/reserved agent IRIs passed as WebIDs are unsupported.
 ACP operations require `acpDialect: 'css' | 'ess'` from trusted deployment knowledge;
 never infer it from editable RDF. Sharing reuses the translation core's mode activation and
-serialization: CSS `acl:*`, ESS `acp:*`. Unknown dialects refuse before I/O. ESS resource
+serialization: `acl:*` on CSS and ESS alike. Unknown dialects refuse before I/O. ESS resource
 Control sharing is unsupported. Refuse `acp:access`/`acp:memberAccess`, ACR-self resource
 bindings and resource-less fragment/blank roots before listing or any edit; these must never
 be silently skipped during revocation. Resource-less canonical roots require the ESS dialect
@@ -221,7 +221,7 @@ Editor only (append-only requests are refused). Accept WAC and the roles layer's
 storage root, records folder and targets to agree. Detect models from the advertised documents, never from
 `rel="acl"` alone (ESS uses it too). Pin each grant to its detected model; refuse changed/mixed/unknown models with
 `UnsupportedAccessModelError`. CSS ACP uses `acl:*` modes and resource Control. The request API keeps the roles
-layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs, `acp:*` modes and
+layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs, inactive `acp:*` modes and
 `access`/`memberAccess` management are unsupported and must refuse before grants. WAC/ACP expiry is receipt metadata
 only: report `expiryEnforced: false`, never imply revocation. Delivery through unauthenticated `publicFetch` is best
 effort and cannot roll back committed decisions; it never falls back to global fetch, and requester URLs must be
@@ -392,8 +392,8 @@ its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an
 workspace runtime dependency for role HTTP parsing. Keep exactOptionalPropertyTypes enabled.
 
 `RoleContext.implementation` applies to both mapping helpers as well as HTTP options.
-CSS ACP managers use resource acl:Control; ESS uses acp:Read+Write on the own ACR. Validate the
-active mode vocabulary before normalization (CSS acl:*, ESS acp:*). Refuse inactive management
+CSS ACP managers use resource acl:Control; ESS uses acl:Read+Write on the own ACR. Validate the
+active mode vocabulary before normalization (acl:* on both). Refuse inactive management
 forms, foreign CSS member controls and ancestor bindings back to the selected resource. Preserve CSS
 ACR-self controls as unrelated RDF using the same dialect-aware target invariant for reads, full-set
 detachment and single-agent splitting. ESS app matchers require PublicAgent alongside client; remove

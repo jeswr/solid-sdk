@@ -40,7 +40,7 @@ import {
   unendedSignOut,
   unrevokedSignOut,
 } from "../src/shell/session/solid-backend";
-import { SignInError } from "../src/shell/session/types";
+import { SignInError, type SuiteAccount } from "../src/shell/session/types";
 
 // Unit tests over a scripted account manager. The real manager and real credentials are in
 // shell-solid-accounts.test.ts.
@@ -783,7 +783,10 @@ describe("native Solid shell over pod-auth", () => {
       const { bobGrant, start } = lockedBob();
       const h = await start();
       const restore = restoreBob(h, bobGrant);
-      // "Sign in again" retries Bob's restore, which asks to unlock; a refusal cancels.
+      const listed = (webId: string) => ({ webId }) as SuiteAccount;
+      expect(h.backend.locked(listed(bob.webId))).toBe(true);
+      expect(h.backend.locked(listed(alice.webId))).toBe(false);
+      // "Unlock" retries Bob's restore, which asks to unlock; a refusal cancels.
       nativeBindings.secureStore.get.mockRejectedValueOnce(
         Object.assign(new Error("lockout"), { code: "lockout" }),
       );
@@ -796,6 +799,7 @@ describe("native Solid shell over pod-auth", () => {
       // Unlocked now: the stored grant restores. No login replaces it, and Alice's live core is
       // never restored again behind her back.
       expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.backend.locked(listed(bob.webId))).toBe(false);
       expect(h.manager.add).not.toHaveBeenCalled();
       expect(h.manager.restoreAll).not.toHaveBeenCalled();
       expect(restore).toHaveBeenCalledTimes(2);
@@ -1025,6 +1029,9 @@ describe("native Solid shell over pod-auth", () => {
           code: "cancelled",
         });
         expect(h.manager.add).toHaveBeenCalledOnce();
+        // The new grant used to stay stored, so the next start opened the account by itself.
+        expect(h.manager.remove).toHaveBeenCalledExactlyOnceWith(alice.webId);
+        expect(await h.backend.restoreAll()).toEqual([]);
       });
 
       it("a WebID sign-in is not cancelled by another account's refusal", async () => {
@@ -2164,6 +2171,13 @@ describe("Solid shell over the account manager", () => {
     [new IssuerNotAuthorizedError(alice.webId, alice.issuer), "issuer-not-authorized"],
     [new AmbiguousIssuerError(), "ambiguous-issuer"],
     [new DOMException("cancel", "AbortError"), "cancelled"],
+    // Pressing Cancel on the provider's own page used to read as "We couldn't sign you in".
+    [Object.assign(new Error("refused"), { error: "access_denied" }), "cancelled"],
+    [
+      new Error("sign-in", { cause: Object.assign(new Error("no"), { error: "access_denied" }) }),
+      "cancelled",
+    ],
+    [Object.assign(new Error("broken"), { error: "server_error" }), "failed"],
     [new Error("secret access_token=must-not-be-shown"), "failed"],
   ] as const)("maps protocol failures safely: %s", async (error, code) => {
     const h = harness();
@@ -2427,7 +2441,7 @@ describe("Solid shell over the account manager", () => {
         limit.abort(new DOMException("Too slow", "TimeoutError"));
         throw limit.signal.reason;
       });
-      expect((await h.backend.restoreAll())[0]?.name).toBe(alice.webId);
+      expect((await h.backend.restoreAll())[0]?.name).toBe("alice");
       expect(h.publicFetch).toHaveBeenCalledOnce();
     } finally {
       timeout.mockRestore();
@@ -2446,11 +2460,27 @@ describe("Solid shell over the account manager", () => {
     expect(h.publicFetch).toHaveBeenCalledOnce();
   });
 
-  it("keeps verified roots and a WebID fallback when profile display reads fail", async () => {
+  it.each([
+    ["", "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> " ".', "alice"],
+    ['<http://www.w3.org/2006/vcard/ns#fn> "Alice Wood".', "Alice Wood"],
+    ['<http://xmlns.com/foaf/0.1/name> "Alice W".', "Alice W"],
+  ])("names an account from its profile (%j), never by the end of its WebID", async (body, name) => {
+    const h = harness();
+    // A new pod's profile has no name; the account was then called "profile" or "card".
+    h.publicFetch.mockResolvedValue(
+      new Response(body && `<${alice.webId}> ${body}`, {
+        headers: { "content-type": "text/turtle" },
+      }),
+    );
+    expect((await h.backend.signIn({ issuer: alice.issuer })).name).toBe(name);
+  });
+
+  it("keeps verified roots and names the account from its address when profile display reads fail", async () => {
     const h = harness();
     h.publicFetch.mockRejectedValue(new Error("offline"));
     const account = await h.backend.signIn({ issuer: alice.issuer });
-    expect(account.name).toBe(alice.webId);
+    expect(account.name).toBe("alice");
     expect(account.storageUrl).toBe(alice.storages[0]);
     expect(account.photoUrl).toBeUndefined();
   });

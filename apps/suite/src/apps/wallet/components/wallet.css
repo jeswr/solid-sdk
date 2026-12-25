@@ -33,6 +33,10 @@
   margin-bottom: var(--space-4);
 }
 
+.wallet-notice > p {
+  flex: 1 1 16rem;
+}
+
 /* Heading, search and the one action */
 .wallet-header {
   display: flex;
@@ -46,6 +50,31 @@
   letter-spacing: -0.02em;
   margin: 0;
   flex: 1;
+}
+.wallet-header .wallet-new {
+  margin-left: auto;
+}
+/* The way in to a new card where there is no sidebar. The shell places it, as in the other apps. */
+.wallet-fab {
+  display: grid;
+  place-content: center;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: pointer;
+}
+.wallet-fab:disabled {
+  background: var(--surface-3);
+  color: var(--foreground-muted);
+  cursor: default;
+}
+@media (max-width: 1023px) {
+  .suite-shell .wallet-header .wallet-new,
+  .suite-shell .wallet-header > :has(> .wallet-new) {
+    display: none;
+  }
+  .wallet-page {
+    padding-bottom: calc(56px + var(--space-6) + var(--space-4));
+  }
 }
 .wallet-results {
   display: flex;
@@ -95,6 +124,7 @@
 /* Filter chips */
 .wallet-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-5);
   min-width: 0;
@@ -134,6 +164,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
   gap: var(--space-5);
+}
+.wallet-past {
+  margin-top: var(--space-6);
+}
+.wallet-past > summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  align-content: center;
+  margin-bottom: var(--space-2);
+  color: var(--foreground-muted);
+  font-weight: 600;
+  cursor: pointer;
 }
 .wallet-card {
   position: relative;
@@ -332,6 +374,7 @@
 }
 .wallet-warning {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
   padding: var(--space-3) var(--space-4);
@@ -340,6 +383,9 @@
 }
 .wallet-warning[data-alert="expired"] {
   background: var(--destructive-soft);
+}
+.wallet-warning > span:not([role]) {
+  flex: 1 1 12rem;
 }
 .wallet-warning svg {
   flex: none;
@@ -363,6 +409,8 @@
   white-space: pre-wrap;
 }
 .wallet-detail-foot {
+  flex: 1;
+  min-width: 0;
   border-top: 1px solid var(--border);
   padding-top: var(--space-4);
 }
@@ -559,6 +607,61 @@
 .wallet-file-large {
   min-height: 4rem;
 }
+.wallet-pass-file {
+  justify-content: flex-start;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  padding-block: var(--space-2);
+}
+.wallet-file[data-busy] {
+  opacity: 0.6;
+}
+.wallet-pass-file b,
+.wallet-pass-file small,
+.wallet-passes b,
+.wallet-passes small {
+  display: block;
+}
+.wallet-pass-file small,
+.wallet-passes small {
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.wallet-passes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wallet-passes label:not(.wallet-file) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 3.75rem;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+.wallet-passes input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.wallet-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--ring);
+  background: color-mix(in oklab, var(--background) 85%, transparent);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  pointer-events: none;
+}
 /* "Take a photo" only means something on a device with a camera to hand. */
 .wallet-camera {
   display: none;
@@ -588,6 +691,83 @@
   max-height: 12rem;
   font-family: var(--font-mono, monospace);
 }
+
+/* The code on a card */
+.wallet-code-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.wallet-code-field legend {
+  font-weight: 500;
+  margin-bottom: var(--space-1);
+}
+.wallet-code-field .wallet-file[data-busy] {
+  opacity: 0.6;
+}
+.wallet-code-field select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+}
+/* White in every theme, as on the card. */
+.wallet-detail-code,
+.wallet-code-preview {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: white;
+  color: black;
+  text-align: center;
+}
+.wallet-detail-code {
+  color-scheme: light;
+  /* Large enough for any reader, with the buttons still in view below it. */
+  width: min(100%, 20rem);
+  justify-self: center;
+}
+.wallet-code-field summary {
+  width: fit-content;
+  min-height: 2.75rem;
+  align-content: center;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
+.wallet-code-preview svg {
+  max-width: 100%;
+  max-height: 11rem;
+}
+.wallet-scanner {
+  display: grid;
+  gap: var(--space-2);
+}
+.wallet-scanner video {
+  width: 100%;
+  max-height: 45dvh;
+  border-radius: var(--radius-lg);
+  background: black;
+  object-fit: contain;
+}
+.wallet-code {
+  width: 100%;
+}
+.wallet-code figcaption {
+  padding: var(--space-2) var(--space-4) 0;
+  font-size: 1.25rem;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+.wallet-code-wait {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
 .wallet-form-foot {
   justify-content: flex-end;
   position: sticky;
@@ -712,6 +892,34 @@ body > .wallet-show[data-slot="dialog-content"] {
   outline-offset: -6px;
 }
 
+/* Sidebar */
+.wallet-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+.wallet-sidebar nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+.wallet-sidebar nav a:hover {
+  background: var(--surface-2);
+}
+.wallet-sidebar nav svg {
+  flex: none;
+}
+.wallet-sidebar nav span {
+  flex: 1;
+}
+.wallet-sidebar nav small {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 640px) {
   .wallet-header {
     flex-wrap: wrap;
@@ -727,6 +935,7 @@ body > .wallet-show[data-slot="dialog-content"] {
   }
   /* One swipeable line that runs to the edge of the screen. */
   .wallet-chips {
+    flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
     margin-inline: -1rem;
@@ -748,7 +957,18 @@ body > .wallet-show[data-slot="dialog-content"] {
   }
   .wallet-face-bottom {
     padding-top: var(--space-1);
-    min-height: 2.5rem;
+    min-height: 2rem;
+  }
+  /* With nothing but the code's button on the last line, it moves up beside the text. */
+  .wallet-face[data-size="list"] .wallet-face-bottom:has(> span:empty) {
+    margin-top: -1.75rem;
+    pointer-events: none;
+  }
+  .wallet-face-bottom:has(> span:empty) .wallet-scan {
+    pointer-events: auto;
+  }
+  .wallet-card:has(.wallet-face-bottom > span:empty) :is(p, h2:has(+ p:empty)) {
+    padding-right: 6.5rem;
   }
   .wallet-dialog[data-slot="dialog-content"] {
     inset: auto 0 0;
@@ -791,5 +1011,67 @@ body > .wallet-show[data-slot="dialog-content"] {
 @media (forced-colors: active) {
   .wallet-face {
     border: 1px solid;
+  }
+}
+
+.wallet-arrange-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  margin: var(--space-4) 0 var(--space-2);
+}
+.wallet-arrange {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wallet-arrange li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 56px;
+  border-bottom: 1px solid var(--border);
+}
+.wallet-arrange li[data-dragged] {
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3);
+}
+.wallet-grip {
+  display: grid;
+  place-content: center;
+  align-self: stretch;
+  width: 32px;
+  color: var(--foreground-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.wallet-arrange-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.wallet-arrange-name :is(b, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wallet-arrange-name small {
+  color: var(--foreground-muted);
+}
+.wallet-arrange-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  margin-top: var(--space-4);
+  padding: var(--space-3) 0;
+  background: var(--surface);
+}
+.dark .wallet-arrange-foot {
+  background: var(--surface-3);
+}
+@media (max-width: 479px) {
+  .wallet-arrange .wallet-picker-icon {
+    display: none;
   }
 }

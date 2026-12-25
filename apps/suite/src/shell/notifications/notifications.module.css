@@ -13,6 +13,10 @@
   inset-inline-end: -8px;
   pointer-events: none;
 }
+/* The phone's bell touches the top of the screen, which would cut the badge off. */
+.mobileBell .badge {
+  inset-block-start: 0;
+}
 .panel {
   width: 400px;
   max-width: calc(100vw - 24px);

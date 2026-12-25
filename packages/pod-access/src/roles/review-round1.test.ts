@@ -390,7 +390,7 @@ describe("review round 1 regressions", () => {
     const data = await parseRdf(await acp(["read"], implementation), "text/turtle");
     const p = required(bobPolicies(data)[0]);
     p.values(`${ACP}allow`).clear();
-    p.add(`${ACP}allow`, `${implementation === "css" ? ACP : ACL}Read`);
+    p.add(`${ACP}allow`, `${ACP}Read`);
     for (const matcher of p.nodes(`${ACP}allOf`)) {
       const node = properties(matcher as Term, data);
       node.values(`${ACP}agent`).clear();

@@ -84,7 +84,7 @@ it("uses shared sign-in and clears only Chat's obsolete stores once under Strict
   renderChat(fake.auth);
 
   expect(await screen.findByText("to continue to Pod Chat")).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "WebID" })).toBeEnabled();
+  expect(screen.getByRole("textbox", { name: "Account ID" })).toBeEnabled();
   expect(screen.queryByText("Your private rooms")).not.toBeInTheDocument();
   expect(document.querySelector("jeswr-loading")).toBeNull();
   expect(chatRooms).not.toHaveBeenCalled();
@@ -124,7 +124,7 @@ it("keeps the host loading labels through restore and profile loading, then sign
     "Restoring your session…",
   );
   expect(chatRooms).not.toHaveBeenCalled();
-  expect(screen.queryByRole("textbox", { name: "WebID" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Account ID" })).not.toBeInTheDocument();
 
   await act(async () => restored.resolve(identity));
   await loading.updateComplete;
@@ -137,7 +137,7 @@ it("keeps the host loading labels through restore and profile loading, then sign
     "Loading your account…",
   );
   expect(chatRooms).not.toHaveBeenCalled();
-  expect(screen.queryByRole("textbox", { name: "WebID" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Account ID" })).not.toBeInTheDocument();
   await act(async () => readProfile.resolve(profile));
 
   expect(await screen.findByText("Your private rooms")).toBeInTheDocument();

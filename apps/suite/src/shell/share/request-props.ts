@@ -1,10 +1,16 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+
 import type { Capabilities } from "@jeswr/suite-ui/sync";
+import { createElement, lazy, Suspense } from "react";
 import { accessRequestsEnabled } from "@/apps/home/lib/permissions/view";
 import type { PodSession } from "@/lib/session/types";
 import type { RequestAccessProps } from "./request-access";
 import { WacSharingAdapter } from "./wac-adapter";
+
+const NoticesOffer = lazy(() =>
+  import("./notices-offer").then(({ NoticesOffer }) => ({ default: NoticesOffer })),
+);
 
 /** On unless `NEXT_PUBLIC_SUITE_CAPS` or this page's own capabilities switch it off. */
 export function accessRequestsOn(capabilities: Capabilities): boolean {
@@ -41,9 +47,15 @@ export function accessRequestProps(
       grantPurpose: false,
       managerRole: false,
     },
-    // The owner's answer needs somewhere to arrive.
+    // The owner's answer needs somewhere to arrive, which is the asker's to turn on.
     ...(session.mode === "solid" && {
-      canBeTold: async () => (await import("./inbox")).ensureInbox(session as PodSession),
+      canBeTold: async () => (await import("./notices-offer")).canBeTold(session as PodSession),
+      offerNotices: (onReady: () => void) =>
+        createElement(
+          Suspense,
+          { fallback: null },
+          createElement(NoticesOffer, { session: session as PodSession, onReady }),
+        ),
     }),
   };
 }

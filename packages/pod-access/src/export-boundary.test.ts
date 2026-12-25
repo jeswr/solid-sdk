@@ -147,7 +147,7 @@ describe("public export boundary", () => {
         '<#policy> <' + access.ACP + 'allow> <' + vocabulary + 'Read>; <' + access.ACP +
         'allOf> <#matcher>. <#matcher> <' + access.ACP + 'agent> <' + access.ACP + 'PublicAgent>.';
       const css = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
-      const ess = await parseRdf(acpTurtle(access.ACP), "text/turtle", { baseIRI: acrUrl });
+      const ess = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
       const fixtures = [
         { dataset: wac, reader: access.readWac, url: aclUrl, dialect: "css" },
         { dataset: css, reader: access.readAcp, url: acrUrl, dialect: "css" },
@@ -237,7 +237,7 @@ describe("public export boundary", () => {
         '<#policy> <' + access.ACP + 'allow> <' + vocabulary + 'Read>; <' + access.ACP +
         'allOf> <#matcher>. <#matcher> <' + access.ACP + 'agent> <' + access.ACP + 'PublicAgent>.';
       const css = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
-      const ess = await parseRdf(acpTurtle(access.ACP), "text/turtle", { baseIRI: acrUrl });
+      const ess = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
       const read = () => [false, true].flatMap(target => [
         access.readWac(wac, resource, aclUrl, "css", target),
         access.readAcp(css, resource, acrUrl, "css", target),

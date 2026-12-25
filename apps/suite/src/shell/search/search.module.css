@@ -85,11 +85,34 @@
   padding: 12px;
   font-size: 12px;
 }
+/* A phone's search is a page: the field where the page's title was, and its results below. */
+.sheet[data-slot="sheet-content"] {
+  height: 100dvh;
+  max-height: none;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+}
+.sheet > button {
+  top: var(--space-3);
+  right: var(--space-2);
+}
+/* Until there is something to list. */
+.hint {
+  text-align: center;
+}
+.mobile:has(.panel) + .hint {
+  display: none;
+}
 .mobile .root {
   display: block;
   min-width: 0;
   width: 100%;
   max-width: 100%;
+}
+.mobile .field {
+  height: 44px;
+  margin-inline-end: 44px;
 }
 .mobile .panel {
   position: static;
@@ -98,7 +121,7 @@
   box-shadow: none;
 }
 .mobile .list {
-  max-height: 58dvh;
+  max-height: none;
 }
 .results {
   display: grid;
@@ -157,7 +180,9 @@
   inset-inline: 0;
   z-index: 40;
   width: min(560px, 100%);
+  max-height: 60dvh;
   margin-inline: auto;
+  overflow: auto;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -165,13 +190,10 @@
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);
 }
-.everywhere ul {
-  max-height: 52dvh;
-  margin: 0 0 4px;
-  padding: 0 0 4px;
-  overflow: auto;
+.everywhere fieldset {
+  margin-block-end: 4px;
+  padding-block-end: 4px;
   border-bottom: 1px solid var(--border);
-  list-style: none;
 }
 .everywhere a {
   display: flex;
@@ -182,10 +204,6 @@
   color: inherit;
   text-decoration: none;
   overflow-wrap: anywhere;
-}
-.everywhere a:is(:hover, :focus-visible) {
-  background: var(--accent);
-  color: var(--accent-foreground);
 }
 @media (max-width: 767px) {
   .results {
@@ -202,6 +220,7 @@
   .everywhere {
     position: static;
     width: 100%;
+    max-height: none;
     margin-block-start: 8px;
     box-shadow: none;
   }

@@ -132,6 +132,14 @@ test.describe("asking for access", () => {
     await settled(page);
     await expect(page.getByRole("button", { name: "Turn on requests" })).toHaveCount(0);
     await page.close();
+
+    // Bob turns notices on himself, so that the answers to what he asks next can reach him.
+    await theirs.goto("/home");
+    await theirs.getByRole("button", { name: /^Notifications/ }).click();
+    await theirs.getByRole("button", { name: "Turn on notices", exact: true }).click();
+    await expect(theirs.getByText("People can now tell you when they share something")).toBeVisible(
+      { timeout: 45_000 },
+    );
     await theirs.close();
   });
 

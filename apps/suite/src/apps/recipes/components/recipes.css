@@ -79,7 +79,6 @@
   display: grid;
   gap: var(--space-1);
 }
-.recipes-nav a,
 .recipes-tabs a {
   display: flex;
   align-items: center;
@@ -326,10 +325,6 @@
   /* The last row can be scrolled clear of the floating button. */
   .recipes-app {
     padding-bottom: calc(56px + var(--space-6));
-  }
-  /* The floating button makes a new one. */
-  .recipes-new {
-    display: none;
   }
   .recipes-import-button > span {
     position: absolute;
