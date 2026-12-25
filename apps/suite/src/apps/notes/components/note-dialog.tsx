@@ -772,7 +772,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                 disabled={busy}
                 onClick={() =>
                   void act(async (saved) => {
-                    setSharing(saved);
+                    // What another device added since, a picture say, is shared and taken back too.
+                    const latest = await store.read(saved.url);
+                    if (!latest) throw new Error("This note isn't here any more");
+                    setSharing(latest);
                     unlock();
                   })
                 }

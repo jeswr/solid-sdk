@@ -108,6 +108,7 @@ beforeEach(() => {
     session,
     store: {
       save,
+      read: vi.fn(async () => note),
     },
     attempt: (work: () => Promise<unknown>) => void work(),
     refresh: vi.fn(async () => {}),
@@ -180,6 +181,25 @@ it("flushes the editor before opening sharing without rewriting note metadata", 
   await click(button("Done"));
   expect(mock.context.refreshSharing).toHaveBeenCalledOnce();
 });
+// The list's copy of the note doesn't have a picture added on another device since it was read, so
+// removing somebody from the card left the picture open to them, and said nothing.
+it.each([
+  "card",
+  "editor",
+])("opens sharing from the %s with the note as it is in the pod now", async (from) => {
+  const picture = `${session.storageUrl}notes/media/phone.png`;
+  const read = vi.fn(async () => ({ ...note, body: `<img src="${picture}">`, etag: '"two"' }));
+  mock.context.store = { ...(mock.context.store as object), read };
+  await mount(h(from === "card" ? NoteCard : NoteDialog, { note }));
+  if (from === "card") {
+    await click(button("More note actions"));
+    await click(button("Share"));
+  } else await click(button("Share note"));
+  await loaded();
+  expect(read).toHaveBeenCalledWith(note.url);
+  expect(document.body.textContent).toContain("The picture in this note is shared along with it");
+});
+
 it("supports untitled notes", async () => {
   const adapter = memory();
   const ui = await mount(
