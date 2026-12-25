@@ -39,8 +39,12 @@ test("adds two tickets, opens the right files by keyboard and removes one after 
   page,
 }) => {
   await edit(page);
-  const picking = page.waitForEvent("filechooser");
   await button(page, "Add a ticket").press("Enter");
+  const picker = page.getByRole("dialog", { name: "Add files", exact: true });
+  const device = picker.getByRole("button", { name: "This device", exact: true });
+  await expect(device).toBeFocused();
+  const picking = page.waitForEvent("filechooser");
+  await device.press("Enter");
   await (await picking).setFiles([pdf, picture]);
   await expect(button(page, "Remove Platform code")).toBeEnabled();
   await expect(dialog(page)).toContainText("Only you can open tickets");
@@ -92,10 +96,10 @@ test("keeps the confirmation number through a refused file and lets the person c
   await expect(number).toHaveValue("TYPED");
   await input.setInputFiles(pdf);
   await expect(button(page, "Remove Boarding pass")).toBeVisible();
-  await button(page, "Cancel").click();
+  await page.keyboard.press("Escape");
   await page.getByRole("alertdialog").getByRole("button", { name: "Keep editing" }).press("Enter");
   await expect(number).toHaveValue("TYPED");
-  await button(page, "Cancel").click();
+  await dialog(page).getByRole("button", { name: "Close", exact: true }).press("Enter");
   await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).press("Enter");
   await expect(dialog(page)).toBeHidden();
   await expect(button(page, "Ticket for Flight to Lisbon")).toBeHidden();
