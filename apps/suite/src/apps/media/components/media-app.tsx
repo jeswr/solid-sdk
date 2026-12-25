@@ -6,6 +6,7 @@ import {
   createMediaRepository,
   type MediaEntry,
   type MediaList,
+  type MediaListFile,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
@@ -41,6 +42,7 @@ import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
 import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
+import { listFrom } from "../lib/list-files";
 import { collections, LISTS_HREF, listHref } from "../lib/lists";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
 import { SHARED_PATH, sharedListIn } from "../lib/shared/address";
@@ -528,15 +530,36 @@ function Tracker({ session }: { session: PodSession }) {
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
+  /** Says how many could be made; the rest have been said to have failed. */
+  const makeLists = async (files: readonly MediaListFile[]) => {
+    let made = 0;
+    for (const file of files)
+      try {
+        await listStore.create(listFrom(file, store.getSnapshot().records));
+        made++;
+      } catch (error) {
+        toast.error(plainError(error, `Couldn't save the list '${file.title}'. Import it again.`));
+      }
+    return made;
+  };
   const runImport = (
     entries: MediaEntry[],
     already: number,
     own: ReadonlySet<MediaEntry> | undefined,
+    files: readonly MediaListFile[],
   ) => {
-    router.replace("/media");
+    router.replace(entries.length ? "/media" : LISTS_HREF);
+    const listsAdded = async () => {
+      const made = await makeLists(files);
+      return made > 0 && `Added ${made} ${made === 1 ? "list" : "lists"}.`;
+    };
+    if (!entries.length) {
+      void listsAdded().then((message) => message && toast.success(message));
+      return;
+    }
     void store
       .importEntries(entries, already, own)
-      .then((job) => {
+      .then(async (job) => {
         if (job.error === "incomplete-library") {
           toast.error(
             "Couldn't check your whole library for duplicates, so nothing was imported. Refresh and try again.",
@@ -550,6 +573,8 @@ function Tracker({ session }: { session: PodSession }) {
           `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
           job.skipped > 0 && `${job.skipped} already on your shelf.`,
           job.failed > 0 && `${job.failed} couldn't be saved.`,
+          // They name what has just been added.
+          !job.cancelled && !job.error && (await listsAdded()),
         ]
           .filter(Boolean)
           .join(" ");
@@ -940,6 +965,7 @@ function Tracker({ session }: { session: PodSession }) {
       {importing && !state.loading && (
         <MediaImportDialog
           records={state.records}
+          lists={lists.loaded && !lists.unavailable && !lists.unsupported ? lists.lists : undefined}
           offline={offline || !!job?.running}
           onClose={() => router.replace(shelfAddress.current)}
           onImport={runImport}

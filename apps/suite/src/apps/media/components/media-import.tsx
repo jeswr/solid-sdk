@@ -9,12 +9,16 @@ import {
   type MediaCsvFormat,
   type MediaEntry,
   type MediaImport,
+  type MediaList,
+  type MediaListFile,
   type MediaRecord,
   mediaImportIndex,
   mediaImportKey,
   mediaImportRevisions,
   parseMediaCsv,
+  parseMediaListsCsv,
   serializeMediaCsv,
+  serializeMediaListsCsv,
   UnknownMediaExportError,
   WATCHING_DAYS,
 } from "@jeswr/solid-media-log";
@@ -33,6 +37,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import { unpackImports } from "../lib/import-files";
+import { listFiles, newLists } from "../lib/list-files";
 import { KIND_LABELS, localMediaDate, statusLabel } from "../lib/view";
 import { Stars } from "./stars";
 
@@ -44,8 +49,16 @@ const FORMATS: Record<MediaCsvFormat, string> = {
   suite: "Media",
 };
 const SHOWN = 8;
+const count = (amount: number, one: string) => `${amount} ${amount === 1 ? one : `${one}s`}`;
+const saveCsv = (text: string, name: string) =>
+  void saveBlob(
+    new Blob([text], { type: "text/csv;charset=utf-8" }),
+    `${name}-${localMediaDate()}.csv`,
+    "text/csv",
+  );
 interface Reading extends MediaImport {
   formats: MediaCsvFormat[];
+  lists: MediaListFile[];
   legacyEncoding: boolean;
   /** Files that could not be used: other parts of an export, or ones that are too large. */
   leftOut: { name: string; reason?: string }[];
@@ -57,6 +70,8 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
     files.map(async (file) => {
       if (file.size > MAX_IMPORT_CHARS) throw size();
       const { text, legacyEncoding } = decodeMediaCsv(new Uint8Array(await file.arrayBuffer()));
+      const lists = parseMediaListsCsv(text);
+      if (lists) return { lists, legacyEncoding };
       const parsed = parseMediaCsv(text, file.name);
       return {
         ...parsed,
@@ -67,7 +82,9 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
       };
     }),
   );
-  const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const done = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const read = done.flatMap((file) => ("lists" in file ? [] : [file]));
+  const lists = done.flatMap((file) => ("lists" in file ? file.lists : []));
   const failures = [
     ...results.flatMap((result, index) =>
       result.status === "rejected"
@@ -76,7 +93,7 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
     ),
     ...tooLarge.map((name) => ({ name, error: size() })),
   ];
-  if (!read.length) throw failures[0]?.error;
+  if (!done.length) throw failures[0]?.error;
   return {
     ...joinMediaImports(read),
     leftOut: failures.map(({ name, error }) => ({
@@ -85,17 +102,21 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
         ? {}
         : { reason: error instanceof TypeError ? error.message : "Couldn't read this file" }),
     })),
+    lists,
     formats: [...new Set(read.map(({ format }) => format))],
-    legacyEncoding: read.some((file) => file.legacyEncoding),
+    legacyEncoding: done.some((file) => file.legacyEncoding),
   };
 }
 export function MediaImportDialog({
   records,
+  lists,
   offline,
   onClose,
   onImport,
 }: {
   records: MediaRecord[];
+  /** The person's own, or undefined when they aren't known, and so can't be added to. */
+  lists: readonly MediaList[] | undefined;
   offline: boolean;
   onClose: () => void;
   /** `own` names the entries that come from Media's own export. */
@@ -103,6 +124,7 @@ export function MediaImportDialog({
     entries: MediaEntry[],
     skipped: number,
     own: ReadonlySet<MediaEntry> | undefined,
+    lists: readonly MediaListFile[],
   ) => void;
 }) {
   const id = useId();
@@ -136,6 +158,12 @@ export function MediaImportDialog({
           ? { ...entry, status: "in-progress" as const, finished: undefined }
           : entry,
       );
+  const adding = useMemo(
+    () => (lists && result ? newLists(result.lists, lists) : []),
+    [lists, result],
+  );
+  const sameName = (result?.lists.length ?? 0) - adding.length;
+  const own = useMemo(() => (lists ? listFiles(lists, records) : []), [lists, records]);
   const already = (result?.entries.length ?? 0) - entries.length;
   const equal = (result?.entries.length ?? 0) - fresh.length;
   return (
@@ -199,12 +227,35 @@ export function MediaImportDialog({
           <div className="media-import-preview">
             <p role="status">
               <strong>
-                {entries.length} to add from{" "}
-                {result.formats.map((format) => FORMATS[format]).join(" and ")}
+                {result.formats.length > 0 &&
+                  `${entries.length} to add from ${result.formats.map((format) => FORMATS[format]).join(" and ")}`}
+                {result.formats.length > 0 && adding.length > 0 && ", and "}
+                {(adding.length > 0 || !result.formats.length) &&
+                  `${count(adding.length, "list")} to add`}
               </strong>
               {equal > 0 && ` · ${equal} already on your shelf`}
               {result.issues.length > 0 && ` · ${result.issues.length} skipped`}
             </p>
+            {sameName > 0 && (
+              <p>
+                {!lists
+                  ? "Your own lists couldn't be read, so none can be added now. Try again later."
+                  : sameName === 1
+                    ? "1 list is left out, as you have a list with that name."
+                    : `${sameName} lists are left out, as you have lists with those names.`}
+              </p>
+            )}
+            {adding.length > 0 && (
+              <ul aria-label="Lists to add">
+                {adding.slice(0, SHOWN).map(({ title, items }) => (
+                  <li key={title}>
+                    <span>{title}</span>
+                    <span className="media-small">{count(items.length, "title")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {adding.length > SHOWN && <p>And {count(adding.length - SHOWN, "more list")}.</p>}
             {earlier.size > 0 && (
               <div className="media-import-earlier">
                 <p>
@@ -294,10 +345,16 @@ export function MediaImportDialog({
         )}
         <div className="media-dialog-actions">
           <Button
-            disabled={reading || !entries.length || offline}
-            onClick={() => onImport(importing, already, result?.own)}
+            disabled={reading || !(entries.length || adding.length) || offline}
+            onClick={() => onImport(importing, already, result?.own, adding)}
           >
-            Import {entries.length || ""} {entries.length === 1 ? "item" : "items"}
+            Import{" "}
+            {[
+              entries.length > 0 && count(entries.length, "item"),
+              adding.length > 0 && count(adding.length, "list"),
+            ]
+              .filter(Boolean)
+              .join(" and ") || "items"}
           </Button>
           <Button variant="ghost" onClick={onClose}>
             Close
@@ -308,26 +365,31 @@ export function MediaImportDialog({
             <strong>Export</strong>
             <span className="media-small">
               Everything on your shelf in one CSV file, which this page can also read back.
+              {own.length > 0 &&
+                " Your lists are a file of their own, with their order and notes: choose both files to bring everything back."}
               {records.some(({ data }) => data.privateNote) &&
                 " It includes your private notes, so think before you pass it on."}
             </span>
           </p>
-          <Button
-            variant="outline"
-            disabled={!records.length}
-            onClick={() =>
-              void saveBlob(
-                new Blob([serializeMediaCsv(records.map(({ data }) => data))], {
-                  type: "text/csv;charset=utf-8",
-                }),
-                `media-${localMediaDate()}.csv`,
-                "text/csv",
-              )
-            }
-          >
-            <Download size={16} aria-hidden="true" />
-            Export {records.length} {records.length === 1 ? "item" : "items"}
-          </Button>
+          <div className="media-export-files">
+            <Button
+              variant="outline"
+              disabled={!records.length}
+              onClick={() => saveCsv(serializeMediaCsv(records.map(({ data }) => data)), "media")}
+            >
+              <Download size={16} aria-hidden="true" />
+              Export {count(records.length, "item")}
+            </Button>
+            {own.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => saveCsv(serializeMediaListsCsv(own), "media-lists")}
+              >
+                <Download size={16} aria-hidden="true" />
+                Export {count(own.length, "list")}
+              </Button>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

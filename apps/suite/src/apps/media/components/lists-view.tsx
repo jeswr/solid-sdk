@@ -198,7 +198,7 @@ export function ListsView({
 }
 
 function ItemState({ item: { record, finished } }: { item: ListedItem }) {
-  if (!record) return <span className="media-small">No longer on your shelf</span>;
+  if (!record) return <span className="media-small">Not on your shelf</span>;
   const { data } = record;
   return (
     <span className="media-list-state">

@@ -52,3 +52,17 @@ it("names the lists in a ZIP that are too large to read", async () => {
     tooLarge: ["diary.csv"],
   });
 });
+
+it("takes Letterboxd's lists along, except those that were deleted or are too large", async () => {
+  const text = "Letterboxd list export v7";
+  const { files, tooLarge } = await unpackImports([
+    zip({
+      "x/lists/rainy.csv": text,
+      "x/deleted/lists/old.csv": text,
+      "x/lists/vast.csv": "x".repeat(600 * 1024),
+      "x/watched.csv": "Name,Year",
+    }),
+  ]);
+  expect(files.map(({ name }) => name).sort()).toEqual(["rainy.csv", "watched.csv"]);
+  expect(tooLarge).toEqual(["vast.csv"]);
+});

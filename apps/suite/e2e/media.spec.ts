@@ -1063,7 +1063,7 @@ test("an item, or several from the shelf, are put on lists, which keep one that 
     .getByRole("link")
     .last()
     .click(opened);
-  await expect(row(list, "Canal Street")).toContainText("No longer on your shelf", opened);
+  await expect(row(list, "Canal Street")).toContainText("Not on your shelf", opened);
 
   await open(page);
   await page.getByRole("button", { name: "Select several" }).click();

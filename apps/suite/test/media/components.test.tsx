@@ -443,7 +443,13 @@ describe("importing and exporting", () => {
   const show = (records: MediaRecord[] = []) => {
     const onImport = vi.fn();
     render(
-      <MediaImportDialog records={records} offline={false} onClose={noop} onImport={onImport} />,
+      <MediaImportDialog
+        records={records}
+        lists={[]}
+        offline={false}
+        onClose={noop}
+        onImport={onImport}
+      />,
     );
     return onImport;
   };
@@ -461,6 +467,7 @@ describe("importing and exporting", () => {
       [expect.objectContaining({ title: "Café" })],
       0,
       new Set(),
+      [],
     );
   });
   it("previews diary rows as duplicates of existing watched rows despite different URLs", async () => {
@@ -494,6 +501,7 @@ describe("importing and exporting", () => {
       ],
       0,
       new Set(),
+      [],
     );
   });
   // One unknown file used to refuse the whole selection, although Letterboxd's export holds two.
