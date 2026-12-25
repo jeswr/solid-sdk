@@ -41,7 +41,6 @@ type Opened = Awaited<ReturnType<typeof openTrips>>;
 const opened = (name = "Porto") =>
   ({
     store: {
-      readers: () => undefined,
       saveTrip: vi.fn(async (value: object) => ({ ...value })),
       updateReservation: vi.fn(async (item: object, input: object) => ({ ...item, ...input })),
       readers: () => undefined,
