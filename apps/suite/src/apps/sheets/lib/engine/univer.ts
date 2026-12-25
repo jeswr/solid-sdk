@@ -15,6 +15,7 @@ import {
   IUndoRedoService,
   LifecycleService,
   LifecycleStages,
+  type Nullable,
   Quantity,
   Rectangle,
   UniverInstanceType,
@@ -475,7 +476,7 @@ export const mountUniver: MountEngine = async (container, options) => {
   // Text being typed is not in the workbook until the editor closes. `typed` is whether there is
   // any: an editor that was only opened holds nothing to lose.
   let editing = false;
-  let cancelled: { sheetId: string; row: number; column: number } | null | undefined;
+  let cancelled: Nullable<{ sheetId: string; row: number; column: number }>;
   let typed = false;
   let settled: ReturnType<typeof setTimeout> | undefined;
   const typingListeners = new Set<(typing: boolean) => void>();

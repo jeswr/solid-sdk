@@ -39,7 +39,10 @@ const headless = await vi.hoisted(async () => {
     univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
-  const bridge = core.createIdentifier<{ getEditorDirty(): boolean }>("test.bridge");
+  const bridge = core.createIdentifier<{
+    getEditorDirty(): boolean;
+    getEditLocation(): unknown;
+  }>("test.bridge");
   const editors = core.createIdentifier<{ getFocusEditor(): unknown }>("test.editors");
   const getFocusEditor = vi.fn();
   const getEditLocation = vi.fn();
