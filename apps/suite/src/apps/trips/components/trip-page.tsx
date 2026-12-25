@@ -34,6 +34,7 @@ import { BookingActions, Unverified } from "./booking-actions";
 import { Itinerary } from "./itinerary";
 import { offerUndo } from "./offer-undo";
 import { ShareTrip, SharingNotice } from "./share-trip";
+import { TicketButton } from "./tickets";
 
 const TripMap = dynamic(() => import("./trip-map"), { ssr: false });
 
@@ -176,6 +177,7 @@ export function TripPage({
         now={now}
         reader={session.displayName}
         mark={(item) => !isTrusted(item) && <Unverified item={item} />}
+        tickets={(item) => <TicketButton item={item} />}
         actions={(item) => (
           <BookingActions item={item} trip={trip} edit={(booking) => book({ booking })} />
         )}

@@ -8,6 +8,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -28,12 +29,15 @@ import {
   savedTripsKey,
   unreachable,
 } from "../lib/data/saved";
+import { spareTickets, ticketCopies } from "../lib/data/tickets";
 import { tripAccess } from "../lib/sharing";
+import { createTripTickets, type TripTickets } from "./trip-tickets";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = {
   state: TripsState;
   store: TripsStore;
+  tickets: TripTickets;
   session: PodSession;
   /** When the trips shown were read, if they are the copy on this device. */
   savedAt?: number | undefined;
@@ -42,6 +46,7 @@ type Ready = {
 };
 const device = () => window.localStorage;
 const Context = createContext<Ready | null>(null);
+type Opened = Omit<Ready, "tickets">;
 export function TripsProvider({
   session,
   children,
@@ -51,7 +56,7 @@ export function TripsProvider({
   children: ReactNode;
   fallback: (error: boolean, retry: () => void) => ReactNode;
 }) {
-  const [ready, setReady] = useState<Ready>();
+  const [ready, setReady] = useState<Opened>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retry = useRef(() => setAttempt((n) => n + 1)).current;
@@ -64,7 +69,7 @@ export function TripsProvider({
       : undefined;
   const key = savedTripsKey(session.webId, session.storageUrl);
   // The demo's pod is on this device already.
-  const copies = session.mode !== "demo";
+  const copyable = session.mode !== "demo";
   const connection = useConnectionState();
   const shown = useRef(ready);
   shown.current = ready;
@@ -72,8 +77,13 @@ export function TripsProvider({
     if (connection === "online" && shown.current?.savedAt !== undefined) retry();
   }, [connection, retry]);
   useEffect(() => {
-    if (!copies || keep === undefined) return;
-    if (!keep) return forgetTrips(device, key);
+    if (!copyable || keep === undefined) return;
+    if (!keep) {
+      void ticketCopies(session.webId, session.storageUrl)
+        .forget()
+        .catch(() => {});
+      return forgetTrips(device, key);
+    }
     if (!ready || ready.savedAt !== undefined || ready.session !== session) return;
     const { state } = ready;
     let last: Pick<TripSnapshot, "trips" | "reservations"> | undefined;
@@ -86,7 +96,7 @@ export function TripsProvider({
     };
     save();
     return state.subscribe(save);
-  }, [ready, session, copies, keep, key]);
+  }, [ready, session, copyable, keep, key]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries opening this session.
   useEffect(() => {
     let active = true;
@@ -109,7 +119,7 @@ export function TripsProvider({
       },
       (cause) => {
         if (!active) return;
-        const saved = copies && unreachable(cause) ? recallTrips(device, key) : undefined;
+        const saved = copyable && unreachable(cause) ? recallTrips(device, key) : undefined;
         if (!saved) {
           setReady(undefined);
           return setFailed(true);
@@ -123,9 +133,43 @@ export function TripsProvider({
       active = false;
       state?.dispose();
     };
-  }, [session, attempt, copies, key, retry]);
-  return ready?.session === session ? (
-    <Context value={ready}>{children}</Context>
+  }, [session, attempt, copyable, key, retry]);
+  const following = useMemo(() => {
+    if (!ready) return undefined;
+    const { webId, storageUrl } = ready.session;
+    const saved = ready.savedAt !== undefined;
+    const copies = copyable && keep ? ticketCopies(webId, storageUrl) : undefined;
+    return {
+      copies,
+      ...createTripTickets({
+        store: ready.store,
+        copies,
+        spare: copyable && !saved ? spareTickets(device, webId, storageUrl) : undefined,
+      }),
+    };
+  }, [ready, copyable, keep]);
+  useEffect(() => {
+    if (!following || !ready) return;
+    // The copies are all there is while the pod can't be reached.
+    if (ready.savedAt !== undefined) return () => following.copies?.close();
+    const follow = () => {
+      const now = ready.state.getSnapshot();
+      if (!now.saving && !now.incomplete && !now.outdated) following.follow(now);
+    };
+    follow();
+    void following.tidy();
+    const stop = ready.state.subscribe(follow);
+    return () => {
+      stop();
+      following.copies?.close();
+    };
+  }, [following, ready]);
+  const value = useMemo(
+    () => ready && following && { ...ready, tickets: following.tickets },
+    [ready, following],
+  );
+  return value?.session === session ? (
+    <Context value={value}>{children}</Context>
   ) : (
     fallback(failed, retry)
   );

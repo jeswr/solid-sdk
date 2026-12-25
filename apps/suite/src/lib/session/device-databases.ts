@@ -65,6 +65,8 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.photos.library:", holds: "document", as: "copy", read: webIdFirst },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  // Tickets of coming trips, to open without a connection.
+  { prefix: "suite.trips.tickets:", holds: "document", as: "copy", read: webIdFirst },
   { prefix: "suite.docs.root:", holds: "document", as: "edits", read: webIdFirst },
   { prefix: "suite.docs.draft:", holds: "document", as: "edits", read: webIdFirst },
   {
