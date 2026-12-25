@@ -219,6 +219,18 @@ describe("the events a person hosts", () => {
     await act(() => app.calendar().setPrefs((prefs) => ({ ...prefs, hidden: [FOLDER] })));
     await app.until(() => app.events().length === 0);
     expect(app.calendar().hosted.calendar).toBeDefined();
+    // Nothing of them is read while they are hidden. Shown again, they are as they are by then.
+    let read = 0;
+    demo.hooks.intercept = (_method, url) => {
+      if (url.startsWith(FOLDER)) read += 1;
+      return undefined;
+    };
+    await act(async () => app.calendar().reload());
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
+    expect(read).toBe(0);
+    await host("supper", { name: "Studio supper" });
+    await act(() => app.calendar().setPrefs((prefs) => ({ ...prefs, hidden: [] })));
+    await app.until(() => app.events().length === 3);
   });
 
   it("say so when they can't be read, and leave the calendar as it is", async () => {
