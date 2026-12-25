@@ -298,6 +298,12 @@ export interface SortNotes {
   /** Formulas that read some of the rows that move: their results may change. */
   unsettled: number;
 }
+/** One column to sort by. */
+export interface SortKey {
+  /** Counting from 0. */
+  column: number;
+  ascending: boolean;
+}
 /** One set of cells that can be sorted, with what sorting it would do. */
 export interface SortChoice {
   scope: SortScope;
@@ -363,6 +369,8 @@ export interface SheetEngine {
     column: number;
     ascending: boolean;
     header: boolean;
+    /** Further columns, in order: each one settles the rows that are equal in all before it. */
+    thenBy?: SortKey[];
   }): SortResult;
   /** Put the keyboard back in the cells, for example after a menu closes. */
   focus?(): void;

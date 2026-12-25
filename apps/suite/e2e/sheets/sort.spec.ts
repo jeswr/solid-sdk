@@ -116,3 +116,35 @@ test("the quick sort in the cells' own menu asks in the same dialog", async ({ p
   await expect(dialog).toHaveCount(0);
   expect(await rows(page)).toBe(BEFORE);
 });
+
+test("sorts by several columns, and Ctrl+Z puts them all back at once", async ({ page }, info) => {
+  await costs(page);
+  await select(page, "A2");
+  await chooseFrom(page, "Data", "Sort range");
+  const dialog = page.getByRole("dialog", { name: "Sort range" });
+  await dialog.getByLabel("Sort by", { exact: true }).selectOption({ label: "Who (column B)" });
+  await dialog.getByRole("button", { name: "Add another column" }).click();
+  const second = dialog.getByRole("combobox", { name: "Column 2 to sort by" });
+  await expect(second).toBeFocused();
+  await second.selectOption({ label: "Amount (column C)" });
+  await accessible(page, info, "sort-several-columns");
+  // Nothing runs past the edge of the dialog.
+  const [edge, order] = await Promise.all([
+    dialog.boundingBox(),
+    dialog.getByRole("combobox", { name: "Direction for column 2" }).boundingBox(),
+  ]);
+  if (!edge || !order) throw new Error("The second column is not on the page");
+  expect(order.x + order.width).toBeLessThanOrEqual(edge.x + edge.width);
+  await dialog.getByRole("button", { name: "Sort", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => rows(page))
+    .toBe("What,Who,Amount|Flat,Alice,330|Flights,Alice,408|Train,Maya,13.5|Total,,751.5");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => rows(page)).toBe(BEFORE);
+  await chooseFrom(page, "Data", "Sort range");
+  await dialog.getByRole("button", { name: "Add another column" }).click();
+  await dialog.getByRole("button", { name: "Remove column 2" }).click();
+  await expect(second).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add another column" })).toBeFocused();
+});

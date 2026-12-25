@@ -1473,6 +1473,69 @@ describe("sorting without scrambling a table", () => {
     }
   });
 
+  it("sorts by several columns, keeping whole rows, the header and the total, in one undo step", async () => {
+    const data = costs(
+      "What,Who,Amount,Share\nFlights,Maya,408,\nFlat,Alice,330,\nTaxi,,20,\nTrain,Maya,13.5,\nLunch,Alice,330,\nCar,Alice,95,\nTotal,,,",
+      { D2: "=C2*2", D7: "=C7*F1", C8: "=SUM(C2:C7)" },
+    );
+    // Numbers as a template saves them, without a type: 95 used to come after 330.
+    const { cellData } = (data as unknown as IWorkbookData).sheets.data as {
+      cellData: Record<number, Record<number, ICellData>>;
+    };
+    for (const row of Object.values(cellData))
+      if (Number(row[2]?.v)) row[2] = { v: Number(row[2]?.v) };
+    const f = await mount(data);
+    try {
+      const before = f.engine.exportCsv();
+      select(f, "B2");
+      expect(
+        f.engine.sortRange?.({
+          scope: "table",
+          column: 1,
+          ascending: true,
+          header: true,
+          thenBy: [
+            { column: 2, ascending: false },
+            { column: 0, ascending: false },
+          ],
+        }),
+      ).toEqual({ status: "sorted" });
+      expect(order(f)).toEqual([
+        "What Who",
+        "Lunch Alice",
+        "Flat Alice",
+        "Car Alice",
+        "Flights Maya",
+        "Train Maya",
+        "Taxi ",
+        "Total ",
+      ]);
+      expect(["D4", "D5", "C8"].map((cell) => formula(f, cell))).toEqual([
+        "=C4*F1",
+        "=C5*2",
+        "=SUM(C2:C7)",
+      ]);
+      expect(await f.current.univerAPI.undo()).toBe(true);
+      expect(f.engine.exportCsv()).toBe(before);
+      // A further column outside the cells sorted moves nothing.
+      expect(
+        f.engine.sortRange?.({
+          scope: "table",
+          column: 1,
+          ascending: true,
+          header: true,
+          thenBy: [{ column: 9, ascending: true }],
+        }),
+      ).toEqual({
+        status: "blocked",
+        reason: "Select a range with data and choose a column within it.",
+      });
+      expect(f.engine.exportCsv()).toBe(before);
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
   it("sorts only the selected cells when asked to, and still leaves the total where it is", async () => {
     const f = await mount(costs(Table, { C5: "=SUM(C2:C4)" }));
     try {
