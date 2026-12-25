@@ -55,6 +55,7 @@ import { type PassCard, readPassFile } from "../lib/pass-file";
 import { readTicket, writeTicketField } from "../lib/ticket";
 import { FILE_TYPES, MAX_FILE_BYTES } from "../state/offline-files";
 import { useWallet } from "../state/wallet-context";
+import { writeAccessProblem } from "./access-denied";
 import { useBlobUrl } from "./attached-file";
 import { CardIcon, cardColour } from "./card-face";
 import { CodeField } from "./code-field";
@@ -217,6 +218,8 @@ export function ItemForm({
       saved = await state.save(data, item, options.file, options.credential);
     } catch (error) {
       void state.refresh();
+      const problem = writeAccessProblem(error);
+      if (problem) throw new Error(`${problem} What you typed is still here.`);
       throw new Error(
         conflicted(error)
           ? "This card was changed somewhere else since you opened it. Close this and open the card again to see the latest."

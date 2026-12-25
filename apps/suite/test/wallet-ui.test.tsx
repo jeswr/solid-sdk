@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
-import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
+import { WalletPrivacyError, type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { Toaster } from "@jeswr/suite-ui";
 import { strToU8, zipSync } from "fflate";
 import { act, useState, useSyncExternalStore } from "react";
@@ -548,6 +548,29 @@ it("keeps details a kind doesn't ask for, and moves an old card to its own kind,
     notes: "Ask at the desk",
   });
   expect(save.mock.calls[0]?.[1]).toBe(kept);
+});
+it("distinguishes a refused edit from a lost connection without losing the new notes", async () => {
+  const denied = new Error("Write", { cause: { status: 403 } });
+  const save = vi
+    .spyOn(state, "save")
+    .mockRejectedValueOnce(denied)
+    .mockRejectedValueOnce(new WalletPrivacyError())
+    .mockResolvedValue(passport);
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm item={passport} close={close} />));
+  await fill("Notes", "Ring the desk first");
+  await press("Save changes");
+  const error = document.querySelector('[role="alert"]')?.textContent;
+  expect(error).toContain("You don't have access");
+  expect(error).not.toMatch(/connection/);
+  expect(close).not.toHaveBeenCalled();
+  expect(field("Notes").value).toBe("Ring the desk first");
+  await press("Save changes");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("confirm private access");
+  expect(field("Notes").value).toBe("Ring the desk first");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe("Ring the desk first");
+  expect(close).toHaveBeenCalledOnce();
 });
 it("keeps the form and what was typed when saving fails", async () => {
   const save = vi.spyOn(state, "save").mockRejectedValueOnce(new Error("offline"));
@@ -1515,6 +1538,34 @@ it("adds the passes chosen from a file of several, and carries on where a save f
   await says("Added 2 cards");
   expect(save.mock.calls.map(([data]) => data.name)).toEqual(["One", "Three", "Three"]);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+it("a refused pass says who needs access, keeps the selection and retries only the rest", async () => {
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  await choosePass(
+    passFile(
+      zipSync({
+        "a.pkpass": passBytes(concert("One")),
+        "b.pkpass": passBytes(concert("Two")),
+      }),
+      "all.pkpasses",
+    ),
+  );
+  await says("Add these passes");
+  save.mockImplementationOnce(async (data) => ({
+    ...data,
+    url: "https://pod.example/1",
+    etag: "1",
+  }));
+  save.mockRejectedValueOnce({ status: 403 });
+  await press("Add 2 cards");
+  expect(document.querySelector('.wallet-form [role="alert"]')?.textContent).toContain(
+    "Added 1 so far. You don't have access",
+  );
+  await press("Add 1 card");
+  await says("Added 2 cards");
+  expect(save.mock.calls.map(([data]) => data.name)).toEqual(["One", "Two", "Two"]);
 });
 it("takes a pass dropped on the page, and says so when it is something else", async () => {
   serveZxing();

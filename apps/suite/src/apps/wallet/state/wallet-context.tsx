@@ -26,7 +26,7 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { reopenDelay } from "@/shell/sync/opening";
-import { AccessDenied } from "../components/access-denied";
+import { AccessDenied, writeAccessProblem } from "../components/access-denied";
 import { WalletUnsupported } from "../components/wallet-unsupported";
 import { ensureWalletSample } from "../demo/sample";
 import { openWallet } from "../lib/data/client";
@@ -171,11 +171,12 @@ export function WalletProvider({
         repository,
         (error, failure) =>
           toast.error(
-            failure?.action === "arrange"
-              ? "Some cards couldn't be moved. Check your connection, then arrange them again."
-              : failure && (failure.sessionEnded || staleSession(error))
-                ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
-                : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.",
+            failure?.action === "delete" && (failure.sessionEnded || staleSession(error))
+              ? `Delete not completed. Open Wallet with the account where you started the delete to check whether you need to try again.${failure.item.file ? " If the card has gone, its photo or PDF may still be in your pod: open Drive and look in wallet, files." : ""}`
+              : (writeAccessProblem(error) ??
+                  (failure?.action === "arrange"
+                    ? "Some cards couldn't be moved. Check your connection, then arrange them again."
+                    : "Couldn't save to your pod. Your change was rolled back. Check your connection and permissions, then try again.")),
           ),
         {
           copy,
