@@ -911,3 +911,138 @@ test("throwing caller accessors cannot leak credentials or leave registration lo
   ).rejects.toMatchObject({ code: "registration-failed" });
   expect(await f.client.register(request)).toEqual(identity);
 });
+
+test("signs the person up with their own email, sent only to the password controls", async () => {
+  const f = fixture();
+  const seen: unknown[] = [];
+  await f.client.register(
+    { ...request, email: "alice@mail.example" },
+    { onStep: (step, created) => seen.push([step, created.loginId]) },
+  );
+  expect(seen).toContainEqual(["profile", "alice@mail.example"]);
+  const carrying: string[] = [];
+  for (const call of f.calls) {
+    const body = call.method === "POST" ? await call.clone().text() : "";
+    if (`${call.url} ${body}`.includes("alice@mail.example"))
+      carrying.push(new URL(call.url).pathname);
+  }
+  expect(carrying).toEqual(["/password", "/login"]);
+  expect(String(f.profileFetch.mock.calls[0]?.[1]?.body)).not.toContain("mail.example");
+});
+
+test.each([
+  400, 409,
+])("an email that already has an account answers %i: email-taken", async (status) => {
+  const f = fixture();
+  f.responses.set("/password", () => new Response(null, { status }));
+  await expect(
+    f.client.register({ ...request, email: "alice@mail.example" }),
+  ).rejects.toMatchObject({
+    code: "email-taken",
+    step: "password",
+    created: { account: true, loginId: "alice@mail.example" },
+  });
+  expect(posted(f)).not.toContain("/pod");
+});
+
+test.each([
+  "",
+  "alice",
+  "alice@",
+  "a b@mail.example",
+  "a@b@c",
+  "a@b\u0000",
+  `${"a".repeat(250)}@b.example`,
+  1 as never,
+])("refuses %j as an email before any request", async (email) => {
+  const f = fixture();
+  await expect(f.client.register({ ...request, email })).rejects.toMatchObject({
+    code: "invalid-email",
+    created: {},
+  });
+  expect(f.fetch).not.toHaveBeenCalled();
+});
+
+/** The paths a run sent something to. */
+function posted(f: ReturnType<typeof fixture>) {
+  return f.calls.filter((call) => call.method === "POST").map((call) => new URL(call.url).pathname);
+}
+
+/** An account from an attempt that ended before it had a pod: its email is taken. */
+function unfinished(pods: unknown) {
+  const f = fixture();
+  f.responses.set("/password", () => new Response(null, { status: 400 }));
+  f.responses.set("/pod", () =>
+    f.calls.at(-1)?.method === "GET" ? Response.json({ pods }) : Response.json({ pod, webId }),
+  );
+  return f;
+}
+const withEmail = { ...request, email: "alice@mail.example" };
+
+test("goes on with an account that an earlier attempt left without a pod", async () => {
+  const f = unfinished({});
+  const steps: RegistrationStep[] = [];
+  expect(await f.client.register(withEmail, { onStep: (step) => steps.push(step) })).toEqual(
+    identity,
+  );
+  expect(steps).toEqual(["account", "password", "pod", "webid", "profile", "sign-in"]);
+  expect(posted(f)).toEqual(["/create", "/password", "/login", "/pod"]);
+  // The earlier account's own token makes the pod, not the new empty account's.
+  const made = f.calls.find((call) => call.method === "POST" && call.url === `${base}pod`);
+  expect(made?.headers.get("authorization")).toBe("CSS-Account-Token login-secret");
+  const login = f.calls.find((call) => call.url === `${base}login`);
+  expect(login?.headers.has("authorization")).toBe(false);
+});
+
+test.each([
+  ["has a pod already", { "https://pods.example/other/": "x" }],
+  ["does not say what pods it has", undefined],
+  ["answers null", null],
+])("leaves an account alone that %s", async (_name, pods) => {
+  const f = unfinished(pods);
+  await expect(f.client.register(withEmail)).rejects.toMatchObject({
+    code: "email-taken",
+    step: "password",
+  });
+  expect(posted(f)).not.toContain("/pod");
+});
+
+test("an email whose password is another one stays taken", async () => {
+  const f = unfinished({});
+  f.responses.set("/login", () => new Response(null, { status: 403 }));
+  await expect(f.client.register(withEmail)).rejects.toMatchObject({ code: "email-taken" });
+  expect(posted(f)).not.toContain("/pod");
+});
+
+test.each([
+  ["a dropped connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ["a busy server", () => new Response(null, { status: 503 })],
+  ["too many requests", () => new Response(null, { status: 429 })],
+])("%s while logging in to an earlier account can be retried", async (_name, answer) => {
+  const f = unfinished({});
+  f.responses.set("/login", answer as () => Response);
+  await expect(f.client.register(withEmail)).rejects.toMatchObject({
+    code: "registration-failed",
+    step: "password",
+  });
+  expect(posted(f)).not.toContain("/pod");
+});
+
+test("never logs in to an earlier account for a login ID made from the username", async () => {
+  const f = unfinished({});
+  await expect(f.client.register(request)).rejects.toMatchObject({ code: "username-taken" });
+  expect(posted(f)).toEqual(["/create", "/password"]);
+});
+
+test("cancelling while the earlier account is being looked at ends the run", async () => {
+  const f = unfinished({});
+  const cancel = new AbortController();
+  f.responses.set("/login", () => {
+    cancel.abort();
+    return Response.json({ authorization: "login-secret" });
+  });
+  await expect(f.client.register(withEmail, { signal: cancel.signal })).rejects.toMatchObject({
+    code: "registration-failed",
+  });
+  expect(posted(f)).not.toContain("/pod");
+});

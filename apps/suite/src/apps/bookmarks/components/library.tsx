@@ -43,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useHandedFile } from "@/lib/handed-file";
 import { saveNatively } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
@@ -108,6 +109,7 @@ export function Library() {
   >([]);
   const editor = editors[0];
   const [dialog, setDialog] = useState<"import" | "tag" | "tags" | "button">();
+  const [handed, setHanded] = useState<File>();
   const [bulkTags, setBulkTags] = useState<string[]>([]);
   const [registrationHintDismissed, setRegistrationHintDismissed] = useState(false);
   const [filterNotice, setFilterNotice] = useState("");
@@ -140,6 +142,10 @@ export function Library() {
   const shownTags = everyTag ? tagChoices : commonTags(tagChoices, TAGS, chosen);
   const filtered = view !== "all" || chosen.length > 0 || search !== "" || !!site;
   const editable = snapshot.status === "ready" && connection === "online";
+  useHandedFile("bookmarks", editable, (file) => {
+    setHanded(file);
+    setDialog("import");
+  });
   const unreadable = snapshot.skipped.filter(
     ({ reason }) => reason !== "not-found" && reason !== "not-rdf",
   ).length;
@@ -780,7 +786,15 @@ export function Library() {
           onFailed={(draft, opening) => reopen(editor.item, draft, opening)}
         />
       )}
-      {dialog === "import" && <ImportDialog onClose={() => setDialog(undefined)} />}
+      {dialog === "import" && (
+        <ImportDialog
+          file={handed}
+          onClose={() => {
+            setHanded(undefined);
+            setDialog(undefined);
+          }}
+        />
+      )}
       {dialog === "button" && <SaveButtonDialog onClose={() => setDialog(undefined)} />}
       {dialog === "tags" && (
         <TagManager

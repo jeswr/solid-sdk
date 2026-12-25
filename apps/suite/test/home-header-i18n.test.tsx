@@ -18,6 +18,7 @@ it.each([
       <HomePod
         now={Date.parse(`2026-11-01T${hour}:00:00Z`)}
         items={[]}
+        storageUrl="https://alice.example/"
         used={1024}
         status="ready"
         onRetry={() => {}}

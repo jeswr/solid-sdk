@@ -437,17 +437,17 @@ describe("ownOnly on ACP produces an owner-only document", () => {
       ).toEqual({ private: true });
   });
   it("drops inert ESS management policies", async () => {
-    const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+    const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <http://www.w3.org/ns/auth/acl#>.
 <> a acp:AccessControlResource; acp:resource <${folder}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
   acp:access <#own-mgmt>, <#inert-mgmt>; acp:memberAccess <#inert-mgmt>.
-<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
-<#own-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.
-<#inert-mgmt> acp:allow acp:Read, acp:Write.`;
-    const essRoot = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<#c> acp:apply <#p>. <#p> acp:allow acl:Read, acl:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#own-mgmt> acp:allow acl:Read, acl:Write; acp:allOf <#m>.
+<#inert-mgmt> acp:allow acl:Read, acl:Write.`;
+    const essRoot = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <http://www.w3.org/ns/auth/acl#>.
 <> a acp:AccessControlResource; acp:resource <${root}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
   acp:access <#m-mgmt>.
-<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
-<#m-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.`;
+<#c> acp:apply <#p>. <#p> acp:allow acl:Read, acl:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#m-mgmt> acp:allow acl:Read, acl:Write; acp:allOf <#m>.`;
     const p = pod(ess, "acp", essRoot);
     const result = await setGrants(
       [folder],
@@ -463,11 +463,11 @@ describe("ownOnly on ACP produces an owner-only document", () => {
     const url = `${folder}.acr`;
     const dataset = new Store([
       ...(await parseRdf(
-        `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+        `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <http://www.w3.org/ns/auth/acl#>.
 <> a acp:AccessControlResource; acp:accessControl <#c>.
-<#c> acp:apply <#inert>. <#inert> acp:allow acp:Read.
+<#c> acp:apply <#inert>. <#inert> acp:allow acl:Read.
 <#other> a acp:AccessControlResource; acp:resource <${root}elsewhere>; acp:accessControl <#oc>.
-<#oc> acp:apply <#other-inert>. <#other-inert> acp:allow acp:Read.`,
+<#oc> acp:apply <#other-inert>. <#other-inert> acp:allow acl:Read.`,
         "text/turtle",
         { baseIRI: url },
       )),
@@ -479,17 +479,17 @@ describe("ownOnly on ACP produces an owner-only document", () => {
     expect(dropInertAcp(dataset, folder, url, "ess")).toBe(false);
   });
   it("drops an ESS management policy of a removed agent", async () => {
-    const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+    const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <http://www.w3.org/ns/auth/acl#>.
 <> a acp:AccessControlResource; acp:resource <${folder}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
   acp:access <#own-mgmt>, <#bob-mgmt>.
-<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
-<#own-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.
-<#bob-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#mb>. <#mb> acp:agent <${bob}>.`;
-    const essRoot = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<#c> acp:apply <#p>. <#p> acp:allow acl:Read, acl:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#own-mgmt> acp:allow acl:Read, acl:Write; acp:allOf <#m>.
+<#bob-mgmt> acp:allow acl:Read, acl:Write; acp:allOf <#mb>. <#mb> acp:agent <${bob}>.`;
+    const essRoot = `@prefix acp: <http://www.w3.org/ns/solid/acp#>. @prefix acl: <http://www.w3.org/ns/auth/acl#>.
 <> a acp:AccessControlResource; acp:resource <${root}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
   acp:access <#m-mgmt>.
-<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
-<#m-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.`;
+<#c> acp:apply <#p>. <#p> acp:allow acl:Read, acl:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#m-mgmt> acp:allow acl:Read, acl:Write; acp:allOf <#m>.`;
     const p = pod(ess, "acp", essRoot);
     const result = await setGrants(
       [folder],

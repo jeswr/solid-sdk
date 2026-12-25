@@ -12,7 +12,7 @@ import { serialize } from "../rdf.js";
 import type { Mode } from "../types.js";
 import { type Announcement, announceable, deliver, requireNotifier } from "./announce.js";
 import { roleError } from "./errors.js";
-import { load, request, requireOk, type Snapshot } from "./http.js";
+import { load, request, requireOk, type Snapshot, scoped } from "./http.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
 import {
   addWacRule,
@@ -280,6 +280,12 @@ interface Write {
   etag: string | null;
   body: string;
   snapshot: Snapshot;
+  /**
+   * The document keeps the caller's own Control and takes nothing from the folders above, so a
+   * change there can't make this write wrong, although on ACP their rules still add to it. Its
+   * precondition covers the document itself.
+   */
+  standsAlone?: boolean;
 }
 function editableRows(snapshot: Snapshot): Map<string, Row> {
   return rows(
@@ -466,6 +472,16 @@ async function plan(
     snapshot,
   };
 }
+/**
+ * What sealing a resource asks first. One that was just created has no access document of its
+ * own, so its folder decides next: its headers are asked for along with the resource's.
+ */
+function above(url: string, { root }: SetGrantsOptions) {
+  if (root === undefined || url === root) return [];
+  scoped(url, root);
+  const folder = new URL(url.endsWith("/") ? ".." : ".", url).href;
+  return [url, folder].map((url) => ({ method: "HEAD" as const, url }));
+}
 async function prepare(
   url: string,
   grants: RoleGrant[],
@@ -473,7 +489,8 @@ async function prepare(
   baseline?: Snapshot,
   announce?: (announcement: Announcement) => void,
 ): Promise<Write[]> {
-  const snapshot = baseline ?? (await load(url, options));
+  const snapshot =
+    baseline ?? (await load(url, options, options.ownOnly ? above(url, options) : []));
   const comments = options.commentsContainer
     ? await load(options.commentsContainer, options)
     : undefined;
@@ -610,7 +627,11 @@ async function prepare(
     undefined,
     options.securing === true,
   );
-  if (resourceWrite) writes.push(resourceWrite);
+  if (resourceWrite) {
+    const me = agentKey({ type: "webid", id: options.webId });
+    if (options.ownOnly && desired.get(me)?.modes.has("control")) resourceWrite.standsAlone = true;
+    writes.push(resourceWrite);
+  }
   if (comments) {
     const next = editableRows(comments);
     for (const key of new Set([...current.keys(), ...desired.keys()])) {
@@ -1198,7 +1219,10 @@ async function applyBatch(
   for (const { url, writes } of plans) {
     try {
       for (const write of writes) {
-        const latest = await load(write.resource, options);
+        // One write of its own: reading all of it again first would only repeat the request before.
+        if (write.standsAlone && writes.length === 1 && plans.length === 1) continue;
+        // Read all of it again, at once: what governs the resource is known by now.
+        const latest = await load(write.resource, options, write.snapshot.asked);
         if (JSON.stringify(validators(latest)) !== JSON.stringify(validators(write.snapshot)))
           throw roleError("conflict", url, "Governing access changed before apply");
       }

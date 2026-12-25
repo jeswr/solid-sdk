@@ -28,15 +28,18 @@ export function centreOn(
   view: Viewport,
   box: Bounds,
   size: { width: number; height: number },
+  /** How much of the left is covered. */
+  left = 0,
 ): Viewport {
+  const width = size.width - left;
   const room = Math.min(
-    (size.width * 0.8) / Math.max(1, box.width),
+    (width * 0.8) / Math.max(1, box.width),
     (size.height * 0.6) / Math.max(1, box.height),
   );
   const zoom = Math.max(0.1, Math.min(room, Math.max(view.zoom, 0.8)));
   return {
     zoom,
-    x: size.width / 2 - (box.x + box.width / 2) * zoom,
+    x: left + width / 2 - (box.x + box.width / 2) * zoom,
     y: size.height / 2 - (box.y + box.height / 2) * zoom,
   };
 }

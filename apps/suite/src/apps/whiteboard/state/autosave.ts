@@ -42,6 +42,8 @@ export class BoardAutosave {
   private base: Scene | null;
   /** What the save under way has sent. */
   private sending: Scene | null = null;
+  /** Whether the pod is being asked for a newer version. */
+  private looking = false;
   /** When the oldest edit not sent yet was made. */
   private since = 0;
   constructor(
@@ -60,9 +62,19 @@ export class BoardAutosave {
     this.board = board;
     this.base = clean ? board.scene : null;
   }
-  /** A new board's address in the pod, once it has one. */
-  adopt(board: Board) {
-    if (!this.board.descriptor) this.board = board;
+  /** A new board's address in the pod, once it has one, and the drawing it was made with. */
+  adopt(board: Board, drawing: Scene | null = null) {
+    if (this.board.descriptor) return;
+    this.board = board;
+    this.base = drawing;
+  }
+  /** The board as the pod last took it. */
+  get saved(): Board {
+    return this.board;
+  }
+  /** Whether there are edits the pod does not have. */
+  get unsent(): boolean {
+    return this.pending !== null || this.blocked;
   }
   update(scene: Scene) {
     if (this.finished) return;
@@ -152,6 +164,15 @@ export class BoardAutosave {
   }
   /** Shows what someone else has saved since, when nothing here is waiting to be sent. */
   async refresh(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    try {
+      await this.look();
+    } finally {
+      this.looking = false;
+    }
+  }
+  private async look(): Promise<void> {
     const { base } = this;
     if (!base || !this.arrived || this.pending || this.flight || this.finished || this.blocked)
       return;

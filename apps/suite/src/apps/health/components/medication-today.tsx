@@ -36,7 +36,9 @@ export function MedicationToday() {
     <section className="hlt-panel hlt-medication" aria-label="Medication reminders">
       <div className="hlt-section-heading">
         <h2>Medication</h2>
-        <Link href="/health/medications">All medications</Link>
+        <Link href="/health/medications">
+          {records.status === "empty" ? "Add a medication" : "All medications"}
+        </Link>
       </div>
       {failed ? (
         <ErrorState error="unreachable" actions={{ retry: invalidate }}>
@@ -62,7 +64,13 @@ export function MedicationToday() {
           </ul>
         </>
       ) : (
-        !untimed.length && <p className="hlt-muted">Nothing to take today.</p>
+        !untimed.length && (
+          <p className="hlt-muted">
+            {records.status === "empty"
+              ? "Add what you take to see here when it is due."
+              : "Nothing to take today."}
+          </p>
+        )
       )}
       {untimed.length > 0 && (
         <ul className="hlt-doses">

@@ -15,7 +15,7 @@ import {
   selection,
 } from "../../test/roles-helpers.js";
 import { writeAcp } from "../index.js";
-import { ACP, RDF, serialize } from "../rdf.js";
+import { ACL, ACP, RDF, serialize } from "../rdf.js";
 import { addGrant, grantsWithRoles, readGrants, removeGrant, setGrants } from "./index.js";
 import { properties } from "./rdf.js";
 
@@ -92,7 +92,7 @@ describe("review round 2: ESS policy login requirements", () => {
               .terms(`${ACP}apply`)
               .clear();
             binding.terms(ACP + scope).add(p as Term);
-            p.add(`${ACP}allow`, `${ACP}Write`);
+            p.add(`${ACP}allow`, `${ACL}Write`);
           }
         }
         const body = await serialize(data);
@@ -231,7 +231,7 @@ describe("review round 2: ACP root identity collisions", () => {
         const p = bobPolicy(data, location);
         if (location === comments) {
           p.values(`${ACP}allow`).clear();
-          p.add(`${ACP}allow`, `${ACP}Append`);
+          p.add(`${ACP}allow`, `${ACL}Append`);
         }
         const binding = properties(nn("urn:resource-root"), data);
         for (const q of [...data.match(canonical as Term)]) {

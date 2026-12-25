@@ -287,7 +287,7 @@ test("a board is renamed from its own title and found by what is on it", async (
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Spring beds");
   await page.getByRole("button", { name: "All boards", exact: true }).click();
   await expect(page.getByRole("article", { name: "Spring beds", exact: true })).toBeVisible();
-  const box = page.getByRole("searchbox", { name: "Search boards" });
+  const box = page.getByRole("combobox", { name: "Search boards" });
   // The header's own search box; on a phone a button opens it.
   if (!(await box.isVisible()))
     await page.getByRole("button", { name: "Search boards", exact: true }).click();
@@ -546,4 +546,440 @@ test("a pen draws with a palm on the screen, and two fingers move the board", as
   await send("pointerup", "touch", 7, [0, 0]);
   await expect(zoom).toHaveAccessibleName(/200/);
   await expect(shape(page, /pen stroke/)).toHaveCount(1);
+});
+
+/** A made-up finger, since a real one can't be captured or timed from here. */
+async function finger(
+  page: Page,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  [clientX, clientY]: [number, number],
+) {
+  // An open menu hides the canvas from its role.
+  await page.locator(".wb-canvas").evaluate(
+    (target, at) => {
+      target.setPointerCapture = () => {};
+      target.dispatchEvent(
+        new PointerEvent(at.type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 21,
+          pointerType: "touch",
+          buttons: at.type === "pointerup" ? 0 : 1,
+          clientX: at.clientX,
+          clientY: at.clientY,
+        }),
+      );
+    },
+    { type, clientX, clientY },
+  );
+}
+const pin = (page: Page, name: RegExp) => page.getByRole("button", { name });
+const conversation = (page: Page) => page.getByRole("region", { name: "Comment", exact: true });
+const onScreen = (found: Locator) =>
+  found.evaluate((element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+  });
+const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 768;
+async function showComments(page: Page) {
+  if (isPhone(page)) {
+    await page.getByRole("button", { name: "Board menu" }).click();
+    await page.getByRole("menuitem", { name: /^Comments/ }).click();
+  } else await page.getByRole("button", { name: /^Comments/ }).click();
+}
+/** A new board with one rectangle, chosen, in the middle of the screen. */
+async function boardWithBox(page: Page, name: string) {
+  await page.goto("/whiteboard");
+  await createBoard(page, name);
+  await canvasOf(page).focus();
+  await page.keyboard.press("r");
+  await page.keyboard.press("Enter");
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+}
+
+test("a comment on a shape is answered, moves with it, is resolved and found again", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Talked about");
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  const words = page.getByRole("textbox", { name: "Write a comment" });
+  await expect(words).toBeFocused();
+  // The keys that choose tools and delete shapes are only letters here.
+  await page.keyboard.type("Is this the right size? nrv");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Control+Enter");
+  const card = conversation(page);
+  await expect(card.getByText("Is this the right size? nr", { exact: true })).toBeVisible();
+  expect(await onScreen(card)).toBe(true);
+  await card.getByRole("textbox", { name: "Reply" }).fill("Twice as wide");
+  await card.getByRole("button", { name: "Reply", exact: true }).click();
+  await expect(card.getByRole("listitem")).toHaveCount(2);
+  await card.getByRole("button", { name: "Edit comment" }).last().click();
+  await card.getByRole("textbox", { name: "Edit your comment" }).fill("Three times as wide");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card.getByText("Three times as wide")).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  // Escape gives the focus back to the pin, which says what is in it.
+  await card.getByRole("textbox", { name: "Reply" }).press("Escape");
+  const mark = pin(page, /^Comment by .*Is this the right size\? nr, 1 reply$/);
+  await expect(mark).toBeFocused();
+  const [x, y] = await middleOf(mark);
+  await shape(page, /1\. rectangle at/).focus();
+  await page.keyboard.press("Enter");
+  await expect(canvasOf(page)).toBeFocused();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowDown");
+  const [toX, toY] = await middleOf(mark);
+  expect([Math.round(toX - x), Math.round(toY - y)]).toEqual([0, 40]);
+  // Undo is for the drawing: what was said stays.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Control+z");
+  await expect(shape(page, /rectangle at/)).toHaveCount(0);
+  await expect(mark).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await mark.click();
+  await conversation(page).getByRole("button", { name: "Resolve" }).click();
+  await expect(mark).toHaveCount(0);
+  await showComments(page);
+  const list = page.getByRole("region", { name: "Comments on this board" });
+  await expect(list.getByText("Every comment is resolved.", { exact: false })).toBeVisible();
+  await list.getByRole("checkbox", { name: "Show resolved (1)" }).check();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await list.getByRole("button", { name: /Is this the right size/ }).click();
+  await conversation(page).getByRole("button", { name: "Open again" }).click();
+  await expect(mark).toHaveCount(1);
+  expect(await onScreen(mark)).toBe(true);
+  // Words not sent yet wait for the next comment, wherever that goes.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(conversation(page)).toHaveCount(0);
+  for (const typed of ["And the", " colour?"]) {
+    await page.keyboard.press("c");
+    await canvasOf(page).click({ position: { x: 60, y: 130 } });
+    await page.keyboard.type(typed);
+    await page.keyboard.press("Escape");
+    await expect(canvasOf(page)).toBeFocused();
+  }
+  await page.keyboard.press("c");
+  await canvasOf(page).click({ position: { x: 90, y: 160 } });
+  await expect(page.getByRole("textbox", { name: "Write a comment" })).toHaveValue(
+    "And the colour?",
+  );
+});
+
+test("a deleted comment comes back with Undo, and files leave comments out", async ({ page }) => {
+  await boardWithBox(page, "Private talk");
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Not for the client");
+  await page.keyboard.press("Control+Enter");
+  await conversation(page).getByRole("button", { name: "Delete comment" }).click();
+  await expect(pin(page, /^Comment by/)).toHaveCount(0);
+  await expect(canvasOf(page)).toBeFocused();
+  // The message's own Undo, not the board's.
+  await page
+    .locator("[data-sonner-toast]", { hasText: "Deleted the comment" })
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  await expect(pin(page, /Not for the client/)).toHaveCount(1);
+  const saved = page.waitForEvent("download");
+  await exportAs(page, "Excalidraw file");
+  const file = await readFile(await (await saved).path(), "utf8");
+  expect(file).toContain("rectangle");
+  expect(file).not.toContain("Not for the client");
+  await page.goto("/whiteboard");
+  await boardAction(page, "Private talk", "Duplicate");
+  await page.getByRole("button", { name: "Open Private talk — copy", exact: true }).click();
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await expect(pin(page, /^Comment by/)).toHaveCount(0);
+});
+
+test("a right click offers what can be done there", async ({ page }) => {
+  await boardWithBox(page, "Right click");
+  const canvas = canvasOf(page);
+  const [x, y] = await middleOf(canvas);
+  await page.keyboard.press("Escape");
+  await page.mouse.click(x, y, { button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  expect((await new AxeBuilder({ page }).include("[role=menu]").analyze()).violations).toEqual([]);
+  await menu.getByRole("menuitem", { name: /^Edit text/ }).click();
+  // The words go straight into the shape, with nothing to click first.
+  await page.keyboard.type("Dock");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await page.mouse.click(x, y, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Copy(?! style)/ }).click();
+  await page.mouse.click(x + 90, y + 160, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Paste here/ }).click();
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await page.mouse.click(x + 90, y + 160, { button: "right" });
+  await page.getByRole("menuitem", { name: /^Add a sticky note/ }).click();
+  await page.keyboard.type("Rope");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /sticky note “Rope”/)).toHaveCount(1);
+  // The keyboard's own way in, for what is chosen.
+  await canvas.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: /^Delete/ }).press("Enter");
+  await expect(shape(page, /sticky note/)).toHaveCount(0);
+  await expect(canvas).toBeFocused();
+});
+
+test("a finger resting on a shape opens its menu, and one that moves does not", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Long press");
+  const at = await middleOf(canvasOf(page));
+  await finger(page, "pointerdown", at);
+  await finger(page, "pointermove", [at[0] + 30, at[1] + 30]);
+  // Longer than a press has to rest for.
+  await page.waitForTimeout(700);
+  await finger(page, "pointerup", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await finger(page, "pointerdown", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  await finger(page, "pointerup", [at[0] + 30, at[1] + 30]);
+  await expect(page.getByRole("menuitem", { name: /^Duplicate/ })).toBeVisible();
+  await expect.poll(() => onScreen(page.getByRole("menu"))).toBe(true);
+  await page.getByRole("menuitem", { name: /^Duplicate/ }).click();
+  await expect(shape(page, /rectangle at/)).toHaveCount(2);
+});
+
+test("sticky notes come one after another, and one from each pasted line", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Ideas in a row");
+  await canvasOf(page).focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Second");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Third");
+  await page.keyboard.press("Escape");
+  for (const words of ["First", "Second", "Third"])
+    await expect(shape(page, new RegExp(`sticky note “${words}”`))).toHaveCount(1);
+  // Side by side, not on top of each other.
+  const places = await shape(page, /sticky note “/).allTextContents();
+  expect(new Set(places.map((words) => words.replace(/.* at /, ""))).size).toBe(3);
+  await canvasOf(page).evaluate((target) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "- Buy bulbs\n- Dig the bed\n\n- Water it");
+    target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Make sticky notes", exact: true }).click();
+  for (const words of ["Buy bulbs", "Dig the bed", "Water it"])
+    await expect(shape(page, new RegExp(`sticky note “${words}”`))).toHaveCount(1);
+  await expect(shape(page, /sticky note/)).toHaveCount(6);
+  // One step back is the text as it was pasted.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Control+z");
+  await expect(shape(page, /sticky note/)).toHaveCount(3);
+});
+
+test("a sticker goes where it is put, by pointer or by key", async ({ page }) => {
+  await boardWithBox(page, "Votes");
+  await page.getByRole("button", { name: "Sticker (S)", exact: true }).click();
+  await page.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  const [x, y] = await middleOf(canvasOf(page));
+  await page.mouse.click(x - 40, y + 120);
+  await expect(shape(page, /👍/)).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(shape(page, /👍/)).toHaveCount(2);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("several shapes are chosen without a mouse, and what happened is read out", async ({
+  page,
+}) => {
+  await boardWithBox(page, "By keyboard");
+  const said = page.locator("[role=status]", { hasText: /./ });
+  await expect(said.filter({ hasText: "Added rectangle" })).toHaveCount(1);
+  await page.keyboard.press("o");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await expect(said.filter({ hasText: /^Moved to -?\d+, -?\d+$/ })).toHaveCount(1);
+  const [box, circle] = [shape(page, /1\. rectangle/), shape(page, /2\. ellipse/)];
+  await box.focus();
+  await page.keyboard.press("Enter");
+  await circle.focus();
+  await page.keyboard.press("Shift+Enter");
+  await expect(circle).toHaveAttribute("aria-pressed", "true");
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await expect(said.filter({ hasText: "2 shapes selected" })).toHaveCount(1);
+  await canvasOf(page).focus();
+  await page.keyboard.press("Delete");
+  await expect(said.filter({ hasText: "Deleted 2 shapes" })).toHaveCount(1);
+  await expect(shape(page, /rectangle|ellipse/)).toHaveCount(0);
+  await expect(canvasOf(page)).toBeFocused();
+  await page.keyboard.press("Control+z");
+  await expect(said.filter({ hasText: "Undone" })).toHaveCount(1);
+  await expect(circle).toHaveCount(1);
+});
+
+test("the map shows the whole board and goes where it is pressed", async ({ page }) => {
+  test.skip(isPhone(page), "A phone has no room for the map.");
+  await boardWithBox(page, "Big board");
+  const before = await middleOf(page.locator(".wb-svg rect").first());
+  await page.getByRole("button", { name: "Map of the board", exact: true }).click();
+  const map = page.getByRole("img", { name: "Map of the board" });
+  await expect(map).toBeVisible();
+  const b = await map.boundingBox();
+  if (!b) throw new Error("No map");
+  await page.mouse.click(b.x + 20, b.y + 20);
+  await expect
+    .poll(async () => (await middleOf(page.locator(".wb-svg rect").first()))[0] - before[0])
+    .toBeGreaterThan(40);
+  // Shift and 2 goes back to what is chosen.
+  await canvasOf(page).focus();
+  await page.keyboard.press("Shift+Digit2");
+  // In the middle of what the style panel leaves clear, on a screen wide enough to have one.
+  const [middle] = await middleOf(canvasOf(page));
+  const x = middle + ((page.viewportSize()?.width ?? 0) > 900 ? 128 : 0);
+  await expect
+    .poll(async () => Math.abs((await middleOf(page.locator(".wb-svg rect").first()))[0] - x))
+    .toBeLessThan(3);
+  await page.reload();
+  await expect(map).toBeVisible();
+});
+
+test("a deleted board comes back as the same board, and goes for good if it is not asked for", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Second thoughts");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const address = page.url();
+  await page.goto("/whiteboard");
+  await boardAction(page, "Second thoughts", "Delete");
+  const card = page.getByRole("article", { name: "Second thoughts", exact: true });
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(card).toBeVisible();
+  // Its address, and so whoever it is shared with, is as it was.
+  await page.goto(address);
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+  await page.goto("/whiteboard");
+  await boardAction(page, "Second thoughts", "Delete");
+  await expect(card).toHaveCount(0);
+  // Leaving while Undo is still on offer: the deletion that was announced still happens.
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.goto(address);
+  await expect(page.locator(".wb-canvas")).toHaveCount(0);
+  await expect(page.getByRole("article").first()).toBeVisible();
+  const waiting = () =>
+    page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("whiteboard.deleting")));
+  await expect.poll(waiting, { timeout: 20_000 }).toBe(false);
+  await page.reload();
+  await expect(page.getByRole("article").first()).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test("a sticker goes with the note it is on, and is deleted and restored with it", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await createBoard(page, "Voted");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("n");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Bridge");
+  await page.keyboard.press("Escape");
+  const note = page.locator(".wb-svg rect").first();
+  const thumb = page.locator(".wb-svg text", { hasText: "👍" });
+  const [x, y] = await middleOf(note);
+  await page.getByRole("button", { name: "Sticker (S)", exact: true }).click();
+  await page.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  await page.mouse.click(x + 40, y + 45);
+  await expect(thumb).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  const apart = async () => {
+    const [[a, b], [c, d]] = [await middleOf(note), await middleOf(thumb.first())];
+    return [Math.round(c - a), Math.round(d - b)];
+  };
+  const before = await apart();
+  // By pointer, taken by a corner that the sticker isn't on.
+  await drag(page, [x - 40, y - 40], [x - 10, y + 40]);
+  await expect.poll(async () => Math.round((await middleOf(note))[1] - y)).toBeGreaterThan(50);
+  expect(await apart()).toEqual(before);
+  // By key.
+  await page.keyboard.press("Shift+ArrowUp");
+  expect(await apart()).toEqual(before);
+  await canvas.focus();
+  await page.keyboard.press("Control+d");
+  await expect(thumb).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  await shape(page, /sticky note “Bridge”/).focus();
+  await page.keyboard.press("Enter");
+  await canvas.focus();
+  await page.keyboard.press("Delete");
+  await expect(thumb).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(thumb).toHaveCount(1);
+  expect(await apart()).toEqual(before);
+});
+
+test("the finger that opens the menu chooses nothing from it when it lifts", async ({ page }) => {
+  await boardWithBox(page, "Held");
+  const b = await canvasOf(page).boundingBox();
+  if (!b) throw new Error("No canvas");
+  const menu = page.getByRole("menu");
+  // Near the bottom the menu opens upwards, over the finger.
+  for (const part of [0.25, 0.5, 0.75]) {
+    const at: [number, number] = [b.x + b.width / 2, b.y + b.height * part];
+    await finger(page, "pointerdown", at);
+    await expect(menu).toBeVisible();
+    // Whatever is under the finger by now gets the lift.
+    await page.evaluate(([x, y]) => {
+      const under = document.elementFromPoint(x as number, y as number);
+      for (const row of [under, document.querySelector("[role=menuitem]")])
+        row?.dispatchEvent(
+          new PointerEvent("pointerup", { bubbles: true, pointerId: 1, pointerType: "touch" }),
+        );
+    }, at);
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
+test("a box of words has the browser's own menu, and a comment being corrected is kept", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Words");
+  const canvas = canvasOf(page);
+  await canvas.focus();
+  await page.keyboard.press("Enter");
+  const words = page.locator(".wb-canvas textarea");
+  await expect(words).toBeFocused();
+  await words.click({ button: "right" });
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(words).toBeFocused();
+  await page.keyboard.type("Dock");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Dock”/)).toHaveCount(1);
+  await canvas.focus();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Too wde");
+  await page.keyboard.press("Control+Enter");
+  const talk = conversation(page);
+  await expect(talk.getByText("Too wde")).toBeVisible();
+  await talk.getByRole("button", { name: /^Edit/ }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", I think");
+  // Closed by accident, the correction is still there.
+  await talk.getByRole("button", { name: /^Close/ }).click();
+  await expect(talk).toHaveCount(0);
+  await pin(page, /^Comment by/).click();
+  await expect(talk.getByRole("textbox").first()).toHaveValue("Too wde, I think");
 });

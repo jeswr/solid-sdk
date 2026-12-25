@@ -1,14 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
+import { isNotRdf } from "@/lib/not-rdf";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type PhotoStorageOptions, photoStorage } from "../model";
 import type { LibraryPhoto } from "./library";
 import { collect, statusOf } from "./shared";
 import { documentOf, photosFolder } from "./shared-link";
 
-/** Why a shared album or photo can't be shown. */
+/** Why a shared album or photo can't be shown; `other` is a file that isn't one. */
 export class SharedLinkError extends Error {
-  constructor(readonly reason: "private" | "denied" | "missing" | "unreachable") {
+  constructor(readonly reason: "private" | "denied" | "missing" | "other" | "unreachable") {
     super(reason);
     this.name = "SharedLinkError";
   }
@@ -66,11 +67,11 @@ export async function readSharedPhotos(
   try {
     if (kind === "items") {
       const photos = await load(documentOf(url));
-      if (!photos[0]) throw new SharedLinkError("missing");
+      if (!photos[0]) throw new SharedLinkError("other");
       return { title: photos[0].name, photos, hidden: 0, source };
     }
     const { album } = await io.loadAlbum(url);
-    if (!album) throw new SharedLinkError("missing");
+    if (!album) throw new SharedLinkError("other");
     const items = `${folder}items/`;
     const listed = album.members.filter(
       (ref) => ref.startsWith(items) && photosFolder(ref, "items") === folder,
@@ -90,6 +91,6 @@ export async function readSharedPhotos(
       throw new SharedLinkError(signedIn ? "denied" : "private");
     if (status === 404 || status === 410 || error instanceof RedirectRefusedError)
       throw new SharedLinkError("missing");
-    throw new SharedLinkError("unreachable");
+    throw new SharedLinkError(isNotRdf(error) ? "other" : "unreachable");
   }
 }

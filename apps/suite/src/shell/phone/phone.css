@@ -46,7 +46,10 @@ html[data-phone] .suite-launcher,
 html[data-phone] [data-slot="sheet-content"].inset-y-0 {
   padding-top: var(--phone-top);
 }
-html[data-phone] [data-slot="sheet-content"].inset-y-0 > .absolute {
+html[data-phone] [data-slot="sheet-content"].top-0 {
+  padding-top: calc(var(--phone-top) + var(--space-3));
+}
+html[data-phone] [data-slot="sheet-content"]:is(.inset-y-0, .top-0) > .absolute {
   margin-top: var(--phone-top);
 }
 html[data-phone] :is(.drv-preview-dialog, .pho-lightbox, .sld-present) {
@@ -67,19 +70,13 @@ html[data-phone] body:not(:has(.suite-shell, .shell-public, .shell-error-page, .
   padding-block: var(--phone-top) var(--phone-bottom);
 }
 
-/* Buttons and notices that float over a page sit above the tab bar, wherever that is. */
+html[data-phone] .shell-boot {
+  height: calc(100dvh - var(--phone-top) - var(--phone-bottom));
+}
+
+/* Notices that float over a page sit above the tab bar, wherever that is. The shell's own
+   stylesheet does the same for the round create button. */
 @media (max-width: 767px) {
-  html[data-phone]
-    :is(
-      .drv-fab-slot,
-      .sht-fab-slot,
-      .docs-fab[data-slot],
-      .fm-fab[data-slot],
-      .pub-fab[data-slot],
-      .sld-fab[data-slot]
-    ) {
-    bottom: calc(56px + var(--space-4) + var(--phone-bottom));
-  }
   html[data-phone] :is(.drv-dock, .drv-docks) {
     bottom: calc(56px + var(--space-4) + 64px + var(--phone-bottom));
   }
@@ -100,12 +97,12 @@ html[data-phone-keyboard]
 :is(
   .suite-tabbar-slot,
   .suite-bottom-tabs,
-  .drv-fab-slot,
-  .sht-fab-slot,
-  .docs-fab[data-slot],
-  .fm-fab[data-slot],
-  .pub-fab[data-slot],
-  .sld-fab[data-slot]
+  [class*="-fab"],
+  .con-new-contact,
+  .create-button-phone,
+  .mail-compose-button,
+  .media-add,
+  .pho-upload-mobile
 ) {
   display: none;
 }

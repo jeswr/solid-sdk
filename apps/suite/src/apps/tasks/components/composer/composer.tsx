@@ -147,7 +147,7 @@ export function Composer({
   const { cache, projects, webId } = tasks;
   const mobile = usePhone();
   const [now, setNow] = useState(() => new Date());
-  const [defaults] = useState<ComposeContext["defaults"]>(() => ({
+  const [opened] = useState(() => ({
     projectUrl: project.url,
     ...(sectionId
       ? {
@@ -158,6 +158,11 @@ export function Composer({
       : {}),
     ...(due ? { due } : {}),
   }));
+  // A project just created may have got its lasting address since this form opened.
+  const defaults: ComposeContext["defaults"] = {
+    ...opened,
+    projectUrl: cache.projectUrl(opened.projectUrl),
+  };
   // Each place to add from keeps its own words, so a reload gives them back where they were typed.
   const [storageKey] = useState(() =>
     draftKey(
@@ -305,7 +310,7 @@ export function Composer({
   };
   const projectValue =
     result.project?.kind === "existing"
-      ? result.project.url
+      ? cache.projectUrl(result.project.url)
       : result.project?.kind === "create"
         ? "__create__"
         : project.url;
@@ -415,8 +420,9 @@ export function Composer({
             target = await createProject();
           }
         } else if (!target) {
-          const targetUrl =
-            draft.project?.kind === "existing" ? draft.project.url : defaults?.projectUrl;
+          const targetUrl = cache.projectUrl(
+            draft.project?.kind === "existing" ? draft.project.url : opened.projectUrl,
+          );
           target =
             snapshot.projects.find((item) => item.url === targetUrl) ??
             (targetUrl === project.url ? project : undefined);

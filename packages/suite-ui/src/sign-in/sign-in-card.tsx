@@ -16,22 +16,16 @@ import { Input } from "../components/ui/input.js";
 import { Label } from "../components/ui/label.js";
 import { Separator } from "../components/ui/separator.js";
 import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "../components/ui/sheet.js";
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "../components/ui/tooltip.js";
 import { providerBrandFor } from "./brands.js";
-import { foregroundFor, hostOf, monogramFor, safeHref, signUpTarget } from "./model.js";
+import { Explainer } from "./explainer.js";
+import { useSignInText } from "./messages.js";
+import { foregroundFor, hostOf, isEmail, monogramFor, safeHref, signUpTarget } from "./model.js";
+import { SignUpLinks } from "./sign-up-links.js";
 import type { SignInCardProps } from "./types.js";
 
 type View = "accounts" | "sign-in";
@@ -73,9 +67,12 @@ export function SignInCard({
   onAccount,
   onCancel,
   footer,
+  newcomer,
+  signUpLinks = true,
   webIdHelpHref,
 }: SignInCardProps) {
   const t = useT();
+  const text = useSignInText();
   const id = useId();
   const [selectedView, setView] = useState<View>(
     defaultView ?? (recentAccounts.length ? "accounts" : "sign-in"),
@@ -83,7 +80,7 @@ export function SignInCard({
   const [webId, setWebId] = useState("");
   const [customProvider, setCustomProvider] = useState("");
   const [customOpen, setCustomOpen] = useState(defaultCustomProviderOpen);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [emailEntered, setEmailEntered] = useState(false);
   const [lastAction, setLastAction] = useState<Action>(
     recentAccounts.length && selectedView === "accounts" ? "account" : "webid",
   );
@@ -102,15 +99,21 @@ export function SignInCard({
       : selectedView;
   const expanded = customOpen || pending?.kind === "custom";
   const errorAction = pending?.kind ?? lastAction;
-  const webIdError = !!error && errorAction === "webid";
-  const customError = !!error && errorAction === "custom";
-  const signUp = signUpTarget(providers);
+  const message = emailEntered ? text("notAnEmail") : error;
+  const webIdError = !!message && errorAction === "webid";
+  const customError = !!message && errorAction === "custom";
+  const signUp = newcomer === undefined ? signUpTarget(providers) : undefined;
   const helpHref = safeHref(webIdHelpHref, true);
-  const errorAlert = error ? (
+  const errorAlert = message ? (
     <Alert id={`${id}-error`} variant="destructive" className="su-sign-in-error">
-      <AlertDescription>{error}</AlertDescription>
+      <AlertDescription>{message}</AlertDescription>
     </Alert>
   ) : null;
+
+  const act = (action: Action) => {
+    setLastAction(action);
+    setEmailEntered(false);
+  };
 
   // Remember externally initiated actions as well as local clicks after pending clears.
   useEffect(() => {
@@ -133,6 +136,33 @@ export function SignInCard({
     if (focusTarget.current === "another" && view === "accounts") anotherRef.current?.focus();
     focusTarget.current = null;
   }, [view]);
+
+  const divider = (
+    <div className="su-sign-in-divider">
+      <Separator />
+      <span className="su-sign-in-muted">{t("signin.or")}</span>
+      <Separator />
+    </div>
+  );
+  // Borrows the footer's look: small centred text with links large enough to tap.
+  const welcome = newcomer !== undefined && (
+    <section
+      className="su-sign-in-stack su-sign-in-footer"
+      aria-labelledby={`${id}-new`}
+      inert={busy || undefined}
+    >
+      <h3 id={`${id}-new`} className="su-sign-in-account-name">
+        {t("signin.newHere")}
+      </h3>
+      {newcomer}
+      {signUpLinks && providers.some(({ signInOnly }) => !signInOnly) && (
+        <>
+          <p>{text("getAccount")}</p>
+          <SignUpLinks providers={providers} />
+        </>
+      )}
+    </section>
+  );
 
   return (
     <section className="su-sign-in-card" aria-labelledby={`${id}-title`}>
@@ -186,7 +216,7 @@ export function SignInCard({
                     aria-busy={active || undefined}
                     onClick={() => {
                       if (busy) return;
-                      setLastAction("account");
+                      act("account");
                       onAccount(account);
                     }}
                   >
@@ -224,22 +254,32 @@ export function SignInCard({
               </Button>
             </li>
           </ul>
+          {welcome}
         </>
       ) : (
         <>
+          {welcome}
+          {welcome && divider}
           <form
             className="su-sign-in-stack"
-            aria-label={t("signin.webIdForm")}
+            aria-label={text("accountIdForm")}
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
               const value = webId.trim();
               if (busy || !value) return;
-              setLastAction("webid");
+              act("webid");
+              if (isEmail(value)) {
+                setEmailEntered(true);
+                return;
+              }
               onWebId(value);
             }}
           >
-            <Label htmlFor={`${id}-webid`}>WebID</Label>
+            <Label htmlFor={`${id}-webid`}>{text("accountId")}</Label>
+            <p id={`${id}-webid-hint`} className="su-sign-in-muted">
+              {text("accountIdHint")}
+            </p>
             <Input
               id={`${id}-webid`}
               type="url"
@@ -250,7 +290,7 @@ export function SignInCard({
               onChange={(event) => setWebId(event.target.value)}
               disabled={busy}
               aria-invalid={webIdError || undefined}
-              aria-describedby={webIdError ? `${id}-error` : undefined}
+              aria-describedby={`${id}-webid-hint${webIdError ? ` ${id}-error` : ""}`}
             />
             {webIdError && errorAlert}
             <Button
@@ -263,11 +303,7 @@ export function SignInCard({
             </Button>
           </form>
 
-          <div className="su-sign-in-divider">
-            <Separator />
-            <span className="su-sign-in-muted">{t("signin.or")}</span>
-            <Separator />
-          </div>
+          {divider}
 
           {errorAction === "provider" && errorAlert}
           <ul className="su-sign-in-stack su-sign-in-providers" aria-label={t("signin.providers")}>
@@ -286,7 +322,7 @@ export function SignInCard({
                     aria-busy={active || undefined}
                     onClick={() => {
                       if (busy) return;
-                      setLastAction("provider");
+                      act("provider");
                       onProvider(provider);
                     }}
                   >
@@ -346,7 +382,7 @@ export function SignInCard({
                     event.preventDefault();
                     const value = customProvider.trim();
                     if (busy || !value) return;
-                    setLastAction("custom");
+                    act("custom");
                     onCustomProvider(value);
                   }}
                 >
@@ -414,25 +450,14 @@ export function SignInCard({
             tabIndex={busy ? -1 : undefined}
             rel="noopener noreferrer"
           >
-            {t("signin.webIdQuestion")}
+            {text("accountIdQuestion")}
           </a>
         ) : (
-          <Sheet open={helpOpen && !busy} onOpenChange={setHelpOpen}>
-            <SheetTrigger asChild>
-              <Button variant="link" disabled={busy}>
-                {t("signin.webIdQuestion")}
-              </Button>
-            </SheetTrigger>
-            <SheetContent className="su-sign-in-help" showCloseButton={false}>
-              <SheetHeader>
-                <SheetTitle>{t("signin.webIdQuestion")}</SheetTitle>
-                <SheetDescription>{t("signin.webIdDescription")}</SheetDescription>
-              </SheetHeader>
-              <SheetClose asChild>
-                <Button variant="outline">{t("common.close")}</Button>
-              </SheetClose>
-            </SheetContent>
-          </Sheet>
+          <Explainer
+            question={text("accountIdQuestion")}
+            answer={text("accountIdDescription")}
+            disabled={busy}
+          />
         )}
         {footer && <div inert={busy || undefined}>{footer}</div>}
       </footer>

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -531,6 +532,14 @@ describe("BarChart", () => {
   });
 });
 describe("ScatterChart", () => {
+  it("labels at least two values along a narrow plot, so that it has a scale", () => {
+    const points = [6000, 8000, 10_500].map((x, i) => ({ id: String(i), x, y: i }));
+    const { container } = render(
+      <ScatterChart title="Narrow" points={points} xLabel="Steps" yLabel="Sleep" />,
+    );
+    const labels = [...container.querySelectorAll("svg text")].map((text) => text.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["6,000", "10,000"]));
+  });
   it("draws the least-squares line and states r and n", () => {
     const { container } = render(
       <ScatterChart
@@ -885,4 +894,242 @@ describe("x-axis labels at the default width", () => {
       "X",
     ]);
   });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("reading a value", () => {
+  /** 90 days three pixels apart, as three months on a phone are. */
+  const daily = [
+    {
+      id: "steps",
+      label: "7-day average",
+      points: Array.from({ length: 90 }, (_, i) => ({
+        x: new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10),
+        y: 7_100 + i * 20,
+        label: `${i} that day`,
+      })),
+    },
+  ];
+  const line = (onSelect = vi.fn()) => (
+    <LineChart
+      title="Steps"
+      unit=""
+      series={daily}
+      onSelect={onSelect}
+      formatX={(t) => new Date(t).toISOString().slice(0, 10)}
+      formatValue={(v) => `${v} steps`}
+      columns={["Day", "Average", "That day"]}
+    />
+  );
+  it("shows and chooses the same day, the one nearest the pointer, where points overlap", () => {
+    const onSelect = vi.fn();
+    const { container } = render(line(onSelect));
+    const plot = screen.getByRole("group");
+    const target = Number(container.querySelectorAll(".sc-point .sc-mark")[40]?.getAttribute("cx"));
+    fireEvent.mouseMove(plot, { clientX: target + 1, clientY: 100 });
+    const lit = container.querySelectorAll(".sc-active");
+    expect(lit).toHaveLength(1);
+    expect(lit[0]?.getAttribute("aria-label")).toBe(screen.getByRole("tooltip").textContent);
+    expect(lit[0]?.getAttribute("aria-label")).toBe(
+      "7-day average, 2026-10-11: 7900 steps, 40 that day",
+    );
+    fireEvent.click(plot, { clientX: target + 1, clientY: 100 });
+    expect(document.activeElement).toBe(lit[0]);
+    expect(onSelect).toHaveBeenLastCalledWith("steps", 40);
+    fireEvent.keyDown(lit[0] as Element, { key: "ArrowRight" });
+    expect(onSelect).toHaveBeenLastCalledWith("steps", 41);
+    // Outside the plot nothing is read.
+    onSelect.mockClear();
+    fireEvent.click(plot, { clientX: target, clientY: 5 });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+  it("reads along the line under a finger, and keeps the day it lifts from", () => {
+    const { container } = render(line());
+    const plot = screen.getByRole("group");
+    const at = (index: number) =>
+      Number(container.querySelectorAll(".sc-point .sc-mark")[index]?.getAttribute("cx"));
+    const touch = (index: number) => ({ pointerType: "touch", clientX: at(index), clientY: 100 });
+    fireEvent.pointerMove(plot, touch(10));
+    expect(screen.getByRole("tooltip").textContent).toContain("10 that day");
+    fireEvent.pointerMove(plot, touch(20));
+    expect(screen.getByRole("tooltip").textContent).toContain("20 that day");
+    fireEvent.pointerUp(plot, touch(20));
+    expect(document.activeElement?.getAttribute("aria-label")).toContain("20 that day");
+    // The browser takes the finger back to scroll the page.
+    fireEvent.pointerMove(plot, touch(30));
+    fireEvent.pointerCancel(plot);
+    expect(screen.getByRole("tooltip").textContent).toContain("20 that day");
+    // A mouse is read as it moves, not twice.
+    fireEvent.pointerUp(plot, { pointerType: "mouse", clientX: at(5), clientY: 100 });
+    expect(document.activeElement?.getAttribute("aria-label")).toContain("20 that day");
+  });
+  it("labels both ends of the scale and says when it doesn't start at zero", () => {
+    const { container } = render(line());
+    const labels = [...container.querySelectorAll(".sc-axis g text")].map((t) => t.textContent);
+    expect(labels[0]).toBe("7,000");
+    expect(labels.at(-1)).toBe("9,000");
+    expect(container.querySelector(".sc-note")?.textContent).toContain(
+      "The scale starts at 7,000, not at zero.",
+    );
+    cleanup();
+    render(<LineChart title="Low" unit="" series={[{ ...other, points: [{ x: 1, y: 0 }] }]} />);
+    expect(screen.queryByText(/The scale starts/)).toBeNull();
+  });
+  describe("with labels rounded more than the scale", () => {
+    const whole = (v: number) => v.toLocaleString("en", { maximumFractionDigits: 0 });
+    const ticks = (container: HTMLElement) =>
+      [...container.querySelectorAll(".sc-axis g text")].map((t) => t.textContent);
+    const rate = (points: number[], yDomain?: [number, number]) => (
+      <LineChart
+        title="Rate"
+        unit="bpm"
+        formatY={whole}
+        {...(yDomain && { yDomain })}
+        series={[{ id: "r", label: "Rate", points: points.map((y, x) => ({ x, y })) }]}
+      />
+    );
+    it("labels each line once, and tells truly where the scale starts", () => {
+      const { container } = render(rate([58.6, 58.8, 60.1]));
+      expect(ticks(container)).toEqual(["58", "59", "60", "61"]);
+      expect(screen.getByText(/The scale starts at 58 bpm/)).toBeTruthy();
+    });
+    it("does so within a caller's own range, without changing it", () => {
+      const { container } = render(rate([58.6, 60.1], [58, 60.5]));
+      expect(ticks(container)).toEqual(["58", "59", "60"]);
+    });
+    it("labels bars once, and gives them a second label to be read by", () => {
+      const week = (...values: number[]) => (
+        <BarChart
+          title="Tasks"
+          unit=""
+          formatY={whole}
+          data={values.map((value, i) => ({ id: `${i}`, label: `Day ${i}`, value }))}
+        />
+      );
+      const { container, rerender } = render(week(0.4, 2.2));
+      expect(ticks(container)).toEqual(["0", "1", "2"]);
+      rerender(week(0.1, 0.3));
+      expect(ticks(container)).toEqual(["0", "1"]);
+    });
+    it("labels sideways bars once", () => {
+      const { container } = render(
+        <BarChart
+          title="Tasks"
+          unit=""
+          orientation="horizontal"
+          formatY={whole}
+          data={[{ id: "a", label: "A", value: 1.8 }]}
+        />,
+      );
+      const labels = [...container.querySelectorAll("g.sc-axis > text")].map((t) => t.textContent);
+      expect(labels).toEqual(["0", "1"]);
+      expect(container.querySelectorAll("line.sc-grid")).toHaveLength(2);
+    });
+    it("labels both ways of a scatter once", () => {
+      const { container } = render(
+        <ScatterChart
+          title="Both"
+          xLabel="X"
+          yLabel="Y"
+          formatX={whole}
+          formatY={whole}
+          points={[
+            { id: "a", x: 1.2, y: 58.2 },
+            { id: "b", x: 2.6, y: 60.1 },
+          ]}
+        />,
+      );
+      expect(ticks(container)).toEqual(["58", "59", "60", "61"]);
+      const across = [...container.querySelectorAll("g.sc-axis > text[text-anchor]")];
+      expect(across.map((t) => t.textContent)).toEqual(["1", "2", "3", "X"]);
+    });
+  });
+  it("names the table's columns in the caller's words", () => {
+    render(line());
+    fireEvent.click(screen.getByRole("button", { name: "Show table for Steps" }));
+    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Day",
+      "Average",
+      "That day",
+    ]);
+    expect(screen.getByRole("cell", { name: "7100 steps" })).toBeTruthy();
+    cleanup();
+    render(
+      <BarChart
+        title="Week"
+        data={bars}
+        unit=""
+        columns={["Weekday", "Average"]}
+        formatValue={(v) => `${v} pounds`}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Income: 12 pounds" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show table for Week" }));
+    expect(screen.getByRole("columnheader", { name: "Weekday" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "12 pounds" })).toBeTruthy();
+  });
+  it("chooses the nearest dot of a crowded scatter, and leaves the statistics out when asked", () => {
+    const onSelect = vi.fn();
+    const { container } = render(
+      <ScatterChart
+        title="Walks"
+        points={[
+          { id: "a", x: 1000, y: 420, label: "Monday" },
+          { id: "b", x: 1010, y: 421, label: "Tuesday" },
+          { id: "c", x: 3000, y: 480, label: "Friday" },
+        ]}
+        xLabel="Steps"
+        yLabel="Sleep"
+        formatXValue={(v) => `${v} steps`}
+        formatYValue={(v) => `${v} min`}
+        labelColumn="Day"
+        trend
+        statistics={false}
+        onSelect={onSelect}
+      />,
+    );
+    const dot = container.querySelectorAll(".sc-point .sc-mark")[0];
+    const at = {
+      clientX: Number(dot?.getAttribute("cx")) - 1,
+      clientY: Number(dot?.getAttribute("cy")),
+    };
+    fireEvent.click(screen.getByRole("group"), at);
+    expect(onSelect).toHaveBeenLastCalledWith("a");
+    expect(screen.getByRole("tooltip").textContent).toBe(
+      "Monday, Steps: 1000 steps, Sleep: 420 min",
+    );
+    fireEvent.mouseMove(screen.getByRole("group"), { clientX: 340, clientY: 40 });
+    expect(container.querySelector(".sc-trend")).toBeTruthy();
+    expect(screen.queryByText(/r = /)).toBeNull();
+    // The name of the x axis sits under its middle, clear of the first value.
+    const name = [...container.querySelectorAll("text")].find((t) => t.textContent === "Steps");
+    expect(name?.getAttribute("text-anchor")).toBe("middle");
+    expect(name?.getAttribute("x")).toBe("343");
+    fireEvent.click(screen.getByRole("button", { name: "Show table for Walks" }));
+    expect(screen.getByRole("columnheader", { name: "Day" })).toBeTruthy();
+  });
+  it("tells a sparkline's values in the caller's words", () => {
+    render(<Sparkline label="Sleep" values={[420, 480]} format={(v) => `${v / 60} h`} />);
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
+      "Sleep: First 7 h, last 8 h, min 7 h, max 8 h",
+    );
+  });
+});
+
+it("marks what was chosen before, and starts the keyboard there", () => {
+  const { container, rerender } = render(
+    <LineChart title="T" series={series} unit="" chosen={{ series: "a", index: 1 }} />,
+  );
+  const marked = () => container.querySelectorAll(".sc-chosen");
+  expect(marked()).toHaveLength(1);
+  expect(marked()[0]?.getAttribute("tabindex")).toBe("0");
+  expect(container.querySelectorAll('[tabindex="0"].sc-point')).toHaveLength(1);
+  // Looking at it lights it as any other point.
+  fireEvent.focus(marked()[0] as Element);
+  expect(marked()).toHaveLength(0);
+  expect(container.querySelectorAll(".sc-active")).toHaveLength(1);
+  rerender(
+    <ScatterChart title="T" points={scatter} xLabel="X" yLabel="Y" xUnit="" yUnit="" chosen="c" />,
+  );
+  expect(container.querySelector(".sc-chosen")?.getAttribute("aria-label")).toContain("3");
 });

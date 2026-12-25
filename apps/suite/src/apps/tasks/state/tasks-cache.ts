@@ -157,7 +157,8 @@ export class TasksCache {
   private listeners = new Set<() => void>();
   private moveListeners = new Set<(mapping: TaskMoveMapping) => void>();
   private tail: Promise<unknown> = Promise.resolve();
-  private started: Promise<void> | undefined;
+  private refused = false;
+  private started: { opening: Promise<void>; all: Promise<void> } | undefined;
   private epoch = 0;
   private reads = new Map<string, Promise<void>>();
   private dirtyReads = new Set<string>();
@@ -209,7 +210,7 @@ export class TasksCache {
     for (const url of this.sharedProjects.keys()) if (!next.has(url)) this.forgetSharedProject(url);
     for (const url of next.keys()) this.removedSharedProjects.delete(url);
     this.sharedProjects = next;
-    await this.start();
+    await this.opened();
     if (this.baseline.status === "error") return;
     // Opening reads the list it was given meanwhile; every render hands over an equal one.
     if (!this.projectReadDropped && [...next.keys()].every((url) => this.sharedRead.has(url)))
@@ -257,7 +258,7 @@ export class TasksCache {
     if (!isSharedTrackerUrl(url) || this.removedSharedProjects.has(url)) return undefined;
     const generation = this.sharedGenerations.get(url) ?? 0;
     const stale = () => (this.sharedGenerations.get(url) ?? 0) !== generation;
-    await this.start();
+    await this.opened();
     if (stale()) return undefined;
     const existing = this.baseline.projects.find((project) => project.url === url);
     if (existing) return existing;
@@ -359,31 +360,76 @@ export class TasksCache {
     };
     for (const listener of this.listeners) listener();
   }
+  /** Open Tasks. Resolves once everything is done, a new Inbox's registration included. */
   start(): Promise<void> {
-    this.started ??= this.bootstrap();
-    return this.started;
+    if (!this.started) {
+      let finished = Promise.resolve();
+      const opening = this.bootstrap((rest) => {
+        finished = this.finishFirstUse(rest);
+      });
+      this.started = { opening, all: opening.then(() => finished) };
+    }
+    return this.started.all;
   }
-  private async bootstrap() {
+  /** Open Tasks, and wait only until its projects can be used. */
+  private opened(): Promise<void> {
+    void this.start();
+    return (this.started as NonNullable<typeof this.started>).opening;
+  }
+  private async bootstrap(finish: (rest: Promise<unknown>) => void) {
     try {
       // Read beside the Inbox checks, but publish nothing until they pass. A listing that does
       // not hold the Inbox they returned (first use, a repair, a failed read) is read again.
       const ahead = this.listProjects().catch(() => undefined);
-      const inbox = await this.store.bootstrapInbox().catch((error: unknown) => {
-        // The Inbox is listed with the repair it needs; every other project still works.
-        if (!(error instanceof ProjectFolderError)) throw error;
-        return undefined;
-      });
+      let finishing: Promise<unknown> | undefined;
+      const inbox = await this.store
+        .bootstrapInbox((rest) => {
+          finishing = rest;
+        })
+        .catch((error: unknown) => {
+          // The Inbox is listed with the repair it needs; every other project still works.
+          if (!(error instanceof ProjectFolderError)) throw error;
+          return undefined;
+        });
       const listed = await ahead;
-      const current = listed?.projects.some(
-        (project) =>
-          project.url === inbox?.url && project.etag !== null && project.etag === inbox.etag,
+      const before = listed?.projects.find((project) => project.url === inbox?.url);
+      const current = before && before.etag !== null && before.etag === inbox?.etag;
+      // On the first use of Tasks the listing found no project at all, and the Inbox was made since.
+      const first = inbox && listed && !listed.projects.length && !listed.failures.size;
+      await this.refreshProjects(
+        false,
+        undefined,
+        current ? listed : first ? { ...listed, projects: [inbox] } : undefined,
       );
-      await this.refreshProjects(false, undefined, current ? listed : undefined);
       this.resumeArchives();
+      if (finishing) finish(finishing);
     } catch (error) {
-      this.baseline = { ...this.baseline, status: "error", error };
-      this.emit();
+      this.refuse(error);
     }
+  }
+  private refuse(error: unknown) {
+    this.baseline = { ...this.baseline, status: "error", error };
+    this.emit();
+  }
+  /**
+   * A new Inbox is used while it is still being registered, which gives its tracker a new
+   * revision. Registering only helps other apps find it, so a lost connection or a busy server
+   * takes nothing away: the Inbox is not marked finished, and the next open registers it. When
+   * the pod's private index is refused, Tasks refuses, as it would on every later open.
+   */
+  private async finishFirstUse(finishing: Promise<unknown>) {
+    const { started } = this;
+    try {
+      await finishing;
+    } catch (error) {
+      if (started !== this.started || !(error instanceof ModelError && error.status === 403))
+        return;
+      this.refused = true;
+      this.refuse(error);
+      return;
+    }
+    // A failed read leaves the project as it was; saving over the old revision copes.
+    await this.refreshProjects().catch(() => {});
   }
   /**
    * An archive or restore the page left before confirming runs again, unless the pod already
@@ -400,6 +446,7 @@ export class TasksCache {
   }
   readonly retry = () => {
     this.started = undefined;
+    this.refused = false;
     this.baseline = { ...this.baseline, status: "loading" };
     this.emit();
     void this.start();
@@ -483,7 +530,13 @@ export class TasksCache {
     }
     for (const url of Object.keys(tasks))
       if (!projects.some((project) => project.url === url) && !failures.has(url)) delete tasks[url];
-    this.baseline = { ...this.baseline, projects, tasks, status: "ready", error: undefined };
+    this.baseline = {
+      ...this.baseline,
+      projects,
+      tasks,
+      // A refused index stays refused until Tasks is opened again, whatever is read meanwhile.
+      ...(this.refused ? {} : { status: "ready", error: undefined }),
+    };
     this.emit();
   }
   async retryProject(url: string): Promise<void> {
@@ -808,6 +861,7 @@ export class TasksCache {
   }
   /** Projects this tab has started to create, by the address each has until it is saved. */
   private readonly creating = new Map<string, Promise<StoredProject | undefined>>();
+  private readonly createdAs = new Map<string, string>();
   /**
    * The project as the pod has it. A new project is on screen before it is saved, under an
    * address of its own that never exists in the pod, so writes into it wait for the real one.
@@ -817,6 +871,10 @@ export class TasksCache {
     if (!creating) return project;
     const saved = await creating;
     return saved && this.project(saved.url);
+  }
+  /** Where a project is now: one still being created has a temporary address until the pod answers. */
+  projectUrl(url: string): string {
+    return this.createdAs.get(url) ?? url;
   }
   createTask(project: StoredProject, data: NewTask): Promise<StoredTask | undefined> {
     if (this.creating.has(project.url))
@@ -2129,6 +2187,7 @@ export class TasksCache {
             if (!onPositionFailure) throw error;
             onPositionFailure();
           }
+          this.createdAs.set(url, project.url);
           return { result: project, commit: (state) => replaceProject(state, project) };
         },
         onRetry ?? (() => void run()),

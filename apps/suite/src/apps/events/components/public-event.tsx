@@ -67,7 +67,7 @@ function PublicInvitation() {
           />
         )}
       </main>
-      <Toaster position="bottom-center" />
+      <Toaster />
     </div>
   );
 }

@@ -205,18 +205,24 @@ export class IntentRunner {
               await ensureBook(this.model, this.webId, checkpoint);
           });
           // Re-read the pointers even if bootstrapping was confirmed before a reload.
-          try {
-            const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
-            intent.destination = index;
-            journal.put(intent);
-            await step("registration", () =>
-              registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
-            );
-          } catch (error) {
-            // An index that must not be written to leaves the address book working but unlisted.
-            let cause = error;
-            while (cause instanceof PartialWriteError) cause = cause.cause;
-            if (!(cause instanceof ContactsWriteError && cause.status === 403)) throw error;
+          for (let attempt = 1; ; attempt++) {
+            try {
+              const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
+              intent.destination = index;
+              journal.put(intent);
+              await step("registration", () =>
+                registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
+              );
+              break;
+            } catch (error) {
+              const cause = rootCause(error);
+              // An index that must not be written to leaves the address book working but unlisted.
+              if (cause instanceof ContactsWriteError && cause.status === 403) break;
+              // Every app adds itself to the same few documents, on a new pod often at this very
+              // moment. Read again, and add to what is there now.
+              if (!(cause instanceof ContactsWriteError && cause.status === 412) || attempt === 3)
+                throw error;
+            }
           }
         } else {
           const saved = intent.person as SavedDocument;

@@ -92,6 +92,8 @@ export function useSharedItems(session: PodSession) {
     loading: !current,
     error: current?.failure !== undefined,
     failure: current?.failure,
+    /** No inbox, so nobody can announce what they share. */
+    noInbox: read?.status === "none",
     truncated: current?.truncated,
     storageUrl: session.storageUrl,
     /** True when the removal was a local hide, which `restore` can undo. */

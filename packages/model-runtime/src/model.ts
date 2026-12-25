@@ -32,6 +32,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory as N3DataFactory, Store } from "n3";
+import { compareOrderedValues, orderedValue, wellFormedLiteral } from "./compare.js";
 import {
   compareExactDecimals,
   type DatatypeMapper,
@@ -56,6 +57,7 @@ import {
   invariantOwners,
   MAX_INVARIANT_ATOMS,
   MAX_INVARIANT_DEPTH,
+  type ValueTest,
 } from "./invariants.js";
 import {
   type CompositeManifestEntity,
@@ -153,9 +155,81 @@ export interface DefineModelOptions {
 interface FieldPlan {
   readonly field: ManifestField;
   readonly mapper: DatatypeMapper;
+  /** A link-or-text field: how each of its two kinds of value is read and written. */
+  readonly either?: { readonly iri: FieldPlan; readonly text: FieldPlan };
+}
+
+/** The value of a link-or-text field: an object with exactly one of the two keys. */
+export type LinkOrText = { iri: string } | { text: string };
+
+function linkOrText(value: unknown): LinkOrText | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { iri, text, ...others } = value as Record<string, unknown>;
+  if (Object.keys(others).length) return undefined;
+  if (typeof iri === "string" && text === undefined) return { iri };
+  if (typeof text === "string" && iri === undefined) return { text };
+  return undefined;
+}
+
+/**
+ * A link-or-text field is an IRI field and an xsd:string field that share a predicate. Each value
+ * goes through the plan of its own kind, so both keep every guard an ordinary field has.
+ */
+function planEither(field: ManifestField): FieldPlan {
+  const { iriScheme, iriPattern, minLength, nonBlank, sanitizeText: sanitize } = field.guards ?? {};
+  const { name, predicate } = field;
+  const iri = planField({
+    name,
+    predicate,
+    kind: "iri",
+    guards: { ...(iriScheme && { iriScheme }), ...(iriPattern && { iriPattern }) },
+  });
+  const text = planField({
+    name,
+    predicate,
+    kind: "literal",
+    datatype: `${XSD}string`,
+    guards: {
+      ...(minLength !== undefined && { minLength }),
+      ...(nonBlank !== undefined && { nonBlank }),
+      ...(sanitize !== undefined && { sanitizeText: sanitize }),
+    },
+  });
+  return {
+    field,
+    either: { iri, text },
+    mapper: {
+      as: (term) =>
+        (term as unknown as Term).termType === "NamedNode"
+          ? { iri: iri.mapper.as(term) }
+          : { text: text.mapper.as(term) },
+      from: ((value: LinkOrText, factory: DataFactory) =>
+        "iri" in value
+          ? safeNamedNodeFrom(value.iri, factory)
+          : text.mapper.from(value.text as never, factory)) as unknown as DatatypeMapper["from"],
+      jsType: "link-or-text",
+    },
+  };
+}
+
+/** Send a link-or-text value through the plan of its kind; undefined if either refuses it. */
+function throughEither(
+  plan: FieldPlan,
+  value: unknown,
+  step: (plan: FieldPlan, value: string) => unknown,
+): LinkOrText | undefined {
+  const given = plan.either && linkOrText(value);
+  if (!given || !plan.either) return undefined;
+  if ("iri" in given) {
+    const iri = step(plan.either.iri, given.iri);
+    return typeof iri === "string" ? { iri } : undefined;
+  }
+  const text = step(plan.either.text, given.text);
+  return typeof text === "string" ? { text } : undefined;
 }
 
 function planField(field: ManifestField): FieldPlan {
+  if (field.kind === "either") return planEither(field);
   const mapper =
     field.kind === "iri"
       ? iriMapper()
@@ -205,6 +279,7 @@ function enumTermMatches(doc: TermWrapper, plan: FieldPlan, term: Term): boolean
 }
 
 function sanitizeLiteral(plan: FieldPlan, value: unknown): unknown {
+  if (plan.either) return throughEither(plan, value, sanitizeLiteral);
   return plan.field.kind === "literal" &&
     plan.mapper.jsType === "string" &&
     typeof value === "string" &&
@@ -233,6 +308,7 @@ function fieldIri(field: ManifestField, value: unknown): string | undefined {
 
 /** JS projection policy, applied only after the raw RDF term passed its constraints. */
 function projectValue(plan: FieldPlan, value: unknown): unknown {
+  if (plan.either) return throughEither(plan, value, projectValue);
   return hasIriSchemeGuard(plan.field)
     ? fieldIri(plan.field, value)
     : applyDatatypeValidity(plan.mapper, value);
@@ -240,6 +316,11 @@ function projectValue(plan: FieldPlan, value: unknown): unknown {
 
 /** All term/lexical constraints precede scheme-policy normalization on reads. */
 function readTerm(doc: TermWrapper, plan: FieldPlan, term: Term): unknown {
+  if (plan.either) {
+    const key = term.termType === "NamedNode" ? "iri" : "text";
+    const value = readTerm(doc, plan.either[key], term);
+    return value === undefined ? undefined : { [key]: value };
+  }
   const { field, mapper } = plan;
   if (!enumTermMatches(doc, plan, term)) return undefined;
   const raw = tryRead(() => mapper.as(new TermWrapper(term, doc.dataset, doc.factory)));
@@ -263,6 +344,8 @@ function readTerm(doc: TermWrapper, plan: FieldPlan, term: Term): unknown {
  */
 function sameValueZero(a: unknown, b: unknown): boolean {
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  const [x, y] = [linkOrText(a), linkOrText(b)];
+  if (x && y) return "iri" in x ? "iri" in y && x.iri === y.iri : "text" in y && x.text === y.text;
   return (
     a === b ||
     (typeof a === "number" && typeof b === "number" && Number.isNaN(a) && Number.isNaN(b))
@@ -368,6 +451,13 @@ function* matchObjects(dataset: DatasetCore, subject: Term, predicate: Term): Ge
   for (const q of dataset.match(subject, predicate, null, null)) yield q.object;
 }
 
+/** The write-side guards of a link-or-text value, in the order an ordinary field has them. */
+function guardEither(plan: FieldPlan, value: unknown): LinkOrText | undefined {
+  return throughEither(plan, value, (sub, given) =>
+    applyScalarGuards(sub.field, projectValue(sub, given)),
+  );
+}
+
 /**
  * Wrap a live set so every `add` AND every read (iteration / has / size / forEach)
  * passes through the datatype + scalar guards fail-closed — a direct
@@ -384,8 +474,9 @@ function makeGuardedSet(
   field: ManifestField,
   mapper: DatatypeMapper,
 ): Set<unknown> {
-  const plan = { field, mapper };
+  const plan = field.kind === "either" ? planField(field) : { field, mapper };
   const guard = (value: unknown): unknown => {
+    if (plan.either) return guardEither(plan, value);
     // For an IRI-scheme field, CANONICALISE first (strip padding, normalise) so the
     // scalar guards (e.g. minLength) evaluate the STORED canonical form, not the raw
     // padded input — otherwise a padded IRI could pass minLength then be stored short.
@@ -403,7 +494,7 @@ function makeGuardedSet(
       if (g === undefined) return;
       // Dedup by VALUE. `String(date)` drops milliseconds (two distinct instants in
       // the same second would wrongly dedup), so a Date keys by its ISO instant.
-      const key = g instanceof Date ? g.toISOString() : String(g);
+      const key = g instanceof Date ? g.toISOString() : plan.either ? JSON.stringify(g) : String(g);
       if (seen.has(key)) return;
       seen.add(key);
       out.push(g);
@@ -659,6 +750,15 @@ function writeSingle(doc: TermWrapper, plan: FieldPlan, value: unknown): void {
   if (!isSafeAbsoluteIri(field.predicate)) throw new TypeError("unsafe field predicate");
   clearAliases(doc, field);
   let v = value;
+  if (plan.either) {
+    OptionalAs.object(
+      doc,
+      field.predicate,
+      guardEither(plan, sanitizeLiteral(plan, v)) as never,
+      mapper.from as unknown as (value: never, f: DataFactory) => Term,
+    );
+    return;
+  }
   if (field.kind === "iri") {
     // An IRI value must be a string; the scheme filter (when present) also
     // canonicalises. A non-string is dropped fail-closed BEFORE the scalar guards, so
@@ -2141,6 +2241,21 @@ class InvariantEvaluator {
       result = e.expressions.every((child) => this.holds(child, focus, depth + 1, frames + 1));
     else if (e.op === "or")
       result = e.expressions.some((child) => this.holds(child, focus, depth + 1, frames + 1));
+    else if (e.op === "xone")
+      // Every branch is evaluated, as a second one that holds breaks the rule.
+      result =
+        e.expressions.filter((child) => this.holds(child, focus, depth + 1, frames + 1)).length ===
+        1;
+    else if (e.op === "values") {
+      const values = this.objects(focus, e.path);
+      const { where } = e;
+      const passing =
+        where === undefined ? values.length : values.filter((v) => this.passes(where, v)).length;
+      result =
+        (e.every === undefined || passing === values.length) &&
+        (e.min === undefined || passing >= e.min) &&
+        (e.max === undefined || passing <= e.max);
+    } else if (e.op === "compare") result = this.compares(e, focus);
     else if (e.op === "hasValue") {
       const expected = constraintTerm(e.term, this.factory);
       result = this.objects(focus, e.path).some((term) => term.equals(expected));
@@ -2159,6 +2274,77 @@ class InvariantEvaluator {
     }
     byFocus.set(key, result);
     return result;
+  }
+
+  private step(): void {
+    if (++this.steps > MAX_INVARIANT_STEPS) throw new InvariantBudgetExceeded();
+  }
+
+  /** Whether one raw value is what a rule asks for. */
+  private passes(test: ValueTest, value: Term): boolean {
+    this.step();
+    if ("terms" in test)
+      return test.terms.some((term) => {
+        this.step();
+        return value.equals(constraintTerm(term, this.factory));
+      });
+    if ("numbers" in test) {
+      const decimal = this.factory.namedNode(`${XSD}decimal`);
+      const mine = orderedValue(value);
+      return test.numbers.some((number) => {
+        this.step();
+        return (
+          compareOrderedValues(mine, orderedValue(this.factory.literal(number, decimal))) === 0
+        );
+      });
+    }
+    if ("datatype" in test)
+      return (
+        value.termType === "Literal" &&
+        value.datatype.value === test.datatype &&
+        wellFormedLiteral(value)
+      );
+    if ("hasClass" in test)
+      return hasDatasetClass(
+        new TermWrapper(value, this.dataset, this.factory),
+        value,
+        [test.hasClass],
+        undefined,
+        undefined,
+        () => {
+          this.consume();
+          return true;
+        },
+      );
+    if (test.nodeKind === "Literal") return value.termType === "Literal";
+    if (test.nodeKind === "IRI") return value.termType === "NamedNode";
+    if (test.nodeKind === "BlankNodeOrIRI")
+      return value.termType === "NamedNode" || value.termType === "BlankNode";
+    throw new InvariantBudgetExceeded(); // unknown test: fail closed
+  }
+
+  /** Two fields of one record, as `sh:lessThan` and its siblings compare them. */
+  private compares(e: Extract<InvariantExpression, { op: "compare" }>, focus: Term): boolean {
+    const mine = this.objects(focus, e.path);
+    const theirs = this.objects(focus, e.other);
+    if (e.relation === "lessThan" || e.relation === "lessThanOrEquals") {
+      // Each value is read once: a long one compared with many is not worth reading each time.
+      const before = mine.map(orderedValue);
+      const after = theirs.map(orderedValue);
+      return before.every((a) =>
+        after.every((b) => {
+          this.step();
+          const order = compareOrderedValues(a, b);
+          // No order between them breaks the rule, as SHACL says.
+          return order === -1 || (order === 0 && e.relation === "lessThanOrEquals");
+        }),
+      );
+    }
+    const others = new Set(theirs.map(termKey));
+    const shared = mine.filter((term) => others.has(termKey(term))).length;
+    if (e.relation === "disjoint") return shared === 0;
+    if (e.relation === "equals") return shared === mine.length && shared === others.size;
+    throw new InvariantBudgetExceeded(); // unknown relation: fail closed
   }
 
   /**
@@ -2223,13 +2409,16 @@ function qualifiedChains(
 ): string[][] {
   if (depth > MAX_INVARIANT_ATOMS + MAX_INVARIANT_DEPTH) throw new InvariantBudgetExceeded();
   if (e.op === "not") qualifiedChains(e.expression, prefix, out, depth + 1);
-  else if (e.op === "and" || e.op === "or")
+  else if (e.op === "and" || e.op === "or" || e.op === "xone")
     for (const child of e.expressions) qualifiedChains(child, prefix, out, depth + 1);
   else if (e.op === "qualified") {
     const chain = [...prefix, e.path];
     out.push(chain);
     qualifiedChains(e.expression, chain, out, depth + 1);
   }
+  // A linked node's type decides a class test, so writing that node can break its owner's rule.
+  else if (e.op === "values" && e.where !== undefined && "hasClass" in e.where)
+    out.push([...prefix, e.path]);
   return out;
 }
 
@@ -2359,7 +2548,11 @@ function assertWriteConstraints(
             throw new TypeError(`field ${field.name} requires sh:hasValue`);
         }
         const failed = evaluator.violated(owner, factory.namedNode(iri));
-        if (failed) throw new TypeError(`entity ${owner.name} violates invariant ${failed.shape}`);
+        if (failed)
+          // The rule's own words go beside the error, for an app that wants to show them.
+          throw new TypeError(`entity ${owner.name} violates invariant ${failed.shape}`, {
+            cause: { shape: failed.shape, message: failed.message },
+          });
       }
     }
   } catch (error) {

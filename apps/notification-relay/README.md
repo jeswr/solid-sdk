@@ -176,9 +176,9 @@ Three limits of that rule as it stands:
   relay: its `iss` lacks the trailing slash that CSS's own discovery document reports, and its
   DPoP proof carries no `ath`. Both relay checks are correct (OIDC Discovery issuer equality,
   RFC 9449), so a topic that stores CSS's `sender` gets 401 on every delivery and no push
-  arrives. Until the maintainer decides how to handle this, do not store the `sender` from a
-  CSS subscription; such topics are accepted on the secret URL alone and the registration is
-  marked `unauthenticated`. The e2e suite registers its CSS topics this way.
+  arrives. The Suite app therefore leaves out a `sender` at CSS's address
+  (`apps/suite/src/shell/push/subscriptions.ts`); such topics are accepted on the secret URL
+  alone and the registration is marked `unauthenticated`. The e2e suite registers its CSS topics this way.
 - **Secret-only Solid topics have no replay dedup, by design.** Nothing in such a delivery is
   authenticated, so there is nothing trustworthy to key a reservation on: each accepted POST
   becomes its own push with a fresh payload id. A pod or proxy that retries produces a

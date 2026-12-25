@@ -8,10 +8,11 @@ import { type ReactNode, useEffect, useState } from "react";
 import { OpenWithAccount } from "@/components/open-with-account";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { plainFileHref } from "../../drive/lib/files/urls";
 import { notesExtensions } from "../editor/extensions";
 import type { StoredNote } from "../lib/model/store";
 import { rememberNote } from "../lib/opened-notes";
-import { noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
+import { NotANoteError, noteLink, PrivateNoteError, readSharedNote } from "../lib/shared-note";
 import { SharedNoteEditor } from "./shared-note-editor";
 
 const anonymous: typeof fetch = (input, init) =>
@@ -100,6 +101,9 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
       <div role="alert">
         <p>{error.message}</p>
         {error instanceof PrivateNoteError && error.reason === "private" && consent}
+        {error instanceof NotANoteError && (
+          <Link href={plainFileHref(noteLink(reference, podRoot).url)}>Open in Drive</Link>
+        )}
       </div>
     );
   }

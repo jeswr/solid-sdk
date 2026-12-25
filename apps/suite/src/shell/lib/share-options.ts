@@ -3,7 +3,8 @@ import type { ShareCapabilities, ShareKind, ShareRole, SharingState } from "../s
 
 export { shareRoleRank } from "@jeswr/suite-ui/sharing";
 
-export function shareSubtitle(state: SharingState): string {
+/** `partsDiffer`: parts of the item, such as a document's folder, have access of their own. */
+export function shareSubtitle(state: SharingState, partsDiffer = false): string {
   if (state.general.mode === "link")
     return state.general.role === "editor"
       ? "Anyone with the link can edit"
@@ -15,7 +16,8 @@ export function shareSubtitle(state: SharingState): string {
   // One owner represents the current account; additional controllers still count as people.
   const count =
     state.people.length - Number(state.people.some((person) => person.role === "owner"));
-  return count ? `Shared with ${count} ${count === 1 ? "person" : "people"}` : "Only you";
+  if (count) return `Shared with ${count} ${count === 1 ? "person" : "people"}`;
+  return partsDiffer ? "Some parts are still shared" : "Only you";
 }
 export function shareRoleOptions(
   kind: ShareKind,

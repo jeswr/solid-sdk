@@ -66,6 +66,13 @@ const manifest = {
           "guards": {
             "requiredFailClosed": true
           }
+        },
+        {
+          "name": "categoryConcept",
+          "predicate": "https://jeswr.org/ns/sectors/finance#categoryConcept",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
         }
       ]
     },
@@ -130,6 +137,32 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "hasPart",
+          "predicate": "https://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "ClosedAccount",
+      "typeIris": [
+        "https://jeswr.org/ns/sectors/finance#ClosedFinancialAccount"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "endDate",
+          "predicate": "https://schema.org/endDate",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
         }
       ]
     },
@@ -164,6 +197,13 @@ const manifest = {
         "convention": "self"
       },
       "fields": [
+        {
+          "name": "category",
+          "predicate": "https://jeswr.org/ns/pod-money#category",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
         {
           "name": "currency",
           "predicate": "https://schema.org/currency",
@@ -238,6 +278,13 @@ const manifest = {
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "hasPart",
+          "predicate": "https://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {}
         }
       ]
     },
@@ -301,6 +348,13 @@ const manifest = {
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "hasPart",
+          "predicate": "https://schema.org/hasPart",
+          "kind": "iri",
+          "collection": "set",
           "guards": {}
         }
       ]

@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingBasket,
+  Split,
   Tag,
   TramFront,
   Utensils,
@@ -34,7 +35,8 @@ import {
   Zap,
 } from "lucide-react";
 import type { CSSProperties } from "react";
-import type { Category } from "../lib/model";
+import { isSplit } from "../lib/data/splits";
+import type { Category, Transaction } from "../lib/model";
 
 /** An icon and one of the suite's hues, chosen from the words in a category's name. */
 const LOOKS: readonly (readonly [RegExp, LucideIcon, string])[] = [
@@ -87,6 +89,8 @@ const plain = (Icon: LucideIcon): CategoryLook => ({
   } as CSSProperties,
 });
 const UNCATEGORISED = plain(CircleHelp);
+/** A payment for several things. */
+export const SPLIT_LOOK = plain(Split);
 export const TRANSFER_LOOK = plain(ArrowLeftRight);
 
 /** The look of a category: from its own name, then its parent's, then a steady hue of its own. */
@@ -110,6 +114,10 @@ export function categoryLook(
   const sum = [...category.label].reduce((total, letter) => total + letter.charCodeAt(0), 0);
   return look(Tag, HUES[sum % HUES.length] as string);
 }
+
+/** The look of what a payment is for. */
+export const paymentLook = (row: Transaction | undefined, categories: readonly Category[]) =>
+  row && isSplit(row) ? SPLIT_LOOK : categoryLook(row?.category, categories);
 
 export function CategoryIcon({
   look: { Icon, style },

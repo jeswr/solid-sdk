@@ -3,9 +3,20 @@
 
 import { LoginScreen, SessionProvider, useSession } from "@jeswr/app-session/react";
 import { AccountMenu } from "@jeswr/app-shell";
+import { KNOWN_PROVIDERS } from "@jeswr/pod-auth/directory";
 import { useEffect } from "react";
 import type { ConnectionState, PodConnection } from "../auth/connections.js";
 import { legacyCredentials } from "../auth/pod-auth.js";
+
+/** Most people come from PodSpaces, and solidcommunity.net is a service they can move to. */
+const firstProvider = {
+  source: { issuer: "https://login.inrupt.com/", name: "Inrupt PodSpaces" },
+  target: { issuer: "https://solidcommunity.net/", name: "solidcommunity.net" },
+};
+/** Where someone who has no new pod yet can get one. */
+const newPodPages = KNOWN_PROVIDERS.filter(
+  ({ id, signUpUrl }) => signUpUrl !== undefined && id !== "inrupt",
+);
 
 export function ConnectionCard({
   connection,
@@ -67,12 +78,13 @@ function ConnectionContent({
   useEffect(() => {
     void connection.updateSession(session);
   }, [connection, session]);
-  const title = side === "source" ? "Copy from" : "Copy to";
+  const title = side === "source" ? "Move from" : "Move to";
+  const home = import.meta.env.VITE_HOME_IDP;
   const pending = state.status === "restoring" || state.status === "loading";
   return (
     <section
       className={`connection-card ${state.root ? "is-connected" : ""}`}
-      aria-label={`${side} connection`}
+      aria-label={side === "source" ? "Your old pod" : "Your new pod"}
       hidden={hidden}
     >
       <div className="card-top">
@@ -81,7 +93,7 @@ function ConnectionContent({
           {state.root ? "Connected" : pending ? "Connecting…" : "Not connected"}
         </span>
       </div>
-      <h3>{side === "source" ? "Source pod" : "Destination pod"}</h3>
+      <h3>{side === "source" ? "Your old pod" : "Your new pod"}</h3>
       {state.webId && (
         <>
           <div className="account-line">
@@ -91,7 +103,7 @@ function ConnectionContent({
             <div className="account-menu-wrap" inert={disabled}>
               <AccountMenu
                 webId={state.webId}
-                displayName={`${side === "source" ? "Source" : "Target"} account`}
+                displayName={side === "source" ? "Old account" : "New account"}
                 onSignOut={() => {
                   void connection.logout();
                 }}
@@ -103,7 +115,9 @@ function ConnectionContent({
       )}
       {state.roots.length > 1 && (
         <label className="field">
-          Choose storage
+          {side === "source"
+            ? "This account has more than one pod. Choose the one to move."
+            : "This account has more than one pod. Choose where your files go."}
           <select
             value={state.root ?? ""}
             disabled={disabled || pending}
@@ -112,7 +126,7 @@ function ConnectionContent({
             }}
           >
             <option value="" disabled>
-              Select a storage location
+              Choose a pod
             </option>
             {state.roots.map((root) => (
               <option value={root} key={root}>
@@ -124,18 +138,21 @@ function ConnectionContent({
       )}
       {state.root && (
         <div className="storage-location">
-          <span className="muted">Storage location</span>
+          <span className="muted">Pod address</span>
           <p>{state.root}</p>
-          <span className="muted">Server type</span>
-          <p>
-            {state.implementation === "ess"
-              ? "Enterprise Solid Server (ESS)"
-              : state.implementation === "css"
-                ? "Community Solid Server (CSS)"
-                : state.implementation === "nss"
-                  ? "Node Solid Server (NSS)"
-                  : "Unknown"}
-          </p>
+          <details>
+            <summary>Details</summary>
+            <p className="muted">
+              Software of the server:{" "}
+              {state.implementation === "ess"
+                ? "Enterprise Solid Server (ESS)"
+                : state.implementation === "css"
+                  ? "Community Solid Server (CSS)"
+                  : state.implementation === "nss"
+                    ? "Node Solid Server (NSS)"
+                    : "the server does not say"}
+            </p>
+          </details>
         </div>
       )}
       {state.root &&
@@ -143,11 +160,20 @@ function ConnectionContent({
         state.accessSystem === "acp" &&
         state.implementation !== "css" &&
         state.implementation !== "ess" && (
-          <p className="notice" role="status">
-            This pod uses ACP permissions, but its server type could not be confirmed. Migration
-            into it is blocked to keep your permissions safe. Ask your provider to expose the
-            X-Powered-By response header through CORS, then reconnect, or choose another target pod.
-          </p>
+          <div className="notice" role="status">
+            <p>
+              <strong>This app can’t move files into this pod.</strong> It could not find out which
+              software runs it, so it can’t be sure that your files would stay private. Choose
+              another pod.
+            </p>
+            <details>
+              <summary>Details</summary>
+              <p>
+                The pod uses Access Control Policies (ACP), which servers apply in different ways.
+                The provider can help by exposing the X-Powered-By response header through CORS.
+              </p>
+            </details>
+          </div>
         )}
       {state.error && (
         <p className="notice error" role="alert">
@@ -169,16 +195,30 @@ function ConnectionContent({
       )}
       {!state.webId && !later && (session.ready || session.startupFailed) && (
         <fieldset className="connection-sign-in" disabled={disabled}>
-          <legend className="sr-only">
-            {side === "source" ? "Source pod" : "Destination pod"} sign-in
-          </legend>
+          {side === "target" && newPodPages.length > 0 && (
+            <p className="notice">
+              <strong>No new pod yet?</strong> Create an account at{" "}
+              {newPodPages.map(({ id, name, signUpUrl }, index) => (
+                <span key={id}>
+                  {index > 0 && " or "}
+                  <a href={signUpUrl} target="_blank" rel="noopener noreferrer">
+                    {name}
+                  </a>
+                </span>
+              ))}{" "}
+              or any other Solid service. Then come back to this page and sign in with it.
+            </p>
+          )}
+          <legend className="sr-only">{side === "source" ? "Old pod" : "New pod"} sign-in</legend>
           <LoginScreen
             appName={
-              side === "source" ? "Pod Migrator · Source pod" : "Pod Migrator · Destination pod"
+              side === "source"
+                ? "Pod Migrator with your old pod"
+                : "Pod Migrator with your new pod"
             }
             knownProviders={import.meta.env.VITE_KNOWN_PROVIDERS}
-            homeIdp={import.meta.env.VITE_HOME_IDP}
-            homeIdpName={import.meta.env.VITE_HOME_IDP_NAME}
+            homeIdp={home || firstProvider[side].issuer}
+            homeIdpName={home ? import.meta.env.VITE_HOME_IDP_NAME : firstProvider[side].name}
             dev={import.meta.env.DEV}
           />
         </fieldset>
@@ -191,13 +231,13 @@ function ConnectionContent({
             void connection.readProfile();
           }}
         >
-          Retry profile
+          Try again
         </button>
       )}
       <p className="connection-footnote">
         {side === "source"
-          ? "Your source files stay in place."
-          : "You’ll review every permission change first."}
+          ? "Nothing is deleted or changed in your old pod."
+          : "You see the whole plan before anything is copied."}
       </p>
     </section>
   );

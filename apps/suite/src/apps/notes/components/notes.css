@@ -52,7 +52,6 @@
 /* On phones the round button on the page makes a new note. */
 .notes-sidebar .notes-sidebar-new {
   width: 100%;
-  justify-content: flex-start;
   margin-bottom: 16px;
 }
 .notes-sidebar-heading {
@@ -77,12 +76,8 @@
 .notes-sidebar :where(nav) > button {
   display: flex;
   justify-content: flex-start;
-  gap: 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
   color: var(--foreground);
   text-decoration: none;
-  min-height: 44px;
   overflow-wrap: anywhere;
 }
 .notes-sidebar :where(nav) > button {
@@ -100,7 +95,7 @@
   max-width: 32rem;
 }
 .notes-workspace {
-  padding: 24px 28px 56px;
+  padding: var(--page-top) var(--page-inline) 56px;
   max-width: 1400px;
   margin: 0 auto;
 }
@@ -332,9 +327,6 @@
 .notes-capture [role="alert"] {
   margin: 4px;
 }
-.notes-fab[data-slot] {
-  display: none;
-}
 .notes-section-heading {
   margin: 24px 0 14px;
   font-size: 13px;
@@ -485,6 +477,7 @@
   }
   .notes-card-body {
     -webkit-touch-callout: none;
+    -webkit-user-select: none;
     user-select: none;
   }
 }
@@ -977,24 +970,11 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   .notes-sidebar .notes-sidebar-new {
     display: none;
   }
-  .notes-fab[data-slot] {
-    position: fixed;
-    inset-inline-end: 16px;
-    inset-block-end: calc(56px + env(safe-area-inset-bottom) + 16px);
-    z-index: 5;
-    display: inline-grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: 50%;
-    box-shadow: var(--shadow-3, var(--shadow-2));
-  }
-  /* The box it opens is on screen, and a selection has its own actions. */
-  .notes-workspace:has(> .notes-capture[data-expanded]) > .notes-fab[data-slot],
-  .notes-workspace[data-selecting] > .notes-fab[data-slot] {
-    display: none;
-  }
+}
+/* The box it opens is on screen, and a selection has its own actions. */
+.notes-workspace:has(> .notes-capture[data-expanded]) > .notes-fab[data-slot],
+.notes-workspace[data-selecting] > .notes-fab[data-slot] {
+  display: none;
 }
 @media (max-width: 639px) {
   .notes-workspace {
@@ -1267,6 +1247,7 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   cursor: grab;
   opacity: 0;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .notes-task-handle::before {

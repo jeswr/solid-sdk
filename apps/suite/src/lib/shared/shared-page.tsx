@@ -6,13 +6,16 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useHomeSession } from "@/apps/home/components/home-app";
 import { AppHeading } from "@/shell/app-frame";
+import { InboxOffer } from "./inbox-offer";
+import { canHaveInbox } from "./inbox-setup";
 import { appLabel, sharedApps } from "./items";
 import { rowName, SharedList } from "./shared-list";
 import { SharedFailure, SharedTruncated } from "./shared-status";
 import { useSharedItems } from "./use-shared-items";
 
 export function SharedPage() {
-  const data = useSharedItems(useHomeSession());
+  const session = useHomeSession();
+  const data = useSharedItems(session);
   const initialApp = useSearchParams().get("app");
   const queryApps = initialApp && sharedApps.some((app) => app === initialApp) ? [initialApp] : [];
   const [filter, setFilter] = useState({ query: initialApp, apps: queryApps });
@@ -43,6 +46,7 @@ export function SharedPage() {
       <p className="hm-muted">
         Everything people have shared with you, across your apps, newest first.
       </p>
+      {data.noInbox && canHaveInbox(session) ? <InboxOffer session={session} /> : null}
       <FilterChips
         label="Filter shared items by app"
         options={sharedApps.map((id) => ({ id, label: appLabel(id) }))}

@@ -21,7 +21,12 @@ import { classifyError } from "../lib/model/errors";
 import { projectFolder } from "../lib/model/rdf";
 import type { StoredProject } from "../lib/model/store";
 import { TasksSharingAdapter } from "../lib/share/adapter";
-import { ensurePrivateIndexAccess, ensurePrivateTasksAccess, supportsTasksSharing } from "./access";
+import {
+  ensurePrivateIndexAccess,
+  ensurePrivateTasksAccess,
+  prepareAccess,
+  supportsTasksSharing,
+} from "./access";
 import { pendingDeletes } from "./actions";
 import { archiveJournal, archiveJournalKey, localStorageOrUndefined } from "./archive-journal";
 import { completionVisuals } from "./completion-visuals";
@@ -47,6 +52,7 @@ const TasksContext = createContext<TasksContextValue | null>(null);
 function useTasksValue(session: PodSession) {
   const offline = useTasksOffline(session);
   const [cache] = useState(() => {
+    prepareAccess(session);
     const store = new OfflineTaskStore(
       {
         storage: session.storageUrl,

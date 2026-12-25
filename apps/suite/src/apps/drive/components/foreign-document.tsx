@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { sharedLinkGrant } from "@/components/open-shared-link";
+import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { AppHeading } from "@/shell/app-frame";
 import { workbookHref } from "../../sheets/lib/routes";
@@ -12,6 +13,7 @@ import type { DriveClient } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { readDeckTitle } from "../lib/preview/deck";
 import { foreignPreviewFetch } from "../lib/preview/foreign";
+import { isTitledAddress, readTitle, type TitledKind } from "../lib/preview/titled";
 import {
   isWorkbookAddress,
   readWorkbook,
@@ -64,6 +66,21 @@ const DECK: ForeignKind = {
   href: deckHref,
   label: "Open presentation in Slides",
 };
+const titled = (kind: TitledKind, href: (url: string) => string, label: string): ForeignKind => ({
+  matches: (url, session) => isTitledAddress(url, kind) && mayOpenDeck(session, url),
+  item: { kind: "file", contentType: "text/turtle" },
+  title: (client, url) => readTitle(client, url, kind),
+  href,
+  label,
+});
+const KINDS: readonly ForeignKind[] = [
+  WORKBOOK,
+  DECK,
+  titled("document", (url) => `/docs/d/${encodeRef(url)}`, "Open document in Docs"),
+  titled("note", (url) => `/notes/n/${encodeRef(url)}`, "Open note in Notes"),
+  titled("album", (url) => `/photos/a/${encodeRef(url)}`, "Open album in Photos"),
+  titled("photo", (url) => `/photos/p/${encodeRef(`${url}#it`)}`, "Open photo in Photos"),
+];
 
 function AppRedirect({ href, label }: { href: string; label: string }) {
   const router = useRouter();
@@ -75,7 +92,7 @@ export function WorkbookRedirect({ url }: { url: string }) {
 }
 
 /**
- * A spreadsheet or presentation in another person's pod. It opens in its own app, which reads it
+ * Something an app of the suite made, in another person's pod. It opens in its own app, which reads it
  * without the account, shows it view-only and asks before the account is used. `fallback` shows
  * for anything else, and for a file that the app sent back because it isn't one of its documents.
  */
@@ -85,7 +102,7 @@ export function ForeignDocument({ url, fallback }: { url: string; fallback: Reac
   const kind =
     asFile || isOwnStorage(url, session.storageUrl)
       ? undefined
-      : [WORKBOOK, DECK].find((known) => known.matches(url, session));
+      : KINDS.find((known) => known.matches(url, session));
   return kind ? <InItsApp kind={kind} url={url} fallback={fallback} /> : fallback;
 }
 

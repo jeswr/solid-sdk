@@ -165,7 +165,7 @@ describe("Connect uses the real package writer against the suite demo pod", () =
       }),
     ).rejects.toMatchObject({ name: "PrivateDestinationError" });
     const requests = fetch.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url}`);
-    expect(requests.at(-1)).toBe(`${issue === "public parent" ? "GET" : "HEAD"} ${parentAcl}`);
+    expect(requests.at(-1)).toBe(`GET ${parentAcl}`);
     expect(requests.filter((request) => request.startsWith("PUT "))).toEqual([]);
   });
 

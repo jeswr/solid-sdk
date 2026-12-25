@@ -92,7 +92,10 @@ it("uses the authenticated account and bounded fetch, with credential-free publi
   const transport = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("public"));
   if (pod.mode !== "solid") throw new Error("Expected Solid");
   await pod.publicFetch(alice.webId, { credentials: "include" });
-  expect(transport).toHaveBeenCalledWith(alice.webId, { credentials: "omit" });
+  expect(transport).toHaveBeenCalledWith(alice.webId, {
+    cache: "no-store",
+    credentials: "omit",
+  });
   const listener = vi.fn();
   const stop = pod.subscribe(listener);
   await act(() => window.dispatchEvent(new Event("focus")));

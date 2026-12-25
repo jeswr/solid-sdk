@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { LoadingSkeleton, toast } from "@jeswr/suite-ui";
+import { LoadingSkeleton } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
@@ -136,7 +136,15 @@ function NotesChrome({ children }: { children: ReactNode }) {
         setPurgeFailures(result.failed);
         if (result.deleted.length) void refresh();
       },
-      () => toast.error("Couldn't clear expired notes from Trash"),
+      () => {
+        // The page itself says when notes can't be reached. The next visit clears them.
+        purged.delete(key);
+        try {
+          sessionStorage.removeItem(key);
+        } catch {
+          /* As above. */
+        }
+      },
     );
   }, [store, session.webId, refresh]);
   // The sidebar's New note comes here from views that have no box to write in.

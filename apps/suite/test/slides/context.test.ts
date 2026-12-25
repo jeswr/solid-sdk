@@ -294,7 +294,9 @@ it("opens with a visible warning when Type Index registration failed", async () 
   const view = await mount(node());
   expect(view.host.textContent).not.toContain("Retry");
   expect(fixtures.warning).toHaveBeenCalledOnce();
-  expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(/Type Index/);
+  expect(String(fixtures.warning.mock.calls[0]?.[0])).toMatch(
+    /Presentations.*other apps may not find them yet/,
+  );
   await view.unmount();
 });
 it("stays quiet when registration succeeded or is unavailable for an external WebID", async () => {

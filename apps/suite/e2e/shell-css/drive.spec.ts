@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+import { searchFor } from "../header-search";
 import { accessible, expect, test } from "./fixtures";
 
 test("Drive keeps its search route and details state in the authenticated shell", async ({
@@ -18,9 +19,7 @@ test("Drive keeps its search route and details state in the authenticated shell"
       .getByRole("grid", { name: "My Drive", exact: true })
       .or(page.getByRole("heading", { name: "Your Drive is empty", exact: true })),
   ).toBeVisible({ timeout: 30_000 });
-  const search = page.getByRole("searchbox", { name: "Search in Drive", exact: true });
-  await search.fill("report");
-  await search.press("Enter");
+  await searchFor(page, "Search in Drive", "report");
   // This route is compiled on its first dev navigation. The fixture-backed Drive
   // suite checks the file results; this fresh CSS account checks the shell wiring.
   await page.waitForURL("/drive/search?q=report");
