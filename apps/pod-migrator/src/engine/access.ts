@@ -82,6 +82,7 @@ export async function readAccess(
   signal?: AbortSignal,
   advertised?: string,
   requireSpecific = false,
+  discovered?: Map<string, string>,
 ): Promise<AccessDocument | undefined> {
   let url = advertised;
   if (!url) {
@@ -100,6 +101,7 @@ export async function readAccess(
       requireOk(head, resource);
   }
   if (!url) return undefined;
+  discovered?.set(resource, url);
   const response = await accessRequest(resource, url, () =>
     side.http.get(url, { accept: "text/turtle", signal }),
   );

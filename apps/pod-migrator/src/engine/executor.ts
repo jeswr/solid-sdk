@@ -126,6 +126,7 @@ export async function executeMigration(
   };
   const aclUrls = new Map<string, string>();
   let targetInventory = new AccessInventory();
+  const discovered = new Map<string, string>();
   const aclEtags = new Map<string, string>();
   const copies = new Map<string, { hash: string; contentType: string }>();
   const places = new Map(
@@ -299,6 +300,7 @@ export async function executeMigration(
               opts.signal,
               undefined,
               side === state.target,
+              phase === "check-target" ? discovered : undefined,
             ).catch((error: Error) => {
               if (phase === "preflight" && error.cause instanceof PodResponseError) {
                 const reason = refusedFile(error.cause.status);
@@ -326,6 +328,23 @@ export async function executeMigration(
     }
     return docs;
   }
+  function accessAt(url: string) {
+    const acl = aclUrls.get(url);
+    if (!acl) throw new TypeError("Target has no discoverable ACL link");
+    return acl;
+  }
+  // Once the address is pinned, either check failing invalidates both results.
+  // Only reads run together. Each write still waits for the complete evidence.
+  async function readWrittenAccess(url: string, signal?: AbortSignal) {
+    const acl = accessAt(url);
+    const [head, document] = await Promise.all([
+      state.target.http.head(url, { signal }),
+      readAccess(state.target, url, state.targetSystem, signal, acl, true),
+    ]);
+    if (aclLink(requireOk(head, url), url, state.target.root) !== acl)
+      throw new TypeError("Target access document changed after write");
+    return document;
+  }
   async function writeAcl(
     url: string,
     policy: EffectivePolicy,
@@ -333,8 +352,7 @@ export async function executeMigration(
     locking = false,
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
-    const acl = aclUrls.get(url);
-    if (!acl) throw new TypeError("Target has no discoverable ACL link");
+    const acl = accessAt(url);
     // Rediscover after every creation and immediately before each ACL PUT.
     // A server may change its advertisement once the new resource exists.
     async function rediscover(acl: string) {
@@ -345,8 +363,10 @@ export async function executeMigration(
       if (advertised !== acl) throw new TypeError("Target access document changed before write");
       requireOk(head);
     }
-    await rediscover(acl);
-    const document = await readAccess(state.target, url, state.targetSystem, undefined, acl, true);
+    const [, document] = await Promise.all([
+      rediscover(acl),
+      readAccess(state.target, url, state.targetSystem, undefined, acl, true),
+    ]);
     await assertSpecificAccess(url, acl, targetInventory, document);
     let etag = aclEtags.get(url);
     if (written.has(url) && !document)
@@ -402,14 +422,7 @@ export async function executeMigration(
     await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, true);
     // CSS does not return an ETag on PUT. Pin the version of the exact owner
     // lock before sending any bytes or creating a child in this folder.
-    const actual = await readAccess(
-      state.target,
-      url,
-      state.targetSystem,
-      undefined,
-      undefined,
-      true,
-    );
+    const actual = await readWrittenAccess(url);
     if (!actual) throw new TypeError("Target access document disappeared after write");
     if (
       actual.url !== aclUrls.get(url) ||
@@ -516,11 +529,9 @@ export async function executeMigration(
     checkRoomAfterMove(targetInventory.checked, active);
     for (const [index, entry] of active.entries()) {
       const resource = entry.state.resource.targetUrl;
-      const acl = aclLink(
-        await state.target.http.head(resource, { signal: opts.signal }),
-        resource,
-        state.target.root,
-      );
+      // The preflight HEAD also covers future paths, which cannot yet appear
+      // in the inventory. Retain every advertisement, including those on a 404.
+      const acl = discovered.get(resource);
       if (acl) targetInventory.set(resource, acl);
       progress("check-target", index + 1, active.length * 2, resource);
     }
@@ -575,6 +586,7 @@ export async function executeMigration(
       assertNotWider(sourceEffective, scopePolicy(actualPolicy, "resource"), context);
       const acl = aclLink(head, current, state.target.root);
       if (acl) {
+        targetInventory.set(current, acl);
         await assertSpecificAccess(current, acl, targetInventory, targetDocs.get(current));
         aclUrls.set(current, acl);
       }
@@ -728,19 +740,7 @@ export async function executeMigration(
         const own = ownerPolicy(state.target.ownerWebId);
         const docs =
           locked && state.targetSystem === "wac"
-            ? new Map([
-                [
-                  current,
-                  await readAccess(
-                    state.target,
-                    current,
-                    state.targetSystem,
-                    opts.signal,
-                    undefined,
-                    true,
-                  ),
-                ],
-              ])
+            ? new Map([[current, await readWrittenAccess(current, opts.signal)]])
             : await currentDocuments(state.target, [current], state.targetSystem);
         const now = effectivePolicy(state.targetSystem, current, state.target.root, docs);
         if (
@@ -1005,20 +1005,15 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       const expected = written.get(current);
+      const [actual, etag] = await Promise.all([
+        expected ? readWrittenAccess(current, opts.signal) : undefined,
+        verifyContent(current),
+      ]);
       if (expected) {
-        const actual = await readAccess(
-          state.target,
-          current,
-          state.targetSystem,
-          opts.signal,
-          undefined,
-          true,
-        );
         if (!actual || !samePermissions(expected, actual.policy))
           throw new TypeError("Access verification failed");
         if (actual.etag) aclEtags.set(current, actual.etag);
       }
-      const etag = await verifyContent(current);
       if (entry.state.resource.kind === "container" && current !== state.target.root)
         folders.push(current);
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });

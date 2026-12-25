@@ -12,6 +12,66 @@ import { acl, grant, pods, policy, resolve } from "./helpers.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("uses the preflight discovery for the ACL inventory and still checks the path before writing", async () => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  target.requests.length = 0;
+  expect((await run()).verified).toBe(true);
+  const beforeCreate = target.requests.slice(
+    0,
+    target.requests.findIndex((r) => r.method === "PUT"),
+  );
+  expect(beforeCreate.filter((r) => r.url === to && r.method === "HEAD")).toHaveLength(2);
+  expect(beforeCreate.some((r) => r.url === target.acl(to) && r.method === "GET")).toBe(true);
+});
+
+it("can read the known rules alongside the link check, and verifies one file at a time", async () => {
+  const { target, to, source, sides, review } = await shared();
+  source.store(`${source.root}second`, "second");
+  const http = sides.target.http;
+  let waitingForHead = false;
+  let alongside = 0;
+  let concurrentFiles = 0,
+    peak = 0;
+  sides.target.http = {
+    ...http,
+    head: async (url, init) => {
+      if (url !== to || !target.access.has(target.acl(to))) return http.head(url, init);
+      waitingForHead = true;
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      waitingForHead = false;
+      return http.head(url, init);
+    },
+    get: async (url, init) => {
+      if (url === target.acl(to) && waitingForHead) alongside++;
+      if (url !== to && url !== `${target.root}second`) return http.get(url, init);
+      peak = Math.max(peak, ++concurrentFiles);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        return await http.get(url, init);
+      } finally {
+        concurrentFiles--;
+      }
+    },
+  };
+  const result = await (await review())();
+  expect(result.verified).toBe(true);
+  expect(peak).toBe(1);
+  expect(alongside).toBeGreaterThanOrEqual(3);
+});
+
+it("ignores a valid response from the old ACL address if the file now advertises a different one", async () => {
+  const { target, to, review } = await shared();
+  const run = await review();
+  target.afterWrite = (url) => {
+    if (url === target.acl(to)) target.aclOverrides.set(to, `${target.root}other.acl`);
+  };
+  const result = await run();
+  expect(result.verified).toBe(false);
+  expect(target.data.get(to)?.bytes.length).toBe(0);
+  expect(target.requests.filter((r) => r.method === "PUT" && r.url === to)).toHaveLength(1);
+});
+
 it("uses a verified owner lock as the final WAC policy for private PodSpaces files", async () => {
   const { source, target } = await pods("acp", "wac");
   target.writeEtags = false;
