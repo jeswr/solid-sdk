@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY GPT-6.3 Astra
 import "./helpers/british-dates";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -185,6 +186,22 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   expect(
     mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
   ).toBe("Sunday, 1 November 2026, 9 events");
+});
+it("moves to the next day on the left of a right-to-left month, and back on the right", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  mocks.path = "/calendar/month";
+  const mounted = await mount(h(DirectionProvider, { dir: "rtl", children: screen("month") }));
+  await settle();
+  const day = mounted.host.querySelector<HTMLElement>(
+    '.cal-month [data-day="2026-11-02"]',
+  ) as HTMLElement;
+  await act(() => day.focus());
+  await key(day, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-03");
+  await key(document.activeElement as HTMLElement, "ArrowDown");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-10");
+  await key(document.activeElement as HTMLElement, "ArrowRight");
+  expect(document.activeElement?.getAttribute("data-day")).toBe("2026-11-09");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";

@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { useDirection } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 
@@ -13,7 +15,13 @@ export function ratingText(rating: number): string {
 }
 function StarRow({ value }: { value: number }) {
   return [0, 1, 2, 3, 4].map((star) => (
-    <svg key={star} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg
+      key={star}
+      className="suite-rtl-mirror"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
       <path className="media-star-empty" d={STAR} />
       {value > star && (
         <svg width={value >= star + 1 ? 24 : 12} height={24} overflow="hidden" aria-hidden="true">
@@ -46,6 +54,7 @@ export function StarInput({
   disabled?: boolean;
   onChange: (rating: number | undefined) => void;
 }) {
+  const rtl = useDirection() === "rtl";
   const [draft, setDraft] = useState<number>();
   const [hover, setHover] = useState<number>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -65,7 +74,7 @@ export function StarInput({
   const shown = draft ?? value;
   const at = (event: PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const share = (event.clientX - box.left) / box.width;
+    const share = (rtl ? box.right - event.clientX : event.clientX - box.left) / box.width;
     return Math.min(5, Math.max(0.5, Math.ceil(share * 10) / 2));
   };
   const step = (next: number) => {
@@ -107,9 +116,9 @@ export function StarInput({
         onKeyDown={(event) => {
           if (disabled || event.altKey || event.ctrlKey || event.metaKey) return;
           const next =
-            event.key === "ArrowRight" || event.key === "ArrowUp"
+            event.key === (rtl ? "ArrowLeft" : "ArrowRight") || event.key === "ArrowUp"
               ? shown + 0.5
-              : event.key === "ArrowLeft" || event.key === "ArrowDown"
+              : event.key === (rtl ? "ArrowRight" : "ArrowLeft") || event.key === "ArrowDown"
                 ? shown - 0.5
                 : event.key === "Home"
                   ? 0

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -168,6 +169,23 @@ async function screen(f: Awaited<ReturnType<typeof setup>>, node: ReturnType<typ
     }),
   );
 }
+it("opens the category tree to the left in Arabic, and returns to the right", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  const f = await setup();
+  await screen(f, h(DirectionProvider, { dir: "rtl", children: h(CategoriesScreen) }));
+  const food = must(
+    f.app.host.querySelector<HTMLElement>('[role="treeitem"][aria-label^="Food,"]'),
+  );
+  await act(() => food.focus());
+  await key(food, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Groceries,/);
+  await key(document.activeElement as Element, "ArrowRight");
+  expect(document.activeElement).toBe(food);
+  await key(food, "ArrowRight");
+  expect(food.getAttribute("aria-expanded")).toBe("false");
+  await key(food, "ArrowLeft");
+  expect(food.getAttribute("aria-expanded")).toBe("true");
+});
 it("renders overview, ledger, cards, category tree and search with named controls", async () => {
   const f = await setup();
   await screen(f, h(OverviewScreen));

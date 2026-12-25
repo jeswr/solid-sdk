@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -12,6 +13,7 @@ import {
   PopoverTrigger,
   renderAsync,
   toast,
+  useDirection,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -194,6 +196,7 @@ function countLabel(events: number, tasks: number): string {
   return count(events, "event") + count(tasks, "task");
 }
 function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }) {
+  const right = useDirection() === "rtl" ? -1 : 1;
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const value = localDate(date);
@@ -338,8 +341,8 @@ function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)
       return;
     let next: string;
-    if (event.key === "ArrowRight") next = addDays(key, 1);
-    else if (event.key === "ArrowLeft") next = addDays(key, -1);
+    if (event.key === "ArrowRight") next = addDays(key, right);
+    else if (event.key === "ArrowLeft") next = addDays(key, -right);
     else if (event.key === "ArrowDown") next = addDays(key, 7);
     else if (event.key === "ArrowUp") next = addDays(key, -7);
     else if (event.key === "Home")

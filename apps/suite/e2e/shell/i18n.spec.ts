@@ -1,7 +1,44 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+for (const locale of ["en-GB", "ar"])
+  test.describe(`Reading in ${locale}`, () => {
+    test.use({ locale });
+    test("the month, its keys and the create button follow the page direction", async ({
+      page,
+    }) => {
+      const rtl = locale === "ar";
+      const width = page.viewportSize()?.width ?? 0;
+      await seedDemoSession(page);
+      await page.goto("/calendar/month?d=2026-11-10");
+      await expect(page.locator("html")).toHaveAttribute("dir", rtl ? "rtl" : "ltr");
+      const day = (date: number) => page.locator(`.cal-month [data-day="2026-11-${date}"]`);
+      await expect(day(10)).toBeVisible();
+      const here = await day(10).boundingBox();
+      const next = await day(11).boundingBox();
+      expect((next?.x ?? 0) - (here?.x ?? 0)).toBeCloseTo((rtl ? -1 : 1) * (here?.width ?? 0), 0);
+      await day(10).press(rtl ? "ArrowLeft" : "ArrowRight");
+      await expect(day(11)).toBeFocused();
+      await day(11).press(rtl ? "ArrowRight" : "ArrowLeft");
+      await expect(day(10)).toBeFocused();
+      await expect(page.locator(".create-button-phone")).toBeVisible({ visible: width < 1024 });
+      if (width < 1024) {
+        const add = await page.locator(".create-button-phone").boundingBox();
+        if (!add) throw new Error("Where is New event?");
+        expect(rtl ? add.x : width - add.x - add.width).toBeCloseTo(16);
+        expect(add.width).toBe(56);
+        const tabs = await page.locator(".suite-tabbar-slot").first().boundingBox();
+        expect(add.y + add.height).toBeLessThan(tabs?.y ?? page.viewportSize()?.height ?? 0);
+      } else {
+        await expect(page.locator(".create-button-sidebar")).toBeVisible();
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    });
+  });
 
 test("demo account changes shell language without reloading and supports Arabic RTL", async ({
   page,

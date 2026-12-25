@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 /** Things in an order that the person gives them: by dragging, from a menu, or with the keyboard. */
 import {
@@ -8,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
+  useDirection,
 } from "@jeswr/suite-ui";
 import { GripVertical, MoreHorizontal } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -40,6 +42,7 @@ export function Arrange({
   className?: string;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const right = useDirection() === "rtl" ? -1 : 1;
   const [said, setSaid] = useState("");
   const focus = useRef<{ index: number; on: "handle" | "menu" }>(undefined);
   /** A menu that moved its row leaves the focus to where the row went. */
@@ -82,7 +85,7 @@ export function Arrange({
                 disabled={disabled}
                 onPointerDown={(event) => start(event, index)}
                 onKeyDown={(event) => {
-                  const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[
+                  const step = { ArrowUp: -1, ArrowLeft: -right, ArrowDown: 1, ArrowRight: right }[
                     event.key
                   ];
                   const to =
