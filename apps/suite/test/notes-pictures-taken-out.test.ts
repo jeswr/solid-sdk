@@ -244,6 +244,9 @@ it("knows when a list leaves out a note that couldn't be read", async () => {
   at.setHook(() => undefined);
   await fresh.read(other.url);
   expect(fresh.incomplete).toBe(1);
+  // Nor does the list of another folder.
+  await fresh.list("archived");
+  expect(fresh.incomplete).toBe(1);
   // A list that a later one overtook is not shown, so it says nothing either.
   let answered = () => {};
   const held = new Promise<void>((resolve) => {
