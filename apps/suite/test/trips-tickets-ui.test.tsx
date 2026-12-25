@@ -28,12 +28,21 @@ const booking = (...own: TicketFile[]): Reservation => ({
   tickets: own,
 });
 beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   URL.createObjectURL = vi.fn(() => "blob:ticket");
   URL.revokeObjectURL = vi.fn();
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 function Form({
   first = [] as TicketFile[],
