@@ -94,8 +94,12 @@ test.describe("asking for access", () => {
     return page;
   }
 
-  /** Bob asks to view, Alice approves from the notice, and Bob follows his own. */
-  async function throughApproval(theirs: Page, title: string) {
+  /**
+   * Bob asks to view, Alice approves from the notice, and Bob follows his own. A file remembers
+   * that he agreed to open it with his account (`lib/other-pods/agreements.ts`), so it opens at
+   * once; the other kinds ask again.
+   */
+  async function throughApproval(theirs: Page, title: string, { remembered = false } = {}) {
     await ask(theirs);
     await sent(theirs);
     const owner = await review(`${bob.person.name} would like to view ${title}`);
@@ -105,7 +109,7 @@ test.describe("asking for access", () => {
     });
     await owner.close();
     await openNotice(theirs, `You can now open ${title}`);
-    await withAccount(theirs);
+    if (!remembered) await withAccount(theirs);
   }
 
   test("an owner who has nowhere to be asked is told, and turns requests on", async () => {
@@ -365,7 +369,7 @@ test.describe("asking for access", () => {
     await settled(page);
     await page.close();
     const theirs = await refused(`/drive/p/${encodeRef(url)}`);
-    await throughApproval(theirs, "gate-code.txt");
+    await throughApproval(theirs, "gate-code.txt", { remembered: true });
     await expect(theirs.getByText("The gate code is 4412")).toBeVisible();
     await theirs.close();
   });

@@ -79,7 +79,7 @@ test("Back closes a new list in Notes and keeps it", async ({ page }) => {
 test("Back asks before typed text is lost, and a second Back keeps it", async ({ page }) => {
   await visit(page, "/media");
   await button(page, /^Add/).tap();
-  const title = page.getByRole("textbox", { name: "Title", exact: true });
+  const title = page.getByLabel("Title", { exact: true });
   await title.fill("Winter Kitchen");
   const question = page.getByRole("alert").filter({ hasText: "Discard what you entered?" });
   await page.evaluate(() => history.back());

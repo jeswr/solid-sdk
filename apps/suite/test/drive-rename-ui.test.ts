@@ -36,6 +36,7 @@ import { type BrowserItem, FileBrowser } from "../src/apps/drive/components/file
 import { RecentView, SearchView } from "../src/apps/drive/components/views";
 import * as operations from "../src/apps/drive/lib/operations/operations";
 import { clearCopiedDriveItems, copyDriveItems } from "../src/apps/drive/state/clipboard";
+import * as documentWork from "../src/apps/drive/state/document-work";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 
 const ROOT = "https://pod.example/drive/";
@@ -154,6 +155,26 @@ describe("renaming in the listing", () => {
     expect(document.activeElement).toBe(at(C));
     expect(at(C).getAttribute(view === "list" ? "aria-selected" : "aria-pressed")).toBe("true");
     expect(rename).toHaveBeenCalledTimes(1);
+  });
+
+  // The message used to say the old name until the listing had been read again.
+  it("deletes a document that was just renamed under its new name", async () => {
+    vi.spyOn(documentWork, "renameDocument").mockResolvedValue(undefined);
+    const trash = vi.spyOn(operations, "trashItems").mockResolvedValue({ done: [], failed: [] });
+    const deck: BrowserItem = {
+      ...file("Untitled"),
+      url: "https://pod.example/slides/talk.ttl",
+      app: "slides",
+      etag: '"1"',
+    };
+    await mount(tree([deck]));
+    await start(deck);
+    await type("Seed swap");
+    await key(input(), "Enter");
+    await key(at(deck), "Delete");
+    await vi.waitFor(() => expect(trash).toHaveBeenCalled());
+    expect(trash.mock.calls[0]?.[2]).toMatchObject([{ url: deck.url, name: "Seed swap" }]);
+    trash.mockRestore();
   });
 
   it("Escape and an unchanged name change nothing", async () => {

@@ -155,6 +155,11 @@ it("reads the lists again when they failed although the connection is back", asy
   back.setMode("network");
   await back.mount();
   expect(back.value.active.fromDevice).toBe(true);
+  // The read that follows at once fails too, and there is one more after it.
+  const first = back.fetchCount();
+  await vi.waitFor(() => expect(back.fetchCount()).toBeGreaterThan(first));
+  await settle();
+  expect(back.value.active.fromDevice).toBe(true);
   back.setMode("ok");
   await vi.waitFor(() => expect(back.value.active.data).toHaveLength(1), { timeout: 3000 });
   await vi.waitFor(() => expect(back.value.offline.fromDevice).toBeUndefined(), { timeout: 3000 });

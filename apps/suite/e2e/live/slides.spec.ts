@@ -184,7 +184,11 @@ test("someone who may comment can talk about a slide, and change nothing", async
   // Once access is taken away the conversation closes to Bob too.
   await comments(page).getByRole("button", { name: "Close comments" }).click();
   const again = await openShare(page);
-  const row = again.getByRole("listitem").filter({ hasText: bob.person.name });
+  // Not the message that says access was removed, which names them too.
+  const row = again
+    .getByRole("region", { name: "People with access" })
+    .getByRole("listitem")
+    .filter({ hasText: bob.person.name });
   await row.getByRole("combobox").click();
   await page.getByRole("option", { name: "Remove access", exact: true }).click();
   await expect(row).toHaveCount(0);

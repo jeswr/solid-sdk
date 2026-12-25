@@ -53,3 +53,30 @@ test("a block of code is copied as it was written", async ({ page }) => {
     "const beans = 3;\n  plant(beans);",
   );
 });
+
+// Between the clock and the tick there was a moment with neither: the message moved sideways, and
+// a press on its button just then did nothing.
+test("a message stays in its place while it goes from being sent to sent", async ({ page }) => {
+  await createRoom(page, "Code");
+  await page.evaluate(() => {
+    const places = new Set<number>();
+    Object.assign(window, { places });
+    new MutationObserver(() => {
+      const button = document.querySelector('[aria-label="Copy code"]');
+      if (button) places.add(Math.round(button.getBoundingClientRect().x));
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  await page
+    .getByRole("textbox", { name: "Message", exact: true })
+    .fill("```\nconst beans = 3;\n```");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  const message = page.getByRole("article").filter({ hasText: "const beans" });
+  await expect(message.locator(".chat-ticks")).toHaveText("Sent");
+  // The read that follows replaces the copy written here, and brings the message's own menu.
+  await expect(message.getByRole("button", { name: "Message actions" })).toBeAttached();
+  await page.waitForTimeout(500);
+  const places = await page.evaluate(() => [
+    ...(window as unknown as { places: Set<number> }).places,
+  ]);
+  expect(places).toHaveLength(1);
+});

@@ -67,7 +67,10 @@ it.each([
   show(error);
   screen.getByText(title);
   screen.getByRole("link", { name: "All recipes" });
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  // Asking for access helps only when the item is there and closed to this reader.
+  const buttons = screen.queryAllByRole("button").map((button) => button.textContent);
+  expect(buttons).toEqual(title.startsWith("You don't have access") ? ["Request access"] : []);
 });
 it("offers another way for a file of another kind, and a retry when the pod didn't answer", async () => {
   const view = show(new WrongItem());

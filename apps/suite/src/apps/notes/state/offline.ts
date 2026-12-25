@@ -144,12 +144,21 @@ export function useNotesOffline(options: {
   useEffect(() => {
     if (!online || loaded) tries.current = 0;
   }, [online, loaded]);
+  // A read that fails at once can leave everything as it was, so its end is counted too.
+  const [ended, setEnded] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a reconnect or a failure starts this
   useEffect(() => {
     if (!online || !waiting || tries.current > 1) return;
-    const timer = setTimeout(() => void refresh(), tries.current++ ? RELOAD_MS : 0);
+    const timer = setTimeout(
+      () => {
+        tries.current++;
+        const end = () => setEnded((count) => count + 1);
+        void refresh().then(end, end);
+      },
+      tries.current ? RELOAD_MS : 0,
+    );
     return () => clearTimeout(timer);
-  }, [online, waiting]);
+  }, [online, waiting, ended]);
 
   const [queued, setQueued] = useState<QueuedCapture[]>(() =>
     storage ? listQueuedCaptures(storage, session.webId) : [],

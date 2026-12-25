@@ -61,7 +61,7 @@ function PublicRecipe() {
           />
         )}
       </main>
-      <Toaster position="bottom-center" />
+      <Toaster />
     </div>
   );
 }
