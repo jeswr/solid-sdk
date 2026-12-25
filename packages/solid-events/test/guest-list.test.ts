@@ -847,6 +847,27 @@ describe("when something fails", () => {
     expect((await hidden).guestListVisible).toBe(false);
     expect(await missing(pod)).toBe(true);
   });
+  it("rechecks the caller's snapshot after serializing the list, just before the write", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const write = vi.spyOn(pod.storage, "write");
+    let current = true;
+    const updated = pod.repository.updateGuestList(
+      shown,
+      () => {
+        queueMicrotask(() => {
+          current = false;
+        });
+        return [{ name: "Cleo", response: yes }];
+      },
+      () => {
+        if (!current) throw new Error("The replies changed");
+      },
+    );
+    await expect(updated).rejects.toThrow("The replies changed");
+    expect(write).not.toHaveBeenCalled();
+    expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
+  });
   it("an update that was under way when hiding began writes nothing", async () => {
     const { pod, event } = await broken();
     const shown = await pod.repository.showGuestList(event);

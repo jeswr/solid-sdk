@@ -237,6 +237,42 @@ it.each(["slow", "refused"])("an overtaken update that is %s writes nothing", as
   expect(hosted.status).toBe("shown");
   expect(updateGuestList).toHaveBeenCalledTimes(2);
 });
+it.each([
+  "overtaken",
+  "deleted",
+])("doesn't publish stale names if a reply is %s while the list is being serialized", async (reason) => {
+  const gone = reply("Mallory");
+  const deleted = new Set<string>();
+  const prepared = deferred<void>();
+  const ready = deferred<void>();
+  const writes: string[][] = [];
+  const repository = {
+    async updateGuestList(
+      _: Invitation,
+      guests: (list: GuestList) => readonly ListedGuest[],
+      ensureCurrent?: () => void,
+    ) {
+      const list = { since: SINCE, guests: guests({ since: SINCE, guests: [] }) };
+      if (list.guests.some(({ name }) => name === "Mallory")) {
+        prepared.resolve();
+        await ready.promise;
+      }
+      ensureCurrent?.();
+      writes.push(list.guests.map((guest) => guest.name as string));
+      return list;
+    },
+  };
+  const update = (replies: Reply[]) =>
+    bringUpToDate({ repository } as never, fetch, event, loaded({ replies, deleted }));
+  const first = update([reply("Bo"), gone]);
+  await prepared.promise;
+  if (reason === "overtaken") await update([reply("Bo")]);
+  else deleted.add(gone.url);
+  ready.resolve();
+  if (reason === "overtaken") await expect(first).rejects.toThrow("later update");
+  else expect(await first).toEqual({ status: "shown", earlier: 0 });
+  expect(writes).toEqual([["Bo"]]);
+});
 it("leaves out a reply on a later page that the host has deleted", async () => {
   const { controller, state } = store();
   const deleted = new Set<string>();

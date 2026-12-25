@@ -252,8 +252,11 @@ without one there are no such lists, and a requested one is stored hidden.
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
 - Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
   organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
-- `updateGuestList` writes conditionally and never creates, so a tab that still shows an old state can't bring back a list that was hidden.
-  Hiding wins over it: a deletion that meets a newer version looks again, up to five times.
+- `updateGuestList(event, guests, ensureCurrent)` checks the version when writing. The optional
+  `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
+  or begun a newer update. Hiding the list retries a deletion that meets a newer version up to five times.
+  If a server creates the document despite the version condition, Events checks whether the list
+  is still meant to be public and removes it if it was hidden.
 - `reshare` makes a missing list again. If publishing succeeds but its list can't be opened, the event stays published
   and `guestList(event)` is undefined until `showGuestList` or `reshare` is repeated.
 - Guests read it with `readGuestList(fetch, eventUrl, factory)`, which bounds the size, the number of guests and each name.

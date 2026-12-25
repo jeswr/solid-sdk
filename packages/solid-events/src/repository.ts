@@ -1196,6 +1196,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function writeGuestList(
     event: Invitation,
     guests: (list: GuestList) => readonly ListedGuest[],
+    ensureCurrent?: () => void,
   ): Promise<GuestList | undefined> {
     const { storage } = await getClient();
     const there = await storedGuestList(storage, event.url);
@@ -1204,6 +1205,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (sameGuests(list.guests, there.list.guests)) return there.list;
     const body = await serializeGuestList(event.url, list, listFactory());
     if (hiding.has(event.url)) return undefined;
+    // The host may have deleted a reply or started a newer update during serialization.
+    ensureCurrent?.();
     const { created } = await storage.write(guestListUrl(event.url), body, {
       contentType: "text/turtle",
       ifMatch: there.etag,
@@ -1535,21 +1538,23 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     /** Write who is coming to a list that guests can see. `guests` is given what the list says now,
      * and returns what it should say. Never makes a list: one that was taken away stays away, and one
-     * that is being hidden is left to go. */
+     * that is being hidden is left to go. `ensureCurrent` can throw to stop an obsolete write
+     * immediately before it goes out, including one that follows a slow earlier write. */
     async updateGuestList(
       event: Invitation,
       guests: (list: GuestList) => readonly ListedGuest[],
+      ensureCurrent?: () => void,
     ): Promise<GuestList | undefined> {
       assertWithinPodScope(base, event.url);
       const before = listUpdates.get(event.url);
       let waited = true;
       const update = (async () => {
         waited = await settledSoon(before);
-        return writeGuestList(event, guests);
+        return writeGuestList(event, guests, ensureCurrent);
       })();
       const done = Promise.allSettled([update, before]).then(async () => {
         // The earlier one may have written its older names after this one looked.
-        if (!waited) await Promise.allSettled([writeGuestList(event, guests)]);
+        if (!waited) await Promise.allSettled([writeGuestList(event, guests, ensureCurrent)]);
       });
       listUpdates.set(event.url, done);
       return update;

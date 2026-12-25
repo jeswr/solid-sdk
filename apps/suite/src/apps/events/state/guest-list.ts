@@ -66,16 +66,26 @@ export async function bringUpToDate(
   const update = async (): Promise<HostedList> => {
     const replies = await everyReply(fetch, event.url, state);
     let earlier = 0;
-    const list = await repository.updateGuestList(event, ({ since }) => {
+    let kept: Reply[] = [];
+    const ensureCurrent = () => {
       if (overtaken()) throw new Error("A later update has started");
-      const kept = replies.filter((reply) => !state.deleted?.has(reply.url));
-      // One person may appear on several dates, or only on a date beyond the public list.
-      const { latest, unverified } = summariseRsvps(kept, event);
-      earlier = [...latest, ...unverified].filter(
-        (reply) => (reply.receivedAt ?? reply.repliedAt) <= since,
-      ).length;
-      return listedGuests(kept, event, since);
-    });
+      if (kept.some((reply) => state.deleted?.has(reply.url)))
+        throw new Error("A reply was deleted");
+    };
+    const list = await repository.updateGuestList(
+      event,
+      ({ since }) => {
+        kept = replies.filter((reply) => !state.deleted?.has(reply.url));
+        ensureCurrent();
+        // One person may appear on several dates, or only on a date beyond the public list.
+        const { latest, unverified } = summariseRsvps(kept, event);
+        earlier = [...latest, ...unverified].filter(
+          (reply) => (reply.receivedAt ?? reply.repliedAt) <= since,
+        ).length;
+        return listedGuests(kept, event, since);
+      },
+      ensureCurrent,
+    );
     if (!list) return { status: "missing", earlier: 0 };
     return { status: "shown", earlier };
   };
