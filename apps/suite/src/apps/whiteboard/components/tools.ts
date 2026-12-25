@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
-import type { ElementType } from "@jeswr/excalidraw-scene";
+import type { ElementType, PolygonKind } from "@jeswr/excalidraw-scene";
 import {
   ArrowRight,
   Circle,
@@ -14,6 +14,7 @@ import {
   Minus,
   MousePointer2,
   Pencil,
+  Shapes,
   Smile,
   Square,
   StickyNote,
@@ -28,6 +29,7 @@ export type Tool =
   | "highlighter"
   | "sticker"
   | "comment"
+  | PolygonKind
   | Exclude<ElementType, "image" | "embeddable">;
 /** `image` opens a file instead of staying chosen. */
 export const TOOLS = [
@@ -36,6 +38,7 @@ export const TOOLS = [
   { id: "rectangle", label: "Rectangle", key: "R", icon: Square },
   { id: "ellipse", label: "Ellipse", key: "O", icon: Circle },
   { id: "diamond", label: "Diamond", key: "D", icon: Diamond },
+  { id: "shape", label: "More shapes", key: "G", icon: Shapes },
   { id: "arrow", label: "Arrow", key: "A", icon: ArrowRight },
   { id: "line", label: "Line", key: "L", icon: Minus },
   { id: "freedraw", label: "Pen", key: "P", icon: Pencil },
@@ -48,6 +51,23 @@ export const TOOLS = [
   { id: "image", label: "Image", key: "I", icon: ImagePlus },
   { id: "eraser", label: "Eraser", key: "E", icon: Eraser },
 ] as const;
+/** Behind "More shapes", in the order they are shown. */
+export const SHAPES: readonly { kind: PolygonKind; name: string }[] = [
+  { kind: "triangle", name: "Triangle" },
+  { kind: "parallelogram", name: "Parallelogram" },
+  { kind: "trapezoid", name: "Trapezoid" },
+  { kind: "pentagon", name: "Pentagon" },
+  { kind: "hexagon", name: "Hexagon" },
+  { kind: "octagon", name: "Octagon" },
+  { kind: "star", name: "Star" },
+  { kind: "cross", name: "Cross" },
+  { kind: "block-arrow", name: "Block arrow" },
+  { kind: "chevron", name: "Chevron" },
+  { kind: "speech-bubble", name: "Speech bubble" },
+  { kind: "cloud", name: "Cloud" },
+];
+export const nameOfPolygon = (kind: PolygonKind) =>
+  (SHAPES.find((shape) => shape.kind === kind) as { name: string }).name.toLowerCase();
 /** Tools that make something, so their style matters before they are used. */
 export const isDrawing = (tool: Tool) =>
   !["select", "hand", "eraser", "sticker", "comment"].includes(tool);

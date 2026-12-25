@@ -10,6 +10,7 @@ import {
   type Scene,
   type SceneElement,
 } from "@jeswr/excalidraw-scene";
+import { isName, isPerson, isPlace, isRecord, ROUNDS_KEY } from "./checks";
 import { mergeById } from "./merge-by-id";
 
 export interface BoardMessage {
@@ -34,21 +35,6 @@ export const MAX_COMMENT = 5000;
 const MOST_THREADS = 1000;
 const MOST_MESSAGES = 200;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-const isName = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= 256;
-const isPlace = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e7;
-/** Someone's web address, which their name is looked up from. */
-function isPerson(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > 2000) return false;
-  try {
-    return /^https?:$/.test(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-}
 function readMessage(value: unknown): BoardMessage[] {
   if (!isRecord(value)) return [];
   const { id, by, at, text } = value;
@@ -94,12 +80,25 @@ export function withThreads(scene: Scene, threads: readonly BoardThread[]): Scen
   const { [COMMENTS_KEY]: _, ...rest } = scene;
   return (threads.length ? { ...rest, [COMMENTS_KEY]: threads } : rest) as Scene;
 }
-/** A drawing without what was said about it, for a copy or a file handed to someone else. */
-export const withoutComments = (scene: Scene): Scene =>
-  COMMENTS_KEY in scene ? withThreads(scene, []) : scene;
-/** Undo and redo go through the drawing, and leave the conversation about it alone. */
-export const keepComments = (from: Scene, to: Scene): Scene =>
-  from[COMMENTS_KEY] === to[COMMENTS_KEY] ? to : withThreads(to, threadsOf(from));
+/** The names of the comments by viewers that have been taken into the board, the newest last. */
+export const HEARD_KEY = "whiteboardHeard";
+const MOST_HEARD = 500;
+/** Room for comments in a board's file, beyond which viewers' comments wait: drawing needs the rest. */
+const ROOM = 1024 * 1024;
+const TALK = [COMMENTS_KEY, ROUNDS_KEY, HEARD_KEY];
+/** A drawing without what was said about it or voted for, for a copy or a file handed on. */
+export function withoutComments(scene: Scene): Scene {
+  if (!TALK.some((key) => key in scene)) return scene;
+  return Object.fromEntries(
+    Object.entries(scene).filter(([key]) => !TALK.includes(key)),
+  ) as unknown as Scene;
+}
+/** Undo and redo go through the drawing, and leave the conversation and votes about it alone. */
+export function keepComments(from: Scene, to: Scene): Scene {
+  if (TALK.every((key) => from[key] === to[key])) return to;
+  const kept = TALK.filter((key) => key in from).map((key) => [key, from[key]]);
+  return { ...withoutComments(to), ...Object.fromEntries(kept) } as Scene;
+}
 
 const message = (by: string, text: string, now: Date): BoardMessage => ({
   id: newId(),
@@ -216,3 +215,87 @@ export function mergeThreads(base: Scene, mine: Scene, theirs: Scene): BoardThre
     ),
   })).filter(({ messages }) => messages.length);
 }
+
+/** A comment by someone who may only read the board, before it is part of the board. */
+export interface Remark {
+  /** What its file is called, once the pod has it. */
+  name: string;
+  /** The conversation it belongs to, which it begins when the board doesn't have it. */
+  place: Omit<BoardThread, "messages">;
+  begins: boolean;
+  message: BoardMessage;
+}
+export function readRemark(name: string, text: string): Remark | null {
+  try {
+    const { place, begins, message } = JSON.parse(text);
+    const [thread] = readThread({ ...place, resolved: false, messages: [message] });
+    if (!thread || !isName(name)) return null;
+    const { messages, ...where } = thread;
+    return { name, place: where, begins: begins === true, message: messages[0] as BoardMessage };
+  } catch {
+    return null;
+  }
+}
+/** What was newly said between two versions of a board. */
+export function saidSince(before: Scene, after: Scene): Remark[] {
+  const known = new Map(threadsOf(before).map((thread) => [thread.id, thread]));
+  return threadsOf(after).flatMap(({ messages, ...place }) => {
+    const had = known.get(place.id);
+    return messages
+      .filter(({ id }) => !had?.messages.some((message) => message.id === id))
+      .map((message) => ({ name: message.id, place, begins: !had, message }));
+  });
+}
+export function heardOf(scene: Scene): string[] {
+  const kept = scene[HEARD_KEY];
+  return Array.isArray(kept) ? kept.filter(isName).slice(-MOST_HEARD) : [];
+}
+export function withHeard(scene: Scene, heard: readonly string[]): Scene {
+  const { [HEARD_KEY]: _, ...rest } = scene;
+  return (heard.length ? { ...rest, [HEARD_KEY]: heard.slice(-MOST_HEARD) } : rest) as Scene;
+}
+/**
+ * The board with these comments in it, or the same board when it has them all. Each is taken in
+ * once, so one that is deleted from the board afterwards stays deleted. `scene` must be the board
+ * as it is in the pod: a conversation missing from an older copy need not have been deleted.
+ * Without the `whole` of what is waiting, an answer's question may still be to come.
+ */
+export function hear(scene: Scene, remarks: readonly Remark[], whole = true): Scene {
+  const heard = new Set(heardOf(scene));
+  const threads = new Map(threadsOf(scene).map((thread) => [thread.id, thread]));
+  const fresh = remarks
+    .filter(({ name }) => !heard.has(name))
+    .sort(
+      (a, b) => Number(b.begins) - Number(a.begins) || a.message.at.localeCompare(b.message.at),
+    );
+  const taken: string[] = [];
+  /** Conversations that there is no room to begin. */
+  const waiting = new Set<string>();
+  let room = fresh.length ? ROOM - JSON.stringify(threadsOf(scene)).length : 0;
+  for (const { name, place, begins, message } of fresh) {
+    const thread = threads.get(place.id);
+    const size = JSON.stringify([place, message]).length;
+    if (thread?.messages.some(({ id }) => id === message.id)) taken.push(name);
+    else if (!thread && !begins) {
+      // An answer in a conversation that has been deleted.
+      if (whole && !waiting.has(place.id)) taken.push(name);
+    } else if (
+      size <= room &&
+      (thread ? thread.messages.length < MOST_MESSAGES : threads.size < MOST_THREADS)
+    ) {
+      const { messages, ...where } = thread ?? { ...place, messages: [] };
+      threads.set(place.id, {
+        ...where,
+        resolved: false,
+        messages: inOrder([...messages, message], messages[0]?.id),
+      });
+      room -= size;
+      taken.push(name);
+    } else if (!thread) waiting.add(place.id);
+  }
+  if (!taken.length) return scene;
+  return withHeard(withThreads(scene, [...threads.values()]), [...heard, ...taken]);
+}
+export const mergeHeard = (mine: Scene, theirs: Scene) => [
+  ...new Set([...heardOf(theirs), ...heardOf(mine)]),
+];

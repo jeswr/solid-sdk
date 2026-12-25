@@ -2,6 +2,7 @@
 import { elementCentre, isRenderable, sceneBounds } from "./geometry.js";
 import { imageSource, pictureView } from "./images.js";
 import { isColour, validateScene } from "./parse.js";
+import { isClosed } from "./shapes.js";
 import { cornerRadius, curve, hatchPath, outline, roughnessOf, sketchPath } from "./sketch.js";
 import { inkPath, isInk } from "./stroke.js";
 import type { Point, Scene, SceneElement } from "./types.js";
@@ -71,14 +72,12 @@ function pathSvg(e: SceneElement, attrs: string): string {
   if (isInk(e)) return `<path d="${inkPath(e)}" fill="${escapeXml(e.strokeColor)}"/>`;
   const curved = e.roundness && e.elbowed !== true && points.length > 2;
   let body: string;
-  // A line that comes back to where it began is a shape, and may be filled.
   const [first, last] = [points[0] as Point, points.at(-1) as Point];
-  const closed =
-    e.type === "line" &&
-    points.length > 3 &&
-    Math.hypot(first[0] - last[0], first[1] - last[1]) < 1;
-  const inside =
-    closed && e.backgroundColor !== "transparent"
+  const filled = isClosed(e) && e.backgroundColor !== "transparent";
+  const lines = filled && !curved && hatchPath(points, e);
+  const inside = lines
+    ? hatchSvg(e, lines)
+    : filled
       ? `<${curved ? `path d="${curve(points)}"` : `polygon points="${points.map((p) => p.join(",")).join(" ")}"`} fill="${escapeXml(e.backgroundColor)}"/>`
       : "";
   if (e.type === "freedraw" || (!curved && !roughnessOf(e)))
@@ -98,14 +97,14 @@ function pathSvg(e: SceneElement, attrs: string): string {
   }
   return inside + body;
 }
+const hatchSvg = (e: SceneElement, lines: string) =>
+  `<path d="${lines}" stroke="${escapeXml(e.backgroundColor)}" stroke-width="${Math.max(1, e.strokeWidth / 2)}" fill="none"/>`;
 function shapeSvg(e: SceneElement, attrs: string): string {
   const { width: w, height: h } = e;
   const edge = outline(e);
   const lines = hatchPath(edge, e);
   const fill = lines ? "none" : escapeXml(e.backgroundColor);
-  const under = lines
-    ? `<path d="${lines}" stroke="${escapeXml(e.backgroundColor)}" stroke-width="${Math.max(1, e.strokeWidth / 2)}" fill="none"/>`
-    : "";
+  const under = lines ? hatchSvg(e, lines) : "";
   if (roughnessOf(e))
     return `${under}<polygon points="${edge.map((p) => p.join(",")).join(" ")}" fill="${fill}"/><path d="${sketchPath(edge, e, true)}" ${attrs} fill="none"/>`;
   if (e.type === "ellipse")

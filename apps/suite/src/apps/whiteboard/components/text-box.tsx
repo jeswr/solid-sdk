@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
-import { elementCentre, labelBox, type SceneElement } from "@jeswr/excalidraw-scene";
+import { labelBox, type SceneElement } from "@jeswr/excalidraw-scene";
 import { useLayoutEffect, useRef } from "react";
 import { fontFamily } from "../lib/text-metrics";
 import type { Viewport } from "../lib/viewport";
@@ -54,9 +54,8 @@ export function TextBox({
     area.style.width = "0";
     area.style.width = `${area.scrollWidth + size}px`;
   }, [entry.value, size, room?.width, view.zoom, lineHeight]);
-  const centre = container && room && elementCentre(container);
   const [x, y] = room
-    ? [room.x + room.width / 2, container?.type === "arrow" ? room.y : (centre?.[1] ?? room.y)]
+    ? [room.x + room.width / 2, room.y + room.height / 2]
     : [element?.x ?? entry.point[0], element?.y ?? entry.point[1]];
   const angle = container ? (container.type === "arrow" ? 0 : container.angle) : element?.angle;
   const half = [(element?.width ?? 0) / 2, (element?.height ?? 0) / 2] as const;

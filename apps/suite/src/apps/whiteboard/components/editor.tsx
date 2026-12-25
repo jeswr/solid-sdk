@@ -17,6 +17,7 @@ import {
   distributeElements,
   dropDeleted,
   duplicateElements,
+  elementBounds,
   elementsInBox,
   fitLabels,
   followArrows,
@@ -26,15 +27,20 @@ import {
   insertPoint,
   isColour,
   isFull,
+  isPolygonKind,
   isRenderable,
   labelOf,
   labelTarget,
+  localBounds,
   moveElements,
   movePoint,
   newId,
   type Point,
+  type PolygonKind,
   parseScene,
   pathThrough,
+  polygon,
+  polygonOf,
   reorderElements,
   resizeElement,
   resizeFromHandle,
@@ -84,13 +90,18 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
   bringBack,
+  hear,
   pinOf,
   placeAt,
+  type Remark,
+  removeMessage,
   resolveThread,
+  saidSince,
   threadsOf,
   withoutComments,
 } from "../lib/comments";
@@ -100,6 +111,7 @@ import { BoardCanvasError } from "../lib/drawing-io";
 import { copyPicture, downloadBoard, scenePng } from "../lib/export";
 import { centreOn } from "../lib/find";
 import { readImage } from "../lib/images";
+import { lookOften } from "../lib/look";
 import { mergeScenes } from "../lib/merge";
 import {
   addNotes,
@@ -112,6 +124,7 @@ import {
 } from "../lib/notes";
 import { CANVAS_VARIABLES, INK, NOTE_FILL, WHITE } from "../lib/palette";
 import { type CanvasPreferences, readPreferences, writePreferences } from "../lib/preferences";
+import type { BoardRemarks, Waiting } from "../lib/remarks";
 import type { Board, BoardAccess } from "../lib/repository";
 import { carryStickers, isSticker, STICKER_DATA, withStickers } from "../lib/stickers";
 import { measureRow } from "../lib/text-metrics";
@@ -125,6 +138,14 @@ import {
   type Viewport,
   zoomAt,
 } from "../lib/viewport";
+import {
+  arrangeByVotes,
+  choicesOf,
+  removeRound,
+  roundsOf,
+  startRound,
+  withRounds,
+} from "../lib/votes";
 import { type Arrival, BoardAutosave, type SaveState } from "../state/autosave";
 import {
   applyText,
@@ -132,11 +153,14 @@ import {
   commit,
   type History,
   history,
+  isSameScene,
   pasteScene,
   redo,
+  restored,
   type TextEntry,
   undo,
 } from "../state/history";
+import { RemarkPost } from "../state/outbox";
 import {
   DEFAULT_DRAW_STYLE,
   type DrawStyle,
@@ -160,13 +184,15 @@ import { EditorHeader, type ExportFormat } from "./editor-header";
 import { FindBar } from "./find-bar";
 import { Presenter, PrintPages } from "./presenter";
 import { nameOfShape, SceneLayer, ShapeList } from "./scene-layer";
-import { SelectionFrame, type Side } from "./selection-frame";
+import { canGrow, SelectionFrame, type Side } from "./selection-frame";
 import { ShortcutsDialog } from "./shortcuts-dialog";
 import { type PanelActions, StylePanel } from "./style-panel";
 import { TextBox } from "./text-box";
 import { ToolBar } from "./tool-bar";
-import { isDrawing, STICKERS, TOOLS, type Tool } from "./tools";
+import { isDrawing, nameOfPolygon, SHAPES, STICKERS, TOOLS, type Tool } from "./tools";
 import { usePhone } from "./use-phone";
+import { type BoardHistory, VersionHistory } from "./version-history";
+import { BoardVotes, StartVote } from "./vote";
 
 const PREVIEW = { preview: true };
 /** What still works on a board a person may only look at. */
@@ -185,6 +211,8 @@ const VIEW_KEYS = new Set([
   "arrowup",
   "arrowdown",
 ]);
+/** For someone who may comment on a board and no more. */
+const COMMENT_KEYS = new Set(["c", "h"]);
 const SIDE_KEYS: Record<string, Side | undefined> = {
   arrowup: "n",
   arrowright: "e",
@@ -200,12 +228,17 @@ function styleWithLabel(scene: Scene, e: SceneElement): DrawStyle {
   return style;
 }
 const STICKER_SIZE = 48;
+type BoxKind = "rectangle" | "ellipse" | "diamond" | PolygonKind;
+const isBoxKind = (kind: string): kind is BoxKind =>
+  ["rectangle", "ellipse", "diamond"].includes(kind) || isPolygonKind(kind);
 /** What the style panel covers at the left, and how wide a canvas has room to leave it clear. */
 const PANEL = 256;
 const WIDE = 900;
 /** Others' changes are mentioned once, not each time while they draw. */
 const MENTION_AGAIN = 60_000;
 const COMMENT_NOTICE = "whiteboard-comment";
+const LATE_NOTICE = "whiteboard-comment-late";
+const REFUSED_NOTICE = "whiteboard-comment-refused";
 /** How long a finger rests on the board before its menu opens. */
 const LONG_PRESS = 550;
 /** As wide as the menu is, with a margin. */
@@ -284,6 +317,7 @@ export function BoardEditor({
   retain,
   onCopy,
   onDeleted,
+  onFailed,
   hasDraft,
   onWriter,
   pictures,
@@ -295,6 +329,8 @@ export function BoardEditor({
   made,
   me,
   owner = true,
+  versions,
+  remarks,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -307,6 +343,8 @@ export function BoardEditor({
   onCopy: (scene: Scene) => void;
   /** Saving found that the board is no longer in the pod. */
   onDeleted?: (() => void) | undefined;
+  /** Told why the pod could not be asked for changes, or would not take any. */
+  onFailed?: ((error: unknown) => void) | undefined;
   hasDraft: boolean;
   onWriter?: (id: string, writer: BoardAutosave) => () => void;
   /** The pod's copies of pictures this browser's draft leaves out, once they have been read. */
@@ -315,6 +353,8 @@ export function BoardEditor({
   headerSlot?: HTMLElement | null;
   /** Someone else's board that this person may look at and no more. */
   readOnly?: boolean;
+  /** Absent where no earlier versions are kept: a new board, or one in someone else's pod. */
+  versions?: BoardHistory | undefined;
   onShare?: (() => void) | undefined;
   /** What another tab had saved for this new board before it got here. */
   joined?: Arrival | undefined;
@@ -326,6 +366,8 @@ export function BoardEditor({
   me?: string | undefined;
   /** Whether the board is this person's own. */
   owner?: boolean;
+  /** Where people who may not draw on the board leave their comments. */
+  remarks?: BoardRemarks | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
@@ -345,8 +387,13 @@ export function BoardEditor({
     [panning, setPanning] = useState(false),
     [help, setHelp] = useState(false),
     [finding, setFinding] = useState(false),
+    [startingVote, setStartingVote] = useState(false),
+    [looking, setLooking] = useState(false),
+    /** The vote whose result is on show. */
+    [result, setResult] = useState<string | null>(null),
     [talk, setTalk] = useState<OpenComment | null>(null),
     [listing, setListing] = useState(false),
+    [polygonKind, setPolygonKind] = useState<PolygonKind>(SHAPES[0]?.kind as PolygonKind),
     [sticker, setSticker] = useState<string>(STICKERS[0].emoji),
     /** The last thing done, for people who can't see the board. */
     [said, setSaid] = useState(""),
@@ -457,8 +504,8 @@ export function BoardEditor({
     return () => clearTimeout(timer);
   }, []);
 
-  const callbacks = useRef({ onChange, retain, onCopy, onDeleted });
-  callbacks.current = { onChange, retain, onCopy, onDeleted };
+  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed });
+  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed };
   // The pod may open while the board is already being drawn on.
   const pod = useRef(repository);
   pod.current = repository;
@@ -467,6 +514,7 @@ export function BoardEditor({
       read: (url) => pod.current.read(url),
       version: async (board) => (await pod.current.version?.(board)) ?? board.etag,
       save: (...args) => pod.current.save(...args),
+      replaced: (...args) => pod.current.replaced?.(...args),
     };
     return new BoardAutosave(
       access,
@@ -478,6 +526,7 @@ export function BoardEditor({
         callbacks.current.retain({ ...saved, scene: kept }, pending);
         callbacks.current.onChange({ ...saved, scene: kept });
         setForeign(status === "error" && error instanceof BoardCanvasError);
+        if (error) callbacks.current.onFailed?.(error);
         if (status === "error")
           toast.error(
             error instanceof BoardCanvasError
@@ -553,7 +602,10 @@ export function BoardEditor({
     else pause.current = setTimeout(() => flushTyping.current(), 300);
   }, [lasting]);
   // Another person's or tab's version of the board, when nothing here is waiting to be saved.
-  useEffect(() => watch?.(() => void writer.refresh().catch(() => {})), [watch, writer]);
+  useEffect(
+    () => watch?.(() => void writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
+    [watch, writer],
+  );
   useLayoutEffect(() => {
     if (!joined) return;
     arrivals.current.push(joined);
@@ -660,11 +712,82 @@ export function BoardEditor({
     },
     [],
   );
+  const post = useRef<RemarkPost | null>(null);
+  const forget = ({ place, message }: Remark) => {
+    const next = removeMessage(current.current.present, place.id, message.id);
+    current.current = comment(current.current, next);
+    latest.current = next;
+    setState(current.current);
+    toast.error("You can't comment on this board any more, so your comment wasn't added.", {
+      id: REFUSED_NOTICE,
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Copy your comment",
+        onClick: () => void navigator.clipboard?.writeText(message.text).catch(() => {}),
+      },
+    });
+  };
+  const listen = useRef<(waiting: Waiting) => void>(() => {});
+  listen.current = ({ remarks: found, whole }) =>
+    whenStill(() => {
+      const now = current.current.present;
+      let next = now;
+      try {
+        next = hear(now, found, whole);
+        if (next === now) return;
+        current.current = comment(current.current, next);
+      } catch {
+        // A full board takes no more. The comments stay where they are.
+        return;
+      }
+      latest.current = next;
+      setState(current.current);
+      const fresh = saidSince(now, next).filter(({ message }) => message.by !== me).length;
+      if (fresh) say(fresh === 1 ? "New comment" : `${fresh} new comments`);
+    });
+  const refused = useRef(forget);
+  refused.current = forget;
+  useEffect(() => {
+    if (!remarks) return;
+    const sender = new RemarkPost(
+      remarks,
+      {
+        found: (found) => listen.current(found),
+        late: () =>
+          toast.warning(
+            "Your comment isn't sent yet. Keep the board open and it will be tried again.",
+            { id: LATE_NOTICE },
+          ),
+        refused: (remark) => refused.current(remark),
+      },
+      {
+        now: () => current.current.present,
+        current: () => writer.confirm(),
+        stored: owner ? () => writer.stored : undefined,
+      },
+    );
+    post.current = sender;
+    const look = () => void sender.look().catch(() => {});
+    look();
+    const stop = lookOften(look);
+    const stopWarning = warnBeforeLeaving(() => sender.unsent, { save: () => sender.settle() });
+    return () => {
+      stop();
+      stopWarning();
+      post.current = null;
+    };
+  }, [remarks, owner, writer]);
   /** Changes what is said about the board, which is saved with it but is no step to undo. */
   const discuss = (make: (scene: Scene) => Scene): boolean => {
     if (!me) return false;
     try {
-      const next = comment(current.current, make(current.current.present));
+      const before = current.current.present;
+      const next = comment(current.current, make(before));
+      if (readOnly) {
+        // The board isn't this person's to change: what they say goes beside it.
+        if (!post.current) return false;
+        for (const remark of saidSince(before, next.present)) void post.current.send(remark);
+      }
       current.current = next;
       latest.current = next.present;
       setState(next);
@@ -701,6 +824,11 @@ export function BoardEditor({
       setState(next);
       const live = new Set(next.present.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
+      // An answer shows in the open conversation, whose box the message would cover on a phone.
+      const drawn = waiting.some(
+        ({ base, theirs }) => !isSameScene(withoutComments(base), withoutComments(theirs)),
+      );
+      if (talk && !drawn) return;
       if (Date.now() - mentioned.current > MENTION_AGAIN)
         toast("New changes were added to this board.", { id: "whiteboard-arrived" });
       mentioned.current = Date.now();
@@ -861,7 +989,7 @@ export function BoardEditor({
     const found = on ? undefined : hitElement(now, at, 6 / view.zoom);
     setTalk({ place: placeAt(now, at, on ?? (found && holderOf(now, found)?.id)) });
     aboveCard(at);
-    setTool("select");
+    setTool(readOnly ? "hand" : "select");
   };
   /** On the corner of the chosen shape, or in the middle of the screen. */
   const commentHere = () => {
@@ -877,39 +1005,48 @@ export function BoardEditor({
     say("Added a section");
     if (!keep) setTool("select");
   };
-  const addBox = (type: "rectangle" | "ellipse" | "diamond", x: number, y: number) => {
-    const element = createElement(type, x, y, 140, 80, elementStyle(style, type));
+  const addBox = (type: BoxKind, x: number, y: number) => {
+    const element = isPolygonKind(type)
+      ? polygon(type, x, y, 140, 110, elementStyle(style, type))
+      : createElement(type, x, y, 140, 80, elementStyle(style, type));
     edit(() => addElement(current.current.present, element, PREVIEW));
     setSelection([element.id]);
-    say(`Added ${type}`);
+    say(`Added ${isPolygonKind(type) ? nameOfPolygon(type) : type}`);
     if (!keep) setTool("select");
   };
   /** Adds the next step of a diagram beside the chosen shape, joined to it, and writes in it. */
   const grow = (side: Side) => {
     const from = only;
-    if (!from || from.locked || !["rectangle", "ellipse", "diamond"].includes(from.type)) return;
+    if (!from || from.locked || !canGrow(from)) return;
+    const { width, height, ...place } = localBounds(from);
+    const [left, top] = [from.x + place.x, from.y + place.y];
     const now = current.current.present;
     const [dx, dy] = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[side] as [number, number];
-    let [x, y] = [from.x + dx * (from.width + 100), from.y + dy * (from.height + 80)];
+    let [x, y] = [left + dx * (width + 100), top + dy * (height + 80)];
     const taken = () =>
-      now.elements.some(
-        (e) =>
+      now.elements.some((e) => {
+        const box = elementBounds(e);
+        return (
           canAttach(e) &&
-          e.x < x + from.width &&
-          e.y < y + from.height &&
-          e.x + e.width > x &&
-          e.y + e.height > y,
-      );
+          box.x < x + width &&
+          box.y < y + height &&
+          box.x + box.width > x &&
+          box.y + box.height > y
+        );
+      });
     // Another branch goes beside the last one.
     for (let i = 0; i < 50 && taken(); i++) {
-      if (dx) y += from.height + 30;
-      else x += from.width + 30;
+      if (dx) y += height + 30;
+      else x += width + 30;
     }
     const kind = kindOf(from);
-    const next = createElement(from.type as "rectangle", x, y, from.width, from.height, {
-      ...elementStyle(styleOf(from), kind),
-      ...(kind === "note" ? { strokeColor: "transparent", customData: NOTE_DATA } : {}),
-    });
+    const look = elementStyle(styleOf(from), kind);
+    const next = isPolygonKind(kind)
+      ? polygon(kind, x, y, width, height, look)
+      : createElement(from.type as "rectangle", x, y, width, height, {
+          ...look,
+          ...(kind === "note" ? { strokeColor: "transparent", customData: NOTE_DATA } : {}),
+        });
     const line = arrow(
       from.x,
       from.y,
@@ -1290,12 +1427,14 @@ export function BoardEditor({
       ...base,
       pen,
       ...(pen && tool === "freedraw" ? { pressures: [event.pressure] } : {}),
-      element: createElement(stroke ? "freedraw" : tool, p[0], p[1], 1, 1, {
-        ...elementStyle(styleFor(tool), tool),
-        // Drawn as ink, wider where the hand slows, as Excalidraw draws its own strokes.
-        ...(stroke ? { roughness: 1, simulatePressure: tool === "freedraw" && !pen } : {}),
-        ...(tool === "highlighter" ? { customData: HIGHLIGHTER_DATA } : {}),
-      }),
+      element: isPolygonKind(tool)
+        ? polygon(tool, p[0], p[1], 1, 1, elementStyle(style, tool))
+        : createElement(stroke ? "freedraw" : tool, p[0], p[1], 1, 1, {
+            ...elementStyle(styleFor(tool), tool),
+            // Drawn as ink, wider where the hand slows, as Excalidraw draws its own strokes.
+            ...(stroke ? { roughness: 1, simulatePressure: tool === "freedraw" && !pen } : {}),
+            ...(tool === "highlighter" ? { customData: HIGHLIGHTER_DATA } : {}),
+          }),
     };
     if (tool === "arrow") {
       const from = attachTarget(now, p, 10 / view.zoom);
@@ -1485,7 +1624,8 @@ export function BoardEditor({
       if (g.points.length === before) return;
     }
     let e = g.element;
-    if (type === "line" || type === "arrow") {
+    const kind = polygonOf(e);
+    if (!kind && (type === "line" || type === "arrow")) {
       if (event.shiftKey) p = straighten(g.start, p);
       e = { ...e, ...pathThrough([g.start, p]) };
     } else if (type === "freedraw") {
@@ -1501,7 +1641,17 @@ export function BoardEditor({
         ? { dx: 0, dy: 0 }
         : lineUp({ x: p[0], y: p[1], width: 0, height: 0 });
       p = event.shiftKey ? squareOff(g.start, p) : [p[0] + snapped.dx, p[1] + snapped.dy];
-      e = { ...e, ...dragBox(g.start, p) };
+      const box = dragBox(g.start, p);
+      if (kind) {
+        const { x, y, width, height, points } = polygon(
+          kind,
+          box.x,
+          box.y,
+          Math.max(1, box.width),
+          Math.max(1, box.height),
+        );
+        e = { ...e, x, y, width, height, points: points as Point[] };
+      } else e = { ...e, ...box };
     }
     let next = addElement(g.scene, e, PREVIEW);
     if (type === "arrow" && !exact) {
@@ -1513,7 +1663,7 @@ export function BoardEditor({
         endBinding: to === from ? null : (to ?? null),
       });
     } else if (type === "arrow") setTargets([]);
-    if ((type === "arrow" || type === "line") && style.path !== "straight")
+    if (!kind && (type === "arrow" || type === "line") && style.path !== "straight")
       next = shapeArrow(next, [e.id], style.path, PREVIEW);
     show(g, next);
   };
@@ -1529,8 +1679,8 @@ export function BoardEditor({
     }
     if (g.kind === "draw" && g.element) {
       const { type } = g.element;
-      if (type === "rectangle" || type === "ellipse" || type === "diamond")
-        return addBox(type, p[0], p[1]);
+      const kind = polygonOf(g.element) ?? type;
+      if (isBoxKind(kind)) return addBox(kind, p[0], p[1]);
       if (type === "frame") return addSection(p[0], p[1]);
       if (type === "freedraw") {
         const dot = { ...g.element, ...pathThrough([p, [p[0] + 0.1, p[1] + 0.1]]) };
@@ -1681,7 +1831,8 @@ export function BoardEditor({
   /** Colours and widths are then chosen for what will be drawn, not for what was selected. */
   const chooseTool = (next: Tool) => {
     setTool(next);
-    say(`${TOOLS.find(({ id }) => id === next)?.label} tool`);
+    const shape = SHAPES.find(({ kind }) => kind === next);
+    say(`${shape?.name ?? TOOLS.find(({ id }) => id === next)?.label} tool`);
     // Two shapes stay chosen for the arrow, which can join them.
     if (isDrawing(next) && next !== "arrow") setSelection([]);
   };
@@ -1713,7 +1864,8 @@ export function BoardEditor({
       return;
     }
     if (mod && key === "f" && !event.shiftKey) return does(() => setFinding(true));
-    if (readOnly && (mod || !VIEW_KEYS.has(key))) return;
+    const commenting = !!me && (COMMENT_KEYS.has(key) || (key === "enter" && tool === "comment"));
+    if (readOnly && (mod || !(VIEW_KEYS.has(key) || commenting))) return;
     if (mod) {
       if (event.altKey && event.code === "KeyC") return does(actions.copyStyle);
       if (event.altKey && event.code === "KeyV") return does(() => actions.pasteStyle?.());
@@ -1759,8 +1911,7 @@ export function BoardEditor({
           else if (tool === "note") addNote([x, y]);
           else if (tool === "sticker") addSticker(selected[0] ? cornerOf(selected[0]) : [x, y]);
           else if (tool === "comment") commentHere();
-          else if (tool === "rectangle" || tool === "ellipse" || tool === "diamond")
-            addBox(tool, x, y);
+          else if (isBoxKind(tool)) addBox(tool, x, y);
           else if (tool === "arrow" && canConnect) {
             connect();
             setTool("select");
@@ -1796,7 +1947,8 @@ export function BoardEditor({
     }
     const chosen = event.shiftKey ? undefined : TOOLS.find((t) => t.key.toLowerCase() === key);
     if (chosen?.id === "comment" && !me) return;
-    if (chosen && chosen.id !== "image") does(() => chooseTool(chosen.id));
+    if (chosen && chosen.id !== "image")
+      does(() => chooseTool(chosen.id === "shape" ? polygonKind : chosen.id));
   };
   const cornerOf = (e: SceneElement): Point => {
     const box = sceneBounds(current.current.present, [e.id]);
@@ -1909,6 +2061,11 @@ export function BoardEditor({
       else toast("Copy or cut some shapes first, then paste them here.");
     },
     onSelectAll: selectAll,
+    onShape: (kind: PolygonKind) => {
+      setPolygonKind(kind);
+      chooseTool(kind);
+      root.current?.focus({ preventScroll: true });
+    },
     onSticker: (emoji: string) => {
       setSticker(emoji);
       chooseTool("sticker");
@@ -1925,6 +2082,12 @@ export function BoardEditor({
       // A phone has room for one of them.
       if (next && phone) setTalk(null);
       if (!next) root.current?.focus({ preventScroll: true });
+    },
+    onVote: () => setStartingVote(true),
+    onVersions: () => setLooking(true),
+    onResult: (id: string | null) => {
+      setResult(id);
+      if (!id) root.current?.focus({ preventScroll: true });
     },
     onFind: () => setFinding(true),
     onShow: () => setShowing(true),
@@ -1968,8 +2131,12 @@ export function BoardEditor({
       onRename={onRename ? stable.onRename : undefined}
       onShare={onShare ? stable.onShare : undefined}
       readOnly={readOnly}
+      canComment={me !== undefined}
       comments={threadsOf(scene).filter(({ resolved }) => !resolved).length}
       listing={listing}
+      hasVersions={versions !== undefined}
+      canVote={!readOnly && me !== undefined && !roundsOf(scene).some(({ closed }) => !closed)}
+      lastVote={roundsOf(scene).findLast(({ closed }) => closed)?.id}
       selected={selection.length > 0}
       onlySelected={onlySelected}
     />
@@ -2001,6 +2168,12 @@ export function BoardEditor({
               keys: "C",
               run: () => commentAt(pointer.current ?? middle(), selected[0]?.id),
             },
+            !!me &&
+              selected.length > 1 &&
+              !roundsOf(typed).some(({ closed }) => !closed) && {
+                label: "Vote on these…",
+                run: () => setStartingVote(true),
+              },
           ],
           [
             !anyLocked && {
@@ -2042,7 +2215,13 @@ export function BoardEditor({
         ]
       : [
           readOnly
-            ? []
+            ? [
+                !!me && {
+                  label: "Comment",
+                  keys: "C",
+                  run: () => commentAt(pointer.current ?? middle()),
+                },
+              ]
             : [
                 {
                   label: "Paste here",
@@ -2096,6 +2275,7 @@ export function BoardEditor({
               tabIndex={0}
               className="wb-canvas"
               data-tool={panning ? "hand" : tool}
+              data-polygon={!panning && isPolygonKind(tool) ? "" : undefined}
               data-grid={preferences.grid ? "" : undefined}
               style={{
                 backgroundColor: background,
@@ -2202,6 +2382,73 @@ export function BoardEditor({
             }}
           />
         </ContextMenu>
+        <BoardVotes
+          scene={typed}
+          view={view}
+          size={size}
+          me={readOnly ? undefined : me}
+          owner={owner}
+          shown={result}
+          onShown={stable.onResult}
+          onChange={discuss}
+          onArrange={(round) => {
+            edit(() => arrangeByVotes(current.current.present, round));
+            say("Arranged by votes");
+          }}
+          onRemove={(round) => {
+            const before = roundsOf(current.current.present);
+            if (!discuss((now) => removeRound(now, round.id))) return;
+            setResult(null);
+            root.current?.focus({ preventScroll: true });
+            toast("Deleted the vote", {
+              id: COMMENT_NOTICE,
+              action: {
+                label: "Undo",
+                onClick: () =>
+                  discuss((now) => {
+                    const others = roundsOf(now).filter(({ id }) => id !== round.id);
+                    const after = before
+                      .slice(before.findIndex(({ id }) => id === round.id) + 1)
+                      .map(({ id }) => id);
+                    const at = others.findIndex(({ id }) => after.includes(id));
+                    return withRounds(now, others.toSpliced(at < 0 ? others.length : at, 0, round));
+                  }),
+              },
+            });
+          }}
+          onGoTo={(shape) => {
+            setSelection([shape]);
+            setView((v) => centreOn(v, sceneBounds(typed, [shape]), size, covered));
+          }}
+        />
+        {startingVote && (
+          <StartVote
+            scene={typed}
+            selected={selection}
+            onStart={(vote) => {
+              if (!me || !discuss((now) => startRound(now, vote, me))) return;
+              setStartingVote(false);
+              setSelection([]);
+              // Everything there is to choose from comes into view.
+              const now = current.current.present;
+              const choices = new Set(choicesOf(now, vote.on));
+              const seen = (e: SceneElement) => {
+                const box = elementBounds(e);
+                const [left, top] = [box.x * view.zoom + view.x, box.y * view.zoom + view.y];
+                return (
+                  left >= 0 &&
+                  top >= 0 &&
+                  left + box.width * view.zoom <= size.width &&
+                  top + box.height * view.zoom <= size.height
+                );
+              };
+              const among = now.elements.filter((e) => choices.has(e.id));
+              if (!among.every(seen)) fitTo({ ...now, elements: among });
+              setTool("select");
+            }}
+            onClose={() => setStartingVote(false)}
+          />
+        )}
         <BoardComments
           board={board.id}
           scene={typed}
@@ -2209,6 +2456,7 @@ export function BoardEditor({
           size={size}
           me={me}
           owner={owner}
+          mayChange={!readOnly}
           pins={preferences.comments}
           open={talk}
           listing={listing}
@@ -2247,7 +2495,7 @@ export function BoardEditor({
             Some shapes in this board can't be shown here. They stay in the file.
           </p>
         )}
-        {!readOnly && (
+        {(!readOnly || me) && (
           <ToolBar
             tool={tool}
             keep={keep}
@@ -2256,7 +2504,9 @@ export function BoardEditor({
             onImage={stable.onImage}
             sticker={sticker}
             onSticker={stable.onSticker}
+            onShape={stable.onShape}
             canComment={me !== undefined}
+            mayDraw={!readOnly}
           />
         )}
         {finding && (
@@ -2381,6 +2631,23 @@ export function BoardEditor({
       <ShapeList elements={typed.elements} selected={selection} onSelect={stable.onSelect} />
       {showing && <Presenter scene={lasting} title={board.title} onClose={stable.onShowEnd} />}
       {printing && <PrintPages scene={lasting} title={board.title} onDone={stable.onPrintEnd} />}
+      {looking && versions && (
+        <VersionHistory
+          history={versions}
+          current={state.present}
+          readOnly={readOnly}
+          onClose={() => setLooking(false)}
+          onRestore={(scene) => {
+            setLooking(false);
+            setSelection([]);
+            edit(() => restored(current.current.present, scene));
+            toast("Restored the earlier version", {
+              id: "whiteboard-restored",
+              action: { label: "Undo", onClick: () => step(undo) },
+            });
+          }}
+        />
+      )}
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <Dialog
         open={conflict !== null}

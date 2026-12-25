@@ -364,6 +364,8 @@ describe("a drawing on someone else's board that could not be sent", () => {
     expect(drafts.write).toHaveBeenCalledOnce();
     draft.keep(board, true);
     draft.drop();
+    // The closing editor's last try to save doesn't bring the copy back.
+    draft.keep(board, true);
     expect(draft.unsent).toBeNull();
     expect(drafts.remove).toHaveBeenCalledTimes(2);
   });

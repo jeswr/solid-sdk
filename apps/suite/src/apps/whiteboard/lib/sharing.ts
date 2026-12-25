@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+import { wacView } from "../../../lib/wac-view";
 import { DependentSharingAdapter } from "../../../shell/share/dependent-adapter";
 import {
   ShareError,
@@ -8,6 +9,7 @@ import {
 } from "../../../shell/share/types";
 import { VerifiedWacSharingAdapter } from "../../../shell/share/verified-wac-adapter";
 import type { Board } from "./drawing-io";
+import { remarksOf } from "./remarks";
 
 type Session = ConstructorParameters<typeof VerifiedWacSharingAdapter>[0];
 
@@ -19,6 +21,74 @@ export const canShare = ({ descriptor, blob }: Pick<Board, "descriptor" | "blob"
   descriptor.endsWith(".ttl") && blob === canvasOf(descriptor);
 
 /**
+ * One board's access, together with that of the folder that people who only view it leave their
+ * comments in. The board's file and the folder have access documents of their own, and
+ * {@link VerifiedWacSharingAdapter} keeps the two in step once both are there. Everything else
+ * goes through `files`.
+ */
+class BoardWithRemarks implements SharingAdapter {
+  private talk: SharingAdapter | undefined;
+  constructor(
+    private readonly board: string,
+    private readonly session: Session,
+    private readonly files: SharingAdapter,
+  ) {}
+  /** Whether there is a place for comments, which is known once the board has been loaded. */
+  get ready() {
+    return this.talk !== undefined;
+  }
+  private async prepare(signal: AbortSignal) {
+    if (this.talk) return;
+    const folder = remarksOf(this.board);
+    const fetch = wacView(this.session.fetch, this.session.storageUrl);
+    const { status } = await fetch(folder, { method: "HEAD", cache: "no-store", signal });
+    if (status === 404) {
+      // A board that can't be shared needs no folder.
+      await this.files.load(this.board, signal);
+      const made = await fetch(folder, {
+        method: "PUT",
+        headers: {
+          "content-type": "text/turtle",
+          "if-none-match": "*",
+          link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+        },
+        signal,
+      });
+      if (!made.ok && made.status !== 412) return;
+    }
+    // Gives a folder without an access document its own, for its owner alone. One that has it is
+    // read together with the board: on its own it is not one that sharing understands.
+    // Rules that can't be read stop the sharing: taking someone off the board would leave them here.
+    const own = await fetch(`${folder}.acl`, { method: "HEAD", cache: "no-store", signal });
+    if (!own.ok && own.status !== 404) throw new ShareError("dependents-unavailable");
+    if (own.status === 404)
+      try {
+        await this.files.load(folder, signal);
+      } catch {
+        // Its access can't be told apart from that of the boards folder. Nobody has been let into it
+        // to comment, so the board is shared without that.
+        signal.throwIfAborted();
+        return;
+      }
+    this.talk = new VerifiedWacSharingAdapter({ ...this.session, commentsUrl: folder });
+  }
+  private at(url: string) {
+    return (url === this.board && this.talk) || this.files;
+  }
+  async load(url: string, signal: AbortSignal) {
+    // Before there is a folder nobody can have been let into it, so a pod that won't make one
+    // still shares its boards.
+    if (url === this.board) await this.prepare(signal);
+    return this.at(url).load(url, signal);
+  }
+  setPerson(...args: Parameters<SharingAdapter["setPerson"]>) {
+    return this.at(args[0]).setPerson(...args);
+  }
+  setGeneral(...args: Parameters<SharingAdapter["setGeneral"]>) {
+    return this.at(args[0]).setGeneral(...args);
+  }
+}
+/**
  * Shares one board with its canvas file through the shell's {@link DependentSharingAdapter}
  * (sst-af5c): a board is a descriptor document plus a canvas (`.excalidraw`) the descriptor
  * names, and a reader needs both. A grant first widens the canvas, then the descriptor; a
@@ -27,19 +97,22 @@ export const canShare = ({ descriptor, blob }: Pick<Board, "descriptor" | "blob"
  * The shell's adapter only ever gives viewer access to a dependent. Drawing on a board writes its
  * canvas, so an editor is given that here, before the board itself is widened.
  *
+ * Someone who may comment views the board and may add to its folder of comments. An editor gets
+ * the folder too, to see what is waiting there and take it into the board.
+ *
  * A co-editor can change which canvas a descriptor names, so only the canvas with the board's own
  * file name is ever shared with it.
  */
 export class BoardSharingAdapter extends DependentSharingAdapter {
   private readonly files: SharingAdapter;
+  private readonly remarks: BoardWithRemarks | undefined;
   private readonly board: string;
   /** Canvases that could not be put back after a change that failed, by who was let in. */
   private readonly loose = new Map<string, Set<string>>();
-  constructor(
-    board: Pick<Board, "descriptor" | "blob">,
-    session: Session,
-    access: SharingAdapter = new VerifiedWacSharingAdapter(session),
-  ) {
+  constructor(board: Pick<Board, "descriptor" | "blob">, session: Session, files?: SharingAdapter) {
+    const plain = files ?? new VerifiedWacSharingAdapter(session);
+    const remarks = files ? undefined : new BoardWithRemarks(board.descriptor, session, plain);
+    const access = remarks ?? plain;
     super(
       {
         target: board.descriptor,
@@ -51,10 +124,12 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
       access,
     );
     this.files = access;
+    this.remarks = remarks;
     this.board = board.descriptor;
   }
   override async load(...args: Parameters<DependentSharingAdapter["load"]>) {
     const state = await super.load(...args);
+    this.supportsCommenter = this.remarks?.ready ?? false;
     if (!this.loose.size) return state;
     const warning = `Someone may still be able to change the drawing: ${[...new Set([...this.loose.values()].flatMap((urls) => [...urls]))].join(", ")}`;
     return { ...state, updateWarning: state.updateWarning ?? warning };
@@ -105,8 +180,46 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
       );
     if (!left.size) this.loose.delete(who);
   }
+  private async roleOf(webId: string, signal: AbortSignal = new AbortController().signal) {
+    const { people } = await this.files.load(this.board, signal);
+    return people.find((person) => person.webId === webId)?.role as ShareRole | undefined;
+  }
+  /** Lets someone who may see the board add comments to it. */
+  private async letComment(
+    webId: string,
+    options: Parameters<DependentSharingAdapter["setPerson"]>[3],
+  ) {
+    const before = await this.roleOf(webId, options?.signal);
+    if (before === "commenter") return;
+    // Less than drawing on the board, but more than anything else.
+    if (options?.narrowOnly && before !== "editor") throw new ShareError("would-grant");
+    if (before !== "viewer") await this.setPerson(this.board, webId, "viewer", options);
+    await this.files.setPerson(this.board, webId, "commenter", {
+      ...(options?.signal && { signal: options.signal }),
+    });
+  }
+  /** Shares the board with an editor, who may also see and add to the comments beside it. */
+  private async shareWithEditor(args: Parameters<DependentSharingAdapter["setPerson"]>) {
+    const [, webId, , options] = args;
+    if (!this.supportsCommenter) return super.setPerson(...args);
+    const before = await this.roleOf(webId, options?.signal);
+    try {
+      // The folder's access is left as it is when a commenter becomes an editor.
+      if (before !== "editor" && before !== "commenter")
+        await this.files.setPerson(this.board, webId, "commenter", options);
+      await super.setPerson(...args);
+    } catch (error) {
+      if (before !== "editor")
+        await this.files
+          .setPerson(this.board, webId, before ?? null, { narrowOnly: true })
+          .catch(() => {});
+      throw error;
+    }
+  }
   override async setPerson(...args: Parameters<DependentSharingAdapter["setPerson"]>) {
     const [url, webId, role, options] = args;
+    if (role === "commenter" && this.supportsCommenter && url === this.board)
+      return this.letComment(webId, options);
     if (role === "editor" && !options?.narrowOnly) {
       // Checked before any write: a board that can't be shared leaves its canvas as it was.
       await this.load(url, options?.signal ?? new AbortController().signal);
@@ -120,7 +233,7 @@ export class BoardSharingAdapter extends DependentSharingAdapter {
             narrowOnly: true,
           });
         },
-        () => super.setPerson(...args),
+        () => this.shareWithEditor(args),
         options?.signal,
       );
     } else await super.setPerson(...args);

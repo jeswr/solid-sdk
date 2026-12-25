@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 import { isColour, isKnown } from "./parse.js";
+import { isClosed } from "./shapes.js";
 import type { Bounds, Point, Scene, SceneElement } from "./types.js";
 export function isRenderable(e: SceneElement): boolean {
   return !e.isDeleted && isKnown(e) && isColour(e.strokeColor) && isColour(e.backgroundColor);
@@ -112,6 +113,18 @@ function distanceToSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point): num
     : 0;
   return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay));
 }
+/** Whether a point is inside a closed run of corners. */
+export function isInside([x, y]: Point, corners: readonly Point[]): boolean {
+  let inside = false;
+  for (const [i, [bx, by]] of corners.entries()) {
+    const [ax, ay] = corners.at(i - 1) as Point;
+    if (ay > y !== by > y && x < ax + ((y - ay) * (bx - ax)) / (by - ay)) inside = !inside;
+  }
+  return inside;
+}
+/** Whether a point is on a path, or within `reach` of it. */
+export const isNear = (point: Point, path: readonly Point[], reach: number): boolean =>
+  path.some((v, i) => distanceToSegment(point, path[Math.max(0, i - 1)] as Point, v) <= reach);
 export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
   if (!isRenderable(e)) return false;
   const reach = Math.max(0, tolerance) + e.strokeWidth;
@@ -128,8 +141,9 @@ export function hitTest(e: SceneElement, point: Point, tolerance = 6): boolean {
     y = p[1] - e.y;
   const t = Math.max(0, tolerance) + e.strokeWidth / 2;
   if (e.points)
-    return e.points.some(
-      (v, i, all) => distanceToSegment([x, y], all[Math.max(0, i - 1)] as Point, v) <= t,
+    return (
+      isNear([x, y], e.points, t) ||
+      (e.backgroundColor !== "transparent" && isClosed(e) && isInside([x, y], e.points))
     );
   if (x < -t || y < -t || x > e.width + t || y > e.height + t) return false;
   if (e.type === "text" || e.type === "image" || e.type === "embeddable") return true;

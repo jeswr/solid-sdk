@@ -16,6 +16,7 @@ import {
   sceneBounds,
 } from "./geometry.js";
 import { shiftElements, updateElements } from "./operations.js";
+import { polygonOf } from "./shapes.js";
 import type { Bounds, Point, Revision, Scene, SceneElement } from "./types.js";
 
 export type Alignment = "left" | "centre" | "right" | "top" | "middle" | "bottom";
@@ -261,7 +262,10 @@ export function snapGuides(scene: Scene, moving: readonly string[], within?: Bou
       b.y < within.y + within.height &&
       b.y + b.height > within.y);
   return scene.elements
-    .filter((e: SceneElement) => !skip.has(e.id) && isRenderable(e) && !e.points && !e.containerId)
+    .filter(
+      (e: SceneElement) =>
+        !skip.has(e.id) && isRenderable(e) && (!e.points || polygonOf(e)) && !e.containerId,
+    )
     .map(elementBounds)
     .filter(overlaps)
     .flatMap((b) =>
