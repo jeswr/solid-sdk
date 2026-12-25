@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 
@@ -63,6 +64,7 @@ const headless = await vi.hoisted(async () => {
               // biome-ignore lint/style/useNamingConvention: Univer observable
               currentSkeleton$: new BehaviorSubject(null),
               getCurrentSkeleton: () => null,
+              makeDirty: vi.fn(),
               scrollToRange,
             }),
           }),
@@ -99,6 +101,8 @@ const headless = await vi.hoisted(async () => {
     sheets,
     formula,
     sheetsValidation,
+    render,
+    sheetsUI,
     sort,
     filter,
     find,
@@ -120,6 +124,8 @@ vi.mock("@univerjs/presets", () => ({
 }));
 vi.mock("@univerjs/preset-sheets-core", () => ({
   ...headless.formula,
+  IRenderManagerService: headless.render.IRenderManagerService,
+  SheetSkeletonManagerService: headless.sheetsUI.SheetSkeletonManagerService,
   UniverSheetsCorePreset: () => ({}),
   SetDocInputStyleCommand: {
     handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
@@ -249,6 +255,69 @@ function peerAxes(doc: Y.Doc) {
   if (!state) throw new Error("Missing peer sheet");
   return axes(state);
 }
+
+it.each([
+  true,
+  false,
+])("keeps a personal view out of saves, downloads and the edit log (viewer: %s)", async (readOnly) => {
+  const data = snapshot("Name,Score,Ready\nZoe,3,\nAmy,1,\nBob,2,", true);
+  const cells = (
+    data.sheets as unknown as Record<string, { cellData: Record<number, Record<number, unknown>> }>
+  ).data?.cellData;
+  if (!cells?.[1] || !cells[2] || !cells[3]) throw new Error("Missing test cells");
+  cells[1][1] = { v: 3, t: 2 };
+  cells[2][2] = { v: 0, t: 3 };
+  cells[3][2] = { v: 1, t: 3 };
+  const f = await mount(data, { readOnly });
+  const { engine, sheet } = f;
+  const id = engine.activeSheet().id;
+  const base = engine.snapshot();
+  const change = vi.fn();
+  engine.onChange(change);
+  try {
+    const grid = engine.filterCells?.(id);
+    const styled = vi.spyOn(sheet().getSheet(), "getCell");
+    expect(grid?.cell(1, 0)).toBe("Zoe");
+    expect(grid?.cell(1, 1)).toBe(3);
+    expect(grid?.cell(1, 2)).toBe("");
+    expect(grid?.cell(5, 2)).toBe("");
+    expect(grid?.cell(2, 2)).toBe("FALSE");
+    expect(grid?.cell(3, 2)).toBe("TRUE");
+    // A long preview only needs values. Do not compute every cell's styling and markers.
+    expect(styled).not.toHaveBeenCalled();
+    styled.mockRestore();
+    expect(engine.filterCells?.("missing")).toBeUndefined();
+    engine.filterView?.(id, new Set([1, 3]));
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+    expect(sheet().getSheet().getRowVisible(2)).toBe(true);
+    expect(sheet().getSheet().getRowVisible(3)).toBe(false);
+    expect(engine.snapshot()).toEqual(base);
+    expect(engine.exportCsv()).toContain("Zoe,3");
+    expect(change).not.toHaveBeenCalled();
+    engine.filterView?.(id, new Set());
+    expect(sheet().getSheet().getRowVisible(1)).toBe(true);
+    await engine.toggleFilter?.();
+    sheet()
+      .getFilter()
+      ?.setColumnFilterCriteria(0, { colId: 0, filters: { filters: ["Amy", "Bob"] } });
+    const shared = engine.snapshot();
+    engine.filterView?.(id, new Set([2]));
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+    expect(sheet().getSheet().getRowVisible(2)).toBe(false);
+    expect(sheet().getSheet().getRowVisible(3)).toBe(true);
+    expect(engine.snapshot()).toEqual(shared);
+    engine.filterView?.(id, new Set());
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+    expect(sheet().getSheet().getRowVisible(2)).toBe(true);
+    engine.filterView?.(id, new Set([3]));
+    engine.load(base);
+    expect(sheet().getSheet().getRowVisible(3)).toBe(true);
+  } finally {
+    engine.dispose();
+  }
+  expect(() => engine.filterView?.(id, new Set())).not.toThrow();
+  expect(engine.filterCells?.(id)).toBeUndefined();
+});
 
 it("clears a viewer's saved filter in exported snapshots after a remote structural change", async () => {
   const saved = await mount();
@@ -1473,6 +1542,69 @@ describe("sorting without scrambling a table", () => {
     }
   });
 
+  it("sorts by several columns, keeping whole rows, the header and the total, in one undo step", async () => {
+    const data = costs(
+      "What,Who,Amount,Share\nFlights,Maya,408,\nFlat,Alice,330,\nTaxi,,20,\nTrain,Maya,13.5,\nLunch,Alice,330,\nCar,Alice,95,\nTotal,,,",
+      { D2: "=C2*2", D7: "=C7*F1", C8: "=SUM(C2:C7)" },
+    );
+    // Numbers as a template saves them, without a type: 95 used to come after 330.
+    const { cellData } = (data as unknown as IWorkbookData).sheets.data as {
+      cellData: Record<number, Record<number, ICellData>>;
+    };
+    for (const row of Object.values(cellData))
+      if (Number(row[2]?.v)) row[2] = { v: Number(row[2]?.v) };
+    const f = await mount(data);
+    try {
+      const before = f.engine.exportCsv();
+      select(f, "B2");
+      expect(
+        f.engine.sortRange?.({
+          scope: "table",
+          column: 1,
+          ascending: true,
+          header: true,
+          thenBy: [
+            { column: 2, ascending: false },
+            { column: 0, ascending: false },
+          ],
+        }),
+      ).toEqual({ status: "sorted" });
+      expect(order(f)).toEqual([
+        "What Who",
+        "Lunch Alice",
+        "Flat Alice",
+        "Car Alice",
+        "Flights Maya",
+        "Train Maya",
+        "Taxi ",
+        "Total ",
+      ]);
+      expect(["D4", "D5", "C8"].map((cell) => formula(f, cell))).toEqual([
+        "=C4*F1",
+        "=C5*2",
+        "=SUM(C2:C7)",
+      ]);
+      expect(await f.current.univerAPI.undo()).toBe(true);
+      expect(f.engine.exportCsv()).toBe(before);
+      // A further column outside the cells sorted moves nothing.
+      expect(
+        f.engine.sortRange?.({
+          scope: "table",
+          column: 1,
+          ascending: true,
+          header: true,
+          thenBy: [{ column: 9, ascending: true }],
+        }),
+      ).toEqual({
+        status: "blocked",
+        reason: "Select a range with data and choose a column within it.",
+      });
+      expect(f.engine.exportCsv()).toBe(before);
+    } finally {
+      f.engine.dispose();
+    }
+  });
+
   it("sorts only the selected cells when asked to, and still leaves the total where it is", async () => {
     const f = await mount(costs(Table, { C5: "=SUM(C2:C4)" }));
     try {
@@ -1682,4 +1814,184 @@ describe("sorting without scrambling a table", () => {
       f.engine.dispose();
     }
   });
+});
+
+it("uses each sort column once and registers the numeric order once per engine", async () => {
+  const f = await mount();
+  try {
+    const options = { scope: "sheet", column: 1, ascending: true, header: true } as const;
+    const before = f.engine.exportCsv();
+    expect(
+      f.engine.sortRange?.({ ...options, thenBy: [{ column: 1, ascending: false }] }),
+    ).toMatchObject({ status: "blocked" });
+    expect(f.engine.exportCsv()).toBe(before);
+    const service = f.current.univer.__getInjector().get(headless.sort.SheetsSortService) as {
+      getAllCompareFns(): unknown[];
+    };
+    const count = service.getAllCompareFns().length;
+    expect(f.engine.sortRange?.(options)).toEqual({ status: "sorted" });
+    expect(f.engine.sortRange?.({ ...options, ascending: false })).toEqual({ status: "sorted" });
+    expect(service.getAllCompareFns()).toHaveLength(count + 1);
+  } finally {
+    f.engine.dispose();
+  }
+});
+
+it("lets a dialog finish closing after the grid has closed", async () => {
+  const { engine } = await mount();
+  engine.dispose();
+  expect(() => engine.focus?.()).not.toThrow();
+});
+
+it("reapplies a personal view after edit access restores the grid", async () => {
+  const { engine, sheet } = await mount(undefined, { readOnly: true });
+  const id = engine.activeSheet().id;
+  const apply = () => engine.filterView?.(id, new Set([1]));
+  const stop = engine.onValuesChange?.(apply);
+  try {
+    apply();
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+    engine.setReadOnly(false);
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+    engine.load(engine.snapshot());
+    expect(sheet().getSheet().getRowVisible(1)).toBe(false);
+  } finally {
+    stop?.();
+    engine.dispose();
+  }
+});
+
+it("adds answers to a new tab and keeps text, links and earlier sheets across a reload", async () => {
+  const { answerSnapshot, answerSource, matchingAnswers } = await import(
+    "../src/apps/sheets/lib/form-answers"
+  );
+  const { buildForm } = await import("../src/apps/forms/lib/templates");
+  const { asked } = await import("../src/apps/forms/lib/questions");
+  const folder = "https://pod.example/forms/";
+  const file = "survey.ttl";
+  const model = buildForm(`${folder + file}#form`, { label: "Survey" }, [["text", "Reference"]]);
+  const ref = asked(model)[0]?.key as string;
+  const answer = { urls: ["one"], sent: undefined, sender: undefined, values: { [ref]: "=1+9" } };
+  const preview = {
+    file,
+    count: 1,
+    label: "Survey",
+    skipped: 0,
+    unmarked: false,
+    snapshot: answerSnapshot(folder, model, [answer], "Answers"),
+  };
+  const { engine, sheet } = await mount();
+  const first = engine.activeSheet().id;
+  const before = engine.exportCsv();
+  try {
+    expect(engine.importSheets?.(preview.snapshot)).toMatchObject({
+      status: "imported",
+      sheets: 1,
+    });
+    const next = engine.activeSheet().id;
+    expect(next).not.toBe(first);
+    expect(sheet().getRange("C2").getFormula()).toBe("");
+    expect(sheet().getRange("C2").getValue()).toBe("=1+9");
+    expect(engine.exportCsv(first)).toBe(before);
+    const live = engine.peek?.() ?? engine.snapshot();
+    expect(matchingAnswers(live, preview)).toBe(next);
+    engine.load(engine.snapshot());
+    expect(answerSource(engine.snapshot(), first)).toBe(file);
+    expect(matchingAnswers(engine.snapshot(), preview)).toBe(next);
+    engine.selectCell?.({ sheetId: next, cell: "C2", deleted: false });
+    sheet().getRange("C2").setValue("Reviewed");
+    expect(matchingAnswers(engine.snapshot(), preview)).toBeUndefined();
+    expect(engine.importSheets?.(preview.snapshot)).toMatchObject({
+      status: "imported",
+      sheets: 1,
+    });
+    expect(engine.exportCsv(next)).toContain("Reviewed");
+    expect(engine.activeSheet().name).toBe("Answers (2)");
+  } finally {
+    engine.dispose();
+  }
+});
+
+it("calculates shared subtotals with the workbook filter while a personal view is open", async () => {
+  const data = snapshot("Item,Cost,Visible\nA,1,\nB,2,\nC,4,\nTotal,,");
+  const sheet = (data as unknown as IWorkbookData).sheets.data;
+  if (!sheet) throw new Error("Missing sheet");
+  sheet.cellData = {
+    ...sheet.cellData,
+    1: { 0: { v: "A" }, 1: { v: 1, t: 2 } },
+    2: { 0: { v: "B" }, 1: { v: 2, t: 2 } },
+    3: { 0: { v: "C" }, 1: { v: 4, t: 2 } },
+    4: { 1: { f: "=SUBTOTAL(9,B2:B4)" }, 2: { f: "=SUBTOTAL(109,B2:B4)" } },
+  };
+  sheet.rowData = { 2: { hd: 1 } };
+  const f = await mount(data);
+  const formula = f.current.univerAPI.getFormula();
+  const calculate = async () => {
+    const done = new Promise<void>((resolve) => formula.calculationEnd(() => resolve()));
+    formula.executeCalculation();
+    await done;
+    return ["B5", "C5"].map((address) => f.sheet().getRange(address).getValue());
+  };
+  try {
+    expect(await calculate()).toEqual([7, 5]);
+    f.engine.filterView?.("data", new Set([1, 2]));
+    expect(f.sheet().getSheet().getRowVisible(1)).toBe(false);
+    expect(await calculate()).toEqual([7, 5]);
+    await f.engine.toggleFilter?.();
+    f.sheet()
+      .getFilter()
+      ?.setColumnFilterCriteria(0, { colId: 0, filters: { filters: ["B", "C"] } });
+    expect(await calculate()).toEqual([6, 4]);
+    expect(f.sheet().getSheet().getRowVisible(2)).toBe(false);
+    // A remote deletion may have removed the sheet before its view is closed.
+    f.engine.filterView?.("gone", new Set([1]));
+    expect(await calculate()).toEqual([6, 4]);
+  } finally {
+    f.engine.dispose();
+  }
+});
+
+it("recalculates filled rows on open for filter views and downloads", async () => {
+  const data = snapshot("1,2\n2,\n3,");
+  const sheet = (data as unknown as IWorkbookData).sheets.data;
+  if (!sheet) throw new Error("Missing sheet");
+  sheet.cellData = {
+    0: { 0: { v: 1, t: 2 }, 1: { f: "=ROUND(A1:A3*2,0)", v: 2, t: 2 } },
+    1: { 0: { v: 2, t: 2 } },
+    2: { 0: { v: 3, t: 2 } },
+  };
+  const f = await mount(data);
+  try {
+    const formula = f.current.univerAPI.getFormula();
+    const done = new Promise<void>((resolve) => formula.calculationEnd(() => resolve()));
+    formula.executeCalculation();
+    await done;
+    const grid = f.engine.filterCells?.("data");
+    expect(grid?.cell(1, 1)).toBe(4);
+    expect(grid?.cell(2, 1)).toBe(6);
+    const written = f.engine.exportSnapshot?.() as unknown as IWorkbookData;
+    expect(written.sheets.data?.cellData?.[2]?.[1]?.v).toBe(6);
+    expect(f.engine.exportCsv()).toContain("2,4\r\n3,6");
+    // These cells have no separate inputs of their own.
+    const saved = f.engine.snapshot() as unknown as IWorkbookData;
+    expect(saved.sheets.data?.cellData?.[1]?.[1]?.v).toBeUndefined();
+    expect(saved.sheets.data?.cellData?.[2]?.[1]?.v).toBeUndefined();
+  } finally {
+    f.engine.dispose();
+  }
+});
+
+it("rechecks a filter view on reload even while all rows match", async () => {
+  const { engine, sheet } = await mount();
+  const id = engine.activeSheet().id;
+  const stop = engine.onValuesChange?.(() => engine.filterView?.(id, new Set([2])));
+  try {
+    engine.filterView?.(id, new Set());
+    expect(sheet().getSheet().getRowVisible(2)).toBe(true);
+    engine.load(engine.snapshot());
+    expect(sheet().getSheet().getRowVisible(2)).toBe(false);
+  } finally {
+    stop?.();
+    engine.dispose();
+  }
 });

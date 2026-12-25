@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { clearDocument, IndexeddbPersistence } from "y-indexeddb";
@@ -21,12 +22,73 @@ export class LocalMirrorError extends Error {
  * database and persisted bytes before constructing it to contain storage denial
  * and corrupt hydration before upstream starts that discarded promise chain.
  *
- * `state`, if given, is what `encodeStateAsUpdate(doc)` returns now. A caller that has it saves a
- * long document two more readings: stored bytes that equal it need no check of their own.
+ * A supplied state is a hint only. Never put it into storage or the document without checking
+ * it first. Call openLocalMirrorWithState to share the encoding with the caller.
  */
 export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array) {
+  // Only use bytes encoded here. A hint can be stale or its buffer reused
+  // while IndexedDB is opening.
+  return attach(name, doc, state && encodeStateAsUpdate(doc));
+}
+
+/** Capture the document once, before any local edits are replayed. */
+export async function openLocalMirrorWithState(name: string, doc: Doc) {
+  const state = encodeStateAsUpdate(doc);
+  const mirror = await attach(name, doc, state);
+  return { mirror, state };
+}
+
+interface Stored {
+  updates: Uint8Array[];
+  last: number | undefined;
+}
+
+async function attach(name: string, doc: Doc, state?: Uint8Array) {
+  let unchanged = true;
+  const change = () => {
+    unchanged = false;
+  };
+  doc.on("update", change);
+  try {
+    const stored = await checkAndFold(name, state);
+    let mirror: IndexeddbPersistence;
+    try {
+      mirror = new IndexeddbPersistence(name, doc);
+    } catch (cause) {
+      throw new LocalMirrorError(name, cause);
+    }
+    await waitForLocalMirror(mirror, () => (unchanged ? state : undefined));
+    return finishOpening(mirror, stored);
+  } finally {
+    doc.off("update", change);
+  }
+}
+
+const familiar = (keys: IDBValidKey[]) =>
+  keys.every((key) => Number.isSafeInteger(key) && Number(key) > 0);
+
+function readRows(database: IDBDatabase) {
+  return new Promise<Stored>((resolve, reject) => {
+    const transaction = database.transaction("updates", "readonly");
+    const store = transaction.objectStore("updates");
+    const updates = store.getAll();
+    const keys = store.getAllKeys();
+    transaction.oncomplete = () => {
+      // A newer store may use other keys. A range through a string key would also
+      // delete every numeric key, including the replacement and later appends.
+      if (!familiar(keys.result)) {
+        reject(new Error("Unknown local update key"));
+        return;
+      }
+      resolve({ updates: updates.result, last: keys.result.at(-1) as number | undefined });
+    };
+    transaction.onerror = transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+async function checkAndFold(name: string, state?: Uint8Array) {
   let database: IDBDatabase | undefined;
-  let stored: { updates: Uint8Array[]; last: IDBValidKey | undefined };
+  let stored: Stored;
   const probe = new Doc();
   try {
     database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -38,54 +100,53 @@ export async function openLocalMirror(name: string, doc: Doc, state?: Uint8Array
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    const openedDatabase = database;
-    stored = await new Promise((resolve, reject) => {
-      const transaction = openedDatabase.transaction("updates", "readonly");
-      const store = transaction.objectStore("updates");
-      const updates = store.getAll();
-      const keys = store.getAllKeys();
-      transaction.oncomplete = () => resolve({ updates: updates.result, last: keys.result.at(-1) });
-      transaction.onerror = transaction.onabort = () => reject(transaction.error);
-    });
-    const { updates } = stored;
+    stored = await readRows(database);
+    const { updates, last } = stored;
     // Every opening adds the whole document again: read one of the same bytes only once.
     const seen = state ? [state] : [];
-    for (const update of updates) {
-      if (seen.some((earlier) => sameBytes(earlier, update))) continue;
-      applyUpdate(probe, update);
+    const others = updates.filter((update) => {
+      if (seen.some((earlier) => sameBytes(earlier, update))) return false;
       seen.push(update);
-    }
+      return true;
+    });
+    let missing = !state;
+    if (state && others.length) applyUpdate(probe, state);
+    // Yjs reports exactly the updates that add or delete something.
+    probe.on("update", () => {
+      missing = true;
+    });
+    for (const update of others) applyUpdate(probe, update);
+    const { pendingStructs, pendingDs } = probe.store;
+    // Everything here is in `state`: keep that alone, or the document reads all the rest again.
+    if (
+      state &&
+      last !== undefined &&
+      (others.length > 0 || updates.length > 1) &&
+      !missing &&
+      !pendingStructs &&
+      !pendingDs &&
+      (await replace(database, state, updates, last))
+    )
+      stored = { updates: [state], last: undefined };
   } catch (cause) {
     throw new LocalMirrorError(name, cause);
   } finally {
     database?.close();
     probe.destroy();
   }
-  let mirror: IndexeddbPersistence;
-  let unchanged = true;
-  const change = () => {
-    unchanged = false;
-  };
-  doc.on("update", change);
-  try {
-    try {
-      mirror = new IndexeddbPersistence(name, doc);
-    } catch (cause) {
-      throw new LocalMirrorError(name, cause);
-    }
-    await waitForLocalMirror(mirror, () => (unchanged ? state : undefined));
-  } finally {
-    doc.off("update", change);
-  }
+  return stored;
+}
+
+async function finishOpening(mirror: IndexeddbPersistence, stored: Stored) {
   const bytes = stored.updates.reduce((sum, update) => sum + update.length, 0);
   try {
     if (stored.last !== undefined && bytes > MAX_COPIES_BYTES)
-      await fold(mirror, bytes, stored.last);
+      await fold(mirror, bytes, stored.updates, stored.last);
     // Another tab that clears its copies closes this one. An edit would then throw inside it.
     (await mirror._db).transaction("updates", "readonly");
   } catch (cause) {
     void mirror.destroy().catch(() => {});
-    throw new LocalMirrorError(name, cause);
+    throw new LocalMirrorError(mirror.name, cause);
   }
   return mirror;
 }
@@ -96,20 +157,46 @@ const MAX_COPIES_BYTES = 1024 * 1024;
 /**
  * Every opening adds the whole document to the mirror, and y-indexeddb folds them only after 500
  * updates: gigabytes for a document of a few megabytes. Fold them once they hold it four times
- * over. The document has everything up to `last`, and one transaction swaps them, so neither a
- * failure nor another tab can lose an edit.
+ * over. The document has everything up to `last`.
  */
-async function fold(mirror: IndexeddbPersistence, bytes: number, last: IDBValidKey) {
+async function fold(
+  mirror: IndexeddbPersistence,
+  bytes: number,
+  updates: Uint8Array[],
+  last: number,
+) {
   const state = encodeStateAsUpdate(mirror.doc);
   if (bytes < state.length * 4) return;
-  const database = await mirror._db;
-  await new Promise<void>((resolve) => {
+  await replace((await mirror._db) as IDBDatabase, state, updates, last);
+}
+
+/**
+ * Keep `state` instead of the updates up to `last`, all of which it holds. One transaction swaps
+ * them, so neither a failure nor another tab can lose an edit. False if it was refused.
+ */
+function replace(database: IDBDatabase, state: Uint8Array, expected: Uint8Array[], last: number) {
+  return new Promise<boolean>((resolve) => {
     const transaction = database.transaction("updates", "readwrite");
     const updates = transaction.objectStore("updates");
-    updates.add(state);
-    updates.delete(IDBKeyRange.upperBound(last));
+    const range = IDBKeyRange.upperBound(last);
+    const current = updates.getAll(range);
+    let replaced = false;
+    current.onsuccess = () => {
+      // Appends above the old last key are safe. A concurrent rewrite of the
+      // prefix means the probe no longer proves that we could replace it.
+      const rows: Uint8Array[] = current.result;
+      if (
+        rows.length !== expected.length ||
+        !expected.every((row, i) => sameBytes(row, rows[i] as Uint8Array))
+      )
+        return;
+      updates.add(state);
+      updates.delete(range);
+      replaced = true;
+    };
     // Refused (a full disk, say): what was there still is.
-    transaction.oncomplete = transaction.onabort = () => resolve();
+    transaction.oncomplete = () => resolve(replaced);
+    transaction.onabort = () => resolve(false);
   });
 }
 
@@ -150,12 +237,7 @@ export async function waitForLocalMirror(
     const state = known() ?? encodeStateAsUpdate(mirror.doc);
     // IndexedDB queues this read behind the overlapping hydration readwrite
     // transaction. Request success (and "synced") alone cannot prove durability.
-    const updates = await new Promise<Uint8Array[]>((resolve, reject) => {
-      const transaction = db.transaction("updates", "readonly");
-      const request = transaction.objectStore("updates").getAll();
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onabort = transaction.onerror = () => reject(transaction.error);
-    });
+    const { updates } = await readRows(db);
     if (
       !updates.some((update) => sameBytes(update, state)) &&
       !coversUpdates(mergeUpdates(updates), [state])
@@ -190,8 +272,11 @@ async function withMirror<T>(name: string, action: (mirror: IndexeddbPersistence
 }
 
 /** Isolate an obsolete incarnation; only unacknowledged updates merit retention. */
-async function retire(mirror: IndexeddbPersistence) {
-  let retired: string | undefined;
+async function retire(
+  mirror: IndexeddbPersistence,
+  registry: IndexeddbPersistence,
+  owns?: OwnsInstance,
+) {
   const database = await mirror._db;
   for (;;) {
     // Another tab can append after hydration, or compact all the update keys.
@@ -199,7 +284,7 @@ async function retire(mirror: IndexeddbPersistence) {
     const pending = await hasUnconfirmedLocalState(mirror);
     const baseline = encodeStateAsUpdate(mirror.doc);
     if (pending) {
-      retired = `${mirror.name}:retired`;
+      const retired = `${mirror.name}:retired`;
       await withMirror(retired, async (archive) => {
         const database = await archive._db;
         // Commit the archive before attempting to clear the source.
@@ -210,69 +295,135 @@ async function retire(mirror: IndexeddbPersistence) {
           transaction.onabort = transaction.onerror = () => reject(transaction.error);
         });
       });
+      // A durable but unlisted archive is not recoverable through this namespace.
+      // Keep the source until the registry has committed too.
+      await updateRegistry(registry, { archive: retired }, owns);
     }
     const cleared = await new Promise<boolean>((resolve, reject) => {
       const transaction = database.transaction(["updates", "custom"], "readwrite");
       const updates = transaction.objectStore("updates");
+      const keys = updates.getAllKeys();
       const request = updates.getAll();
       let cleared = false;
       request.onsuccess = () => {
+        if (!familiar(keys.result)) {
+          reject(new LocalMirrorError(mirror.name, new Error("Unknown local update key")));
+          return;
+        }
         // Keep verification and deletion in one transaction. If another tab wrote
         // during archival, include its update in a new archive before retrying.
         if (!coversUpdates(baseline, request.result)) return;
         updates.clear();
-        transaction.objectStore("custom").clear();
+        // The unversioned mirror also holds the registry. Preserve that and
+        // any metadata introduced by a newer tab.
+        const custom = transaction.objectStore("custom");
+        custom.delete("confirmed");
+        custom.delete("pending");
         cleared = true;
       };
       transaction.oncomplete = () => resolve(cleared);
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
-    if (cleared) return retired;
+    if (cleared) return;
   }
 }
 
-function retiredNames(value: unknown): string[] {
-  if (typeof value !== "string") return [];
-  const parsed: unknown = JSON.parse(value);
-  return Array.isArray(parsed)
-    ? parsed.filter((name): name is string => typeof name === "string")
-    : [];
+/** The application knows its naming scheme. A stored pointer alone must not
+ * authorise it to open or delete another account's database. */
+type OwnsInstance = (name: string) => boolean;
+function registered(
+  namespace: string,
+  active: unknown,
+  value: unknown,
+  owns?: OwnsInstance,
+): string[] {
+  try {
+    const parsed: unknown = typeof value === "string" ? JSON.parse(value) : [];
+    if (owns) {
+      const archive = (name: unknown) =>
+        typeof name === "string" &&
+        (name === `${namespace}:retired` ||
+          (name.endsWith(":retired") && owns(name.slice(0, -":retired".length))));
+      if (
+        (active !== undefined && (typeof active !== "string" || !owns(active))) ||
+        (value !== undefined && typeof value !== "string") ||
+        !Array.isArray(parsed) ||
+        !parsed.every(archive)
+      )
+        throw new Error("Unrecognised local mirror registry");
+    }
+    return Array.isArray(parsed)
+      ? parsed.filter((name): name is string => typeof name === "string")
+      : [];
+  } catch (cause) {
+    throw new LocalMirrorError(namespace, cause);
+  }
+}
+
+/** Merge registrations and switch the active instance in one transaction. An older tab must
+ * neither remove a new active pointer nor replace another tab's list of recoverable edits. */
+async function updateRegistry(
+  registry: IndexeddbPersistence,
+  change: { archive: string } | { previous: unknown; next?: string },
+  owns?: OwnsInstance,
+) {
+  const database: IDBDatabase = await registry._db;
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction("custom", "readwrite");
+    const store = tx.objectStore("custom");
+    const active = store.get("activeMirror");
+    const list = store.get("retiredMirrors");
+    let failure: unknown;
+    list.onsuccess = () => {
+      try {
+        const names = new Set(registered(registry.name, active.result, list.result, owns));
+        if ("archive" in change) names.add(change.archive);
+        else if (active.result === change.previous) {
+          if (change.next === undefined) store.delete("activeMirror");
+          else store.put(change.next, "activeMirror");
+        } else if (change.next !== undefined && change.next !== active.result) {
+          throw new Error("The active local mirror changed while opening");
+        }
+        store.put(JSON.stringify([...names]), "retiredMirrors");
+      } catch (cause) {
+        failure = cause;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(new LocalMirrorError(registry.name, failure ?? tx.error));
+  });
 }
 
 /** Close a superseded publisher first, then retain its unacknowledged edits. */
-export async function retireLocalMirror(namespace: string, name: string) {
+export async function retireLocalMirror(namespace: string, name: string, owns?: OwnsInstance) {
+  if (owns) registered(namespace, name, undefined, owns);
   await withMirror(namespace, async (registry) => {
-    const retired = retiredNames(await registry.get("retiredMirrors"));
-    const archive = await withMirror(name, retire);
-    if (archive) retired.push(archive);
-    await registry.set("retiredMirrors", JSON.stringify([...new Set(retired)]));
-    if ((await registry.get("activeMirror")) === name) await registry.del("activeMirror");
+    await withMirror(name, (mirror) => retire(mirror, registry, owns));
+    await updateRegistry(registry, { previous: name }, owns);
   });
 }
 
 /** A namespace also quarantines updates from the former, unversioned mirror. */
-export async function prepareLocalMirror(namespace: string, name: string) {
+export async function prepareLocalMirror(namespace: string, name: string, owns?: OwnsInstance) {
+  if (owns) registered(namespace, name, undefined, owns);
   await withMirror(namespace, async (registry) => {
     const previous: unknown = await registry.get("activeMirror");
     if (previous === name) return;
-    const retired = retiredNames(await registry.get("retiredMirrors"));
-    if (typeof previous === "string") {
-      const archive = await withMirror(previous, retire);
-      if (archive) retired.push(archive);
-    }
-    const legacy = await retire(registry);
-    if (legacy) retired.push(legacy);
-    await registry.set("retiredMirrors", JSON.stringify([...new Set(retired)]));
-    await registry.set("activeMirror", name);
+    if (owns) registered(namespace, previous, await registry.get("retiredMirrors"), owns);
+    if (typeof previous === "string")
+      await withMirror(previous, (mirror) => retire(mirror, registry, owns));
+    await retire(registry, registry, owns);
+    await updateRegistry(registry, { previous, next: name }, owns);
   });
 }
 
 /** Explicit deletion discards this namespace's active and retired local mirrors. */
-export async function clearLocalMirrors(namespace: string) {
+export async function clearLocalMirrors(namespace: string, owns?: OwnsInstance) {
   const names = await withMirror(namespace, async (registry) => {
     const active: unknown = await registry.get("activeMirror");
     return [
-      ...retiredNames(await registry.get("retiredMirrors")),
+      ...registered(namespace, active, await registry.get("retiredMirrors"), owns),
       ...(typeof active === "string" ? [active] : []),
     ];
   });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
@@ -50,6 +51,16 @@ export const test = base.extend({
             const reading = method === "GET" || method === "HEAD";
             if (reading && url === sessionStorage.getItem("sheets-fail-resource"))
               return new Response(null, { status: 503 });
+            const denied = sessionStorage.getItem("sheets-refused-log");
+            const list = sessionStorage.getItem("sheets-refused-list");
+            if (
+              (denied && url.startsWith(denied) && method === "PUT" && !url.endsWith("/")) ||
+              (list === url && reading)
+            ) {
+              const count = Number(sessionStorage.getItem("sheets-refusals") || 0);
+              sessionStorage.setItem("sheets-refusals", String(count + 1));
+              return new Response(null, { status: 403 });
+            }
             const response = await transport(input, init);
             const readOnly = sessionStorage.getItem("sheets-read-only");
             if (
@@ -87,6 +98,15 @@ export async function waitForEngine(page: Page, editable = true) {
   );
 }
 
+/** Capture the same page that passed the checks for a visual review of each layout. */
+export async function reviewSurface(page: Page, info: TestInfo, surface: string) {
+  if (process.env.SHEETS_REVIEW)
+    await page.screenshot({
+      path: `e2e/screenshots/sheets/${info.project.name}/${surface}.png`,
+      animations: "disabled",
+    });
+}
+
 export async function accessible(page: Page, info: TestInfo, surface: string) {
   // Univer's canvas, ribbon and sheet bar are third-party DOM we cannot fix here (main's
   // spec excluded them too), nor can we in a version's preview, which is Univer's as well.
@@ -100,6 +120,7 @@ export async function accessible(page: Page, info: TestInfo, surface: string) {
         .map((animation) => animation.finished.catch(() => undefined)),
     ),
   );
+  await reviewSurface(page, info, surface);
   const { violations } = await new AxeBuilder({ page })
     .exclude('[data-testid="univer-container"]')
     .exclude(".sht-version-grid")

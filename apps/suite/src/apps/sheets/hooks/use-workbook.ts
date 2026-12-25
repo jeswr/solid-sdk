@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -67,8 +68,11 @@ export function useWorkbook(container: string) {
           return;
         }
         const pending = pendingSaves.get(container, webId);
-        pending?.setReadOnly(opened.readOnly === true);
+        // Pause before rebinding a writer. Resume only through the session which
+        // actually obtained the new Write grant, never through an earlier sign-in.
+        if (opened.readOnly) pending?.setReadOnly(true);
         const entry = pendingSaves.acquire(service, pending?.workbook ?? opened);
+        if (!opened.readOnly) pending?.setReadOnly(false);
         if (own && webId) {
           // Keep what the pod holds, then each acknowledged save, for opening offline.
           void saveOfflineCopy(webId, opened);
@@ -197,6 +201,15 @@ export function useWorkbook(container: string) {
     retry: (force = false) => writer.current?.retry(force),
     flush: () => writer.current?.flush(),
     discard: () => writer.current?.discard(),
+    /** Capture before uploading. The writer may be replaced or receive edits meanwhile. */
+    discardAfterCopy() {
+      const edit = writer.current?.edit;
+      return () => {
+        if (writer.current?.edit !== edit) return false;
+        writer.current?.discard();
+        return true;
+      };
+    },
     retryOpen: () => setAttempt((value) => value + 1),
     /** Whether the workbook belongs to someone else. */
     shared: !own,

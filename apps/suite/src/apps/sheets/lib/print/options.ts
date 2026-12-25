@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** What somebody can choose about a print, and the paper it goes on. */
 
@@ -15,7 +16,15 @@ export const MARGINS = {
   narrow: { label: "Narrow", size: 0.25 },
   wide: { label: "Wide", size: 1 },
 } as const;
-export type MarginName = keyof typeof MARGINS;
+export type MarginName = keyof typeof MARGINS | "custom";
+export const SIDES = { top: "Top", bottom: "Bottom", left: "Left", right: "Right" } as const;
+export type MarginSide = keyof typeof SIDES;
+
+/** Millimetres. Keep the text as typed until all four sides fit the paper. */
+export function readMargin(text: string) {
+  const value = text.trim().replace(",", ".");
+  return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) ? Number(value) : Number.NaN;
+}
 
 export const MIN_SCALE = 10;
 export const MAX_SCALE = 400;
@@ -28,6 +37,7 @@ export interface PrintOptions {
   /** For `custom`. */
   percent: number;
   margins: MarginName;
+  customMargins: Record<MarginSide, string>;
   gridlines: boolean;
   repeatFrozen: boolean;
   pageNumbers: boolean;
@@ -53,6 +63,7 @@ export const defaultOptions = (locale: string | undefined): PrintOptions => ({
   scale: "normal",
   percent: 100,
   margins: "normal",
+  customMargins: { top: "19.05", bottom: "19.05", left: "19.05", right: "19.05" },
   gridlines: true,
   repeatFrozen: true,
   pageNumbers: true,

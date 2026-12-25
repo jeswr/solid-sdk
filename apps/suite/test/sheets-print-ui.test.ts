@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -157,6 +158,44 @@ it("keeps the choices for the next time, but not cells that were selected then",
   expect(labelled<HTMLSelectElement>("What to print").value).toBe("workbook");
 });
 
+it("checks the margins after a turn and remembers the last printable sizes", async () => {
+  const { open } = await workbook(5);
+  await open();
+  await choose("Margins", "custom");
+  await type("Left (mm)", "7,5");
+  await type("Top (mm)", "200");
+  expect(status()).toBe("1 page");
+  await click(labelled<HTMLInputElement>("Landscape"));
+  expect(named("Print")?.disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("top and bottom");
+  await type("Top (mm)", "");
+  expect(labelled<HTMLInputElement>("Top (mm)").getAttribute("aria-invalid")).toBe("true");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("millimetres");
+  await type("Top (mm)", "12");
+  expect(named("Print")?.disabled).toBe(false);
+  await type("Left (mm)", "290");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("left and right");
+  await click(named("Cancel") as Element);
+  await open();
+  expect(labelled<HTMLInputElement>("Top (mm)").value).toBe("12");
+  expect(labelled<HTMLInputElement>("Left (mm)").value).toBe("7,5");
+  expect(named("Print")?.disabled).toBe(false);
+});
+
+it("identifies both dimensions when the margins leave too little space", async () => {
+  const { open } = await workbook(5);
+  await open();
+  await choose("Margins", "custom");
+  await type("Left (mm)", "310");
+  await type("Bottom (mm)", "310");
+  for (const side of ["Left", "Right", "Top", "Bottom"])
+    expect(labelled<HTMLInputElement>(`${side} (mm)`).getAttribute("aria-invalid")).toBe("true");
+  expect(named("Print")?.disabled).toBe(true);
+  await type("Left (mm)", "10");
+  expect(labelled<HTMLInputElement>("Right (mm)").getAttribute("aria-invalid")).toBe("false");
+  expect(labelled<HTMLInputElement>("Top (mm)").getAttribute("aria-invalid")).toBe("true");
+});
+
 it("says which percentages it takes, and keeps to the last good one", async () => {
   const { open } = await workbook(100);
   await open();
@@ -167,6 +206,7 @@ it("says which percentages it takes, and keeps to the last good one", async () =
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "Enter a number from 10 to 400.",
   );
+  expect(named("Print")?.disabled).toBe(true);
   expect(status()).toBe("2 pages");
 });
 

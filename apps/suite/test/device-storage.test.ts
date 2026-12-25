@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
@@ -490,6 +491,77 @@ describe("database copies", () => {
     expect(await left()).toEqual([...kept].sort());
     expect(await discardCopies([alice], factory)).toBe(true);
     expect(await left()).toEqual([kept[3], kept[4]].sort());
+  });
+
+  it("keeps a workbook that uses a newer storage format", async () => {
+    const name = (id: string) =>
+      `suite.sheets.workbook:${JSON.stringify([alice.webId, `https://pod.example/sheets/${id}/`, id])}`;
+    await add(name("columns"), {
+      updates: [[1, new Uint8Array([0, 0])]],
+      custom: [["new-columns", []]],
+    });
+    await add(name("rows"), { updates: [["future", new Uint8Array([0, 0])]], custom: [] });
+    await add(name("notes"), { ...empty, notes: [[1, "Draft"]] });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({
+      spreadsheets: 3,
+    });
+    expect(await left()).toEqual(["columns", "rows", "notes"].map(name).sort());
+  });
+
+  it("keeps the workbook index with a pending copy created since the count", async () => {
+    const key = [alice.webId, "https://pod.example/sheets/work/"];
+    const index = `suite.sheets.workbook:${JSON.stringify(key)}`;
+    const instance = `suite.sheets.workbook:${JSON.stringify([...key, "next"])}`;
+    await add(index, empty);
+    await add(instance, pending);
+    vi.spyOn(factory, "databases").mockResolvedValueOnce([{ name: index }]);
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({
+      spreadsheets: 1,
+    });
+    expect(await left()).toEqual([index, instance].sort());
+  });
+
+  it("leaves the workbook together if its current copies cannot be listed", async () => {
+    const index = `suite.sheets.workbook:${JSON.stringify([alice.webId, "https://pod.example/sheets/work/"])}`;
+    await add(index, empty);
+    vi.spyOn(factory, "databases")
+      .mockResolvedValueOnce([{ name: index }])
+      .mockRejectedValueOnce(new Error("No listing"));
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ failed: true });
+    expect(await left()).toEqual([index]);
+  });
+
+  it("keeps a workbook with an edit made after the first count", async () => {
+    const name = `suite.sheets.workbook:${JSON.stringify([alice.webId, "https://pod.example/sheets/work/", "a"])}`;
+    const db = await create(name, empty);
+    const result = await settleCopies([alice], {
+      remove: true,
+      factory,
+      counted: () => {
+        const write = db.transaction("custom", "readwrite");
+        write.objectStore("custom").put(1, "pending");
+        db.close();
+      },
+    });
+    expect(await left()).toEqual([name]);
+    expect(result).toEqual({ documents: 0, spreadsheets: 1, queued: 0 });
+  });
+
+  it("defers clearing a workbook while another window holds its copy", async () => {
+    const { holdCopy } = await import("../src/apps/sheets/lib/collaboration/copy-guard");
+    const name = `suite.sheets.workbook:${JSON.stringify([alice.webId, "https://pod.example/sheets/work/"])}`;
+    await add(name, empty);
+    const release = await holdCopy(name);
+    try {
+      expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({
+        failed: true,
+      });
+      expect(await left()).toEqual([name]);
+    } finally {
+      release();
+    }
+    expect(await settleCopies([alice], { remove: true, factory })).not.toHaveProperty("failed");
+    expect(await left()).toEqual([]);
   });
 
   it("counts queued changes, and keeps the copies of an account that came back", async () => {

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
@@ -149,6 +150,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
   // The emoji used last, and the skin tone chosen for them.
   { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
+  // A named filter can contain text from a private cell. Each key is [webId, workbook, instance, sheet, id].
+  { prefix: "suite.sheets.view.v1:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   // The addresses of other people's files this person asked to open.

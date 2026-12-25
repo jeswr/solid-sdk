@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What this device keeps of other people's spreadsheets: the list of those opened, and for each
@@ -6,7 +7,8 @@
 import type { Doc } from "yjs";
 import type { SuiteAccount } from "@/shell/session/types";
 import { forgetWorkbook, openedWorkbooks } from "../opened-shared";
-import { workbookMirrorName } from "./mirror-name";
+import { holdCopy, whenCopyClosed } from "./copy-guard";
+import { knownWorkbookStores, workbookInstances, workbookMirrorName } from "./mirror-name";
 
 const NAME = /^suite\.sheets\.workbook:(\[.*\])(?::retired)?$/;
 
@@ -49,7 +51,9 @@ export async function showUnsentEdits(
     import("@jeswr/y-solid/local"),
   ]);
   const copy = new Doc();
+  let unlock: (() => void) | undefined;
   try {
+    unlock = await holdCopy(workbookMirrorName(webId, workbook));
     const mirror = await local.openLocalMirror(name, copy);
     try {
       if (!(await local.hasUnconfirmedLocalState(mirror, async () => confirmed))) return false;
@@ -63,39 +67,88 @@ export async function showUnsentEdits(
     return false;
   } finally {
     copy.destroy();
+    unlock?.();
   }
+}
+
+const inspect = async <T>(
+  name: string,
+  look: (mirror: import("@jeswr/y-solid/local").IndexeddbPersistence) => Promise<T>,
+) => {
+  const { openLocalMirror } = await import("@jeswr/y-solid/local");
+  const { Doc } = await import("yjs");
+  const doc = new Doc();
+  try {
+    const mirror = await openLocalMirror(name, doc);
+    return await look(mirror).finally(() => mirror.destroy());
+  } finally {
+    doc.destroy();
+  }
+};
+
+/**
+ * A successful copy includes only the instance and edits visible when it was started.
+ * A later edit in another tab, and pending edits in retired instances, still belong here.
+ */
+export async function clearCopiedEdits(
+  webId: string,
+  workbook: string,
+  id: string,
+  state: Uint8Array,
+) {
+  const namespace = workbookMirrorName(webId, workbook);
+  const name = workbookMirrorName(webId, workbook, id);
+  return whenCopyClosed(namespace, () =>
+    inspect(name, async (mirror) => {
+      const { coversUpdates } = await import("@jeswr/y-solid/local");
+      const db: IDBDatabase = await mirror._db;
+      return new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(["updates", "custom"], "readwrite");
+        const updates = tx.objectStore("updates");
+        const all = updates.getAll();
+        const keys = updates.getAllKeys();
+        let cleared = false;
+        keys.onsuccess = () => {
+          if (keys.result.some((key) => !Number.isSafeInteger(key) || Number(key) <= 0)) return;
+          if (!coversUpdates(state, all.result)) return;
+          updates.clear();
+          const notes = tx.objectStore("custom");
+          notes.delete("confirmed");
+          notes.delete("pending");
+          cleared = true;
+        };
+        tx.oncomplete = () => resolve(cleared);
+        tx.onabort = () => reject(tx.error);
+      });
+    }),
+  );
 }
 
 /** Remove this device's copy of a workbook, unless it holds edits that were never sent. */
 export async function clearSentCopy(webId: string, workbook: string): Promise<boolean> {
-  const { clearLocalMirrors, hasUnconfirmedLocalState, openLocalMirror } = await import(
-    "@jeswr/y-solid/local"
-  );
-  const { Doc } = await import("yjs");
-  const inspect = async <T>(
-    name: string,
-    look: (mirror: Awaited<ReturnType<typeof openLocalMirror>>) => Promise<T>,
-  ) => {
-    const doc = new Doc();
-    try {
-      const mirror = await openLocalMirror(name, doc);
-      return await look(mirror).finally(() => mirror.destroy());
-    } finally {
-      doc.destroy();
-    }
-  };
   const namespace = workbookMirrorName(webId, workbook);
-  const { active, retired, unsent } = await inspect(namespace, async (registry) => ({
-    active: await registry.get("activeMirror"),
-    // Copies of earlier incarnations are kept only for the unsent edits in them.
-    retired: String((await registry.get("retiredMirrors")) ?? "[]") !== "[]",
-    unsent: await hasUnconfirmedLocalState(registry),
-  }));
-  if (retired || unsent) return false;
-  if (typeof active === "string" && (await inspect(active, (it) => hasUnconfirmedLocalState(it))))
-    return false;
-  await clearLocalMirrors(namespace);
-  return true;
+  return whenCopyClosed(namespace, async () => {
+    const { clearLocalMirrors, hasUnconfirmedLocalState } = await import("@jeswr/y-solid/local");
+    const owns = workbookInstances(webId, workbook);
+    const keep = async (mirror: import("@jeswr/y-solid/local").IndexeddbPersistence) =>
+      !(await knownWorkbookStores(await mirror._db)) ||
+      !!(await mirror.get("pending")) ||
+      (await hasUnconfirmedLocalState(mirror));
+    const { active, retired, unsent } = await inspect(namespace, async (registry) => ({
+      active: await registry.get("activeMirror"),
+      // Copies of earlier incarnations are kept only for the unsent edits in them.
+      retired: String((await registry.get("retiredMirrors")) ?? "[]") !== "[]",
+      unsent: await keep(registry),
+    }));
+    if (retired || unsent) return false;
+    if (
+      active !== undefined &&
+      (typeof active !== "string" || !owns(active) || (await inspect(active, keep)))
+    )
+      return false;
+    await clearLocalMirrors(namespace, owns);
+    return true;
+  });
 }
 
 /**

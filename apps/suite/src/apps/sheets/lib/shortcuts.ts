@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The keys that work in a spreadsheet: ours, which `run`, and the engine's own, listed so that
@@ -258,6 +259,16 @@ export function pressed(keys: string, event: KeyPress, mac: boolean): boolean {
     return false;
   if (event.key.toLowerCase() === (key === "Space" ? " " : key.toLowerCase())) return true;
   if (alt) return mac && (event.key === OPTION[key] || event.code === `Key${key}`);
+  // A non-Latin layout can have no key for the letter in a shortcut.
+  // Never make this fallback for AltGr or for a different Latin character.
+  if (/^\p{L}$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key)) {
+    const punctuation: Record<string, string> = {
+      "/": "Slash",
+      ";": "Semicolon",
+      "\\": "Backslash",
+    };
+    return event.code === (punctuation[key] ?? `Key${key}`);
+  }
   if (!event.shiftKey || /^\p{L}$/u.test(event.key)) return false;
   return event.code === (key === ";" ? "Semicolon" : `Digit${key}`);
 }

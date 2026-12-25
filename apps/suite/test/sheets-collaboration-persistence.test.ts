@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // @vitest-environment jsdom
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
@@ -16,6 +17,7 @@ import {
   workbookMirrorName,
 } from "../src/apps/sheets/lib/collaboration/persistence";
 import { type Snapshot, WorkbookPartialSaveError } from "../src/apps/sheets/lib/contract";
+import { SheetStorageError } from "../src/apps/sheets/lib/model";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { settleCopies } from "../src/lib/session/device-databases";
 import { closeOpenCopies } from "../src/lib/session/open-copies";
@@ -777,6 +779,11 @@ it("opens from the readable updates and warns when a log member is corrupt, over
   await runtime.open(snapshot);
   expect(JSON.stringify(sheetStates(runtime.doc).toJSON())).toContain("Seed");
   expect(runtime.skippedUpdates).toBe(4);
+  // Each blocked resource counts once for this open workbook, even if a later
+  // sync has to retry another resource on the same list.
+  await runtime.sync();
+  await runtime.sync();
+  expect(runtime.skippedUpdates).toBe(4);
   // A skipped member is not an append failure, so saves are not blocked or repaired.
   edit(runtime, "After warning");
   await runtime.flush();
@@ -1267,5 +1274,340 @@ it("says what the log held when only part of a spreadsheet could be saved", asyn
   } finally {
     h.setHook(() => undefined);
     await runtime.destroy().catch(() => {});
+  }
+});
+
+it("stops writing a refused log and keeps the edits for a copy", async () => {
+  const t = transport();
+  let writes = 0;
+  const refused = new SolidStoreError("Write refused", {
+    operation: "appendUpdate",
+    reason: "status",
+    url: container,
+    status: 403,
+  });
+  class Refusing extends t.FakeStore {
+    override async appendUpdate(_update: Uint8Array): Promise<{ url: string }> {
+      writes++;
+      throw refused;
+    }
+  }
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, new Refusing());
+  await runtime.open(snapshot);
+  edit(runtime, "Keep this edit");
+  await expect(runtime.flush()).rejects.toBe(refused);
+  edit(runtime, "Keep the latest edit");
+  await expect(runtime.sync()).rejects.toBe(refused);
+  await expect(runtime.flush()).rejects.toBe(refused);
+  expect(JSON.stringify(runtime.doc.toJSON())).toContain("Keep the latest edit");
+  await expect(runtime.destroy()).rejects.toBe(refused);
+  expect(writes).toBe(1);
+});
+
+it("reads the snapshot alone after the log refuses a viewer", async () => {
+  const t = transport();
+  let reads = 0;
+  class Private extends t.FakeStore {
+    override async listUpdateUrls(): Promise<string[]> {
+      reads++;
+      throw new SolidStoreError("Private log", {
+        operation: "list",
+        reason: "status",
+        url: container,
+        status: 403,
+      });
+    }
+  }
+  const runtime = new WorkbookCollaboration(container, t.fetch, true, new Private());
+  await runtime.open(snapshot);
+  await runtime.sync();
+  await runtime.sync();
+  await runtime.destroy();
+  expect(reads).toBe(1);
+});
+
+it("stops background checks and writes after the workbook refuses access", async () => {
+  const t = transport();
+  let allowed = true;
+  const denied = new SheetStorageError(403, null);
+  const currency = vi.fn(async () => {
+    if (!allowed) throw denied;
+    return "current" as const;
+  });
+  const store = new t.FakeStore();
+  const runtime = new WorkbookCollaboration(container, t.fetch, false, store, undefined, {
+    workbook: `${POD}sheets/shared/`,
+    currency,
+  });
+  await runtime.open(snapshot);
+  const notice = vi.fn();
+  const off = runtime.onRefused(notice);
+  currency.mockClear();
+  allowed = false;
+  const list = vi.spyOn(store, "listUpdateUrls");
+  await expect(runtime.sync()).rejects.toBe(denied);
+  edit(runtime, "Keep on this device");
+  await expect(runtime.sync()).rejects.toBe(denied);
+  await expect(runtime.flush()).rejects.toBe(denied);
+  await expect(runtime.destroy()).rejects.toBe(denied);
+  expect(list).not.toHaveBeenCalled();
+  expect(currency).toHaveBeenCalledTimes(1);
+  expect(store.writes).toBe(0);
+  expect(notice).toHaveBeenCalledOnce();
+  off();
+});
+
+it("stops both writes racing a refusal and only resumes on restored Write", async () => {
+  const t = transport();
+  const denied = new SheetStorageError(403, null);
+  const store = new t.FakeStore();
+  let allowed = true;
+  const currency = vi.fn(async () => {
+    if (!allowed) throw denied;
+    return "current" as const;
+  });
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, undefined, {
+    workbook: container,
+    currency,
+  });
+  await log.open(snapshot);
+  const notify = vi.fn();
+  const watch = vi.fn(() => vi.fn());
+  log.onRefused(notify);
+  log.watch(watch);
+  await log.sync();
+  log.resumeWriting();
+  expect(watch).toHaveBeenCalledTimes(1);
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 60000);
+  allowed = false;
+  const value = Y.encodeStateAsUpdate(log.doc);
+  const writes = await Promise.allSettled([store.appendUpdate(value), store.appendUpdate(value)]);
+  expect(writes).toEqual([
+    { status: "rejected", reason: denied },
+    { status: "rejected", reason: denied },
+  ]);
+  expect(store.writes).toBe(0);
+  expect(notify).toHaveBeenCalledOnce();
+  allowed = true;
+  log.resumeWriting();
+  expect(watch).toHaveBeenCalledTimes(2);
+  await log.sync();
+  edit(log, "After access returned");
+  await log.flush();
+  expect(store.writes).toBe(1);
+  await log.destroy();
+  log.resumeWriting();
+  expect(watch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  "preparing storage",
+  "checking the mirror",
+])("checks the opening state before confirming a concurrent edit while %s", async (stage) => {
+  const local = await import("@jeswr/y-solid/local");
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const t = transport();
+  const store = new t.FakeStore();
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+  const inspect = local.hasUnconfirmedLocalState;
+  let injected = false;
+  const check = vi
+    .spyOn(local, "hasUnconfirmedLocalState")
+    .mockImplementation(async (mirror, load, known) => {
+      if (injected || (stage === "checking the mirror") !== !!load)
+        return inspect(mirror, load, known);
+      injected = true;
+      if (stage === "checking the mirror") expect(known).toBeDefined();
+      expect(await load?.()).toEqual(known);
+      edit(log, "While checking local storage");
+      return false;
+    });
+  try {
+    await log.open(snapshot);
+    expect(check).toHaveBeenCalled();
+    expect(injected).toBe(true);
+    expect(store.writes).toBeGreaterThan(0);
+    expect(JSON.stringify(log.doc.toJSON())).toContain("While checking local storage");
+  } finally {
+    check.mockRestore();
+    await log.destroy();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("confirms an edit recovered from the device only after the log accepts it", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const local = await import("@jeswr/y-solid/local");
+  const name = workbookMirrorName(WEBID, new URL("../", container).href, "book");
+  const t = transport();
+  const store = new t.FakeStore();
+  const doc = new Y.Doc();
+  try {
+    // A local edit whose predecessor has not arrived yet raises no update event.
+    const source = new Y.Doc();
+    source.getText("pending").insert(0, "First. ");
+    const first = Y.encodeStateAsUpdate(source);
+    const vector = Y.encodeStateVector(source);
+    source.getText("pending").insert(7, "Saved only here");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(source, vector));
+    source.destroy();
+    expect(doc.store.pendingStructs).not.toBeNull();
+    await (await local.openLocalMirror(name, doc)).destroy();
+    const log = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+    const inspect = local.hasUnconfirmedLocalState;
+    store.failWrite = true;
+    await expect(log.open(snapshot)).rejects.toThrow("Offline");
+    expect(store.writes).toBe(0);
+    const again = await local.openLocalMirror(name, doc);
+    try {
+      expect(await inspect(again)).toBe(true);
+    } finally {
+      await again.destroy();
+    }
+    const recovered = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+    try {
+      await recovered.open(snapshot);
+      expect(store.writes).toBe(1);
+      Y.applyUpdate(recovered.doc, first, recovered.provider);
+      expect(recovered.doc.getText("pending").toString()).toBe("First. Saved only here");
+    } finally {
+      await recovered.destroy();
+    }
+  } finally {
+    doc.destroy();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  "reading",
+  "preparing",
+  "hydrating",
+  "checking local edits",
+])("keeps a spreadsheet closed after sign-out while %s", async (stage) => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  const local = await import("@jeswr/y-solid/local");
+  const { whenCopyClosed } = await import("../src/apps/sheets/lib/collaboration/copy-guard");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const t = transport();
+  const store = new t.FakeStore();
+  const ready = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const pause = async () => {
+    ready.resolve();
+    await resume.promise;
+  };
+  const list = store.listUpdateUrls.bind(store);
+  const prepare = local.prepareLocalMirror;
+  const hydrate = local.openLocalMirrorWithState;
+  const inspect = local.hasUnconfirmedLocalState;
+  if (stage === "checking local edits")
+    vi.spyOn(local, "hasUnconfirmedLocalState").mockImplementation(async (...args) => {
+      if (!args[1]) return inspect(...args);
+      await pause();
+      return true;
+    });
+  if (stage === "reading")
+    vi.spyOn(store, "listUpdateUrls").mockImplementationOnce(async () => {
+      await pause();
+      return list();
+    });
+  if (stage === "preparing")
+    vi.spyOn(local, "prepareLocalMirror").mockImplementationOnce(async (...args) => {
+      await pause();
+      return prepare(...args);
+    });
+  if (stage === "hydrating")
+    vi.spyOn(local, "openLocalMirrorWithState").mockImplementationOnce(async (...args) => {
+      const opened = await hydrate(...args);
+      await pause();
+      return opened;
+    });
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+  const name = workbookMirrorName(WEBID, new URL("../", container).href);
+  try {
+    const opening = log.open(snapshot);
+    await ready.promise;
+    const closing = closeOpenCopies(WEBID);
+    resume.resolve();
+    await expect(opening).rejects.toThrow("Spreadsheet closed");
+    await closing;
+    expect(await whenCopyClosed(name, async () => true)).toBe(true);
+    if (stage === "reading") {
+      expect(t.updates.size).toBe(0);
+      expect(await indexedDB.databases()).toEqual([]);
+    }
+    expect(store.writes).toBe(0);
+    expect(log.doc.isDestroyed).toBe(true);
+  } finally {
+    resume.resolve();
+    await log.destroy();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the online spreadsheet available when Web Locks are denied", async () => {
+  const { IDBFactory } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async () => {
+        throw new Error("Storage denied");
+      },
+    },
+  });
+  const t = transport();
+  const store = new t.FakeStore();
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+  try {
+    await log.open(snapshot);
+    expect(log.localMirrorUnavailable).toBe(true);
+    edit(log, "On the pod");
+    await log.flush();
+    expect(store.writes).toBeGreaterThan(0);
+  } finally {
+    await log.destroy();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a dirty grid connected to its local copy during cleanup", async () => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  const { whenCopyClosed } = await import("../src/apps/sheets/lib/collaboration/copy-guard");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const t = transport();
+  const store = new t.FakeStore();
+  const log = new WorkbookCollaboration(container, t.fetch, false, store, WEBID);
+  try {
+    await log.open(snapshot);
+    const name = workbookMirrorName(WEBID, new URL("../", container).href);
+    edit(log, "Work in progress");
+    expect(await whenCopyClosed(name, async () => true, true)).toBe(false);
+    expect(log.localMirrorUnavailable).toBe(false);
+    await log.flush();
+    expect(await whenCopyClosed(name, async () => true, true)).toBe(true);
+    expect(log.localMirrorUnavailable).toBe(true);
+  } finally {
+    await log.destroy();
+    vi.unstubAllGlobals();
   }
 });

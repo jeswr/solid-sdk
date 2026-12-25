@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore } from "@jeswr/fetch-rdf";
@@ -57,6 +58,8 @@ export interface ReceivedAnswers {
   answers: Answer[];
   /** Documents that hold no answer to this form that can be read. */
   unreadable: string[];
+  /** A previously listed answer disappeared during this read. Exports can ask for a retry. */
+  vanished?: boolean;
   /** Which part of everything received this is, newest first, starting at 0. */
   page: number;
   pages: number;
@@ -462,6 +465,7 @@ export function createFormsStore(options: {
       const possible = listed.filter((entry) => !tooLarge(entry));
       const pages = Math.max(1, Math.ceil(possible.length / ANSWERS_PER_PAGE));
       const page = Math.min(asked, pages - 1);
+      let vanished = false;
       const found = new Map<string, Answer>();
       const results = await mapConcurrent(
         possible.slice(page * ANSWERS_PER_PAGE, (page + 1) * ANSWERS_PER_PAGE),
@@ -496,7 +500,8 @@ export function createFormsStore(options: {
             const server = error instanceof StorageError && error.code === "server";
             if (interrupted(error) && !server) throw error;
             // Deleted from another tab while the list was being read.
-            if (!missing(error)) unreadable.push(url);
+            if (missing(error)) vanished = true;
+            else unreadable.push(url);
             return undefined;
           }
         },
@@ -513,6 +518,7 @@ export function createFormsStore(options: {
       }
       return {
         answers: [...found.values()],
+        ...(vanished ? { vanished: true } : {}),
         unreadable,
         page,
         pages,

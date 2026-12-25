@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
 .sht-state {
@@ -169,8 +170,16 @@
 .sht-back:hover {
   background: var(--surface-2);
 }
+.sht-title-icon {
+  display: inline-flex;
+  flex: none;
+}
+.sht-star[aria-pressed="true"] {
+  color: var(--app-sheets);
+}
 .sht-title {
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 35rem;
   min-width: 0;
 }
 .sht-title .suite-label,
@@ -222,6 +231,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sht-save-age {
+  margin-inline-end: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 .sht-actions {
   flex-shrink: 0;
   display: flex;
@@ -238,8 +253,25 @@
 .sht-editor [data-u-comp="status-bar-statistic-picker"] {
   color: var(--foreground);
 }
+.sht-editor > nav[aria-label="Spreadsheet menus"] {
+  flex: none;
+  padding-inline: var(--space-2);
+  background: var(--surface);
+}
 .sht-menubar button {
   font-weight: 400;
+  min-height: 32px;
+  padding-inline: var(--space-2);
+}
+@media (min-width: 640px) {
+  .sht-title .suite-editable,
+  .sht-title .suite-input {
+    height: 36px;
+  }
+  .sht-save {
+    max-width: min(26vw, 26rem);
+    font-size: var(--text-sm);
+  }
 }
 .sht-comment-buttons button {
   position: relative;
@@ -438,6 +470,9 @@
   }
   .sht-context {
     gap: 0;
+  }
+  .sht-title {
+    flex: 1;
   }
   /* "Untitled spreadsheet" just fits. */
   .sht-title .suite-editable {
@@ -901,6 +936,26 @@
   align-items: center;
   gap: var(--space-2);
 }
+.sht-data-options .sht-sort-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-data-options .sht-sort-key legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.sht-data-options .sht-sort-key select {
+  width: 100%;
+  min-width: 0;
+}
+.sht-data-options .sht-sort-key select:last-child {
+  grid-column: 1 / -1;
+}
 .sht-data-options .sht-sort-note {
   margin: 0;
   color: var(--ink-muted, inherit);
@@ -908,3 +963,211 @@
 }
 
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+
+/* A filter view belongs to the person looking at this grid. */
+.sht-view-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--foreground);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.sht-view-bar > svg {
+  flex: none;
+  color: var(--primary);
+}
+.sht-view-bar [role="status"] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.sht-view-bar strong,
+.sht-view-bar span > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-view-bar span > span {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.sht-view-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(90dvh, 48rem);
+  max-width: min(34rem, calc(100vw - 2rem));
+}
+.sht-view-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.sht-view-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sht-view-form :is(label, fieldset) {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--foreground);
+}
+.sht-view-form :is(input[type="text"], select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+}
+.sht-view-form :is(input[type="text"], select)[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.sht-view-form input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+.sht-view-form :is(.sht-view-range, .sht-view-pick),
+.sht-view-form fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+.sht-view-form label.sht-view-check {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form fieldset {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.sht-view-form legend {
+  padding-inline: var(--space-1);
+  font-weight: 600;
+}
+.sht-view-form fieldset input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form fieldset:has(.sht-view-remove) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.sht-view-form fieldset:has(.sht-view-remove) input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form .sht-view-remove {
+  grid-row: 1;
+  grid-column: 3;
+}
+.sht-view-form footer,
+.sht-view-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form footer {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+  justify-content: space-between;
+}
+.sht-view-form p {
+  margin: 0;
+  color: var(--foreground-muted);
+}
+.sht-view-form [role="alert"] {
+  color: var(--destructive);
+}
+.sht-view-confirm {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.sht-view-confirm span {
+  flex: 1 1 12rem;
+}
+@media (max-width: 639px) {
+  .sht-view-bar [role="status"] {
+    display: grid;
+    gap: 0;
+    font-size: var(--text-xs);
+  }
+  .sht-view-form .sht-view-range {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .sht-view-form fieldset,
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sht-view-form fieldset select:nth-of-type(2) {
+    grid-column: 1 / -1;
+  }
+  .sht-view-form .sht-view-remove {
+    grid-column: 2;
+  }
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .sht-view-bar button,
+  .sht-view-form :is(select, input[type="text"], button, label.sht-view-check) {
+    min-height: 44px;
+  }
+  .sht-view-form :is(select, input[type="text"]) {
+    font-size: 16px;
+  }
+}
+
+.sht-form-answers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sht-form-answers p {
+  margin: 0;
+}
+.sht-form-answers .sht-review-form {
+  justify-self: start;
+  padding-inline: 0;
+  text-decoration: underline;
+  white-space: normal;
+}
+.sht-form-answers label,
+.sht-form-summary {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.sht-form-answers select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--space-2);
+  font-size: 1rem;
+}
+.sht-form-summary {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}

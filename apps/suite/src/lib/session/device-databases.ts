@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
@@ -9,6 +10,11 @@ import {
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
+import { whenCopyClosed } from "@/apps/sheets/lib/collaboration/copy-guard";
+import {
+  knownWorkbookStores,
+  workbookMirrorName,
+} from "@/apps/sheets/lib/collaboration/mirror-name";
 import type { DeviceAccount } from "./device-storage";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
@@ -180,6 +186,8 @@ async function inspect(
 ): Promise<{ unsaved: boolean; promoted?: string }> {
   try {
     const { updates, pending, confirmed, promoted } = await opened(factory, name, async (db) => {
+      if (name.startsWith("suite.sheets.workbook:") && !(await knownWorkbookStores(db)))
+        return { updates: [], pending: true };
       const stores = ["updates", "custom"].filter((store) => db.objectStoreNames.contains(store));
       if (!stores.length) return { updates: [] };
       const transaction = db.transaction(stores, "readonly");
@@ -318,7 +326,7 @@ export async function settleCopies(
   }
   // A draft and the document it became are one piece of work.
   const unsaved = { document: new Set<string>(), spreadsheet: new Set<string>() };
-  const saved: { entry: DatabaseEntry; names: string[] }[] = [];
+  const saved: { entry: DatabaseEntry; of: Named; names: string[] }[] = [];
   await Promise.all(
     [...groups.values()].map(async ({ entry, of, names }) => {
       if (entry.holds === "queue") {
@@ -339,7 +347,7 @@ export async function settleCopies(
           return;
         }
       }
-      saved.push({ entry, names });
+      saved.push({ entry, of, names });
     }),
   );
   result.documents = unsaved.document.size;
@@ -347,8 +355,41 @@ export async function settleCopies(
   counted?.({ ...result });
   if (!remove) return result;
   await Promise.all(
-    saved.map(async ({ entry, names }) => {
+    saved.map(async ({ entry, of, names }) => {
       if (wanted() || ((entry.holds === "queue" || entry.holds === "uploads") && !queues)) return;
+      if (entry.holds === "spreadsheet" && entry.as === "edits" && of.webId) {
+        // The first count may precede a change or a whole visit in another tab.
+        // Cover every instance of the workbook with the editor's own lock.
+        const removed = await whenCopyClosed(
+          workbookMirrorName(of.webId, of.item),
+          async () => {
+            // A replacement or an archive can have appeared after the count.
+            // Keep its registry with it even when all the older copies look clean.
+            const current = (await factory.databases()).flatMap(({ name }) => {
+              if (!name) return [];
+              const copy = named(name);
+              return copy &&
+                copy.entry === entry &&
+                copy.of.webId === of.webId &&
+                copy.of.item === of.item
+                ? [name]
+                : [];
+            });
+            const copies = await Promise.all(current.map((name) => inspect(factory, name)));
+            if (copies.some((copy) => copy.unsaved)) {
+              result.spreadsheets++;
+              return true;
+            }
+            if (wanted()) return true;
+            return (await Promise.all(current.map((name) => deleteDatabase(name, factory)))).every(
+              Boolean,
+            );
+          },
+          true,
+        ).catch(() => false);
+        if (!removed) result.failed = true;
+        return;
+      }
       const deleted = await Promise.all(
         names.map((name) =>
           entry.holds === "queue" ? deleteEmptyQueue(factory, name) : deleteDatabase(name, factory),

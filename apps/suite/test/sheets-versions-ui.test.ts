@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MountEngine, SheetEngine, Snapshot } from "../src/apps/sheets/lib/contract";
@@ -186,6 +187,11 @@ it("discards stale preview responses and displays load, list and copy failures",
   f.props.copy.mockRejectedValueOnce(new Error("No space"));
   await click(button("Make a copy"));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("still available");
+  const { PrivateContainerError } = await import("../src/lib/private-container-error");
+  const access = new PrivateContainerError("Sheets");
+  f.props.copy.mockRejectedValueOnce(access);
+  await click(button("Make a copy"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(access.message);
   await ui.unmount();
   f.history.list.mockRejectedValueOnce(new Error("Forbidden"));
   await mount(h(SheetVersionHistory, f.props));

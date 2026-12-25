@@ -63,9 +63,12 @@ Links (`extras.ts`) must pass the suite's `validLink`; others are never made cli
 a number or a formula, or to a place in the workbook, is left out and the cell kept. Each line of a
 cell's text gets the link. At most 5,000 defined names are read.
 
-Charts (`charts.ts`) of the kinds this app draws (column, bar, line, pie, scatter) are kept when
+Charts (`charts.ts`) of the kinds this app draws (column, bar, line, area, columns with one line, pie, scatter) are kept when
 their names, labels and values form one rectangle that this app reads the same way; otherwise they
-are left out rather than drawn wrongly. Stacked columns and bars stay stacked.
+are left out rather than drawn wrongly. Stacked columns, bars and areas stay stacked.
+Straight trend lines on line and scatter charts are kept when every series has one; other trend lines
+are left out and listed. Columns with a line must have the line's cells last. A second scale, or
+stacked columns, in such a chart is dropped and listed.
 Doughnuts become pies, 100% stacks show amounts and stacked lines start from zero, and each is
 listed for the person. At most 100 charts are read.
 A chart is written where it lies, or beside its data if it was never placed.

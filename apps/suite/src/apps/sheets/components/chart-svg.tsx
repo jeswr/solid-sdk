@@ -96,8 +96,10 @@ export function ChartSvg({ spec, values }: { spec: ChartSpec; values: unknown[][
               data-mark={i}
               d={mark.d}
               fill={mark.fill ? mark.colour : "none"}
-              stroke={mark.colour}
+              fillOpacity={mark.opacity}
+              stroke={mark.opacity === undefined ? mark.colour : "none"}
               strokeWidth={2}
+              strokeDasharray={mark.dashed && "7 5"}
             />
           );
         })}

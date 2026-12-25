@@ -120,8 +120,9 @@ address would tell its owner when the answer is read. The time is the storage's 
 match. Answers stay readable after a question's choices or limits change (`readingModel`).
 
 "New" counts compare with the newest answer seen on this device (`lib/seen.ts`, removed at
-sign-out), because reading never writes to the storage. "Open in Sheets" makes a copy of the answers
-as they are now (`state/answers-workbook.ts`); later answers are not added to it.
+sign-out), because reading never writes to the storage. "Open in Sheets" copies this page of answers
+into a new spreadsheet. In Sheets, Data → Refresh form answers can add a new tab with the latest
+answers from all pages. Earlier sheets stay as they were.
 
 ## Editing
 

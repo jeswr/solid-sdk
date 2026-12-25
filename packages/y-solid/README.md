@@ -225,6 +225,11 @@ mirrors are read into isolated documents; only unconfirmed state is retained und
 `<old-name>:retired`. It is never merged into the replacement. Call
 `clearLocalMirrors(namespace)` after closing publishers when the user deletes the
 resource. These helpers require IndexedDB and propagate storage failures.
+Pass an instance-name predicate as the final argument to `prepareLocalMirror`,
+`retireLocalMirror` and `clearLocalMirrors` when a namespace has its own naming scheme.
+It should accept only the exact instance names for the same account and resource.
+The helpers check the registry before following a stored name or deleting any database,
+including the original instance behind each retired copy.
 
 Use `openLocalMirror(name, doc)` to check database access and validate persisted
 updates before attaching the provider. This contains initialization rejections
@@ -235,9 +240,18 @@ provider and rejects with `LocalMirrorError` (including the mirror name and caus
 An app can then continue online and tell the user that offline edits will not be
 kept on the device. `retireLocalMirror(namespace, instanceName)` archives only
 unconfirmed state after a superseded publisher has closed; the archive stays in
-the namespace registry for later explicit deletion.
+the namespace registry for later explicit deletion. The archive and its registration commit
+before the source is cleared. Concurrent registrations merge in one IndexedDB transaction.
+Switching the active instance checks the previous pointer again in that transaction. A
+competing switch leaves the newer pointer in place and asks the caller to reopen.
 
-`openLocalMirror(name, doc, state)` takes what `encodeStateAsUpdate(doc)` returns, if the caller
-has it, and then reads a long document two times fewer. Each opening of a mirror adds the whole
-document to it; `openLocalMirror` folds those copies into one once they hold more than 1 MiB and
-four times the document.
+`openLocalMirrorWithState(name, doc)` returns the mirror and the encoded state captured before
+opening. This lets a caller compare against the pod's state without encoding a long document
+again. The older third argument of `openLocalMirror(name, doc, state)` still requests this
+optimisation. Both paths take their bytes from the document itself.
+
+Each opening adds the whole document to the mirror. Before replay, a copy fully covered by the
+current state can be folded into one record. Larger copies (over 1 MiB and four times the
+document) can also be folded after replay. Both check the original records again in the same
+transaction as the swap. A concurrent rewrite cancels the fold, later appends survive, and
+stores with unknown update keys stay untouched. Retirement keeps unrelated metadata.
