@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // An inbox other people can add to, made only when asked for and private to its owner.
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { NS } from "@jeswr/suite-vocab";
 import { afterEach, expect, it, vi } from "vitest";
+import { normaliseField } from "../src/apps/home/lib/forms/field-types";
+import { saveFormEdits } from "../src/apps/home/lib/forms/write";
+import { subjectOf } from "../src/apps/home/lib/model/rdf";
 import { openPodClient } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { canHaveInbox, onInboxChange } from "../src/lib/shared/inbox-change";
@@ -114,6 +119,128 @@ it.each([
   await turnOffInbox(session);
   await setUpInbox(session);
   expect((await notice(world.bob)).status).toBe(201);
+});
+
+const storageField = normaliseField({
+  label: "Storage",
+  predicate: `${NS.PIM}storage`,
+  kind: "url",
+  mode: "iri",
+});
+async function profileStorage(world: Awaited<ReturnType<typeof person>>, at?: string) {
+  const response = await world.pod.fetch(PROFILE);
+  const dataset = await parseRdf(await response.text(), "text/turtle", { baseIRI: PROFILE });
+  if (at) {
+    const result = await saveFormEdits(
+      PROFILE,
+      dataset,
+      ALICE,
+      [storageField],
+      { [storageField.id]: at },
+      {
+        fetchImpl: world.session.fetch,
+        etag: response.headers.get("etag"),
+      },
+    );
+    expect(result.ok).toBe(true);
+  }
+  return subjectOf(dataset, ALICE).iris(storageField.predicate);
+}
+
+it.each([
+  "WAC",
+  "ACP",
+])("lists the storage on request, including when notices are already on (%s)", async (system) => {
+  for (const existing of [false, true]) {
+    const world = await person();
+    vi.stubGlobal("fetch", world.stranger);
+    const session =
+      system === "ACP"
+        ? ({
+            ...world.session,
+            fetch: overAcp(world.session.fetch),
+            publicFetch: overAcp(world.stranger),
+          } as PodSession)
+        : world.session;
+    if (existing) {
+      await setUpInbox(session);
+      expect(await inboxState(session)).toBe("on");
+    }
+    expect(await profileStorage(world)).toEqual([]);
+    expect(await inboxState(session, "requests")).toBe("off");
+    await setUpInbox(session, "requests");
+    expect(await profileStorage(world)).toEqual([ROOT]);
+    expect(await named(world)).toEqual({ inbox: [INBOX], size: 4 });
+    expect(await inboxState(session, "requests")).toBe("on");
+    expect((await notice(world.stranger)).status).toBe(201);
+    for (const who of [world.stranger, world.bob]) {
+      expect((await who(INBOX)).ok).toBe(false);
+      expect((await who(`${INBOX}hello.ttl`)).ok).toBe(false);
+    }
+    await turnOffInbox(session);
+    expect(await profileStorage(world)).toEqual([ROOT]);
+    expect((await notice(world.stranger)).ok).toBe(false);
+  }
+});
+
+it("does not replace an address that points to another storage", async () => {
+  const world = await person();
+  const other = "https://other.example/pod/";
+  await profileStorage(world, other);
+  await expect(setUpInbox(world.session, "requests")).rejects.toMatchObject({ problem: "profile" });
+  expect(await profileStorage(world)).toEqual([other]);
+  expect(world.pod.has(INBOX)).toBe(false);
+});
+
+it.each(["WAC", "ACP"])("only checks and removes its own new notice (%s)", async (system) => {
+  for (const kind of ["old", "unknown", "neighbour"]) {
+    const world = await person();
+    vi.stubGlobal("fetch", world.stranger);
+    const send = system === "ACP" ? overAcp(world.session.fetch) : world.session.fetch;
+    const removed: string[] = [];
+    const session = {
+      ...world.session,
+      fetch: async (input, init) => {
+        if (init?.method === "DELETE") removed.push(String(input));
+        return send(input, init);
+      },
+      publicFetch: async (_, init) => {
+        if (init?.method !== "POST") return new Response(null, { status: 403 });
+        const slug = new Headers(init.headers).get("slug") as string;
+        return new Response(null, {
+          status: kind === "old" ? 200 : 201,
+          headers: kind === "unknown" ? {} : { location: kind === "old" ? slug : "letter.ttl" },
+        });
+      },
+    } as PodSession;
+    await expect(setUpInbox(session, "requests")).rejects.toMatchObject({ problem: "not-private" });
+    expect(removed).toEqual([]);
+    expect(await profileStorage(world)).toEqual([]);
+    expect((await notice(world.stranger)).ok).toBe(false);
+  }
+});
+
+it.each([
+  "?redirect=folder/",
+  "#part/",
+  "%2e%2e/",
+  "%2f/",
+])("refuses inbox aliases like %s", async (suffix) => {
+  const world = await person();
+  const response = await world.pod.fetch(PROFILE);
+  const dataset = await parseRdf(await response.text(), "text/turtle", { baseIRI: PROFILE });
+  const field = normaliseField({ ...storageField, predicate: `${NS.LDP}inbox` });
+  const saved = await saveFormEdits(
+    PROFILE,
+    dataset,
+    ALICE,
+    [field],
+    { [field.id]: `${ROOT}${suffix}` },
+    { fetchImpl: world.session.fetch, etag: response.headers.get("etag") },
+  );
+  expect(saved.ok).toBe(true);
+  await expect(setUpInbox(world.session, "requests")).rejects.toMatchObject({ problem: "other" });
+  expect(await profileStorage(world)).toEqual([]);
 });
 
 it("leaves the other apps knowing that the pod uses ACP", async () => {
@@ -277,6 +404,16 @@ it("closes a new folder that would have inherited other people's access", async 
 });
 
 it.each([
+  [
+    "cannot confirm that the notice is private",
+    async (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Response(null, {
+            status: 201,
+            headers: { location: new Headers(init.headers).get("slug") as string },
+          })
+        : new Response(null, { status: String(input) === INBOX ? 401 : 500 }),
+  ],
   ["shows notices to strangers", async () => new Response("")],
   ["refuses strangers", async () => new Response(null, { status: 401 })],
   [
