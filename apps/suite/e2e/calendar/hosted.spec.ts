@@ -26,7 +26,10 @@ const leaveSidebar = async (page: Page) => {
 /** The demo gets its events when Events is first opened, as an account that uses it has. */
 async function useEvents(page: Page) {
   await page.goto("/events");
-  await expect(page.getByRole("article", { name: DRINKS, exact: true })).toBeVisible();
+  // All the sample events are written first, which takes a busy machine a while.
+  await expect(page.getByRole("article", { name: DRINKS, exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
 }
 
 test("an event the person hosts is in their calendar by itself", async ({ page }, info) => {

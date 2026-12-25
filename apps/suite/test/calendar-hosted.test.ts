@@ -349,5 +349,5 @@ it("keeps the colour chosen for hosted events with the account's settings", () =
   // Only a colour of the palette, or a plain one, reaches the screen.
   expect(PALETTE).toContain(hostedLayer(DEMO_ROOT, "url(https://x.example)").colour);
   expect(withAccountPart(prefs, {}, 1).hostedColour).toBeUndefined();
-  expect(withAccountPart(prefs, { hostedColour: "#123456" }, 1).hostedColour).toBe("#123456");
+  expect(withAccountPart(prefs, { hostedColour: colour }, 1).hostedColour).toBe(colour);
 });
