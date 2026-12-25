@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, Input, Label } from "@jeswr/suite-ui";
 import { Image as Picture, ScanLine, X } from "lucide-react";
@@ -9,6 +10,7 @@ import {
   CODE_RULES,
   type CodeKind,
   codeOfNumber,
+  codeProblem,
   formatCode,
   parseCode,
   plainNumber,
@@ -54,6 +56,8 @@ export function CodeField({
 }) {
   const prefix = useId();
   const parsed = parseCode(code);
+  // A valid check digit is a suggestion, never a reason to replace a printed or scanned code.
+  const ean = fromNumber && !code ? parseCode(codeOfNumber("ean", number)) : undefined;
   const [camera, setCamera] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -216,11 +220,27 @@ export function CodeField({
             </p>
           )}
           <div className="wallet-row">
+            {ean && !codeProblem(ean) && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  setProblem("");
+                  setCode(formatCode(ean));
+                  setSaid("EAN barcode added from the card number.");
+                  refocus();
+                }}
+              >
+                Use EAN barcode
+              </Button>
+            )}
             {liveCamera() ? (
               <Button
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
+                  if (busy) return;
                   setProblem("");
                   setSaid("");
                   setCamera(true);

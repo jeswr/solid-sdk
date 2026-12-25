@@ -1209,3 +1209,23 @@ test("ticket time, gate and seat stay on the ticket and only the time goes to th
     /REF-PRIVATE|Take photo ID|West 4|16A/,
   );
 });
+
+test("a valid printed number offers EAN and saves the chosen barcode", async ({ page }) => {
+  await newCard(page).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: /^Loyalty card/ }).click();
+  await form.getByLabel("Shop", { exact: true }).fill("Green market");
+  const number = form.getByLabel("Card number", { exact: true });
+  const ean = form.getByRole("button", { name: "Use EAN barcode" });
+  await number.fill("2633 0055 5019 4");
+  await expect(ean).toHaveCount(0);
+  await number.fill("2633 0055 5019 5");
+  await ean.press("Enter");
+  await expect(form.getByLabel("What it holds")).toHaveValue("2633005550195");
+  await expect(form.getByRole("img", { name: "EAN barcode" })).toBeVisible();
+  await form.getByRole("button", { name: "Add to wallet" }).click();
+  await expect(form).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: "Show the code for Green market loyalty card" }).click();
+  await expect(page.getByRole("img", { name: /EAN barcode/ })).toBeVisible();
+});

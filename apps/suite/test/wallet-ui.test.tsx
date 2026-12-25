@@ -1793,3 +1793,22 @@ it("keeps ticket details and Notes in sync without overwriting other lines on th
     "Bring ID\nDeparts: 2027-02-03 06:30\nSeat: 15 C\nContact: Sam\nGate: West 4",
   );
 });
+
+it("offers EAN only for a matching number, and switches only when asked", async () => {
+  serveZxing();
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await fill("Card number", "2633 0055 5019 4");
+  expect(document.body.textContent).not.toContain("Use EAN barcode");
+  await fill("Card number", "2633 0055 5019 5");
+  expect(field("What it holds")).toBeNull();
+  await press("Use EAN barcode");
+  expect(field("Kind of code").value).toBe("ean");
+  expect(field("What it holds").value).toBe("2633005550195");
+  await drawn("EAN barcode");
+  await press("Add to wallet");
+  expect(savedCard(save)).toMatchObject({
+    code: "barcodeEAN:2633005550195",
+    identifier: "2633 0055 5019 5",
+  });
+});
