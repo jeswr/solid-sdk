@@ -1996,8 +1996,23 @@
     background: none;
     box-shadow: none;
   }
-  .docs-page-scale[data-pages] .tiptap {
+  .docs-page-scale[data-paper] .tiptap {
+    min-height: max(
+      1.6em,
+      var(--docs-sheet-height) -
+      var(--docs-sheet-top) -
+      var(--docs-sheet-bottom)
+    );
+  }
+  @media (max-width: 767px) {
+    .docs-page-scale[data-paper]:not([data-pages]) .tiptap {
+      min-height: calc(100dvh - var(--music-bar-h, 0px) - 260px);
+    }
+  }
+  .docs-page-scale .docs-page:has(.docs-footnotes) .tiptap {
     min-height: 0;
+  }
+  .docs-page-scale[data-pages] .docs-page-flow {
     column-count: 1;
     column-fill: auto;
     column-gap: 0;
@@ -2039,6 +2054,20 @@
     justify-content: space-between;
     gap: 12px;
     margin: 0;
+    overflow: hidden;
+  }
+  .docs-sheet > p[data-centre] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .docs-sheet > p > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .docs-sheet > p > span + span {
+    flex: none;
+    font-variant-numeric: tabular-nums;
   }
   .docs-sheet > p:first-child {
     top: 0;

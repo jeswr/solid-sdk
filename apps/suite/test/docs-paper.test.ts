@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Opus 5.6
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { getSchema } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { Packer } from "docx";
@@ -11,6 +11,7 @@ import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import { PageCanvas } from "../src/apps/docs/components/page-canvas";
 import { PageSetupDialog } from "../src/apps/docs/components/page-setup";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { usePageView } from "../src/apps/docs/hooks/use-page-view";
 import { toDocx } from "../src/apps/docs/lib/convert/docx-export";
 import { importDocx } from "../src/apps/docs/lib/convert/docx-import";
 import {
@@ -282,6 +283,59 @@ it("finds the page of a place, and the one on the screen, only while sheets are 
   box(text, 900, 1400);
   expect(pagesShown(text)).toEqual({ page: 1, total: 3 });
 });
+it("counts the sheets used by footnotes as part of the document", () => {
+  const page = document.createElement("div");
+  page.dataset.pages = "1000";
+  const flow = page.appendChild(document.createElement("div"));
+  flow.className = "docs-page-flow";
+  const text = flow.appendChild(document.createElement("div"));
+  for (const element of [flow, text]) {
+    Object.defineProperty(element, "offsetWidth", { value: 600 });
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue({
+      top: -600,
+      width: 300,
+      height: element === flow ? 1300 : 30,
+    } as DOMRect);
+  }
+  vi.stubGlobal("innerHeight", 600);
+  expect(pagesShown(text)).toEqual({ page: 2, total: 3 });
+});
+
+it("starts with reflow on a phone and remembers a separate choice for the narrow screen", () => {
+  const query = Object.assign(new EventTarget(), { matches: true });
+  const storage = new Map<string, string>();
+  vi.stubGlobal("CSS", { supports: () => true });
+  vi.stubGlobal("matchMedia", () => query);
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => storage.get(name),
+    setItem: (name: string, value: string) => storage.set(name, value),
+  });
+  const { result, unmount } = renderHook(() => usePageView(true));
+  expect(result.current).toMatchObject({ phone: true, view: "pageless", pages: false });
+  act(() => result.current.choose("pages"));
+  expect(result.current.pages).toBe(true);
+  query.matches = false;
+  act(() => {
+    query.dispatchEvent(new Event("change"));
+  });
+  expect(result.current).toMatchObject({ phone: false, view: "pages", pages: true });
+  act(() => result.current.choose("pageless"));
+  expect(result.current.pages).toBe(false);
+  query.matches = true;
+  act(() => {
+    query.dispatchEvent(new Event("change"));
+  });
+  expect(result.current.pages).toBe(true);
+  unmount();
+  const reopened = renderHook(() => usePageView(true));
+  expect(reopened.result.current.pages).toBe(true);
+  storage.clear();
+  act(() => {
+    window.dispatchEvent(new Event("storage"));
+  });
+  expect(reopened.result.current.pages).toBe(false);
+});
+
 it("offers separate pages only to browsers that can lay them out", () => {
   vi.stubGlobal("CSS", undefined);
   expect(canShowPages()).toBe(false);

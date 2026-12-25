@@ -18,7 +18,7 @@ export function PageCount({ editor }: { editor: Editor }) {
       });
     };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(look);
-    observer?.observe(text);
+    observer?.observe(text.closest(".docs-page-flow") ?? text);
     // The part of the app that scrolls is outside the editor, and scrolling doesn't bubble.
     addEventListener("scroll", look, { capture: true, passive: true });
     look();

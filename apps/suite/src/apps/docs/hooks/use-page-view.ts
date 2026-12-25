@@ -5,14 +5,16 @@ import { canShowPages } from "../lib/editor/sheets";
 
 export type PageView = "pages" | "pageless";
 const KEY = "suite.docs.page-view";
-const read = (): PageView | undefined => {
+const PHONE_KEY = "suite.docs.page-view.phone";
+const saved = (key: string): PageView | undefined => {
   try {
-    const value = localStorage.getItem(KEY);
+    const value = localStorage.getItem(key);
     return value === "pages" || value === "pageless" ? value : undefined;
   } catch {
     return undefined;
   }
 };
+const read = () => ({ [KEY]: saved(KEY), [PHONE_KEY]: saved(PHONE_KEY) });
 // "screen": the paper of a print is narrow too, and must not take the sheets away under it.
 const PHONE = "screen and (max-width: 767px)";
 const watchPhone = (changed: () => void) => {
@@ -33,21 +35,27 @@ export function usePageView(hasPaper: boolean) {
     () => false,
   );
   useEffect(() => {
-    const changed = () => setChoice(read());
+    const changed = (event: StorageEvent) => {
+      if (!event.key || event.key === KEY || event.key === PHONE_KEY) setChoice(read());
+    };
     addEventListener("storage", changed);
     return () => removeEventListener("storage", changed);
   }, []);
+  // A phone reflows by default. Choosing a print preview there need not change the wider view.
+  const key = phone ? PHONE_KEY : KEY;
   const supported = canShowPages();
-  const view: PageView = supported ? (choice ?? (hasPaper ? "pages" : "pageless")) : "pageless";
+  const view: PageView = supported
+    ? (choice[key] ?? (hasPaper && !phone ? "pages" : "pageless"))
+    : "pageless";
   return {
     view,
     phone,
     supported,
-    pages: view === "pages" && !phone,
+    pages: view === "pages",
     choose: (next: PageView) => {
-      setChoice(next);
+      setChoice((prior) => ({ ...prior, [key]: next }));
       try {
-        localStorage.setItem(KEY, next);
+        localStorage.setItem(key, next);
       } catch {
         /* Memory-only when storage is unavailable. */
       }

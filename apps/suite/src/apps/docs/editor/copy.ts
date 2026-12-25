@@ -25,6 +25,7 @@ import {
   embeddedPageSetup,
   embedPageSetup,
   type PageSetup,
+  readPageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
 import {
@@ -42,7 +43,7 @@ import { DocumentReplacedError, sameIncarnation } from "../lib/model/incarnation
 import { type DocumentVersion, DocumentVersionStore } from "../lib/model/versions";
 import { documentScopedFetch } from "./document-fetch";
 import { baseExtensions } from "./extensions";
-import { loadDocumentContent } from "./persistence";
+import { loadDocument } from "./persistence";
 import { pictureUpload } from "./picture-uploads";
 import { DocumentUpdateStore } from "./update-store";
 import { relocateAttributes } from "./url-attributes";
@@ -105,10 +106,11 @@ export async function copyDocument(
   } = {},
 ) {
   const extensions = baseExtensions(session.fetch);
-  const captured = structuredClone(
-    live ?? (await loadDocumentContent(stored.url, session, stored)),
-  );
-  const page = options.page ?? embeddedPageSetup(stored.data.body);
+  const source = live
+    ? { json: live, page: embeddedPageSetup(stored.data.body) }
+    : await loadDocument(stored.url, session, stored);
+  const captured = structuredClone(source.json);
+  const page = options.page ?? source.page;
   const assets: string[] = [];
   function visit(node: JSONContent, mapping?: ReadonlyMap<string, string>) {
     // A copy owns a fresh comments container. Keep the text without links to old threads.
@@ -156,7 +158,7 @@ export async function copyDocument(
       historyContainer = assets ? new URL("../versions/", assets).href : undefined;
     }
   }
-  const historical: { version: DocumentVersion; json: JSONContent }[] = [];
+  const historical: { version: DocumentVersion; json: JSONContent; page: PageSetup }[] = [];
   if (historyContainer) {
     const physical = historyContainer;
     const historyHttp: typeof fetch = async (input, init) => {
@@ -208,7 +210,7 @@ export async function copyDocument(
       try {
         const json = withFootnotes(yDocToProsemirrorJSON(snapshot) as JSONContent, snapshot);
         visitHistory(json);
-        historical.push({ version, json });
+        historical.push({ version, json, page: readPageSetup(snapshot) });
       } finally {
         snapshot.destroy();
       }
@@ -232,7 +234,7 @@ export async function copyDocument(
     visit(json, mapping);
     return relocateAttributes(json, (iri) => mapping.get(iri) || iri);
   };
-  let merged: JSONContent | undefined;
+  let merged: { json: JSONContent; page: PageSetup } | undefined;
   const recoveryFetch = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
   const readRetired = async (asset: string) => {
     // Prefer this incarnation's recorded assets even if its old URLs now
@@ -268,11 +270,11 @@ export async function copyDocument(
       return options.recovery ? readRetired(asset) : undefined;
     },
     snapshot: (mapping) => {
-      const json = merged ?? remap(mapping);
+      const json = merged?.json ?? remap(mapping);
       return {
         body: embedPageSetup(
           embedFootnotes(generateHTML(json, extensions), footnotesOf(json)),
-          page,
+          merged?.page ?? page,
         ),
         format: "text/html",
         wordCount: wordCount(json).words,
@@ -317,6 +319,7 @@ export async function copyDocument(
               intent.getXmlFragment("prosemirror"),
             );
             writeFootnotes(intent, footnotesOf(content));
+            writePageSetup(intent, page);
             if (instanceId) intent.getMap("document").set("instanceId", instanceId);
             const update = encodeStateAsUpdate(intent);
             // Persist before the append: a lost acknowledgement must not cause
@@ -329,22 +332,23 @@ export async function copyDocument(
         } else if (!fragment.length) {
           const seed = prosemirrorJSONToYDoc(getSchema(extensions), content, "prosemirror");
           writeFootnotes(seed, footnotesOf(content));
+          writePageSetup(seed, page);
           applyUpdate(doc, encodeStateAsUpdate(seed));
           seed.destroy();
         }
-        writePageSetup(doc, page);
         await provider.persistFullState();
         const target = docContainerUrls(url).versions;
         const versionStore = new DocumentVersionStore(target, fetchImpl);
         const historyMapping = new Map(mapping);
         for (const asset of missingHistoryAssets) historyMapping.set(asset, "");
-        for (const { version, json } of historical) {
+        for (const { version, json, page: versionPage } of historical) {
           const content = structuredClone(json);
           visit(content, historyMapping);
           const relocated = relocateAttributes(content, (iri) => mapping.get(iri) || iri);
           const snapshot = prosemirrorJSONToYDoc(getSchema(extensions), relocated);
           try {
             writeFootnotes(snapshot, footnotesOf(relocated));
+            writePageSetup(snapshot, versionPage);
             snapshot.getMap("document").set("instanceId", instanceId);
             // Keep the source names so a resumed copy rewrites (412) rather than duplicates.
             await versionStore.write(
@@ -363,7 +367,10 @@ export async function copyDocument(
           }
         }
         if (options.recovery)
-          merged = withFootnotes(yDocToProsemirrorJSON(doc) as JSONContent, doc);
+          merged = {
+            json: withFootnotes(yDocToProsemirrorJSON(doc) as JSONContent, doc),
+            page: readPageSetup(doc),
+          };
       } finally {
         provider.destroy();
         doc.destroy();

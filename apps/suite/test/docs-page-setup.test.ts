@@ -251,6 +251,7 @@ it("is saved for everyone who opens the document, readers and copies included, a
   });
   const { url } = await importDocument(file, session, vi.fn());
   const writer = await open(url);
+  const earlier = writer.stored as Parameters<typeof copyDocument>[1];
   expect(readPageSetup(writer.doc)).toEqual({ ...wordPaper, footer: "From Word" });
   writer.setPage(full, readPageSetup(writer.doc));
   expect(writer.hasUnsavedChanges).toBe(true);
@@ -288,4 +289,8 @@ it("is saved for everyone who opens the document, readers and copies included, a
     session,
   );
   expect((await loadDocument(copy.url, session)).page).toEqual(full);
+  // The list may still hold the previous snapshot when a writer has already saved a newer page.
+  expect(embeddedPageSetup(earlier.data.body)).toEqual({ ...wordPaper, footer: "From Word" });
+  const fromList = await copyDocument(writer.store, earlier, session);
+  expect((await loadDocument(fromList.url, session)).page).toEqual(full);
 });

@@ -93,7 +93,7 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   lightPage?: boolean;
   /** Present while the suite is dark, when the page can be light or dark. */
   setLightPage?: ((value: boolean) => void) | undefined;
-  /** Present where the screen has room for separate sheets. */
+  /** The choice of page layout on this device. */
   pageView?: { view: PageView; supported: boolean } | undefined;
   setPageView?: (value: PageView) => void;
   rename: () => void;

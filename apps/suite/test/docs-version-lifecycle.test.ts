@@ -15,6 +15,8 @@ import { copyDocument } from "../src/apps/docs/editor/copy";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument, deleteForever, restoreDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { readPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import { marginsOf } from "../src/apps/docs/lib/editor/paper";
 import { createDocsStore, docContainerUrls } from "../src/apps/docs/lib/model";
 import { type DocumentVersion, DocumentVersionStore } from "../src/apps/docs/lib/model/versions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -55,7 +57,9 @@ async function fixture() {
     encodeStateAsUpdate(doc),
   );
   const versions = new DocumentVersionStore(layout.versions, pod.fetch);
+  writePageSetup(doc, { header: "First draft" });
   await versions.create(doc, { kind: "named", name: "First draft", creator: DEMO_WEBID });
+  writePageSetup(doc, { paper: "a5", landscape: true, ...marginsOf(12), footer: "Second draft" });
   await versions.create(doc, { kind: "automatic" });
   doc.destroy();
   return { pod, session, store, original, layout, src, versions };
@@ -82,6 +86,11 @@ it("copies named and automatic snapshots, including historical assets, into the 
     expect(replay).toContain("Old content");
     expect(replay).toContain(`${copy.data.assets}old-image.png`);
     expect(replay).not.toContain(src);
+    expect(readPageSetup(snapshot)).toEqual(
+      row.kind === "named"
+        ? { header: "First draft" }
+        : { paper: "a5", landscape: true, ...marginsOf(12), footer: "Second draft" },
+    );
     snapshot.destroy();
   }
   expect(await (await pod.fetch(`${copy.data.assets}old-image.png`)).text()).toBe("old image");

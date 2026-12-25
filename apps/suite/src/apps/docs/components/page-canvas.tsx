@@ -43,7 +43,7 @@ const Sheets = memo(function Sheets({ count, setup }: { count: number; setup: Pa
               <span>{header}</span>
               {at("top-right")}
             </p>
-            <p>
+            <p data-centre={numbers === "bottom-center" || undefined}>
               <span>{footer}</span>
               {at("bottom-center")}
               {at("bottom-right")}
@@ -129,7 +129,7 @@ export function PageCanvas({
             />
           )}
           <h1 className="sr-only">{title || "Untitled document"}</h1>
-          {children}
+          <div className="docs-page-flow">{children}</div>
         </article>
       </div>
     </div>

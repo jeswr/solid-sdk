@@ -99,7 +99,7 @@ import { InlineTitle } from "./inline-title";
 import { LinkBubble } from "./link-bubble";
 import { OutlinePane } from "./outline-pane";
 import { PageCount } from "./page-count";
-import { PageSetupDialog, PageSetupStyle, usePageSetup } from "./page-setup";
+import { PageSetupDialog, usePageSetup } from "./page-setup";
 import { PictureDescription } from "./picture-description";
 import { CollabNotice, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
@@ -766,6 +766,7 @@ function HydratedEditor({
           runtime.stored,
           runtime.session,
           wholeJson(),
+          { page: runtime.blankPaper ?? readPageSetup(runtime.doc) },
         );
         router.push(`/docs/d/${encodeRef(copy.url)}`);
       }),
@@ -850,9 +851,7 @@ function HydratedEditor({
           addComment={controls.comment}
           {...controls}
           setLightPage={page.dark ? controls.setLightPage : undefined}
-          pageView={
-            pageView.phone ? undefined : { view: pageView.view, supported: pageView.supported }
-          }
+          pageView={{ view: pageView.view, supported: pageView.supported }}
         />
       ),
     [
@@ -874,7 +873,6 @@ function HydratedEditor({
       page.light,
       page.dark,
       pageView.view,
-      pageView.phone,
       pageView.supported,
     ],
   );
@@ -920,7 +918,6 @@ function HydratedEditor({
         open={fromTemplate}
         onOpenChange={setFromTemplate}
       />
-      <PageSetupStyle setup={setup} />
       {settingPage && (
         <PageSetupDialog
           doc={runtime.doc}

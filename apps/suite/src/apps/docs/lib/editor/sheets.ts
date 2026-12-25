@@ -14,16 +14,18 @@ const pitchOf = (text: Element) =>
 export function pageAt(text: HTMLElement, place: Element | undefined): number | undefined {
   const pitch = pitchOf(text);
   if (!pitch || !place) return undefined;
-  const box = text.getBoundingClientRect();
-  const scale = box.width / text.offsetWidth;
+  const flow = text.closest<HTMLElement>(".docs-page-flow") ?? text;
+  const box = flow.getBoundingClientRect();
+  const scale = box.width / flow.offsetWidth;
   return Math.floor((place.getBoundingClientRect().top - box.top) / scale / pitch + 0.01) + 1;
 }
 /** The page across the middle of the screen, and how many there are. */
 export function pagesShown(text: HTMLElement): { page: number; total: number } | undefined {
   const pitch = pitchOf(text);
   if (!pitch) return undefined;
-  const box = text.getBoundingClientRect();
-  const drawn = (pitch * box.width) / text.offsetWidth;
+  const flow = text.closest<HTMLElement>(".docs-page-flow") ?? text;
+  const box = flow.getBoundingClientRect();
+  const drawn = (pitch * box.width) / flow.offsetWidth;
   const total = Math.max(1, Math.ceil(box.height / drawn));
   const middle = Math.floor((window.innerHeight / 2 - box.top) / drawn) + 1;
   return { page: Math.min(total, Math.max(1, middle)), total };

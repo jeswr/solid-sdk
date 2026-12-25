@@ -32,13 +32,14 @@ import {
   withFootnotes,
   writeFootnotes,
 } from "../lib/editor/footnotes";
-import type { PageSetup } from "../lib/editor/page-setup";
+import { type PageSetup, pageMap, readPageSetup, writePageSetup } from "../lib/editor/page-setup";
 import { suggestionAction } from "../lib/editor/suggestions";
 import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
 import { groupVersions } from "../lib/editor/version-groups";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { type DocumentVersion, DocumentVersionStore, versionError } from "../lib/model/versions";
 import { PageCanvas } from "./page-canvas";
+import { PageSetupStyle } from "./page-setup";
 import { VersionAction } from "./version-action";
 
 export { VersionAction };
@@ -178,7 +179,8 @@ export function VersionHistory({
     runtime.session,
   );
   const [selected, setSelected] = useState<DocumentVersion>();
-  const [preview, setPreview] = useState<JSONContent>();
+  const [preview, setPreview] = useState<{ content: JSONContent; page: PageSetup }>();
+  const displayedPage = open && preview ? preview.page : setup;
   const [error, setError] = useState<string>();
   const [nameError, setNameError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -275,7 +277,8 @@ export function VersionHistory({
           snapshot,
         );
         editor.schema.nodeFromJSON(json).check();
-        if (sequence === request.current) setPreview(json);
+        if (sequence === request.current)
+          setPreview({ content: json, page: readPageSetup(snapshot) });
       } finally {
         snapshot.destroy();
       }
@@ -309,11 +312,14 @@ export function VersionHistory({
       setBusy(false);
     }
   };
-  const copyVersion = async (source: NonNullable<typeof runtime.stored>, content: JSONContent) => {
+  const copyVersion = async (
+    source: NonNullable<typeof runtime.stored>,
+    { content, page }: NonNullable<typeof preview>,
+  ) => {
     setBusy(true);
     setError(undefined);
     try {
-      const copy = await copyDocument(runtime.store, source, runtime.session, content);
+      const copy = await copyDocument(runtime.store, source, runtime.session, content, { page });
       openCopy?.(copy.url);
     } catch {
       setError("We couldn't copy this version. Please try again.");
@@ -321,7 +327,10 @@ export function VersionHistory({
       setBusy(false);
     }
   };
-  const restore = async (versions: DocumentVersionStore, content: JSONContent) => {
+  const restore = async (
+    versions: DocumentVersionStore,
+    { content, page }: NonNullable<typeof preview>,
+  ) => {
     setBusy(true);
     setError(undefined);
     try {
@@ -338,12 +347,16 @@ export function VersionHistory({
       // carries ySyncPluginKey, the origin Collaboration's undo manager tracks
       // (an untagged outer transaction would retag the edit and leave it out of
       // the undo stack). stopCapturing keeps the restore its own undo step.
-      yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
+      const history = yUndoPluginKey.getState(editor.state)?.undoManager;
+      history?.addToScope(pageMap(runtime.doc));
+      history?.stopCapturing();
       // Tagged so suggesting mode neither blocks nor rewrites a restore.
       runtime.doc.transact(() => {
+        writePageSetup(runtime.doc, page);
         writeFootnotes(runtime.doc, footnotesOf(content));
         editor.chain().setMeta(suggestionAction, true).setContent(content).run();
       }, ySyncPluginKey);
+      history?.stopCapturing();
       await runtime.flush();
       setConfirm(false);
       close();
@@ -356,12 +369,13 @@ export function VersionHistory({
   };
   return (
     <>
+      {displayedPage && <PageSetupStyle setup={displayedPage} />}
       <PageCanvas
         zoom={zoom}
         title={title}
         light={lightPage}
         pages={pages}
-        {...(setup ? { setup } : {})}
+        {...(displayedPage ? { setup: displayedPage } : {})}
       >
         <div hidden={open && !!selected}>
           <EditorContent editor={editor} />
@@ -371,7 +385,7 @@ export function VersionHistory({
           selected &&
           (preview ? (
             <VersionPreview
-              json={preview}
+              json={preview.content}
               http={http}
               images={documentImageConsent(runtime)}
               compare={compare}
