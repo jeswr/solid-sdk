@@ -364,7 +364,8 @@ function HydratedEditor({
   }, [outline]);
   const [zoom, setZoom] = useState(100);
   const page = useLightPage();
-  const setup = usePageSetup(runtime.doc);
+  const storedPage = usePageSetup(runtime.doc);
+  const setup = runtime.blankPaper ?? storedPage;
   const pageView = usePageView(!!setup.paper);
   const [slash, setSlash] = useState<SlashPosition | null>(null);
   const [imageDetails, setImageDetails] = useState(false);
@@ -747,7 +748,7 @@ function HydratedEditor({
           runtime.session,
           runtime.stored?.url,
           documentImageConsent(runtime),
-          readPageSetup(runtime.doc),
+          runtime.blankPaper ?? readPageSetup(runtime.doc),
         );
         toast.success(message);
       }),
@@ -923,6 +924,7 @@ function HydratedEditor({
       {settingPage && (
         <PageSetupDialog
           doc={runtime.doc}
+          initial={setup}
           save={(next, before) => runtime.setPage(next, before)}
           close={() => setSettingPage(false)}
           done={() => {
@@ -947,7 +949,7 @@ function HydratedEditor({
                   title,
                   body: embedPageSetup(
                     embedFootnotes(editor?.getHTML() ?? "", runtime.doc),
-                    readPageSetup(runtime.doc),
+                    runtime.blankPaper ?? readPageSetup(runtime.doc),
                   ),
                   creator: runtime.session.webId,
                 }),
@@ -1064,7 +1066,7 @@ function HydratedEditor({
                 .setMeta("suiteChipImport", true)
                 .setContent(imported.json)
                 .run();
-              const page = readPageSetup(runtime.doc);
+              const page = runtime.blankPaper ?? readPageSetup(runtime.doc);
               if (imported.page) runtime.setPage(withFileSetup(page, imported.page), page);
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}

@@ -190,18 +190,20 @@ function PaperFields({
 
 export function PageSetupDialog({
   doc,
+  initial,
   save,
   close,
   done,
 }: {
   doc: Doc;
+  initial?: PageSetup;
   save: (next: PageSetup, before: PageSetup) => void;
   close: () => void;
   /** Hands the keyboard back once the dialog has gone. */
   done: () => void;
 }) {
   const id = useId();
-  const [before] = useState(() => readPageSetup(doc));
+  const [before] = useState(() => initial ?? readPageSetup(doc));
   const [draft, setDraft] = useState<PageSetup>({ header: "", footer: "", ...before });
   const [typed, setTyped] = useState<Partial<Record<Side, string>>>({});
   const [unit] = useState(() => unitFor(region()));

@@ -10,6 +10,7 @@ import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
+import { newPaper } from "../lib/editor/paper";
 import { startPollMerge } from "../lib/editor/poll-merge";
 
 /**
@@ -77,7 +78,12 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       !recovering
     )
       return;
-    const next = new DocumentPersistence(session, resource ? undefined : currentDraftId(), caps);
+    const next = new DocumentPersistence(
+      session,
+      resource ? undefined : currentDraftId(),
+      caps,
+      resource ? undefined : { paper: newPaper() },
+    );
     const previous = current.current;
     current.current = next;
     if (previous) {

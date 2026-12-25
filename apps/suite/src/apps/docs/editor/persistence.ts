@@ -34,10 +34,10 @@ import {
   embedPageSetup,
   type PageSetup,
   pageMap,
+  pageSetup,
   readPageSetup,
   writePageSetup,
 } from "../lib/editor/page-setup";
-import { newPaper } from "../lib/editor/paper";
 import { parseDocumentHtml } from "../lib/editor/parse-html";
 import {
   acknowledgeTitle,
@@ -243,6 +243,7 @@ export class DocumentPersistence {
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
     private readonly capabilities?: Parameters<typeof documentServices>[1],
+    private readonly draftDefaults?: { paper: PageSetup },
   ) {
     const keepaliveFetch: typeof fetch = (input, init) => {
       const body = init?.body;
@@ -931,6 +932,13 @@ export class DocumentPersistence {
   }
   /** Signing out closes this document before it looks at the copies on the device. */
   private closed = () => {};
+  // A paper preview on a new, blank page is not an edit, even in another tab.
+  private initialPaper: PageSetup | undefined;
+  get blankPaper() {
+    return this.initialPaper && this.creation === "draft" && !pageMap(this.doc).size
+      ? this.initialPaper
+      : undefined;
+  }
   async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
     this.address = url;
@@ -999,8 +1007,8 @@ export class DocumentPersistence {
         if (creating) {
           this.stored = creating;
           this.creation = "creating";
-        } else if (!this.doc.getXmlFragment("prosemirror").length && !pageMap(this.doc).size)
-          writePageSetup(this.doc, newPaper());
+        } else if (!pending && !this.doc.getXmlFragment("prosemirror").length)
+          this.initialPaper = this.draftDefaults?.paper;
         this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
         this.body = generateHTML(this.json, baseExtensions(this.session.fetch));
         await this.writePending();
@@ -1514,7 +1522,9 @@ export class DocumentPersistence {
   }
   /** `before` is what the person saw: only what they changed is written. */
   setPage(next: PageSetup, before: PageSetup) {
-    if (this.readOnly || !writePageSetup(this.doc, next, before)) return;
+    if (this.readOnly) return;
+    if (this.blankPaper && JSON.stringify(pageSetup(next)) === JSON.stringify(before)) return;
+    if (!writePageSetup(this.doc, next, this.blankPaper ? {} : before)) return;
     this.markDirty();
     void this.flush();
   }
@@ -1598,6 +1608,9 @@ export class DocumentPersistence {
     }
   }
   private markDirty(titleOwner = this.pendingEdit?.owner ?? this.editOwner) {
+    const paper = this.blankPaper;
+    this.initialPaper = undefined;
+    if (paper) writePageSetup(this.doc, paper);
     const state = this.currentTitleState();
     // Direct title assignment is used when seeding drafts; body edits preserve title intent.
     this.titleState = this.title === mergeTitle(state).title ? state : editTitle(state, this.title);

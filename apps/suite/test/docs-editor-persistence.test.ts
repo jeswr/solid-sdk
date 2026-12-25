@@ -15,7 +15,12 @@ import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
 import { savePicture } from "../src/apps/docs/editor/picture-uploads";
-import { embeddedPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import {
+  embeddedPageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../src/apps/docs/lib/editor/page-setup";
+import { newPaper } from "../src/apps/docs/lib/editor/paper";
 import { docContainerUrls } from "../src/apps/docs/lib/model/layout";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, restoreItems } from "../src/apps/drive/lib/operations/operations";
@@ -90,7 +95,7 @@ const json = (text: string) => ({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
-async function fixture() {
+async function fixture(paper?: ReturnType<typeof newPaper>) {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
   const writes: string[] = [];
   let failSnapshot = false;
@@ -112,7 +117,12 @@ async function fixture() {
     subscribe: pod.subscribe,
     reset: async () => {},
   };
-  const runtime = new DocumentPersistence(session);
+  const runtime = new DocumentPersistence(
+    session,
+    undefined,
+    undefined,
+    paper ? { paper } : undefined,
+  );
   return {
     pod,
     session,
@@ -288,6 +298,38 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("Docs pod and local mirror lifecycle", () => {
+  it("previews the local paper and saves it with the first edit", async () => {
+    const paper = newPaper("GB");
+    const { runtime, writes, session } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    expect(runtime.blankPaper).toEqual(paper);
+    expect(readPageSetup(runtime.doc)).toEqual({});
+    runtime.setPage(paper, paper);
+    await runtime.flush();
+    expect(writes).toEqual([]);
+    runtime.rename("Minutes");
+    await runtime.flush();
+    expect(runtime.blankPaper).toBeUndefined();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    const other = new DocumentPersistence(session, undefined, undefined, { paper: newPaper("US") });
+    runtimes.push(other);
+    await other.open(runtime.stored?.url);
+    expect(other.blankPaper).toBeUndefined();
+    expect(readPageSetup(other.doc)).toEqual(paper);
+  });
+  it("keeps a header chosen before writing the first line with the selected paper", async () => {
+    const paper = newPaper("US");
+    const { runtime } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    runtime.setPage({ ...paper, header: "Report" }, paper);
+    await runtime.flush();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual({
+      ...paper,
+      header: "Report",
+    });
+  });
   it("keeps an untouched draft off the pod and serializes edits during creation", async () => {
     const { runtime, writes, session } = await fixture();
     runtimes.push(runtime);
