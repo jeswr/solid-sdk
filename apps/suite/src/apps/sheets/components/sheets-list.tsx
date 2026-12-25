@@ -267,7 +267,13 @@ export function SheetsList() {
                         >
                           Make a copy
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void downloadRow(service, row)}>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void downloadRow(service, row, (container) =>
+                              router.push(workbookHref(container)),
+                            )
+                          }
+                        >
                           Download as Excel (.xlsx)
                         </DropdownMenuItem>
                         <DropdownMenuItem disabled={busy} onSelect={() => void discard(row)}>
