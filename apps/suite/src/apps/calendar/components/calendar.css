@@ -61,10 +61,7 @@
   white-space: nowrap;
 }
 @media (max-width: 767px) {
-  /* The floating + takes its place, and the last event scrolls clear of that. */
-  .cal-new[data-slot] {
-    display: none;
-  }
+  /* The last event scrolls clear of the floating +. */
   .cal-screen {
     padding-bottom: 72px;
   }
@@ -1078,8 +1075,8 @@
 /* AUTHORED-BY Claude Opus 5.5 */
 /* Mouse/pen drag-and-drop starts only on event chips; touch keeps native scrolling. */
 .cal-event[data-draggable] {
-  user-select: none;
   -webkit-user-select: none;
+  user-select: none;
 }
 .cal-event[data-dragging] {
   opacity: 0.4;

@@ -14,7 +14,13 @@ import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
 import { isGroupsFolderGrant } from "./groups-folder";
-import type { AgentRow, ModeId, PermissionLine, PermissionsSnapshot } from "./types";
+import type {
+  AgentRow,
+  ModeId,
+  PermissionLine,
+  PermissionResource,
+  PermissionsSnapshot,
+} from "./types";
 import {
   ACL,
   AccessNode,
@@ -87,6 +93,26 @@ export interface RevokePlan {
   /** Rule-level inverse; refuses (RestoreConflictError) only when a rule was changed elsewhere. */
   restore?: RestoreDelta[];
 }
+/** Where the rule behind a resource was set, and which half of a folder it covers. */
+const ruleScope = (r: PermissionResource) => ({
+  resource: r.inheritedFrom ?? r.url,
+  scope: r.scope ?? (r.inherited ? ("members" as const) : ("resource" as const)),
+});
+/**
+ * What one removal takes away: a rule's access to one place for one party. Two lines with the same
+ * key are the same rule seen through different data, so removing either ends both.
+ */
+export function removalKey(r: PermissionResource, subject = r.subject): string {
+  const { resource, scope } = ruleScope(r);
+  return JSON.stringify([
+    r.source,
+    r.node,
+    subject,
+    resource,
+    scope,
+    r.clause ? clauseSignature(r.clause) : undefined,
+  ]);
+}
 /**
  * `make-private` takes every public and signed-in grant found, except the public Read of the
  * account's own groups folder in `storage`: without it no share made with a group works.
@@ -132,25 +158,14 @@ export function planRevoke(
         system: r.system ?? "unknown",
         node: r.node,
         subject,
-        resource: r.inheritedFrom ?? r.url,
-        scope: r.scope ?? (r.inherited ? "members" : "resource"),
+        ...ruleScope(r),
         modes: [...r.modes],
         ...(r.clause ? { clause: [...r.clause] } : {}),
         ...(r.signature ? { signature: r.signature } : {}),
         ...(r.authorization ? { authorization: r.authorization } : {}),
         ...(r.implementation ? { implementation: r.implementation } : {}),
       };
-      changes.set(
-        JSON.stringify([
-          change.source,
-          change.node,
-          change.subject,
-          change.resource,
-          change.scope,
-          change.clause ? clauseSignature(change.clause) : undefined,
-        ]),
-        change,
-      );
+      changes.set(removalKey(r, subject), change);
     }
   return { changes: [...changes.values()] };
 }

@@ -147,6 +147,86 @@ it("answers the Android back button", async () => {
   expect(fixture.remove).toHaveBeenCalledTimes(2);
 });
 
+it("goes back on iPhone for a swipe from the edge, and for no other touch", async () => {
+  fixture.platform = "ios";
+  fixture.pathname = "/drive/my/";
+  const view = await mount(h(PhoneChrome));
+  const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  window.history.pushState(null, "", window.location.href);
+  type Point = readonly [x: number, y: number];
+  const touch = (type: string, at: readonly Point[], on: Element = document.body) => {
+    const points = at.map(([clientX, clientY]) => ({ clientX, clientY }));
+    const event = new Event(type, { bubbles: true });
+    on.dispatchEvent(
+      Object.assign(event, { touches: type === "touchend" ? [] : points, changedTouches: points }),
+    );
+  };
+  const swipe = (from: Point, to: Point, on?: Element) =>
+    act(() => {
+      touch("touchstart", [from], on);
+      touch("touchend", [to], on);
+    });
+  await swipe([10, 300], [120, 310]);
+  expect(back).toHaveBeenCalledOnce();
+  await swipe([60, 300], [200, 300]); // not from the edge
+  await swipe([10, 300], [50, 300]); // too short
+  await swipe([10, 300], [120, 500]); // a scroll
+  await act(() => {
+    touch("touchstart", [
+      [10, 300],
+      [90, 300],
+    ]);
+    touch("touchend", [[120, 300]]);
+    touch("touchstart", [[10, 300]]);
+    touch("touchcancel", []);
+    touch("touchend", [[120, 300]]);
+    touch("touchstart", []);
+    touch("touchstart", [[10, 300]]);
+    touch("touchend", []);
+  });
+  // What draws or scrolls sideways keeps the finger.
+  const canvas = layer('<div><p style="touch-action: none"></p></div>').firstElementChild;
+  await swipe([10, 300], [120, 300], canvas as Element);
+  const slides = layer('<div style="touch-action: pan-y pinch-zoom"><p></p></div>');
+  await swipe([10, 300], [120, 300], slides.firstElementChild as Element);
+  await swipe([10, 300], [120, 300], layer('<input type="range">'));
+  // A finger that stays first is dragging a row or a slide.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  touch("touchstart", [[10, 300]]);
+  clock.mockReturnValue(900);
+  touch("touchend", [[120, 300]]);
+  clock.mockRestore();
+  const table = layer("<div></div>");
+  Object.defineProperty(table, "scrollLeft", { value: 40 });
+  await swipe([10, 300], [120, 300], table);
+  expect(back).toHaveBeenCalledOnce();
+  // Only pages ahead are left in the history: there is nothing to go back to.
+  Object.assign(window, { navigation: { canGoBack: false } });
+  await swipe([10, 300], [120, 300]);
+  expect(back).toHaveBeenCalledOnce();
+  Reflect.deleteProperty(window, "navigation");
+  // What is open closes first, and the page behind it stays.
+  const sheet = layer('<div role="dialog" data-state="open"></div>');
+  await swipe([10, 300], [120, 300]);
+  expect(back).toHaveBeenCalledOnce();
+  sheet.remove();
+  // Text that starts on the right goes back from the right.
+  document.documentElement.dir = "rtl";
+  await swipe([window.innerWidth - 10, 300], [window.innerWidth - 120, 300]);
+  expect(back).toHaveBeenCalledTimes(2);
+  document.documentElement.dir = "";
+  await view.unmount();
+  await swipe([10, 300], [120, 300]);
+  expect(back).toHaveBeenCalledTimes(2);
+  // On the first page there is nothing to go back to.
+  fixture.pathname = "/home/";
+  const home = await mount(h(PhoneChrome));
+  await swipe([10, 300], [120, 300]);
+  expect(back).toHaveBeenCalledTimes(2);
+  expect(fixture.minimizeApp).not.toHaveBeenCalled();
+  await home.unmount();
+});
+
 it("asks before going back would lose unsaved work", async () => {
   fixture.pathname = "/drive/p/note/";
   const view = await mount(h(PhoneChrome));

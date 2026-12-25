@@ -2,7 +2,7 @@
 // Ask and Agent on a real server: what they read was written by other apps, or by the owner in a
 // conversation, and the demo pod answers all of it from memory.
 import { markKnownGap } from "./known-gaps";
-import { expect, settled, test } from "./people";
+import { expect, PHONE, sendMessage, settled, test } from "./people";
 
 /** One green dot. */
 const DOT =
@@ -38,12 +38,19 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
 }) => {
   const box = page.getByRole("textbox", { name: "Message your agent" });
   const list = page.getByRole("complementary", { name: "Conversations" });
+  // A phone shows either the list or the open conversation.
+  const showList = async () => {
+    if (PHONE) await page.getByRole("link", { name: "All conversations", exact: true }).click();
+  };
   const start = async (words: string) => {
     await page.goto("/agent/chat?new=1");
     await box.fill(words, { timeout: 30_000 });
-    await box.press("Enter");
+    await sendMessage(page, box);
     await expect(page).toHaveURL(/\/agent\/chat\/c\/[0-9a-f-]+$/, { timeout: 20_000 });
-    await expect(list.getByRole("link", { name: words })).toBeVisible();
+    await showList();
+    const link = list.getByRole("link", { name: words });
+    await expect(link).toBeVisible();
+    if (PHONE) await link.click();
     await settled(page);
   };
   // No agent has ever run on this pod. A conversation can start before one does.
@@ -63,10 +70,12 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
     2,
   );
   await box.fill("Two kilos of Charlotte");
-  await box.press("Enter");
+  await sendMessage(page, box);
   await expect(page.getByRole("log").getByText("Sending…")).toHaveCount(0);
   await settled(page);
+  const conversation = page.url();
 
+  await showList();
   await list.getByRole("button", { name: "Options for Order seed potatoes" }).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Spring planting");
@@ -74,6 +83,7 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await settled(page);
   await page.reload();
+  if (PHONE) await list.getByRole("link", { name: /Spring planting/ }).click();
   await expect(page.getByRole("heading", { name: "Spring planting" })).toBeVisible();
   await expect(page.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible();
   await expect(
@@ -86,6 +96,7 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   await page.getByRole("log").getByRole("button", { name: "Save Seed list.txt" }).click();
   expect((await saved).suggestedFilename()).toBe("Seed list.txt");
 
+  await showList();
   await list.getByRole("searchbox", { name: "Search conversations" }).fill("charlotte");
   await expect(list.getByRole("status")).toHaveText("1 conversation found");
   await expect(list.getByRole("link", { name: /Spring planting/ })).toBeVisible();
@@ -93,7 +104,7 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
 
   // The same conversation in another tab, with something half written.
   const other = await page.context().newPage();
-  await other.goto(page.url());
+  await other.goto(conversation);
   await other.getByRole("button", { name: "Look around first" }).click({ timeout: 30_000 });
   await expect(other.getByRole("log").getByText("Two kilos of Charlotte")).toBeVisible({
     timeout: 30_000,
@@ -108,7 +119,7 @@ test("Agent keeps a conversation, its new name, and nothing of it once it is del
   await expect(page).toHaveURL(/\/agent\/chat$/);
   // Sending from the other tab doesn't bring it back, and the words are not lost.
   const nothing = other.getByRole("heading", { name: "There is nothing here" });
-  if (!(await nothing.isVisible())) await otherBox.press("Enter").catch(() => undefined);
+  if (!(await nothing.isVisible())) await sendMessage(other, otherBox).catch(() => undefined);
   await expect(nothing).toBeVisible({ timeout: 20_000 });
   await other.getByRole("button", { name: "Start a new conversation" }).click();
   await expect(otherBox).toHaveValue("And a bag of grit");

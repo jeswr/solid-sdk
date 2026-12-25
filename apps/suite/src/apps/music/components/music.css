@@ -15,7 +15,7 @@
   max-width: 100%;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-6) var(--space-8) var(--space-8);
+  padding: var(--page-top) var(--page-inline) var(--space-8);
   font-variant-numeric: tabular-nums;
 }
 .mus-content > * {
@@ -99,8 +99,17 @@
 .mus-add {
   width: 100%;
 }
+/* A line of no height between the page and the player, so the button is always above both. */
 .mus-fab-slot {
-  display: none;
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 10;
+}
+.mus-fab.mus-fab {
+  position: absolute;
+  inset-block-end: var(--space-4);
+  inset-inline-end: var(--space-4);
 }
 .mus-sidebar ul {
   list-style: none;
@@ -110,13 +119,8 @@
 .mus-sidebar li a {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-md);
   color: var(--foreground);
   text-decoration: none;
-  font-size: var(--text-base);
 }
 .mus-sidebar li a:hover {
   background: var(--surface-2);
@@ -1226,26 +1230,8 @@ a.mus-menu-link {
   }
 }
 @media (max-width: 767px) {
-  /* A line of no height between the page and the player, so the button is always above both. */
   .mus-add {
     display: none;
-  }
-  .mus-fab-slot {
-    display: block;
-    position: relative;
-    flex: none;
-    height: 0;
-    z-index: 10;
-  }
-  .mus-fab.mus-fab {
-    position: absolute;
-    inset-block-end: var(--space-4);
-    inset-inline-end: var(--space-4);
-    width: 56px;
-    height: 56px;
-    padding: 0;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-3);
   }
   .mus-content.mus-content {
     /* The last row can be scrolled clear of the button. */

@@ -6,7 +6,10 @@ test("walkthrough ticks survive reload and Go starts the demo with a collapsible
 }) => {
   await page.goto("/welcome/walkthrough");
   const home = page.getByRole("checkbox", { name: "I have tried Home", exact: true });
-  await home.check();
+  // Not `check()`, which reads the box at once: while the page is still starting, React can put the
+  // tick in a moment after the click.
+  await home.click();
+  await expect(home).toBeChecked();
   await expect
     .poll(() =>
       page.evaluate(() => JSON.parse(localStorage.getItem("suite.walkthrough.v1") ?? "null")),
@@ -17,6 +20,18 @@ test("walkthrough ticks survive reload and Go starts the demo with a collapsible
   await page.locator("#step-drive").getByRole("link", { name: "Go", exact: true }).click();
   await expect(page).toHaveURL(/\/drive\/my$/);
   const guide = page.getByRole("complementary", { name: "Walkthrough guide" });
+  // On a phone the guide is one line that leaves the create button and the tab bar free.
+  const phone = (page.viewportSize()?.width ?? 0) < 768;
+  const reveal = async (step: string) => {
+    if (!phone) return;
+    const [line, create] = await Promise.all([
+      guide.boundingBox(),
+      page.locator(".drv-fab").boundingBox(),
+    ]);
+    if (line && create) expect(line.x + line.width).toBeLessThanOrEqual(create.x);
+    await guide.getByRole("button", { name: `Open guide: ${step}` }).click();
+  };
+  await reveal("Drive");
   await expect(guide.getByRole("heading")).toHaveText("Try now: Drive");
   await expect(guide).toContainText("Next: Docs");
   await guide.getByRole("button", { name: "Collapse guide" }).click();
@@ -37,6 +52,7 @@ test("walkthrough ticks survive reload and Go starts the demo with a collapsible
   ).toBeChecked();
   await page.locator("#step-docs").getByRole("link", { name: "Go", exact: true }).click();
   await expect(page).toHaveURL(/\/docs$/);
+  if (phone) await guide.getByRole("button", { name: "Open guide: Docs" }).click();
   await page
     .getByRole("button", { name: /^Account: / })
     .filter({ visible: true })

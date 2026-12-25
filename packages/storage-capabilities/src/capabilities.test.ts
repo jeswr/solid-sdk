@@ -117,7 +117,7 @@ describe("capabilities() probing policy", () => {
     expect((await capabilities(cssStorage.resource, opts)).accessControl.state).toBe("available");
   });
 
-  test("CSS 7.2 ACP whose ACR HEAD fails once: unknown, cached with the description until it expires", async () => {
+  test("CSS 7.2 ACP whose ACR HEAD fails once: unknown, and asked again on the next call", async () => {
     // dec16 delta N2. OPTIONS carries no Link or WAC-Allow; only the root HEAD links the ACR.
     const root = cssStorage.root;
     const fixture = {
@@ -148,8 +148,7 @@ describe("capabilities() probing policy", () => {
         });
       return replay(input, init);
     });
-    let now = 1000;
-    const opts = { fetch, cache: createMemoryCache(), now: () => now };
+    const opts = { fetch, cache: createMemoryCache() };
     const features = await capabilities(cssStorage.resource, opts);
     expect(features.accessControl).toEqual({
       state: "unknown",
@@ -157,16 +156,62 @@ describe("capabilities() probing policy", () => {
       detail: { model: "none" },
     });
     expect(features.patch.state).toBe("available");
-    // The probe is cached with the description: no retry while the description is fresh.
-    const calls = fetch.mock.calls.length;
-    expect((await capabilities(cssStorage.resource, opts)).accessControl.state).toBe("unknown");
-    expect(fetch.mock.calls.length).toBe(calls);
-    // Once the description (default one hour) has expired and is fetched anew, the probe reruns.
-    now += 3_600_000;
+    // Kept, that answer would hold for everyone sharing the cache until the description expires.
     expect((await capabilities(cssStorage.resource, opts)).accessControl).toMatchObject({
       state: "available",
       detail: { model: "acp" },
     });
+    const calls = fetch.mock.calls.length;
+    await capabilities(cssStorage.resource, opts);
+    expect(fetch.mock.calls.length).toBe(calls);
+  });
+
+  test.each([
+    [501, false],
+    [405, false],
+    [503, true],
+    [429, true],
+    [408, true],
+  ])("after an OPTIONS answered %s that settles nothing, the next call asks again: %s", async (status, again) => {
+    const replay = fixtureFetch(cssStorage);
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (init?.method === "OPTIONS") return new Response(null, { status });
+      const response = await replay(input, init);
+      const headers = new Headers(response.headers);
+      headers.delete("wac-allow");
+      const body = init?.method === "HEAD" ? null : response.body;
+      return new Response(body, { status: response.status, headers });
+    });
+    const opts = { fetch, cache: createMemoryCache() };
+    expect((await capabilities(cssStorage.resource, opts)).accessControl.state).toBe("unknown");
+    const calls = fetch.mock.calls.length;
+    await capabilities(cssStorage.resource, opts);
+    expect(fetch.mock.calls.length > calls).toBe(again);
+  });
+
+  test.each([
+    ["the OPTIONS fails but the HEAD tells all", "OPTIONS", false],
+    ["the linked document couldn't be checked", "acl", true],
+  ])("a fault is kept only when it cost nothing: %s", async (_name, broken, again) => {
+    const { root } = cssStorage;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const acl = String(input) === `${root}.acl`;
+      if (broken === (acl ? "acl" : init?.method)) return new Response(null, { status: 503 });
+      if (acl) return new Response(null, { status: 401 });
+      const response = await fixtureFetch(cssStorage)(input, init);
+      if (init?.method === "GET") return response;
+      return new Response(null, { headers: { link: `<${root}.acl>; rel="acl"` } });
+    });
+    const opts = { fetch, cache: createMemoryCache() };
+    await resolveStorageDescription(cssStorage.resource, {
+      ...opts,
+      fetch: fixtureFetch(cssStorage),
+    });
+    const wac = { state: "available", detail: { model: "wac" } };
+    expect((await capabilities(cssStorage.resource, opts)).accessControl).toMatchObject(wac);
+    const calls = fetch.mock.calls.length;
+    expect((await capabilities(cssStorage.resource, opts)).accessControl).toMatchObject(wac);
+    expect(fetch.mock.calls.length > calls).toBe(again);
   });
 
   test("an aborted probe rethrows", async () => {

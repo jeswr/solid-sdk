@@ -429,7 +429,8 @@ export function sharedItemsFromInbox(
         {
           url: notification.object,
           name:
-            senderText(notification.content, SHARED_NAME_MAX_LENGTH) ||
+            // The name is on the first line; a message from the sharer may follow it.
+            senderText(notification.content?.trim().split("\n")[0], SHARED_NAME_MAX_LENGTH) ||
             sharedItemName(notification.object),
           ...classifySharedItem({ url: notification.object }),
           ...(notification.actor

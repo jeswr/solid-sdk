@@ -1,8 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 /**
- * One Shared with me inbox read per session (504-F8): Home's card, the Shared page and the
- * Requests listing share it instead of each reading the inbox. A newer read aborts the one it
+ * One Shared with me inbox read per session (504-F8): Home's card, the Shared page, the
+ * Requests listing and Drive share it instead of each reading the inbox. A newer read aborts the one it
  * supersedes. Change events reload it only when they concern the inbox or the profile that names
  * it; a revalidation of an enclosing container (the extension signals its storage root on window
  * focus) reloads it at most once a minute; a failed read is retried on the next of these.
@@ -10,7 +10,10 @@
 
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readSharedInbox, type SharedInboxRead } from "@jeswr/suite-sdk/shared";
+import { onBlockedListChange } from "@/lib/chat-blocked";
 import type { PodSession } from "@/lib/session/pod-session";
+import { createBlockedSenders } from "@/shell/notifications/blocked-senders";
+import { onInboxChange } from "./inbox-change";
 
 /** Container revalidations and remounts reuse a read younger than this. */
 export const INBOX_REFRESH_MS = 60_000;
@@ -52,6 +55,17 @@ function createStore(session: PodSession): SharedInboxStore {
   const profileUrl = session.webId.split("#")[0];
   // Credentials only reach the user's storage; a WebID elsewhere is read credential-free.
   const publicFetch = session.mode === "demo" ? undefined : session.publicFetch;
+  const blocked = session.mode === "demo" ? undefined : createBlockedSenders(session);
+  /** What people blocked in Chat shared is left out here as in the tray. */
+  const withoutBlocked = async (read: SharedInboxRead): Promise<SharedInboxRead> => {
+    if (!blocked || read.status !== "ok" || !read.notifications.some(({ actor }) => actor))
+      return read;
+    const isBlocked = await blocked();
+    return {
+      ...read,
+      notifications: read.notifications.filter(({ actor }) => !actor || !isBlocked(actor)),
+    };
+  };
 
   const load = (): Promise<SharedInboxRead> => {
     pending?.controller.abort();
@@ -72,6 +86,7 @@ function createStore(session: PodSession): SharedInboxStore {
       ...(publicFetch ? { publicFetch: transport(publicFetch) } : {}),
       signal: controller.signal,
     })
+      .then(withoutBlocked)
       .catch((): SharedInboxRead => ({ status: "failed", reason: "network" }))
       .then((read) => {
         // A superseded read never replaces the snapshot of the read that superseded it.
@@ -106,7 +121,14 @@ function createStore(session: PodSession): SharedInboxStore {
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
-        detach = session.subscribe(changed);
+        const stops = [
+          session.subscribe(changed),
+          onBlockedListChange(later),
+          onInboxChange(() => void load()),
+        ];
+        detach = () => {
+          for (const stop of stops) stop();
+        };
         if (!pending && !fresh()) void load();
       }
       return () => {

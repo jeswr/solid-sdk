@@ -477,10 +477,15 @@ Other statuses, redirects and network failures throw. `previewUrls` is pure and 
 The server decides where the pod goes: `register` accepts the previewed address or the same name as a
 hostname (`https://<name>.<podHost host>/`, CSS `subdomain.json`) and refuses any other.
 
-CSS requires an email-shaped password login ID. With this username-only contract, it is
-`<username>@registration.invalid`, exposed as `created.loginId` in progress/errors. Show that
-identifier when the user needs to sign in through CSS's password form. It is a reserved identifier,
-not a verified email or password-recovery destination; email enrollment is outside this API.
+CSS requires an email-shaped password login ID. Pass the person's own address as `email`: it is what
+they sign in with at the provider and where the provider can send a password reset. It goes only to
+the provider's password controls, and `created.loginId` in progress and errors repeats it. One that
+is not a single address fails with `invalid-email` before any request. One that already has an
+account there fails with `email-taken`, except when the same password opens that account and it has
+no pod: an earlier attempt then stopped half way, and calling `register` again, with another
+username if need be, goes on from there. Without `email` the login ID is
+`<username>@registration.invalid`, a reserved identifier that receives no mail. Show `loginId` when
+the user needs to sign in through CSS's password form. The address is not verified here.
 Passwords require at least eight characters and no leading/trailing whitespace (CSS trims them).
 Display names must be nonblank and exclude control characters other than tab/newline/CR.
 

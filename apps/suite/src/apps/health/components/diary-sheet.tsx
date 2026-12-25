@@ -24,6 +24,7 @@ import {
   matchDiaryItems,
 } from "../lib/data/diary";
 import { isToCome } from "../lib/diary-time";
+import { capital } from "../lib/format";
 import { HealthPrivacyError } from "../lib/model/privacy";
 import { useDiaryActions } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
@@ -275,27 +276,6 @@ export function DiarySheet({
             }
           }}
         >
-          <label htmlFor="hlt-diary-at">Date and time</label>
-          <Input
-            id="hlt-diary-at"
-            type="datetime-local"
-            // Whole minutes, unless the entry already carries a finer time that must survive.
-            step={new Date(at || 0).getTime() % 60000 ? "0.001" : "60"}
-            value={
-              at
-                ? new Date(new Date(at).getTime() - new Date(at).getTimezoneOffset() * 60000)
-                    .toISOString()
-                    .slice(0, -1)
-                : ""
-            }
-            onChange={(event) =>
-              setAt(event.target.value ? new Date(event.target.value).toISOString() : "")
-            }
-            {...errorProps("at")}
-          />
-          <p id="hlt-diary-at-error" role="alert">
-            {errors.at}
-          </p>
           {kind === "meal" ? (
             <>
               <label htmlFor="hlt-diary-foods">What you ate (one per line)</label>
@@ -382,7 +362,7 @@ export function DiarySheet({
               >
                 {SYMPTOM_TYPES.map((value) => (
                   <option key={value} value={value}>
-                    {value.replaceAll("-", " ")}
+                    {capital(value.replaceAll("-", " "))}
                   </option>
                 ))}
               </select>
@@ -434,6 +414,27 @@ export function DiarySheet({
           />
           <p id="hlt-diary-note-error" role="alert">
             {errors.note}
+          </p>
+          <label htmlFor="hlt-diary-at">Date and time</label>
+          <Input
+            id="hlt-diary-at"
+            type="datetime-local"
+            // Whole minutes, unless the entry already carries a finer time that must survive.
+            step={new Date(at || 0).getTime() % 60000 ? "0.001" : "60"}
+            value={
+              at
+                ? new Date(new Date(at).getTime() - new Date(at).getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, -1)
+                : ""
+            }
+            onChange={(event) =>
+              setAt(event.target.value ? new Date(event.target.value).toISOString() : "")
+            }
+            {...errorProps("at")}
+          />
+          <p id="hlt-diary-at-error" role="alert">
+            {errors.at}
           </p>
           {failure &&
             (failureAnnounced ? (

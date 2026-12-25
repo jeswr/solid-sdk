@@ -143,6 +143,39 @@ describe("Drive conversion through Docs' real create and import path", () => {
     );
   });
 
+  it.each([
+    false,
+    true,
+  ])("imports on a server whose PUT answers have no ETag (fails: %s)", async (fails) => {
+    // Community Solid Server. Every import into Docs used to fail there, and so did its clean-up.
+    const { pod, session, source } = await fixture(
+      "versionless.docx",
+      await readFile("e2e/fixtures/docs-import.docx"),
+    );
+    const before = pod.snapshot();
+    const versionless: typeof fetch = async (input, init) => {
+      if (fails && init?.method === "PUT" && /\/updates\/[^/]+$/.test(String(input)))
+        return new Response(null, { status: 500 });
+      const response = await pod.fetch(input, init);
+      if (init?.method !== "PUT") return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      // It answers a replaced file with 205, which may not have a body.
+      const status = new Headers(init.headers).has("if-match") ? 205 : response.status;
+      return new Response(null, { status, headers });
+    };
+    const opened = openWithDocs(source, { ...session, fetch: versionless }, vi.fn());
+    const documents = ({ resources }: typeof before) =>
+      resources.map(([url]) => url).filter((url) => url.startsWith(`${DEMO_ROOT}docs/`));
+    if (!fails) {
+      await opened;
+      expect(documents(pod.snapshot()).some((url) => url.includes("/assets/"))).toBe(true);
+      return;
+    }
+    await expect(opened).rejects.not.toThrow("couldn't be fully removed");
+    expect(documents(pod.snapshot())).toEqual(documents(before));
+  });
+
   it("reports a cleanup refusal instead of hiding a partial create", async () => {
     const { pod, source, session } = await fixture("broken.md");
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -208,6 +241,49 @@ describe("Import rollback ownership", () => {
     const transaction = importTransaction({ storageUrl: root, fetch: http });
     await transaction.fetch(file, { method: "PUT", headers: { "if-none-match": "*" } });
     await expect(transaction.rollback()).rejects.toThrow("validator");
+  });
+  it("leaves a file that someone else changed on a server without PUT ETags", async () => {
+    let body = "theirs";
+    const http = vi.fn<typeof fetch>(async (_, init) =>
+      init?.method === "PUT"
+        ? new Response(null, { status: 201 })
+        : new Response(body, { headers: { etag: '"theirs"' } }),
+    );
+    for (const url of [file, `${root}docs/import/picture.png`])
+      for (body of ["theirs", "longer than ours"]) {
+        const transaction = importTransaction({ storageUrl: root, fetch: http });
+        const put = { method: "PUT", headers: { "if-none-match": "*" }, body: "ours!!" };
+        expect((await transaction.fetch(url, put)).headers.get("etag")).toBeNull();
+        await expect(transaction.rollback()).rejects.toThrow("validator");
+      }
+    expect(http.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  });
+  it("cleans up the rest when a file is gone already", async () => {
+    const http = vi.fn<typeof fetch>(async (input, init) =>
+      init?.method === "PUT"
+        ? new Response(null, { status: 201 })
+        : init?.method === "DELETE"
+          ? new Response(null, { status: 205 })
+          : String(input).endsWith("1.png")
+            ? new Response(null, { status: 404 })
+            : new Response("ours", { headers: { etag: '"ours"' } }),
+    );
+    const transaction = importTransaction({ storageUrl: root, fetch: http });
+    const put = { method: "PUT", headers: { "if-none-match": "*" }, body: "ours" };
+    for (const name of ["1.png", "2.png"])
+      await transaction.fetch(`${root}docs/import/${name}`, put);
+    await transaction.rollback();
+    const removed = http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(removed.map(([url]) => url)).toEqual([`${root}docs/import/2.png`]);
+  });
+  it("keeps an import going when the file can't be read back", async () => {
+    const http = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockRejectedValueOnce(new TypeError("offline"));
+    const transaction = importTransaction({ storageUrl: root, fetch: http });
+    const put = { method: "PUT", headers: { "if-none-match": "*" }, body: "ours" };
+    expect((await transaction.fetch(file, put)).status).toBe(201);
   });
   it.each([404, 410])("accepts already absent files and containers (%s)", async (status) => {
     const http = vi.fn<typeof fetch>(

@@ -136,12 +136,7 @@ describe("owner-only destination verifier", () => {
     const { pod, verify, requests } = fixture();
     await seedPublicRead(pod.fetch, parent, true);
     expect(await verify(target)).toBe(false);
-    expect(requests()).toEqual([
-      `HEAD ${container}`,
-      `HEAD ${parent}`,
-      `HEAD ${parent}.acl`,
-      `GET ${parent}.acl`,
-    ]);
+    expect(requests()).toEqual([`HEAD ${container}`, `HEAD ${parent}`, `GET ${parent}.acl`]);
   });
 
   it("creates a folder in a publicly readable pod root whose member defaults are private", async () => {
@@ -179,7 +174,7 @@ describe("owner-only destination verifier", () => {
       `HEAD ${container}`,
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
+      `GET ${root}.acl`,
     ]);
   });
 
@@ -190,23 +185,20 @@ describe("owner-only destination verifier", () => {
       `HEAD ${container}`,
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
       `GET ${root}.acl`,
       `PUT ${parent}`,
       `HEAD ${parent}`,
-      `HEAD ${parent}.acl`,
+      `GET ${parent}.acl`,
       `HEAD ${root}`,
-      `HEAD ${root}.acl`,
       `GET ${root}.acl`,
       `PUT ${container}`,
       `HEAD ${target}`,
       `HEAD ${container}`,
-      `HEAD ${container}.acl`,
+      `GET ${container}.acl`,
       // Without an access document of its own, every folder above is asked for at once.
       `HEAD ${parent}`,
       `HEAD ${root}`,
-      `HEAD ${parent}.acl`,
-      `HEAD ${root}.acl`,
+      `GET ${parent}.acl`,
       // The policy that decides is the last thing read before the write.
       `GET ${root}.acl`,
     ]);
@@ -271,13 +263,13 @@ describe("owner-only destination verifier", () => {
     expect(afterCreate.slice(0, 3)).toEqual([
       `HEAD ${target}`,
       `HEAD ${container}`,
-      `HEAD ${container}.acl`,
+      `GET ${container}.acl`,
     ]);
     expect(afterCreate.slice(-2)).toEqual(
       access === "public"
         ? // The refusal then lists the parent it created: holding the raced container, it stays.
           [`GET ${container}.acl`, `GET ${parent}`]
-        : [`HEAD ${root}.acl`, `GET ${root}.acl`],
+        : [`GET ${parent}.acl`, `GET ${root}.acl`],
     );
     expect(recorded.some((request) => request.startsWith("DELETE "))).toBe(false);
   });
@@ -296,12 +288,7 @@ describe("owner-only destination verifier", () => {
     await pod.fetch(target, { method: "PUT", body: "" });
     await seedPublicRead(pod.fetch, target, false);
     expect(await verify(target)).toBe(false);
-    expect(requests()).toEqual([
-      `HEAD ${container}`,
-      `HEAD ${target}`,
-      `HEAD ${target}.acl`,
-      `GET ${target}.acl`,
-    ]);
+    expect(requests()).toEqual([`HEAD ${container}`, `HEAD ${target}`, `GET ${target}.acl`]);
     // Closing that document alone does not make an open folder private.
     await writeOwnerOnly(pod.fetch, target);
     expect(await verify(target)).toBe(true);
@@ -379,7 +366,7 @@ describe("owner-only destination verifier", () => {
       signal: controller.signal,
     });
     await expect(verify(target)).rejects.toMatchObject({ name: "AbortError" });
-    expect(requests().at(-1)).toBe(`GET ${root}.acl`);
+    expect(requests().at(-1)).toBe(`GET ${container}.acl`);
     const count = requests().length;
     await expect(verify(target)).rejects.toMatchObject({ name: "AbortError" });
     expect(requests()).toHaveLength(count);
@@ -1079,12 +1066,13 @@ describe("owner-only destination checks: clean-up on refusal and detected dialec
 
     for (const dialect of ["css", "ess"] as const) {
       // ESS manages an ACR through acp:access, so its own policies grant no Control mode.
-      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acp:Read, acp:Write";
+      const modes = dialect === "css" ? "acl:Read, acl:Write, acl:Control" : "acl:Read, acl:Write";
+      const access = dialect === "css" ? "" : "; acp:access <#p>";
       const acr = (resource: string, member: boolean) => `
         @prefix acl: <http://www.w3.org/ns/auth/acl#>.
         @prefix acp: <http://www.w3.org/ns/solid/acp#>.
         <> a acp:AccessControlResource; acp:resource <${resource}>; acp:accessControl <#c>
-          ${member ? "; acp:memberAccessControl <#c>" : ""}.
+          ${member ? "; acp:memberAccessControl <#c>" : ""}${access}.
         <#c> acp:apply <#p>.
         <#p> acp:allow ${modes}; acp:allOf <#m>.
         <#m> acp:agent <${ownerWebId}>.`;
@@ -1355,11 +1343,15 @@ describe("owner-only destination checks: access that changes during a write", ()
         const read = one.events.slice(put, opens).filter((event) => event.startsWith("GET "));
         const own = model === "wac" ? ".acl" : ".acr";
         const known = one.events.slice(put, opens);
-        expect(read.length > 0 || known.includes(`HEAD ${opened}${own}`)).toBe(true);
+        expect(read.length).toBeGreaterThan(0);
+        // Only a document that wasn't there has rules of its own that nobody had to read.
+        if (existing || opened !== target) expect(known).toContain(`GET ${opened}${own}`);
       }
     }
-    // The loop reached all three.
-    expect([...outcomes].sort()).toEqual(["exposed", "refused", "stored"]);
+    // The loop reached all of them. Rules under the name of a document that isn't there yet are
+    // only looked at beforehand with `checkPresetAccess`.
+    const unseen = !existing && opened === target;
+    expect([...outcomes].sort()).toEqual(["exposed", ...(unseen ? [] : ["refused"]), "stored"]);
   });
 
   const several = Array.from({ length: 5 }, (_, at) => `${folder}month-${at}.ttl`);

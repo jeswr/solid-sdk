@@ -18,12 +18,14 @@ const rules = (path: string, who: readonly string[]) => `
 <${url(path)}.acr#a> a acp:AccessControl; acp:apply [ a acp:Policy; acp:allow acl:Read, acl:Write, acl:Control;
   acp:anyOf [ a acp:Matcher; acp:agent ${who.map((agent) => `<${agent}>`).join(", ")} ] ].`;
 
-/** The same as Inrupt's server writes them: its own names for the modes, and `allOf`. */
-const essRules = (who: readonly string[]) =>
-  rules("", who)
-    .replaceAll(".acr#", "?ext=acr#")
-    .replaceAll("acl:Read, acl:Write, acl:Control", "acp:Read, acp:Write")
-    .replaceAll("acp:anyOf", "acp:allOf");
+/** The same as Inrupt's server has them: who may change the rules is a rule of its own. */
+const essRules = (who: readonly string[]) => `
+@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<> a acp:AccessControlResource; acp:resource <${url("")}>;
+  acp:accessControl <#a>; acp:memberAccessControl <#a>; acp:access <#p>; acp:memberAccess <#p>.
+<#a> a acp:AccessControl; acp:apply <#p>.
+<#p> a acp:Policy; acp:allow acl:Read, acl:Write; acp:allOf <#m>.
+<#m> a acp:Matcher; acp:agent ${who.map((agent) => `<${agent}>`).join(", ")}.`;
 
 /** A server that keeps documents in memory and advertises their rules the way CSS does. */
 class Server {

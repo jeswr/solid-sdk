@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 export { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
-export { aggregateHoldings, classifyAgent, modeLabel, roleForModes, roleLabel } from "./aggregate";
+export { aggregateHoldings, classifyAgent, modeLabel, roleLabel } from "./aggregate";
 export { type ClientMetadata, isClientIdDocument, resolveClientName } from "./client";
 export { endsGroupSharing, isGroupsFolderGrant, splitGroupsFolder } from "./groups-folder";
 export { readGrantRecords } from "./records";
@@ -16,6 +16,7 @@ export {
   type RevokeChange,
   type RevokePlan,
 } from "./revoke";
+export { roleForModes } from "./roles";
 export type {
   AgentKind,
   AgentRow,

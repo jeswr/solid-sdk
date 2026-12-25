@@ -5,6 +5,7 @@
 import { Button, formatBytes, Input, Progress, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useHandedFile } from "@/lib/handed-file";
 import { AppHeading } from "@/shell/app-frame";
 import {
   fileChunks,
@@ -60,6 +61,7 @@ export function ImportWizard() {
     }
     setFile(file);
   };
+  useHandedFile("mail", true, pick);
   useEffect(() => {
     alive.current = true;
     return () => {

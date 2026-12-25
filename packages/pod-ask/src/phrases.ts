@@ -47,6 +47,8 @@ export function money(value: number, currency: string): string {
 /** "once", "twice", "three times", "no times". */
 export const timesText = (count: number): string =>
   count === 1 ? "once" : count === 2 ? "twice" : amountOf(count, "time");
+/** Rounded to a whole number, 37.5 °C would read as a fever. */
+const TO_A_TENTH = new Set(["kg", "km", "cm", "°C", "°F", "mmol/L", "lb"]);
 /** A reading with its unit: "73.2 kg", "118/76 mmHg", or "7 hours 12 minutes" for seconds. */
 export function measureText(unit: string, value: number, second?: number): string {
   if (unit === "s") {
@@ -64,7 +66,7 @@ export function measureText(unit: string, value: number, second?: number): strin
   const written = [value, ...(second === undefined ? [] : [second])]
     .map((number) =>
       new Intl.NumberFormat("en-GB", {
-        maximumFractionDigits: unit === "kg" || unit === "km" ? 1 : 0,
+        maximumFractionDigits: TO_A_TENTH.has(unit) ? 1 : 0,
       }).format(number),
     )
     .join("/");

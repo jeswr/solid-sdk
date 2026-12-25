@@ -1,0 +1,23 @@
+# AUTHORED-BY Claude Opus 5.6
+# Written by @inrupt/solid-client 4.0.0: the owner's first rules, which every resource inherits.
+@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+
+<> acp:accessControl <#defaultAccessControl>, <#defaultAcrAccessControl>;
+    acp:memberAccessControl <#defaultMemberAccessControl>, <#defaultMemberAcrAccessControl>.
+<#owner-matcher> a acp:Matcher;
+    acp:agent <https://id.inrupt.com/owner>;
+    acp:client acp:PublicClient.
+<#owner> a acp:Policy;
+    acp:anyOf <#owner-matcher>;
+    acp:allow acl:Read, acl:Write.
+<#defaultAccessControl> acp:apply <#owner>.
+<#defaultMemberAccessControl> acp:apply <#owner>.
+<#owner-acr-matcher> a acp:Matcher;
+    acp:agent <https://id.inrupt.com/owner>;
+    acp:client acp:PublicClient.
+<#owner-acr> a acp:Policy;
+    acp:anyOf <#owner-acr-matcher>;
+    acp:allow acl:Read, acl:Write.
+<#defaultAcrAccessControl> acp:access <#owner-acr>.
+<#defaultMemberAcrAccessControl> acp:access <#owner-acr>.

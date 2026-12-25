@@ -48,14 +48,25 @@ export function mintProof(
   return `${input}.${signature.toString("base64url")}`;
 }
 
-export const boundedFetch: typeof fetch = (input, init = {}) =>
-  fetch(input, {
+/**
+ * Real services a browser journey plays on this machine under their own names. Only the
+ * journey's own fetch, which never leaves the machine, may carry a request for them.
+ */
+export const playedHosts = new Set<string>();
+const isPlayed = (host: string) =>
+  [...playedHosts].some((played) => host === played || host.endsWith(`.${played}`));
+
+export const boundedFetch: typeof fetch = async (input, init = {}) => {
+  if (isPlayed(new URL(input instanceof Request ? input.url : input).hostname))
+    throw new Error("The real service must not be asked");
+  return fetch(input, {
     ...init,
     redirect: "manual",
     signal: init.signal
       ? AbortSignal.any([init.signal, AbortSignal.timeout(20_000)])
       : AbortSignal.timeout(20_000),
   });
+};
 
 /** Only disposable local CSS origins may receive this harness's credentials. */
 export function localUrl(value: string, origin?: string): string {
@@ -63,7 +74,8 @@ export function localUrl(value: string, origin?: string): string {
   // The browser journey (e2e/live) publishes its servers at reserved .test names over HTTPS.
   const local =
     (url.protocol === "http:" && url.hostname === "localhost") ||
-    (url.protocol === "https:" && /^(?:old|new)-pods\.test$/.test(url.hostname));
+    (url.protocol === "https:" &&
+      (/^(?:old|new)-pods\.test$/.test(url.hostname) || isPlayed(url.hostname)));
   if (!local || url.username || url.password || (origin !== undefined && url.origin !== origin))
     throw new Error("Harness credentials must stay on the expected loopback or journey origin");
   return url.href;

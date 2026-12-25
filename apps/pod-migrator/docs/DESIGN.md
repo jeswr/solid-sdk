@@ -61,7 +61,8 @@ Data crosses from source to target only as bytes plus a content type. No header,
 
 1. **Crawl** (read only). Walk the source root breadth first through `ldp:contains`, read with
    `@jeswr/fetch-rdf` and `@solid/object`'s `Container`. Skip auxiliary resources (`.acl`,
-   `.acr`, `.meta`, anything advertised as `rel="acl"` or `rel="describedby"`). For every
+   `.acr`, `.meta`, anything advertised as `rel="acl"` or `rel="describedby"`). An established ESS
+   source keeps rules at `?ext=acr`, so there only what is advertised is skipped. For every
    resource record URL, kind, content type, size, and its ACL/ACR URL from the `Link` header.
 2. **Read access** (read only). Detect the access-control system per side (see section 4) and
    read every ACL or ACR into the neutral model (section 3). Unreadable rules (403 / 404 on an
@@ -248,11 +249,15 @@ Control. CSS's `acp:PublicClient` matches any client context. ESS source grants 
 any client condition, including `PublicClient`, require an authenticated agent under the
 narrower plausible login requirement;
 ESS source denials and grant exclusions retain the broader plausible wildcard reading.
-Target documents must have exclusive resource/ACR-self scopes on read and
+An ESS source ACR may also be one that Inrupt's client wrote without a type or `acp:resource`, and
+its management policies may hang from an access control (`acp:access` on `#defaultAcrAccessControl`).
+Policies and matchers nothing links to have no effect there; rules kept in another document, or on a node that
+the ACR's own address does not lead to, make the ACR unreadable. `acp:accessMembers` counts for denials;
+its grants are reported. Target documents must have exclusive resource/ACR-self scopes on read and
 verification: conservative denials cannot mask a broader server-effective grant. Typed ESS
 ACR roots without `acp:resource` are supported only for an established ESS source and without
-competing resource bindings. ESS mode IRIs must likewise never identify the server dialect:
-CSS ignores `acp:Read`/`Write`/`Append` modes. Uncertain source denials remain restrictive;
+competing resource bindings. Mode IRIs never identify the server: ESS 2 and CSS both use `acl:*`,
+and `acp:Read`/`Write`/`Append` belong to much older ESS releases. Uncertain source denials remain restrictive;
 existing target denials count only when their scope and enforcement are established.
 
 ## 4. Detecting the system
@@ -288,7 +293,8 @@ also fail closed. `acl:defaultForNew` requires an independently established NSS 
 that evidence it cannot be promoted to an inherited grant, because CSS 7.2 reads only `acl:default`.
 
 For an **ESS source**, establish mode activation before normalizing vocabularies: only known
-`acp:*` modes in grants are active. `acl:*` and other unestablished grant modes are omitted and
+`acl:*` modes in grants are active, as Inrupt's own client writes and reads them (`setModes` and
+`getModes` in @inrupt/solid-client 4.0.0). `acp:*` and other unestablished grant modes are omitted and
 reported as `condition-unsupported` with skip/abort. Source denials retain the broader reading
 of both mode vocabularies. Unestablished issuer/VC conditions in a denial's `noneOf` matcher
 remove that entire exemption, including any established conjuncts; the denial then applies
@@ -302,7 +308,9 @@ describes ancestor policies as defaults when a child lacks explicit policies. Ta
 strictest reading of both for ESS sources: ancestor member **grants** contribute only when
 the resource's own ACR has no explicit resource or ACR-access grants; ancestor member
 **denials always contribute**. This covers `memberAccessControl` and `memberAccess` alike.
-An absent, empty or denial-only own ACR does not suppress ancestor grants. CSS sources retain
+An own ACR without any policy does not suppress ancestor grants. When the stricter reading drops
+access that the additive one would give somebody else than the owner, one `inherited-access-dropped`
+item for the whole pod names those files. CSS sources retain
 the additive algorithm validated against installed/live CSS. Existing targets always use
 the widest, additive reading, including ESS targets. When writing ACP, materialize ESS source
 permissions per existing resource and omit shared member grants, with `inheritance-narrowed`
@@ -316,7 +324,7 @@ evaluate counts as granting to everyone, or the path is refused with `acl-unread
 skip/abort. It is never silently narrowed or dropped. This implementation refuses unsupported
 target shapes. A denial counts only when that implementation
 provably enforces it in that scope; unknown denials are not trusted. ESS resource-level
-`deny acp:Control` cannot restrict ACR permissions inherited through `memberAccess` and is
+`deny acl:Control` cannot restrict ACR permissions inherited through `memberAccess` and is
 ignored in the target proof. Partial ACR Read/Write permissions are refused rather than
 conflated with full Control. Existing CreatorAgent and owner-like role matchers require
 trusted server creator/owner metadata; otherwise their grants may identify a stranger.
@@ -335,19 +343,20 @@ planning, the fresh pre-write proof and verification. CSS retains its live-valid
   `acp:AccessControlResource` root without `acp:resource`; competing roots are refused.
 - `acp:accessControl` / `acp:memberAccessControl` link to controls containing exactly one
   `acp:apply` policy. A policy has only `acp:allOf` matchers, optional `acp:noneOf` matchers,
-  and either allow or deny modes from **acp:Read, acp:Write, acp:Append, acp:Control**. At least
+  and either allow or deny modes from **acl:Read, acl:Write, acl:Append, acl:Control**.
+  An old `acp:*` name in an allow counts as if it were active; in a deny it is refused. At least
   one positive matcher is required. The writer's inert resource policy for a Control-only
   rule may have no modes. Write/Append denials must still satisfy the existing paired-mode rule.
 - Each matcher contains exactly one `acp:agent`: an explicit WebID, `acp:PublicAgent`, or
   `acp:AuthenticatedAgent`. Multiple emitted matchers may form a conjunction or exclusions.
 - `acp:access` / `acp:memberAccess` link directly to policies with the same matcher shape and
-  **exactly acp:Read + acp:Write** in one polarity, matching emitted ACR Control policies.
+  **exactly acl:Read + acl:Write** in one polarity, matching emitted ACR Control policies.
 - Correct role types (`AccessControlResource`, `AccessControl`, `Policy`, `Matcher`) are optional
   except on the unbound typed root. No other types, predicates, detached nodes, named graphs,
   competing node roles, or extra triples are permitted, including on policies and matchers.
 
 This admits the migrator's owner locks and simple grant/denial output. It refuses ACR Append,
-partial ACR permissions, all `acl:` mode IRIs in ACRs, `PublicClient`, client/issuer/VC and
+partial ACR permissions, `acp:` mode IRIs in denials, `PublicClient`, client/issuer/VC and
 owner/creator role matchers, `anyOf`, and unknown constructs in full, without partial modelling.
 An unallowlisted document makes the entire destination path an `acl-unreadable` report item
 with **skip / abort**; the plan writes nothing beneath it. ESS output omits client/issuer/VC
@@ -385,6 +394,13 @@ ancestor policies behind a denial that will be replaced. Existing paths kept by 
 root merges retain their actual documents. No proof may rely on an orphan ACR denial after locking
 has replaced that ACR. Every partial execution state must remain safe.
 
+One state is judged differently. On a WAC target, a new item under a folder that is kept is empty
+until it is locked, and only then do the folder's default rules apply to it. If those let more
+people *read*, they learn its name, which the folder's listing shows them anyway, so Read alone is
+allowed for that one step. Anything that lets others append, write or control is still refused, as
+is an orphan ACL already waiting at the new address. ACP adds member rules for good, so there is
+no such step on an ACP target.
+
 CSS applies Write→Append implication after ACP denial subtraction. To keep this representable,
 translated denials of either mode deny both; existing target denials of just one mode are refused.
 CSS supplies no owner/creator/VC matcher context: uncertain exclusions cannot weaken a source
@@ -401,10 +417,13 @@ controls the target pod.
 | WAC `agentGroup` | same | no equivalent | `group-unsupported`: **skip** (drop the grant) / **expand** to the group's current members, read anonymously at plan time only when publicly readable, shown as a list, with a warning that later membership changes won't follow / **abort** |
 | WAC `acl:origin` | enforcement unestablished (CSS ignores it) | no equivalent (`acp:client` is a client id, not an origin) | `origin-unsupported`: **skip** / **abort**. Drop the affected grant clause; never retain or remove only the condition |
 | ACP `client`, `issuer`, `vc` in a clause | no equivalent | CSS client/issuer retained; ESS client/issuer/VC and CSS VC unsupported | `condition-unsupported`: **skip the clause** / **abort**. Never drop just the condition |
+| A condition or exclusion on the source or target owner's own access | dropped | dropped where unsupported | no item: the owner has full access to everything in the target |
+| ACP `acp:vc` SolidAccessGrant (an access grant, written by Inrupt's `setVcAccess`) | no equivalent | unsupported | one info item `access-grants-dropped` for the whole pod, with every address in `affected` |
+| ACR management of Read alone (`controlRead`) | no equivalent | no equivalent | dropped without an item: nothing in either target language states it |
 | ACP `noneOf` exclusions | no equivalent | same | `exclusion-unsupported`: **skip the grant** / **abort** |
 | ACP `deny` | subtract it when the denial's subjects exactly cover a grant's clause; otherwise | same | `deny-unsupported`: **drop every grant the denial overlaps** (narrowest) / **abort** |
 | ACP `creator` / `owner` | target owner WebID | same | info item `owner-mapped` |
-| Grant to the source owner's WebID | kept verbatim (it is the same person, and they may still use that WebID) | same | info item |
+| Grant to the source owner's WebID | kept verbatim (it is the same person, and they may still use that WebID). Dropped when the person says that they are leaving and the two WebIDs differ | same | info item per resource; when dropped, one `source-owner-dropped` for the pod |
 | WAC child ACL narrower than an inherited default | write the child ACL | ACP inheritance is additive, so the parent's member rules would reach the child | `inheritance-narrowed`: **per-resource** (no member controls on that parent; every existing descendant gets its own explicit controls; new files added later inherit nothing) / **abort** |
 | ACP member controls + own controls | CSS source: union; ESS source: own grants suppress inherited grants, inherited denials remain | CSS source: union; ESS source: materialize strict effective controls per resource | ESS→ACP: `inheritance-narrowed`: **per-resource** / **abort** |
 | Source ACL/ACR with unproven integrity/completeness | — | — | `acl-unreadable`: **skip the resource and subtree** / **abort** |
@@ -412,9 +431,24 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | file `target-exists`: **skip** (**overwrite** is suggested for an empty file whose source has content, as an interrupted run leaves) / **overwrite content, keep target permissions** / **abort**. Folder `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls, each proven no wider than its source, including while still empty; when the folder itself admits someone the source folder does not, they could list or change its contents, so the plan warns and suggests **skip**) / **skip the folder and subtree** / **abort** |
-| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
+| Target path already exists | — | — | Same content (names that an earlier run gave count as the same link): info item, not copied again. If only the target owner can open it and the source was shared, it is granted the sharing a new copy would get, after the same proof, when the last run's record (`unshared`) names it and its rules are exactly this app's lock. Without such a record, one `not-shared` question covers all of these: **owner-only** (suggested) / **per-resource** (share again). With other rules, or without the ETags, it is listed in `stillPrivate`. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves; that file also gets its planned sharing while its rules are exactly this app's lock) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
+| Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **keep both** as above (a file that differs) / **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
+| A name the target can't hold: a file beside a folder of the same name, two spellings of one name, an encoded slash, a broken or double percent escape, `$.` before the extension (not on ESS) | — | — | `name-conflict`: **skip** (a folder with all it holds) / **abort**. Never a failed run |
+| A file or folder of the person's own whose name ends in `.acl`, `.acr` or `.meta` (ESS source) | copied as `name.meta.txt`, a folder as `name.acl-from-old-pod/` | same on CSS; its own name on ESS | info item |
 | Source `.meta` / description resources | not copied | not copied | info item |
+
+Target addresses are never the old path pasted after a new root. `targetUrlFor` (`target-url.ts`)
+gives every path segment the one spelling Community Solid Server accepts
+(`encodeURIComponent(decodeURIComponent(segment))`); it answers 401 for any other, such as a
+literal `:`.
+
+A 413 or 507 to a file's content means that this file does not fit. The empty item is removed, the file
+and any that is no smaller are `skipped` as too big, and the smaller ones are still tried. A request over
+100 MB that ends without an answer counts as the same refusal: Cloudflare gives one that a page can't
+read. A second refusal, or one for a folder, an empty file or access rules, means the target is full. The
+run stops copying, removes the empty item it was filling, finishes the sharing and checks of what arrived, and returns `stopped: "quota"` with one
+`failed` entry; the rest is `skipped`, and `sharingLeft` names arrivals whose own rules no longer fit
+(they stay private to the owner).
 
 Each report item records the source URL, the source rule text (the triples involved, as Turtle),
 what each option would write, and a short plain-English explanation. Every "nearest safe" option
@@ -508,7 +542,7 @@ nested ESS folders, ineffective Control denials, and unsupported target shapes.
 | `deny-append` | S/T absent; M subtract conservatively | S before implication; T writer denies both modes; M broaden denial | S mode denied; T both modes denied; M broaden denial | S/T absent; M subtract conservatively | Refuse one-mode ACP target denial; cannot mask derived Append |
 | `deny-write` | S/T absent; M subtract conservatively | S before implication; T writer denies both modes; M broaden denial | S mode denied; T both modes denied; M broaden denial | S/T absent; M subtract conservatively | Refuse one-mode ACP target denial; cannot mask Append-only access |
 | `defaultForNew` | S ignored; T not emitted; M refuse | S/T absent; M no grant | S/T absent; M no grant | S legacy inheritance; T modern `default`; M normalize only established NSS | NSS reads legacy defaults; other dialects refuse unsupported target shape |
-| `acp-modes` | S/T absent; M no grant | S ignored; T emits `acl:*`; M refuse mixed source | S grants only known `acp:*` modes, inactive `acl:*` reported before normalization; S denials read both; T ACP-only allowlist | S/T absent; M no grant | ESS allowlist refuses every `acl:` mode, including denials; CSS refuses ACP modes |
+| `acp-modes` | S/T absent; M no grant | S ignored; T emits `acl:*`; M refuse mixed source | S grants only known `acl:*` modes, inactive `acp:*` reported before normalization; S denials read both; T counts an `acp:*` grant, emits `acl:*` | S/T absent; M no grant | ESS allowlist refuses `acp:*` denials, which may have no effect; CSS refuses ACP modes |
 | `typed-acr` | S/T absent; M no grant | S ignores missing `resource`; T requires binding; M refuse | S typed root fallback; T explicit exclusive binding; M normalize | S/T absent; M no grant | ESS fallback only when exclusive; CSS refuses; separate owner binding keeps fixture readable |
 | `acr-self` | S/T absent; M no grant | S no protected Control; T not emitted; M refuse grant | S ACR-self Read+Write gives Control; T outside allowlist; M normalize source into scoped access | S/T absent; M no grant | Both target readers refuse this existing form |
 | `access` | S/T absent; M no grant | S ignored; T not emitted; M refuse grant | S/T resource ACR Read+Write gives Control; M preserve resource scope | S/T absent; M no grant | ESS reads ACR permissions separately; CSS refuses ineffective target form |

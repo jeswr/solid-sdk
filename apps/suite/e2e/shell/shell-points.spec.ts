@@ -8,17 +8,25 @@ async function shot(page: Page, info: TestInfo, name: string) {
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: `${directory}/points-${name}-${info.project.name}.png` });
 }
+const openHome = async (page: Page) => {
+  await page.goto("/home");
+  await expect(page.getByRole("heading", { level: 1, name: /^Good / })).toBeVisible();
+};
 const palette = async (page: Page, query: string) => {
-  await page.keyboard.press("ControlOrMeta+k");
-  await page.getByRole("combobox").last().fill(query);
+  const dialog = page.getByRole("dialog", { name: "Command palette", exact: true });
+  // A key pressed while the page is still starting is lost, so press again until it opens.
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await page.keyboard.press("ControlOrMeta+k");
+    await expect(dialog).toBeVisible({ timeout: 2_000 });
+  }).toPass();
+  await dialog.getByRole("combobox").fill(query);
 };
 
 test("New transaction opens Money's sheet from the palette, also when Money is open", async ({
   page,
 }, info) => {
   await seedDemoSession(page, { story: true });
-  await page.goto("/home");
-  await expect(page.getByRole("main")).toBeVisible();
+  await openHome(page);
   const sheet = page.getByRole("dialog", { name: /transaction/i });
   for (const from of ["home", "money"]) {
     await palette(page, "New transaction");
@@ -36,8 +44,7 @@ test("New transaction opens Money's sheet from the palette, also when Money is o
 
 test("New journal entry and New note open somewhere to write", async ({ page }) => {
   await seedDemoSession(page, { story: true });
-  await page.goto("/home");
-  await expect(page.getByRole("main")).toBeVisible();
+  await openHome(page);
   await palette(page, "New journal entry");
   await page
     .getByRole("option", { name: /New journal entry/ })

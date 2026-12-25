@@ -67,6 +67,17 @@ function tree(
   );
 }
 
+it("closes the narrow drawer with Back, and stays on the page", async () => {
+  window.history.pushState({ page: "inbox" }, "", "/mail/inbox");
+  const view = await mount(tree());
+  await click(view.host.querySelector('[aria-label="Toggle sidebar"]') as HTMLElement);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await vi.waitFor(() => expect(window.history.state).toHaveProperty("suiteLayer"));
+  await act(async () => window.history.back());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(window.history.state).toEqual({ page: "inbox" });
+});
+
 it.each([
   "mail",
   "chat",
@@ -217,8 +228,8 @@ it("keeps the narrow drawer open for clicks that open another tab, window or dow
 it.each([
   ["/settings", "Settings", "Settings · Solid Suite", "Settings"],
   ["/settings/appearance", "Appearance", "Appearance · Settings · Solid Suite", "Settings"],
-  ["/notifications", "Notifications", "Notifications · Solid Suite", "Home"],
-  ["/search", "Search", "Search · Solid Suite", "Home"],
+  ["/notifications", "Notifications", "Notifications · Solid Suite", "Notifications"],
+  ["/search", "Search", "Search · Solid Suite", "Search"],
   ["/home", "Home", "Home · Solid Suite", "Home"],
   ["/home/pod", "Your pod", "Your pod · Home · Solid Suite", "Home"],
 ])("names the tab at %s without calling the shell's own pages Home", async (pathname, pageTitle, title, header) => {

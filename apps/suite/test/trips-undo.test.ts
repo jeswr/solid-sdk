@@ -343,11 +343,11 @@ describe("undo", () => {
       expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] }),
     );
     await settle();
+    expect(await stored()).toEqual({ trips: [], bookings: ["Casa Azul"] });
     expect(failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("in Drive"));
     all();
     one();
-    await settle();
-    expect(await stored()).toEqual(whole);
+    await vi.waitFor(async () => expect(await stored()).toEqual(whole));
   });
   it("adds nothing while it can't tell what an earlier try put back", async () => {
     const { pod, storage, state, trip, booking, stored } = await setup();

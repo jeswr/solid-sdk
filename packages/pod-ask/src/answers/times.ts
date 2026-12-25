@@ -38,7 +38,7 @@ import {
 } from "./common.js";
 import { lastTime } from "./days.js";
 import { attending } from "./facts.js";
-import { spent } from "./money.js";
+import { payments, spent } from "./money.js";
 
 interface Hit {
   entry: Entry;
@@ -354,12 +354,14 @@ export const howOften: Answerer = (context) => {
 /** Somewhere that is in no calendar, but was paid: "How many times did I go to the cafe?" */
 function visitsPaid({ corpus, reading }: Context, terms: readonly string[]) {
   const { period } = reading;
-  const paid = corpus.entries.filter(
-    ({ item, title, date }) =>
-      item.kind === "transaction" &&
-      (item.amount?.value ?? 0) < 0 &&
-      terms.every((term) => title.has(term)) &&
-      (!period || inPeriod(date, period)),
+  const paid = payments(
+    corpus.entries.filter(
+      ({ item, title, date }) =>
+        item.kind === "transaction" &&
+        (item.amount?.value ?? 0) < 0 &&
+        terms.every((term) => title.has(term)) &&
+        (!period || inPeriod(date, period)),
+    ),
   );
   const names = new Set(paid.map(({ item }) => titleOf(item)));
   const [name] = names;

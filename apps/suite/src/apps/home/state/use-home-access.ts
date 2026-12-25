@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { wacView } from "@/lib/wac-view";
 import { loadPermissions, type PermissionsSnapshot } from "../lib/permissions";
 import type { HomeSession } from "./use-domain-items";
 
@@ -23,7 +24,7 @@ export function useHomeAccess(session: HomeSession, version: number) {
     if (checked.current !== account) setAccess(undefined);
     checked.current = account;
     loadPermissions({
-      fetch: session.fetch,
+      fetch: wacView(session.fetch, session.storageUrl),
       storage: session.storageUrl,
       webId: session.webId,
       signal: controller.signal,
