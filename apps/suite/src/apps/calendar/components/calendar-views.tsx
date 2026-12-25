@@ -69,6 +69,7 @@ import {
   useEventDrag,
 } from "./event-drag";
 import { useCalendarEditing } from "./event-editor";
+import { HostedNotice } from "./hosted-events";
 import { DayTasks, TaskChip, TasksNotice } from "./task-chips";
 
 /** Scrolls to an event only when some of it is out of sight, past the hours and the days. */
@@ -1162,7 +1163,8 @@ export function CalendarScreen({
   useEffect(() => setAgendaDays(30), [date]);
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
-  const { shared, returnPlace, savedEvent, setSavedEvent, prefs, setPrefs } = useCalendarState();
+  const { shared, hosted, returnPlace, savedEvent, setSavedEvent, prefs, setPrefs } =
+    useCalendarState();
   const state = useEventsInRange(range.from, range.to);
   const root = useRef<HTMLDivElement>(null);
   // Back from the editor: on to the event, or to its day and time, unless the person has moved on.
@@ -1243,6 +1245,7 @@ export function CalendarScreen({
       <div className="cal-screen" ref={root}>
         <CalendarWarnings state={state} />
         <TasksNotice state={due} retry={due.retry} />
+        <HostedNotice />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (
@@ -1259,6 +1262,7 @@ export function CalendarScreen({
             calendars.calendars.length === 0 &&
             calendars.imported.length === 0 &&
             shared.rows.length === 0 &&
+            !hosted.calendar &&
             !calendars.warnings.length ? (
               <CalendarFirstRun date={date} view={view} />
             ) : undefined,
@@ -1368,6 +1372,7 @@ export function CalendarSearch() {
   return (
     <div className="cal-search-results">
       <CalendarWarnings state={state} />
+      <HostedNotice />
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton />,
         error: state.status === "error" && (

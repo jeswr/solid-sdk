@@ -48,22 +48,31 @@ export function useRemoveShared() {
     });
   };
 }
-function ColourDialog({ row, onClose }: { row: SharedRow; onClose: () => void }) {
-  const { shared } = useCalendarState();
-  const [colour, setColour] = useState(row.colour);
+export function ColourDialog({
+  title,
+  colour: before,
+  save,
+  onClose,
+}: {
+  title: string;
+  colour: string;
+  save: (colour: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [colour, setColour] = useState(before);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="cal-create">
-        <DialogTitle>Colour of {row.title}</DialogTitle>
+        <DialogTitle>Colour of {title}</DialogTitle>
         <DialogDescription>Only you see this colour.</DialogDescription>
         <form
           onSubmit={(event) => {
             event.preventDefault();
             setSaving(true);
             setError("");
-            shared.recolour(row, colour).then(onClose, () => {
+            save(colour).then(onClose, () => {
               setSaving(false);
               setError("Couldn't save the colour. Please try again.");
             });
@@ -147,7 +156,14 @@ function SharedCalendarRow({ row }: { row: SharedRow }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {colouring && <ColourDialog row={row} onClose={() => setColouring(false)} />}
+      {colouring && (
+        <ColourDialog
+          title={title}
+          colour={row.colour}
+          save={(colour) => shared.recolour(row, colour)}
+          onClose={() => setColouring(false)}
+        />
+      )}
     </li>
   );
 }

@@ -68,7 +68,7 @@ const DECK: ForeignKind = {
   label: "Open presentation in Slides",
 };
 const titled = (kind: TitledKind, href: (url: string) => string, label: string): ForeignKind => ({
-  matches: (url, session) => isTitledAddress(url, kind) && mayOpenDeck(session, url),
+  matches: (url, session) => isTitledAddress(url, kind) && mayOpenAddress(session, url),
   item: { kind: "file", contentType: "text/turtle" },
   title: (client, url) => readTitle(client, url, kind),
   href,

@@ -81,9 +81,9 @@ export function useEventActions() {
       const { uid: _uid, recurrence: _recurrence, ...copy } = occurrence.data;
       // The copy goes to one of the person's own calendars, which the editor picks, when the event
       // is in one that others keep: what someone else shared isn't copied back to them unasked.
-      const { imported, shared } = occurrence.calendar;
+      const { imported, hosted, shared } = occurrence.calendar;
       const data =
-        imported || shared
+        imported || hosted || shared
           ? { ...copy, inCalendar: "" }
           : { ...copy, inCalendar: `${occurrence.calendar.url}#it`, retainFrom: occurrence.url };
       editing?.startDraft(data);

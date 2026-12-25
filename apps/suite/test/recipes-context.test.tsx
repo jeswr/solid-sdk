@@ -91,7 +91,7 @@ it("opens a session-scoped store, subscribes, surfaces registration/write failur
   await act(async () => {
     await vi.waitFor(() => expect(current?.status).toBe("ready"));
   });
-  expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("Type Index"));
+  expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("other apps may not find them yet"));
   await act(async () => {
     notify();
   });

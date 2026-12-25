@@ -13,6 +13,7 @@ import { ArrowUpRight, Copy, MapPin, Navigation, Pencil, Trash2, X } from "lucid
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { appItemPage } from "@/lib/app-item";
 import { plainTextLinks } from "@/lib/plain-text-links";
 import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
 import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
@@ -111,11 +112,13 @@ export function EventDetails() {
   }, []);
   if (!selected) return null;
   const event = selected.data;
-  const { imported, shared } = selected.calendar;
+  const { imported, hosted, shared } = selected.calendar;
   const readOnly = isReadOnly(selected.calendar);
   const back = calendarHref(view, date);
   // Anyone who may change a shared calendar chooses what its events say they came from.
   const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
+  // The event itself, and not only the app it is from.
+  const page = hosted && appItemPage(selected.url, session.storageUrl);
   const remove = async (mode: SeriesMode) => {
     setScope(false);
     setAsking(false);
@@ -148,6 +151,7 @@ export function EventDetails() {
         <span className="cal-swatch" style={{ backgroundColor: selected.calendar.colour }} />
         {selected.calendar.title}
       </p>
+      {hosted && <p>You're hosting</p>}
       {shared && (
         <p className="cal-muted">
           Shared by {sharedOwner(shared)}
@@ -168,7 +172,7 @@ export function EventDetails() {
       )}
       {source && (
         <p>
-          <Link href={source.href}>Open {source.label}</Link>
+          <Link href={page?.href ?? source.href}>Open {source.label}</Link>
         </p>
       )}
       <h3>Reminders</h3>
