@@ -272,6 +272,22 @@ it("knows when a list leaves out a note that couldn't be read", async () => {
   const stray = createNotesStore(at.options);
   expect(await stray.list("active")).toEqual([]);
   expect(stray.incomplete).toBe(0);
+  // Community Solid Server refuses to turn such a file into Turtle.
+  answer(501);
+  expect(await stray.list("active")).toEqual([]);
+  expect(stray.incomplete).toBe(0);
+  // What the rules for labels and Trash read is not what the page shows.
+  answer(503);
+  await stray.list("active");
+  expect(stray.incomplete).toBe(1);
+  at.setHook(() => undefined);
+  await stray.deleteLabel("None");
+  expect(stray.incomplete).toBe(1);
+  at.setHook((call) =>
+    call.url === `${POD}notes/` ? new Response(null, { status: 404 }) : undefined,
+  );
+  expect(await stray.list("active")).toEqual([]);
+  expect(stray.incomplete).toBe(0);
   // Deleted since it was listed: nothing is missing.
   answer(404);
   const later = createNotesStore(at.options);

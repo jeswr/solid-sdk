@@ -130,7 +130,8 @@ function stateAfter(note: StoredNote, action: NoteAction) {
  */
 function mayBeThere(error: unknown): boolean {
   const { status = 0 } = error as { status?: number };
-  return status === 401 || status === 403 || status === 429 || status >= 500;
+  // 501: Community Solid Server has the file, and can't turn its kind into a note's.
+  return [401, 403, 429].includes(status) || (status >= 500 && status !== 501);
 }
 /** How long a server that answered with an error is left alone before it is asked once more. */
 const SECOND_TRY_MS = 500;
@@ -245,10 +246,23 @@ export class NotesStore {
   }
 
   /** The notes of a folder. A note it lists as it was when last read is not read again. */
-  async list(location: NoteLocation): Promise<StoredNote[]> {
-    this.known ??= this.loadCopies();
+  list(location: NoteLocation): Promise<StoredNote[]> {
     const turn = {};
     this.newest.set(location, turn);
+    return this.readFolder(location, (missed) => {
+      if (this.newest.get(location) !== turn) return;
+      for (const url of this.unread)
+        if (isDirectChild(url, this.containers[location])) this.unread.delete(url);
+      for (const url of missed) this.unread.add(url);
+    });
+  }
+
+  /** `tell` hears what was left out, for a list that is shown. */
+  private async readFolder(
+    location: NoteLocation,
+    tell?: (missed: readonly string[]) => void,
+  ): Promise<StoredNote[]> {
+    this.known ??= this.loadCopies();
     const known = await this.known;
     const container = this.containers[location];
     let listing: ReturnType<typeof containedResources>;
@@ -256,8 +270,9 @@ export class NotesStore {
       const { dataset } = await readRdf(container, this.fetchImpl);
       listing = containedResources(dataset, container);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return [];
-      throw error;
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      tell?.([]);
+      return [];
     }
     const children = listing.filter(
       (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
@@ -307,10 +322,7 @@ export class NotesStore {
       known.delete(url);
       this.seen.delete(url);
     }
-    if (this.newest.get(location) === turn) {
-      for (const url of this.unread) if (isDirectChild(url, container)) this.unread.delete(url);
-      for (const url of missed) this.unread.add(url);
-    }
+    tell?.(missed);
     this.copies?.save(fresh, gone);
     return read.filter((note) => note !== undefined);
   }
@@ -805,7 +817,7 @@ export class NotesStore {
     const cutoff = this.now().getTime() - olderThanDays * 86_400_000;
     const deleted: string[] = [];
     const failed: NoteFailure[] = [];
-    for (const note of await this.list("trashed")) {
+    for (const note of await this.readFolder("trashed")) {
       if (note.trashedAt === undefined || !(Date.parse(note.trashedAt) < cutoff)) continue;
       try {
         await this.deleteForever(note.url, note.etag);
@@ -820,7 +832,7 @@ export class NotesStore {
   private async labels(
     change: (notes: readonly StoredNote[]) => StoredNote[],
   ): Promise<NoteFailure[]> {
-    const notes = [...(await this.list("active")), ...(await this.list("archived"))];
+    const notes = [...(await this.readFolder("active")), ...(await this.readFolder("archived"))];
     const changed = change(notes);
     const failed: NoteFailure[] = [];
     for (const [index, note] of changed.entries()) {
