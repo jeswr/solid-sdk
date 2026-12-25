@@ -21,6 +21,7 @@ import {
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import { unreachable } from "../lib/data/saved";
 import type { Written as Words } from "../lib/packing";
 import type { TripAccess } from "../lib/sharing";
 
@@ -154,6 +155,18 @@ export function createTripsState(
   onLost: (unsaved: Unsaved) => void = () => {},
   /** Changes who can view a trip or booking. Without it, nothing here does. */
   access?: TripAccess,
+  {
+    seen,
+    keepUnsent,
+  }: {
+    /** What was on screen before: a form open on a record that differs now is not saved over it. */
+    seen?: Pick<TripSnapshot, "trips" | "reservations"> | undefined;
+    /**
+     * Handed the records as the pod last held them and as the person left them, when the pod
+     * can't be reached. True if they were kept, and then nothing more is sent from here.
+     */
+    keepUnsent?: ((confirmed: TripSnapshot, now: TripSnapshot) => boolean) | undefined;
+  } = {},
 ) {
   let confirmed = initial;
   let pending: Pending[] = [];
@@ -192,11 +205,17 @@ export function createTripsState(
   async function reload(attempt: TripSnapshot = confirmed) {
     const before = confirmed;
     confirmed = await store.load(before);
+    noteVersions(before, attempt);
+  }
+  function noteVersions(
+    before: Pick<TripSnapshot, "trips" | "reservations">,
+    attempt: TripSnapshot,
+  ) {
     function compare<T extends { id: string }>(
-      records: (snapshot: TripSnapshot) => T[],
+      records: (snapshot: Pick<TripSnapshot, "trips" | "reservations">) => T[],
       same: (a: T, b: T) => boolean,
     ) {
-      const find = (snapshot: TripSnapshot, id: string) =>
+      const find = (snapshot: Pick<TripSnapshot, "trips" | "reservations">, id: string) =>
         records(snapshot).find((item) => item.id === id);
       for (const now of records(confirmed)) {
         const was = find(before, now.id);
@@ -209,6 +228,7 @@ export function createTripsState(
     compare(({ trips }) => trips, sameTrip);
     compare(({ reservations }) => reservations, sameBooking);
   }
+  if (seen) noteVersions(seen, initial);
   /** The order in which this page's changes were made, by the last one saved of each field. */
   const saved = new Map<string, number>();
   let order = 0;
@@ -266,6 +286,14 @@ export function createTripsState(
     try {
       confirmed = await next.persist(confirmed);
     } catch (cause) {
+      if (alive && unreachable(cause) && keepUnsent?.(confirmed, view)) {
+        // They are safe on this device, and shown from there from now on.
+        const kept = pending;
+        pending = [];
+        onBusy(false);
+        for (const each of kept) each.onSaved?.();
+        return;
+      }
       let latest = true;
       if (
         cause instanceof PartialMoveError ||
@@ -935,6 +963,8 @@ export function createTripsState(
       });
     },
     addBookings,
+    /** Put bookings on a trip: `create` are new, at the address they name, and `link` are saved. */
+    put,
     addBooking: (tripId: string, input: ReservationInput, onRefused?: Refused) =>
       addBookings(tripId, [input], onRefused),
     /** Put bookings that already have a document of their own (from mail) on a trip. */
