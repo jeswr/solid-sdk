@@ -3,8 +3,7 @@
  * A finger scrolls the cells. The engine takes every drag for a selection, so on a phone the only
  * way down a sheet was its thin scroll bar. A tap still selects a cell, and a drag that starts on
  * the selected cells still selects more of them or fills from their corner. Two taps open the cell
- * with its text: some browsers send no double click for a finger, and what was typed next then
- * replaced the text.
+ * with its text: the engine counts them for a mouse only, and what was typed next replaced it.
  */
 import type { GridView } from "../contract";
 
@@ -29,7 +28,7 @@ interface Finger {
 
 export function scrollByTouch(
   container: HTMLElement,
-  { wheel }: Pick<GridView, "wheel">,
+  { wheel, open }: Pick<GridView, "wheel"> & { open(at: { x: number; y: number }): void },
   /** Whether a drag from here is the engine's: on the headings or the selected cells. */
   engines: (at: { x: number; y: number }) => boolean,
 ): () => void {
@@ -40,7 +39,12 @@ export function scrollByTouch(
   /** Where a finger went down, and the last tap that could be the first of two. */
   let pressed: PointerEvent | undefined;
   let tapped: PointerEvent | undefined;
-  let opened = Number.NEGATIVE_INFINITY;
+  const onCells = ({ target }: Event) =>
+    (target as HTMLElement).id.startsWith("univer-sheet-main-canvas");
+  const within = ({ target, clientX, clientY }: PointerEvent) => {
+    const { left, top } = (target as HTMLElement).getBoundingClientRect();
+    return { x: clientX - left, y: clientY - top };
+  };
   const far = (a: PointerEvent, b: PointerEvent, distance: number) =>
     Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) >= distance;
   const touched = (event: PointerEvent) => {
@@ -61,33 +65,19 @@ export function scrollByTouch(
       tapped = event;
       return;
     }
-    const { clientX, clientY } = event;
-    const click = new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX, clientY });
-    sent.add(click);
-    opened = event.timeStamp;
     // The engine has to hear first that the finger was lifted.
-    const canvas = event.target as HTMLElement;
-    setTimeout(() => canvas.dispatchEvent(click));
-  };
-  /** The browser's own double click for the same two taps. */
-  const twice = (event: MouseEvent) => {
-    if (!sent.has(event) && event.timeStamp - opened < DOUBLE.time) keep(event);
+    setTimeout(open, 0, within(event));
   };
   const by = (x: number, y: number, { clientX, clientY }: PointerEvent) =>
     wheel({ deltaX: x, deltaY: y, clientX, clientY });
   const keep = (event: Event) => {
     event.stopImmediatePropagation();
   };
-  const onCells = ({ target }: Event) =>
-    (target as HTMLElement).id.startsWith("univer-sheet-main-canvas");
   const down = (event: PointerEvent) => {
     cancelAnimationFrame(frame);
     if (sent.has(event) || event.pointerType !== "touch") return;
     finger = undefined;
-    const canvas = event.target as HTMLElement;
-    if (!event.isPrimary || !onCells(event)) return;
-    const box = canvas.getBoundingClientRect();
-    if (engines({ x: event.clientX - box.left, y: event.clientY - box.top })) return;
+    if (!event.isPrimary || !onCells(event) || engines(within(event))) return;
     keep(event);
     finger = {
       pointer: event.pointerId,
@@ -156,7 +146,6 @@ export function scrollByTouch(
   const on = { capture: true };
   for (const type of ["pointerdown", "pointerup", "pointercancel"] as const)
     container.addEventListener(type, touched, on);
-  container.addEventListener("dblclick", twice, on);
   container.addEventListener("pointerdown", down, on);
   container.addEventListener("pointermove", move, on);
   container.addEventListener("pointerup", up, on);
@@ -165,7 +154,6 @@ export function scrollByTouch(
     cancelAnimationFrame(frame);
     for (const type of ["pointerdown", "pointerup", "pointercancel"] as const)
       container.removeEventListener(type, touched, on);
-    container.removeEventListener("dblclick", twice, on);
     container.removeEventListener("pointerdown", down, on);
     container.removeEventListener("pointermove", move, on);
     container.removeEventListener("pointerup", up, on);

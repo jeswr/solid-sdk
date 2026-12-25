@@ -376,7 +376,8 @@ function Grid({
         if (!viewOnly.current && origin !== "elsewhere") onChange(() => active.snapshot());
       });
       if (process.env.NEXT_PUBLIC_DEV_FIXTURES === "1") window.__sheetsEngine = engine;
-      setReady(true);
+      await engine.drawn?.();
+      if (live) setReady(true);
     })().catch(() => {
       void collaboration?.destroy().catch(() => {});
       if (live) setFailed(true);

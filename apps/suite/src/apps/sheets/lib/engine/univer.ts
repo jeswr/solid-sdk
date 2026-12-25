@@ -12,6 +12,8 @@ import {
   InterceptorEffectEnum,
   IResourceManagerService,
   IUndoRedoService,
+  LifecycleService,
+  LifecycleStages,
   Quantity,
   Rectangle,
   UniverInstanceType,
@@ -1236,6 +1238,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       return () => sortListeners.delete(listener);
     },
     focus: () => injector.get(ILayoutService).focus(),
+    drawn: () => injector.get(LifecycleService).onStage(LifecycleStages.Rendered),
     async run(action) {
       if ((readOnly || commentsLoading) && !READING.has(action)) return false;
       const rules = workbook.getActiveSheet().getConditionalFormattingRules?.() ?? [];

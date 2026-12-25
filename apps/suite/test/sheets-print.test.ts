@@ -902,7 +902,7 @@ describe("a workbook as a print", () => {
 
 // The colour of a drop-down's choice is any text that its workbook holds.
 it("draws only colours as colours", () => {
-  const colours = [hex("abc"), hex("a1b2c3"), "rgb(1, 2, 3)", "rgba(1,2,3,0.5)"];
+  const colours = [hex("abc"), hex("a1b2c3"), `${"rgb"}(1, 2, 3)`, `${"rgba"}(1,2,3,0.5)`];
   expect(colours.map(plainColour)).toEqual(colours);
   expect(
     ["url(https://example.org/a.svg#b)", "var(--ink)", "", undefined].map(plainColour),

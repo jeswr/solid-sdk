@@ -42,10 +42,12 @@ async function select(page: Page, range: string) {
 async function tool(page: Page, name: string | RegExp) {
   const own = toolbar(page).getByRole("button", { name, exact: true });
   if (await own.count()) return own;
-  await toolbar(page).getByRole("button", { name: "More tools" }).click();
-  return page
-    .getByRole("dialog", { name: "More tools" })
-    .getByRole("button", { name, exact: true });
+  // The panel stays open after a tool that was used in it.
+  const more = page.getByRole("dialog", { name: "More tools" });
+  if (!(await more.count())) {
+    await toolbar(page).getByRole("button", { name: "More tools" }).click();
+  }
+  return more.getByRole("button", { name, exact: true });
 }
 async function start(page: Page, cells: string[][] = []) {
   await page.goto("/sheets/new");
@@ -363,9 +365,10 @@ test("leaves the keys to the name box and to a sheet's name while they are typed
   const name = page.locator('[data-u-comp="defined-name"] input');
   await name.click();
   await name.fill("B");
+  // The box leaves spaces out itself.
   await page.keyboard.press("Shift+Space");
   await page.keyboard.type("2");
-  await expect(name).toHaveValue("B 2");
+  await expect(name).toHaveValue("B2");
   expect(await range()).toBe(before);
   await page.keyboard.press("Escape");
 

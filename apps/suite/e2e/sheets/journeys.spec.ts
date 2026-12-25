@@ -142,7 +142,7 @@ test("shows the sum, count and average of the selected cells at a glance", async
   // One press shows the rest of them.
   await page.getByRole("button", { name: /^Sum: 650/ }).click();
   await expect(page.getByText(/162\.5/).first()).toBeVisible();
-  await expect(page.getByText(/^Count/i).first()).toBeVisible();
+  await expect(page.getByText("Filled cells: 4", { exact: true })).toBeVisible();
 });
 
 test("puts today's date in a cell, and money in the reader's own currency", async ({ page }) => {

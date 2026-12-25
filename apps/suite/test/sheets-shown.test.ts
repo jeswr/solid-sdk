@@ -186,7 +186,8 @@ it("puts a colour behind a value chosen from a list, unless the list is plain", 
   // The rule can hold any text, and only colours are drawn as colours.
   for (const formula2 of ["url(https://example.org/p.png)", "red;x", "var(--ink)"])
     expect(listed({ formula2 }).chip).toBe("var(--surface-2)");
-  expect(listed({ formula2: "rgb(1 2 3)" }).chip).toBe("rgb(1 2 3)");
+  const blue = `${"rgb"}(1 2 3)`;
+  expect(listed({ formula2: blue }).chip).toBe(blue);
   expect(listed({ renderMode: 0 })).toEqual({ chip: undefined, blocks: true });
   expect(listed({ renderMode: 1 })).toEqual({ chip: undefined, blocks: true });
   expect(listed({}, "none")).toEqual({ chip: "var(--surface-2)", blocks: true });

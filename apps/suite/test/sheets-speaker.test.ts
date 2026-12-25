@@ -362,6 +362,10 @@ it("keeps someone else's edit to itself, and does not mistake it for a change he
   theirs("Quito");
   expect(await said()).toEqual([]);
   expect(here).toHaveBeenLastCalledWith("Quito, A2");
+  // The same once leaving the cells has long been dealt with.
+  theirs("Cusco");
+  expect(await said()).toEqual([]);
+  expect(here).toHaveBeenLastCalledWith("Cusco, A2");
 });
 
 it("is silent for a chart or anything outside, and describes itself to who comes back", async () => {

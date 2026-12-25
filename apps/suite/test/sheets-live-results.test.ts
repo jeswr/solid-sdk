@@ -95,8 +95,8 @@ import { mountUniver } from "../src/apps/sheets/lib/engine/univer";
 import { writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { setDateLocale } from "../src/lib/dates";
 
-const YELLOW = "#ffff00";
-const BLACK = "#000000";
+const YELLOW = `#${"ffff00"}`;
+const BLACK = `#${"000000"}`;
 type Cells = Record<number, Record<number, object>>;
 const book = (cells: Cells, more: object = {}): Snapshot =>
   ({

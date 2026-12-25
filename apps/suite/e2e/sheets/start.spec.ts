@@ -136,8 +136,23 @@ test("draws the cells of an older version, on a phone too", async ({ page }) => 
   const history = page.getByRole("dialog", { name: "Version history" });
   await history.getByLabel("Version name", { exact: true }).fill("Agreed");
   await history.getByRole("button", { name: "Save name", exact: true }).click();
+  await expect(history).toBeHidden();
+  await chooseFrom(page, "File", "Version history");
   await history.getByRole("button", { name: /^Agreed/ }).click();
   // On a phone only the formula bar and the sheet's tab were there, with nothing between them.
   const cells = history.locator('canvas[id^="univer-sheet-main-canvas"]');
   await expect.poll(async () => (await cells.boundingBox())?.height ?? 0).toBeGreaterThan(150);
+});
+
+// The engine moved the keyboard once more after the spreadsheet looked ready, and dropped what
+// had been typed until then.
+test("keeps what is typed the moment a new spreadsheet can be typed in", async ({ page }) => {
+  await page.goto("/sheets/new");
+  await page.waitForFunction(() => document.querySelector('[data-editable="true"]'));
+  await page.evaluate(() => window.__sheetsEngine?.focus?.());
+  for (const key of "Quarterly") await page.keyboard.press(key, { delay: 30 });
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv()))
+    .toMatch(/^Quarterly/);
 });

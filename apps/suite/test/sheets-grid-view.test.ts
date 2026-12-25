@@ -52,7 +52,9 @@ function grid() {
     getActiveRange: () => (state.range ? { getRange: () => state.range } : null),
     scrollToCell,
   });
+  const opened = vi.fn();
   const workbook = {
+    startEditing: opened,
     getId: () => "book",
     getActiveSheet: sheet,
     getSheetBySheetId: (id: string) => (id === "gone" ? null : sheet()),
@@ -104,6 +106,7 @@ function grid() {
     container,
     area,
     canvas,
+    opened,
     view,
     state,
     events,
@@ -289,29 +292,20 @@ describe("a finger on the cells", () => {
     vi.useFakeTimers();
     try {
       const g = grid();
-      const opened: number[] = [];
-      g.canvas.addEventListener("dblclick", (event) => opened.push((event as MouseEvent).clientX));
       const tap = (x: number, time: number, init = {}) => {
         finger(g.canvas, "down", x, 400, time, init);
         finger(g.canvas, "up", x, 400, time + 40, init);
         vi.runAllTimers();
       };
-      /** What some browsers send for the same two taps, and every one for a mouse. */
-      const native = (time: number) => {
-        const event = new MouseEvent("dblclick", { bubbles: true, clientX: 1 });
-        Object.defineProperty(event, "timeStamp", { value: time });
-        g.canvas.dispatchEvent(event);
-      };
       tap(300, 1000);
-      expect(opened).toEqual([]);
+      expect(g.opened).not.toHaveBeenCalled();
       tap(304, 1200);
-      expect(opened).toEqual([304]);
-      native(1250);
+      expect(g.opened).toHaveBeenCalledOnce();
       // A third tap starts again.
       tap(304, 1400);
-      expect(opened).toEqual([304]);
-      native(9000);
-      expect(opened).toEqual([304, 1]);
+      // Not on the headings.
+      tap(10, 3000);
+      tap(10, 3200);
       // Too late, too far away, a mouse, or a finger that moved between.
       tap(100, 20_000);
       tap(100, 21_000);
@@ -321,7 +315,7 @@ describe("a finger on the cells", () => {
       finger(g.canvas, "move", 200, 300, 21_360);
       finger(g.canvas, "up", 200, 300, 21_370);
       tap(200, 21_400);
-      expect(opened).toEqual([304, 1]);
+      expect(g.opened).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

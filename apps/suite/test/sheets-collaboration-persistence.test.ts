@@ -1229,6 +1229,8 @@ it.each([
     expect(latest?.snapshot.collaboration).toMatchObject({ stateVector: saved.version.logged });
     const merged = mine.merge?.(book.container, base, canes, latest?.snapshot as Snapshot);
     expect(merged?.snapshot.sheets).toEqual(canes.sheets);
+    // A file from before there was a log says nothing of it.
+    expect(runtimes[0].stamp(snapshot)).toBe(snapshot);
   } finally {
     await Promise.all(runtimes.map((runtime) => runtime.destroy().catch(() => {})));
   }

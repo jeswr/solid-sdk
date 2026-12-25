@@ -121,10 +121,16 @@ export function gridView(
       scroll: { left: main.viewportScrollX, top: main.viewportScrollY },
     };
   };
-  const stopTouch = scrollByTouch(container, { wheel }, ({ x, y }) => {
+  const onHeadings = ({ x, y }: { x: number; y: number }, now: GridLayout) =>
+    x < now.cells.left || y < now.cells.top;
+  const open = (at: { x: number; y: number }) => {
+    const now = layout();
+    if (now && !onHeadings(at, now)) current().startEditing();
+  };
+  const stopTouch = scrollByTouch(container, { wheel, open }, ({ x, y }) => {
     const now = layout();
     const range = current().getActiveSheet().getActiveRange()?.getRange();
-    if (!now || x < now.cells.left || y < now.cells.top) return true;
+    if (!now || onHeadings({ x, y }, now)) return true;
     if (!range) return false;
     const rect = cellsRect(range, now);
     const { left, top } = onScreen(rect, now);

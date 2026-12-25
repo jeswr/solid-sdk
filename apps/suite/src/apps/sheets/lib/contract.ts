@@ -366,6 +366,8 @@ export interface SheetEngine {
   }): SortResult;
   /** Put the keyboard back in the cells, for example after a menu closes. */
   focus?(): void;
+  /** The cells are on the page. The engine moves the keyboard itself just before, dropping keys. */
+  drawn?(): Promise<void>;
   /** Run one of the app menus' commands on the selection; false when editing is locked. */
   run?(action: SheetAction): Promise<boolean>;
   /** Change the selection, or the sheet, to a chosen value. False when editing is locked. */
