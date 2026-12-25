@@ -13,6 +13,7 @@ import {
   Utensils,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { dateLocale } from "@/lib/dates";
 import {
@@ -282,6 +283,13 @@ export function Dashboard() {
   const { store, invalidate, pending, clock, acknowledge, opening } = useHealth();
   const { goals, stored, load: loadGoals, save: saveGoals } = useGoals();
   const [editingGoals, setEditingGoals] = useState<StoredGoals | null>(null);
+  const asked = useSearchParams().get("open") === "goals";
+  const router = useRouter();
+  useEffect(() => {
+    if (!asked || !stored || editingGoals) return;
+    setEditingGoals(stored);
+    router.replace("/health", { scroll: false });
+  }, [asked, stored, editingGoals, router]);
   const day = diaryDay(clock);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new day needs a new window
   const loader = useCallback(

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, Input, LoadingSkeleton, Textarea } from "@jeswr/suite-ui";
 import { Printer } from "lucide-react";
@@ -177,6 +178,7 @@ export function AppointmentSummary() {
   return (
     <>
       <section
+        id="appointment"
         className="hlt-panel hlt-import-card hlt-export-card"
         aria-labelledby={`${id}-title`}
       >

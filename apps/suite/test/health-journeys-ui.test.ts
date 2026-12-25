@@ -10,6 +10,7 @@ import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/li
 import { importGpx } from "../src/apps/health/lib/data/workouts";
 import { diaryDay, localZone, shift } from "../src/apps/health/lib/diary-time";
 import { spanLabel, timeLabel } from "../src/apps/health/lib/format";
+import { measureSuggestions } from "../src/apps/health/lib/measure-pages";
 import type { MetricKind } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
@@ -313,6 +314,46 @@ it("finds a measure's page by the name people use for it", async () => {
       "/health/m/glucose",
     ),
   );
+});
+
+it.each([
+  ["BP", "Blood pressure", "/health/m/blood-pressure"],
+  ["bpm", "Heart rate", "/health/m/heartRate"],
+  ["  PRESS   Blo  ", "Blood pressure", "/health/m/blood-pressure"],
+  ["goals", "Goals", "/health?open=goals"],
+  ["import", "Import", "/health/import"],
+  ["export", "Export", "/health/export"],
+  ["doctor", "Summary for an appointment", "/health/export#appointment"],
+])("finds %s at the start of words and offers the same page while typing", async (query, name, href) => {
+  const { session } = await setup();
+  const search = await mount(h(HealthProvider, { session, children: h(SearchView, { query }) }));
+  await eventually(() =>
+    expect(search.host.querySelector(".hlt-search-results a")?.getAttribute("href")).toBe(href),
+  );
+  expect(search.host.querySelector(".hlt-search-results")?.textContent).toBe(name);
+  expect(measureSuggestions(session.webId)).toContainEqual(
+    expect.objectContaining({ title: name, href }),
+  );
+});
+
+it("doesn't match the middle of a word or offer non-existent filters", async () => {
+  const { session } = await setup();
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "essure" }) }),
+  );
+  await eventually(() => expect(search.host.textContent).toContain("No matches in Health"));
+  expect(search.host.textContent).not.toContain("filters");
+});
+
+it("opens Goals once from search with the stored goals", async () => {
+  const { session } = await setup();
+  route.query = "open=goals";
+  await mount(h(HealthProvider, { session, children: h(Dashboard) }));
+  await eventually(() => expect(dialog()?.textContent).toContain("Target weight"));
+  route.query = "";
+  expect(route.replace).toHaveBeenCalledWith("/health", { scroll: false });
+  await click(button("Cancel", dialog()));
+  await eventually(() => expect(dialog()).toBeNull());
 });
 
 const span = (from: number, to: number) =>
