@@ -140,13 +140,18 @@ describe("reconcileRememberedPages", () => {
     }
   });
   it("still clears when hashing or storage is unavailable", async () => {
+    const crypto = globalThis.crypto;
     vi.stubGlobal("crypto", {});
-    const store = caches(ALL);
-    expect(await reconcileRememberedPages("alice", localStorage, store)).toBe(true);
-    store.stored.add("suite-pages-v1");
-    // The owner token cannot be recomputed, so it never matches and pages are never kept.
-    expect(await reconcileRememberedPages("alice", localStorage, store)).toBe(true);
-    expect(store.stored.has("suite-pages-v1")).toBe(false);
+    try {
+      const store = caches(ALL);
+      expect(await reconcileRememberedPages("alice", localStorage, store)).toBe(true);
+      store.stored.add("suite-pages-v1");
+      // The owner token cannot be recomputed, so it never matches and pages are never kept.
+      expect(await reconcileRememberedPages("alice", localStorage, store)).toBe(true);
+      expect(store.stored.has("suite-pages-v1")).toBe(false);
+    } finally {
+      vi.stubGlobal("crypto", crypto);
+    }
   });
   it("clears when storage is blocked", async () => {
     const store = caches(ALL);
@@ -224,6 +229,61 @@ describe("rememberPage", () => {
   };
   const browser = globalThis.navigator;
   afterEach(() => vi.stubGlobal("navigator", browser));
+  it("cannot claim the cache back from a tab that just signed out", async () => {
+    const postMessage = worker();
+    const checking = reconcileRememberedPages("alice", localStorage, caches(ALL));
+    rememberPage("/docs/private");
+    localStorage.setItem(OWNER, "");
+    localStorage.setItem("suite.sw.pages-cleared", "signed-out");
+    await checking;
+    expect(localStorage.getItem(OWNER)).toBe("");
+    rememberPage("/docs/still-open");
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+  it("does not restore a first visit if an explicit clear overtakes account cleanup", async () => {
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<string[]>();
+    const postMessage = worker();
+    const checking = reconcileRememberedPages("alice", localStorage, {
+      keys() {
+        started.resolve();
+        return finish.promise;
+      },
+      delete: async () => true,
+    });
+    rememberPage("/search");
+    await started.promise;
+    await clearSavedCopies({ cacheStorage: caches([]) });
+    finish.resolve([]);
+    await checking;
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+  it.each([
+    "visit",
+    "clear",
+    "switch",
+    "sign out",
+  ])("on a first visit, waits for the owner check and honours a later %s", async (action) => {
+    const store = caches(ALL);
+    const postMessage = vi.fn();
+    const ready = Promise.withResolvers<{ active: { postMessage: typeof postMessage } }>();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubGlobal("navigator", { serviceWorker: { ready: ready.promise } });
+    const checking = reconcileRememberedPages("alice", localStorage, store);
+    rememberPage("/search");
+    if (action === "clear") await clearSavedCopies({ cacheStorage: store });
+    if (action === "switch") await reconcileRememberedPages("bob", localStorage, store);
+    if (action === "sign out") await reconcileRememberedPages(null, localStorage, store);
+    await checking;
+    ready.resolve({ active: { postMessage } });
+    await settle();
+    expect(store.stored.has("suite-pages-v1")).toBe(false);
+    expect(postMessage.mock.calls).toEqual(
+      action === "visit" ? [[{ type: "remember-page", path: "/search" }]] : [],
+    );
+  });
   it("does not post a queued page after another tab clears copies for the same account", async () => {
     await reconcileRememberedPages("alice", localStorage, caches([]));
     const postMessage = worker();

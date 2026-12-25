@@ -37,6 +37,8 @@ let tabOwner: string | undefined;
 let reconcileGeneration = 0;
 /** A request can spend the whole first visit waiting for the worker to install. */
 let pageGeneration = 0;
+/** Visits made while we identify the account belong after its initial cleanup. */
+let checking: Set<string> | undefined;
 /** Another tab may have cleared copies without changing the account. */
 function lastClear() {
   try {
@@ -44,6 +46,12 @@ function lastClear() {
   } catch {
     return null;
   }
+}
+
+function stillCurrent() {
+  const generation = pageGeneration;
+  const cleared = lastClear();
+  return () => generation === pageGeneration && cleared === lastClear();
 }
 
 /**
@@ -62,11 +70,15 @@ function ownsRememberedPages(): boolean {
 
 /** Ask the worker to keep a copy of this page (its HTML and assets) for offline use. */
 export function rememberPage(path: string): void {
-  if (!enabled() || !ownsRememberedPages()) return;
-  const generation = pageGeneration;
-  const cleared = lastClear();
+  if (!enabled()) return;
+  if (checking) {
+    checking.add(path);
+    return;
+  }
+  if (!ownsRememberedPages()) return;
+  const current = stillCurrent();
   void navigator.serviceWorker.ready.then((registration) => {
-    if (generation === pageGeneration && cleared === lastClear() && ownsRememberedPages())
+    if (current() && ownsRememberedPages())
       registration.active?.postMessage({ type: REMEMBER_PAGE, path });
   });
 }
@@ -183,6 +195,9 @@ export async function reconcileRememberedPages(
 ): Promise<boolean> {
   const generation = ++reconcileGeneration;
   const superseded = () => generation !== reconcileGeneration;
+  const visits = new Set<string>();
+  checking = visits;
+  const before = stillCurrent();
   let previous: string | null = null;
   try {
     previous = storage?.getItem(PAGES_OWNER_KEY) ?? null;
@@ -192,21 +207,29 @@ export async function reconcileRememberedPages(
   const owner = await ownerToken(activeId, storage);
   // A later switch owns the outcome; this one must not claim or record a stale account.
   if (superseded()) return false;
-  if (previous === owner) {
-    tabOwner = owner;
-    return false;
-  }
-  await clearRememberedPages(cacheStorage);
-  if (superseded()) return true;
-  try {
-    storage?.setItem(PAGES_OWNER_KEY, owner);
-  } catch {
-    /* Blocked storage: cleared on every load, which is only slower. */
+  checking = undefined;
+  // The visits survive only this account's own cleanup. A clear here or in a
+  // different tab, either side of that cleanup, must still cancel them.
+  const keep = before();
+  if (previous !== owner) {
+    const clearing = clearRememberedPages(cacheStorage);
+    const during = stillCurrent();
+    await clearing;
+    if (superseded()) return true;
+    if (!during()) visits.clear();
+    try {
+      // Another tab may have finished a switch or signed out during the check.
+      if ((storage?.getItem(PAGES_OWNER_KEY) ?? null) === previous)
+        storage?.setItem(PAGES_OWNER_KEY, owner);
+    } catch {
+      /* Blocked storage: cleared on every load, which is only slower. */
+    }
   }
   // Claimed only once the caches are cleared and the owner recorded, so a page remembered during
   // the switch is neither dropped as foreign nor kept under the old owner.
   tabOwner = owner;
-  return true;
+  if (keep && owner) for (const path of visits) rememberPage(path);
+  return previous !== owner;
 }
 
 /** The active account id as persisted by the accounts store, read without React context. */
