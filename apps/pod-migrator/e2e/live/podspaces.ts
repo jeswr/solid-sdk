@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // A stand-in for Inrupt PodSpaces under its own hostnames, as far as Inrupt's documentation and
 // its client describe it: WebID documents that are not in the pod, one storage origin for
@@ -140,7 +141,7 @@ export class PodSpaces {
     url: string,
     body: string | Uint8Array,
     type: string,
-    access: { rules?: string; owner?: string; friend?: string } = {},
+    access: { rules?: string; owner?: string; friend?: string; members?: boolean } = {},
   ): Promise<void> {
     const acr = await this.newRules(url);
     if (access.rules) {
@@ -152,12 +153,17 @@ export class PodSpaces {
       const written = await parseRdf(readFileSync(file, "utf8"), "text/turtle", {
         baseIRI: `${url}?ext=acr`,
       });
-      for (const quad of written) {
-        const { subject, predicate, object } = quad as never as ReturnType<typeof DataFactory.quad>;
-        if (!(object.value in people)) acr.addQuad(subject, predicate, object);
-        else if (people[object.value])
-          acr.addQuad(subject, predicate, DataFactory.namedNode(people[object.value] as string));
-        else throw new Error(`${access.rules} names somebody this journey left out`);
+      for (const { subject, predicate, object } of written) {
+        if (subject.termType !== "NamedNode" || object.termType !== "NamedNode")
+          throw new Error(`${access.rules} must use named nodes`);
+        const value = object.value in people ? people[object.value] : object.value;
+        if (!value) throw new Error(`${access.rules} names somebody this journey left out`);
+        new Node(subject.value, acr, DataFactory).iri(predicate.value, value);
+      }
+      if (access.members) {
+        const root = new Node(`${url}?ext=acr`, acr, DataFactory);
+        for (const control of root.values(`${ACP}accessControl`))
+          root.iri(`${ACP}memberAccessControl`, control);
       }
     }
     await this.foldersAbove(url);

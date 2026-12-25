@@ -685,8 +685,12 @@ parse the returned media type and normalize to Turtle for later scope checks and
   instances, one WAC (`@css:config/file.json`-style) and one ACP
   (`ldp/authorization/acp.json`), seeded with resources and permissions, then migrate WAC→ACP and
   ACP→WAC with client-credential DPoP tokens, and assert data and effective permissions through
-  anonymous and second-account requests.
-- UI: Playwright screenshots at 375 / 768 / 1280 px, light and dark.
+  anonymous and second-account requests. The larger scenarios include 300 files, a 20 MiB video,
+  broken Turtle, a 429 and a lost response after a successful conditional PUT.
+- UI: Playwright screenshots at 375 / 768 / 1280 px, light and dark. Check the computed sizes of
+  phone controls and steps. `pnpm test:e2e:live` uses a local HTTPS proxy, local PodSpaces
+  fixtures and CSS, including login, a lost connection, a second tab, stop, close and resume.
+  Probe folder and file access as a named reader, another account and an anonymous reader.
 
 PodSpaces itself can only be tested with a real account; ESS specifics (ACR URL form, any extra
 policies it requires) are isolated in `src/engine/systems/acp.ts` so they can be adjusted after

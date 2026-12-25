@@ -145,7 +145,10 @@ SUITE_E2E_CHROMIUM=/path/to/chromium pnpm --filter @jeswr/app-pod-migrator test:
 
 - `e2e/live/leave-podspaces.spec.ts` is the journey this app is for: leaving Inrupt PodSpaces for
   solidcommunity.net, under their real names, by following every suggestion. It also covers a new
-  pod that fills up, and names that both pods use.
+  pod that fills up, and names that both pods use. The larger journeys check a 20 MiB video,
+  300 files alongside damaged Turtle, a 429, a lost connection and a closed tab. A second tab
+  tries to continue during the move. The tests check a public folder and a folder shared with
+  one friend before and after resumption.
 - `e2e/live/move.spec.ts` moves a pod between two plain Community Solid Servers.
 
 `podspaces.ts` stands in for PodSpaces: WebIDs outside the pod, one storage origin, and rules that

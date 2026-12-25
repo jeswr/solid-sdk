@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CssAccount, createAccount } from "../../e2e/support/account.js";
 import { boundedFetch } from "../../e2e/support/auth.js";
 import {
+  createPodHttp,
   executeMigration,
   finalizePlan,
   MigrationAborted,
@@ -18,6 +19,8 @@ import {
   planMigration,
   type ReportKind,
 } from "../../src/engine/index.js";
+import { reasons } from "../../src/engine/places.js";
+import type { MoveRow } from "../../src/engine/record.js";
 import { readResourceBytes } from "../../src/engine/resource-body.js";
 import { rewriteLinks } from "../../src/engine/rewrite.js";
 import {
@@ -229,27 +232,183 @@ describe.sequential("real CSS 7.2 migration security", () => {
   }
 
   it("moves a private 20 MiB video from ACP to WAC byte for byte", async () => {
-    const source = await target("acp");
-    const destination = await target("wac");
+    const source = await emptyFolder(await target("acp"), "acp");
+    const destination = await emptyFolder(await target("wac"), "wac");
     const video = Buffer.alloc(20 * 1024 * 1024, "a large file");
-    await putFixture(source.side, "film.mp4", video, "video/mp4");
-    const options = { source: source.side, target: destination.side };
+    await putFixture(source, "film.mp4", video, "video/mp4");
+    const options = { source, target: destination };
     const plan = await planMigration(options);
     const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
     const result = await executeMigration(finalizePlan(plan, choices), options);
     expect(result).toMatchObject({ failed: [], verified: true });
-    const url = `${destination.podRoot}film.mp4`;
+    const url = `${destination.root}film.mp4`;
     expect(result.copied).toContain(url);
     expect((await boundedFetch(url)).status).toBe(401);
     for (const [side, path] of [
-      [destination.side, url],
-      [source.side, `${source.podRoot}film.mp4`],
+      [destination, url],
+      [source, `${source.root}film.mp4`],
     ] as const) {
       const response = await side.http.get(path);
       expect(response.status).toBe(200);
       expect(video.equals(Buffer.from(await response.arrayBuffer()))).toBe(true);
     }
   });
+
+  async function emptyFolder(account: CssAccount, system: System) {
+    const root = `${account.podRoot}journey/`;
+    await putFixture(account.side, "journey/", "");
+    await setAccess(account.side, system, root, [ownerRule(account.webId, true)]);
+    return {
+      ...account.side,
+      root,
+      http: createPodHttp({ root, fetch: account.fetch, allowInsecureLoopback: true }),
+    };
+  }
+
+  it("finishes folder sharing after a stop, a 429 and a lost PUT reply, leaving broken Turtle behind", async () => {
+    const old = await target("acp");
+    const next = await target("wac");
+    const source = await emptyFolder(old, "acp");
+    const destination = await emptyFolder(next, "wac");
+    const friend = strangers.get("wac") as CssAccount;
+    const other = strangers.get("acp") as CssAccount;
+    const folders = ["everyone/", "friend/"];
+    for (const folder of folders) {
+      await putFixture(source, folder, "");
+      await setAccess(source, "acp", source.root + folder, [
+        ownerRule(old.webId, true),
+        {
+          ...(folder === "everyone/" ? { public: true } : { agent: friend.webId }),
+          scope: "both",
+          allow: ["read"],
+        },
+      ]);
+      await putFixture(source, `${folder}note.txt`, `From ${folder}`, "text/plain");
+    }
+    const broken = `${source.root}bad.ttl`;
+    await putFixture(source, "bad.ttl", "");
+    let throttled = false;
+    let uploads = 0;
+    const reads: string[] = [];
+    source.http = createPodHttp({
+      root: source.root,
+      allowInsecureLoopback: true,
+      fetch: async (url, init) => {
+        expect(["GET", "HEAD"]).toContain(init?.method);
+        if (!throttled && init?.method === "GET" && String(url).endsWith("note.txt")) {
+          throttled = true;
+          return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
+        }
+        const response = await old.fetch(url, init);
+        if (init?.method !== "GET" || url !== broken) return response;
+        // Simulate damage on the wire. CSS can reject malformed Turtle on upload.
+        await response.arrayBuffer();
+        const headers = new Headers(response.headers);
+        headers.delete("content-length");
+        return new Response("broken Turtle", { headers });
+      },
+    });
+    const lost = `${destination.root}friend/note.txt`;
+    destination.http = createPodHttp({
+      root: destination.root,
+      allowInsecureLoopback: true,
+      fetch: async (url, init) => {
+        const response = await next.fetch(url, init);
+        if (url === lost && init?.method === "GET") reads.push(await response.clone().text());
+        if (url === lost && init?.method === "PUT" && new Headers(init.headers).has("if-match")) {
+          uploads++;
+          expect(response.ok).toBe(true);
+          await response.arrayBuffer();
+          throw new TypeError("Failed to fetch");
+        }
+        return response;
+      },
+    });
+    const saved = new Map<string, MoveRow>();
+    const run = async (stop: boolean) => {
+      const controller = new AbortController();
+      const journal = {
+        previous: structuredClone(saved),
+        async put(row: MoveRow) {
+          saved.set(row.sourceUrl, structuredClone(row));
+        },
+      };
+      const sides = { source, target: destination, leaving: true, journal };
+      const plan = await planMigration(sides);
+      const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+      let copies = 0;
+      return executeMigration(finalizePlan(plan, choices), {
+        ...sides,
+        signal: controller.signal,
+        onProgress: ({ phase }) => {
+          if (stop && phase === "copy" && ++copies === 2) controller.abort();
+        },
+      });
+    };
+    async function check(shared: boolean) {
+      for (const folder of folders) {
+        for (const suffix of ["", "note.txt"]) {
+          const path = folder + suffix;
+          const url = destination.root + path;
+          const read = async (actor: typeof fetch) => {
+            const response = await actor(url);
+            await response.arrayBuffer();
+            return response.status;
+          };
+          expect(await read(friend.fetch), path).toBe(shared ? 200 : 403);
+          const publicRead = shared && folder === "everyone/";
+          expect(await read(other.fetch), path).toBe(publicRead ? 200 : 403);
+          expect(await read(boundedFetch), path).toBe(publicRead ? 200 : 401);
+        }
+        expect(await (await next.fetch(`${destination.root}${folder}note.txt`)).text()).toBe(
+          `From ${folder}`,
+        );
+      }
+    }
+    expect(await run(true)).toMatchObject({ failed: [], cancelled: true, verified: false });
+    expect(throttled).toBe(true);
+    expect(uploads).toBe(1);
+    expect(reads).toContain("From friend/");
+    await check(false);
+    const result = await run(false);
+    expect(result).toMatchObject({ copied: [], failed: [], verified: true });
+    expect(result.stillPrivate).toBeUndefined();
+    expect(result.skipped).toContainEqual({ url: broken, reason: reasons.invalid });
+    expect((await destination.http.head(`${destination.root}bad.ttl`)).status).toBe(404);
+    expect(uploads).toBe(1);
+    await check(true);
+  });
+
+  it("copies three hundred files in nested folders and verifies each on CSS", async () => {
+    const source = await emptyFolder(await target("acp"), "acp");
+    const destination = await emptyFolder(await target("wac"), "wac");
+    const paths = Array.from(
+      { length: 300 },
+      (_, i) => `archive/set-${Math.floor(i / 50)}/record-${i}.txt`,
+    );
+    await putFixture(source, "archive/", "");
+    for (let i = 0; i < 6; i++) await putFixture(source, `archive/set-${i}/`, "");
+    for (const path of paths) await putFixture(source, path, path, "text/plain");
+    const sides = { source, target: destination, leaving: true };
+    const plan = await planMigration(sides);
+    const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+    const checked = new Set<string>();
+    const result = await executeMigration(finalizePlan(plan, choices), {
+      ...sides,
+      onProgress: ({ phase, current }) => {
+        if (phase === "verify" && current) checked.add(current);
+      },
+    });
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(result.copied.slice().sort()).toEqual(
+      paths.map((path) => destination.root + path).sort(),
+    );
+    for (const path of paths) {
+      const url = destination.root + path;
+      expect(checked.has(url)).toBe(true);
+      expect(await (await destination.http.get(url)).text()).toBe(path);
+    }
+  }, 900_000);
 
   it("distinguishes a refused mixed-dialect root from actual CSS Control loss", async () => {
     const destination = await target("acp");
