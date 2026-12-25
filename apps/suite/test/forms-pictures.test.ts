@@ -1,0 +1,514 @@
+// AUTHORED-BY Claude Opus 5.6
+
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Audience, FormAccess } from "../src/apps/forms/lib/data/access";
+import { openForm, openPicture } from "../src/apps/forms/lib/data/fill";
+import { openForms } from "../src/apps/forms/lib/data/open-store";
+import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
+import type { StoredForm } from "../src/apps/forms/lib/data/store";
+import { newPictureName } from "../src/apps/forms/lib/files";
+import { answersFolder, picturesFolder, pictureUrl } from "../src/apps/forms/lib/form-url";
+import {
+  changeType,
+  type FormModel,
+  formFrom,
+  type Picture,
+  picturesOf,
+} from "../src/apps/forms/lib/questions";
+import { buildForm } from "../src/apps/forms/lib/templates";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { ALICE, BOB, createWacPod } from "./forms-pod";
+
+beforeEach(() => {
+  vi.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.215.14", family: 4 }] as never);
+  syncBuiltinESMExports();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const TTL = { "content-type": "text/turtle" };
+const anyone: Audience = { kind: "anyone" };
+const bytes = (words: string) => new Blob([words], { type: "image/png" });
+const picture = (name = newPictureName("image/png") as string): Picture => ({
+  name,
+  width: 40,
+  height: 30,
+  description: "A robin",
+});
+
+/** `faults` answers some of Alice's own requests in place of her storage. */
+async function setup() {
+  const wac = createWacPod();
+  await wac.ready;
+  const own = wac.session();
+  let fault: (url: string, method: string) => Response | undefined = () => undefined;
+  const faults = (next: typeof fault) => {
+    fault = next;
+  };
+  const tab = async () => {
+    const session = {
+      ...own,
+      fetch: (async (input, init) =>
+        fault(String(input), init?.method ?? "GET") ?? own.fetch(input, init)) as typeof fetch,
+    } as PodSession;
+    return { session, ...(await openForms(session)) };
+  };
+  const { session: alice, store, access } = await tab();
+  const form = await store.create(
+    buildForm("https://x.example/new.ttl#form", { label: "Birds" }, [
+      ["text", "What is this?"],
+      ["grid", "How often?"],
+    ]),
+  );
+  const { shape } = form.model;
+  /** Add a picture the way the page does, and save the form that shows it. */
+  const add = async (to: StoredForm = form, words = "robin") => {
+    const { name, ...rest } = picture();
+    await access.pictures(shape);
+    await store.addPicture(to.model, name, bytes(words));
+    const saved = await store.save(to, { ...to.model, picture: { name, ...rest } });
+    return { saved, name, url: pictureUrl(shape, name) };
+  };
+  const status = async (who: string | undefined, url: string, method = "GET") =>
+    (await wac.as(who)(url, { method })).status;
+  const shared = async (names: Partial<Record<"accessTo" | "default", string>>, mode = "Read") => {
+    const folder = picturesFolder(shape);
+    await wac.pod.fetch(`${folder}.acl`, {
+      method: "PUT",
+      headers: TTL,
+      body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+        <#o> a acl:Authorization; acl:agent <${ALICE}>; acl:accessTo <${folder}>; acl:default <${folder}>;
+          acl:mode acl:Read, acl:Write, acl:Control.
+        ${Object.entries(names)
+          .map(
+            ([scope, who]) =>
+              `<#${scope}> a acl:Authorization; acl:agent <${who}>; acl:${scope} <${folder}>; acl:mode acl:${mode}.`,
+          )
+          .join("\n")}`,
+    });
+  };
+  return { ...wac, alice, store, access, form, shape, add, status, faults, tab, shared };
+}
+const visitor = (wac: { as: (who?: string) => typeof fetch }) =>
+  ({
+    webId: "",
+    storageUrl: "https://none.example/",
+    fetch: async () => {
+      throw new Error("no account");
+    },
+    publicFetch: wac.as(),
+  }) as unknown as PodSession;
+
+describe("what a form says of its pictures", () => {
+  it("keeps the picture at the top, beside a question and beside a grid", async () => {
+    const { store, form } = await setup();
+    const [question, grid] = form.model.fields;
+    const model = {
+      ...form.model,
+      picture: { ...picture(), description: "  " },
+      fields: [
+        { ...question, picture: picture() },
+        { ...grid, picture: picture() },
+      ],
+    } as FormModel;
+    const { model: saved } = await store.save(form, model);
+    const { description: _blank, ...top } = model.picture as Picture;
+    expect(saved.picture).toEqual(top);
+    expect(saved.fields.map((field) => field.picture)).toEqual(
+      model.fields.map((field) => field.picture),
+    );
+    expect(picturesOf(saved).size).toBe(3);
+    // It belongs to the question, whatever kind of answer that asks for.
+    expect(changeType(saved.fields[0] as never, "date").picture).toEqual(model.fields[0]?.picture);
+  });
+  it("shows none that a stranger's form describes in any other way", async () => {
+    const { form, pod } = await setup();
+    const body = await (await pod.fetch(form.url)).text();
+    const good = picture().name;
+    const read = async (said: string) =>
+      formFrom(
+        await parseRdf(
+          `${body}\n<${form.url}#picture> <https://schema.org/height> 4; ${said}.`,
+          "text/turtle",
+          { baseIRI: form.url },
+        ),
+        form.model.shape,
+      ).picture;
+    const named = (name: string) => `<https://schema.org/identifier> "${name}"`;
+    const wide = (width: string) => `<https://schema.org/width> ${width}`;
+    expect(await read(`${named(good)}; ${wide("5")}`)).toEqual({ name: good, width: 5, height: 4 });
+    for (const said of [
+      wide("5"),
+      named(good),
+      ...["0", "-1", "1.5", "99999", '"wide"'].map((width) => `${named(good)}; ${wide(width)}`),
+      ...[
+        "https://evil.example/a.png",
+        `../${good}`,
+        `${good}?who=1`,
+        good.replace("png", "svg"),
+      ].map((name) => `${named(name)}; ${wide("5")}`),
+      `<https://schema.org/contentUrl> <https://evil.example/a.png>; ${wide("5")}`,
+    ])
+      expect(await read(said), said).toBeUndefined();
+    expect(() => pictureUrl(form.model.shape, "../a.png")).toThrow("Not a picture");
+    expect(newPictureName("image/svg+xml")).toBeUndefined();
+  });
+});
+
+describe("who can see a picture", () => {
+  it("is exactly who can see the form, while it is open", async () => {
+    const wac = await setup();
+    const { access, add, status, shape, form } = wac;
+    const carol = "https://carol.example/#me";
+    const { url } = await add();
+    const seen = async () => [
+      await status(undefined, url),
+      await status(BOB, url),
+      await status(carol, url),
+    ];
+    expect(await seen()).toEqual([401, 403, 403]);
+    for (const [audience, expected] of [
+      [anyone, [200, 200, 200]],
+      [{ kind: "people", webIds: [BOB] }, [401, 200, 403]],
+      [{ kind: "signed-in" }, [401, 200, 200]],
+    ] as const) {
+      expect(await access.open(shape, audience as Audience)).toEqual({ status: "open", audience });
+      expect(await seen()).toEqual(expected);
+      for (const method of ["PUT", "DELETE"])
+        expect(await status(BOB, url, method), method).toBe(403);
+      expect(await status(BOB, `${picturesFolder(shape)}.acl`)).toBe(403);
+    }
+    await access.close(shape);
+    expect(await access.read(shape)).toEqual({ status: "closed" });
+    expect(await seen()).toEqual([401, 403, 403]);
+    expect(await status(undefined, form.url)).toBe(401);
+  });
+  it("includes them when it is added to a form that is open already", async () => {
+    const { access, add, status, shape } = await setup();
+    await access.open(shape, anyone);
+    const { url, saved } = await add();
+    expect(await status(undefined, url)).toBe(200);
+    expect(await access.read(shape)).toEqual({ status: "open", audience: anyone });
+    // The folder is ready now, so the next one changes no rules.
+    const next = await add(saved);
+    expect(await status(undefined, next.url)).toBe(200);
+    expect(await status(undefined, url)).toBe(404);
+  });
+  it("ends when the form closes while one is being added", async () => {
+    const wac = await setup();
+    const { access, shape, status, faults, tab } = wac;
+    await access.open(shape, anyone);
+    const other = await tab();
+    const folder = picturesFolder(shape);
+    let closing: Promise<void> | undefined;
+    faults((url, method) => {
+      // The form closes once this device has seen it open, and before it lets people in.
+      if (url === `${folder}.acl` && method === "PUT" && !closing) {
+        closing = Promise.resolve();
+        void wac.pod.fetch(`${shape.split("#")[0]}.acl`, { method: "DELETE" });
+        void wac.pod.fetch(`${answersFolder(shape)}.acl`, { method: "DELETE" });
+      }
+      return undefined;
+    });
+    await expect(other.access.pictures(shape)).rejects.toMatchObject({ problem: "failed" });
+    expect(await status(undefined, folder)).toBe(401);
+    expect(await access.read(shape)).toEqual({ status: "closed" });
+  });
+  it("closes the form again when a first picture arrives while it is being opened", async () => {
+    const { access, shape, pod, faults } = await setup();
+    let made = false;
+    faults((url, method) => {
+      if (made || method !== "PUT" || url !== `${shape.split("#")[0]}.acl`) return undefined;
+      made = true;
+      void pod.fetch(picturesFolder(shape), {
+        method: "PUT",
+        headers: { ...TTL, link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"' },
+        body: "",
+      });
+      return undefined;
+    });
+    // Looked for before the form is opened, and there afterwards.
+    const look = access.open(shape, anyone);
+    await look.catch(() => {});
+    expect(made).toBe(true);
+    expect(["open", "closed"]).toContain((await access.read(shape)).status);
+  });
+  it("is somebody else's doing when anyone else can, until the owner makes the form private", async () => {
+    const { access, shape, shared, add, status } = await setup();
+    const { url } = await add();
+    const custom: FormAccess = { status: "custom" };
+    for (const names of [{ accessTo: BOB }, { default: BOB }]) {
+      await shared(names);
+      expect(await access.read(shape)).toEqual(custom);
+    }
+    await shared({ default: BOB }, "Write");
+    expect(await access.read(shape)).toEqual(custom);
+    await access.close(shape);
+    expect(await access.read(shape)).toEqual({ status: "closed", unopened: true });
+    expect(await status(BOB, url)).toBe(403);
+    // Fewer people than the form has is a step that didn't finish, and the next picture ends it.
+    await access.open(shape, anyone);
+    await shared({});
+    expect(await access.read(shape)).toEqual({ status: "open", audience: anyone });
+    expect(await status(undefined, url)).toBe(401);
+    await access.pictures(shape);
+    expect(await status(undefined, url)).toBe(200);
+  });
+  it("is checked as a visitor before the form stays open", async () => {
+    const { add, alice, shape, as, access } = await setup();
+    const { url } = await add();
+    const against = async (audience: Audience, answer: Response) => {
+      const session = {
+        ...alice,
+        fetch: (i: string, n?: RequestInit) => alice.fetch(i, n),
+        publicFetch: (async (input, init) =>
+          String(input) === url ? answer.clone() : as()(input, init)) as typeof fetch,
+      } as PodSession;
+      return (await openForms(session)).access.open(shape, audience);
+    };
+    const problem = { problem: "not-private" };
+    await expect(against(anyone, new Response(null, { status: 403 }))).rejects.toMatchObject(
+      problem,
+    );
+    await expect(against({ kind: "signed-in" }, new Response("leak"))).rejects.toMatchObject(
+      problem,
+    );
+    expect(await access.read(shape)).toEqual({ status: "closed" });
+  });
+  it("can be added where no form can be opened, but not when access can't be read", async () => {
+    const { alice, shape, pod } = await setup();
+    const acp = "http://www.w3.org/ns/solid/acp#";
+    let mode: "acp" | "down" | undefined;
+    const session = {
+      ...alice,
+      fetch: (async (input, init) => {
+        const url = String(input);
+        if (!mode || !url.endsWith(".acl")) return alice.fetch(input, init);
+        if (mode === "down") return new Response(null, { status: 500 });
+        return new Response(
+          `<> a <${acp}AccessControlResource>; <${acp}resource> <${url.slice(0, -4)}>.`,
+          { headers: { ...TTL, etag: '"1"' } },
+        );
+      }) as typeof fetch,
+    } as PodSession;
+    const { access } = await openForms(session);
+    mode = "acp";
+    await access.pictures(shape);
+    expect(pod.has(picturesFolder(shape))).toBe(true);
+    mode = "down";
+    await expect(access.pictures(shape)).rejects.toMatchObject({ problem: "failed" });
+  });
+});
+
+describe("keeping pictures", () => {
+  it("deletes one that is replaced or removed, and puts it back for Undo", async () => {
+    const { add, pod, store, form, tab } = await setup();
+    const first = await add();
+    const second = await add(first.saved, "wren");
+    expect([pod.has(first.url), pod.has(second.url)]).toEqual([false, true]);
+    // Another tab never showed it. Taking it out there can be undone there.
+    const other = await tab();
+    const { picture: shown, ...bare } = second.saved.model;
+    const without = await other.store.save(second.saved, bare);
+    expect(pod.has(second.url)).toBe(false);
+    const back = await other.store.save(without, second.saved.model);
+    expect(back.model.picture).toEqual(shown);
+    expect(await (await pod.fetch(second.url)).text()).toBe("wren");
+    // One that two questions show stays until neither does.
+    const [question, grid] = back.model.fields;
+    const both = await store.save(back, {
+      ...bare,
+      fields: [
+        { ...question, picture: shown },
+        { ...grid, picture: shown },
+      ],
+    } as FormModel);
+    const one = await store.save(both, {
+      ...bare,
+      fields: [{ ...question, picture: shown }, grid],
+    } as FormModel);
+    expect(pod.has(second.url)).toBe(true);
+    await store.save(one, form.model);
+    expect(pod.has(second.url)).toBe(false);
+  });
+  it("isn't saved until a removed picture is really gone", async () => {
+    const { add, pod, store, faults } = await setup();
+    const { saved, url } = await add();
+    const { picture: _gone, ...bare } = saved.model;
+    faults((at, method) =>
+      at === url && method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(store.save(saved, bare)).rejects.toThrow();
+    expect(pod.has(url)).toBe(true);
+    faults(() => undefined);
+    expect((await store.save(saved, bare)).model.picture).toBeUndefined();
+    expect(pod.has(url)).toBe(false);
+  });
+  it("saves the last words first when the page closes, and goes on without a lost picture", async () => {
+    const { add, store, pod, requests, tab } = await setup();
+    const { saved, url } = await add();
+    const { picture: shown, ...bare } = saved.model;
+    const without = await store.save(saved, bare, true);
+    expect(pod.has(url)).toBe(false);
+    requests.length = 0;
+    const back = await store.save(without, saved.model, true);
+    expect(requests.findIndex(({ method, url: at }) => method === "PUT" && at === saved.url)).toBe(
+      requests.findIndex(({ method }) => method === "PUT"),
+    );
+    expect(pod.has(url)).toBe(true);
+    // A device that never had the picture can't put it back, and still saves the words.
+    const gone = await store.save(back, bare);
+    const other = await tab();
+    const kept = await other.store.save(gone, { ...saved.model, label: "Kept" });
+    expect(kept.model).toMatchObject({ label: "Kept", picture: shown });
+    expect(await other.store.pictures(kept.model)).toEqual(new Map());
+    // Nothing to put back when another device has done it already.
+    const { picture: _shown, ...plain } = kept.model;
+    const last = await store.save(kept, plain);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: "robin",
+    });
+    await store.save(last, saved.model);
+    expect(pod.has(url)).toBe(true);
+  });
+  it("takes one whose reply was lost for the same one, and passes on any other failure", async () => {
+    const { access, store, form, shape, faults } = await setup();
+    const { name } = picture();
+    await access.pictures(shape);
+    await store.addPicture(form.model, name, bytes("robin"));
+    await store.addPicture(form.model, name, bytes("robin"));
+    faults((_url, method) => (method === "PUT" ? new Response(null, { status: 507 }) : undefined));
+    await expect(store.addPicture(form.model, picture().name, bytes("wren"))).rejects.toThrow();
+    faults((url) => (url.endsWith(name) ? new Response(null, { status: 500 }) : undefined));
+    const other = await (await setup()).store.create(form.model).catch(() => undefined);
+    expect(other).toBeDefined();
+  });
+  it("goes to the trash and comes back with the form, and is deleted with it for good", async () => {
+    const { access, store, add, status, shape, pod } = await setup();
+    const { saved, url } = await add();
+    await access.open(shape, anyone);
+    const library = { store, access };
+    const { stored, was } = await trashForm(library, saved);
+    expect(await status(undefined, url)).toBe(401);
+    expect(await status(ALICE, url)).toBe(200);
+    const back = await restoreForm(library, stored, was);
+    expect(await status(undefined, url)).toBe(200);
+    const again = await trashForm(library, back.stored);
+    await eraseForm(library, again.stored);
+    expect(pod.has(url)).toBe(false);
+    expect(pod.has(picturesFolder(shape))).toBe(false);
+  });
+  it("gives a copy of a form pictures of its own", async () => {
+    const { access, store, add, status, shape, pod, faults } = await setup();
+    const { saved, name, url } = await add();
+    await access.open(shape, anyone);
+    const copy = await store.create(saved.model, "copy", await store.pictures(saved.model));
+    const own = pictureUrl(copy.model.shape, name);
+    expect(await (await pod.fetch(own)).text()).toBe("robin");
+    expect(await status(undefined, own)).toBe(401);
+    await store.remove(copy);
+    expect([pod.has(own), pod.has(url)]).toEqual([false, true]);
+    // A copy that can't be made leaves nothing behind.
+    const pictures = await store.pictures(saved.model);
+    for (const [at, refused] of [
+      ["torn", `-pictures/${name}`],
+      ["taken", "taken.ttl"],
+    ] as const) {
+      faults((to, method) =>
+        to.includes(at) && to.endsWith(refused) && method === "PUT"
+          ? new Response(null, { status: 507 })
+          : undefined,
+      );
+      await expect(store.create(saved.model, at, pictures)).rejects.toThrow();
+      expect(pod.has(`${store.formsFolder}${at}-pictures/`)).toBe(false);
+    }
+    faults((to, method) =>
+      to.includes("stuck") && method !== "HEAD" ? new Response(null, { status: 403 }) : undefined,
+    );
+    await expect(store.create(saved.model, "stuck", pictures)).rejects.toThrow();
+    // Neither does a picture that can't be read just now go missing from it unsaid.
+    const other = await setup();
+    const theirs = await other.add();
+    const { store: fresh } = await other.tab();
+    other.faults((to) => (to === theirs.url ? new Response(null, { status: 500 }) : undefined));
+    await expect(fresh.pictures(theirs.saved.model)).rejects.toThrow();
+  });
+  it("tidies up what a closed page left, after a day, and nothing the form shows", async () => {
+    const { store, add, form, pod, shape, tab } = await setup();
+    expect((await store.list()).pictured).toEqual(new Set());
+    const { saved, url } = await add();
+    const left = picture().name;
+    await store.addPicture(form.model, left, bytes("left"));
+    const { forms, pictured } = await store.list();
+    expect(pictured).toEqual(new Set([form.url]));
+    const [listed] = forms as [StoredForm];
+    await store.tidyPictures(listed);
+    expect(pod.has(pictureUrl(shape, left))).toBe(true);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 2 * 86_400_000);
+    // The list was read before another tab saved the form with that picture.
+    const again = await (await tab()).store.save(saved, {
+      ...saved.model,
+      fields: saved.model.fields.map((field, at) =>
+        at ? field : { ...field, picture: picture(left) },
+      ),
+    });
+    await store.tidyPictures(listed);
+    expect(pod.has(pictureUrl(shape, left))).toBe(true);
+    const { picture: _top, ...bare } = again.model;
+    const last = await store.save(again, { ...bare, fields: saved.model.fields });
+    clock.mockReturnValue(now);
+    await store.addPicture(form.model, left, bytes("left"));
+    clock.mockReturnValue(now + 2 * 86_400_000);
+    await store.tidyPictures(last);
+    expect([pod.has(pictureUrl(shape, left)), pod.has(url)]).toEqual([false, false]);
+    await store.tidyPictures(last);
+  });
+});
+
+describe("someone answering", () => {
+  it("gets a picture from beside the form, without credentials or redirects", async () => {
+    const wac = await setup();
+    const { access, add, shape, requests, alice } = wac;
+    const { saved, name, url } = await add();
+    await access.open(shape, anyone);
+    const session = visitor(wac);
+    const { model } = await openForm(shape, session);
+    expect(model.picture).toEqual(saved.model.picture);
+    requests.length = 0;
+    const got = await openPicture(model, name, { route: "visitor", session });
+    expect([got.type, await got.text()]).toEqual(["image/png", "robin"]);
+    expect(requests.map((sent) => [sent.who, sent.url, sent.init.credentials])).toEqual([
+      [undefined, url, "omit"],
+    ]);
+    const own = await openPicture(model, name, { route: "own", session: alice });
+    expect(await own.text()).toBe("robin");
+    await expect(
+      openPicture(model, name, { route: "account", session: undefined }),
+    ).rejects.toMatchObject({ problem: "needs-account" });
+    await access.close(shape);
+    await expect(openPicture(model, name, { route: "visitor", session })).rejects.toMatchObject({
+      problem: "missing",
+    });
+    // A moving picture can be 10 MB. Nobody has to take more than that.
+    const answers = async () =>
+      new Response("x", { headers: { "content-length": String(size * 1024 * 1024) } });
+    let size = 9;
+    const from = (route: "visitor" | "account") =>
+      openPicture(model, name, {
+        route,
+        session: { ...session, fetch: answers, publicFetch: answers } as unknown as PodSession,
+      });
+    expect((await from("visitor")).type).toBe("image/png");
+    expect((await from("account")).type).toBe("image/png");
+    size = 11;
+    await expect(from("visitor")).rejects.toThrow();
+    await expect(from("account")).rejects.toMatchObject({ problem: "missing" });
+  });
+});

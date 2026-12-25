@@ -53,6 +53,12 @@ export const pictureType = (name: string): string | undefined => {
   return Object.hasOwn(PICTURES, ending) ? PICTURES[ending] : undefined;
 };
 
+/** What a picture is called in the form's own folder for pictures: a new name for every one. */
+export function newPictureName(type: string): string | undefined {
+  const ending = Object.keys(PICTURES).find((one) => PICTURES[one] === type);
+  return ending && `${crypto.randomUUID()}.${ending}`;
+}
+
 /**
  * Files wait on the device until the answer is sent. Until then an answer names each by a token,
  * so that everything else handles them like any other answer.

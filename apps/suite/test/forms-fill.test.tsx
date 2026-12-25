@@ -143,10 +143,11 @@ it("uses the person's account at another storage only after they agree", async (
   expect(opening.mock.calls.every(([, , account]) => !account)).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: /account/i }));
   await screen.findByRole("textbox");
-  // The form and the place its answers go, and nothing else there.
+  // The form, the place its answers go and the place its pictures are, and nothing else there.
   expect(grantResource.mock.calls).toEqual([
     ["https://alice.example/forms/tea.ttl"],
     ["https://alice.example/forms/tea-answers/"],
+    ["https://alice.example/forms/tea-pictures/"],
   ]);
 });
 

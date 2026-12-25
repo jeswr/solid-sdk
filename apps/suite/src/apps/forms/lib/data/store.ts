@@ -14,14 +14,15 @@ import { Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import type { Answer } from "../answers";
-import { fileName, MAX_FILE_BYTES } from "../files";
-import { answersFolder, fileOwner } from "../form-url";
+import { fileName, MAX_FILE_BYTES, pictureType } from "../files";
+import { answersFolder, fileOwner, picturesFolder, pictureUrl } from "../form-url";
 import {
   atAddress,
   type FormModel,
   type FormValues,
   formFrom,
   otherField,
+  picturesOf,
   rightAnswers,
   shapeOf,
   storable,
@@ -107,6 +108,22 @@ export async function discard(storage: StorageClient, url: string, recursive = f
     if (!missing(error)) throw error;
   }
 }
+export async function exists(storage: StorageClient, url: string): Promise<boolean> {
+  try {
+    await storage.head(url, { revalidate: true });
+    return true;
+  } catch (error) {
+    if (missing(error)) return false;
+    throw error;
+  }
+}
+/** Make a folder unless it is there. A new one is as private as the folder it is in. */
+export async function makeFolder(storage: StorageClient, url: string): Promise<void> {
+  if (await exists(storage, url)) return;
+  const parent = new URL("..", url).href;
+  const name = decodeURIComponent(url.slice(parent.length, -1));
+  await storage.create(parent, null, { kind: "container", name });
+}
 /** A failure of the connection or the sign-in, not of the one document that was asked for. */
 const interrupted = (error: unknown) =>
   error instanceof StorageError &&
@@ -184,15 +201,33 @@ export async function writeAnswer(
 
 export interface FormsStore {
   readonly formsFolder: string;
-  list(): Promise<{ forms: StoredForm[]; skipped: string[] }>;
+  /** `pictured`: the forms with a folder for pictures, whether or not they show any now. */
+  list(): Promise<{ forms: StoredForm[]; skipped: string[]; pictured: ReadonlySet<string> }>;
   read(url: string): Promise<StoredForm>;
-  create(draft: FormModel, name?: string): Promise<StoredForm>;
+  /** `pictures` are the ones the draft shows, when they are not in the new form's folder yet. */
+  create(
+    draft: FormModel,
+    name?: string,
+    pictures?: ReadonlyMap<string, Blob>,
+  ): Promise<StoredForm>;
+  /**
+   * Save over what was read. A picture that is no longer shown is deleted with it, and one that is
+   * shown again is put back.
+   */
   save(stored: StoredForm, model: FormModel, keepalive?: boolean): Promise<StoredForm>;
   /**
    * What time the storage says it is: the form is written again as it is, and the storage notes
    * when. Null when it doesn't say.
    */
   storageTime(stored: StoredForm): Promise<Date | null>;
+  /** A picture of the form, from the form's own folder. */
+  picture(form: Pick<FormModel, "shape">, name: string): Promise<Blob>;
+  /** Every picture the form shows, by name, except one that is gone. */
+  pictures(form: FormModel): Promise<Map<string, Blob>>;
+  /** Keep a picture beside the form. Its folder has to be ready (`FormAccessControl.pictures`). */
+  addPicture(form: Pick<FormModel, "shape">, name: string, picture: Blob): Promise<void>;
+  /** Delete pictures that were left behind when a page closed before the form named them. */
+  tidyPictures(stored: StoredForm): Promise<void>;
   /** Deletes the form and every answer to it. Close it first. */
   remove(stored: StoredForm): Promise<void>;
   /** How many answers are in the folder, without reading them. */
@@ -221,6 +256,33 @@ export function createFormsStore(options: {
   const attempts = new Map<string, Store>();
   /** What an answer said does not change, so refreshing reads only the new ones. */
   const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
+  /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
+  const held = new Map<string, Blob>();
+  const picture = async ({ shape }: Pick<FormModel, "shape">, name: string) => {
+    const url = pictureUrl(shape, name);
+    let found = held.get(url);
+    if (!found) {
+      const blob = await (await storage.read(url, { maxBytes: MAX_FILE_BYTES })).blob();
+      found = new Blob([blob], { type: pictureType(name) as string });
+      held.set(url, found);
+    }
+    return found;
+  };
+  const addPicture = async ({ shape }: Pick<FormModel, "shape">, name: string, blob: Blob) => {
+    const url = pictureUrl(shape, name);
+    held.set(url, blob);
+    try {
+      await storage.create(picturesFolder(shape), blob, { name, contentType: blob.type });
+    } catch (error) {
+      // Every picture has a name of its own, so what is there is this one, whose reply was lost.
+      if (!clash(error)) throw error;
+    }
+  };
+  /** The pictures that one version of a form shows and another doesn't. */
+  const onlyIn = (form: FormModel, other: FormModel) => {
+    const shown = picturesOf(other);
+    return [...picturesOf(form)].filter((name) => !shown.has(name));
+  };
   const same = (graph: Store, dataset: DatasetCore) => isomorphic([...graph], [...dataset]);
 
   /** Where a quiz keeps its right answers: the same name, in a folder that is never opened. */
@@ -370,8 +432,12 @@ export function createFormsStore(options: {
     formsFolder,
     async list() {
       const entries = [];
+      const pictured = new Set<string>();
       for await (const entry of storage.listAll(formsFolder, { revalidate: true }))
-        if (entry.kind === "resource" && !isAuxiliaryResource(entry.url)) entries.push(entry);
+        if (entry.kind !== "resource") {
+          const form = entry.url.replace(/-pictures\/$/, ".ttl");
+          if (form !== entry.url) pictured.add(form);
+        } else if (!isAuxiliaryResource(entry.url)) entries.push(entry);
       const skipped: string[] = [];
       const forms = await mapConcurrent(entries, async ({ url, modified }) => {
         try {
@@ -382,10 +448,23 @@ export function createFormsStore(options: {
           return undefined;
         }
       });
-      return { forms: forms.filter((form) => form !== undefined), skipped };
+      return { forms: forms.filter((form) => form !== undefined), skipped, pictured };
     },
     read: async (url) => (await readForm(url)).stored,
-    async create(draft, name = crypto.randomUUID()) {
+    async create(draft, name = crypto.randomUUID(), pictures = new Map()) {
+      const shape = `${formsFolder}${name}.ttl#form`;
+      const giveUp = async (error: unknown): Promise<never> => {
+        if (pictures.size) await discard(storage, picturesFolder(shape), true).catch(() => {});
+        throw error;
+      };
+      if (pictures.size)
+        // Before the form, which is private when it is made and so are they.
+        try {
+          await makeFolder(storage, picturesFolder(shape));
+          for (const [name, blob] of pictures) await addPicture({ shape }, name, blob);
+        } catch (error) {
+          await giveUp(error);
+        }
       let url = new URL(`${name}.ttl`, formsFolder).href;
       const graphAt = (address: string) => documentOf(atAddress(draft, `${address}#form`));
       let graph = graphAt(url);
@@ -397,7 +476,7 @@ export function createFormsStore(options: {
           });
         } catch (error) {
           // The reply may have been lost after the form was saved. The read below decides.
-          if (!interrupted(error)) throw error;
+          if (!interrupted(error)) await giveUp(error);
         }
       } else {
         // This kind of storage chooses the address, which the form then has to name.
@@ -414,6 +493,16 @@ export function createFormsStore(options: {
     async save(stored, model, keepalive = false) {
       const { url } = stored;
       const graph = documentOf(model);
+      const back = (async () => {
+        for (const name of onlyIn(model, stored.model)) {
+          const address = pictureUrl(model.shape, name);
+          const blob = held.get(address);
+          if (blob && !(await exists(storage, address))) await addPicture(model, name, blob);
+        }
+      })();
+      // Nobody should see the form before its pictures, but the last words can't wait for them.
+      back.catch(() => {});
+      if (!keepalive) await back;
       const form = putOver(url, stored.etag, graph, keepalive);
       // On the way out there is no time to wait for one before the other.
       const key = keepalive ? saveKey(stored, model, true) : undefined;
@@ -422,6 +511,13 @@ export function createFormsStore(options: {
         throw new FormChangedError((await readForm(url)).stored);
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
+      await back;
+      // Until they are gone the form doesn't count as saved, so that this is tried again.
+      for (const name of onlyIn(stored.model, model)) {
+        // Undo may want it back, also when it was never on screen here.
+        if (!keepalive) await picture(model, name).catch(() => {});
+        await discard(storage, pictureUrl(model.shape, name));
+      }
       // This save is known to have arrived. A later clash is with somebody else.
       attempts.delete(url);
       attempts.delete(keyUrl(url));
@@ -434,14 +530,41 @@ export function createFormsStore(options: {
         if (entry.url === url) time = entry.modified;
       return time;
     },
+    picture,
+    addPicture,
+    async pictures(form) {
+      const found = new Map<string, Blob>();
+      for (const name of picturesOf(form))
+        try {
+          found.set(name, await picture(form, name));
+        } catch (error) {
+          if (!missing(error)) throw error;
+        }
+      return found;
+    },
+    async tidyPictures({ url, model }) {
+      const left: string[] = [];
+      const waited = Date.now() - FILE_WAITS_MS;
+      for await (const entry of storage.listAll(picturesFolder(model.shape), { revalidate: true }))
+        if (entry.kind === "resource" && entry.modified && Number(entry.modified) < waited)
+          left.push(entry.url);
+      const loose = (form: FormModel) => {
+        const shown = new Set([...picturesOf(form)].map((name) => pictureUrl(form.shape, name)));
+        return left.filter((address) => !shown.has(address));
+      };
+      if (!loose(model).length) return;
+      // The form as it is now decides: it may have changed since it was listed.
+      for (const address of loose((await readForm(url)).stored.model))
+        await discard(storage, address);
+    },
     async remove({ url, model }) {
-      let folder: string | undefined;
+      let folders: string[] = [];
       try {
-        folder = answersFolder(model.shape);
+        folders = [answersFolder(model.shape), picturesFolder(model.shape)];
       } catch {
         // A form that could never be opened has no answers.
       }
-      if (folder) await discard(storage, folder, true);
+      for (const folder of folders) await discard(storage, folder, true);
       if (model.quiz) await discard(storage, keyUrl(url));
       await discard(storage, url);
     },
