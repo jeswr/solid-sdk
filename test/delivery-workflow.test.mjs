@@ -416,7 +416,7 @@ describe("delivery gating", () => {
     const steps = delivery.steps;
     const commands = steps.map(({ run }) => run).join("\n");
     expect(commands).toContain("pnpm install --frozen-lockfile");
-    expect(commands).toContain('playwright install --with-deps "$BROWSER"');
+    expect(commands).toContain('playwright install "${deps[@]}" "$BROWSER"');
     expect(commands).toContain("--retries=0");
     expect(commands).toContain("--update-snapshots=none");
     expect(commands).toContain("--reporter=list,json");
