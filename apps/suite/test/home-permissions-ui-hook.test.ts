@@ -525,6 +525,49 @@ it("a check cut off after a change here doesn't show the list from before the ch
   expect(binding.rows).toEqual([]);
 });
 
+it("opening the page again after a change here doesn't show the list from before it", async () => {
+  const view = await mount(h(Probe));
+  mocks.load.mockImplementation(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    return { ...snapshot, rows: [], failures: [{ url: `${ROOT}drive/`, reason: "network" }] };
+  });
+  await act(() => binding.revoke(bob));
+  await view.unmount();
+  const observed: number[] = [];
+  observeRender = (state) => observed.push(state.rows.length);
+  const again = await mount(h(Probe));
+  expect(observed.every((count) => count === 0)).toBe(true);
+  expect(binding.status).toBe("error");
+  // Once a check has succeeded, the list is there at once again.
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  mocks.load.mockResolvedValue(snapshot);
+  await act(() => window.dispatchEvent(new Event("online")));
+  expect(binding.rows).toEqual([bob]);
+  await again.unmount();
+  observed.length = 0;
+  await mount(h(Probe));
+  expect(observed[0]).toBe(1);
+});
+
+it("a check that began before a change doesn't count as one from after it", async () => {
+  const { view } = await revokedToken();
+  const toastUndo = mocks.success.mock.lastCall?.[1]?.action.onClick as () => void;
+  await view.unmount();
+  const early = deferred<PermissionsSnapshot>();
+  mocks.load.mockReturnValueOnce(early.promise);
+  await mount(h(Probe));
+  const pending = deferred<{ undo: { changes: []; restore: [] } }>();
+  mocks.apply.mockReturnValueOnce(pending.promise);
+  await act(async () => toastUndo());
+  await act(async () => early.resolve({ ...snapshot, rows: [] }));
+  mocks.load.mockImplementationOnce(async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    throw new Error("Failed to fetch");
+  });
+  await act(async () => pending.resolve({ undo: { changes: [], restore: [] } }));
+  expect(binding.status).toBe("error");
+});
+
 it("the first check, cut off by the connection, shows what it found or that it could not check", async () => {
   const failures = [{ url: `${ROOT}drive/`, reason: "network" }];
   mocks.load.mockImplementationOnce(async () => {
