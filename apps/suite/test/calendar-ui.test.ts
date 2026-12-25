@@ -3336,3 +3336,406 @@ it.each([
   await settle();
   expect((await io.loadEvent(url))?.data.name).toBe(name);
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+const guestAccount = "https://sam.example/profile/card#me";
+async function guestForm(extra: Record<string, string> = {}) {
+  mocks.path = "/calendar/e/new";
+  mocks.extra = {
+    start: "2027-01-04T12:00:00Z",
+    end: "2027-01-04T13:00:00Z",
+    cal: `${DEMO_ROOT}calendar/work.ttl#it`,
+    return: "/calendar/week?d=2027-01-04",
+    ...extra,
+  };
+  const mounted = await mount(
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }),
+  );
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(document.querySelector(".cal-guests input[role=combobox]")).not.toBeNull();
+    },
+    { timeout: 5000 },
+  );
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  const input = editor.querySelector(".cal-guests input[role=combobox]") as HTMLInputElement;
+  const title = editor.querySelector('[aria-label="Title"]') as HTMLInputElement;
+  return { mounted, editor, input, title };
+}
+const guestDialog = () => document.querySelector(".cal-guest-review") as HTMLElement;
+async function guestRecords(folder = "work") {
+  const session = mocks.session as PodSession;
+  const { createEventsRepository } = await import("@jeswr/solid-events");
+  const repo = createEventsRepository({
+    owner: DEMO_WEBID,
+    storageRoot: DEMO_ROOT,
+    fetch: session.fetch,
+    demo: true,
+  });
+  const calendar = calendarIO(session.fetch, DEMO_ROOT);
+  const entries = await calendar.eventsInRange(
+    `${DEMO_ROOT}calendar/${folder}/`,
+    new Date("2027-01-04"),
+    new Date("2027-01-05"),
+  );
+  return { repo, entries: entries.filter((entry) => entry.data.name === "Harbour lunch") };
+}
+
+it("creates a first calendar and a single invitation together only after review", async () => {
+  await withoutCalendars();
+  const { editor } = await guestForm({ cal: "", title: "Harbour lunch", people: guestAccount });
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain(guestAccount);
+  expect(chosenCalendar(editor)).toBe("My calendar");
+  const session = mocks.session as PodSession;
+  expect((await session.fetch(`${DEMO_ROOT}calendar/my-calendar.ttl`)).status).toBe(404);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledOnce();
+    },
+    { timeout: 5000 },
+  );
+  const { entries, repo } = await guestRecords("my-calendar");
+  expect(entries).toHaveLength(1);
+  const list = await repo.list();
+  expect(list).toMatchObject([{ publication: "published", name: "Harbour lunch" }]);
+  expect(entries[0]?.data.uid).toBe(`${list[0]?.url}#it`);
+});
+
+it("keeps the first appointment and guests when the pod refuses a new calendar", async () => {
+  await withoutCalendars();
+  const session = mocks.session as PodSession;
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) =>
+      init?.method === "PUT" && String(input).endsWith("/calendar/my-calendar.ttl")
+        ? new Response(null, { status: 403 })
+        : session.fetch(input, init),
+  };
+  const { editor, title } = await guestForm({ cal: "", people: guestAccount });
+  await changeField(title, "Harbour lunch");
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(editor.querySelector('[role="alert"]')?.textContent).toContain(
+        "You don't have access",
+      );
+    },
+    { timeout: 5000 },
+  );
+  expect(title.value).toBe("Harbour lunch");
+  expect(editor.textContent).toContain(guestAccount);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+});
+
+it("checks guests before saving, keeps unfinished text and edits the very same invitation", async () => {
+  const { editor, input, title, mounted } = await guestForm();
+  await changeField(title, "Harbour lunch");
+  await changeField(input, "Sam");
+  await submitForm(editor);
+  expect(editor.querySelector('[role="alert"]')?.textContent).toContain("Add the guest");
+  expect(input.value).toBe("Sam");
+  await changeField(input, guestAccount);
+  await key(input, "Enter");
+  expect(editor.textContent).toContain(guestAccount);
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain("Invite 1 guest?");
+  expect(guestDialog().textContent).toContain("Only invited accounts");
+  expect(guestDialog().textContent).toContain("Harbour lunch");
+  await pressIn(guestDialog(), "Keep editing");
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  expect(await (await guestRecords()).repo.list()).toHaveLength(0);
+  expect(editor.textContent).toContain(guestAccount);
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2027-01-04");
+    },
+    { timeout: 5000 },
+  );
+  const { repo, entries } = await guestRecords();
+  expect(entries).toHaveLength(1);
+  const [event] = await repo.list();
+  if (!event || !entries[0]) throw new Error("Missing event");
+  expect(event.visibility).toBe("invitees");
+  expect(entries[0].data.uid).toBe(`${event.url}#it`);
+  expect(await repo.invitees(event)).toMatchObject([{ webId: guestAccount }]);
+  mocks.router.push.mockClear();
+  const eventRef = encodeRef(entries[0].url);
+  mocks.path = `/calendar/e/${eventRef}`;
+  mocks.extra = { return: "/calendar/week?d=2027-01-04" };
+  await mounted.render(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef }) }));
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(document.querySelector('[aria-label="Invited guests"]')?.textContent).toContain(
+        guestAccount,
+      );
+    },
+    { timeout: 5000 },
+  );
+  const next = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(next.querySelector(".cal-guests a")?.getAttribute("href")).toContain(encodeRef(event.url));
+  await changeField(next.querySelector("#cal-event-location") as HTMLInputElement, "South pier");
+  await submitForm(next);
+  expect(guestDialog().textContent).toContain("Update the invitation?");
+  await pressIn(guestDialog(), "Update invitation");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledOnce();
+    },
+    { timeout: 5000 },
+  );
+  expect(await repo.list()).toMatchObject([{ url: event.url, location: "South pier" }]);
+  expect((await guestRecords()).entries).toHaveLength(1);
+});
+
+it("keeps the guest and title in the form after access is refused, then retries once", async () => {
+  const session = mocks.session as PodSession;
+  let denied = true;
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) =>
+      denied && init?.method === "PUT" && String(input).includes("/calendar/work/from-")
+        ? new Response(null, { status: 403 })
+        : session.fetch(input, init),
+  };
+  const { editor, input, title } = await guestForm();
+  await changeField(title, "Harbour lunch");
+  await changeField(input, guestAccount);
+  await pressIn(editor, "Add");
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(editor.querySelector('[role="alert"]')?.textContent).toContain(
+        "You don't have access",
+      );
+    },
+    { timeout: 5000 },
+  );
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  expect(title.value).toBe("Harbour lunch");
+  expect(editor.textContent).toContain(guestAccount);
+  const { repo, entries } = await guestRecords();
+  expect(await repo.list()).toMatchObject([{ publication: "draft" }]);
+  expect(entries).toHaveLength(0);
+  denied = false;
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledOnce();
+    },
+    { timeout: 5000 },
+  );
+  expect(await repo.list()).toMatchObject([{ publication: "published" }]);
+  expect((await guestRecords()).entries).toHaveLength(1);
+});
+
+it("keeps an email guest visible, asks before sharing by link and lets the host remove them", async () => {
+  const { editor, input, title } = await guestForm();
+  await changeField(title, "Harbour lunch");
+  await changeField(input, "sam@example.org");
+  await pressIn(editor, "Add sam@example.org by email");
+  expect(input.value).toBe("");
+  expect(editor.textContent).toContain("Anyone with the link");
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain("Share this event by link?");
+  expect(guestDialog().textContent).toContain("send to sam@example.org");
+  await pressIn(guestDialog(), "Keep editing");
+  expect(await (await guestRecords()).repo.list()).toEqual([]);
+  await click(editor.querySelector('[aria-label="Remove sam@example.org"]') as HTMLElement);
+  expect(editor.textContent).not.toContain("Anyone with the link");
+  await submitForm(editor);
+  await settle();
+  expect(guestDialog()).toBeNull();
+  const { entries, repo } = await guestRecords();
+  expect(entries).toHaveLength(1);
+  expect(await repo.list()).toEqual([]);
+});
+
+it("takes Mail's title, people and text as an editable suggestion without sending anything", async () => {
+  const { editor, title } = await guestForm({
+    title: "Harbour lunch tomorrow at 4",
+    people: JSON.stringify([guestAccount, "noel@example.org", DEMO_WEBID, "javascript:alert(1)"]),
+    text: "Ask about the boat.\r\nBring a coat.",
+  });
+  expect(title.value).toBe("Harbour lunch tomorrow at 4");
+  expect(editor.querySelector("textarea")?.value).toBe("Ask about the boat.\nBring a coat.");
+  expect(editor.querySelector<HTMLInputElement>('[aria-label="Start time"]')?.value).toBe("12:00");
+  expect(editor.textContent).toContain(guestAccount);
+  expect(editor.textContent).toContain("noel@example.org");
+  expect(editor.textContent).not.toContain(DEMO_WEBID);
+  expect(editor.textContent).not.toContain("javascript:");
+  expect(editor.textContent).toContain("Some people couldn't be added");
+  await changeField(title, "Harbour lunch tomorrow at 4!");
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain("Harbour lunch tomorrow at 4!");
+  expect(guestDialog().textContent).toContain("Ask about the boat.");
+  expect(guestDialog().textContent).toContain("Anyone with the link");
+  await pressIn(guestDialog(), "Keep editing");
+  expect(await (await guestRecords()).repo.list()).toHaveLength(0);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+});
+
+it("keeps selected guests while changing an event to all day and back", async () => {
+  const { editor } = await guestForm({ title: "Harbour lunch", people: guestAccount });
+  const allDay = editor.querySelector('[aria-label="All day"]') as HTMLElement;
+  await click(allDay);
+  await submitForm(editor);
+  expect(editor.querySelector('[role="alert"]')?.textContent).toContain("start and end time");
+  expect(editor.textContent).toContain(guestAccount);
+  expect(guestDialog()).toBeNull();
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  await click(allDay);
+  await submitForm(editor);
+  expect(guestDialog().textContent).toContain(guestAccount);
+  await pressIn(guestDialog(), "Keep editing");
+  expect(await (await guestRecords()).repo.list()).toEqual([]);
+});
+
+it("keeps a draft editable if the guest picker is unavailable and restores the field on retry", async () => {
+  vi.doMock("@/apps/events/components/guest-picker", () => {
+    throw new Error("The guest picker could not be downloaded");
+  });
+  onTestFinished(() => {
+    vi.doUnmock("@/apps/events/components/guest-picker");
+  });
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { d: "2027-01-04", people: guestAccount };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const form = document.querySelector(".cal-editor-page") as HTMLElement;
+  const title = form.querySelector('[aria-label="Title"]') as HTMLInputElement;
+  await changeField(title, "Harbour lunch");
+  expect(form.textContent).toContain("Couldn't load guests");
+  expect(form.textContent).toContain(guestAccount);
+  await click(form.querySelector(`[aria-label="Remove ${guestAccount}"]`) as HTMLElement);
+  expect(form.textContent).not.toContain(guestAccount);
+  vi.doUnmock("@/apps/events/components/guest-picker");
+  await pressIn(form, "Try again");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(form.querySelector(".cal-guests input[role=combobox]")).not.toBeNull();
+    },
+    { timeout: 5000 },
+  );
+  expect(title.value).toBe("Harbour lunch");
+  expect(mocks.router.push).not.toHaveBeenCalled();
+});
+
+it("opens Guests on the saved appointment and converts the original once through the calendar queue", async () => {
+  const { editor, mounted } = await guestForm({
+    name: "Harbour lunch",
+    description: "Bring a flask",
+  });
+  await submitForm(editor);
+  await settle();
+  const { entries, repo } = await guestRecords();
+  const [first] = entries;
+  if (!first) throw new Error("Appointment not saved");
+  expect(await repo.list()).toEqual([]);
+  mocks.router.push.mockClear();
+  const eventRef = encodeRef(first.url);
+  mocks.path = `/calendar/e/${eventRef}`;
+  mocks.extra = { focus: "guests", return: "/calendar/week?d=2027-01-04" };
+  await mounted.render(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef }) }));
+  await settle();
+  const form = document.querySelector(".cal-editor-page") as HTMLElement;
+  const input = form.querySelector<HTMLInputElement>(".cal-guests input[role=combobox]");
+  if (!input) throw new Error("Missing guest field");
+  expect(document.activeElement).toBe(input);
+  await changeField(input, guestAccount);
+  await key(input, "Enter");
+  await submitForm(form);
+  expect(guestDialog().textContent).toContain("Bring a flask");
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledOnce();
+    },
+    { timeout: 5000 },
+  );
+  const saved = await guestRecords();
+  expect(saved.entries).toHaveLength(1);
+  expect(saved.entries[0]?.url).not.toBe(first.url);
+  const list = await repo.list();
+  expect(list).toHaveLength(1);
+  expect(saved.entries[0]?.data.uid).toBe(`${list[0]?.url}#it`);
+  expect(list[0]?.description).toBe("Bring a flask");
+});
+
+it("waits for the invitation before saving an edit, then lets the host keep it private", async () => {
+  const session = mocks.session as PodSession;
+  let waitingFor = "";
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) => {
+      if (String(input) === waitingFor) await hold;
+      return session.fetch(input, init);
+    },
+  };
+  const { editor, mounted } = await guestForm({ title: "Harbour lunch", people: guestAccount });
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and invite");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(mocks.router.push).toHaveBeenCalledOnce();
+    },
+    { timeout: 5000 },
+  );
+  const { entries, repo } = await guestRecords();
+  const [event] = await repo.list();
+  if (!entries[0] || !event) throw new Error("Missing invitation");
+  mocks.router.push.mockClear();
+  const eventRef = encodeRef(entries[0].url);
+  mocks.path = `/calendar/e/${eventRef}`;
+  mocks.extra = {};
+  waitingFor = event.url;
+  await mounted.render(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef }) }));
+  await settle();
+  const form = document.querySelector(".cal-editor-page") as HTMLElement;
+  const field = form.querySelector("#cal-event-location") as HTMLInputElement;
+  await changeField(field, "My own meeting point");
+  try {
+    expect(form.textContent).toContain("Checking the invitation");
+    expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    await submitForm(form);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(form.textContent).toContain(guestAccount);
+    },
+    { timeout: 5000 },
+  );
+  expect(field.value).toBe("My own meeting point");
+  await submitForm(form);
+  expect(guestDialog().textContent).toContain("tell invited guests");
+  await pressIn(guestDialog(), "Only my calendar");
+  await settle();
+  expect((await guestRecords()).entries[0]?.data.location).toBe(field.value);
+  expect((await repo.read(event.url)).location).toBeUndefined();
+  expect(mocks.router.push).toHaveBeenCalledOnce();
+});

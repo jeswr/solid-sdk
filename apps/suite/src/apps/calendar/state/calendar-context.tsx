@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { podScopedUrl } from "@jeswr/guarded-fetch";
 import { ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
@@ -585,6 +586,8 @@ function SessionCalendarProvider({
       } catch (error) {
         // Another device may have made it meanwhile: the next attempt then finds it.
         reload();
+        if (Object(error).status === 403)
+          throw new Error("You don't have access to create a calendar here.");
         throw error instanceof CalendarPrivacyError
           ? error
           : new Error("Couldn't make a calendar for your event. Please try again.");

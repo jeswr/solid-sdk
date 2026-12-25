@@ -1,5 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createEventsRepository, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
+import {
+  createEventsRepository,
+  EVENT_STATUS,
+  type EventData,
+  type Invitation,
+  RSVP_RESPONSE,
+  type RsvpData,
+} from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
@@ -11,8 +18,9 @@ import {
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
+import { readReceipt, receiptKey, writeReceipt } from "../../src/apps/events/lib/invitations";
 import { EventsController } from "../../src/apps/events/state/controller";
-import { ownCalendar } from "../../src/apps/events/state/own-calendar";
+import { hostedTime, invitedCalendar, ownCalendar } from "../../src/apps/events/state/own-calendar";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -266,4 +274,545 @@ ${acl(usual.container)}<http://www.w3.org/ns/auth/acl#agent> <https://bob.exampl
   await vi.waitFor(async () =>
     expect(await entries()).toEqual([[usual.title, "Surprise party for Bob"]]),
   );
+});
+
+/** Somebody else's event, as the person who was invited opens it. */
+const invitation = (patch: Partial<Invitation> = {}): Invitation => ({
+  ...data({ organizer: "https://sam.example/profile/card#me" }),
+  url: "https://sam.example/events/supper/index.ttl",
+  etag: '"1"',
+  ...patch,
+});
+const answer = async (event: Invitation, response: RsvpData["response"]) => {
+  writeReceipt(
+    DEMO_WEBID,
+    event.url,
+    {
+      event: event.url,
+      displayName: "Alice",
+      guestKey: "k",
+      response,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    },
+    event,
+  );
+  await invitedCalendar(session).answered(event, response);
+};
+const offered = () => readReceipt(DEMO_WEBID, invitation().url)?.offered;
+
+it("puts someone else's event in the calendar on yes or maybe, and takes it out on no", async () => {
+  await answer(invitation(), RSVP_RESPONSE.maybe);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Launch drinks"]]);
+  expect(success.mock.lastCall?.[0]).toBe(
+    `'Launch drinks' is in your ${calendars[0]?.title} calendar`,
+  );
+  expect(offered()).toEqual(calendarEntry(invitation()));
+  // Nothing new to say there, so the calendar isn't even read.
+  const before = asked.length;
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await invitedCalendar(session).opened(invitation());
+  expect(asked).toHaveLength(before);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  expect(await entries()).toEqual([]);
+  expect(offered()).toBeUndefined();
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  expect(await entries()).toHaveLength(1);
+  // The host's pod is never asked for anything.
+  expect(asked.every((url) => url.startsWith(DEMO_ROOT))).toBe(true);
+});
+it("brings the entry up to date when the invitation is opened again, and takes out a cancelled one", async () => {
+  await answer(invitation({ description: "Bring a coat" }), RSVP_RESPONSE.yes);
+  await (await entry()).change({ location: "Meet at the pier" });
+  const moved = invitation({ name: "Late supper", startDate: new Date("2027-01-01T20:00:00Z") });
+  await invitedCalendar(session).opened(moved);
+  expect((await entry()).said).toMatchObject({
+    name: "Late supper",
+    start: moved.startDate,
+    location: "Meet at the pier",
+  });
+  expect(offered()).toEqual(calendarEntry(moved));
+  await (await entry()).change({ location: undefined });
+  await invitedCalendar(session).opened({ ...moved, eventStatus: EVENT_STATUS.cancelled });
+  expect(await entries()).toEqual([]);
+  expect(success.mock.lastCall?.[0]).toBe("'Late supper' is no longer in your calendar");
+});
+it("leaves out an event the person took out, and one they answered before this kept track", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  press(success);
+  await vi.waitFor(async () => expect(await entries()).toEqual([]));
+  await invitedCalendar(session).opened(invitation({ name: "Late supper" }));
+  await answer(invitation({ name: "Later supper" }), RSVP_RESPONSE.maybe);
+  expect(await entries()).toEqual([]);
+  const { offered: _offered, ...old } = JSON.parse(
+    localStorage.getItem(receiptKey(DEMO_WEBID, invitation().url)) as string,
+  );
+  localStorage.setItem(receiptKey(DEMO_WEBID, invitation().url), JSON.stringify(old));
+  const before = asked.length;
+  await invitedCalendar(session).opened(invitation());
+  expect(asked).toHaveLength(before);
+});
+it("keeps what the calendar last got when a change of it fails, so the next opening repairs it", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const moved = invitation({ name: "Late supper" });
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);
+  await invitedCalendar(session).opened(moved);
+  expect(warning.mock.lastCall?.[0]).toBe("Couldn't update 'Late supper' in your calendar.");
+  expect(offered()).toEqual(calendarEntry(invitation()));
+  refuse = () => undefined;
+  await invitedCalendar(session).opened(moved);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Late supper"]]);
+});
+it("ends with the last answer when somebody changes their mind quickly, or after a failure", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await Promise.all([
+    answer(invitation(), RSVP_RESPONSE.no),
+    answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.yes),
+  ]);
+  expect(await entries()).toEqual([[calendars[0]?.title, "Late supper"]]);
+  refuse = (method, url) => (method === "DELETE" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.no);
+  expect(warning).toHaveBeenCalled();
+  refuse = () => undefined;
+  await answer(invitation({ name: "Late supper" }), RSVP_RESPONSE.yes);
+  press(warning);
+  await invitedCalendar(session).answered(invitation({ name: "Late supper" }), RSVP_RESPONSE.maybe);
+  expect(await entries()).toHaveLength(1);
+});
+it("finishes an answer that was cut off, and puts back an event the host called off and on again", async () => {
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  refuse = () => undefined;
+  // As after a reload: nothing is remembered but what the device kept.
+  const later = invitedCalendar({ ...session });
+  await later.opened(invitation());
+  expect(await entries()).toHaveLength(1);
+  await later.opened(invitation({ eventStatus: EVENT_STATUS.cancelled }));
+  expect(await entries()).toEqual([]);
+  await later.opened(invitation());
+  expect(await entries()).toHaveLength(1);
+  // One that the person took out doesn't come back that way.
+  press(success);
+  await vi.waitFor(async () => expect(await entries()).toEqual([]));
+  await later.opened(invitation({ eventStatus: EVENT_STATUS.cancelled }));
+  await later.opened(invitation());
+  expect(await entries()).toEqual([]);
+});
+it("puts an event back when a second try at taking it out was under way at a new yes", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  refuse = (method, url) => (method === "DELETE" && url.includes("/calendar") ? 503 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  // The new yes comes while the second try is taking the entry out.
+  let yes: Promise<void> | undefined;
+  refuse = (method) => {
+    if (method === "DELETE") yes ??= answer(invitation(), RSVP_RESPONSE.yes);
+    return undefined;
+  };
+  press(warning);
+  await vi.waitFor(() => expect(yes).toBeDefined());
+  await yes;
+  expect(await entries()).toHaveLength(1);
+});
+it("claims no change of the person's when it can't know of one, and never writes over it", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
+  const moved = invitation({ startDate: new Date("2027-01-01T20:00:00Z") });
+  await answer(moved, RSVP_RESPONSE.no);
+  expect(info.mock.lastCall?.[0]).toBe(
+    "'Launch drinks' is still in your calendar, with other details than the event has.",
+  );
+  await answer(moved, RSVP_RESPONSE.yes);
+  expect((await entry()).said.start).toEqual(invitation().startDate);
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+const laterTime = () => invitation({ startDate: new Date("2027-01-01T20:00:00Z") });
+const forget = () => localStorage.removeItem(receiptKey(DEMO_WEBID, invitation().url));
+
+it("offers the new time on a second device without inferring a reply or overwriting personal text", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const mine = {
+    name: "Meet Sam",
+    description: "Take a cake",
+    reminders: [{ triggerOffset: "-PT15M" }],
+  };
+  await (await entry()).change(mine);
+  forget();
+  const moved = laterTime();
+  const other = invitedCalendar({ ...session });
+  const review = await other.opened(moved);
+  expect(review?.before.start).toEqual(invitation().startDate);
+  expect(review?.after.start).toEqual(moved.startDate);
+  expect(review?.href).toMatch(/^\/calendar\/week\?d=2027-01-01&event=/);
+  expect((await entry()).said).toMatchObject({ ...mine, start: invitation().startDate });
+  expect(await review?.update(moved)).toBe(true);
+  expect((await entry()).said).toMatchObject({
+    ...mine,
+    start: moved.startDate,
+    end: new Date("2027-01-01T21:00:00Z"),
+  });
+  expect(await other.opened(moved)).toBeUndefined();
+  expect(readReceipt(DEMO_WEBID, moved.url)).toBeUndefined();
+  expect(asked.every((url) => url.startsWith(DEMO_ROOT))).toBe(true);
+});
+
+it("uses the exact time and calendar version reviewed, even if another tab edits either one", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  forget();
+  const moved = laterTime();
+  const review = await invitedCalendar(session).opened(moved);
+  expect(await review?.update(invitation())).toBe(false);
+  expect(await review?.update({ ...moved, eventStatus: EVENT_STATUS.cancelled })).toBe(false);
+  await (await entry()).change({ description: "Changed in the other tab" });
+  await expect(review?.update(moved)).rejects.toMatchObject({ status: 412 });
+  expect((await entry()).said).toMatchObject({
+    start: invitation().startDate,
+    description: "Changed in the other tab",
+  });
+  const other = await invitedCalendar(session).opened(moved);
+  await answer(moved, RSVP_RESPONSE.no);
+  expect(await other?.update(moved)).toBe(false);
+  expect((await entry()).said.start).toEqual(invitation().startDate);
+});
+
+it("keeps an unknown entry unknown on a new reply and never removes even a matching one silently", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  forget();
+  await answer(invitation(), RSVP_RESPONSE.no);
+  expect(await entries()).toHaveLength(1);
+  await answer(laterTime(), RSVP_RESPONSE.yes);
+  expect(offered()).toBeUndefined();
+  const review = await invitedCalendar({ ...session }).opened(laterTime());
+  expect(review?.before.start).toEqual(invitation().startDate);
+  expect(await review?.update(laterTime())).toBe(true);
+  expect((await entry()).said.start).toEqual(laterTime().startDate);
+});
+
+it("doesn't let an old Retry or Take it out in another tab undo the last answer", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  refuse = (method) => (method === "DELETE" ? 503 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  refuse = () => undefined;
+  const other = { ...session };
+  const inOtherTab = async () => {
+    writeReceipt(
+      DEMO_WEBID,
+      invitation().url,
+      {
+        event: invitation().url,
+        response: RSVP_RESPONSE.yes,
+        additionalGuests: 0,
+        repliedAt: new Date(),
+      },
+      invitation(),
+    );
+    await invitedCalendar(other).answered(invitation(), RSVP_RESPONSE.yes);
+  };
+  await inOtherTab();
+  press(warning);
+  await invitedCalendar(session).opened(invitation());
+  expect(await entries()).toHaveLength(1);
+  await (await entry()).change({ reminders: [{ triggerOffset: "-PT5M" }] });
+  await answer(invitation(), RSVP_RESPONSE.no);
+  expect(info.mock.lastCall?.[0]).toContain("you changed it there");
+  await inOtherTab();
+  press(info);
+  await invitedCalendar(session).opened(invitation());
+  expect((await entry()).said.reminders).toEqual([{ triggerOffset: "-PT5M" }]);
+});
+
+it("orders two tabs even when the newer yes comes in the middle of taking an entry out", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = session.fetch;
+  const other = { ...session };
+  let deleting = false;
+  (session as { fetch: typeof fetch }).fetch = async (input, init) => {
+    if (init?.method === "DELETE") {
+      deleting = true;
+      await held;
+    }
+    return fetch(input, init);
+  };
+  const first = answer(invitation(), RSVP_RESPONSE.no);
+  await vi.waitFor(() => expect(deleting).toBe(true));
+  writeReceipt(
+    DEMO_WEBID,
+    invitation().url,
+    {
+      event: invitation().url,
+      response: RSVP_RESPONSE.yes,
+      additionalGuests: 0,
+      repliedAt: new Date(),
+    },
+    invitation(),
+  );
+  const second = invitedCalendar(other).answered(invitation(), RSVP_RESPONSE.yes);
+  release();
+  await Promise.all([first, second]);
+  expect(await entries()).toHaveLength(1);
+  expect(offered()).toEqual(calendarEntry(invitation()));
+  expect(readReceipt(DEMO_WEBID, invitation().url)?.due).toBeUndefined();
+});
+
+it("never lets an earlier event version from another tab move the time back", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const changed = { ...laterTime(), modified: new Date(NOW + 1_000) };
+  await invitedCalendar({ ...session }).opened(changed);
+  await invitedCalendar(session).opened(invitation());
+  expect((await entry()).said.start).toEqual(changed.startDate);
+  expect(offered()).toEqual(calendarEntry(changed));
+});
+
+it("never treats a damaged reply as a decline or a calendar from a different storage as this one", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const key = receiptKey(DEMO_WEBID, invitation().url);
+  const raw = JSON.parse(localStorage.getItem(key) as string);
+  localStorage.setItem(key, JSON.stringify({ ...raw, response: "unknown", due: true }));
+  const review = await invitedCalendar(session).opened(laterTime());
+  expect(review?.before.start).toEqual(invitation().startDate);
+  localStorage.setItem(
+    key,
+    JSON.stringify({ ...raw, calendar: { ...raw.calendar, storage: "https://other.example/" } }),
+  );
+  expect((await invitedCalendar(session).opened(laterTime()))?.before.start).toEqual(
+    invitation().startDate,
+  );
+  expect((await entry()).said.start).toEqual(invitation().startDate);
+});
+
+it("never silently follows a receipt whose calendar history is damaged", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const key = receiptKey(DEMO_WEBID, invitation().url);
+  const raw = JSON.parse(localStorage.getItem(key) as string);
+  for (const calendar of [
+    null,
+    { ...raw.calendar, modified: "yesterday" },
+    { ...raw.calendar, modified: "2026-11-01" },
+    { ...raw.calendar, storage: false },
+    { ...raw.calendar, leftOut: "false" },
+  ]) {
+    localStorage.setItem(key, JSON.stringify({ ...raw, calendar, due: true }));
+    expect(readReceipt(DEMO_WEBID, invitation().url)).toMatchObject({
+      response: RSVP_RESPONSE.yes,
+    });
+    expect(offered()).toBeUndefined();
+    expect(readReceipt(DEMO_WEBID, invitation().url)?.due).toBeUndefined();
+    const review = await invitedCalendar(session).opened(laterTime());
+    expect(review?.before.start).toEqual(invitation().startDate);
+  }
+  expect((await entry()).said.start).toEqual(invitation().startDate);
+});
+
+it("a private draft cannot stand in for what an existing calendar entry last got", async () => {
+  const draft = await save(data({ publication: "draft" }), nobody);
+  await addEntries(session, calendars, calendars[0], [calendarEntry(draft)]);
+  const published = await save(
+    { ...draft, publication: "published", name: "At the beach" },
+    nobody,
+    draft,
+  );
+  await save({ ...published, location: "East beach" }, nobody, published);
+  expect((await entry()).said).toMatchObject({ name: draft.name });
+  expect((await entry()).said.location).toBeUndefined();
+});
+
+it("a browser refusing a tab lock can't cause an unlocked write or lose the reply", async () => {
+  const event = invitation();
+  const lock = vi.fn().mockRejectedValue(new Error("Locks unavailable"));
+  const previous = navigator;
+  vi.stubGlobal("navigator", { locks: { request: lock } });
+  try {
+    await answer(event, RSVP_RESPONSE.yes);
+    expect(lock).toHaveBeenCalledOnce();
+    expect(warning.mock.lastCall?.[0]).toContain("Couldn't check your calendar");
+    expect(readReceipt(DEMO_WEBID, event.url)?.due).toBe(true);
+    expect(await entries()).toEqual([]);
+  } finally {
+    vi.stubGlobal("navigator", previous);
+  }
+  await invitedCalendar(session).opened(event);
+  expect(await entries()).toHaveLength(1);
+});
+
+it("can reopen a cancellation twice and follow the invitation when the host puts it back", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  const cancelled = invitation({ eventStatus: EVENT_STATUS.cancelled });
+  const other = invitedCalendar({ ...session });
+  await other.opened(cancelled);
+  await other.opened(cancelled);
+  expect(await entries()).toHaveLength(0);
+  await other.opened(laterTime());
+  expect((await entry()).said.start).toEqual(laterTime().startDate);
+});
+
+it("offers Undo on a decline, but an old Undo can never overwrite a new entry", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  const undo = success.mock.lastCall?.[1]?.action as { label: string; onClick(): void };
+  expect(undo.label).toBe("Undo");
+  undo.onClick();
+  await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+  await (await entry()).change({ name: "Our plans" });
+  undo.onClick();
+  await vi.waitFor(() => expect(error).toHaveBeenCalledWith("Couldn't bring the event back."));
+  expect((await entry()).said.name).toBe("Our plans");
+});
+
+it("says when access is refused, including during Undo, without losing the reply", async () => {
+  refuse = (method, url) => (method === "PUT" && url.includes("/calendar/") ? 403 : undefined);
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  expect(warning.mock.lastCall?.[0]).toContain("You don't have access");
+  expect(readReceipt(DEMO_WEBID, invitation().url)).toMatchObject({
+    response: RSVP_RESPONSE.yes,
+    due: true,
+  });
+  refuse = () => undefined;
+  press(warning);
+  await vi.waitFor(() => expect(success).toHaveBeenCalled());
+  refuse = (method) => (method === "DELETE" ? 403 : undefined);
+  press(success);
+  await vi.waitFor(() => expect(error.mock.lastCall?.[0]).toContain("You don't have access"));
+  expect(await entries()).toHaveLength(1);
+});
+
+it("keeps a later edit when the earlier Take it out is pressed and asks again", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await (await entry()).change({ name: "My dinner" });
+  await answer(invitation(), RSVP_RESPONSE.no);
+  await (await entry()).change({ name: "My dinner with Sam" });
+  press(info);
+  await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+  expect((await entry()).said.name).toBe("My dinner with Sam");
+  press(warning);
+  await vi.waitFor(() => expect(info).toHaveBeenCalledTimes(2));
+  press(info);
+  await vi.waitFor(async () => expect(await entries()).toHaveLength(0));
+});
+
+it("honours the reviewed removal of a changed entry even after a cancellation", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await (await entry()).change({ description: "Take a cake" });
+  await invitedCalendar(session).opened(invitation({ eventStatus: EVENT_STATUS.cancelled }));
+  press(info);
+  await vi.waitFor(async () => expect(await entries()).toHaveLength(0));
+  expect(readReceipt(DEMO_WEBID, invitation().url)?.due).toBe(true);
+});
+
+it("ignores an old answer passed on after the other tab has already replied", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await invitedCalendar(session).answered(invitation(), RSVP_RESPONSE.no);
+  expect(await entries()).toHaveLength(1);
+  expect(offered()).toEqual(calendarEntry(invitation()));
+});
+
+it("can still restore from Trash when the event's own sharing could not be read for Undo", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  let seen = false;
+  refuse = (method, url) => {
+    if (!seen && method === "HEAD" && isEntryDocument(url)) {
+      seen = true;
+      return 403;
+    }
+    return undefined;
+  };
+  await answer(invitation(), RSVP_RESPONSE.no);
+  expect(await entries()).toHaveLength(0);
+  expect(success.mock.lastCall?.[1]).toMatchObject({
+    description: "You can restore it from Trash for 30 days.",
+  });
+  expect(success.mock.lastCall?.[1]?.action).toBeUndefined();
+});
+
+it("discards the host's stale retry when a newer version has already been saved", async () => {
+  const original = await save(data(), nobody);
+  refuse = (method, url) => (method === "PUT" && isEntryDocument(url) ? 503 : undefined);
+  const edited = await save({ ...original, name: "Tea" }, nobody, original);
+  refuse = () => undefined;
+  await save({ ...edited, name: "Lunch" }, nobody, edited);
+  const before = asked.length;
+  press(warning);
+  await settled;
+  expect(asked).toHaveLength(before);
+  expect((await entry()).said.name).toEqual("Lunch");
+});
+
+it("says when the pod denies putting the event back", async () => {
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  await answer(invitation(), RSVP_RESPONSE.no);
+  refuse = (method, url) => (method === "PUT" && isEntryDocument(url) ? 403 : undefined);
+  press(success);
+  await vi.waitFor(() => expect(error.mock.lastCall?.[0]).toContain("You don't have access"));
+  expect(await entries()).toHaveLength(0);
+});
+
+it("never assumes that a host's previous published invitation reached the calendar on another device", async () => {
+  const event = await save(data(), nobody);
+  await (await entry()).change({ description: "Collect the keys" });
+  localStorage.clear();
+  const later = await controller.repository.update(event, {
+    ...event,
+    name: "Evening drinks",
+    startDate: laterTime().startDate,
+  });
+  await ownCalendar(session)(later, event);
+  expect((await entry()).said).toMatchObject({
+    name: event.name,
+    start: event.startDate,
+    description: "Collect the keys",
+  });
+  const review = await hostedTime(session, later);
+  expect(review?.after.start).toEqual(later.startDate);
+  expect(await review?.update(later)).toBe(true);
+  expect((await entry()).said).toMatchObject({
+    name: event.name,
+    start: later.startDate,
+    description: "Collect the keys",
+  });
+  expect(await hostedTime(session, later)).toBeUndefined();
+  const cancelled = { ...later, eventStatus: EVENT_STATUS.cancelled };
+  await ownCalendar(session)(cancelled, later);
+  expect(await entries()).toHaveLength(1);
+  expect(info.mock.lastCall?.[1]).toMatchObject({ action: { label: "Take it out" } });
+});
+
+it("recognises a confirmed host version after reopening and follows through a change of capacity", async () => {
+  const live = await save(data(), nobody);
+  const limited = await save({ ...live, capacity: 20 }, nobody, live);
+  const count = asked.length;
+  expect(await hostedTime(session, limited)).toBeUndefined();
+  expect(asked).toHaveLength(count);
+  const moved = await controller.repository.update(limited, {
+    ...limited,
+    startDate: laterTime().startDate,
+  });
+  await ownCalendar(session)(moved, limited);
+  expect((await entry()).said.start).toEqual(moved.startDate);
+});
+
+it("a change of capacity can't turn a missing host record into permission to move an entry", async () => {
+  const live = await save(data(), nobody);
+  localStorage.clear();
+  const limited = await controller.repository.update(live, { ...live, capacity: 15 });
+  const count = asked.length;
+  await ownCalendar(session)(limited, live);
+  expect(asked).toHaveLength(count);
+  const moved = await controller.repository.update(limited, {
+    ...limited,
+    startDate: laterTime().startDate,
+  });
+  await ownCalendar(session)(moved, limited);
+  expect((await entry()).said.start).toEqual(live.startDate);
+  expect((await hostedTime(session, moved))?.after.start).toEqual(moved.startDate);
+});
+
+it("can open a host's invitation without an entry and reports refused access to one", async () => {
+  const live = await controller.repository.create(data(), []);
+  expect(await hostedTime(session, live)).toBeUndefined();
+  await addEntries(session, calendars, calendars[0], [calendarEntry(live)]);
+  refuse = (method, url) => (method === "GET" && isEntryDocument(url) ? 403 : undefined);
+  await expect(hostedTime(session, live)).rejects.toMatchObject({ status: 403 });
 });

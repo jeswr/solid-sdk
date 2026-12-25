@@ -10,6 +10,7 @@ import {
   entryEvent,
   isEntryDocument,
   removeAdded,
+  removeEntry,
   resultMessage,
 } from "../src/apps/calendar/state/add-to-calendar";
 import { applySeriesPlan } from "../src/apps/calendar/state/editing";
@@ -278,4 +279,75 @@ it("creates a private calendar for someone who has none, and offers a retry when
   await settle();
   await settle();
   expect(panel().textContent).toContain("2 events added to Personal");
+});
+
+// AUTHORED-BY GPT-6.3 Astra
+it("never replaces a changed entry of unknown origin, even on Add or a stale Undo", async () => {
+  const from = { ...flight, was: null };
+  const added = await addEntries(session, calendars, personal, [from]);
+  const url = added.entries[0]?.url as string;
+  const item = await io().loadEvent(url);
+  if (!item) throw new Error("No event");
+  await io().saveEvent(url, { ...item.data, name: "My own name" }, { etag: item.etag as string });
+  const again = await addEntries(session, calendars, work, [from]);
+  expect(again.entries[0]?.outcome).toBe("unchanged");
+  await expect(removeAdded(session, added.entries)).rejects.toThrow();
+  expect((await io().loadEvent(url))?.data.name).toBe("My own name");
+});
+
+it("will not trust a matching file name if the entry now belongs to something else", async () => {
+  const added = await addEntries(session, calendars, personal, [flight]);
+  const url = added.entries[0]?.url as string;
+  const item = await io().loadEvent(url);
+  if (!item) throw new Error("No event");
+  await io().saveEvent(url, { ...item.data, uid: "mine" }, { etag: item.etag as string });
+  expect(
+    (await addEntries(session, calendars, work, [{ ...flight, was: flight, name: "Other" }]))
+      .failed,
+  ).toEqual(["Other"]);
+  expect((await io().loadEvent(url))?.data.uid).toBe("mine");
+});
+
+it("requires a version for removal and checks it again after the person agrees", async () => {
+  const added = await addEntries(session, calendars, personal, [flight]);
+  const url = added.entries[0]?.url as string;
+  const noVersion = {
+    ...session,
+    fetch: async (...args: Parameters<typeof fetch>) => {
+      const response = await session.fetch(...args);
+      if (String(args[0]) === url) response.headers.delete("etag");
+      return response;
+    },
+  };
+  await expect(removeEntry(noVersion, calendars, flight, flight)).rejects.toThrow(/version/);
+  const decision = await removeEntry(session, calendars, flight, undefined);
+  if (decision === "none" || !("changed" in decision)) throw new Error("Expected a decision");
+  await expect(
+    removeEntry(session, calendars, flight, flight, { ...decision.changed, url: work.url }),
+  ).rejects.toMatchObject({ status: 412 });
+  expect((await io().loadEvent(url))?.data.name).toBe(flight.name);
+});
+
+it("checks the created version immediately on pods that only return it on a read", async () => {
+  let refuse = false;
+  const noVersion = {
+    ...session,
+    fetch: async (...args: Parameters<typeof fetch>) => {
+      const response = await session.fetch(...args);
+      if (isEntryDocument(String(args[0]))) {
+        if (args[1]?.method === "PUT") response.headers.delete("etag");
+        else if (refuse) return new Response(null, { status: 403 });
+      }
+      return response;
+    },
+  };
+  const added = await addEntries(noVersion, calendars, personal, [flight]);
+  expect(added.entries[0]?.etag).toBeTruthy();
+  await removeAdded(session, added.entries);
+  expect(await documentsOf(personal)).toHaveLength(0);
+  refuse = true;
+  const other = await addEntries(noVersion, calendars, personal, [flight]);
+  expect(other.entries[0]?.etag).toBeNull();
+  await expect(removeAdded(session, other.entries)).rejects.toMatchObject({ status: 412 });
+  expect(await documentsOf(personal)).toHaveLength(1);
 });

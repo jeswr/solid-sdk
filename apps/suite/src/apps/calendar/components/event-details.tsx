@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -20,6 +21,7 @@ import { isShortcutLayerTarget } from "@/shell/lib/shortcuts";
 import { useCalendarState } from "../state/calendar-context";
 import { directionsTo } from "../state/directions";
 import { editorHref, type SeriesMode } from "../state/editing";
+import { hostedInvitation, invitationHref } from "../state/invitation";
 import { INVITE, inviteHref, inviteNote } from "../state/invite";
 import { entrySource } from "../state/selection";
 import {
@@ -119,8 +121,18 @@ export function EventDetails() {
   // Anyone who may change a shared calendar chooses what its events say they came from.
   const source = shared ? undefined : entrySource(event.uid, session.storageUrl);
   // The event itself, and not only the app it is from.
-  const page = hosted && appItemPage(selected.url, session.storageUrl);
-  const invite = inviteHref(event, selected.calendar, session.storageUrl);
+  const entry = { url: selected.url, uid: event.uid };
+  const hosting = !shared && hostedInvitation(entry, session.storageUrl);
+  const page = hosted
+    ? appItemPage(selected.url, session.storageUrl)
+    : hosting
+      ? appItemPage(hosting, session.storageUrl)
+      : undefined;
+  const invitation = shared ? undefined : invitationHref(entry, session.storageUrl);
+  // Someone else's event isn't the person's to invite others to.
+  const invite = invitation
+    ? undefined
+    : inviteHref(event, selected.calendar, session.storageUrl, { url: selected.url, back });
   const remove = async (mode: SeriesMode) => {
     setScope(false);
     setAsking(false);
@@ -177,6 +189,17 @@ export function EventDetails() {
           <Link href={page?.href ?? source.href}>Open {source.label}</Link>
         </p>
       )}
+      {invitation && (
+        <p>
+          <Link href={invitation}>Open the invitation in Events</Link>
+        </p>
+      )}
+      {hosting && (
+        <p className="cal-muted">
+          Removing this entry leaves the invitation open. Cancel the event in Events to tell your
+          guests.
+        </p>
+      )}
       <h3>Reminders</h3>
       {event.reminders?.length ? (
         <ul aria-label="Reminders">
@@ -208,8 +231,11 @@ export function EventDetails() {
             </Link>
           </Button>
           <p className="cal-muted">
-            Starts a new event there with these details. Nothing is saved until you save it, and
-            this event stays as it is. {inviteNote(event)}
+            {invite.startsWith("/calendar/") ? (
+              "Add guests to this event and check the invitation before sending."
+            ) : (
+              <>Starts a separate event in Events. This one stays as it is. {inviteNote(event)}</>
+            )}
           </p>
         </div>
       )}

@@ -1,5 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { CalendarEvent } from "../lib/model";
+import { isEntryDocument } from "./add-to-calendar";
+import { editorHref } from "./editing";
+import { invitationDocument } from "./invitation";
 import { entrySource } from "./selection";
 import { type CalendarInfo, localDate } from "./view";
 
@@ -22,17 +26,25 @@ function shortened(text: string, most: number): string {
 }
 
 /**
- * The form of the Events app filled in from an event, to invite people to it. The event itself
- * stays as it is. Undefined for one that isn't the person's own to give away: in someone else's
- * calendar, imported, or one they host in Events already.
+ * Invite guests on the saved appointment itself where possible. A whole day or a series needs
+ * a separate timed invitation. Never share someone else's calendar, an import or a hosted event.
  */
 export function inviteHref(
-  { name, start, end, location, description, uid }: CalendarEvent,
+  { name, start, end, location, description, uid, recurrence }: CalendarEvent,
   { shared, imported, hosted }: Pick<CalendarInfo, "shared" | "imported" | "hosted">,
   storageUrl: string,
+  saved?: { url: string; back: string },
 ): string | undefined {
   if (shared || imported || hosted || entrySource(uid, storageUrl)?.href === "/events")
     return undefined;
+  if (
+    saved &&
+    !recurrence &&
+    typeof start !== "string" &&
+    !isEntryDocument(saved.url) &&
+    !invitationDocument(uid)
+  )
+    return `${editorHref(saved.url, start, saved.back)}&focus=guests`;
   const query = new URLSearchParams({ new: "1", name: shortened(name, LONGEST.name) });
   const at = (field: string, date: Date) => query.set(field, date.toISOString());
   if (typeof start === "string") {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   appendRsvp,
@@ -12,12 +13,20 @@ import {
   type RsvpData,
   showsGuestList,
 } from "@jeswr/solid-events";
+import { withJournalLock } from "@jeswr/solid-offline/journal";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { moment } from "../lib/format";
-import { planChange, planOf, readReceipt, responseText, writeReceipt } from "../lib/invitations";
+import {
+  planChange,
+  planOf,
+  readReceipt,
+  receiptKey,
+  responseText,
+  writeReceipt,
+} from "../lib/invitations";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -47,7 +56,7 @@ export function RsvpPanel({
   session?: PodSession | undefined;
   /** Read the event as it is now, and show it. */
   again?: (() => Promise<Invitation>) | undefined;
-  onReply(reply: Reply): void;
+  onReply(reply: Reply, answered: Invitation): void;
   /** The organiser adding themselves to their own event. */
   own?: boolean;
 }) {
@@ -58,7 +67,7 @@ export function RsvpPanel({
   const [name, setName] = useState(session?.displayName ?? "");
   const [extra, setExtra] = useState("0");
   const [comment, setComment] = useState("");
-  const guestKey = useRef(crypto.randomUUID());
+  const guestKey = useRef<string>(crypto.randomUUID());
   const confirmed = useRef<RsvpData["response"]>(undefined);
   const revision = useRef(0);
   const live = useRef(true);
@@ -125,15 +134,30 @@ export function RsvpPanel({
             setSent(response);
             setSending(true);
             const send = async () => {
+              if (!live.current || generation !== revision.current) return;
               const now = (await again?.()) ?? event;
-              if (needsAnotherLook(event, now)) return undefined;
-              return appendRsvp(fetch, now, reply);
+              if (needsAnotherLook(event, now) || !live.current || generation !== revision.current)
+                return;
+              // Tabs that opened the same invitation before either sent a reply now share a key.
+              reply.guestKey = readReceipt(session?.webId, event.url)?.guestKey ?? guestKey.current;
+              const result = await appendRsvp(
+                async (input, init) => {
+                  const response = await fetch(input, init);
+                  if (response.status === 403) throw Object.assign(new Error(), { status: 403 });
+                  return response;
+                },
+                now,
+                reply,
+              );
+              if (live.current && generation === revision.current)
+                writeReceipt(session?.webId, now.url, reply, now);
+              return { result, now };
             };
             const settle = () => {
               setSent(confirmed.current);
               setSending(false);
             };
-            void send().then(
+            void withJournalLock(receiptKey(session?.webId, event.url), send).then(
               (result) => {
                 if (!live.current) return;
                 if (result) confirmed.current = response;
@@ -146,14 +170,17 @@ export function RsvpPanel({
                   return;
                 }
                 setSending(false);
-                writeReceipt(session?.webId, event.url, reply, event);
-                onReply(result);
+                onReply(result.result, result.now);
                 toast.success(own ? "You're on the list" : "Your reply has been sent");
               },
-              () => {
+              (error: unknown) => {
                 if (!live.current || generation !== revision.current) return;
                 settle();
-                toast.error("Couldn't send your reply. Check your connection and try again.");
+                toast.error(
+                  (error as { status?: number }).status === 403
+                    ? "You don't have access. Your reply wasn't sent."
+                    : "Couldn't send your reply. Check your connection and try again.",
+                );
               },
             );
           }}

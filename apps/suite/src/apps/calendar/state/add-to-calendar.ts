@@ -1,9 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { encodeRef } from "../../../lib/refs";
-import { type CalendarEvent, calendarIO, exportICal } from "../lib/model";
+import {
+  type CalendarEvent,
+  CalendarHttpError,
+  calendarIO,
+  exportICal,
+  type StoredItem,
+} from "../lib/model";
 import type { CalendarAccount } from "./repository";
+import type { Deletion } from "./trash";
 import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
 
 /** A dated thing in another app (a flight, a public event) offered to the person's calendar. */
@@ -16,8 +24,8 @@ export interface CalendarEntry {
   end?: Date | string | undefined;
   location?: string | undefined;
   description?: string | undefined;
-  /** What it said when the calendar last got it: what the person changed there since is kept. */
-  was?: CalendarEntry | undefined;
+  /** What the calendar last got. With null that is unknown and an existing entry is read only. */
+  was?: CalendarEntry | null | undefined;
 }
 
 /** The document an entry lives in, whichever calendar it is in: derived from its source alone. */
@@ -76,12 +84,19 @@ export interface AddedEntry {
   outcome: "added" | "updated" | "unchanged";
   calendar: CalendarInfo;
   start: CalendarEvent["start"];
+  /** Undo may remove only the version added by this action. */
+  etag?: string | null;
+  /** An existing entry whose last offer is unknown. Only its owner can decide what to change. */
+  existing?: StoredItem<CalendarEvent>;
 }
 const COMPARED = ["name", "start", "end", "location", "description"] as const;
 type Compared = (typeof COMPARED)[number];
+const comparable = (value: CalendarEvent[Compared]) =>
+  value instanceof Date ? +value : (value ?? "");
 const equal = (a: CalendarEvent, b: CalendarEvent, key: Compared) =>
-  (a[key] ? String(a[key]) : "") === (b[key] ? String(b[key]) : "");
-const same = (a: CalendarEvent, b: CalendarEvent) => COMPARED.every((key) => equal(a, b, key));
+  comparable(a[key]) === comparable(b[key]);
+export const sameEntry = (a: CalendarEvent, b: CalendarEvent) =>
+  COMPARED.every((key) => equal(a, b, key));
 
 /** `next`, but with what the person changed in the calendar since it said `was`. */
 function keepChanges(mine: CalendarEvent, was: CalendarEvent, next: CalendarEvent): CalendarEvent {
@@ -132,6 +147,7 @@ export interface AddResult {
   entries: AddedEntry[];
   /** Names of the entries that could not be saved; adding again retries them. */
   failed: string[];
+  denied?: true;
 }
 /**
  * Adds each entry to `target`, or brings the event made for it earlier up to date in whichever
@@ -154,14 +170,24 @@ export async function addEntries(
     if (!found) {
       if (!target) return undefined;
       const url = new URL(name, target.container).href;
-      await io.saveEvent(url, { ...event, inCalendar: `${target.url}#it` }, { create: true });
-      return { url, outcome: "added", calendar: target, start: event.start };
+      const written = { ...event, inCalendar: `${target.url}#it` };
+      let etag = await io.saveEvent(url, written, { create: true });
+      if (!etag || etag.startsWith("W/")) {
+        // Some pods only name their version on a read. Never guess at Undo time.
+        etag = await import("./undo-change")
+          .then(({ versionOf }) => versionOf(io.loadEvent, url, written))
+          .catch(() => null);
+      }
+      return { url, outcome: "added", calendar: target, start: event.start, etag };
     }
     const item = await io.loadEvent(found.url);
-    if (!item) throw new TypeError("The earlier entry is not a readable event");
+    if (!item || item.url !== found.url || item.data.uid !== entry.source)
+      throw new TypeError("The earlier entry is not the expected event");
+    if (entry.was === null)
+      return { ...found, start: item.data.start, outcome: "unchanged", existing: item };
     if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);
     const placed = { ...found, start: event.start };
-    if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
+    if (sameEntry(item.data, event)) return { ...placed, outcome: "unchanged" };
     await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
     return { ...placed, outcome: "updated" };
   }
@@ -170,44 +196,60 @@ export async function addEntries(
     try {
       const added = await add(entry);
       if (added) result.entries.push(added);
-    } catch {
+    } catch (error) {
+      if ((error as { status?: number }).status === 403) result.denied = true;
       result.failed.push(entry.name);
     }
   return result;
 }
 
-/**
- * Takes the entry for `source` out of whichever calendar it is in. With `was`, one that the
- * person has changed since it said that stays.
- */
+export type EntryVersion = Pick<StoredItem<CalendarEvent>, "url" | "etag">;
+
+/** An unknown baseline or any personal change needs a separate decision. Bind that decision
+ * to the exact document and version shown, even if the entry moves to another calendar. */
 export async function removeEntry(
   account: CalendarAccount,
   calendars: readonly CalendarInfo[],
-  source: string,
-  was?: CalendarEntry,
-): Promise<"none" | "removed" | "changed"> {
+  next: CalendarEntry,
+  was: CalendarEntry | undefined,
+  confirmed?: EntryVersion,
+): Promise<"none" | { changed: EntryVersion; differs: boolean } | { removed: Deletion }> {
+  const { source } = next;
   const io = calendarIO(account.fetch, account.storageUrl);
-  const found = (await entryDocuments(io, calendars)).get(entryDocumentName(source));
+  const found = await findAdded(account, calendars, source);
   const item = found && (await io.loadEvent(found.url));
-  if (!item) return "none";
-  if (was && !same(item.data, entryEvent(was))) return "changed";
-  await io.removeEvent(found.url, item.etag as string);
-  return "removed";
+  if (!item || item.url !== found.url || item.data.uid !== source) return "none";
+  const { url, etag, data } = item;
+  if (!etag || etag === "*" || etag.startsWith("W/")) throw new Error("The entry has no version");
+  if (confirmed) {
+    if (confirmed.url !== url || confirmed.etag !== etag) throw new CalendarHttpError(412, etag);
+  } else if (
+    !was ||
+    !sameEntry(data, entryEvent(was)) ||
+    data.recurrence ||
+    data.timeZone ||
+    data.reminders?.length
+  )
+    return { changed: { url, etag }, differs: !sameEntry(data, entryEvent(next)) };
+  const { deleteEntry } = await import("./deletion");
+  return { removed: await deleteEntry(account, url, etag) };
 }
 
-/** Takes back only what this call added, and only the version that is there now. */
+/** Takes back only what this call added. A later edit must survive an old Undo. */
 export async function removeAdded(
   account: CalendarAccount,
   entries: readonly AddedEntry[],
 ): Promise<void> {
   const io = calendarIO(account.fetch, account.storageUrl);
-  for (const { url, outcome } of entries) {
+  for (const { url, outcome, etag } of entries) {
     if (outcome !== "added") continue;
     try {
       const item = await io.loadEvent(url);
-      if (item) await io.removeEvent(url, item.etag as string);
+      if (!item) continue;
+      if (item.url !== url || !etag || etag !== item.etag)
+        throw new CalendarHttpError(412, item.etag);
+      await io.removeEvent(url, etag);
     } catch (error) {
-      // Already gone, as after a first try that stopped half way.
       if ((error as { status?: number }).status !== 404) throw error;
     }
   }

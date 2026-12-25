@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // An event between its host, people who only have its link, and one guest with an account, on the
 // live server.
 import { type Locator, type Page, test } from "@playwright/test";
 import { markKnownGap } from "./known-gaps";
-import { expect, newContext, pageErrors, type SignedIn, settled, signedIn } from "./people";
+import { expect, newContext, pageErrors, type SignedIn, settled, signedIn, signIn } from "./people";
 
 const PICTURE = {
   name: "kite.png",
@@ -240,4 +241,137 @@ test("an event with a picture reaches its one guest, tells them of a change, and
   await context.close();
   await theirs.close();
   await page.close();
+});
+
+test("Calendar invites one guest and offers the moved time on their second device", async ({
+  browser,
+}) => {
+  test.setTimeout(300_000);
+  const name = "Harbour swimming lesson";
+  const date = "2030-10-17";
+  const day = `/calendar/day?d=${date}`;
+  const form = (page: Page) => page.locator(".cal-editor-page, .cal-editor");
+  const entry = (page: Page, title = name) =>
+    page.getByRole("main").getByRole("button", { name: new RegExp(`^${title},`) });
+  const details = (page: Page) => page.locator(".cal-details");
+  const start = (page: Page) => form(page).getByLabel("Start time", { exact: true });
+  const open = async (page: Page) => {
+    await page.goto(day);
+    await expect(entry(page)).toHaveCount(1, SHARING);
+    await settled(page);
+    await entry(page).click();
+    await expect(details(page)).toContainText(name);
+  };
+  const openNew = async (page: Page, title: string, time: string) => {
+    await page.goto(`/calendar/e/new?${new URLSearchParams({ d: date, return: day })}`);
+    await form(page).getByLabel("Title", { exact: true }).fill(title);
+    await start(page).fill(time);
+  };
+  const granted = async (page: Page) => {
+    const agree = button(page, "Open with your account");
+    const title = page.getByRole("heading", { level: 1, name });
+    await expect(agree.or(title)).toBeVisible(SHARING);
+    if (await agree.isVisible()) await agree.click();
+    await expect(title).toBeVisible(SHARING);
+  };
+  const alice = await host.context.newPage();
+  const first = await bob.context.newPage();
+  const phone = await newContext(browser, { width: 375 });
+  try {
+    // Accepting uses Bob's own calendar. Make his first one through the normal editor.
+    await openNew(first, "Buy goggles", "08:00");
+    await button(form(first), "Save").click();
+    await expect(entry(first, "Buy goggles")).toBeVisible(SHARING);
+    await settled(first);
+
+    await openNew(alice, name, "14:15");
+    const guests = form(alice).getByRole("combobox", { name: "Guests" });
+    await guests.fill(bob.person.webId);
+    await guests.press("Enter");
+    await button(form(alice), "Save").click();
+    const review = alice.getByRole("alertdialog");
+    await expect(review).toContainText(bob.person.webId);
+    await button(review, "Save and invite").click();
+    await expect(entry(alice)).toBeVisible(SHARING);
+    await settled(alice);
+    // Reload with the Events layer present. There must still be only one entry.
+    await open(alice);
+    await expect(details(alice).getByRole("link", { name: "Invite people in Events" })).toHaveCount(
+      0,
+    );
+    await details(alice).getByRole("link", { name: "Open in Events", exact: true }).click();
+    await expect(alice.getByRole("heading", { level: 1, name })).toBeVisible(SHARING);
+    await button(alice, "More actions").click();
+    await alice.getByRole("menuitem", { name: "Copy invite link", exact: true }).click();
+    const link = await alice.evaluate(() => navigator.clipboard.readText());
+
+    const second = await phone.newPage();
+    await second.goto(link);
+    await expect(
+      second.getByRole("heading", { name: "This invitation is only for invited guests" }),
+    ).toBeVisible();
+    await expect(second.getByText(name)).toHaveCount(0);
+    await first.goto(link);
+    await granted(first);
+    await button(first, "Send reply").click();
+    await expect(first.getByText("Your reply has been sent")).toBeVisible();
+    await expect(first.getByText(/^'Harbour swimming lesson' is in your /)).toBeVisible(SHARING);
+    await settled(first);
+    await open(first);
+    await button(details(first), "Edit").click();
+    await expect(start(first)).toHaveValue("14:15");
+    const note = "Bring the blue towel";
+    await form(first).getByLabel("Description", { exact: true }).fill(note);
+    await button(form(first), "Save").click();
+    await expect(entry(first)).toBeVisible();
+    await settled(first);
+
+    // The host sees that reply and changes the invitation from Calendar itself.
+    await alice.reload();
+    await expect(alice.getByRole("region", { name: "Replies" })).toContainText(
+      bob.person.name,
+      SHARING,
+    );
+    await open(alice);
+    await button(details(alice), "Edit").click();
+    await expect(
+      form(alice).getByRole("list", { name: "Invited guests" }).getByRole("listitem"),
+    ).toHaveCount(1, SHARING);
+    await start(alice).fill("16:45");
+    await button(form(alice), "Save").click();
+    await button(review, "Update invitation").click();
+    await expect(entry(alice)).toHaveAccessibleName(/:45/, SHARING);
+    await settled(alice);
+    await open(alice);
+    await expect(details(alice)).not.toContainText(note);
+
+    // A fresh sign-in knows nothing of the reply. The calendar entry is still Bob's.
+    await signIn(second, bob.person);
+    await open(second);
+    await expect(details(second)).toContainText(note);
+    await expect(details(second)).toContainText(/:15/);
+    await details(second).getByRole("link", { name: "Open the invitation in Events" }).click();
+    await granted(second);
+    const times = second.getByRole("region", { name: "Calendar time" });
+    await expect(times).toContainText(/In your calendar.*:15/, SHARING);
+    await expect(times).toContainText(/On the invitation.*:45/);
+    await expect(second.getByText(note)).toHaveCount(0);
+    await button(times, "Keep my time").click();
+    await open(second);
+    await expect(details(second)).toContainText(/:15/);
+    await details(second).getByRole("link", { name: "Open the invitation in Events" }).click();
+    await granted(second);
+    await button(times, "Update time").click();
+    await expect(second.getByText("Time updated in your calendar.")).toBeVisible(SHARING);
+    await settled(second);
+    await open(first);
+    await expect(details(first)).toContainText(note);
+    await button(details(first), "Edit").click();
+    await expect(start(first)).toHaveValue("16:45");
+    await expect(form(first).getByLabel("End time", { exact: true })).toHaveValue("17:45");
+  } finally {
+    await phone.close();
+    await first.close();
+    await alice.close();
+  }
 });
