@@ -63,6 +63,7 @@ test("Home quick expense needs only an amount and is editable after reload", asy
     .filter({ hasText: "Expense" })
     .filter({ hasText: "-£3.20" });
   await expect(expense).toHaveCount(1);
+  await page.waitForFunction(() => !history.state?.suiteLayer);
   await page.reload();
   await expense.locator(".mon-row-open").click();
   const edit = page.getByRole("dialog", { name: "Edit transaction" });
@@ -70,7 +71,14 @@ test("Home quick expense needs only an amount and is editable after reload", asy
   await button(edit, "Save changes").click();
   await expect(edit).toBeHidden();
   await expect(expense).toHaveCount(0);
-  await expect(page.locator(".mon-tx").filter({ hasText: "Corner shop" })).toContainText("-£3.20");
+  const renamed = page.locator(".mon-tx").filter({
+    has: page.locator(".mon-row-open").getByText("Corner shop", { exact: true }),
+  });
+  await expect(renamed).toHaveCount(1);
+  await expect(renamed).toContainText("-£3.20");
+  await page.waitForFunction(() => !history.state?.suiteLayer);
+  await page.reload();
+  await expect(renamed).toContainText("-£3.20");
 });
 
 /** A visible button under a clipping ancestor can still be out of reach. */
