@@ -1207,16 +1207,11 @@ export class DocumentPersistence {
     if (remote.etag && remote.etag === this.stored?.etag) return;
     this.stored = remote;
     this.title = remote.data.title;
+    if (this.readerLog) return this.readerLog.refresh();
     this.body = remote.data.body;
     const extensions = baseExtensions(this.session.fetch);
     const next = getSchema(extensions).nodeFromJSON(parseDocumentHtml(this.body, extensions));
-    this.doc.transact(() =>
-      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
-        mapping: new Map(),
-        isOMark: new Map(),
-      }),
-    );
-    writePageSetup(this.doc, embeddedPageSetup(this.body));
+    this.showToReader(next, embeddedPageSetup(this.body));
     this.json = yDocToProsemirrorJSON(this.doc) as JSONContent;
   }
   async resolveAccessConflict(saveCopy: boolean) {
@@ -2012,6 +2007,27 @@ export class DocumentPersistence {
     };
     this.reconnecting = flight;
     return flight.run;
+  }
+  /**
+   * For a reader: where the words come from while others are writing, which is sooner than from
+   * what is saved for readers. Once it is there it stays, so that the page never goes back.
+   */
+  readerLog: { refresh(): Promise<void> } | undefined;
+  /** For a reader: show this document in place of the one on the screen. */
+  showToReader(next: ProseMirrorNode, page: PageSetup): void {
+    if (!this.readOnly || this.accessConflict || this.stopped) return;
+    this.doc.transact(() =>
+      updateYFragment(this.doc, this.doc.getXmlFragment("prosemirror"), next, {
+        mapping: new Map(),
+        isOMark: new Map(),
+      }),
+    );
+    writePageSetup(this.doc, page);
+    this.json = next.toJSON() as JSONContent;
+  }
+  /** Where the changes to the open document are saved. */
+  get log(): string | undefined {
+    return this.stored && this.creation === "created" ? this.updateContainer() : undefined;
   }
   /** Whether this page added this entry to the update log. */
   wrote(url: string): boolean {

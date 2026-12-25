@@ -6,6 +6,8 @@ import { mapConcurrent } from "../../../lib/parallel";
 import { type DriveClient, DriveError } from "../../drive/lib/client/client";
 import { assertUpdateIdentities } from "../lib/model/update-store";
 
+import { liveFolder } from "./live-words";
+
 /** An ETag the server checks a change against. A weak one, or none, never holds anything still. */
 const strong = (etag: string | null | undefined): etag is string =>
   !!etag && !etag.startsWith("W/");
@@ -28,7 +30,10 @@ export async function compactDocumentLog(
     if (error instanceof DriveError && error.kind === "not-found") return [];
     throw error;
   });
-  if (children.length < 2 || children.some((child) => child.kind !== "file")) return;
+  const folder = liveFolder(container);
+  // What open pages say to each other is no part of the document.
+  const entries = children.filter(({ url }) => url !== folder);
+  if (entries.length < 2 || entries.some((child) => child.kind !== "file")) return;
   const versions = new Map<string, string>();
   const store = new SolidUpdateStore({
     container,
@@ -40,7 +45,7 @@ export async function compactDocumentLog(
     },
   });
   const stored = await mapConcurrent(
-    children,
+    entries,
     async ({ url }) => {
       const update = await store.readUpdate(url);
       if (!update) throw new DriveError("not-found", 404, url);

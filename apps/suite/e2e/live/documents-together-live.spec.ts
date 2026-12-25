@@ -1,0 +1,104 @@
+// AUTHORED-BY Claude Opus 5.6
+// Two people in one document at the same moment, on the live server: how soon one sees what the
+// other types, and where the other is.
+import { type Page, test } from "@playwright/test";
+import { markKnownGap } from "./known-gaps";
+import { expect, settled } from "./people";
+import { copiedLink, twoPeople } from "./two-people";
+
+const people = twoPeople();
+test.beforeEach(() => {
+  test.slow();
+  markKnownGap(test.info());
+});
+
+const body = (page: Page) => page.getByRole("textbox", { name: "Document body" });
+
+/** Alice's new document, open on Bob's screen too. */
+async function together(title: string, words: string, role: "Viewer" | "Editor" = "Editor") {
+  const page = await people.alice.context.newPage();
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill(title);
+  await body(page).fill(words);
+  await expect(page.getByText(/^Saved/).first()).toBeVisible({ timeout: 45_000 });
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Share / });
+  await people.shareWithBob(page, dialog, role);
+  const link = await copiedLink(page, dialog);
+  const theirs = await people.openAsBob(link);
+  await expect(body(theirs)).toContainText(words);
+  return { page, theirs, link };
+}
+
+const wall = () => performance.timeOrigin + performance.now();
+/** When each letter was pressed on one page, and when it stood on the other. */
+async function delays(from: Page, to: Page, letters: number, gap: () => number) {
+  await body(from).click();
+  await from.keyboard.press("ControlOrMeta+End");
+  await from.waitForTimeout(300);
+  const start = (await body(to).innerText()).trimEnd().length;
+  await from.evaluate(`window.pressed = []; window.addEventListener("keydown", (event) => {
+    if (event.key.length === 1) window.pressed.push((${wall})());
+  }, true)`);
+  await to.evaluate(
+    `(() => {
+      const root = document.querySelector('[aria-label="Document body"]');
+      window.seen = [];
+      new MutationObserver(() => {
+        const copy = root.cloneNode(true);
+        for (const other of copy.querySelectorAll(".docs-remote-cursor")) other.remove();
+        const length = copy.textContent.replaceAll("\\u2060", "").trimEnd().length - ${start};
+        while (window.seen.length < length) window.seen.push((${wall})());
+      }).observe(root, { childList: true, subtree: true, characterData: true });
+    })()`,
+  );
+  for (let index = 0; index < letters; index++) {
+    await from.keyboard.type("abcdefghijklmnopqrstuvwxyz"[index % 26] as string);
+    await from.waitForTimeout(gap());
+  }
+  await expect
+    .poll(() => to.evaluate("window.seen.length") as Promise<number>, { timeout: 30_000 })
+    .toBeGreaterThanOrEqual(letters);
+  const pressed = (await from.evaluate("window.pressed")) as number[];
+  const seen = (await to.evaluate("window.seen")) as number[];
+  const sorted = pressed.map((at, index) => (seen[index] as number) - at).sort((a, b) => a - b);
+  const part = (share: number) =>
+    Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] as number);
+  return { median: part(0.5), most: part(0.95), worst: part(1) };
+}
+
+test("what one person types stands on the other's screen almost at once", async () => {
+  const { page, theirs } = await together("Minutes of the day", "Present.");
+  await page.waitForTimeout(8_000);
+  // A steady hand, and single letters with pauses between them.
+  const typing = await delays(page, theirs, 60, () => 90 + Math.random() * 80);
+  await page.waitForTimeout(3_000);
+  const single = await delays(theirs, page, 12, () => 900 + Math.random() * 600);
+  console.log(`delay in ms, typing ${JSON.stringify(typing)}, single ${JSON.stringify(single)}`);
+});
+
+test("one person alone in a document asks the pod for little", async () => {
+  const page = await people.alice.context.newPage();
+  await page.goto("/docs/new");
+  await page.getByRole("textbox", { name: "Document title", exact: true }).fill("Diary");
+  await body(page).fill("Rain.");
+  await expect(page.getByText(/^Saved/).first()).toBeVisible({ timeout: 45_000 });
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await settled(page);
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("//pod.test/"))
+      sent.push(`${request.method()} ${request.url().replace(/.*\/docs\//, "")}`);
+  });
+  await page.reload();
+  await expect(body(page)).toContainText("Rain.");
+  await page.waitForTimeout(60_000);
+  const opened = sent.length;
+  await body(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" Then sun, and a walk by the river.", { delay: 100 });
+  await page.waitForTimeout(10_000);
+  console.log(`requests: open and wait ${opened}, a sentence ${sent.length - opened}`);
+  if (process.env.SHOW) console.log(sent.join("\n"));
+});

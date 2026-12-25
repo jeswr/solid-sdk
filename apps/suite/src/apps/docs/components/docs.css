@@ -2032,20 +2032,52 @@
 
 .docs-remote-cursor {
   position: relative;
-  border-left: 2px solid;
+  /* Takes no room: words must not move aside for somebody else's cursor. */
+  margin-inline: -1px;
+  border-left: 2px solid var(--docs-person);
   pointer-events: none;
 }
 .docs-remote-cursor > span {
   position: absolute;
+  z-index: 1;
   bottom: 100%;
   left: -2px;
   padding: 2px 5px;
-  font-size: 12px;
+  border-radius: 4px 4px 4px 0;
+  background: var(--docs-person);
+  font: 500 12px / 1.25 var(--font-sans, sans-serif);
+  letter-spacing: normal;
+  text-indent: 0;
   color: black;
   white-space: nowrap;
-  max-width: 12rem;
+  max-width: min(12rem, 60vw);
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.docs-remote-cursor[data-left] > span {
+  right: 0;
+  left: auto;
+  border-radius: 4px 4px 0;
+}
+.docs-remote-cursor[data-below] > span {
+  top: 100%;
+  bottom: auto;
+  border-radius: 0 4px 4px;
+}
+.docs-remote-cursor[data-moved] > span {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-remote-cursor > span {
+    transition: none;
+  }
+}
+@media print {
+  .docs-remote-cursor {
+    display: none;
+  }
 }
 @media (hover: none) {
   .docs-table td.docs-pick [data-slot="checkbox"][data-slot] {

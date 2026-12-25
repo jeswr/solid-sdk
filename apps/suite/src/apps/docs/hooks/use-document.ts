@@ -121,7 +121,9 @@ export function useDocument(session: PodSession, resource: string | undefined) {
   const stored = runtime?.session === session ? runtime.stored?.url : undefined;
   const readOnly = !!runtime?.readOnly;
   const log = runtime?.collaboration?.store.container;
-  const topic = readOnly ? stored : log;
+  // What tells the editor itself of changes needs no second watch.
+  const watched = runtime?.collaboration?.shouldPoll ? log : undefined;
+  const topic = readOnly ? stored : watched;
   useEffect(() => {
     if (!topic || !runtime || session.mode === "demo") return;
     let ended = false;

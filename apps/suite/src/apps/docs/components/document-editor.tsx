@@ -55,6 +55,7 @@ import { useAutoTitle } from "../hooks/use-auto-title";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocument } from "../hooks/use-document";
 import { useDocumentComments } from "../hooks/use-document-comments";
+import { useDocumentLive } from "../hooks/use-document-live";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { formattingState, useStableHandlers } from "../hooks/use-editor-changes";
 import { useLightPage } from "../hooks/use-light-page";
@@ -858,6 +859,7 @@ function HydratedEditor({
     [editor, actions, mac, online, zoom, comments.reason, suggesting, controls],
   );
   const collaboration = runtime.collaboration?.mode ?? "poll";
+  const live = useDocumentLive(runtime, editor);
   const connected = !!runtime.stored && online && !readOnly && !runtime.trashed;
   return (
     <div className="docs-editor-shell" data-outline={outline ? "open" : "closed"}>
@@ -967,18 +969,8 @@ function HydratedEditor({
               }
               detail={connected ? collabHint(collaboration) : undefined}
             />
-            {connected && (
-              <>
-                <CollabNotice mode={collaboration} />
-                {runtime.collaboration?.mode === "live" && (
-                  <DocumentPresence
-                    editor={editor}
-                    session={runtime.session}
-                    awareness={runtime.collaboration.provider.awareness}
-                  />
-                )}
-              </>
-            )}
+            {connected && <CollabNotice mode={collaboration} />}
+            <DocumentPresence editor={editor} session={runtime.session} awareness={live} />
             {runtime.state === "failed" && !runtime.conflict && !runtime.refused && (
               <Button variant="link" onClick={() => setWhy(true)}>
                 Why?
