@@ -265,10 +265,10 @@ function useNotesValue(session: PodSession) {
     ready &&
     loadedArchived.data !== undefined &&
     loadedTrashed.data !== undefined &&
-    !store.incomplete;
+    store.incomplete === 0;
   picturesRef.current = {
     read: (url) => store.read(url),
-    notes: () => (allRead && !store.incomplete ? notes : undefined),
+    notes: () => (allRead && store.incomplete === 0 ? notes : undefined),
   };
   useEffect(() => {
     if (allRead) resumePictures(pictures, here);
@@ -467,6 +467,8 @@ function useNotesValue(session: PodSession) {
     notes,
     /** Whether `notes` is every note of this storage: nothing failed or is still loading. */
     allRead,
+    /** How many notes the lists leave out because the pod answered with an error. */
+    unread: ready ? store.incomplete : 0,
     refresh,
     commit,
     mutations,

@@ -59,6 +59,22 @@ export function NotesLoadError({ retry }: { retry: () => void }) {
   );
 }
 
+/** A list without these notes would look as if they were gone. */
+export function NotesUnread({ count, retry }: { count: number; retry: () => void }) {
+  if (!count) return null;
+  return (
+    <div className="notes-availability notes-unread" role="status">
+      <p>
+        {count === 1 ? "One note" : `${count} notes`} couldn't be read, so{" "}
+        {count === 1 ? "it isn't" : "they aren't"} shown here. Nothing was deleted.
+      </p>
+      <Button size="sm" variant="outline" onClick={retry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export function NotesMissingState({
   detail = "This note may have been moved or deleted.",
 }: {

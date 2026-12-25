@@ -3,6 +3,7 @@
 // a version only every ten minutes, so nothing in the pod says that it was ever there.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
+import type { NoteCopy } from "../src/apps/notes/lib/offline/copies";
 import {
   closeDroppedPicture,
   droppedPictures,
@@ -155,6 +156,47 @@ it("notices a picture that a co-writer took out right after it was added", async
   expect(await at.readers(src)).toEqual([]);
 });
 
+// Opened again, a note comes from this device's copy and only the open note is read from the pod.
+it("notices a picture that a co-writer took out of a note opened from this device's copy", async () => {
+  const at = await setup();
+  const { note, src } = await at.shared(BOB);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 120_000 });
+  const kept: NoteCopy[] = [];
+  const copies = { save: (fresh: readonly NoteCopy[]) => void kept.push(...fresh) };
+  const open = () =>
+    createNotesStore({
+      ...at.options,
+      changed: (...args) => notePicturesChanged(at.work, ...args),
+      copies: { ...copies, load: async () => [...kept], flush() {}, drop() {} },
+    });
+  await open().list("active");
+  expect(kept).toHaveLength(1);
+  const again = open();
+  await again.list("active");
+  const bob = createNotesStore({ ...at.options, webId: BOB });
+  await bob.save(note, { body: "<p>Plan</p>" }, note.etag);
+  expect(await at.readers(src)).toEqual([BOB]);
+  await again.read(note.url);
+  await again.list("active");
+  await picturesShared(note.url);
+  expect(await at.readers(src)).toEqual([]);
+});
+
+it("compares a note with what it was created with", async () => {
+  const at = await setup();
+  const changed = vi.fn();
+  const store = createNotesStore({ ...at.options, changed });
+  const src = await at.picture();
+  const note = await store.create({ title: "Patio", body: img(src) });
+  const elsewhere = createNotesStore(at.options);
+  await elsewhere.save(note, { body: "<p>Plan</p>" }, note.etag);
+  await store.read(note.url);
+  expect(changed).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: img(src) }),
+    expect.objectContaining({ body: "<p>Plan</p>" }),
+  );
+});
+
 it("learns nothing from an answer that a later save overtook", async () => {
   const at = await setup();
   const { note, src } = await at.shared(BOB);
@@ -197,23 +239,64 @@ it("knows when a list leaves out a note that couldn't be read", async () => {
     at.setHook((call) => (call.url === other.url ? new Response(null, { status }) : undefined));
   answer(503);
   expect(await fresh.list("active")).toEqual([]);
-  expect(fresh.incomplete).toBe(true);
+  expect(fresh.incomplete).toBe(1);
+  // Reading it by itself doesn't put it in the list.
+  at.setHook(() => undefined);
+  await fresh.read(other.url);
+  expect(fresh.incomplete).toBe(1);
+  // A list that a later one overtook is not shown, so it says nothing either.
+  let answered = () => {};
+  const held = new Promise<void>((resolve) => {
+    answered = resolve;
+  });
+  let reads = 0;
+  at.setHook((call) => {
+    if (call.url !== other.url) return undefined;
+    return reads++ ? new Response(null, { status: 503 }) : held.then(() => undefined);
+  });
+  const first = fresh.list("active");
+  await vi.waitFor(() => expect(reads).toBe(1));
+  await fresh.list("active");
+  answered();
+  expect(await first).toHaveLength(1);
+  expect(fresh.incomplete).toBe(1);
+  // A file that isn't a note is no note that is missing.
+  at.setHook((call) =>
+    call.url === other.url
+      ? new Response("milk", { headers: { "content-type": "text/plain" } })
+      : undefined,
+  );
+  const stray = createNotesStore(at.options);
+  expect(await stray.list("active")).toEqual([]);
+  expect(stray.incomplete).toBe(0);
   // Deleted since it was listed: nothing is missing.
   answer(404);
   const later = createNotesStore(at.options);
   expect(await later.list("active")).toEqual([]);
-  expect(later.incomplete).toBe(false);
+  expect(later.incomplete).toBe(0);
   at.setHook(() => undefined);
   expect(await fresh.list("active")).toHaveLength(1);
-  expect(fresh.incomplete).toBe(false);
+  expect(fresh.incomplete).toBe(0);
   // Not listed any more.
   answer(503);
   await fresh.list("active");
-  expect(fresh.incomplete).toBe(true);
+  expect(fresh.incomplete).toBe(1);
   at.setHook(() => undefined);
   await at.store.trash(other);
   await fresh.list("active");
-  expect(fresh.incomplete).toBe(false);
+  expect(fresh.incomplete).toBe(0);
+});
+
+it("asks once more for a note that a busy server didn't give", async () => {
+  const at = await setup();
+  const { url } = await at.store.create({ title: "Other", body: "" });
+  let reads = 0;
+  at.setHook((call) =>
+    call.url === url && ++reads === 1 ? new Response(null, { status: 503 }) : undefined,
+  );
+  const fresh = createNotesStore(at.options);
+  expect(await fresh.list("active")).toHaveLength(1);
+  expect(fresh.incomplete).toBe(0);
 });
 
 it("says that a picture is still open when the other notes stay unread", async () => {

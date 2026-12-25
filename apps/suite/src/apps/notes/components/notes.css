@@ -672,6 +672,13 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
 .notes-availability p {
   margin: 0;
 }
+.notes-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
 .notes-trash-banner {
   display: flex;
   justify-content: space-between;

@@ -124,6 +124,17 @@ function stateAfter(note: StoredNote, action: NoteAction) {
   );
 }
 
+/**
+ * Whether a note may be behind this error. A file that isn't a note, or was deleted since its
+ * folder was listed, is none; a refusal or a server in trouble says nothing about what is there.
+ */
+function mayBeThere(error: unknown): boolean {
+  const { status = 0 } = error as { status?: number };
+  return status === 401 || status === 403 || status === 429 || status >= 500;
+}
+/** How long a server that answered with an error is left alone before it is asked once more. */
+const SECOND_TRY_MS = 500;
+
 /** Account-scoped I/O; every caller and listing URL is checked before it is used. */
 export class NotesStore {
   readonly containers: Readonly<Record<NoteLocation, string>>;
@@ -144,8 +155,10 @@ export class NotesStore {
   private known?: Promise<Map<string, NoteCopy>>;
   /** Each note as this page last read or saved it. */
   private readonly seen = new Map<string, StoredNote>();
-  /** Notes that a folder lists and that answered with an error when they were last read. */
+  /** Notes that the newest list of a folder left out, because they couldn't be read. */
   private readonly unread = new Set<string>();
+  /** The list of each folder that was started last: an earlier one is never shown. */
+  private readonly newest = new Map<NoteLocation, object>();
 
   constructor(options: NotesStoreOptions) {
     this.podRoot = normalizePodBase(options.podRoot);
@@ -183,9 +196,9 @@ export class NotesStore {
     throw new OutOfScopeError(url, this.containers[location ?? "active"]);
   }
 
-  /** Whether the lists read last left out a note that couldn't be read. */
-  get incomplete(): boolean {
-    return this.unread.size > 0;
+  /** How many notes the lists read last left out, because they couldn't be read. */
+  get incomplete(): number {
+    return this.unread.size;
   }
 
   /**
@@ -194,7 +207,6 @@ export class NotesStore {
    */
   async read(url: string): Promise<StoredNote | undefined> {
     const note = await this.readNote(url);
-    this.unread.delete(url);
     if (!note) return note;
     const before = this.seen.get(url);
     // An answer that was overtaken by a later read or save says nothing new.
@@ -235,6 +247,8 @@ export class NotesStore {
   /** The notes of a folder. A note it lists as it was when last read is not read again. */
   async list(location: NoteLocation): Promise<StoredNote[]> {
     this.known ??= this.loadCopies();
+    const turn = {};
+    this.newest.set(location, turn);
     const known = await this.known;
     const container = this.containers[location];
     let listing: ReturnType<typeof containedResources>;
@@ -250,6 +264,7 @@ export class NotesStore {
     );
     const settled = Date.now() - SETTLED_MS;
     const fresh: NoteCopy[] = [];
+    const missed: string[] = [];
     const read = await mapConcurrent(
       children,
       async (child) => {
@@ -258,10 +273,15 @@ export class NotesStore {
         // Without a time in the listing, nothing says whether the note changed.
         const stamp = modified < settled ? JSON.stringify([modified, child.size ?? null]) : "";
         const copy = known.get(url);
-        if (stamp && copy?.stamp === stamp) return copy.note;
+        // Also when it is not read now: the open note is, and is compared with this.
         if (copy && !this.seen.has(url)) this.seen.set(url, copy.note);
+        if (stamp && copy?.stamp === stamp) return copy.note;
         try {
-          const note = await this.read(url);
+          const note = await this.read(url).catch(async (error) => {
+            if (!mayBeThere(error)) throw error;
+            await new Promise((resolve) => setTimeout(resolve, SECOND_TRY_MS));
+            return this.read(url);
+          });
           // Access can change without the note's own time changing.
           if (note && stamp && !note.readOnly) {
             const entry = { url, stamp, note };
@@ -273,9 +293,7 @@ export class NotesStore {
           // A lost connection says nothing about the note: leaving it out would show a list
           // without it, or no notes at all. The caller shows this device's copy instead.
           if (isNetworkFailure(error)) throw error;
-          const { status } = error as { status?: number };
-          // Deleted since the folder was listed; anything else is a note that is there.
-          if (status !== 404 && status !== 410) this.unread.add(url);
+          if (mayBeThere(error)) missed.push(url);
           return undefined;
         }
       },
@@ -289,8 +307,10 @@ export class NotesStore {
       known.delete(url);
       this.seen.delete(url);
     }
-    for (const url of this.unread)
-      if (isDirectChild(url, container) && !listed.has(url)) this.unread.delete(url);
+    if (this.newest.get(location) === turn) {
+      for (const url of this.unread) if (isDirectChild(url, container)) this.unread.delete(url);
+      for (const url of missed) this.unread.add(url);
+    }
     this.copies?.save(fresh, gone);
     return read.filter((note) => note !== undefined);
   }
@@ -356,7 +376,11 @@ export class NotesStore {
    */
   private async stored(note: Note, etag: string | null): Promise<StoredNote> {
     const localGeneration = ++this.generation;
-    if (etag !== null) return { ...note, etag, localGeneration };
+    if (etag !== null) {
+      const saved = { ...note, etag, localGeneration };
+      this.seen.set(note.url, saved);
+      return saved;
+    }
     const same = ({ title, body, modified, labels, reminder, repeat }: Note) =>
       JSON.stringify([title, body, modified, [...labels].sort(), reminder, repeat]);
     // The note is saved whatever this finds: without a version, its next save merges.

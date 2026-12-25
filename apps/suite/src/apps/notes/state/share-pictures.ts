@@ -164,7 +164,9 @@ function start(work: PictureWork, at: Pick<PictureTask, "note" | "picture">, sav
       await (want === "share" ? share() : close());
     } catch {
       if (session.active?.() === false) return;
+      // Reading the note can start the same work again: its message takes the place of this one.
       toast.error(failures[want], {
+        id: `notes-picture-${want}-${at.picture}`,
         action: { label: "Try again", onClick: () => start(work, at, saved) },
       });
     }

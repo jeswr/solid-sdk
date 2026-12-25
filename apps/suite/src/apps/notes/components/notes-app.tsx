@@ -21,7 +21,7 @@ import { useNoteReminders } from "../state/reminders";
 import { NoteDialog } from "./note-dialog";
 import { NoteFailures } from "./note-failures";
 import { NotesGrid } from "./notes-grid";
-import { NotesDeviceStatus, NotesLoadError, NotesMissingState } from "./notes-states";
+import { NotesDeviceStatus, NotesLoadError, NotesMissingState, NotesUnread } from "./notes-states";
 import { SharedNote } from "./shared-note";
 import { SharedNotes } from "./shared-notes";
 import { NotesSidebar } from "./sidebar";
@@ -113,7 +113,7 @@ function NotesRoutes() {
 function NotesChrome({ children }: { children: ReactNode }) {
   const filters = parseNoteSearch(useSearchParams());
   const router = useRouter();
-  const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere } =
+  const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere, unread } =
     useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
   useNoteReminders(
@@ -185,6 +185,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
         }}
       />
       <WaitingElsewhere waiting={elsewhere} />
+      <NotesUnread count={unread} retry={() => void refresh()} />
       <NotesRoutes />
       <NoteFailures failures={purgeFailures} />
       {children}
