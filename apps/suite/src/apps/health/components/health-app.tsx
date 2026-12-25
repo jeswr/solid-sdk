@@ -37,6 +37,7 @@ import { CATALOGUE, type MetricId } from "../lib/data/metrics";
 import { measureSuggestions } from "../lib/measure-pages";
 import type { Measurement } from "../lib/model";
 import { pageHeading } from "../lib/page-heading";
+import { WaitingToSend } from "../state/device-log";
 import { HealthProvider, useHealth } from "../state/health-context";
 import { FolderRepair } from "./folder-repair";
 import { MeasurementSheet } from "./measurement-sheet";
@@ -189,7 +190,7 @@ function Opening({ label }: { label: string }) {
   );
 }
 function Chrome({ children }: { children: ReactNode }) {
-  const { boot, retryBoot, saving, session, store } = useHealth();
+  const { boot, retryBoot, saving, session, store, device, clock } = useHealth();
   // The storage has readings, and no document that is a measure's page.
   useAppSearchItems(session.webId, "health", measureSuggestions(session.webId), true);
   const pathname = useRoutePathname();
@@ -212,6 +213,7 @@ function Chrome({ children }: { children: ReactNode }) {
             : undefined
         }
       >
+        {!knowledge && boot.status === "ready" && <WaitingToSend device={device} clock={clock} />}
         {knowledge ? (
           children
         ) : boot.status === "loading" ? (

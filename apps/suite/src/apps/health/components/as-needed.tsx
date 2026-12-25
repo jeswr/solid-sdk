@@ -64,6 +64,7 @@ export function AsNeededRow({
         </p>
         <p className="hlt-muted hlt-small" aria-live="polite">
           {takenText(last, now)}
+          {last && doses.local.has(last.iri) && " · Waiting to send"}
         </p>
         {last && last.at.getTime() === added && (
           <button

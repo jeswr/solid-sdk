@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
@@ -289,7 +290,7 @@ export function Dashboard() {
       ? workoutState.data
       : NO_WORKOUTS;
   useEffect(() => {
-    if (loaded) acknowledge(loaded.map((entry) => entry.iri));
+    if (loaded) acknowledge(loaded, true);
   }, [loaded, acknowledge]);
   // The minute clock can trail a reading saved a moment ago.
   // biome-ignore lint/correctness/useExhaustiveDependencies: every new reading is judged against the time it arrived

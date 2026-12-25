@@ -7,6 +7,7 @@ import { loadMetric, type MetricId } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { countUnsavedKeys } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { withoutHealthSample } from "./health-no-sample";
@@ -21,6 +22,7 @@ vi.mock("next/navigation", () => ({
 }));
 // Install the DOM before loading Radix's browser-dependent portal hooks.
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
+const { toast } = await import("@jeswr/suite-ui");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
 const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
 const ROOT = "https://form.health.test/";
@@ -86,6 +88,98 @@ async function submit() {
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
+
+it("keeps the form and its own message on a forbidden write without a covering toast", async () => {
+  const { session } = await setup(
+    (pod) => async (input, init) =>
+      init?.method === "PUT" && String(input).includes("/observations/20")
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+  );
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+    }),
+  );
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  vi.mocked(toast.error).mockClear();
+  const scroll = vi.fn();
+  const before = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    await fill("#hlt-value", "212");
+    await submit();
+    await eventually(() =>
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+        "Couldn't save this measurement",
+      ),
+    );
+    expect((document.querySelector("#hlt-value") as HTMLInputElement).value).toBe("212");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    expect(countUnsavedKeys([OWNER])).toEqual({});
+  } finally {
+    HTMLElement.prototype.scrollIntoView = before;
+  }
+});
+
+it("asks before keeping a private reading here, survives a reload, then sends it once", async () => {
+  const { store, session } = await setup();
+  const opened = () =>
+    mount(
+      h(HealthProvider, {
+        session,
+        children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+      }),
+    );
+  const view = await opened();
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  const connection = async (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  const confirm = () => document.querySelector('[role="alertdialog"]') as HTMLElement;
+  const action = (name: string) =>
+    [...confirm().querySelectorAll("button")].find(
+      (button) => button.textContent === name,
+    ) as HTMLButtonElement;
+  const now = Date.now();
+  const steps = () =>
+    store.metric("steps", { start: new Date(now - 3600_000), end: new Date(now + 3600_000) });
+  vi.mocked(toast.success).mockClear();
+  try {
+    await connection(false);
+    await fill("#hlt-value", "325");
+    await submit();
+    await eventually(() => expect(confirm().textContent).toContain("even after you sign out"));
+    expect(countUnsavedKeys([OWNER])).toEqual({});
+    await click(action("Cancel"));
+    expect((document.querySelector("#hlt-value") as HTMLInputElement).value).toBe("325");
+    await submit();
+    await eventually(() => expect(confirm()).toBeTruthy());
+    await click(action("Keep on this device"));
+    await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(countUnsavedKeys([OWNER])).toEqual({ health: 1 });
+    expect(countUnsavedKeys(["https://other.test/#me"])).toEqual({});
+    expect(await steps()).toEqual([]);
+    expect(toast.success).not.toHaveBeenCalled();
+    await view.unmount();
+    await mount(h(HealthProvider, { session, children: h(Probe) }));
+    await eventually(() => expect(context.device.entries).toHaveLength(1));
+    expect(await steps()).toEqual([]);
+    await connection(true);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(countUnsavedKeys([OWNER])).toEqual({});
+      expect(await steps()).toMatchObject([{ value: 325 }]);
+    });
+  } finally {
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
 
 it.each([
   "steps",

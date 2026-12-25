@@ -193,6 +193,7 @@ export function MedicationDetail({
                     <span>{day}</span>
                     <span className={state === "missed" ? "hlt-muted" : ""}>
                       {STATE_TEXT[state]}
+                      {dose && doses.local.has(dose.iri) && " · Waiting to send"}
                       {state === "taken" && dose
                         ? diaryDay(dose.at) === diaryDay(scheduledAt)
                           ? ` at ${timeLabel(dose.at)}`
@@ -246,7 +247,10 @@ export function MedicationDetail({
               {extra.map((dose) => (
                 <li key={dose.iri} data-state={dose.outcome}>
                   <span>{momentLabel(dose.at, clock)}</span>
-                  <span>{STATE_TEXT[dose.outcome]}</span>
+                  <span>
+                    {STATE_TEXT[dose.outcome]}
+                    {doses.local.has(dose.iri) && " · Waiting to send"}
+                  </span>
                   <button
                     type="button"
                     className="hlt-text-button"

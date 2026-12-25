@@ -17,10 +17,10 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureSample } from "../demo/sample";
+import { manualReadings, type PendingReading, writeManual } from "../lib/browser/pending";
 import { deleteForGood } from "../lib/data/doses";
-import { PartialImportError, writeSamples } from "../lib/data/import";
+import { PartialImportError } from "../lib/data/import";
 import {
-  addMeasurement,
   canonicalValue,
   type HealthStore,
   loadMetric,
@@ -43,6 +43,7 @@ import { PartialGpxImportError } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
+import { unreachable, useDeviceLog } from "./device-log";
 import { DiaryProvider } from "./diary-context";
 import { type ReadingActions, showEdits, useReadingEdits } from "./readings";
 import { useStoredUnits, useUnitRefresh } from "./units";
@@ -64,13 +65,15 @@ interface HealthContextValue extends ReadingActions {
   retryBoot(): void;
   pending: Measurement[];
   clock: Date;
-  acknowledge(iris: readonly string[]): void;
+  acknowledge(loaded: readonly Measurement[], hasWeights: boolean): void;
+  loadedWeights(): readonly Measurement[];
   recordReadGeneration(): number;
   acknowledgeRecords(kind: ClinicalKind, generation: number): void;
   recordEdits: (ClinicalRecord & { generation: number })[];
   saving: number;
   invalidate(): void;
-  mutate<T>(write: () => Promise<T>, message?: string): Promise<T>;
+  device: ReturnType<typeof useDeviceLog>;
+  mutate<T>(write: () => Promise<T>, message?: string, inline?: boolean): Promise<T>;
   add(
     kind: MetricKind | "blood-pressure",
     value: number,
@@ -132,8 +135,11 @@ function HealthSession({
   const recordReadGeneration = useCallback(() => completedRecordGeneration.current, []);
   const [stopped] = useState(() => new Map<string, { end: string; before: string }>());
   const [saving, setSaving] = useState(0);
-  const acknowledge = useCallback((iris: readonly string[]) => {
-    const known = new Set(iris);
+  const recent = useRef<Measurement[]>([]);
+  const loadedWeights = useCallback(() => recent.current, []);
+  const acknowledge = useCallback((loaded: readonly Measurement[], hasWeights: boolean) => {
+    if (hasWeights) recent.current = loaded.filter((item) => item.kind === "weight");
+    const known = new Set(loaded.map((item) => item.iri));
     setPending((current) =>
       current.some((entry) => known.has(entry.iri))
         ? current.filter((entry) => !known.has(entry.iri))
@@ -203,7 +209,7 @@ function HealthSession({
   }, [session, store, invalidate, enabled]);
   useStoredUnits(store, readable, revision);
   const mutate = useCallback(
-    async <T,>(write: () => Promise<T>, message?: string): Promise<T> => {
+    async <T,>(write: () => Promise<T>, message?: string, inline = false): Promise<T> => {
       setSaving((value) => value + 1);
       const task = queue.current.then(write);
       queue.current = task.then(
@@ -217,6 +223,7 @@ function HealthSession({
         return result;
       } catch (error) {
         invalidate();
+        if (inline) throw error;
         const underlying =
           error instanceof PartialImportError || error instanceof PartialGpxImportError
             ? error.cause
@@ -235,7 +242,7 @@ function HealthSession({
                 ? "This item changed elsewhere. We refreshed your data. Review it before saving again."
                 : error instanceof PartialImportError
                   ? error.message
-                  : "Couldn't save to your private Health storage. Your change was rolled back.",
+                  : "Couldn't confirm the change on your pod. Check your connection and try again.",
         );
         throw error;
       } finally {
@@ -244,6 +251,8 @@ function HealthSession({
     },
     [invalidate],
   );
+  const device = useDeviceLog(session, store, enabled && boot.status === "ready", mutate);
+  const { offline, keep } = device;
   const forget = useCallback((iris: ReadonlySet<string>) => {
     setPending((current) => current.filter((entry) => !iris.has(entry.iri)));
   }, []);
@@ -268,27 +277,33 @@ function HealthSession({
               { kind: "diastolic", value: second as number },
             ]
           : [{ kind, value }];
-      const items = values.map((entry) => ({
-        iri: `${store.base}observations/${at.toISOString().slice(0, 7)}.ttl#${id}-${entry.kind}`,
-        kind: entry.kind,
-        value: canonicalValue(entry.kind, entry.value, unit),
-        at,
+      const entry: PendingReading = {
+        type: "reading",
+        id,
+        at: at.toISOString(),
         note,
-        source: "Manual entry",
-      }));
+        parts: values.map((part) => ({
+          kind: part.kind,
+          value: canonicalValue(part.kind, part.value, unit),
+        })),
+      };
+      if (offline) return keep(entry);
+      const items = manualReadings(store, entry);
       setPending((current) => [...current, ...items]);
       try {
-        await mutate(async () => {
-          if (kind === "blood-pressure") await writeSamples(store, items, session.webId, () => {});
-          else await addMeasurement(store, `${id}-${kind}`, kind, value, unit, at, note);
-        }, "Measurement saved");
+        await mutate(
+          () => writeManual(store, session.webId, items),
+          "Measurement saved",
+          !!operationId,
+        );
       } catch (error) {
         const failed = new Set(items.map((entry) => entry.iri));
         setPending((current) => current.filter((entry) => !failed.has(entry.iri)));
+        if (unreachable(error)) return keep(entry);
         throw error;
       }
     },
-    [store, mutate, session],
+    [store, mutate, session, offline, keep],
   );
   const save = useCallback(
     async (
@@ -319,10 +334,14 @@ function HealthSession({
       };
       setRecordEdits((current) => [...current.filter((record) => record.iri !== iri), optimistic]);
       try {
-        await mutate(async () => {
-          await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
-          completedRecordGeneration.current = generation;
-        }, `${draft.name.trim()} saved`);
+        await mutate(
+          async () => {
+            await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
+            completedRecordGeneration.current = generation;
+          },
+          `${draft.name.trim()} saved`,
+          !!operation,
+        );
       } catch (error) {
         setRecordEdits((current) => current.filter((record) => record !== optimistic));
         throw error;
@@ -349,12 +368,14 @@ function HealthSession({
         pending,
         clock,
         acknowledge,
+        loadedWeights,
         acknowledgeRecords,
         recordReadGeneration,
         recordEdits,
         saving,
         invalidate,
         mutate,
+        device,
         add,
         save,
         removeRecord,
@@ -363,6 +384,7 @@ function HealthSession({
       }}
     >
       <DiaryProvider key={`${session.webId}:${session.storageUrl}`}>{children}</DiaryProvider>
+      {boot.status === "ready" && device.dialog}
     </Context>
   );
 }
@@ -421,7 +443,9 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
   const state = useHealthResource(loader, noEntries);
   const loaded =
     state.status === "ready" || state.status === "empty" ? state.data.entries : EMPTY_MEASUREMENTS;
-  useEffect(() => acknowledge(loaded.map((entry) => entry.iri)), [loaded, acknowledge]);
+  useEffect(() => {
+    if (loaded !== EMPTY_MEASUREMENTS) acknowledge(loaded, kind === "weight");
+  }, [loaded, kind, acknowledge]);
   if (state.status === "loading" || state.status === "error") return state;
   if (state.data.signature !== signature) return { status: "loading" as const };
   const entries = new Map(state.data.entries.map((entry) => [entry.iri, entry]));

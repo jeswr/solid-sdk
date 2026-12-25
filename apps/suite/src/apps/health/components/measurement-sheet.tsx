@@ -17,10 +17,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { measurementTime } from "../lib/browser/measurement-time";
+import { LogConflict, manualReadings } from "../lib/browser/pending";
 import {
   CATALOGUE,
   canonicalValue,
-  type HealthStore,
   isImported,
   isUntimed,
   isUnusual,
@@ -33,6 +33,8 @@ import { isToCome, shift } from "../lib/diary-time";
 import { splitOf, type Units, unitOf, units } from "../lib/display-units";
 import { measuredNumber, readingText, wholeNumber } from "../lib/format";
 import { METRICS, type Measurement, type MetricKind } from "../lib/model";
+import { HealthPrivacyError } from "../lib/model/privacy";
+import { DidNotKeep } from "../state/device-log";
 import { useHealth } from "../state/health-context";
 import { useUnsavedForm } from "./unsaved";
 
@@ -191,7 +193,11 @@ function typedReadings(values: Fields, editing: readonly Measurement[] | undefin
   });
 }
 /** Ask about likely typing slips without changing what the person typed. */
-async function checkReading(store: HealthStore, values: Fields, editing?: readonly Measurement[]) {
+async function checkReading(
+  { store, device, loadedWeights }: ReturnType<typeof useHealth>,
+  values: Fields,
+  editing?: readonly Measurement[],
+) {
   const readings = typedReadings(values, editing);
   const [first, other] = readings;
   if (!first || readings.every(({ same }) => same)) return "";
@@ -203,14 +209,21 @@ async function checkReading(store: HealthStore, values: Fields, editing?: readon
   const at = new Date(values.at);
   // Backdated entries should be compared with what preceded them. Editing only a note
   // bypasses this check, and a weight never supplies its own comparison.
-  const recent = await store
-    .metric("weight", {
-      start: shift(at, -30),
-      end: new Date(at.getTime() + 1),
-    })
-    .catch(() => []);
-  const previous = recent
-    .filter(({ iri }) => iri !== editing?.[0]?.iri)
+  const start = shift(at, -30);
+  const recent = device.offline
+    ? loadedWeights()
+    : await store.metric("weight", { start, end: new Date(at.getTime() + 1) }).catch(loadedWeights);
+  const local = device.entries.flatMap((item) =>
+    item.type === "reading" ? manualReadings(store, item) : [],
+  );
+  const previous = [...recent, ...local]
+    .filter(
+      (item) =>
+        item.kind === "weight" &&
+        item.at >= start &&
+        item.at <= at &&
+        item.iri !== editing?.[0]?.iri,
+    )
     .sort((a, b) => Number(b.at) - Number(a.at))[0];
   if (!previous || Math.abs(first.value / previous.value - 1) <= 0.1 + Number.EPSILON) return "";
   return `Your last weight was ${readingText("weight", previous.value)}. Save anyway?`;
@@ -259,7 +272,8 @@ export function MeasurementSheet({
   editing?: readonly Measurement[] | undefined;
   onClose(): void;
 }) {
-  const { add, editReading, store } = useHealth();
+  const health = useHealth();
+  const { add, editReading, store } = health;
   const side = useSheetSide();
   const trigger = useRef<HTMLElement | null>(null);
   const generation = useRef(0);
@@ -374,7 +388,7 @@ export function MeasurementSheet({
             setError("");
             try {
               if (!asking) {
-                const message = await checkReading(store, values, editing);
+                const message = await checkReading(health, values, editing);
                 if (request !== generation.current) return;
                 if (message) {
                   setAsked({ key: measured, message });
@@ -405,8 +419,16 @@ export function MeasurementSheet({
                 );
               }
               if (request === generation.current) onClose();
-            } catch {
+            } catch (reason) {
               if (request !== generation.current) return;
+              if (reason instanceof DidNotKeep) {
+                setError("Your reading is still here. Try again when you're online.");
+                return;
+              }
+              if (reason instanceof LogConflict || reason instanceof HealthPrivacyError) {
+                setError(reason.message);
+                return;
+              }
               setError(
                 copies.current.size
                   ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
@@ -417,96 +439,98 @@ export function MeasurementSheet({
             }
           })}
         >
-          {!editing && (
-            <>
-              <label htmlFor="hlt-metric">Metric</label>
-              <select id="hlt-metric" {...form.register("metric")}>
-                {CATALOGUE.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          <label htmlFor="hlt-value">
-            {split
-              ? split.first
-              : onlyDiastolic
-                ? "Diastolic"
-                : selected === "blood-pressure"
-                  ? "Systolic"
-                  : "Value"}
-          </label>
-          <Input
-            id="hlt-value"
-            inputMode="decimal"
-            {...form.register("value")}
-            aria-invalid={!!form.formState.errors.value}
-            aria-describedby="hlt-value-error"
-          />
-          <p id="hlt-value-error" role="alert">
-            {form.formState.errors.value?.message}
-          </p>
-          {hasSecond && (
-            <>
-              <label htmlFor="hlt-second">{split ? split.second : "Diastolic"}</label>
-              <Input
-                id="hlt-second"
-                inputMode="decimal"
-                {...form.register("second")}
-                aria-invalid={!!form.formState.errors.second}
-                aria-describedby="hlt-second-error"
-              />
-              <p id="hlt-second-error" role="alert">
-                {form.formState.errors.second?.message}
-              </p>
-            </>
-          )}
-          <label htmlFor="hlt-unit">Unit</label>
-          <select
-            id="hlt-unit"
-            {...form.register("unit", { onChange: (event) => changeUnit(event.target.value) })}
-          >
-            {UNITS[selected].map((unit) => (
-              <option key={unit.code} value={unit.code}>
-                {unit.label}
-              </option>
-            ))}
-          </select>
-          <Controller
-            control={form.control}
-            name="at"
-            render={({ field }) => (
-              <DateTimeField
-                label={
-                  selected !== "sleep"
-                    ? "Date and time"
-                    : editing?.some(startsAsleep)
-                      ? "When you fell asleep"
-                      : "When you woke up"
-                }
-                value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
-                onChange={(value) => field.onChange(measurementTime(value))}
-                hint="Try yesterday 6pm or Mon 9am."
-              />
+          <fieldset className="hlt-measurement-fields" disabled={form.formState.isSubmitting}>
+            {!editing && (
+              <>
+                <label htmlFor="hlt-metric">Metric</label>
+                <select id="hlt-metric" {...form.register("metric")}>
+                  {CATALOGUE.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
-          />
-          {editing?.some(isUntimed) && (
-            <p className="hlt-muted hlt-small">
-              No time was recorded for this reading, so noon stands in for it. Choose a time if you
-              know it.
+            <label htmlFor="hlt-value">
+              {split
+                ? split.first
+                : onlyDiastolic
+                  ? "Diastolic"
+                  : selected === "blood-pressure"
+                    ? "Systolic"
+                    : "Value"}
+            </label>
+            <Input
+              id="hlt-value"
+              inputMode="decimal"
+              {...form.register("value")}
+              aria-invalid={!!form.formState.errors.value}
+              aria-describedby="hlt-value-error"
+            />
+            <p id="hlt-value-error" role="alert">
+              {form.formState.errors.value?.message}
             </p>
-          )}
-          <p className="hlt-muted hlt-small">
-            A day without a time is saved as now for today, and as noon for any other day.
-          </p>
-          <p role="alert">{form.formState.errors.at?.message}</p>
-          <label htmlFor="hlt-note">Note (optional)</label>
-          <Textarea id="hlt-note" {...form.register("note")} aria-describedby="hlt-note-error" />
-          <p id="hlt-note-error" role="alert">
-            {form.formState.errors.note?.message}
-          </p>
+            {hasSecond && (
+              <>
+                <label htmlFor="hlt-second">{split ? split.second : "Diastolic"}</label>
+                <Input
+                  id="hlt-second"
+                  inputMode="decimal"
+                  {...form.register("second")}
+                  aria-invalid={!!form.formState.errors.second}
+                  aria-describedby="hlt-second-error"
+                />
+                <p id="hlt-second-error" role="alert">
+                  {form.formState.errors.second?.message}
+                </p>
+              </>
+            )}
+            <label htmlFor="hlt-unit">Unit</label>
+            <select
+              id="hlt-unit"
+              {...form.register("unit", { onChange: (event) => changeUnit(event.target.value) })}
+            >
+              {UNITS[selected].map((unit) => (
+                <option key={unit.code} value={unit.code}>
+                  {unit.label}
+                </option>
+              ))}
+            </select>
+            <Controller
+              control={form.control}
+              name="at"
+              render={({ field }) => (
+                <DateTimeField
+                  label={
+                    selected !== "sleep"
+                      ? "Date and time"
+                      : editing?.some(startsAsleep)
+                        ? "When you fell asleep"
+                        : "When you woke up"
+                  }
+                  value={field.value ? { kind: "dateTime", dateTime: field.value } : null}
+                  onChange={(value) => field.onChange(measurementTime(value))}
+                  hint="Try yesterday 6pm or Mon 9am."
+                />
+              )}
+            />
+            {editing?.some(isUntimed) && (
+              <p className="hlt-muted hlt-small">
+                No time was recorded for this reading, so noon stands in for it. Choose a time if
+                you know it.
+              </p>
+            )}
+            <p className="hlt-muted hlt-small">
+              A day without a time is saved as now for today, and as noon for any other day.
+            </p>
+            <p role="alert">{form.formState.errors.at?.message}</p>
+            <label htmlFor="hlt-note">Note (optional)</label>
+            <Textarea id="hlt-note" {...form.register("note")} aria-describedby="hlt-note-error" />
+            <p id="hlt-note-error" role="alert">
+              {form.formState.errors.note?.message}
+            </p>
+          </fieldset>
           {asking && (
             <p role="alert" ref={notice}>
               {split

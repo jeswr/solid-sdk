@@ -232,6 +232,38 @@ it("puts the row back when a dose couldn't be saved", async () => {
   expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
 });
 
+it("keeps a dose offline only by choice and shows that it has yet to reach the pod", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = async (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(() => button("Taken Example pill", view.host));
+  try {
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await click(button("Undo Example pill", view.host));
+    await eventually(() => button("Taken Example pill", view.host));
+    await click(button("Skip Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await connection(true);
+    await eventually(async () => expect(await saved()).toMatchObject([{ outcome: "skipped" }]));
+    await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+  } finally {
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
 it("says where to find dose times and never promises a notification", async () => {
   const { session } = await setup();
   const view = await mount(

@@ -2,6 +2,21 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
 /* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
+.hlt-waiting {
+  margin: var(--space-4) var(--space-4) 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.hlt-waiting summary {
+  cursor: pointer;
+  text-decoration: underline;
+  padding-block: var(--space-2);
+}
+.hlt-waiting-note {
+  white-space: pre-wrap;
+}
 .hlt-page {
   font-variant-numeric: tabular-nums;
   padding: var(--space-6);
@@ -423,6 +438,9 @@
 }
 .hlt-form label {
   font-weight: 500;
+}
+.hlt-form .hlt-measurement-fields {
+  display: contents;
 }
 .hlt-time-row {
   display: flex;
@@ -1615,6 +1633,7 @@ section > .hlt-records {
   height: 104px;
 }
 .hlt-form > label:not(:first-child),
+.hlt-form .hlt-measurement-fields > label:not(:first-child),
 .hlt-more-fields {
   margin-top: var(--space-2);
 }

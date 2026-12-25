@@ -490,6 +490,62 @@ it.each([
   await eventually(async () => expect(await stored("weight")).toHaveLength(3));
 });
 
+it("checks a jump offline against the readings already open without contacting the pod", async () => {
+  let disconnected = false;
+  let reads = 0;
+  await setup("weight", [{ value: 73 }], async (_init, url) => {
+    if (disconnected && /observations\/20/.test(url)) {
+      reads++;
+      throw new TypeError("Offline");
+    }
+    return undefined;
+  });
+  await addWeight();
+  try {
+    disconnected = true;
+    await act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      window.dispatchEvent(new Event("offline"));
+    });
+    await fill("#hlt-value", "91");
+    await submit();
+    expect(dialog()?.textContent).toContain("Your last weight was 73 kg");
+    expect(reads).toBe(0);
+  } finally {
+    disconnected = false;
+    Reflect.deleteProperty(navigator, "onLine");
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+  }
+});
+
+it("does not accept new typing that would be lost when a slow save closes the sheet", async () => {
+  const wait = deferred<Response | undefined>();
+  let waiting = false;
+  const { stored } = await setup("weight", [{}], async (init, url) => {
+    if (init?.method === "PUT" && /observations\/20/.test(url)) {
+      waiting = true;
+      return wait.promise;
+    }
+    return undefined;
+  });
+  await addWeight();
+  await fill("#hlt-value", "74");
+  await fill("#hlt-note", "Walk");
+  await submit();
+  await eventually(() => expect(waiting).toBe(true));
+  try {
+    expect(document.querySelector("#hlt-note")?.matches(":disabled")).toBe(true);
+    expect(document.querySelector("#hlt-value")?.matches(":disabled")).toBe(true);
+  } finally {
+    await act(async () => wait.resolve(undefined));
+  }
+  await eventually(async () =>
+    expect(await stored("weight")).toMatchObject([{ value: 74, note: "Walk" }, { value: 73.2 }]),
+  );
+});
+
 it("ignores old and future weights and accepts exactly a ten percent change", async () => {
   const { stored } = await setup("weight", [
     { value: 45, at: new Date(at.getTime() - 32 * DAY) },

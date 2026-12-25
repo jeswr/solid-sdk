@@ -1,0 +1,215 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { z } from "zod";
+import { deviceWritesEnded } from "@/lib/session/device-storage";
+import type { PodSession } from "@/lib/session/pod-session";
+import { type DoseRecord, doseIri, medicationOf } from "../data/doses";
+import { MOST_IN_A_MONTH } from "../data/import";
+import { changeShard, type HealthStore, MANUAL } from "../data/metrics";
+import { loadRecords } from "../data/records";
+import {
+  addMeasurement,
+  doses,
+  METRICS,
+  type Measurement,
+  type MetricKind,
+  mentions,
+  monthKey,
+  putDose,
+  sameReading,
+  storedReading,
+} from "../model";
+import { HEALTH_PENDING_PREFIX } from "./pending-key";
+
+type Account = Pick<PodSession, "webId" | "storageUrl" | "mode" | "active">;
+const key = (account: Account, id: string) =>
+  HEALTH_PENDING_PREFIX + JSON.stringify([account.webId, account.storageUrl, account.mode, id]);
+const at = z.iso.datetime();
+const value = z.object({
+  kind: z.enum(Object.keys(METRICS) as MetricKind[]),
+  value: z.number().positive(),
+});
+const schema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("reading"),
+    id: z.uuid(),
+    at,
+    note: z.string().max(2000),
+    parts: z
+      .array(value)
+      .min(1)
+      .max(3)
+      .refine(
+        (parts) =>
+          parts.length === 1 ||
+          (parts[0]?.kind === "systolic" &&
+            parts[1]?.kind === "diastolic" &&
+            (parts.length === 2 || parts[2]?.kind === "heartRate")),
+      ),
+  }),
+  z.object({
+    type: z.literal("dose"),
+    id: z.string().regex(/^dose-[0-9a-f-]{36}$/),
+    name: z.string(),
+    statement: z.string(),
+    etag: z.string().nullable(),
+    at,
+    scheduledAt: at.nullable(),
+    outcome: z.enum(["taken", "skipped"]),
+  }),
+]);
+export type PendingEntry = z.infer<typeof schema>;
+export type PendingReading = Extract<PendingEntry, { type: "reading" }>;
+export type PendingDose = Extract<PendingEntry, { type: "dose" }>;
+
+/** An individual key keeps two tabs from replacing each other's work. Never store an
+ * authenticated request or use a URL from storage as the target of a write. */
+export function keepEntry(account: Account, entry: PendingEntry) {
+  if (account.active?.() === false || deviceWritesEnded(account)) throw new Error("Signed out");
+  const path = key(account, entry.id);
+  const value = JSON.stringify(schema.parse(entry));
+  const previous = localStorage.getItem(path);
+  if (previous !== null && previous !== value) throw new Error("Different entry");
+  localStorage.setItem(path, value);
+  if (localStorage.getItem(path) !== value) throw new Error("Storage unavailable");
+}
+export function waiting(account: Account) {
+  const entries: PendingEntry[] = [];
+  let unreadable = false;
+  const prefix = key(account, "").slice(0, -2);
+  for (let index = 0; index < localStorage.length; index++) {
+    const path = localStorage.key(index);
+    if (!path?.startsWith(prefix)) continue;
+    try {
+      const entry = schema.parse(JSON.parse(localStorage.getItem(path) ?? "null"));
+      if (key(account, entry.id) !== path) throw new Error("Entry mismatch");
+      entries.push(entry);
+    } catch {
+      // Leave any unreadable entry for the person to recover.
+      unreadable = true;
+    }
+  }
+  return { entries, unreadable };
+}
+export function stillWaiting(account: Account, entry: PendingEntry) {
+  return (
+    account.active?.() !== false &&
+    !deviceWritesEnded(account) &&
+    localStorage.getItem(key(account, entry.id)) === JSON.stringify(schema.parse(entry))
+  );
+}
+export function forgetEntry(account: Account, entry: PendingEntry) {
+  if (stillWaiting(account, entry)) localStorage.removeItem(key(account, entry.id));
+}
+
+export function manualReadings(
+  store: Pick<HealthStore, "base">,
+  entry: PendingReading,
+): Measurement[] {
+  const at = new Date(entry.at);
+  const url = `${store.base}observations/${monthKey(at)}.ttl`;
+  return entry.parts.map(({ kind, value }) => ({
+    iri: `${url}#${entry.id}-${kind}`,
+    at,
+    kind,
+    value,
+    note: entry.note,
+    source: MANUAL,
+  }));
+}
+export function pendingDose(store: Pick<HealthStore, "base">, entry: PendingDose): DoseRecord {
+  const input = {
+    id: entry.id,
+    statement: entry.statement,
+    outcome: entry.outcome,
+    at: new Date(entry.at),
+    scheduledAt: entry.scheduledAt ? new Date(entry.scheduledAt) : null,
+  };
+  return { ...input, iri: doseIri(store, input) };
+}
+
+export class LogConflict extends Error {}
+const changed = () =>
+  new LogConflict("This entry changed on your pod. Check it before discarding the copy here.");
+
+/** One conditional change for the entire reading, including both halves of a pressure.
+ * If the reply went missing, verify the existing entry. Never overwrite a correction. */
+export async function writeManual(
+  store: HealthStore,
+  owner: string,
+  readings: readonly Measurement[],
+) {
+  const path = `observations/${monthKey((readings[0] as Measurement).at)}.ttl`;
+  await changeShard(store, path, async (document) => {
+    const present = readings.filter(({ iri }) => mentions(document, iri));
+    if (present.length) {
+      if (
+        present.length !== readings.length ||
+        !present.every((item) => {
+          const previous = storedReading(document, item);
+          return (
+            previous &&
+            sameReading(previous, item) &&
+            document.observation(item.iri).patient === owner
+          );
+        })
+      )
+        throw changed();
+      await store.confirm(store.base + path, undefined);
+      return false;
+    }
+    if ([...document.observations].length + readings.length > MOST_IN_A_MONTH)
+      throw new LogConflict("This month is full. It can hold 10,000 readings.");
+    for (const reading of readings) {
+      addMeasurement(document, reading);
+      document.observation(reading.iri).patient = owner;
+    }
+    return true;
+  });
+}
+
+/** Re-open the medicine and the month's doses after reconnecting. A more recent decision
+ * made elsewhere always wins. Deleted or changed medicines require the person to review. */
+export async function sendEntry(store: HealthStore, owner: string, entry: PendingEntry) {
+  if (entry.type === "reading") return writeManual(store, owner, manualReadings(store, entry));
+  const record = (await loadRecords(store, "medications")).find(
+    ({ iri }) => iri === entry.statement,
+  );
+  if (!record || !entry.etag || record.etag !== entry.etag)
+    throw new LogConflict(
+      "The medicine changed. Check the medicine and its doses before discarding the copy here.",
+    );
+  const medication = await medicationOf(store, record);
+  const dose = pendingDose(store, entry);
+  const url = dose.iri.split("#")[0] as string;
+  await changeShard(
+    store,
+    url,
+    async (document) => {
+      const stored = doses(document);
+      const known = stored.find(({ iri }) => iri === dose.iri);
+      if (
+        known &&
+        known.statement === dose.statement &&
+        known.outcome === dose.outcome &&
+        known.at.getTime() === dose.at.getTime() &&
+        known.scheduledAt?.getTime() === dose.scheduledAt?.getTime()
+      ) {
+        await store.confirm(url, undefined);
+        return false;
+      }
+      if (
+        mentions(document, dose.iri) ||
+        (dose.scheduledAt &&
+          stored.some(
+            (previous) =>
+              previous.statement === dose.statement &&
+              previous.scheduledAt?.getTime() === dose.scheduledAt?.getTime(),
+          ))
+      )
+        throw changed();
+      putDose(document, { ...dose, medication, patient: owner });
+      return true;
+    },
+    "doses/",
+  );
+}

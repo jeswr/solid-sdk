@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -15,6 +16,7 @@ import { CALENDAR_CACHE_PREFIX } from "@/apps/calendar/state/offline-cache";
 import { CONTACTS_CACHE_PREFIX, CONTACTS_OUTBOX_PREFIX } from "@/apps/contacts/state/offline-cache";
 import { DOCS_LIST_PREFIX } from "@/apps/docs/lib/list-cache";
 import { DRIVE_LISTINGS_PREFIX } from "@/apps/drive/state/listings-key";
+import { HEALTH_PENDING_PREFIX } from "@/apps/health/lib/browser/pending-key";
 import { GET_STARTED_PREFIX } from "@/apps/home/state/get-started";
 import { HOME_TODAY_PREFIX } from "@/apps/home/state/today-copy-key";
 import { ENDINGS_PREFIX, FILES_PREFIX } from "@/apps/music/state/unfinished";
@@ -42,6 +44,7 @@ export type UnsavedKind =
   | "calendar"
   | "contacts"
   | "deletions"
+  | "health"
   | "boards"
   | "presentations"
   | "pages"
@@ -349,6 +352,15 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       const { inputs } = (parsed(value) ?? {}) as { inputs?: object };
       return Object.values(inputs ?? {}).some((input) => input.length > 0) ? [rest] : [];
     },
+  },
+  // Health asks before keeping a reading or dose until this account can send it.
+  {
+    prefix: HEALTH_PENDING_PREFIX,
+    owns: byJson,
+    shared: true,
+    atSignOut: "unsaved",
+    counts: "health",
+    items: (rest) => [rest],
   },
   // Changes to the shopping list that Recipes hasn't saved to the pod yet.
   {

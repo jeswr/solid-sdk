@@ -48,7 +48,7 @@ export function DoseRow({
 }: {
   entry: ScheduledDose;
   now: Date;
-  doses: Pick<ReturnType<typeof useDoses>, "log" | "undo">;
+  doses: Pick<ReturnType<typeof useDoses>, "log" | "undo" | "local">;
   /** The medication has another dose today, so the buttons say which one they are for. */
   several?: boolean;
   onOpen?(): void;
@@ -92,7 +92,14 @@ export function DoseRow({
           )}
         </p>
         <p className="hlt-muted hlt-small" aria-live="polite">
-          {[record.dose, previous, stateText(entry, now)].filter(Boolean).join(" · ")}
+          {[
+            record.dose,
+            previous,
+            stateText(entry, now),
+            dose && doses.local.has(dose.iri) ? "Waiting to send" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </div>
       <div className="hlt-dose-actions">
