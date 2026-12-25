@@ -185,7 +185,8 @@ function Menu({
       }
     : {};
   return (
-    <DropdownMenu {...(bar && { open: bar.open, onOpenChange: bar.onOpenChange })}>
+    // A modal menu makes the rest of the page inert, and with it the menus beside this one.
+    <DropdownMenu modal={!bar} {...(bar && { open: bar.open, onOpenChange: bar.onOpenChange })}>
       <DropdownMenuTrigger asChild {...bar?.trigger}>
         {trigger}
       </DropdownMenuTrigger>
@@ -276,13 +277,7 @@ function Bar({
       ?.focus();
   return (
     <nav aria-label="Spreadsheet menus">
-      <div
-        ref={bar}
-        role="toolbar"
-        aria-label="Menus"
-        className="sht-menubar"
-        data-open={open && ""}
-      >
+      <div ref={bar} role="toolbar" aria-label="Menus" className="sht-menubar">
         {menus.map(({ name, entries }) => (
           <Menu
             key={name}

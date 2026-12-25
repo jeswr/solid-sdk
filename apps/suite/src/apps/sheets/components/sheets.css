@@ -238,10 +238,6 @@
 .sht-editor [data-u-comp="status-bar-statistic-picker"] {
   color: var(--foreground);
 }
-/* The rest of the page takes no presses while a menu is open; the other menus do. */
-.sht-menubar[data-open] {
-  pointer-events: auto;
-}
 .sht-menubar button {
   font-weight: 400;
 }
