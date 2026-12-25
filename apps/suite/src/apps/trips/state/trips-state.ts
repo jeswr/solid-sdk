@@ -228,7 +228,7 @@ export function createTripsState(
     compare(({ trips }) => trips, sameTrip);
     compare(({ reservations }) => reservations, sameBooking);
   }
-  if (seen) noteVersions(seen, initial);
+  if (seen) noteVersions(seen, { ...initial, ...seen });
   /** The order in which this page's changes were made, by the last one saved of each field. */
   const saved = new Map<string, number>();
   let order = 0;

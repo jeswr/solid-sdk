@@ -86,9 +86,7 @@ function packingChanges(was: Trip, now: Trip): Operation[] {
         return old.done === done ? [] : [op("tick", nth, done)];
       }),
       // From the last one, so that the others keep their places.
-      ...before
-        .slice(after.length)
-        .map((_, at) => op("unpack", before.length - 1 - at, false)),
+      ...before.slice(after.length).map((_, at) => op("unpack", before.length - 1 - at, false)),
     ];
   });
 }
@@ -119,7 +117,8 @@ export function differences(base: Records, now: Records): Operation[] {
     }
     for (const id of was.reservations) {
       const item = byId(base.reservations, id);
-      if (item && !trip.reservations.includes(id)) off.push({ kind: "take off", id: trip.id, item });
+      if (item && !trip.reservations.includes(id))
+        off.push({ kind: "take off", id: trip.id, item });
     }
   }
   const booked = now.reservations.flatMap((to): Operation[] => {
@@ -233,8 +232,7 @@ export function standing(op: Operation, base: Records, latest: Records) {
 export function savedElsewhere(op: Operation, base: Records, latest: Records): string | undefined {
   if (op.kind === "new trip" && !byId(latest.trips, op.id))
     return latest.trips.find(
-      (trip) =>
-        !byId(base.trips, trip.id) && !!op.trip.created && trip.created === op.trip.created,
+      (trip) => !byId(base.trips, trip.id) && !!op.trip.created && trip.created === op.trip.created,
     )?.id;
   if (op.kind === "put" && op.create && !byId(latest.reservations, op.item.id))
     return byId(latest.trips, op.id)?.reservations.find((id) => {
@@ -266,10 +264,10 @@ export function addressed(records: Records, storageUrl: string): Records {
   return [
     ...fresh(records.trips, base),
     ...fresh(records.reservations, `${base}reservations/`),
-  ].reduce(
-    (all, [from, to]) => readdressed(all, from, to),
-    { ...records, trips: records.trips.map((trip) => ({ created, ...trip })) },
-  );
+  ].reduce((all, [from, to]) => readdressed(all, from, to), {
+    ...records,
+    trips: records.trips.map((trip) => ({ created, ...trip })),
+  });
 }
 
 type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -307,7 +305,9 @@ export function keptChanges(device: Device, key: string) {
       const lacking = (records: Records): Records => ({
         trips: [
           ...records.trips,
-          ...before.trips.filter(({ id }) => !byId(kept.base.trips, id) && !byId(kept.now.trips, id)),
+          ...before.trips.filter(
+            ({ id }) => !byId(kept.base.trips, id) && !byId(kept.now.trips, id),
+          ),
         ],
         reservations: [
           ...records.reservations,
@@ -427,7 +427,10 @@ export interface Target {
   subscribe(listener: () => void): () => void;
   resolveId(id: string): string;
   edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>): void;
-  editWords(id: string, change: (now: Pick<Trip, "notes" | "checklist">) => Pick<Trip, "notes" | "checklist">): void;
+  editWords(
+    id: string,
+    change: (now: Pick<Trip, "notes" | "checklist">) => Pick<Trip, "notes" | "checklist">,
+  ): void;
   add(trip: Trip): void;
   put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]): void;
   editBooking(id: string, input: ReservationInput): void;
@@ -442,7 +445,13 @@ const together = (a: Operation, b: Operation) =>
   (isWords(a) ? isWords(b) : a.kind === "field" && b.kind === "field" && !isWords(b));
 
 /** Sends changes that take one request together. Answers whether the pod has them. */
-export function send(ops: readonly Operation[], state: Target, signal: AbortSignal) {
+export function send(
+  ops: readonly Operation[],
+  state: Target,
+  signal: AbortSignal,
+  /** The person has chosen this over what was written somewhere else. */
+  chosen = false,
+) {
   const [op] = ops as [Operation];
   const trip = byId(state.getSnapshot().trips, op.id);
   let overtaken = false;
@@ -456,7 +465,7 @@ export function send(ops: readonly Operation[], state: Target, signal: AbortSign
     state.editWords(op.id, (now) =>
       ops.reduce(
         (words, each) => {
-          if (each.kind === "field") {
+          if (each.kind === "field" && !chosen) {
             const value = valueOf(words, each.field);
             // Written somewhere else since this was asked: that stays, and this waits.
             if (value !== each.from && value !== each.to) {
@@ -474,7 +483,9 @@ export function send(ops: readonly Operation[], state: Target, signal: AbortSign
       op.id,
       ops.reduce(
         (patch, each) =>
-          each.kind === "field" ? { ...patch, ...patchFor(trip as Trip, each.field, each.to) } : patch,
+          each.kind === "field"
+            ? { ...patch, ...patchFor(trip as Trip, each.field, each.to) }
+            : patch,
         {},
       ),
     );
@@ -492,6 +503,35 @@ export function send(ops: readonly Operation[], state: Target, signal: AbortSign
     look();
   });
 }
+const ABOUT: Record<Exclude<Field, "notes">, string> = {
+  name: "name",
+  destination: "destination",
+  dates: "dates",
+  cover: "cover",
+  archived: "place in the archive",
+};
+/** What a change is about, in words that stand in a sentence. */
+export function aboutOf(op: Operation, { trips }: Records): string {
+  const booking = ({ title, provider, kind }: Reservation) =>
+    `“${title ?? provider ?? (kind === "LodgingReservation" ? "Stay" : "Booking")}”`;
+  if (op.kind === "booking") return `the booking ${booking(op.to)}`;
+  if (op.kind === "put" || op.kind === "take off") return `the booking ${booking(op.item)}`;
+  const name = `“${"trip" in op ? op.trip.name : (byId(trips, op.id)?.name ?? "a trip")}”`;
+  if ("text" in op) return `the packing list of ${name}`;
+  if (op.kind !== "field") return `the trip ${name}`;
+  return `the ${op.field === "notes" ? "notes" : ABOUT[op.field]} of ${name}`;
+}
+/** The changes that wait, as the shell lists them. */
+export const queued = (changes: OfflineChanges | undefined) =>
+  changes
+    ? differences(changes.base, changes.now).map((op) => ({
+        id: `trips ${keyOf(op)}`,
+        label: `${op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, changes.now)}`,
+        where: "Trips",
+        queuedAt: new Date(changes.at),
+        state: "pending" as const,
+      }))
+    : [];
 export interface Replayed {
   /** Changed in the pod as well: the pod's version stands until the person has chosen. */
   both: Operation[];

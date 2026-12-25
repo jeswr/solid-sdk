@@ -1,0 +1,55 @@
+// AUTHORED-BY Claude Opus 5.6
+import { toast } from "@jeswr/suite-ui";
+import {
+  aboutOf,
+  type KeptChanges,
+  type Replayed,
+  send,
+  type Target,
+} from "../lib/data/offline-changes";
+
+/** Tells what became of changes made with no connection, where they can't just be saved. */
+export function tellReplayed(
+  { both, gone, failed }: Replayed,
+  changes: KeptChanges,
+  state: Target,
+  signal: AbortSignal,
+  report: () => void,
+) {
+  if (signal.aborted) return;
+  const names = (ops: Replayed["gone"]) => [
+    ...new Set(ops.map((op) => aboutOf(op, state.getSnapshot()))),
+  ];
+  if (gone.length)
+    toast.error(
+      `Some changes you made offline couldn't be saved, because what they were about was deleted somewhere else: ${names(gone).join(", ")}.`,
+      { duration: Number.POSITIVE_INFINITY },
+    );
+  if (failed.length)
+    toast.error(
+      `Some changes you made offline aren't in your pod yet: ${names(failed).join(", ")}. They're still on this device, and Trips tries again when you next open it.`,
+    );
+  for (const op of both) {
+    const what = aboutOf(op, state.getSnapshot());
+    const settle = () => {
+      changes.settle(op);
+      report();
+    };
+    const id = toast.error(
+      `While you were offline, ${what} changed somewhere else too. That version is shown now.`,
+      {
+        // The change stays on this device until the person has chosen.
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: op.kind === "delete trip" || op.kind === "take off" ? "Delete anyway" : "Use mine",
+          onClick: () =>
+            void send([op], state, signal, true).then((saved) => {
+              if (saved) settle();
+            }),
+        },
+        cancel: { label: "Keep theirs", onClick: settle },
+      },
+    );
+    signal.addEventListener("abort", () => toast.dismiss(id), { once: true });
+  }
+}

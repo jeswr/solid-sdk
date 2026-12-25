@@ -6,8 +6,10 @@ import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -15,20 +17,26 @@ import {
 import { askWhileSaving } from "@/lib/ask-while-saving";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { appQueueItems, reportAppQueue, subscribeAppQueues } from "@/shell/lib/app-queues";
 import { reportUnsaved } from "@/shell/lib/unsaved";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { useNeedsConnection } from "@/shell/sync/requires-online";
-import { openTrips } from "../lib/data/open";
 import {
-  forgetTrips,
-  keepTrips,
-  recallTrips,
-  savedStore,
-  savedTripsKey,
-  unreachable,
-} from "../lib/data/saved";
+  addressed,
+  type KeptChanges,
+  keptChanges,
+  offlineStore,
+  over,
+  queued,
+  type Records,
+  replay,
+} from "../lib/data/offline-changes";
+import { tripChangesKey } from "../lib/data/offline-key";
+import { openTrips } from "../lib/data/open";
+import { forgetTrips, keepTrips, recallTrips, savedTripsKey, unreachable } from "../lib/data/saved";
 import { tripAccess } from "../lib/sharing";
+import { tellReplayed } from "./replay-notices";
 import { createTripsState, type TripsState } from "./trips-state";
 
 type Ready = {
@@ -68,9 +76,46 @@ export function TripsProvider({
   const connection = useConnectionState();
   const shown = useRef(ready);
   shown.current = ready;
+  /** Whether changes made with no connection are kept here: not with Settings > Offline off. */
+  const keeps = useRef(false);
+  keeps.current = copies && keep === true;
+  const changes = useMemo(
+    () => keptChanges(device, tripChangesKey(session.webId, session.storageUrl)),
+    [session],
+  );
+  const report = useCallback(() => {
+    if (copies) reportAppQueue("trips", queued(changes.read()));
+  }, [changes, copies]);
   useEffect(() => {
-    if (connection === "online" && shown.current?.savedAt !== undefined) retry();
-  }, [connection, retry]);
+    report();
+    return () => void reportAppQueue("trips", []);
+  }, [report]);
+  /** Shows trips from this device and takes changes to them. */
+  const showKept = useCallback(
+    (records: Records, savedAt: number) => {
+      const store = offlineStore(session.storageUrl, records, (before, after) => {
+        const kept = keeps.current && changes.add(before, after);
+        report();
+        return kept;
+      });
+      const state = createTripsState(store, records, (message) => toast.error(message));
+      setReady({ state, store, session, savedAt, retry });
+    },
+    [session, changes, report, retry],
+  );
+  useEffect(() => {
+    const now = shown.current;
+    if (!now || now.session !== session) return;
+    if (connection === "online") {
+      if (now.savedAt !== undefined) retry();
+    } else if (connection === "offline" && now.savedAt === undefined && keep && copies) {
+      const { trips, reservations, saving } = now.state.getSnapshot();
+      // What is still on its way fails by itself, and is then kept with the rest.
+      if (saving) return;
+      now.state.dispose();
+      showKept(over(changes.read(), { trips, reservations }), Date.now());
+    }
+  }, [connection, retry, session, keep, copies, changes, showKept]);
   useEffect(() => {
     if (!copies || keep === undefined) return;
     if (!keep) return forgetTrips(device, key);
@@ -91,12 +136,14 @@ export function TripsProvider({
   useEffect(() => {
     let active = true;
     let state: TripsState | undefined;
+    const stop = new AbortController();
     // A copy on screen stays there until the pod has answered.
     setReady((now) => (now?.savedAt !== undefined && now.session === session ? now : undefined));
     setFailed(false);
     void openTrips(session).then(
       ({ store, snapshot }) => {
         if (!active) return;
+        const waiting = copies ? changes.read() : undefined;
         state = createTripsState(
           store,
           snapshot,
@@ -104,8 +151,22 @@ export function TripsProvider({
           askWhileSaving(),
           (unsaved) => reportUnsaved(session, unsaved),
           tripAccess(session),
+          {
+            seen: waiting?.base,
+            keepUnsent: (confirmed, now) => {
+              if (!keeps.current) return false;
+              const after = addressed(now, session.storageUrl);
+              if (!changes.add(confirmed, after)) return false;
+              report();
+              stop.abort();
+              state?.dispose();
+              showKept(after, Date.now());
+              return true;
+            },
+          },
         );
         setReady({ state, store, session, retry });
+        if (waiting) void saveKept(changes, state, stop.signal, report);
       },
       (cause) => {
         if (!active) return;
@@ -114,21 +175,42 @@ export function TripsProvider({
           setReady(undefined);
           return setFailed(true);
         }
-        const store = savedStore(session.storageUrl);
-        const state = createTripsState(store, saved.snapshot, (message) => toast.error(message));
-        setReady({ state, store, session, savedAt: saved.at, retry });
+        // One that is shown already has the changes made since.
+        if (shown.current?.savedAt !== undefined && shown.current.session === session) return;
+        showKept(over(changes.read(), saved.snapshot), saved.at);
       },
     );
     return () => {
       active = false;
+      stop.abort();
       state?.dispose();
     };
-  }, [session, attempt, copies, key, retry]);
+  }, [session, attempt, copies, key, retry, changes, showKept, report]);
   return ready?.session === session ? (
     <Context value={ready}>{children}</Context>
   ) : (
     fallback(failed, retry)
   );
+}
+/** Saves the changes kept here, in one tab at a time, and tells what the person should know. */
+async function saveKept(
+  changes: KeptChanges,
+  state: TripsState,
+  signal: AbortSignal,
+  report: () => void,
+) {
+  const run = async () => {
+    const stop = state.subscribe(report);
+    try {
+      tellReplayed(await replay(changes, state, signal), changes, state, signal, report);
+    } finally {
+      stop();
+      report();
+    }
+  };
+  const { locks } = navigator;
+  if (locks) await locks.request("suite-trips-changes", run);
+  else await run();
 }
 export function useTrips() {
   useDateRefresh();
@@ -143,6 +225,21 @@ export function useTrips() {
 }
 /** Whether trips can only be read just now, and why. */
 export function useReadOnly(): { disabled: boolean; reason: string } {
+  const { savedAt } = useTrips();
+  const connection = useNeedsConnection();
+  const preferences = useOptionalPreferences();
+  const kept = !preferences || (preferences.ready && preferences.preferences.offline);
+  // Shown from this device, they take changes that are saved to the pod later.
+  if (savedAt !== undefined) return { ...connection, disabled: !kept };
+  return connection;
+}
+/** Whether changes made here are still to go to the pod. */
+export function useWaiting(): boolean {
+  const items = useSyncExternalStore(subscribeAppQueues, appQueueItems, appQueueItems);
+  return items.some(({ where }) => where === "Trips");
+}
+/** Whether what needs the pod itself can't be done now: sharing, Mail, and reading a link. */
+export function usePodAway(): { disabled: boolean; reason: string } {
   const { savedAt } = useTrips();
   const connection = useNeedsConnection();
   return { ...connection, disabled: connection.disabled || savedAt !== undefined };
