@@ -148,23 +148,22 @@ export async function newContext(browser: Browser, options: { width?: number } =
   // unanswered: Firefox and WebKit don't report every request of a page with a service worker.
   await context.addInitScript(() => {
     const direct = window.fetch;
-    const counted = window as { unanswered?: number; asked?: Set<{ url: string; at: number }> };
-    counted.unanswered = 0;
-    counted.asked = new Set();
+    // This document's own set, not a number on `window`: a request that leaving a page cuts off may
+    // end once `window` is the next page. Likely why WebKit had pages with nothing open never settle.
+    const waiting = new Set<{ url: string; at: number }>();
+    (window as { asked?: typeof waiting }).asked = waiting;
     const send: typeof fetch = async (input, init) => {
-      counted.unanswered = (counted.unanswered ?? 0) + 1;
       const { origin, pathname } = new URL(
         input instanceof window.Request ? input.url : String(input),
         location.href,
       );
       // One of its own for each request: the same address can be asked for twice at once.
       const asked = { url: `${origin}${pathname}`, at: Date.now() };
-      counted.asked?.add(asked);
+      waiting.add(asked);
       try {
         return await direct(input, init);
       } finally {
-        counted.unanswered -= 1;
-        counted.asked?.delete(asked);
+        waiting.delete(asked);
       }
     };
     window.fetch = async (input, init) => {
@@ -503,7 +502,7 @@ export async function settled(page: Page) {
         const answered = await page
           .evaluate(async () => {
             await new Promise<void>((done) => setTimeout(done));
-            return !(window as { unanswered?: number }).unanswered;
+            return !(window as { asked?: Set<unknown> }).asked?.size;
           })
           .then(
             (idle) => idle,
@@ -520,7 +519,8 @@ export async function settled(page: Page) {
       },
       { intervals: [100], timeout: 45_000, message: "the page never stopped using the pod" },
     )
-    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 15 : 6);
+    // Sheets looks for other people's edits about every 13 looks, so more would never come.
+    .toBeGreaterThan(LIVE_BROWSER === "webkit" ? 9 : 6);
   await watched.catch(async (error) => {
     const asked = await page
       .evaluate(() =>
