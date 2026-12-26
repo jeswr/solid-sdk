@@ -221,6 +221,35 @@ it("updates a single calendar document for changes to just the rule, its zone or
   expect((await entry()).said.recurrence).toBeUndefined();
   expect((await entry()).said.timeZone).toBeUndefined();
 });
+it("recognises a series read back from the pod and keeps fields removed in Calendar on a manual re-add", async () => {
+  const live = await save(
+    data({
+      location: "Pier",
+      repeats: "FREQ=WEEKLY;COUNT=5",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-01-08"), dayDate("2027-01-22")],
+    }),
+    nobody,
+  );
+  const original = calendarEntry(live);
+  const add = async (offer: typeof original) =>
+    (await addEntries(session, calendars, calendars[0], [offer])).entries[0]?.outcome;
+  const reordered = { ...original, exceptDate: original.exceptDate?.slice().reverse() };
+  expect(await add(reordered)).toBe("unchanged");
+  const extended = { ...original, repeats: "FREQ=WEEKLY;COUNT=7" };
+  expect(await add(extended)).toBe("updated");
+  expect((await entry()).said.recurrence?.count).toBe(7);
+  await (await entry()).change({ location: undefined, recurrence: undefined, timeZone: undefined });
+  const revised = { ...extended, name: "New name", location: "Harbour", repeats: "FREQ=DAILY" };
+  expect(await add(revised)).toBe("updated");
+  expect(await add(revised)).toBe("unchanged");
+  const { said } = await entry();
+  expect(said.name).toBe("New name");
+  expect(said.location).toBeUndefined();
+  expect(said.recurrence).toBeUndefined();
+  expect(said.timeZone).toBeUndefined();
+  expect(await entries()).toHaveLength(1);
+});
 it("opens the picked meeting from Add to calendar while storing the whole series", async () => {
   const live = await save(
     data({
