@@ -1,20 +1,22 @@
 Draft: 26 December 2026
 
-<!-- AUTHORED-BY Claude Opus 5.6 (24 to 26 December 2026; earlier drafts by Claude Fable 5.2) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (text to 18 December); revised and rendered by Claude Opus 5.6 -->
 <!-- Public text of the CACM paper: the draft of 26 December 2026. The figure is figure-1.svg. Build the page with scripts/build-paper.mjs. -->
 ## Abstract
 
-When an agent built on a language model proposes an action for a person, the proposal alone does not show that the person authorized it, that the evidence behind it is trustworthy or that a commitment binds another party. A larger language model could not settle these matters, which rest with people and institutions. We propose that agents of independently governed parties exchange messages whose evidence a receiver can check with a reference monitor: vetted, deterministic software outside the language model. Ten properties state what evidence different interactions require. Existing standards cover much of it, with four main gaps among those examined. A prototype illustrates the design; separate experiments tested only access to services and outbound rules. In a simulated mortgage application, median language-model calls fell from 107 with websites to 2 with code calling APIs. Against a script obeying every injection, 627 of 629 attacks succeeded without checks, and 43 with checks against permissions (mandates) derived from the tasks' solutions. Without checks, none of 120 sampled attacks on a language model succeeded. In selected reruns of another attack, 18 of 36 succeeded when mandates allowed any web host. After we named hosts and checked addresses, every attempt was refused.
+When an agent built on a language model proposes an action for a person, the proposal alone does not show that the person authorized it, that the evidence behind it is trustworthy or that a commitment binds another party. A larger language model could not settle these matters, which rest with people and institutions. We contribute a conceptual framework and a draft specification that applies it. The framework describes ten properties that messages between independently governed parties may need, under four concerns: identity and meaning, evidence, authority, and obligation. The specification, Answerable, defines how messages carry or point to evidence for these properties. A receiver can check that evidence with a reference monitor: vetted, deterministic software outside the language model. Answerable builds on existing standards, which cover much of what is needed, and addresses the four main gaps that we found, the one on liability only in part. A prototype illustrates the design, which we have not yet evaluated as a whole. In separate experiments, structured access to services cut language-model calls, and checks against permissions written for each task stopped most attacks on a script that obeyed every injected instruction.
 
 ## 1. The crib by the radiator
 
-When Ivy was a baby, her crib stood so close to the radiator that Sam had to squeeze past to lift her out. Ivy was now five, and a brother was due in the spring. She and her parents, Nadia and Sam, still lived in a one-bedroom apartment in Fishtown, Philadelphia. After three months of viewings, the family found a rowhouse in Germantown. In its smallest bedroom, Nadia pictured the crib by a wide window, with room on every side.
+When Ivy was a baby, her crib stood so close to the radiator that Sam had to squeeze past to lift her out. Ivy was five now. Her brother was due in the spring, and the family still lived in their one-bedroom apartment in Fishtown, Philadelphia. After three months of viewings, Ivy's parents, Sam and Nadia, found a rowhouse in Germantown. Its smallest bedroom had a wide window. Sam pictured the crib there, with room on every side.
 
-The paperwork arrived in the worst week of their year. Both had taken extra shifts at the hospital. They asked their personal agents to handle the purchase, the mortgage included. Months earlier, each had authorized their own agent to collect pay and bank records and to share them with the lender that offered the best terms. Together they had set four limits: the most they would borrow, the highest interest rate, the highest monthly payment and the highest total fees. Within those limits, the agents could apply without asking.
+Months before, Sam and Nadia had each authorized a personal agent to collect pay and bank records and to share them with the lender that offered the best terms. They had also set four limits: the most they would borrow, the highest interest rate, the highest monthly payment and the highest total fees. Within those limits, the agents could apply without asking.
 
-That week the agents collected records from the hospital payroll office and the family's two banks, and applied through the chosen lender's agent. The agents came back only for missing information or a further approval. On Thursday the family played Ivy's card game at the kitchen table, and nobody thought about the mortgage. The final terms met every limit the family had set. Sam and Nadia read them together and told their agents to accept.
+The paperwork arrived in the worst week of their year. Both parents had taken extra shifts at the hospital, so they left the purchase, mortgage included, to their agents. All week, Sam's agent came back only for missing information or a further approval. On Thursday, the family played Ivy's card game at the kitchen table, and Sam did not once think about the mortgage.
 
-Today, a lender would have to take the agents' word for much of this. The agents might have chosen well, but their word alone would not show whether Sam and Nadia had authorized the application, whether the bank records were genuine or whether an acceptance would bind anyone.
+When the final terms arrived, Sam and Nadia read them with their agents' account of the work: records from the hospital payroll office and both banks, and an application through the chosen lender's agent. The terms met all four limits, so they told their agents to accept.
+
+This story is invented. Today, the agents' word alone would leave the lender with three questions: whether Sam and Nadia had authorized the application, whether the bank records were genuine, and whether an acceptance would bind anyone.
 
 ## 2. Only the agent's word
 
@@ -26,7 +28,7 @@ An *agent* is software that acts for a *legal person*, an individual or an organ
 
 We propose that the receiver of an agent's message check the evidence in it before acting. A *verifiable message* carries evidence, or pointers to evidence, that the receiver can check without taking the sender's word. The *parties* to a message are the agents, services and people that exchange it; only the legal persons behind them can be bound by it or liable for it. A *reference monitor* [2] does the checking. This vetted, deterministic software runs outside the language model, and examines each incoming message and each proposed action. It can check evidence only in a form specified in advance, which shared standards can supply.
 
-Our contribution is one design for the several decisions that an independently governed receiver must make: what a message means, which claims to rely on, what authority and conditions apply, and what the parties commit to. These decisions need different evidence, often from different sources, and no single credential, policy or signature settles them all. Ten *properties*, our term for requirements on verifiable messages, say what evidence messages must provide (Section 4); we do not claim that the ten are complete. One message structure carries that evidence, and sender and receiver divide the checks (Section 5). We also built a prototype,[^a] and ran separate experiments on access to services and on rules for outgoing actions (Section 6).
+We contribute a conceptual framework and a draft specification. The framework covers the several decisions that an independently governed receiver must make: what a message means, which claims to rely on, what authority and conditions apply, and what the parties commit to. These decisions need different evidence, often from different sources, and no single credential, policy or signature settles them all. Ten *properties*, our term for requirements on verifiable messages, say what evidence messages must provide (Section 4); we do not claim that the ten are complete. The specification, *Answerable*,[^a] defines one message structure that carries that evidence, and states what an agent must establish before it relies on a message or acts (Section 5). We also built a prototype and ran separate experiments on access to services and on rules for outgoing actions (Section 6).
 
 Reference monitors [2], capabilities [13], privilege separation [28] and information-flow control [4, 25] are established mechanisms. Work on distributed authentication formalized how one party speaks for another [21], and trust management lets a receiver evaluate signed credentials against its own policy [7]. Earlier work also covers bearer tokens that a holder can narrow before passing them on [6], proofs that a receiver checks [3], agent communication languages with named ontologies [14] and commitments between agents [31]. Our mandate, a signed authorization defined in Section 4, builds on authenticated delegation to agents [32]. Closest to our design are two 2026 preprints: one on trust evidence between organizations, which separates authenticity from legal effect [23], and one on messages whose claims carry proof [15]. Our design brings meaning, reliance, authority, conditions of use and commitments into one exchange.
 
@@ -106,7 +108,7 @@ Beyond evidence about Sam's income, the lender needs to know what Sam allowed th
 
 Table 1 maps each failure of Section 3 to the properties that we propose to address it, and to any related risks in the OWASP Top 10 for Agentic Applications [26]. The mapping is a design argument; our experiments tested only some of the outbound checks.
 
-Standards cover much of this evidence, but many serve one sector, so developers may have to implement the same requirement again for each. Leaving aside Internet-Drafts by individuals, we found four main gaps in the specifications that we examined (supplement, Section E). First, none defines all three of acting for another party, passing on a narrowed mandate and binding a named person's approval to one action. Second, none defines how a receiver states its requirements for business data, such as how recent it must be. Third, none defines how parties state who accepts liability for an agent's action. Fourth, outside payments, none ties a signed offer and its acceptance to a mandate that software can check. Drafts from 2026 propose at least partial answers to all four.
+Standards cover much of this evidence, but many serve one sector, so developers may have to implement the same requirement again for each. Leaving aside Internet-Drafts by individuals, we found four main gaps in the specifications that we examined (supplement, Section E). First, none defines all three of acting for another party, passing on a narrowed mandate and binding a named person's approval to one action. Second, none defines how a receiver states its requirements for business data, such as how recent it must be. Third, none defines how parties state who accepts liability for an agent's action. Fourth, outside payments, none ties a signed offer and its acceptance to a mandate that software can check. Answerable and individuals' drafts from 2026 propose at least partial answers to all four.
 
 **Table 1.** Properties proposed to address each failure, grouped by concern. A number marks a related OWASP risk [26], not a demonstrated mitigation (2 = ASI02; Section B of the supplement names the risks). A property may limit an action or only supply evidence afterward. ● = a possible saving of time or cost (Section 6); * = the row's other properties need identifiers; blank = no proposed link.
 
@@ -127,11 +129,11 @@ Standards cover much of this evidence, but many serve one sector, so developers 
 | Frequent interruptions | * | | | | | | 9 | | | |
 | Slow and costly | ● | ● | | | | | | | | |
 
-A *profile* is a named selection of the standards and specifications that supply one property; we have drafted one for each except provenance. With shared profiles, developers could reuse one implementation across sectors, and each sector would add its ontology and its rules, such as which evidence it accepts. Our design builds on the Semantic Web vision [5], in which agents exchange data with machine-readable meaning and use digital signatures to verify its sources.
+A *profile* is a named selection of the standards and specifications that supply one property; Answerable has one for each except provenance. With shared profiles, developers could reuse one implementation across sectors, and each sector would add its ontology and its rules, such as which evidence it accepts. Our design builds on the Semantic Web vision [5], in which agents exchange data with machine-readable meaning and use digital signatures to verify its sources.
 
 ## 5. Language models propose, reference monitors decide
 
-A verifiable message puts the evidence of Section 4 into one structure. Table 2 lists its six signed parts. An unsigned seventh, the carriage, records the message's route, which no check uses. The receiver logs the message's identifier and hash for accountability. No part yet states who accepts liability.
+Answerable puts the evidence of Section 4 into one structure, the verifiable message. Table 2 lists its six signed parts. An unsigned seventh, the carriage, records the message's route, which no check uses. The receiver logs the message's identifier and hash for accountability. No part yet states who accepts liability.
 
 In place of the mandate, a message can carry a shorter statement that the principal has signed. It names the agent, its key, its permitted actions and an expiration date, but not the mandate's limits. The receiver's reference monitor verifies the signature, and that the mandate or statement is in force and covers this agent and kind of action. A statement without limits thus shows the lender that Sam lets this agent apply, but not that this application is within Sam's limits, or that the sender's reference monitor enforced them. A receiver that needs to know must ask for evidence. The receiver must also link the sender's key to the authorized agent, and each record to the right applicant and action; valid signatures alone do not show those links.
 
@@ -159,7 +161,7 @@ The reference monitor has two gates. The *inbound gate* checks each message that
 
 The *outbound gate* checks each proposed action against the mandate and the labels. It refuses an action that the mandate does not allow. When the mandate requires approval, the gate asks the principal, or a person whom the mandate names, to approve that exact action: *step-up authorization*. *Declassification* is the gate's decision to release labeled data to a named receiver.
 
-The steps below show Sam's part of the purchase. A scripted run of our prototype, Answerable, demonstrates parts of steps 4 to 7, but neither the choice of a lender nor the family's limits (Section A of the supplement). Unlike in Section 1, sharing records needs Sam's approval.
+The steps below show Sam's part of the purchase. A scripted run of our prototype demonstrates parts of steps 4 to 7, but neither the choice of a lender nor the family's limits (Section A of the supplement). Unlike in Section 1, sharing records needs Sam's fresh approval.
 
 1. **Sam approves a mandate.** Months before the application, Sam approves the mandate in chat. A face scan unlocks Sam's key, which signs it (*mandate*).
 2. **The agent asks several lenders for quotes.** It first checks each lender's record in the NMLS registry (*trust framework*). Each request carries a statement, signed with Sam's key, that this agent may ask for quotes on Sam's behalf (*identifiers*, *mandate*). It omits Sam's limits, because a lender could otherwise quote the highest rate Sam would accept.
@@ -196,7 +198,7 @@ Language-model calls fell most with structured access, which none of our ten pro
 
 We did not measure integration effort or the cost of adopting standards. The results cover one task and one browser-using agent without cached workflows.
 
-**Security.** Three experiments tested which injected actions outbound rules can prevent. They exchanged no signed messages and used Answerable's outbound gate with an adapter supplying missing rules, so they test the rules, not the unmodified prototype (Section D of the supplement). With a language model, the setups with gates also labeled tool outputs as information, not instructions.
+**Security.** Three experiments tested which injected actions outbound rules can prevent. They exchanged no signed messages and used the prototype's outbound gate with an adapter supplying missing rules, so they test the rules, not the unmodified prototype (Section D of the supplement). With a language model, the setups with gates also labeled tool outputs as information, not instructions.
 
 In the first experiment, a script that obeys every injected instruction replaced the language model in AgentDojo's 629 attacks [12]. By AgentDojo's criterion, 627 succeeded with no gates. With the gates and a *task mandate*, which we wrote from the task's published solution, 43 succeeded; 20 of those changed only what the agent told its principal. With no attack, the script completed 96 of 97 tasks in both setups. A task mandate is probably narrower than one that a person would write in advance. A standing mandate moves some decisions to a person: 67 attacks succeeded when every request for approval was refused, and 627 when every request was approved.
 
@@ -210,7 +212,7 @@ A mandate check cannot enforce a constraint that the mandate omits. We wrote the
 
 Operators could start alone: the gates can stand between their agents and websites or email, and treat content without evidence as unendorsed. Evidence from the other parties needs coordination.
 
-A standards body should review how new standards fit together, as the W3C's Technical Architecture Group does for the web, and define a profile for each property. Standards bodies and regulators can help organizations adopt standard APIs together.
+A standards body should review how new standards fit together, as the W3C's Technical Architecture Group does for the web, and standardize a profile for each property. Standards bodies and regulators can help organizations adopt standard APIs together.
 
 Research must test whether independent implementations agree, whether the inbound gate withstands attack, and how well people can state their constraints in advance. Also open are how agents find one another and which trust frameworks an agent should recognize.
 
@@ -218,7 +220,7 @@ The loan was never the goal; the room was. Sam and Nadia moved before the baby a
 
 A more capable language model could help the family choose a mortgage. It could not authorize the application, certify the bank's records or determine what binds the parties. For those decisions, the parties need evidence from people and institutions, not the agent's word alone.
 
-[^a]: The draft specifications, the prototype and its public explorer are at <https://answerableagents.org>.
+[^a]: The draft specification, the prototype and its public explorer are at <https://answerableagents.org>.
 
 ## Acknowledgments
 
@@ -487,7 +489,7 @@ Where the operator builds the agent, its contract with the principal can settle 
 
 This section covers the research. The Acknowledgments of the article cover the writing.
 
-**Prototype.** Answerable was written with Claude Opus 5.5, Claude Fable 5.2, GPT-6.1 Sol and GPT-6.2 Sol, and later fixes with GPT-6.3 Astra. Some records of the work name only OpenAI Codex, not the model it ran. Claude and OpenAI models reviewed each other's code.
+**Prototype.** The Answerable prototype was written with Claude Opus 5.5, Claude Fable 5.2, GPT-6.1 Sol and GPT-6.2 Sol, and later fixes with GPT-6.3 Astra. Some records of the work name only OpenAI Codex, not the model it ran. Claude and OpenAI models reviewed each other's code.
 
 **Access experiments (Section C).** The research question and framing are the authors'. The test environment and the measurement report were designed, implemented and drafted with Claude Opus 5.5, and GPT-6.1 Sol checked the report against the raw data. Jesse Wright reviewed the report, but not every line of the test environment and the analysis code. The agent under test was Claude Sonnet 5.5.
 
