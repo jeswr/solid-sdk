@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16)
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,4 +69,13 @@ test("the published article has resolvable anchors and a figure, with no draft m
     /<!--|<\/?(?:del|ins|s)\b|\{(?:\+\+|--|>>|==|~~)|^\s*(?:#{1,6}\s|```)|\]\([^)]+\)/m,
   );
   assert.doesNotMatch(article, /``|a detail for the authors to confirm/);
+});
+
+test("the published archive is the one the supplement cites by name and SHA-256", () => {
+  const cited = readFileSync(new URL("paper.md", source), "utf8").match(
+    /https:\/\/answerableagents\.org\/paper\/(security-experiments-[\d.]+\.tar\.xz)\S*\s+SHA-256: ([0-9a-f]{64})/,
+  );
+  assert.ok(cited, "the supplement must cite the archive");
+  const archive = readFileSync(new URL(cited[1], source));
+  assert.equal(createHash("sha256").update(archive).digest("hex"), cited[2]);
 });
