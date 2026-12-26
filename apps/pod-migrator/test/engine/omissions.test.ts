@@ -7,6 +7,43 @@ import { acl, grant, pods, policy, resolve } from "./helpers.js";
 it.each([
   true,
   false,
+])("checks an earlier match with no destination ETag at execution (present at review %s)", async (tagAtReview) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`;
+  source.store(from, "same");
+  target.store(to, "same");
+  source.store(`${source.root}b`, "other");
+  const sides = { source: source.side(), target: target.side() };
+  const http = sides.target.http;
+  let showTag = tagAtReview;
+  sides.target.http = {
+    ...http,
+    head: async (url, init) => {
+      const response = await http.head(url, init);
+      if (url === to && !showTag) response.headers.delete("etag");
+      return response;
+    },
+  };
+  const plan = await planMigration(sides);
+  expect(plan.resources.find((r) => r.sourceUrl === from)?.already).toBe(true);
+  const executable = finalizePlan(plan, resolve(plan));
+  showTag = false;
+  const before = target.requests.length;
+  const result = await executeMigration(executable, sides);
+  expect(result).toMatchObject({ verified: true, copied: [`${target.root}b`], failed: [] });
+  expect(result.skipped).toContainEqual({
+    url: from,
+    reason: tagAtReview ? reasons.targetChanged : reasons.already,
+  });
+  const after = target.requests.slice(before).filter((r) => r.url === to);
+  expect(after.every((r) => r.method === "HEAD" || r.method === "GET")).toBe(true);
+  expect(after.filter((r) => r.method === "GET")).toHaveLength(tagAtReview ? 0 : 1);
+});
+
+it.each([
+  true,
+  false,
 ])("does not even change the rules of a competing file before locking (ETags %s)", async (tags) => {
   const { source, target } = await pods("acp", "wac");
   target.writeEtags = tags;

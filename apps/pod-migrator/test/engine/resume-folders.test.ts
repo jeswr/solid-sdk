@@ -21,6 +21,65 @@ import { RdfNode } from "./rdf-node.js";
 const folders = ["public/", "one/"] as const;
 
 it.each([
+  false,
+  true,
+])("distinguishes an empty file from its placeholder after closing during upload (delivered %s)", async (delivered) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}empty`,
+    to = `${target.root}empty`;
+  source.store(from, "", "text/plain");
+  source.setAcl(from, await acl(source, from, policy(grant())));
+  const previous = new Map<string, MoveRow>();
+  const stop = new AbortController();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous,
+      put: async (row: MoveRow) => {
+        previous.set(row.sourceUrl, row);
+        if (!delivered && row.stage === "copying") stop.abort();
+      },
+    },
+  };
+  target.afterWrite = (url) => {
+    if (delivered && url === to && previous.get(from)?.stage === "copying") {
+      stop.abort();
+      stop.signal.throwIfAborted();
+    }
+  };
+  const first = await planMigration(sides);
+  const stopped = await executeMigration(finalizePlan(first, resolve(first)), {
+    ...sides,
+    signal: stop.signal,
+  });
+  expect(stopped.cancelled).toBe(true);
+  expect(previous.get(from)?.stage).toBe("copying");
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(await target.permissions(to)).toEqual(new Set());
+  target.afterWrite = undefined;
+  const before = target.requests.length;
+  const next = await planMigration(sides);
+  const match = next.resources.find((r) => r.sourceUrl === from);
+  expect(Boolean(match?.already)).toBe(delivered);
+  if (!delivered)
+    expect(
+      next.report.find((item) => item.resourceUrl === from && item.kind === "target-exists")
+        ?.recommended,
+    ).toBe("overwrite");
+  const result = await executeMigration(finalizePlan(next, resolve(next)), sides);
+  expect(result).toMatchObject({ verified: true, failed: [], copied: delivered ? [] : [to] });
+  expect(
+    target.requests.slice(before).filter((r) => r.method === "PUT" && r.url === to),
+  ).toHaveLength(delivered ? 0 : 1);
+  expect(target.data.get(to)?.type).toBe("text/plain");
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+  expect(previous.get(from)?.stage).toBe("verified");
+});
+
+it.each([
   "folder",
   "file",
   "empty file",
