@@ -14,7 +14,7 @@ Months before, Sam and Nadia had each authorized a personal agent to collect pay
 
 The paperwork arrived in the worst week of their year. Both parents had taken extra shifts at the hospital, so they left the purchase, mortgage included, to their agents. All week, Sam's agent came back only for missing information or a further approval. On Thursday, the family played Ivy's card game at the kitchen table, and Sam did not once think about the mortgage.
 
-When the final terms arrived, Sam and Nadia read them with their agents' account of the work: records from the hospital payroll office and both banks, and an application through the chosen lender's agent. The terms met all four limits, so they told their agents to accept.
+When the final terms arrived, Sam and Nadia read them with their agents' account of the work: records from the hospital payroll office and their two banks, and an application through the chosen lender's agent. The terms met all four limits, so they told their agents to accept.
 
 This story is invented. Today, the agents' word alone would leave the lender with three questions: whether Sam and Nadia had authorized the application, whether the bank records were genuine, and whether an acceptance would bind anyone.
 
