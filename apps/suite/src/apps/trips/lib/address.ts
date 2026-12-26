@@ -1,7 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** Where in Trips someone is, as the page's own address: `/trips?trip=…` or `/trips?view=past`. */
 import { safeHttpIri } from "@jeswr/rdf-serialize";
-import type { Trip } from "@jeswr/solid-trips";
+import { isTripsDocument, type Trip } from "@jeswr/solid-trips";
 
 export const views = ["upcoming", "past", "archive"] as const;
 export type TripsView = (typeof views)[number];
@@ -19,7 +20,11 @@ export const viewHref = (view: TripsView) =>
   view === "upcoming" ? "/trips" : `/trips?${new URLSearchParams({ view })}`;
 /** Whether an address has the layout Trips gives a trip: a file directly in `trips/`. */
 export function isTripAddress(url: string): boolean {
-  return safeHttpIri(url) === url && /^[^?#]+\/trips\/[^/?#]+$/.test(url);
+  return (
+    safeHttpIri(url) === url &&
+    /^[^?#]+\/trips\/[^/?#]+$/.test(url) &&
+    isTripsDocument(new URL(".", url).href, url)
+  );
 }
 /** The trip in someone else's pod that an address names, if it names one. */
 export function othersTrip(param: string | null | undefined, storageUrl: string) {

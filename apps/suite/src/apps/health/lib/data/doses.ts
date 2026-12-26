@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { DataFactory } from "n3";
 import { mapConcurrent } from "@/lib/parallel";
@@ -97,8 +98,21 @@ export async function logDoses(
       return changed;
     });
 }
+export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
+  a.statement === b.statement &&
+  a.outcome === b.outcome &&
+  a.at.getTime() === b.at.getTime() &&
+  a.scheduledAt?.getTime() === b.scheduledAt?.getTime();
+
 export async function removeDose(store: HealthStore, dose: DoseRecord): Promise<void> {
-  await change(store, dose.iri.split("#")[0] as string, (document) => dropDose(document, dose.iri));
+  await change(store, dose.iri.split("#")[0] as string, (document) => {
+    // An optimistic tap may have been saved under an existing address. Check
+    // the answer again at each attempt so Undo never removes a later decision.
+    const match = doses(document).find((other) => other.iri === dose.iri || sameDose(other, dose));
+    if (!match) return false;
+    if (!sameAnswer(match, dose)) throw new HealthIoError(412, "undo dose");
+    return dropDose(document, match.iri);
+  });
 }
 /**
  * Deletes a record and, for a medication, every dose logged for it. The doses go first, so a
@@ -235,19 +249,45 @@ export function doseHistory(
   });
   return [...due, ...others].sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime());
 }
+function inOrder(
+  records: readonly ClinicalRecord[],
+  logged: readonly DoseRecord[],
+  now: Date,
+  start: Date,
+): ScheduledDose[] {
+  const end = shift(now, 1);
+  return records
+    .flatMap((record) => scheduledDoses(record, logged, start, end, now))
+    .sort(
+      (a, b) =>
+        a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
+        a.record.name.localeCompare(b.record.name),
+    );
+}
 /** Every scheduled dose of the reader's day, in the order they fall due. */
 export function dosesToday(
   records: readonly ClinicalRecord[],
   logged: readonly DoseRecord[],
   now: Date,
 ): ScheduledDose[] {
-  return records
-    .flatMap((record) => scheduledDoses(record, logged, shift(now, 0), shift(now, 1), now))
-    .sort(
-      (a, b) =>
-        a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
-        a.record.name.localeCompare(b.record.name),
-    );
+  return inOrder(records, logged, now, shift(now, 0));
+}
+/** At midnight, keep unanswered doses from yesterday for up to 24 hours. The row just
+ * answered can stay in place as an Undo button until the person leaves the summary. */
+export function summaryDoses(
+  records: readonly ClinicalRecord[],
+  logged: readonly DoseRecord[],
+  now: Date,
+  receipt?: { statement: string; time: number },
+): ScheduledDose[] {
+  const today = shift(now, 0);
+  const cutoff = now.getTime() - 86_400_000;
+  return inOrder(records, logged, now, shift(now, -1)).filter(
+    ({ record, scheduledAt, dose }) =>
+      scheduledAt >= today ||
+      (scheduledAt.getTime() > cutoff &&
+        (!dose || (receipt?.statement === record.iri && receipt.time === scheduledAt.getTime()))),
+  );
 }
 export interface Adherence {
   taken: number;

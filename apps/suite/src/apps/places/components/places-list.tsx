@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -76,7 +77,8 @@ function FilterRow({
   filter,
   lists,
   change,
-}: Pick<ViewProps, "query" | "search" | "filter" | "lists"> & {
+  historyMissing,
+}: Pick<ViewProps, "query" | "search" | "filter" | "lists" | "historyMissing"> & {
   change: (next: Partial<PlacesFilter>) => void;
 }) {
   return (
@@ -99,19 +101,21 @@ function FilterRow({
         label="Filter by category"
         any="All categories"
       />
-      <Select
-        value={filter.visited}
-        onValueChange={(visited) => change({ visited: visited as PlacesFilter["visited"] })}
-      >
-        <SelectTrigger aria-label="Filter by visits">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">Visited or not</SelectItem>
-          <SelectItem value="never">Not visited yet</SelectItem>
-          <SelectItem value="been">Visited</SelectItem>
-        </SelectContent>
-      </Select>
+      {!historyMissing && (
+        <Select
+          value={filter.visited}
+          onValueChange={(visited) => change({ visited: visited as PlacesFilter["visited"] })}
+        >
+          <SelectTrigger aria-label="Filter by visits">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Visited or not</SelectItem>
+            <SelectItem value="never">Not visited yet</SelectItem>
+            <SelectItem value="been">Visited</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
     </div>
   );
 }
@@ -125,7 +129,11 @@ function Count({
   renameList,
   deleteList,
   sortable = false,
-}: Pick<ViewProps, "filter" | "setFilter" | "lists" | "offline" | "renameList" | "deleteList"> & {
+  historyMissing,
+}: Pick<
+  ViewProps,
+  "filter" | "setFilter" | "lists" | "offline" | "renameList" | "deleteList" | "historyMissing"
+> & {
   count: number;
   sortable?: boolean;
 }) {
@@ -160,8 +168,8 @@ function Count({
           </SelectTrigger>
           <SelectContent align="end">
             <SelectItem value="name">By name</SelectItem>
-            <SelectItem value="visits">Most visited</SelectItem>
-            <SelectItem value="recent">Recently visited</SelectItem>
+            {!historyMissing && <SelectItem value="visits">Most visited</SelectItem>}
+            {!historyMissing && <SelectItem value="recent">Recently visited</SelectItem>}
             <SelectItem value="added">Recently added</SelectItem>
           </SelectContent>
         </Select>
@@ -173,8 +181,10 @@ function Rows({
   rows,
   selected,
   select,
+  historyMissing,
 }: {
   rows: readonly Row[];
+  historyMissing: boolean | undefined;
   selected: string | undefined;
   select: (url: string) => void;
 }) {
@@ -208,7 +218,9 @@ function Rows({
             <p>{data.address ?? "No address"}</p>
           </div>
           <p className="pl-row-visits">
-            {visits ? plural(visits, "visit") : "Not visited"}
+            {url.startsWith("urn:uuid:")
+              ? "On this device"
+              : !historyMissing && (visits ? plural(visits, "visit") : "Not visited")}
             {last && <span>{shortDate(last)}</span>}
           </p>
         </li>
@@ -234,6 +246,8 @@ interface ViewProps {
   newPlace: (start?: { query?: string; position?: Position }) => void;
   showImport: () => void;
   offline: boolean;
+  canWait?: boolean;
+  historyMissing?: boolean;
 }
 function Empty({
   snapshot,
@@ -242,7 +256,11 @@ function Empty({
   newPlace,
   showImport,
   offline,
-}: Pick<ViewProps, "snapshot" | "query" | "clear" | "newPlace" | "showImport" | "offline">) {
+  canWait,
+}: Pick<
+  ViewProps,
+  "snapshot" | "query" | "clear" | "newPlace" | "showImport" | "offline" | "canWait"
+>) {
   if (snapshot.places.length) {
     const words = query.length > 40 ? `${query.slice(0, 40)}…` : query;
     const elsewhere = !!query && !offline && !isNativeApp();
@@ -279,7 +297,7 @@ function Empty({
       title="No places yet"
       body="Save the places you like, or import your history from Google Maps."
       primaryAction={
-        <Button disabled={offline} onClick={() => newPlace()}>
+        <Button disabled={offline && !canWait} onClick={() => newPlace()}>
           New place
         </Button>
       }
@@ -305,7 +323,12 @@ export function PlacesList(props: ViewProps) {
       <FilterRow {...props} change={(next) => setFilter({ ...filter, ...next })} />
       <Count {...props} count={rows.length} sortable />
       {rows.length ? (
-        <Rows rows={rows} selected={selected} select={select} />
+        <Rows
+          rows={rows}
+          selected={selected}
+          select={select}
+          historyMissing={props.historyMissing}
+        />
       ) : (
         <Empty {...props} />
       )}
@@ -379,7 +402,11 @@ export function MapView(props: ViewProps & { webId: string }) {
                       ? formatPosition(pin)
                       : `You are here, within ${distance(Math.max(1, pin.accuracy))}`}
                   </p>
-                  <Button size="sm" disabled={offline} onClick={() => newPlace({ position: pin })}>
+                  <Button
+                    size="sm"
+                    disabled={offline && !props.canWait}
+                    onClick={() => newPlace({ position: pin })}
+                  >
                     <MapPinPlus size={16} aria-hidden="true" />
                     New place here
                   </Button>
@@ -397,7 +424,12 @@ export function MapView(props: ViewProps & { webId: string }) {
             <div className="pl-map-list">
               <Count {...props} count={rows.length} />
               {rows.length ? (
-                <Rows rows={rows} selected={selected} select={select} />
+                <Rows
+                  rows={rows}
+                  selected={selected}
+                  select={select}
+                  historyMissing={props.historyMissing}
+                />
               ) : (
                 <Empty {...props} />
               )}

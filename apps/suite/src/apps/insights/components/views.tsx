@@ -1,10 +1,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   calendarDay,
   dailySeries,
-  insights,
   laggedCorrelation,
   mean,
   robustSummary,
@@ -44,8 +44,9 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatDay, formatDays } from "@/lib/dates";
+import { dateLocale, formatDay, formatDays } from "@/lib/dates";
 import { AppHeading } from "@/shell/app-frame";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { APPS } from "../lib/apps";
 import { drawn, inSentence, type Metric, metric } from "../lib/metrics";
 import {
@@ -61,9 +62,11 @@ import {
   pairVerdict,
   pickedPair,
   sameEveryWeekday,
+  steadyFindings,
   weekDays,
   weeksBack,
 } from "../lib/presentation";
+import type { Measure } from "../lib/sources";
 import { useInsights } from "../state/insights-context";
 import { BarChart, chartDay, DayBars, LineChart, ScatterChart, Sparkline } from "./charts";
 import { ChosenDay, GoesWith, NothingYet, OneIsNotEnough, Starters } from "./parts";
@@ -83,12 +86,95 @@ const iconOf = (id: string) => ICONS[id] ?? (id.startsWith("money.") ? Wallet : 
 const anchor = (id: string) => id.replace(/[^a-z0-9]+/giu, "-");
 const trendLink = (id: string) => `/insights/trends#${anchor(id)}`;
 
+/** An earlier week is a range of civil dates, even after midnight or a reload. */
+function weekLink(id: string, back: number, from: string, lastDay: string | undefined) {
+  if (!back || !lastDay) return trendLink(id);
+  // The oldest week may have only two days. A tile never asks for extra history.
+  const period = PERIODS.find((days) => days >= Math.min(150, 7 * (back + 1)));
+  const query = new URLSearchParams({
+    period: String(period),
+    [id]: lastDay,
+    [`${id}.week`]: from,
+  });
+  return `/insights/trends?${query}#${anchor(id)}`;
+}
+
+/** Even one mood is worth showing when it's the day the person asked about. */
+function SelectedWeek({
+  from,
+  selected,
+  values,
+  format,
+}: {
+  from: string | undefined;
+  selected: string | undefined;
+  values: ReadonlyMap<string, number>;
+  format: (value: number) => string;
+}) {
+  if (!from || !/^\d{4}-\d\d-\d\d$/.test(from)) return null;
+  const start = Date.parse(`${from}T00:00:00Z`);
+  if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== from) return null;
+  const days = Array.from({ length: 7 }, (_, i) => shiftDay(from, i));
+  if (!days.some((day) => values.has(day))) return null;
+  const short = new Intl.DateTimeFormat(dateLocale(), {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+  return (
+    <section className="ins-picked-week" aria-label="Week from Overview">
+      <h3>{formatDays(from, shiftDay(from, 6))}</h3>
+      <dl>
+        {days.map((day) => {
+          const value = values.get(day);
+          return (
+            <div key={day}>
+              <dt>
+                <time dateTime={day} aria-current={selected === day ? "date" : undefined}>
+                  {short.format(new Date(day))}
+                </time>
+              </dt>
+              <dd>{value === undefined ? "No record" : format(value)}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
+/** Health stores today's target. Earlier weeks are compared with that same current goal. */
+function Goal({ s, days }: { s: Measure; days: readonly { value: number | null }[] }) {
+  const goal = s.goal;
+  if (!goal) return null;
+  const recorded = days.filter((p) => p.value !== null);
+  if (!recorded.length) return null;
+  const sleep = s.id === "health.sleep";
+  const unit = sleep ? "night" : "day";
+  const count = recorded.length;
+  const met = recorded.filter((p) => Number(p.value) >= goal).length;
+  const target = sleep ? metric(s).format(goal) : `${goal.toLocaleString(dateLocale())} steps`;
+  return (
+    <div className="ins-goal">
+      <p>Current goal of {target}</p>
+      <p className="ins-muted">
+        Met on {met} of {count} recorded {unit}
+        {count === 1 ? "" : "s"}
+      </p>
+      <span aria-hidden="true">
+        <span style={{ width: `${(met / count) * 100}%` }} />
+      </span>
+    </div>
+  );
+}
+
 export function Overview() {
   const { sources, timeZone, now } = useInsights();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
   const findings = useMemo(
     () =>
-      insights(series, { timeZone, limit: 6 }).flatMap((finding) => {
+      steadyFindings(series, timeZone, 6).flatMap((finding) => {
         const told = describeFinding(finding, series);
         return told ? [{ finding, ...told }] : [];
       }),
@@ -104,12 +190,11 @@ export function Overview() {
     () =>
       series.flatMap((s) => {
         const told = lastSevenDays(s, now, timeZone, back);
-        const { to } = weekDays(now, timeZone, back);
-        const spark = dailySeries(s.points, timeZone, s.aggregation)
-          .filter((p) => p.day <= to)
-          .slice(-30)
-          .map((p) => p.value as number);
-        return told.value === null ? [] : [{ s, ...told, value: told.value, spark }];
+        const { from, to } = weekDays(now, timeZone, back);
+        const daily = dailySeries(s.points, timeZone, s.aggregation).filter((p) => p.day <= to);
+        const recorded = daily.filter((p) => p.day >= from);
+        const spark = daily.slice(-30).map((p) => p.value as number);
+        return told.value === null ? [] : [{ s, ...told, value: told.value, spark, recorded }];
       }),
     [series, now, timeZone, back],
   );
@@ -117,7 +202,7 @@ export function Overview() {
     () => series.flatMap((s) => notices(s, now, timeZone, series.length)),
     [series, now, timeZone],
   );
-  const inUse = sources.filter((source) => source.status === "found");
+  const inUse = sources.filter((source) => source.status === "found" && source.days > 0);
   return (
     <>
       <AppHeading>Overview</AppHeading>
@@ -180,14 +265,16 @@ export function Overview() {
               </p>
             ) : (
               <ul className="ins-tiles">
-                {recent.map(({ s, value, delta, days, spark }) => {
+                {recent.map(({ s, value, delta, days, spark, recorded }) => {
                   const Icon = iconOf(s.id);
                   const { total, format, daily } = metric(s);
                   return (
                     <li key={s.id}>
                       <h3>
                         <Icon size={16} aria-hidden="true" />
-                        <Link href={trendLink(s.id)}>{s.label}</Link>
+                        <Link href={weekLink(s.id, back, week.from, recorded.at(-1)?.day)}>
+                          {s.label}
+                        </Link>
                       </h3>
                       <p className="ins-value">
                         {format(value)}
@@ -195,9 +282,12 @@ export function Overview() {
                       </p>
                       <p className="ins-muted">
                         {delta === null
-                          ? "No week before to compare with"
-                          : `${changeText(s, delta)}${!total && days < 7 ? `, from ${days} ${days === 1 ? "day" : "days"}` : ""}`}
+                          ? days < 7
+                            ? `From ${daysOf(days)}`
+                            : "No week before to compare with"
+                          : `${changeText(s, delta)}${days < 7 ? `, from ${daysOf(days)}` : ""}`}
                       </p>
+                      <Goal s={s} days={recorded} />
                       {spark.length > 6 && (
                         <Sparkline
                           values={spark}
@@ -378,10 +468,7 @@ export function Explore() {
   const { sources, timeZone, now } = useInsights();
   const asked = useSearchParams();
   const series = useMemo(() => availableSeries(sources, now, timeZone), [sources, now, timeZone]);
-  const findings = useMemo(
-    () => insights(series, { timeZone, limit: Number.POSITIVE_INFINITY }),
-    [series, timeZone],
-  );
+  const findings = useMemo(() => steadyFindings(series, timeZone), [series, timeZone]);
   const [xId, setX] = useState(asked?.get("x") ?? "health.steps");
   /** Asked about one thing only, it opens with what goes with that most. */
   const [strongest] = useState(() => {
@@ -532,8 +619,9 @@ export function Explore() {
               </dl>
               <p className="ins-muted">
                 Both run from -1 to 1, and 0 is no link. Two things that each rise or fall over the
-                months can look linked without being so. Overview leaves those out, and any link
-                weak enough to be chance among everything it compares.
+                months can look linked without being so, and so can two that were both unusual for a
+                few days. Overview leaves those out, and any link weak enough to be chance among
+                everything it compares.
               </p>
             </details>
           </article>
@@ -555,7 +643,8 @@ export function Explore() {
 }
 /** Fewer days than this make a line and seven bars say more than is known. */
 const ENOUGH_TO_DRAW = 10;
-const PERIODS = [30, 90, 150] as const;
+const PERIODS = [30, 90, 150, 365] as const;
+const PERIOD_NAME = { 30: "30 days", 90: "3 months", 150: "5 months", 365: "1 year" };
 /** The middle day, or for what is counted the average, since most days may have none. */
 function typical(series: Series, values: readonly number[]) {
   const { total } = metric(series);
@@ -566,17 +655,35 @@ function typical(series: Series, values: readonly number[]) {
   };
 }
 const daysOf = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+/** Keep thin samples visible even with the chart's table closed. */
+function weekdayCounts(days: readonly { n: number; label: string }[]) {
+  const count = days[0]?.n;
+  if (count && days.every((day) => day.n === count))
+    return count === 1 ? "Only one day per bar." : `Each bar averages ${daysOf(count)}.`;
+  const samples = days.map(({ n, label }) => `${n} ${label}${n === 1 ? "" : "s"}`);
+  return `Based on ${new Intl.ListFormat("en").format(samples)}.`;
+}
 /** "from 30 days", or for what is counted how many it is spread over and how many had any. */
 function daysBehind({ some }: Metric, recorded: number, over: number): string {
   if (!some) return `, from ${daysOf(recorded)}`;
   return ` over ${daysOf(over)}${recorded < over ? `, with ${some} on ${recorded || "none"}` : ""}`;
 }
 export function Trends() {
-  const { sources, timeZone, now } = useInsights();
+  const { sources: recent, timeZone, now, year, store, refreshing, stale } = useInsights();
+  const online = useConnectionState() === "online";
   const asked = useSearchParams();
   const [period, setPeriod] = useState<number>(
     PERIODS.find((days) => days === Number(asked?.get("period"))) ?? 90,
   );
+  const longer = period === 365;
+  useEffect(() => {
+    if (!longer) return;
+    void store.setYear(true);
+    return () => void store.setYear(false);
+  }, [longer, store]);
+  const sources = longer && year ? year : recent;
+  const today = calendarDay(now, timeZone);
+  const waiting = longer && !year;
   /** The day chosen on each chart, by what it shows. In the address each has its own name too. */
   const [chosen, setChosen] = useState<Record<string, string>>(() => {
     const { period: _, ...days } = Object.fromEntries(asked ?? []);
@@ -592,6 +699,7 @@ export function Trends() {
       return {
         s,
         byDay: new Map(all.map((p) => [p.day, p.value as number])),
+        samples: daily,
         ...typical(
           s,
           daily.map((p) => p.value as number),
@@ -608,7 +716,7 @@ export function Trends() {
     <>
       <div className="ins-title-row">
         <AppHeading>Trends</AppHeading>
-        {series.length > 0 && (
+        {(series.length > 0 || sources.some((s) => s.status === "empty")) && (
           <fieldset className="ins-periods">
             <legend className="ins-sr">Period</legend>
             {PERIODS.map((days) => (
@@ -622,13 +730,24 @@ export function Trends() {
                     keep({ period: String(days), ...chosen });
                   }}
                 />
-                <span>{days === 150 ? "5 months" : days === 90 ? "3 months" : "30 days"}</span>
+                <span>{PERIOD_NAME[days]}</span>
               </label>
             ))}
           </fieldset>
         )}
       </div>
-      {series.length > 3 && (
+      {longer && (
+        <p className="ins-muted" role="status">
+          {year
+            ? `Last 365 days, ${formatDays(shiftDay(today, -365), shiftDay(today, -1))}.`
+            : !online
+              ? "A year isn’t saved here. Choose a shorter period or reconnect."
+              : !refreshing && stale
+                ? "A year isn’t available yet. Choose a shorter period or try again."
+                : "Reading a year from the apps you’ve turned on…"}
+        </p>
+      )}
+      {!waiting && series.length > 3 && (
         <nav aria-label="Jump to">
           <ul className="ins-jump">
             {series.map((s) => (
@@ -639,10 +758,10 @@ export function Trends() {
           </ul>
         </nav>
       )}
-      {!series.length ? (
+      {waiting ? null : !series.length ? (
         <NothingYet sources={sources} />
       ) : (
-        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut }) => {
+        trends.map(({ s, byDay, usual, recorded, over, rolling, weekdays, standsOut, samples }) => {
           const told = metric(s);
           const { format, daily, total } = told;
           const draw = drawn(s);
@@ -672,6 +791,13 @@ export function Trends() {
                     : `${total ? "On average" : "Usually"} ${format(usual)}${daily}${daysBehind(told, recorded, over)}${recorded < ENOUGH_TO_DRAW ? ". Too few to draw yet" : ""}`}
                 </p>
               </div>
+              <Goal s={s} days={samples} />
+              <SelectedWeek
+                from={chosen[`${s.id}.week`]}
+                selected={chosenDay}
+                values={byDay}
+                format={format}
+              />
               {recorded >= ENOUGH_TO_DRAW && (
                 <div className="ins-trend-charts" data-wide={same ? "" : undefined}>
                   <div>
@@ -721,6 +847,8 @@ export function Trends() {
                   ) : (
                     <BarChart
                       title={`${s.label} by weekday`}
+                      description={weekdayCounts(weekdays)}
+                      roundDomain
                       height={220}
                       data={weekdays.map((b) => ({
                         id: b.id,
@@ -751,56 +879,99 @@ export function Trends() {
   );
 }
 export function Sources() {
-  const { sources, refreshing, setOn } = useInsights();
+  const { sources: recent, year, refreshing, setOn, temporaryChoices } = useInsights();
+  // A measure seen only in the longer read still needs a switch here.
+  const sources = year ?? recent;
   return (
     <>
       <AppHeading>Sources</AppHeading>
       <p className="ins-muted">
-        Insights reads the last five months from these apps. A day without steps, sleep or another
-        reading is left out, not counted as zero. For spending, plays, tasks and events it counts as
-        none. From Journal it reads only the mood you picked. Turn an app off and Insights stops
-        reading it on this device.
+        {year
+          ? "A year was read for Trends. Overview and Compare use the last five months."
+          : "Insights reads the last five months, or a year when you choose it in Trends."}{" "}
+        A day without a reading is left out. For spending, plays, tasks and events it counts as
+        none. Insights uses only your mood from Journal.
       </p>
+      <p className="ins-muted">
+        Turn an app off to stop Insights reading it on this device. Hide a measure to leave it out
+        of charts, comparisons and the numbers kept offline.
+      </p>
+      {temporaryChoices && (
+        <p className="ins-notice" role="status">
+          This browser can keep your choices only while Insights is open.
+        </p>
+      )}
       <ul className="ins-sources">
-        {sources.map((source) => (
-          <li key={source.id}>
-            <h2>
-              {APPS[source.id] ? (
-                <Link href={APPS[source.id]?.href as string}>{source.label}</Link>
-              ) : (
-                source.label
-              )}
-            </h2>
-            <Switch
-              checked={source.status !== "off"}
-              onCheckedChange={(on) => setOn(source.id, on)}
-              aria-label={`Read ${source.label}`}
-            />
-            <p>
-              {source.status === "found"
-                ? new Intl.ListFormat().format(
-                    source.series.filter((s) => s.points.length > 0).map((s) => s.label),
-                  )
-                : source.status === "off"
-                  ? "Off. Insights doesn't read it"
-                  : source.status === "unread"
-                    ? refreshing
+        {sources.map((source) => {
+          const measures = source.series.filter((s) => s.points.length > 0 || s.suppressed);
+          const shown = measures.filter((s) => !s.suppressed).map((s) => s.label);
+          const missing = measures.filter((s) => s.suppressed === "unread").map((s) => s.label);
+          return (
+            <li key={source.id}>
+              <h2>
+                {APPS[source.id] ? (
+                  <Link href={APPS[source.id]?.href as string}>{source.label}</Link>
+                ) : (
+                  source.label
+                )}
+              </h2>
+              <Switch
+                checked={source.status !== "off"}
+                onCheckedChange={(on) => setOn(source.id, on)}
+                aria-label={`Read ${source.label}`}
+              />
+              <p>
+                {source.status === "found"
+                  ? shown.length
+                    ? new Intl.ListFormat().format(shown)
+                    : !missing.length && "All measures hidden"
+                  : source.status === "off"
+                    ? "Off. Insights doesn't read it"
+                    : source.status === "unread"
+                      ? refreshing
+                        ? "Reading…"
+                        : "Not read yet. Refresh when you're online"
+                      : source.status === "error"
+                        ? source.message
+                        : "Nothing recorded yet. "}
+                {source.status === "empty" && APPS[source.id] && (
+                  <Link href={APPS[source.id]?.start as string}>{APPS[source.id]?.task}</Link>
+                )}
+                {missing.length > 0 && (
+                  <span role="status">
+                    {" "}
+                    {refreshing
                       ? "Reading…"
-                      : "Not read yet. Refresh when you're online"
-                    : source.status === "error"
-                      ? source.message
-                      : "Nothing recorded yet. "}
-              {source.status === "empty" && APPS[source.id] && (
-                <Link href={APPS[source.id]?.start as string}>{APPS[source.id]?.task}</Link>
+                      : `Refresh when you're online to show ${new Intl.ListFormat().format(missing)}.`}
+                  </span>
+                )}
+              </p>
+              <p className="ins-muted">
+                {source.days > 0 && `${source.days} ${source.days === 1 ? "day" : "days"}`}
+                {source.days > 0 &&
+                  !!source.droppedPoints &&
+                  `, ${source.droppedPoints} unreadable ${source.droppedPoints === 1 ? "record" : "records"} left out`}
+              </p>
+              {measures.length > 0 && (
+                <details className="ins-measures">
+                  <summary>Choose {source.label} measures</summary>
+                  <div>
+                    {measures.map((s) => (
+                      <Label key={s.id}>
+                        <Switch
+                          checked={s.suppressed !== "hidden"}
+                          onCheckedChange={(on) => setOn(s.id, on)}
+                          aria-label={`Show ${s.label}`}
+                        />
+                        {s.label}
+                      </Label>
+                    ))}
+                  </div>
+                </details>
               )}
-            </p>
-            <p className="ins-muted">
-              {source.status === "found" && `${source.days} ${source.days === 1 ? "day" : "days"}`}
-              {!!source.droppedPoints &&
-                `, ${source.droppedPoints} unreadable ${source.droppedPoints === 1 ? "record" : "records"} left out`}
-            </p>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </>
   );

@@ -72,6 +72,8 @@ export interface SharingAdapter {
   /** An adapter may narrow roles further, e.g. a document without a comments resource. */
   supportsCommenter?: boolean;
   supportsGeneralCommenter?: boolean;
+  /** AUTHORED-BY Claude Opus 5.6: false when only named people may edit, never the link. */
+  supportsGeneralEditor?: boolean;
 }
 export interface ShareWriteOptions {
   /** Refuse unless the resulting policy is a subset of the snapshot used for this write. */

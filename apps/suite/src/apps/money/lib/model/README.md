@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Money model integration (MON-00)
 
@@ -76,3 +77,18 @@ Patches compare the edited envelopes with their displayed values, retain other a
 and use strong ETags/create preconditions. On 412 only an already fulfilled intent succeeds;
 other changes are surfaced without overwriting them. Copying a month requires a target whose
 assignments are absent or all zero; any concurrent nonzero assignment still prevents copying.
+
+## Category targets
+
+`money/budgets/targets.ttl` holds one `fin:Budget` at `#targets`. Each `schema:hasPart`
+link names a target in this document. A target uses the same `schema:about` category
+and `fin:hasMonetaryAmount` as an assignment. Each category and currency has at most
+one target. `schema:temporalCoverage` is a start month and deadline, for example
+`2026-11/2027-01-31` (a deadline month is also accepted), or `2026-11/..` with
+`schema:repeatFrequency` set to `P1M` or `P1Y`.
+
+The monthly history loader skips this file. Only current spending categories show
+targets. Merging a category leaves its target alone so Undo can reveal it again.
+Removing a target clears its membership, target fields and unshared amount, preserving
+other records, metadata and all budget assignments. Saving uses the same owner check
+and conditional writes as other budget files.

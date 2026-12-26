@@ -1,19 +1,36 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The trips last read from the pod, kept on this device so that they can be read with no
- * connection. They are only ever shown, never written back: every change needs the pod.
+ * connection. Pending edits are kept separately, so clearing this copy leaves them intact.
  */
-import type { TripSnapshot, TripsStore } from "@jeswr/solid-trips";
+import {
+  isTripsDocument,
+  NOBODY,
+  type Readers,
+  type TripSnapshot,
+  type TripsStore,
+} from "@jeswr/solid-trips";
+import { SAVED_TRIPS_PREFIX } from "./offline-key";
 
-/** `trips:saved:<webId>\0<storage>`, which signing out and "Clear saved copies" remove. */
-export const SAVED_TRIPS_PREFIX = "trips:saved:";
 /** More text than this is not kept: a browser gives a site about 5 MB for everything. */
 export const MAX_SAVED = 1024 * 1024;
 export const savedTripsKey = (webId: string, storageUrl: string) =>
   `${SAVED_TRIPS_PREFIX}${webId}\u0000${storageUrl}`;
 
+export type SeenReaders = Record<string, Readers>;
+/** The audience when these records were shown. Unknown permissions never imply consent. */
+export function seenReaders(
+  { trips, reservations }: TripSnapshot,
+  store: Pick<TripsStore, "readers">,
+): SeenReaders {
+  return Object.fromEntries(
+    [...trips, ...reservations].map(({ id }) => [id, store.readers(id) ?? NOBODY]),
+  );
+}
 export interface SavedTrips {
   snapshot: TripSnapshot;
+  readers?: SeenReaders;
   /** When they were read, in milliseconds. */
   at: number;
 }
@@ -27,10 +44,16 @@ export function forgetTrips(storage: Store, key: string): void {
   }
 }
 /** Replaces the copy. A read that missed something never replaces one that didn't. */
-export function keepTrips(storage: Store, key: string, snapshot: TripSnapshot, at: number): void {
-  if (snapshot.incomplete || snapshot.outdated) return;
+export function keepTrips(
+  storage: Store,
+  key: string,
+  snapshot: TripSnapshot,
+  at: number,
+  readers?: SeenReaders,
+): void {
+  if (snapshot.incomplete || snapshot.outdated || snapshot.notice?.skipped) return;
   const { trips, reservations } = snapshot;
-  const text = JSON.stringify({ at, trips, reservations });
+  const text = JSON.stringify({ at, trips, reservations, readers });
   try {
     if (text.length > MAX_SAVED) throw new RangeError("Too long to keep");
     storage().setItem(key, text);
@@ -43,11 +66,12 @@ const texts = (value: unknown, fields: readonly string[]) =>
   !!value && fields.every((field) => typeof (value as Record<string, unknown>)[field] === "string");
 export function recallTrips(storage: Store, key: string): SavedTrips | undefined {
   try {
-    const { at, trips, reservations } = JSON.parse(storage().getItem(key) ?? "null") ?? {};
+    const { at, trips, reservations, readers } = JSON.parse(storage().getItem(key) ?? "null") ?? {};
     if (typeof at !== "number" || !Array.isArray(trips) || !Array.isArray(reservations))
       return undefined;
     return {
       at,
+      ...(readers && { readers }),
       snapshot: {
         trips: trips.filter(
           (trip) =>
@@ -80,7 +104,7 @@ export function savedStore(storageUrl: string): TripsStore {
   // Written out in full, so that a member added to the store has to be answered here too.
   return {
     base,
-    owns: ({ id }) => id.startsWith(own),
+    owns: ({ id }) => id.endsWith("#it") && isTripsDocument(own, id.slice(0, -3)),
     // Who can open them can't be looked up now.
     readers: () => undefined,
     look: async () => {},
@@ -97,7 +121,16 @@ export function savedStore(storageUrl: string): TripsStore {
     deleteReservation: refuse,
     deleteTrip: refuse,
     bookingsInUse: refuse,
+    bookingLinks: refuse,
     sharedElsewhere: refuse,
+    prepareBookingShare: refuse,
     retryRegistration: refuse,
+    ownsTicket: (url) => {
+      const folder = new URL("tickets/", base).href;
+      return isTripsDocument(folder, url);
+    },
+    addTicket: refuse,
+    readTicket: refuse,
+    removeUnusedTickets: refuse,
   };
 }

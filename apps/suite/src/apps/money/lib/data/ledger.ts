@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 
@@ -140,7 +141,11 @@ export function matchesFilters(
 ) {
   if (filters.category) {
     const { category } = filters;
-    if (category === "uncategorised" && (row.debitAccount || row.creditAccount)) return false;
+    if (
+      (category === "uncategorised" || category === "unassigned") &&
+      (row.debitAccount || row.creditAccount)
+    )
+      return false;
     if (!portionsOf(row).some((part) => isIn(part.category, category, categories))) return false;
   }
   const names = [row.debitAccount, row.creditAccount].flatMap(

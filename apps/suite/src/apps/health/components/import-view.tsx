@@ -1,14 +1,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { FileCode2, Footprints, LockKeyhole } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { ExportFileError, exportChunks } from "../lib/browser/apple-export";
+import { type AppleExport, ExportFileError, openAppleExport } from "../lib/browser/apple-export";
 import { fingerprint } from "../lib/browser/chunks";
-import { undoAppleWorkouts } from "../lib/data/apple-workouts";
+import { type SavedWorkout, undoAppleWorkouts, type WorkoutFill } from "../lib/data/apple-workouts";
 import {
   type ImportProgress,
   type ImportResult,
@@ -18,9 +19,9 @@ import {
 import { hasWorkout, importGpx, PartialGpxImportError, previewGpx } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import { climbText, dateText, distanceText } from "../lib/format";
-import type { WorkoutSummary } from "../lib/model";
 import { useHealth } from "../state/health-context";
 import { CsvImport } from "./csv-import";
+import { FhirImport } from "./fhir-import";
 import { ImportOutcome, WorkoutOutcome } from "./import-outcome";
 import { ImportProgressBar, Outcome, useFileProgress } from "./import-progress";
 
@@ -42,19 +43,19 @@ export function ImportView() {
       <header className="hlt-page-header">
         <div>
           <h1>Import</h1>
-          <p className="hlt-muted">Add readings and routes from files on your device.</p>
+          <p className="hlt-muted">Add readings, records and workouts from files on your device.</p>
         </div>
       </header>
       <div className="hlt-import-grid">
         <AppleImport />
         <GpxImport />
         <CsvImport />
+        <FhirImport />
       </div>
       <p className="hlt-bottom-note">
         <LockKeyhole size={16} aria-hidden="true" />
-        Files are processed on this device. Only the readings and workouts are saved from Apple
-        Health, and the readings from spreadsheets; the files themselves stay on your device. GPX
-        route files are saved privately with your workouts.
+        Files are read on this device. Only the items you import go to your private Health folder.
+        GPX route files are saved with your workouts.
       </p>
     </div>
   );
@@ -73,24 +74,50 @@ const previewError = (cause: unknown) => {
 const sameFile = (a: File, b: File) =>
   a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
 /** Both lists by address: a second try can save what the answer to the first was lost for. */
-const together = (before: readonly WorkoutSummary[], more: readonly WorkoutSummary[]) => [
-  ...new Map([...before, ...more].map((workout) => [workout.iri, workout])).values(),
-];
-const cancelledText = ({ samplesWritten, workouts: { written } }: ImportProgress) => {
+const together = <T extends { iri: string }>(before: readonly T[], more: readonly T[]) => {
+  const byIri = new Map(before.map((item) => [item.iri, item]));
+  for (const item of more) byIri.set(item.iri, { ...byIri.get(item.iri), ...item });
+  return [...byIri.values()];
+};
+/** Count just the first file of each workout. No route needs opening for this preview. */
+function routePlan(preview: ImportResult | null, archive: AppleExport | null) {
+  let count = 0,
+    size = 0,
+    missing = 0,
+    extra = 0;
+  for (const { routes } of preview?.found ?? []) {
+    if (!routes.length) continue;
+    extra += routes.length - 1;
+    const entry = archive?.routes?.get(routes[0] as string);
+    if (entry) {
+      count++;
+      size += entry.size;
+    } else missing++;
+  }
+  const amount =
+    size < 1000
+      ? plural(size, "byte")
+      : size < 1_000_000
+        ? `${Math.ceil(size / 1000).toLocaleString()} KB`
+        : `${(size / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
+  return { count, amount, missing, extra };
+}
+const cancelledText = ({ samplesWritten, workouts: { written, updated } }: ImportProgress) => {
   const saved = [
     ...(samplesWritten ? [plural(samplesWritten, "measurement")] : []),
     ...(written ? [plural(written, "workout")] : []),
+    ...(updated ? [plural(updated, "workout update")] : []),
   ].join(" and ");
   if (!saved) return "Import cancelled. Nothing was saved.";
-  const one = samplesWritten + written === 1;
+  const one = samplesWritten + written + updated === 1;
   return `Import cancelled. ${saved} ${one ? "was" : "were"} saved and ${one ? "is" : "are"} kept. You can import the file again to add the rest: nothing is saved twice.`;
 };
 const removedText = (removed: number | undefined) => {
   if (removed === undefined) return "Removed the workouts from this import.";
   return removed ? `Removed ${plural(removed, "workout")}.` : "No workouts removed.";
 };
-const undoneText = ({ removed, kept }: Undone) =>
-  `${removedText(removed)}${
+const undoneText = ({ removed, kept, updates }: Undone) =>
+  `${updates ? "Undid the workout changes from this import." : removedText(removed)}${
     kept
       ? ` ${kept} that you changed or deleted since ${kept === 1 ? "was left as it is" : "were left as they are"}.`
       : ""
@@ -99,10 +126,12 @@ interface Undone {
   /** Undefined when an answer was lost, so that nobody knows how many had been saved. */
   removed: number | undefined;
   kept: number;
+  updates: boolean;
 }
 function AppleImport() {
   const { store, session, mutate } = useHealth();
   const [file, setFile] = useState<File | null>(null);
+  const [archive, setArchive] = useState<AppleExport | null>(null);
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [phase, setPhase] = useState<
@@ -115,36 +144,58 @@ function AppleImport() {
   const reading = useFileProgress();
   const [withReadings, setWithReadings] = useState(true);
   const [withWorkouts, setWithWorkouts] = useState(true);
+  const [withRoutes, setWithRoutes] = useState(false);
+  const tracks = useMemo(() => routePlan(preview, archive), [preview, archive]);
   // From every try with this file: one that finishes an import that stopped is undone with it.
-  const [saved, setSaved] = useState<readonly WorkoutSummary[]>([]);
+  const [saved, setSaved] = useState<readonly SavedWorkout[]>([]);
+  const [filled, setFilled] = useState<readonly WorkoutFill[]>([]);
   // Whether some of them may never have been saved.
   const [unsure, setUnsure] = useState(false);
   const [undo, setUndo] = useState<"no" | "undoing" | "failed" | Undone>("no");
   const generation = useRef(0);
+  useEffect(
+    () => () => {
+      // Let a route already sent finish linking, but don't start another batch
+      // after the person has left Import or changed accounts.
+      generation.current++;
+      stop.current?.abort();
+    },
+    [],
+  );
   const busy = phase === "previewing" || phase === "importing" || undo === "undoing";
   /** The file's text, and what cancels reading it. */
-  const open = (chosenFile: File, total?: number) => {
+  const open = (total?: number, routeCount?: number) => {
     const controller = new AbortController();
     stop.current = controller;
     setCancelling(false);
     setCancelled("");
     setError("");
-    reading.start({ bytes: 0, size: 0, ...(total ? { total } : {}) });
-    const chunks = exportChunks(chosenFile, (bytes, size) => reading.update({ bytes, size }));
-    return { chunks, signal: controller.signal };
+    reading.start({
+      bytes: 0,
+      size: 0,
+      ...(total ? { total } : {}),
+      ...(routeCount ? { routeCount } : {}),
+    });
+    return {
+      onRead: (bytes: number, size: number) => reading.update({ bytes, size }),
+      signal: controller.signal,
+    };
   };
   const choose = async (next: File | undefined) => {
     if (!next) return;
     const request = ++generation.current;
     setFile(next);
+    setArchive(null);
+    setWithRoutes(false);
     setPreview(null);
     setProgress(null);
     setError("");
     setCancelled("");
     setWithReadings(true);
     setWithWorkouts(true);
-    if (!file || !sameFile(next, file)) {
+    if (phase === "done" || !file || !sameFile(next, file)) {
       setSaved([]);
+      setFilled([]);
       setUnsure(false);
     }
     setUndo("no");
@@ -155,8 +206,9 @@ function AppleImport() {
     }
     setPhase("previewing");
     try {
-      const { chunks, signal } = open(next);
-      const result = await importHealth(store, session.webId, chunks, {
+      const { onRead, signal } = open();
+      const picked = await openAppleExport(next);
+      const result = await importHealth(store, session.webId, picked.chunks(onRead), {
         preview: true,
         fingerprint,
         signal,
@@ -166,6 +218,7 @@ function AppleImport() {
         setCancelled("Preview cancelled. Nothing was saved.");
         setPhase("cancelled");
       } else {
+        setArchive(picked);
         setPreview(result);
         setPhase("preview");
       }
@@ -178,33 +231,47 @@ function AppleImport() {
   };
   const workouts = preview?.workouts;
   const both = !!preview?.samplesRead && !!workouts?.read;
-  const selected = [
+  const routes = withRoutes && withWorkouts ? archive?.routes : undefined;
+  const selected = new Intl.ListFormat("en-GB").format([
     ...(preview?.samplesRead && withReadings ? [plural(preview.samplesRead, "measurement")] : []),
     ...(workouts?.read && withWorkouts ? [plural(workouts.read, "workout")] : []),
-  ].join(" and ");
+    ...(routes ? [plural(tracks.count, "route")] : []),
+  ]);
   const save = async () => {
-    if (!file || !preview) return;
+    if (!file || !preview || !archive) return;
+    const request = generation.current;
     setPhase("importing");
     setProgress(null);
     setUndo("no");
-    const { chunks, signal } = open(file, withReadings ? preview.samplesRead : 0);
+    const { onRead, signal } = open(
+      withReadings ? preview.samplesRead : 0,
+      routes ? tracks.count + tracks.missing : 0,
+    );
     try {
-      const result = await mutate(() =>
-        importHealth(store, session.webId, chunks, {
-          preview: false,
-          measurements: withReadings && preview.samplesRead > 0,
-          workouts: withWorkouts,
-          found: preview.found,
-          fingerprint,
-          signal,
-          onProgress: ({ samplesWritten, samplesKnown, samplesLeftOut, samplesTooMany }) =>
-            reading.update({
-              done: samplesWritten + samplesKnown + samplesLeftOut + samplesTooMany,
-            }),
-        }),
+      const result = await mutate(
+        () =>
+          importHealth(store, session.webId, archive.chunks(onRead), {
+            preview: false,
+            measurements: withReadings && preview.samplesRead > 0,
+            workouts: withWorkouts,
+            ...(routes
+              ? { routes, onRoutes: (routesDone: number) => reading.update({ routesDone }) }
+              : {}),
+            found: preview.found,
+            fingerprint,
+            signal,
+            onProgress: ({ samplesWritten, samplesKnown, samplesLeftOut, samplesTooMany }) =>
+              reading.update({
+                done: samplesWritten + samplesKnown + samplesLeftOut + samplesTooMany,
+              }),
+          }),
+        undefined,
+        true,
       );
+      if (request !== generation.current) return;
       setProgress(result);
       setSaved((before) => together(before, result.workouts.saved));
+      setFilled((before) => together(before, result.workouts.filled));
       if (result.cancelled) {
         setCancelled(cancelledText(result));
         setPhase("cancelled");
@@ -213,12 +280,22 @@ function AppleImport() {
         setPhase("done");
       }
     } catch (cause) {
+      if (request !== generation.current) return;
       if (cause instanceof PartialImportError) {
         const stopped = cause.progress;
         setProgress(stopped);
         setSaved((before) => together(before, stopped.workouts.saved));
+        setFilled((before) => together(before, stopped.workouts.filled));
         if (stopped.workouts.saved.length > stopped.workouts.written) setUnsure(true);
-        setError(cause.message);
+        const unfinished =
+          routes &&
+          [...stopped.workouts.saved, ...stopped.workouts.filled].some((item) => item.routeDigest);
+        setError(
+          cause.message +
+            (unfinished
+              ? " Route files may already be in your pod. Retry with routes selected or undo the workouts to remove them."
+              : ""),
+        );
       } else
         setError(
           "Couldn't import this file. Check your storage connection and private access, then try again.",
@@ -229,9 +306,14 @@ function AppleImport() {
   const undoWorkouts = async () => {
     setUndo("undoing");
     try {
-      const kept = await mutate(() => undoAppleWorkouts(store, saved));
-      setUndo({ removed: unsure ? undefined : saved.length - kept, kept });
+      const kept = await mutate(() => undoAppleWorkouts(store, saved, filled));
+      setUndo({
+        removed: unsure ? undefined : saved.length - kept,
+        kept,
+        updates: filled.length > 0,
+      });
       setSaved([]);
+      setFilled([]);
       setUnsure(false);
       // They say how many workouts were saved, which is no longer so.
       setError("");
@@ -248,6 +330,8 @@ function AppleImport() {
   // Once it is done, what was left unticked is no part of it.
   const shown = (chosen: boolean) => chosen || phase !== "done";
   const ready = !!preview && (phase === "preview" || phase === "cancelled");
+  const sentRoutes =
+    saved.some((item) => item.routeDigest) || filled.some((item) => item.routeDigest);
   return (
     <section className="hlt-panel hlt-import-card">
       <div className="hlt-import-icon">
@@ -324,8 +408,8 @@ function AppleImport() {
                 {datesText({ start: workouts.start, end: workouts.end })}
               </p>
               <p className="hlt-muted hlt-small">
-                Health saves what each workout was, when it started, how long it took and how far
-                you went. Routes aren't imported.
+                Health saves what each workout was, when it started, how long it took, how far you
+                went and the calories you burned.
               </p>
             </>
           )}
@@ -349,12 +433,55 @@ function AppleImport() {
                 <input
                   type="checkbox"
                   checked={withWorkouts}
-                  onChange={(event) => setWithWorkouts(event.target.checked)}
+                  onChange={(event) => {
+                    setWithWorkouts(event.target.checked);
+                    setWithRoutes(false);
+                  }}
                 />
                 Import the workouts
               </label>
             </>
           )}
+          {ready &&
+            withWorkouts &&
+            tracks.count + tracks.missing > 0 &&
+            (!archive?.routes ? (
+              <p>
+                <span>Routes aren't imported.</span> Choose export.zip to include the route files.
+              </p>
+            ) : (
+              <>
+                {tracks.count > 0 && (
+                  <>
+                    <label className="hlt-check">
+                      <input
+                        type="checkbox"
+                        checked={withRoutes}
+                        aria-describedby="hlt-apple-route-warning"
+                        onChange={(event) => setWithRoutes(event.target.checked)}
+                      />
+                      Import the routes
+                    </label>
+                    <p id="hlt-apple-route-warning" className="hlt-small">
+                      <strong>
+                        {plural(tracks.count, "route")} · {tracks.amount}
+                      </strong>
+                      <br />A route can show where you live. The GPX files will be saved in your
+                      private Health folder.
+                    </p>
+                  </>
+                )}
+                {tracks.missing > 0 && (
+                  <p>{plural(tracks.missing, "route file")} missing from this ZIP.</p>
+                )}
+                {tracks.extra > 0 && (
+                  <p>
+                    Only the first route for each workout can be attached.{" "}
+                    {plural(tracks.extra, "extra route")} left out.
+                  </p>
+                )}
+              </>
+            ))}
         </div>
       )}
       {error && <Outcome role="alert">{error}</Outcome>}
@@ -402,13 +529,27 @@ function AppleImport() {
             Retry preview
           </Button>
         )}
-      {saved.length > 0 && ["done", "error", "cancelled"].includes(phase) && (
-        <Button variant="outline" disabled={undo === "undoing"} onClick={() => void undoWorkouts()}>
-          {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
-        </Button>
+      {sentRoutes && !withRoutes && (ready || phase === "done") && (
+        <p>
+          An earlier attempt may have saved route files. Choose “Undo the workouts” to remove its
+          changes too.
+        </p>
       )}
+      {saved.length + filled.length > 0 &&
+        (ready || phase === "done" || phase === "error" || phase === "cancelled") && (
+          <Button
+            variant="outline"
+            disabled={undo === "undoing"}
+            onClick={() => void undoWorkouts()}
+          >
+            {undo === "undoing" ? "Undoing…" : "Undo the workouts"}
+          </Button>
+        )}
       {undo === "failed" && (
-        <p role="alert">Undo didn't finish. Check your connection and try again.</p>
+        <p role="alert">
+          Undo didn't finish. {sentRoutes && "Some route files or links may remain. "}Check your
+          connection and try again.
+        </p>
       )}
       {undone && <Outcome>{undoneText(undone)}</Outcome>}
       {phase === "done" && <Link href="/health">View your summary</Link>}

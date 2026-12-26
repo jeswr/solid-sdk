@@ -156,6 +156,7 @@ describe("toFhirRecords", () => {
     const workout = {
       iri: "w",
       name: "Morning run",
+      calories: 312.6 as number | undefined,
       activity: "Run",
       start: at("2026-10-05T07:00:00Z"),
       end: at("2026-10-05T07:31:30Z"),
@@ -174,10 +175,17 @@ describe("toFhirRecords", () => {
       ],
       [
         workout,
-        { ...workout, name: undefined, distance: "3 mi", source: undefined },
-        { ...workout, name: undefined, activity: undefined, distance: undefined, source: " " },
-        { ...workout, end: undefined },
-        { ...workout, start: undefined },
+        { ...workout, calories: undefined, name: undefined, distance: "3 mi", source: undefined },
+        {
+          ...workout,
+          calories: undefined,
+          name: undefined,
+          activity: undefined,
+          distance: undefined,
+          source: " ",
+        },
+        { ...workout, calories: undefined, end: undefined },
+        { ...workout, calories: undefined, start: undefined },
       ],
     );
     expect(result.records.observations).toEqual([
@@ -190,7 +198,7 @@ describe("toFhirRecords", () => {
         metric: "exerciseDuration",
         unit: "min",
         value: 31.5,
-        detail: "Workout: Morning run, Run\nDistance: 5.205 km",
+        detail: "Workout: Morning run, Run\nDistance: 5.205 km\nCalories: 313 kcal",
         effective: "2026-10-05T07:00:00.000Z",
         source: "GPX file",
       },

@@ -1,18 +1,21 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { type PendingDose, pendingDose } from "../lib/browser/pending";
 import {
   type DoseOutcome,
   type DoseRecord,
   doseIri,
-  doseRange,
-  loadDoses,
   logDoses,
   medicationOf,
   removeDose,
+  sameAnswer,
 } from "../lib/data/doses";
+import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
+import { unreachable } from "./device-log";
 import { useHealth, useHealthResource } from "./health-context";
 
 interface Edit {
@@ -28,15 +31,37 @@ const keyOf = (dose: Pick<DoseRecord, "statement" | "scheduledAt" | "iri">) =>
 
 /** The logged doses of the last two months, with a tap shown at once and undone if it fails. */
 export function useDoses() {
-  const { store, session, clock, mutate } = useHealth();
+  const { store, session, clock, mutate, opening, device } = useHealth();
+  const { entries, offline, keep, discard, sentDoses, sending } = device;
+  const copies = useMemo(() => {
+    const pending = new Map<string, { dose: DoseRecord; entry: PendingDose }>();
+    for (const entry of entries)
+      if (entry.type === "dose") {
+        const dose = pendingDose(store, entry);
+        pending.set(dose.iri, { dose, entry });
+      }
+    return pending;
+  }, [entries, store]);
   const day = diaryDay(clock);
   const loader = useCallback(
-    () => loadDoses(store, doseRange(new Date(`${day}T12:00:00`))),
-    [store, day],
+    async () => ({
+      sentDoses,
+      records: await opening.take("doses", () => loadDosesFor(store, day)),
+    }),
+    [store, day, opening, sentDoses],
   );
   const state = useHealthResource(loader, never);
   const [edits, setEdits] = useState<Edit[]>([]);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
+  // A lost reply or a failed storage removal can leave a local copy of an
+  // answer that is already on the pod. Its Undo must reach the pod too.
+  const local = useMemo(() => {
+    if (!copies.size || !loaded) return copies;
+    const waiting = new Map(copies);
+    for (const dose of loaded.records) waiting.delete(dose.iri);
+    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) waiting.delete(dose.iri);
+    return waiting;
+  }, [copies, loaded, sentDoses]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a fresh read retires finished edits
   useEffect(() => {
     setEdits((current) =>
@@ -45,18 +70,25 @@ export function useDoses() {
   }, [loaded]);
   const doses = useMemo(() => {
     if (!loaded) return null;
-    const byKey = new Map(loaded.map((dose) => [keyOf(dose), dose]));
+    const byKey = new Map(loaded.records.map((dose) => [keyOf(dose), dose]));
+    // After reconnecting, the device copy goes away before the next read
+    // finishes. Keep the confirmed dose visible until that read catches up.
+    if (sentDoses !== loaded.sentDoses) for (const dose of sentDoses) byKey.set(keyOf(dose), dose);
+    // A more recent choice on another device takes precedence. The unsent copy can still
+    // be reviewed without making it look like the stored outcome.
+    for (const { dose } of local.values())
+      if (!byKey.has(keyOf(dose))) byKey.set(keyOf(dose), dose);
     for (const { key, dose } of edits)
       if (dose) byKey.set(key, dose);
       else byKey.delete(key);
     return [...byKey.values()];
-  }, [loaded, edits]);
+  }, [loaded, edits, local, sentDoses]);
   const apply = useCallback(
     async (key: string, dose: DoseRecord | null, write: () => Promise<unknown>) => {
       const edit: Edit = { key, dose, done: false };
       setEdits((current) => [...current.filter((entry) => entry.key !== key), edit]);
       try {
-        await mutate(write);
+        await mutate(write, undefined, dose ? unreachable : false);
         setEdits((current) =>
           current.map((entry) => (entry === edit ? { ...entry, done: true } : entry)),
         );
@@ -81,25 +113,39 @@ export function useDoses() {
         scheduledAt,
         at,
       };
+      const wait = () =>
+        keep({
+          ...input,
+          type: "dose",
+          name: record.name,
+          etag: record.etag,
+          at: at.toISOString(),
+          scheduledAt: scheduledAt?.toISOString() ?? null,
+        });
+      if (offline) return wait();
       const dose = { ...input, iri: doseIri(store, input) };
       return apply(keyOf(dose), dose, async () =>
         logDoses(store, session.webId, [
           { ...input, medication: await medicationOf(store, record) },
         ]),
-      );
+      ).catch((error: unknown) => {
+        if (unreachable(error)) return wait();
+        throw error;
+      });
     },
-    [store, session, apply],
+    [store, session, apply, offline, keep],
   );
   const undo = useCallback(
-    (dose: DoseRecord) =>
-      apply(keyOf(dose), null, async () => {
-        // The dose may have been saved under another address than the one first shown.
-        const at = dose.scheduledAt ?? dose.at;
-        const stored = await loadDoses(store, { start: at, end: new Date(at.getTime() + 1) });
-        const match = stored.find((entry) => keyOf(entry) === keyOf(dose));
-        if (match) await removeDose(store, match);
-      }),
-    [store, apply],
+    async (dose: DoseRecord) => {
+      const pending = copies.get(dose.iri);
+      if (pending && !sending && local.has(dose.iri)) return discard(pending.entry);
+      return apply(keyOf(dose), null, async () => {
+        // A transfer already in flight finishes first on the same write queue.
+        await removeDose(store, dose);
+        if (pending && sameAnswer(pending.dose, dose)) discard(pending.entry);
+      });
+    },
+    [store, apply, copies, local, discard, sending],
   );
-  return { status: state.status, doses, log, undo };
+  return { status: state.status, doses, log, undo, local };
 }

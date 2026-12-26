@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it } from "vitest";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
 import {
   type BankFile,
+  directionHint,
   PART_OPTIONS,
   previewPart,
   readBankFile,
@@ -763,5 +765,351 @@ describe("a payee that was renamed after the import", () => {
       },
     };
     expect(await again(`${text}2026-07-03,Bakery,-3\n`)).toEqual([true, true, false]);
+  });
+});
+describe("checking the direction of a card statement", () => {
+  it.each([
+    "Payment by direct debit",
+    "PAYMENT VIA INTERNET",
+    "AMERICAN EXPRESS PAYMENT",
+  ])("asks about %s without deciding which side of the transfer the file shows", async (description) => {
+    for (const amount of ["Amount", "Amount (GBP)"]) {
+      const text = `Date,Description,${amount}\n2026-07-14,${description},-40\n`;
+      const found = await read(text);
+      const options = found.kind === "bank" ? found.options : found.mapping.options;
+      const source = found.kind === "bank" ? must(found.statement.parts[0]).text : text;
+      const rows = await previewImport(client, account, "GBP", source, "csv", options);
+      expect(rows.map(({ row }) => row.amount)).toEqual(["-40"]);
+      expect(
+        directionHint(
+          rows.map(({ row }) => row),
+          found,
+          options,
+        ),
+      ).toBe("paid");
+    }
+  });
+  it("checks all negative rows against the payment labels, even when there is a positive purchase", async () => {
+    const text = [
+      "Date,Description,Amount,Type",
+      "2026-07-14,Local transfer,-100,Payment",
+      "2026-07-15,Rail,5,Purchase",
+      "2026-07-16,Shop,-17,Refund",
+    ].join("\n");
+    const found = columns(await read(text));
+    const { options } = found.mapping;
+    const rows = await previewImport(client, account, "GBP", text, "csv", options);
+    expect(
+      directionHint(
+        rows.map(({ row }) => row),
+        found,
+        options,
+      ),
+    ).toBe("paid");
+    const turned = { ...options, flip: true };
+    await take(text, turned);
+    expect(await stored()).toEqual([
+      ["Local transfer", "100"],
+      ["Rail", "-5"],
+      ["Shop", "17"],
+    ]);
+    const next = text.replaceAll("2026-07", "2026-08");
+    const again = columns(await read(next));
+    const accepted = again.mapping.options;
+    expect(accepted.flip).toBe(true);
+    const preview = await previewImport(client, account, "GBP", next, "csv", accepted);
+    expect(
+      directionHint(
+        preview.map(({ row }) => row),
+        again,
+        accepted,
+      ),
+    ).toBeUndefined();
+  });
+  it("leaves ordinary purchases, bill payments and payments to people alone", async () => {
+    for (const label of [
+      "Card payment",
+      "Bill payment",
+      "Payment to David",
+      "Payment reference 1",
+    ]) {
+      const text = `Date,Description,Amount\n2026-07-14,${label},-10\n`;
+      const found = columns(await read(text));
+      expect(
+        directionHint([{ amount: "-10", description: label }], found, found.mapping.options),
+      ).toBeUndefined();
+    }
+  });
+  it.each([
+    "Amount",
+    "Amount (GBP)",
+  ])("asks about a month with only a payment under %s", async (amount) => {
+    const text = `Date,Description,${amount},Type\n2026-07-01,ACH DEPOSIT,-100.00,Payment\n`;
+    const found = await read(text);
+    const options = found.kind === "bank" ? found.options : found.mapping.options;
+    const source = found.kind === "bank" ? must(found.statement.parts[0]).text : text;
+    const rows = await previewImport(client, account, "GBP", source, "csv", options);
+    expect(
+      directionHint(
+        rows.map(({ row }) => row),
+        found,
+        options,
+      ),
+    ).toBe("paid");
+    await take(source, { ...options, flip: true });
+    expect(await stored()).toEqual([["ACH DEPOSIT", "100"]]);
+  });
+  it("doesn't treat paying the card more than four times as proof of spending", async () => {
+    const lines = Array.from(
+      { length: 5 },
+      (_, n) => `2026-07-0${n + 1},Account transfer,-20.00,Payment`,
+    );
+    const text = ["Date,Description,Amount (GBP),Type", ...lines].join("\n");
+    const found = bank(await read(text));
+    const rows = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(found.statement.parts[0]),
+      found.options,
+      [],
+    );
+    expect(
+      directionHint(
+        rows.map(({ row }) => row),
+        found,
+        found.options,
+      ),
+    ).toBe("paid");
+  });
+  it("checks an unfamiliar code against the last one-way month even when it was turned round", async () => {
+    const file = (line: string) => `Date,Description,Amount (GBP),Direction\n${line}\n`;
+    const first = bank(await read(file("2026-07-13,Shop,9.00,D")));
+    await take(must(first.statement.parts[0]).text, { ...first.options, flip: true });
+    const second = bank(await read(file("2026-08-13,Pay,101.00,C")));
+    const rows = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(second.statement.parts[0]),
+      second.options,
+      [],
+    );
+    expect(rows.map(({ row }) => row.amount)).toEqual(["101"]);
+  });
+  it("does not follow a transaction's foreign source while looking up last month's choices", async () => {
+    const text = "Date,Payee,Amount\n2026-07-01,Shop,-2.00\n";
+    const asked: string[] = [];
+    const outside = "https://elsewhere.example/statement-f00.csv";
+    const source = {
+      id: `${account}-one`,
+      account,
+      currency: "GBP",
+      amount: "-5",
+      postingTime: "2026-06-01",
+      description: "Store",
+      derivedFrom: outside,
+    };
+    const found = await readBankFile(
+      {
+        ...client,
+        fetch: async (url) => {
+          asked.push(String(url));
+          return new Response(null, { status: 404 });
+        },
+      },
+      new File([text], "july.csv"),
+      text,
+      account,
+      [source],
+    );
+    expect(found.kind).toBe("columns");
+    expect(asked).toEqual([]);
+  });
+});
+describe("how much a past import says about the next statement", () => {
+  const labelled = (month: string, other = "") =>
+    `Date,Description,Amount (GBP),Kind\n2026-${month}-13,Shop,5.00,D\n2026-${month}-14,Salary,10.00,C\n${other}`;
+  const save = async (text: string, flip = false) => {
+    const found = bank(await read(text));
+    const part = must(found.statement.parts[0]);
+    await take(part.text, { ...found.options, flip });
+  };
+  it("respects a person's correction to the codes even when an older month was accepted as written", async () => {
+    await save(labelled("07"));
+    await save(labelled("08"), true);
+    const found = bank(await read(labelled("09")));
+    const rows = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(found.statement.parts[0]),
+      found.options,
+      [],
+    );
+    expect(rows.map(({ row }) => row.amount)).toEqual(["5", "-10"]);
+  });
+  it("doesn't learn a rule from a file that didn't say which way every payment went", async () => {
+    await save(labelled("07", "2026-07-15,Bank,5.00,Fee\n"));
+    const found = bank(await read(labelled("08")));
+    expect(found.unclear).toBe("Kind");
+    expect(found.options.by).toBe("words");
+    expect(found.options.flip).toBeUndefined();
+  });
+  it("doesn't trust a file with signs and no recorded direction choice to settle the next unsigned month", async () => {
+    await take("Date,Description,Amount\n2026-07-13,Shop,-5.00\n", PART_OPTIONS);
+    const found = bank(await read("Date,Description,Amount (GBP)\n2026-08-13,Shop,8.00\n"));
+    expect(found.bySign).toBe(true);
+    expect(found.options.flip).toBeUndefined();
+  });
+  it("asks about incomplete labels again if there are no signs left to help", async () => {
+    const first =
+      "Date,Description,Amount,Type\n2026-07-13,Shop,-5.00,Debit\n2026-07-14,Bank,-2.00,Fee\n2026-07-15,Pay,21.00,Credit\n";
+    await take(first, { columns: { date: 0, description: 1, amount: 2 }, unmarked: true });
+    const next = columns(await read(first.replaceAll("07-", "08-").replaceAll(",-", ",")));
+    expect(next.mapping.unclear).toBe("Type");
+  });
+  it("asks about a positive purchase and negative refund, but not their ordinary signs", () => {
+    const hint = (amount: string, returned: string) =>
+      directionHint(
+        [
+          { amount, description: "Shop" },
+          { amount: returned, description: "Refund" },
+        ],
+        { bySign: true },
+        PART_OPTIONS,
+      );
+    expect(hint("10", "-5")).toBe("received");
+    expect(hint("-10", "5")).toBeUndefined();
+  });
+});
+it.each([
+  { columns: { date: 0, description: 1, amount: 4 } },
+  { ...PART_OPTIONS, by: "guess" },
+  { ...PART_OPTIONS, unmarked: "false" },
+  { ...PART_OPTIONS, pairs: "in" },
+  { ...PART_OPTIONS, pairs: [] },
+  { ...PART_OPTIONS, pairs: Array(7).fill("-") },
+  { ...PART_OPTIONS, pairs: [["-out"]] },
+  { columns: { date: 0, description: 1, amount: 2 }, by: "signs", pairs: [null] },
+  { columns: { date: 0, description: 1, amount: 2 }, by: "signs", pairs: ["-out"], flip: "yes" },
+])("a damaged earlier choice never settles the next statement or stops its preview (%o)", async (options) => {
+  const first = "Date,Description,Amount\n2026-06-01,Shop,-8.00\n";
+  await take(first, PART_OPTIONS);
+  const fetch = client.fetch;
+  client = {
+    ...client,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith(`/${statementId(first)}.import.json`)) return fetch(input, init);
+      return Response.json({ format: "csv", account, options, status: "completed" });
+    },
+  };
+  const found = bank(await read("Date,Description,Amount (GBP)\n2026-07-12,Payment,-100.00\n"));
+  expect(found.options.flip).toBeUndefined();
+  expect(found.bySign).toBe(true);
+  expect(found.minus).toBe("paid");
+});
+describe("only intact earlier statements for the selected account settle directions", () => {
+  it("can preview a payment when a previous file has been truncated", async () => {
+    const first = "Date,Description,Amount\n2026-06-01,Shop,-8\n";
+    await take(first, PART_OPTIONS);
+    const { fetch } = client;
+    client = {
+      ...client,
+      fetch: async (input, init) =>
+        String(input).endsWith(`/${statementId(first)}.csv`)
+          ? new Response("Date,Description,Amount\n2026-06-01")
+          : fetch(input, init),
+    };
+    const next = columns(await read("Date,Description,Amount\n2026-07-01,Payment,-100\n"));
+    expect(next.minus).toBe("paid");
+  });
+  it.each([
+    "Date,Description,Amount\n2026-06-01,Shop\n",
+    "Date,Description,Amount\n2026-06-01,Other,8\n",
+    "Date,Description,Amount\n",
+  ])("ignores an earlier CSV changed since it was imported (%s)", async (changed) => {
+    const first = "Date,Description,Amount\n2026-06-01,Shop,8\n";
+    await take(first, { ...PART_OPTIONS, flip: true });
+    const { fetch } = client;
+    client = {
+      ...client,
+      fetch: async (input, init) =>
+        String(input).endsWith(`/${statementId(first)}.csv`)
+          ? new Response(changed)
+          : fetch(input, init),
+    };
+    const next = columns(await read("Date,Description,Amount\n2026-07-01,Shop,7\n"));
+    expect(next.mapping.options.flip).toBeUndefined();
+    expect(next.bySign).toBe(true);
+  });
+  it("doesn't use the minus on a different account's spending as evidence about this card payment", async () => {
+    const header = "Date,Description,Amount,Account\n";
+    const first = `${header}2026-06-01,Shop,-8,Other\n2026-06-02,Payment,-100,Main\n`;
+    await take(first, { ...PART_OPTIONS, only: { column: 3, value: "Main" } });
+    const text = `${header}2026-07-02,Payment,-101,Main\n`;
+    const next = columns(await read(text));
+    const rows = await previewImport(client, account, "GBP", text, "csv", next.mapping.options);
+    expect(
+      directionHint(
+        rows.map((item) => item.row),
+        next,
+        next.mapping.options,
+      ),
+    ).toBe("paid");
+  });
+});
+it("ignores a saved flip when the stored account choice no longer selects a row", async () => {
+  const header = "Date,Description,Amount,Account\n";
+  const first = `${header}2026-06-01,Shop,8,Main\n`;
+  const only = { column: 3, value: "Main" };
+  const options = { ...PART_OPTIONS, only, flip: true };
+  await take(first, options);
+  const { fetch } = client;
+  client = {
+    ...client,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith(`/${statementId(first, only)}.import.json`))
+        return fetch(input, init);
+      return Response.json({
+        account,
+        status: "completed",
+        format: "csv",
+        options: { ...options, only: { ...only, column: 0 } },
+      });
+    },
+  };
+  const next = columns(await read(`${header}2026-07-01,Shop,7,Main\n`));
+  expect(next.mapping.options.flip).toBeUndefined();
+  expect(next.bySign).toBe(true);
+});
+describe("when a single sign or a single word cannot distinguish both directions", () => {
+  it("checks a card payment if the only earlier evidence was a repeated Debit label", async () => {
+    const header = "Date,Description,Amount,Type\n";
+    const previous = `${header}2026-09-14,Shop,15,Debit\n`;
+    await take(previous, { columns: { date: 0, description: 1, amount: 2, marker: 3 } });
+    const payment = `${header}2026-10-15,Payment received,(150),Debit\n`;
+    const found = columns(await read(payment));
+    expect(found).toMatchObject({ sure: false, mapping: { unclear: "Type" } });
+    const preview = await previewImport(client, account, "GBP", payment, "csv", {
+      ...found.mapping.options,
+      flip: true,
+    });
+    expect(preview[0]?.row.amount).toBe("150");
+  });
+  it("distinguishes both codes when the bank puts a plus on every amount", async () => {
+    const text =
+      "Date,Description,Amount (GBP),Direction\n2026-11-14,Shop,+5.00,DR\n2026-11-16,Salary,+100.00,CR\n";
+    const found = bank(await read(text));
+    expect(found.unclear).toBe("Direction");
+    const preview = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(found.statement.parts[0]),
+      found.options,
+      [],
+    );
+    expect(preview.map(({ row }) => row.amount)).toEqual(["-5", "100"]);
   });
 });

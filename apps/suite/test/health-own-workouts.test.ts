@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, it } from "vitest";
 import { sampleGpx } from "../src/apps/health/demo/sample";
 import { saveAppleWorkouts } from "../src/apps/health/lib/data/apple-workouts";
@@ -328,11 +329,13 @@ it("changes one workout of an Apple Health export, and no other of its year", as
       OWNER,
       ["09", "12"].map((hour) => ({
         identity: hour,
+        routes: [],
         activity: "Run" as const,
         name: undefined,
         start: new Date(`2026-10-28T${hour}:00:00Z`),
         end: new Date(`2026-10-28T${hour}:30:00Z`),
         distance: 5000,
+        calories: undefined,
         source: "Watch",
       })),
       async (identity) => identity,

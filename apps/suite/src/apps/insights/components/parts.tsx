@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import type { Series } from "@jeswr/suite-insights";
 import { Button, EmptyState } from "@jeswr/suite-ui";
@@ -95,6 +96,17 @@ export function NothingYet({ sources }: { sources: readonly Source[] }) {
       <Link href="/insights/sources">See sources</Link>
     </Button>
   );
+  if (
+    recorded.some((s) => s.series.some((m) => m.suppressed)) &&
+    recorded.every((s) => s.days === 0)
+  )
+    return (
+      <EmptyState
+        title="No measures showing"
+        body="Choose the measures you want to see in Sources."
+        primaryAction={seeSources}
+      />
+    );
   if (recorded.length)
     return (
       <EmptyState

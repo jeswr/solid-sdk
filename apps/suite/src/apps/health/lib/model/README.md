@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Health model (HLT-00)
 
@@ -16,6 +17,10 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   retain RDF terms, including blank nodes; resolution helpers accept terms or IRI strings.
   Dates and shard keys use UTC.
   Range end is exclusive. Steps and sleep sum; other metrics average. Weeks start Monday.
+- `../data/goals.ts` stores `schema:PropertyValue` entries in `goals.ttl`. The minimums are
+  steps and sleep seconds per day, and minutes of exercise per Monday–Sunday week at
+  `#weeklyExercise` (the same LOINC code and unit as the exercise duration in a Health export).
+  The target weight is a single `schema:value` in kilograms.
 - `addRecord`, `records`, `Reminder`: health records, conditions, medications and immunisations,
   with names/notes and `sched:Reminder` timestamps. Reminder delivery belongs to HLT-01.
 - `gpxToWorkout`, `workouts`: ordered route points and segment-aware distance; also read
@@ -26,7 +31,17 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   deleted one comes back from its route together with the entry it had (`importGpx`'s `entry`).
   Workouts from Apple Health share one document a year, `workouts/apple-<year>.ttl`, each at the
   fragment `apple-<fingerprint>` (`../data/apple-workouts.ts`). A deleted one leaves the same mark
-  as a deleted reading. Their routes are not imported.
+  as a deleted reading. Their calories (active energy) are `schema:calories`, as the Garmin and
+  Fitbit imports write them ("312.5 kcal"). A workout that was saved without them gets them when a
+  file that has them is imported again. Undo removes those calories if the value still matches.
+  Location tracks require a separate choice on each ZIP import. The first GPX reference on a
+  workout can supply its missing `schema:encoding` and `schema:encodingFormat`. The address is
+  `workouts/apple-<fingerprint>/route.gpx`. These folders have no per-workout index.
+  The summary keeps Apple's distance and duration. Routes never contribute to the identity.
+  The reader checks the track, byte count and checksum before uploading. An interrupted upload
+  can resume from an identical file. Deletion takes the route with the workout, including a
+  validated GPX at Health's exact address left by an interrupted update before linking.
+  Undo restores both as they were. Undoing an import checks the file still matches before removing it.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and
@@ -111,6 +126,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   `importGpx` accepts an optional `onRouteSaved` callback after a route is saved or an identical
   existing route is verified, before writing its index. The data layer uses it to report partial
   imports; retrying with the same ID resumes that route without creating another resource.
+  `saveRoute(id, xml)` writes only the file after the caller initialises Health. The destination
+  checks run before upload and the private write is confirmed afterwards. `readRoute(id)` returns
+  bounded text and a version for conditional deletion, or null if the file is missing.
   `migrate` rewrites vocabulary in an explicitly supplied existing resource once; repeat calls
   perform no PUT. Discovery of resources to migrate stays with the caller.
 

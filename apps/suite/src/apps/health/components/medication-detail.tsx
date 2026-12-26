@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { MouseEvent } from "react";
@@ -16,6 +17,7 @@ import { diaryDay, localZone, shift } from "../lib/diary-time";
 import { clockLabel, dateText, momentLabel, shortDay, timeLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
 import { useHealth } from "../state/health-context";
+import { active, lastTaken, takenText } from "./as-needed";
 import { usePress } from "./dose-row";
 import { HealthSheet } from "./health-sheet";
 import { zoneName } from "./record-sheet";
@@ -29,7 +31,7 @@ const STATE_TEXT = {
   missed: "Not logged",
 };
 export const UNKNOWN_TIME =
-  "Couldn't work out today's time. Edit it to check the start date and reminder time.";
+  "Couldn't work out today's time. Edit it to check the start date and dose time.";
 export function scheduleText(record: ClinicalRecord): string {
   if (record.frequency === "other") return "Schedule not supported here";
   if (record.frequency === "none") return "As needed";
@@ -137,7 +139,12 @@ export function MedicationDetail({
         )}
       </dl>
       {untimed && <p className="hlt-info-note">{UNKNOWN_TIME}</p>}
-      {unscheduled && isCurrent(record, clock) && (
+      {unscheduled && doses.doses && (
+        <p className="hlt-muted" role="status">
+          {takenText(lastTaken(record, logged), clock)}
+        </p>
+      )}
+      {unscheduled && active(record, clock) && (
         <Button
           className="hlt-start"
           onClick={(event) => press(event, () => doses.log(record, null, "taken"))}
@@ -186,7 +193,12 @@ export function MedicationDetail({
                     <span>{day}</span>
                     <span className={state === "missed" ? "hlt-muted" : ""}>
                       {STATE_TEXT[state]}
-                      {state === "taken" && dose ? ` at ${timeLabel(dose.at)}` : ""}
+                      {dose && doses.local.has(dose.iri) && " · Waiting to send"}
+                      {state === "taken" && dose
+                        ? diaryDay(dose.at) === diaryDay(scheduledAt)
+                          ? ` at ${timeLabel(dose.at)}`
+                          : ` ${momentLabel(dose.at, clock)}`
+                        : ""}
                     </span>
                     <span className="hlt-history-actions">
                       {dose ? (
@@ -233,9 +245,12 @@ export function MedicationDetail({
                 );
               })}
               {extra.map((dose) => (
-                <li key={dose.iri} data-state="taken">
+                <li key={dose.iri} data-state={dose.outcome}>
                   <span>{momentLabel(dose.at, clock)}</span>
-                  <span>Taken</span>
+                  <span>
+                    {STATE_TEXT[dose.outcome]}
+                    {doses.local.has(dose.iri) && " · Waiting to send"}
+                  </span>
                   <button
                     type="button"
                     className="hlt-text-button"
@@ -269,7 +284,7 @@ export function MedicationDetail({
           </Button>
         )}
         <Button variant="outline" disabled={!record.etag} onClick={onEdit}>
-          Edit medication
+          Edit medicine
         </Button>
       </div>
     </HealthSheet>

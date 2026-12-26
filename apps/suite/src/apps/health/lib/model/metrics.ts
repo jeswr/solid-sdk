@@ -152,6 +152,33 @@ export function addMeasurement(document: HealthDocument, input: Measurement): vo
 
 import { DataFactory as documentFactory } from "n3";
 
+/** Reads something once, when it is first asked for. */
+function once<T>(read: () => T): () => T {
+  let known: { value: T } | undefined;
+  return () => {
+    known ??= { value: read() };
+    return known.value;
+  };
+}
+/** What an observation says it measures, read from the document once for every kind asked about. */
+function measured(document: HealthDocument, observation: Observation) {
+  const term = once(() => observation.code);
+  const concept = once(() => document.codeableConcept(term() as Term));
+  const code = once(() => concept().code);
+  const scheme = once(() => concept().scheme);
+  const type = once(() => observation.kind);
+  return (kind: MetricKind): boolean => {
+    const metric = METRICS[kind];
+    const named = term();
+    return (
+      (named !== undefined &&
+        ((named.termType === "NamedNode" &&
+          named.value === `http://loinc.org/rdf/${metric.code}`) ||
+          (code() === metric.code && scheme() === "http://loinc.org"))) ||
+      (metric.kind !== "Observation" && type() === metric.kind)
+    );
+  };
+}
 /**
  * The reading one observation makes, if it is of this kind, complete and in the range. Its value is
  * in Health's own unit, converted when another app stored it in another. `foreign` is told of one
@@ -164,16 +191,10 @@ export function measurementOf(
   kind: MetricKind,
   range: Range,
   foreign?: (iri: string, at: Date) => void,
+  measures = measured(document, observation),
 ): Measurement | undefined {
   const metric = METRICS[kind];
-  const matches =
-    (observation.code !== undefined &&
-      ((observation.code.termType === "NamedNode" &&
-        observation.code.value === `http://loinc.org/rdf/${metric.code}`) ||
-        (document.codeableConcept(observation.code).code === metric.code &&
-          document.codeableConcept(observation.code).scheme === "http://loinc.org"))) ||
-    (metric.kind !== "Observation" && observation.kind === metric.kind);
-  if (!matches) return undefined;
+  if (!measures(kind)) return undefined;
   const instant =
     observation.effectiveTime === undefined
       ? undefined
@@ -215,13 +236,27 @@ export function measurements(
   /** Told of a reading in a unit Health can't convert, and the rest is returned without it. */
   foreign?: (iri: string, at: Date) => void,
 ): Measurement[] {
+  return measurementsOfKinds(document, [kind], range, foreign);
+}
+/** The readings of several kinds, kind by kind, from one pass over the document. */
+export function measurementsOfKinds(
+  document: HealthDocument,
+  kinds: readonly MetricKind[],
+  range: Range,
+  foreign?: (iri: string, at: Date) => void,
+): Measurement[] {
   validateRange(range);
-  const result: Measurement[] = [];
+  const found = kinds.map((kind) => ({ kind, entries: [] as Measurement[] }));
   for (const observation of document.observations) {
-    const entry = measurementOf(document, observation, kind, range, foreign);
-    if (entry) result.push(entry);
+    const measures = measured(document, observation);
+    for (const { kind, entries } of found) {
+      const entry = measurementOf(document, observation, kind, range, foreign, measures);
+      if (entry) entries.push(entry);
+    }
   }
-  return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri));
+  return found.flatMap(({ entries }) =>
+    entries.sort((a, b) => a.at.getTime() - b.at.getTime() || a.iri.localeCompare(b.iri)),
+  );
 }
 export interface MetricBucket {
   key: string;

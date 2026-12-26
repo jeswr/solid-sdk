@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import {
@@ -73,7 +74,7 @@ export async function saveBudgetAssignments(
   month: string,
   changes: readonly Allocation[],
   expected: readonly Allocation[],
-  emptyOnly = false,
+  guard: boolean | "unchanged" = false,
 ) {
   validateBudget(month, changes);
   validateBudget(month, expected);
@@ -81,6 +82,21 @@ export async function saveBudgetAssignments(
   const loaded = await store.read(`budgets/${month}.ttl`);
   const current = readBudget(loaded.document, loaded.url, month);
   const keys = new Set(changes.map(keyOf));
+  const write = async () => {
+    await ensureContainer(client, "budgets/");
+    putBudget(loaded.document, loaded.url, month, [
+      ...current.filter((row) => !keys.has(keyOf(row))),
+      ...changes,
+    ]);
+    await store.write(loaded.url, loaded.document, loaded.condition);
+  };
+  // Setting aside ready money depends on every envelope. A competing write, even to a
+  // different category, must not spend the same pool twice or offer Undo for another writer.
+  if (guard === "unchanged") {
+    if (!same(current, expected)) throw new MoneyIoError(412);
+    return write();
+  }
+  const emptyOnly = guard;
   const touched = (rows: readonly Allocation[]) => rows.filter((row) => keys.has(keyOf(row)));
   const comparable = (rows: readonly Allocation[]) => (emptyOnly ? nonzero(rows) : rows);
   await reconcileMutation(
@@ -94,12 +110,7 @@ export async function saveBudgetAssignments(
         (emptyOnly && nonzero(current).length > 0)
       )
         throw new MoneyIoError(412);
-      await ensureContainer(client, "budgets/");
-      putBudget(loaded.document, loaded.url, month, [
-        ...current.filter((row) => !keys.has(keyOf(row))),
-        ...changes,
-      ]);
-      await store.write(loaded.url, loaded.document, loaded.condition);
+      await write();
     },
     async () => {
       const latest = await store.read(loaded.url);
@@ -344,6 +355,7 @@ export function budgetView(
   );
   return {
     start,
+    budgeted,
     current: {
       ...current,
       currencies: current.currencies.map((budget) => {

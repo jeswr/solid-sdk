@@ -1,10 +1,13 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { encodeRef } from "../../../lib/refs";
+import { registerOpenCopy } from "../../../lib/session/open-copies";
 import { type CalendarEvent, calendarIO, exportICal, ruleFromICal } from "../lib/model";
 import type { CalendarAccount } from "./repository";
+import { versionOf } from "./undo-change";
 import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
 
 /** A dated thing in another app (a flight, a public event) offered to the person's calendar. */
@@ -91,6 +94,8 @@ export function entryEvent(entry: CalendarEntry): CalendarEvent {
 
 export interface AddedEntry {
   url: string;
+  /** Only the version made by this add can be undone. */
+  createdVersion?: string | undefined;
   outcome: "added" | "updated" | "unchanged";
   calendar: CalendarInfo;
   start: CalendarEvent["start"];
@@ -119,13 +124,57 @@ function series({ recurrence: rule, timeZone }: CalendarEvent) {
 const same = (a: CalendarEvent, b: CalendarEvent) =>
   COMPARED.every((key) => equal(a, b, key)) && series(a) === series(b);
 
-/** `next`, but with what the person changed in the calendar since it said `was`. */
-function keepChanges(mine: CalendarEvent, was: CalendarEvent, next: CalendarEvent): CalendarEvent {
-  const kept = { ...next };
+/**
+ * An invitation can supply its own previous version. Manual adds cannot. Keep only enough to
+ * recognise what was offered last time, never a second copy of a booking or a person's notes.
+ * The source and account are part of each comparison, even if the browser record is misplaced.
+ */
+type Offered = Partial<Record<Compared | "series", string>>;
+const historyKey = ({ webId, storageUrl }: CalendarAccount) =>
+  `suite:calendar:offered:v1:${webId}\u0000${storageUrl}`;
+function offers(key: string): Map<string, Offered> {
+  try {
+    return new Map(JSON.parse(localStorage.getItem(key) ?? "[]"));
+  } catch {
+    return new Map();
+  }
+}
+function fingerprints(key: string, event: CalendarEvent): Offered {
+  const digest = (field: Compared | "series", value: unknown) =>
+    bytesToHex(sha256(utf8ToBytes(JSON.stringify([key, event.uid, field, value]))));
+  const result: Offered = {};
+  for (const field of COMPARED) result[field] = digest(field, event[field] || "");
+  // Match the pod's unordered sets and implicit defaults. Existing single-event records
+  // have no series field and still compare exactly as before.
+  const schedule = series(event);
+  if (schedule !== undefined) result.series = digest("series", schedule);
+  return result;
+}
+function remember(key: string, name: string, event: CalendarEvent) {
+  const recent = offers(key);
+  recent.delete(name);
+  recent.set(name, fingerprints(key, event));
+  try {
+    localStorage.setItem(key, JSON.stringify([...recent].slice(-500)));
+  } catch {
+    // Without a record the next add will leave differences alone.
+  }
+}
+
+/** Without a known previous value, any difference could be the person's own edit. */
+function keepChanges(
+  mine: CalendarEvent,
+  current: Offered,
+  was: Offered | undefined,
+  next: CalendarEvent,
+): CalendarEvent {
+  // Explicit undefined removes the old rule when the offered series becomes a single event.
+  const kept = { ...next, recurrence: next.recurrence, timeZone: next.timeZone };
   for (const key of ["name", "location", "description"] as const)
-    if (!equal(mine, was, key)) Object.assign(kept, { [key]: mine[key] });
-  // Keep a personal schedule together. Exceptions and weekdays refer to that start and zone.
-  if (!equal(mine, was, "start") || !equal(mine, was, "end") || series(mine) !== series(was))
+    if (current[key] !== was?.[key]) Object.assign(kept, { [key]: mine[key] });
+  // Exceptions and weekdays refer to this start and zone. Preserve a personal schedule together,
+  // including the choice to stop repeating. A source change can still update the other fields.
+  if (current.start !== was?.start || current.end !== was?.end || current.series !== was?.series)
     Object.assign(kept, {
       start: mine.start,
       end: mine.end,
@@ -187,41 +236,57 @@ export async function addEntries(
   entries: readonly CalendarEntry[],
 ): Promise<AddResult> {
   const io = calendarIO(account.fetch, account.storageUrl);
-  const existing = await entryDocuments(io, calendars);
-  async function add(entry: CalendarEntry): Promise<AddedEntry | undefined> {
-    let event = entryEvent(entry);
-    const name = entryDocumentName(entry.source);
-    const found = existing.get(name);
-    if (!found) {
-      if (!target) return undefined;
-      const url = new URL(name, target.container).href;
-      await io.saveEvent(url, { ...event, inCalendar: `${target.url}#it` }, { create: true });
-      return { url, outcome: "added", calendar: target, start: event.start };
+  const key = historyKey(account);
+  let live = true;
+  const close = registerOpenCopy(account.webId, async () => {
+    live = false;
+  });
+  try {
+    const existing = await entryDocuments(io, calendars);
+    async function add(
+      entry: CalendarEntry,
+      name: string,
+      offered: CalendarEvent,
+    ): Promise<AddedEntry | undefined> {
+      const found = existing.get(name);
+      if (!found) {
+        if (!target) return undefined;
+        const url = new URL(name, target.container).href;
+        const written = { ...offered, inCalendar: `${target.url}#it` };
+        const tag = await io.saveEvent(url, written, { create: true });
+        const createdVersion =
+          tag && !tag.startsWith("W/")
+            ? tag
+            : await versionOf(io.loadEvent, url, written).catch(() => undefined);
+        return { url, outcome: "added", calendar: target, start: offered.start, createdVersion };
+      }
+      const item = await io.loadEvent(found.url);
+      if (!item || item.data.uid !== entry.source)
+        throw new TypeError("The earlier event could not be identified");
+      const was = entry.was ? fingerprints(key, entryEvent(entry.was)) : offers(key).get(name);
+      const event = keepChanges(item.data, fingerprints(key, item.data), was, offered);
+      const placed = { ...found, start: event.start };
+      if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
+      await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
+      return { ...placed, outcome: "updated" };
     }
-    const item = await io.loadEvent(found.url);
-    if (!item) throw new TypeError("The earlier entry is not a readable event");
-    // A series that became a single invitation loses its old rule. Other sources do not
-    // offer schedules and leave the person's own zone and recurrence alone.
-    if (!event.recurrence) {
-      if (entry.was?.repeats || ("repeats" in entry && item.data.recurrence))
-        Object.assign(event, { recurrence: undefined, timeZone: undefined });
-      else Object.assign(event, { recurrence: item.data.recurrence, timeZone: item.data.timeZone });
-    }
-    if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);
-    const placed = { ...found, start: event.start };
-    if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
-    await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
-    return { ...placed, outcome: "updated" };
+    const result: AddResult = { entries: [], failed: [] };
+    for (const entry of entries)
+      try {
+        const name = entryDocumentName(entry.source);
+        const offered = entryEvent(entry);
+        const added = await add(entry, name, offered);
+        if (added) {
+          result.entries.push(added);
+          if (live) remember(key, name, offered);
+        }
+      } catch {
+        result.failed.push(entry.name);
+      }
+    return result;
+  } finally {
+    close();
   }
-  const result: AddResult = { entries: [], failed: [] };
-  for (const entry of entries)
-    try {
-      const added = await add(entry);
-      if (added) result.entries.push(added);
-    } catch {
-      result.failed.push(entry.name);
-    }
-  return result;
 }
 
 /**
@@ -243,22 +308,34 @@ export async function removeEntry(
   return "removed";
 }
 
-/** Takes back only what this call added, and only the version that is there now. */
+export class EntryChangedError extends Error {
+  constructor() {
+    super("An event changed in Calendar. We kept it.");
+  }
+}
+
+/** Takes back only what this call added, over the exact version it wrote. */
 export async function removeAdded(
   account: CalendarAccount,
   entries: readonly AddedEntry[],
 ): Promise<void> {
   const io = calendarIO(account.fetch, account.storageUrl);
-  for (const { url, outcome } of entries) {
+  let changed = false;
+  for (const { url, outcome, createdVersion } of entries) {
     if (outcome !== "added") continue;
     try {
       const item = await io.loadEvent(url);
-      if (item) await io.removeEvent(url, item.etag as string);
+      if (!item) continue;
+      if (!createdVersion || item.etag !== createdVersion) changed = true;
+      else await io.removeEvent(url, createdVersion);
     } catch (error) {
       // Already gone, as after a first try that stopped half way.
-      if ((error as { status?: number }).status !== 404) throw error;
+      const { status } = error as { status?: number };
+      if (status === 412) changed = true;
+      else if (status !== 404) throw error;
     }
   }
+  if (changed) throw new EntryChangedError();
 }
 
 export function resultMessage({ entries }: AddResult): string {

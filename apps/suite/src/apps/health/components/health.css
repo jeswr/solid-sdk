@@ -1,6 +1,22 @@
 /* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
+.hlt-waiting {
+  margin: var(--space-4) var(--space-4) 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.hlt-waiting summary {
+  cursor: pointer;
+  text-decoration: underline;
+  padding-block: var(--space-2);
+}
+.hlt-waiting-note {
+  white-space: pre-wrap;
+}
 .hlt-page {
   font-variant-numeric: tabular-nums;
   padding: var(--space-6);
@@ -154,6 +170,13 @@
 .hlt-chart-grid {
   stroke: var(--border);
   stroke-width: 1;
+}
+.hlt-metric-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
 }
 .hlt-chart-tooltip {
   min-height: 24px;
@@ -422,6 +445,9 @@
 }
 .hlt-form label {
   font-weight: 500;
+}
+.hlt-form .hlt-form-fields {
+  display: contents;
 }
 .hlt-time-row {
   display: flex;
@@ -839,6 +865,15 @@
 .hlt-doses {
   margin-top: var(--space-2);
 }
+.hlt-medication .hlt-as-needed {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+  font-size: 1rem;
+}
+.hlt-as-needed + .hlt-doses {
+  margin-top: 0;
+}
 .hlt-dose {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -873,6 +908,7 @@
 .hlt-dose-text {
   min-width: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .hlt-dose-actions {
   display: flex;
@@ -931,6 +967,14 @@
   height: 100%;
   border-radius: inherit;
   background: var(--app-health);
+}
+.hlt-today .hlt-weekly-goal {
+  margin-block-start: var(--space-4);
+}
+.hlt-weekly-goal a {
+  color: var(--app-health);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .hlt-quick {
   display: flex;
@@ -1095,6 +1139,20 @@
   font-weight: 500;
   margin-bottom: var(--space-2);
 }
+.hlt-goal-weight {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+.hlt-goal-weight legend {
+  margin-bottom: var(--space-2);
+  font-weight: 500;
+}
+.hlt-goal-weight p {
+  grid-column: 1 / -1;
+}
 .hlt-form .hlt-goal-sleep label {
   display: flex;
   align-items: center;
@@ -1140,8 +1198,10 @@
     padding: var(--space-4);
   }
 }
-@media (pointer: coarse) {
-  .hlt-dose-actions button {
+@media (max-width: 600px), (pointer: coarse) {
+  .hlt-dose .hlt-dose-actions button,
+  .hlt-dose-text .hlt-text-button {
+    min-width: 44px;
     min-height: 44px;
   }
 }
@@ -1217,6 +1277,12 @@
 }
 .hlt-workout-stats {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (min-width: 768px) {
+  /* With calories there are five, which would leave one alone on a second row. */
+  .hlt-workout-stats:has(> :nth-child(5)) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 .hlt-chart-bar {
   fill: color-mix(in oklab, var(--app-health) 60%, var(--surface));
@@ -1544,7 +1610,7 @@ section > .hlt-records {
   font-weight: 500;
   cursor: pointer;
 }
-.hlt-form fieldset label {
+.hlt-form fieldset:not(.hlt-form-fields) label {
   font-weight: 400;
 }
 .hlt-form input[type="checkbox"] {
@@ -1601,6 +1667,7 @@ section > .hlt-records {
   height: 104px;
 }
 .hlt-form > label:not(:first-child),
+.hlt-form .hlt-form-fields > label:not(:first-child),
 .hlt-more-fields {
   margin-top: var(--space-2);
 }

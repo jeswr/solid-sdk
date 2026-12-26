@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
 import type { Series } from "@jeswr/suite-insights";
 import type { ReactNode } from "react";
@@ -13,6 +14,7 @@ import {
 } from "../../../../packages/suite-ui/node_modules/@testing-library/react";
 import type { Source } from "../../src/apps/insights/lib/sources";
 import type { InsightsSnapshot } from "../../src/apps/insights/state/store";
+import { formatDays } from "../../src/lib/dates";
 import type { PodSession } from "../../src/lib/session/pod-session";
 
 vi.mock("@/shell/app-frame", () => ({
@@ -86,6 +88,7 @@ let current: InsightsSnapshot & {
   session: PodSession;
   timeZone: string;
   refresh: () => void;
+  store: { setYear: (wanted: boolean) => void };
   setOn: (id: string, on: boolean) => void;
 };
 beforeEach(() => {
@@ -102,6 +105,7 @@ beforeEach(() => {
     session,
     timeZone: "UTC",
     refresh: vi.fn(),
+    store: { setYear: vi.fn() },
     setOn: vi.fn(),
   };
   connection = "online";
@@ -514,6 +518,43 @@ describe("coming back to what was asked", () => {
     fireEvent.click(screen.getByRole("radio", { name: "5 months" }));
     expect(location.search).toBe("?period=150");
   });
+  it("opens a whole year only when chosen, with its dates, then returns to the ordinary period", () => {
+    const older: Series = {
+      ...(series[0] as Series),
+      points: Array.from({ length: 365 }, (_, i) => ({
+        at: shiftDay("2025-11-11", i),
+        value: 7000,
+      })),
+    };
+    current.year = [{ ...(fixture[0] as Source), days: 365, series: [older] }];
+    show(<Trends />);
+    expect(current.store.setYear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "1 year" }));
+    expect(location.search).toBe("?period=365");
+    expect(current.store.setYear).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText(/^Last 365 days/).textContent).toBe(
+      `Last 365 days, ${formatDays("2025-11-11", "2026-11-10")}.`,
+    );
+    expect(screen.getByText(/from 365 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(current.store.setYear).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText(/from 365 days/)).toBeNull();
+  });
+  it("lets someone ask for older data even when there are no recent points", () => {
+    current.sources = [{ ...(fixture[0] as Source), status: "empty", days: 0, series: [] }];
+    show(<Trends />);
+    fireEvent.click(screen.getByRole("radio", { name: "1 year" }));
+    expect(current.store.setYear).toHaveBeenCalledWith(true);
+  });
+  it("keeps a short offline read clearly labelled when a link asks for a year", () => {
+    connection = "offline";
+    asked = new URLSearchParams("period=365");
+    show(<Trends />);
+    expect(screen.getByText(/A year isn.t saved here/)).toBeTruthy();
+    expect(screen.queryByRole("figure", { name: "Steps by weekday" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "3 months" }));
+    expect(screen.getByRole("figure", { name: "Steps by weekday" })).toBeTruthy();
+  });
 });
 describe("coming back to a day chosen on a chart", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -595,6 +636,72 @@ describe("coming back to a day chosen on a chart", () => {
   });
 });
 describe("sources and refreshing", () => {
+  it("explains the longer read and lets a person hide a measure seen only in the year", () => {
+    current.sources = [empty("health", "Health")];
+    current.year = [
+      {
+        id: "health",
+        label: "Health",
+        status: "found",
+        days: 1,
+        series: [
+          {
+            id: "health.weight",
+            label: "Weight",
+            unit: "kg",
+            aggregation: "last",
+            points: [{ at: "2026-02-01", value: 75 }],
+          },
+        ],
+      },
+    ];
+    show(<Sources />);
+    expect(screen.getByText(/A year was read for Trends/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Weight" }));
+    expect(current.setOn).toHaveBeenCalledWith("health.weight", false);
+  });
+  it("can hide one measure, restore it later, and tells the person if the choice could not be kept", () => {
+    const shown = series[0];
+    if (!shown) throw new Error("missing steps");
+    current.temporaryChoices = true;
+    show(<Sources />);
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Steps" }));
+    expect(current.setOn).toHaveBeenCalledWith("health.steps", false);
+    expect(screen.getByText(/only while Insights is open/)).toBeTruthy();
+    cleanup();
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 0,
+        status: "found",
+        series: [{ ...shown, points: [], suppressed: "hidden" }],
+      },
+    ];
+    show(<Overview />);
+    expect(screen.getByText(/No measures showing/)).toBeTruthy();
+    expect(screen.queryByText(/Come back tomorrow/)).toBeNull();
+    cleanup();
+    show(<Sources />);
+    expect(screen.getByText("All measures hidden")).toBeTruthy();
+    fireEvent.click(screen.getByText("Choose Health measures"));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Steps" }));
+    expect(current.setOn).toHaveBeenLastCalledWith("health.steps", true);
+    cleanup();
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 0,
+        status: "found",
+        series: [{ ...shown, points: [], suppressed: "unread" }],
+      },
+    ];
+    show(<Sources />);
+    expect(screen.getByText(/Refresh when you're online to show Steps/)).toBeTruthy();
+  });
   it("turns an app off and on", () => {
     show(<Sources />);
     fireEvent.click(screen.getByRole("switch", { name: "Read Health" }));
@@ -629,6 +736,25 @@ describe("sources and refreshing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(current.refresh).toHaveBeenCalledOnce();
   });
+  it("gives a single explanation when an offline device has no saved data", () => {
+    connection = "offline";
+    current.status = "error";
+    show(<Overview />);
+    expect(screen.getByText(/can read your apps once you're connected/)).toBeTruthy();
+    expect(
+      screen.queryByText(/couldn't read any of your apps|can't reach your storage/i),
+    ).toBeNull();
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(current.refresh).not.toHaveBeenCalled();
+  });
+  it("explains an access problem when every read was refused", () => {
+    current.status = "error";
+    current.sources = [{ ...empty("health", "Health"), status: "error", denied: true }];
+    show(<Overview />);
+    expect(screen.getByRole("alert").textContent).toContain("Check that this account has access");
+    expect(screen.queryByText(/check your connection/i)).toBeNull();
+  });
   it("doesn't claim anything is loaded when it opens offline", () => {
     connection = "offline";
     current.status = "loading";
@@ -638,6 +764,146 @@ describe("sources and refreshing", () => {
 });
 
 describe("earlier weeks", () => {
+  it("opens the oldest partial week without starting a longer read", () => {
+    const steps = series[0] as Series;
+    current.sources = [
+      {
+        ...(fixture[0] as Source),
+        series: [{ ...steps, points: [{ at: "2026-06-15", value: 1234 }, ...steps.points] }],
+      },
+    ];
+    asked = new URLSearchParams("week=21");
+    show(<Overview />);
+    expect(linkTo("Steps")).toContain("?period=150&health.steps=2026-06-15&");
+  });
+  it("opens a tile on the same seven days, including a week beyond three months and missing days", () => {
+    const steps = series[0];
+    if (!steps) throw new Error("missing steps");
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 36,
+        status: "found",
+        series: [{ ...steps, points: [{ at: "2026-07-29", value: 4510 }, ...steps.points] }],
+      },
+    ];
+    asked = new URLSearchParams("week=21");
+    show(<Overview />);
+    const link = linkTo("Steps");
+    expect(link).toMatch(/^\/insights\/trends\?period=150.*#health-steps$/);
+    cleanup();
+    asked = new URL(link as string, "https://test.invalid/").searchParams;
+    expect(asked.get("health.steps")).toBe("2026-07-29");
+    show(<Trends />);
+    const range = screen.getByRole("region", { name: "Week from Overview" });
+    expect(range.textContent).toContain("4,510 steps");
+    expect(within(range).getAllByText("No record")).toHaveLength(6);
+    cleanup();
+    asked = new URLSearchParams("health.steps.week=2026-02-30");
+    show(<Trends />);
+    expect(screen.queryByRole("region", { name: "Week from Overview" })).toBeNull();
+  });
+  it.each([
+    ["1", "30"],
+    ["4", "90"],
+  ])("uses the shortest period that fits week %s and marks its last reading", (week, period) => {
+    asked = new URLSearchParams({ week });
+    show(<Overview />);
+    const link = linkTo("Steps");
+    expect(link).toContain(`?period=${period}&`);
+    cleanup();
+    asked = new URL(link as string, "https://test.invalid/").searchParams;
+    show(<Trends />);
+    const selected = screen.getByRole("region", { name: "Week from Overview" });
+    expect(selected.querySelectorAll("time")).toHaveLength(7);
+    expect(selected.querySelector("time[aria-current=date]")?.getAttribute("datetime")).toBe(
+      asked.get("health.steps"),
+    );
+    expect(document.querySelectorAll(".sc-chosen")).toHaveLength(1);
+  });
+  it("counts only whole recorded days against the current Health goals and preserves an exact target", () => {
+    const [steps, sleep] = series;
+    if (!steps || !sleep) throw new Error("missing fixture");
+    const measured = (values: number[]) =>
+      values.map((value, i) => ({ at: shiftDay("2026-11-11", -i), value }));
+    current.sources = [
+      {
+        id: "health",
+        label: "Health",
+        days: 6,
+        status: "found",
+        series: [
+          {
+            ...steps,
+            goal: 8001,
+            points: measured([100, 8001, 8000, 8100, 4000, 0, 9900, 20, 9450]),
+          },
+          { ...sleep, goal: 450, points: measured([600, 450, 449, 458]) },
+        ],
+      },
+    ];
+    show(<Overview />);
+    expect(screen.getByText("Current goal of 8,001 steps")).toBeTruthy();
+    expect(screen.getByText("Met on 3 of 7 recorded days")).toBeTruthy();
+    expect(screen.getByText("Current goal of 7 h 30 min")).toBeTruthy();
+    expect(screen.getByText("Met on 2 of 3 recorded nights")).toBeTruthy();
+    cleanup();
+    asked = new URLSearchParams("week=1");
+    show(<Overview />);
+    expect(screen.getByText("Met on 1 of 1 recorded day")).toBeTruthy();
+    expect(screen.queryByText(/recorded nights/)).toBeNull();
+    cleanup();
+    asked = new URLSearchParams("period=30");
+    show(<Trends />);
+    expect(screen.getByText("Met on 4 of 8 recorded days")).toBeTruthy();
+  });
+  it("names the days behind a short total and gives one mood without a change", () => {
+    const old = shiftDay("2026-11-11", -9);
+    const moods = {
+      id: "journal.mood",
+      label: "Mood",
+      unit: "",
+      aggregation: "mean" as const,
+      points: [
+        ...Array.from({ length: 7 }, (_, i) => ({ at: shiftDay(old, i - 12), value: 3 })),
+        { at: old, value: 4 },
+      ],
+    };
+    const listens = {
+      id: "music.listens",
+      label: "Music listens",
+      unit: "",
+      aggregation: "sum" as const,
+      points: [
+        { at: old, value: 1 },
+        { at: shiftDay(old, 1), value: 0 },
+      ],
+    };
+    current.sources = [{ ...(fixture[0] as Source), series: [moods, listens] }];
+    asked = new URLSearchParams("week=1");
+    render(<Overview />);
+    const week = screen.getByRole("region", { name: "Seven earlier days" });
+    const mood = within(week).getByRole("link", { name: "Mood" }).closest("li");
+    const music = within(week).getByRole("link", { name: "Music listens" }).closest("li");
+    expect(mood?.textContent).toMatch(/4 out of 5.*from 1 day/i);
+    expect(mood?.textContent).not.toContain("Up ");
+    expect(music?.textContent).toMatch(/1 play.*from 2 days/i);
+  });
+  it("explains the sample size of weekday bars and puts a labelled line above them", () => {
+    render(<Trends />);
+    const chart = screen.getByRole("figure", { name: "Steps by weekday" });
+    expect(chart.textContent).toContain("Each bar averages 5 days.");
+    const ticks = [...chart.querySelectorAll(".sc-axis g text")].map((el) =>
+      Number(el.textContent?.replaceAll(",", "")),
+    );
+    const bars = [...chart.querySelectorAll(".sc-bar")].map((el) => Number(el.getAttribute("y")));
+    const lines = [...chart.querySelectorAll(".sc-grid")].map((el) =>
+      Number(el.getAttribute("y1")),
+    );
+    expect(Math.min(...bars)).toBeGreaterThanOrEqual(Math.min(...lines));
+    expect(Math.max(...ticks)).toBeGreaterThanOrEqual(6000);
+  });
   const earlier = () => screen.getByRole("button", { name: "Earlier" });
   const later = () => screen.getByRole("button", { name: "Later" });
   const at = (week?: string) => {

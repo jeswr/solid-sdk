@@ -10,6 +10,7 @@ import { isKnownBankCsv, parseBankCsv } from "@jeswr/pod-connectors/bank-stateme
 import {
   type PlainCsvAnswers,
   PlainCsvError,
+  type PlainCsvPair,
   type PlainCsvProblem,
   type PlainCsvQuestions,
   readPlainCsv,
@@ -102,6 +103,11 @@ export interface Statement {
   readonly doubt?: string;
   /** Only signs say which way money went. */
   readonly bySign?: boolean;
+  /** The signs in the file with the words beside them, and the name of the column of the words. */
+  readonly pairs?: readonly PlainCsvPair[];
+  readonly words?: string;
+  /** Every row reads like a payment to the account. */
+  readonly paid?: boolean;
 }
 
 const field = (value: string) => `"${value.replace(/\s+/g, " ").trim().replaceAll('"', '""')}"`;
@@ -320,6 +326,9 @@ function readOther(text: string, answers: StatementAnswers | undefined, add: Add
     ...(!read.rows && { unanswered: true }),
     ...(read.doubt !== undefined && { doubt: read.doubt }),
     ...(read.bySign && { bySign: true }),
+    ...(read.pairs.length > 0 && { pairs: read.pairs }),
+    ...(read.words !== undefined && { words: read.words }),
+    ...(read.paid && { paid: true }),
   };
 }
 

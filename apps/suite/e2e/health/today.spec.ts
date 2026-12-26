@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -8,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
   await resetHealthDemo(page);
 });
-const medication = (page: Page) => page.getByRole("region", { name: "Medication reminders" });
+const medication = (page: Page) => page.getByRole("region", { name: "Medicines" });
 
 test("a due dose is taken in one tap, undone, skipped, and kept in the pod", async ({ page }) => {
   await ready(page, "/health", "Summary");
@@ -32,8 +34,8 @@ test("a due dose is taken in one tap, undone, skipped, and kept in the pod", asy
 test("a medication shows how the last week went, and a missed day can be filled in", async ({
   page,
 }) => {
-  await ready(page, "/health/medications", "Medications");
-  await expect(page.getByRole("list", { name: "Medications", exact: true })).toContainText(
+  await ready(page, "/health/medications", "Medicines");
+  await expect(page.getByRole("list", { name: "Medicines", exact: true })).toContainText(
     /\d of 7 doses taken in the last 7 days/,
   );
   await page.getByRole("button", { name: "Vitamin D", exact: true }).click();
@@ -49,7 +51,7 @@ test("a medication shows how the last week went, and a missed day can be filled 
 test("daily goals are kept and progress is measured against them", async ({ page }) => {
   await ready(page, "/health", "Summary");
   await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   await sheet.getByLabel("Steps a day", { exact: true }).fill("4");
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet.getByText("Enter a whole number from 500 to 100,000.")).toBeVisible();
@@ -58,8 +60,78 @@ test("daily goals are kept and progress is measured against them", async ({ page
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByText(/to go to 30,000/)).toBeVisible();
+  await historySettled(page);
   await page.reload();
   await expect(page.getByText(/to go to 30,000/)).toBeVisible({ timeout: 30000 });
+});
+
+test("a weekly exercise target compares the same minutes on Summary and Workouts", async ({
+  page,
+}) => {
+  await ready(page, "/health", "Summary");
+  const weekly = page.locator(".hlt-weekly-goal");
+  await expect(weekly).toContainText("Exercise this week");
+  const already = await weekly.locator(".hlt-big-number").innerText();
+  expect(already).toMatch(/^\d+ min$/);
+  await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
+  await sheet.getByLabel("Minutes of exercise a week").fill("150");
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  const progress = page.getByRole("progressbar", { name: "Weekly exercise goal" });
+  await expect(progress).toHaveAttribute("aria-valuetext", /of 150 min/);
+  const minutes = await progress.getAttribute("aria-valuetext");
+  expect(minutes).toBe(`${already.split(" ")[0]} of 150 min`);
+  await page.locator(".hlt-weekly-goal").getByRole("link", { name: "Workouts" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Workouts", level: 1 })).toBeVisible();
+  await expect(progress).toHaveAttribute("aria-valuetext", minutes as string);
+  await accessible(page);
+  await page.getByRole("link", { name: "Edit goals" }).press("Enter");
+  const field = sheet.getByLabel("Minutes of exercise a week");
+  await expect(field).toHaveValue("150");
+  await field.clear();
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(weekly.locator(".hlt-big-number")).toHaveText(already);
+  await historySettled(page);
+  await ready(page, "/health/workouts", "Workouts");
+  await expect(progress).toHaveCount(0);
+});
+
+test("goals follow a measure through its chart, table and different periods", async ({ page }) => {
+  await ready(page, "/health/m/steps", "Steps");
+  await page.getByRole("button", { name: /^(Edit goals|Set goals)$/ }).press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
+  await sheet.getByLabel("Steps a day", { exact: true }).fill("8000");
+  await sheet.getByLabel("Hours of sleep").fill("7");
+  await sheet.getByLabel("Minutes of sleep").fill("30");
+  await sheet.getByLabel("Weight (kg)", { exact: true }).fill("71.5");
+  await sheet.getByRole("button", { name: "Save goals" }).press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  for (const [metric, title, goal] of [
+    ["steps", "Steps", "Daily goal 8,000 steps"],
+    ["sleep", "Sleep", "Daily goal 7 h 30 min"],
+    ["weight", "Weight", "Target weight 71.5 kg"],
+  ] as const) {
+    await ready(page, `/health/m/${metric}`, title);
+    await page.getByRole("button", { name: "Week", exact: true }).click();
+    await expect(page.getByText(goal, { exact: true })).toBeVisible();
+    if (metric !== "weight") await expect(page.getByText(/Reached on \d of 7 days/)).toBeVisible();
+    await expect(page.locator(".hlt-chart-goal")).toHaveCount(1);
+    await page.getByRole("button", { name: "Year", exact: true }).click();
+    await expect(page.getByText(/Readings from/)).toBeVisible();
+    await accessible(page);
+    await page.getByRole("button", { name: "Show as table" }).click();
+    await expect(page.getByText(goal, { exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Edit goals" }).click();
+  await sheet.getByLabel("Weight (kg)", { exact: true }).clear();
+  await sheet.getByRole("button", { name: "Save goals" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.locator(".hlt-chart-goal")).toHaveCount(0);
+  await historySettled(page);
+  await ready(page, "/health/m/weight", "Weight");
+  await expect(page.getByText(/Target weight/)).toHaveCount(0);
 });
 
 test("a usual meal is logged again in one tap, undone, and an entry opens to be deleted", async ({
@@ -108,12 +180,12 @@ test("the export page opens at any moment, not only on a whole second", async ({
 });
 
 test("a medicine taken twice a day has a row for each time", async ({ page }) => {
-  await ready(page, "/health/medications", "Medications");
-  await page.getByRole("button", { name: "Add medication", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Add medication", exact: true });
+  await ready(page, "/health/medications", "Medicines");
+  await page.getByRole("button", { name: "Add medicine", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add medicine", exact: true });
   await sheet.getByLabel("Name", { exact: true }).fill("Eye drops");
   await sheet.getByRole("button", { name: "Add another time", exact: true }).click();
-  const second = sheet.getByLabel("Reminder time 2", { exact: true });
+  const second = sheet.getByLabel("Dose time 2", { exact: true });
   await expect(second).toHaveValue("20:00");
   await expect(second).toBeFocused();
   await second.fill("08:00");
@@ -142,6 +214,8 @@ test("a saved reading is corrected, deleted at once and brought back", async ({ 
   const add = page.getByRole("dialog", { name: "Add measurement", exact: true });
   await add.getByLabel("Value", { exact: true }).fill("91.5");
   await add.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(add.getByText(/Your last weight was/)).toBeVisible();
+  await add.getByRole("button", { name: "Save anyway" }).press("Enter");
   await expect(add).toBeHidden();
   await page.getByRole("button", { name: /^Actions for 91\.5 kg/ }).click();
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
@@ -150,6 +224,8 @@ test("a saved reading is corrected, deleted at once and brought back", async ({ 
   await edit.getByLabel("Value", { exact: true }).fill("92.5");
   await accessible(page);
   await edit.getByRole("button", { name: "Save measurement", exact: true }).click();
+  await expect(edit.getByText(/Your last weight was/)).toBeVisible();
+  await edit.getByRole("button", { name: "Save anyway" }).click();
   await expect(edit).toBeHidden();
   const corrected = page.locator(".hlt-entry").filter({ hasText: "92.5 kg" });
   await expect(corrected).toHaveCount(1);

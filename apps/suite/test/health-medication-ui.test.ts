@@ -1,11 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
+import { keepEntry, waiting } from "../src/apps/health/lib/browser/pending";
 import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
 import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
 import { createGoalStore } from "../src/apps/health/lib/data/goals";
 import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { localZone, shift } from "../src/apps/health/lib/diary-time";
+import { timeLabel } from "../src/apps/health/lib/format";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -100,6 +103,48 @@ const submit = () =>
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 
+it("logs or skips yesterday's evening dose at midnight without answering today's", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const now = new Date("2026-11-01T00:10Z");
+    vi.setSystemTime(now);
+    const { store, session, add } = await setup();
+    await add("medications", "pill", { times: ["19:00"] });
+    const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+    await eventually(() => expect(view.host.textContent).toContain("1 not logged yesterday"));
+    const time = timeLabel(new Date("2026-10-31T19:00Z"));
+    const late = (label: string) => button(`${label} Example pill, Yesterday, ${time}`, view.host);
+    const takenAt = new Date();
+    await click(late("Taken"));
+    await eventually(() => expect(document.activeElement).toBe(late("Undo")));
+    const saved = () => loadDoses(store, doseRange(now));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "taken",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+          at: takenAt,
+        },
+      ]),
+    );
+    expect(view.host.textContent).toContain("1 later today");
+    await click(late("Undo"));
+    await eventually(async () => expect(await saved()).toEqual([]));
+    await click(late("Skip"));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "skipped",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+        },
+      ]),
+    );
+    expect(button("Taken Example pill", view.host)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("logs a due dose in one tap, takes it back and skips it, keeping focus in the row", async () => {
   const { store, session, add } = await setup();
   await add("medications", "pill");
@@ -188,6 +233,186 @@ it("puts the row back when a dose couldn't be saved", async () => {
   expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
 });
 
+it("keeps a dose offline only by choice and shows that it has yet to reach the pod", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = async (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(() => button("Taken Example pill", view.host));
+  try {
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await click(button("Undo Example pill", view.host));
+    await eventually(() => button("Taken Example pill", view.host));
+    await click(button("Skip Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await connection(true);
+    await eventually(async () => expect(await saved()).toMatchObject([{ outcome: "skipped" }]));
+    await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+  } finally {
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it("undoes a dose on the pod even if its local receipt couldn't be cleared", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: new Date(),
+    scheduledAt: shift(new Date(), 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  // A prior upload went through, then the prescription changed before the retry.
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Undo Example pill", view.host));
+  expect(view.host.textContent).not.toContain("Waiting to send");
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => expect(waiting(session).entries).toEqual([]));
+  await eventually(async () => expect(await loadDoses(store, doseRange(new Date()))).toEqual([]));
+  await eventually(() => button("Taken Example pill", view.host));
+});
+
+it.each([
+  "undo during send",
+  "await refresh",
+] as const)("never offers a duplicate dose after reconnecting – %s", async (action) => {
+  const release = deferred<void>();
+  const refreshed = deferred<void>();
+  let putting = false;
+  let reading = false;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (/\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      if (init?.method === "PUT" && !putting) {
+        putting = true;
+        await release.promise;
+      } else if (putting && (init?.method ?? "GET") === "GET" && action === "await refresh") {
+        reading = true;
+        await refreshed.promise;
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  try {
+    await eventually(() => button("Taken Example pill", view.host));
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    await connection(true);
+    await eventually(() => expect(putting).toBe(true));
+    if (action === "undo during send") {
+      await click(button("Undo Example pill", view.host));
+      expect(view.host.textContent).toContain("1 to take now");
+      await act(async () => release.resolve());
+      await eventually(() => expect(localStorage.length).toBe(0));
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toEqual([]),
+      );
+    } else {
+      await act(async () => release.resolve());
+      await eventually(() => expect(reading).toBe(true));
+      await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+      expect(view.host.textContent).toContain("All done for today");
+      expect(button("Undo Example pill", view.host)).toBeDefined();
+      await act(async () => refreshed.resolve());
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1),
+      );
+    }
+  } finally {
+    await act(async () => {
+      release.resolve();
+      refreshed.resolve();
+    });
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it("says where to find dose times and never promises a notification", async () => {
+  const { session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("No medicines yet"));
+  expect(view.host.textContent).toContain("Health doesn't send notifications");
+  expect(view.host.textContent).not.toMatch(/remind/i);
+  await click(button("Add medicine", view.host));
+  const sheet = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(sheet.textContent).toContain("Dose time");
+  expect(sheet.textContent).toContain("Health doesn't send notifications");
+  expect(sheet.textContent).not.toMatch(/remind/i);
+});
+
+it("logs an as-needed medicine from the summary, gives the last time and lets me undo", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "as-needed", { frequency: "none" });
+  await add("medications", "stopped", {
+    frequency: "none",
+    name: "Stopped",
+    endDate: "2026-01-02",
+  });
+  await add("medications", "future", { frequency: "none", name: "Future", date: "2099-01-02" });
+  const at = new Date(Date.now() - 2 * 3600_000);
+  const statement = `${ROOT}health/medications/as-needed.ttl#it`;
+  await logDoses(store, OWNER, [
+    { id: "earlier", at, statement, scheduledAt: null, outcome: "taken" },
+    { id: "skipped", at: new Date(), statement, scheduledAt: null, outcome: "skipped" },
+  ]);
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => expect(view.host.textContent).toContain("Last taken 2 h ago"));
+  expect(view.host.textContent).toContain(timeLabel(at));
+  expect(view.host.textContent).not.toMatch(/Stopped|Future|Nothing to take/);
+  const log = () => button("Log a dose of Example pill", view.host);
+  const doubleTap = () => {
+    log().dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }));
+  };
+  await act(async () => {
+    doubleTap();
+    doubleTap();
+  });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(async () => expect(await saved()).toHaveLength(3));
+  expect(view.host.textContent).toContain("Last taken just now");
+  await click(button("Undo last dose of Example pill", view.host));
+  await eventually(async () => expect(await saved()).toHaveLength(2));
+  expect(view.host.textContent).toContain("Last taken 2 h ago");
+  expect(document.activeElement).toBe(log());
+  const list = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(list.host.textContent).toContain("Last taken 2 h ago"));
+});
+
 it("shows adherence and history for one medication, and logs a dose taken as needed", async () => {
   const { store, session, add } = await setup();
   await add("medications", "pill");
@@ -196,6 +421,9 @@ it("shows adherence and history for one medication, and logs a dose taken as nee
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
   await eventually(() => button("Example pill", view.host));
+  await eventually(() =>
+    expect(view.host.textContent).toContain("No dose logged in the last 60 days"),
+  );
   await click(button("Example pill", view.host));
   const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
   // Nothing has been logged, so nothing is shown as missed.
@@ -212,6 +440,7 @@ it("shows adherence and history for one medication, and logs a dose taken as nee
   await click(button("Close", dialog()));
   await click(button("Example spray", view.host));
   await eventually(() => click(button("Log a dose now", dialog())));
+  await eventually(() => expect(dialog().textContent).toContain("Last taken just now"));
   await eventually(async () =>
     expect(
       (await loadDoses(store, doseRange(new Date()))).filter(
@@ -350,7 +579,7 @@ it("says which medication can't be timed, and keeps the others on both pages", a
   const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
   expect(dialog().textContent).toContain("Schedule not supported here");
   expect(dialog().textContent).not.toContain("As needed");
-  await eventually(() => click(button("Edit medication", dialog())));
+  await eventually(() => click(button("Edit medicine", dialog())));
   const schedule = document.querySelector<HTMLSelectElement>("#hlt-frequency");
   expect(schedule?.value).toBe("other");
   expect(document.querySelector("#hlt-time")).toBeNull();
@@ -373,7 +602,7 @@ it("says that deleting a medication takes its logged doses, and does so", async 
   );
   await eventually(() => button("Example pill", view.host));
   await click(button("Example pill", view.host));
-  await click(button("Edit medication"));
+  await click(button("Edit medicine"));
   await click(button("Delete"));
   expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1);
   await click(button("Delete Example pill and its logged doses for good"));
@@ -469,13 +698,13 @@ it("won't log a meal again from a form with unsaved changes", async () => {
   expect(onRepeat).toHaveBeenCalledOnce();
 });
 
-it("takes several reminder times, and refuses the same one twice", async () => {
+it("takes several dose times, and refuses the same one twice", async () => {
   const { store, session } = await setup();
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  await eventually(() => button("Add medication", view.host));
-  await click(button("Add medication", view.host));
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
   await fill("#hlt-record-name", "Example pill");
   const labels = () =>
     [...document.querySelectorAll('[role="dialog"] input[type="time"]')].map((input) =>
@@ -483,7 +712,7 @@ it("takes several reminder times, and refuses the same one twice", async () => {
     );
   expect(labels()).toEqual([null]);
   await click(button("Add another time"));
-  expect(labels()).toEqual(["Reminder time 1", "Reminder time 2"]);
+  expect(labels()).toEqual(["Dose time 1", "Dose time 2"]);
   const second = document.querySelector<HTMLInputElement>("#hlt-time-2");
   expect(second?.value).toBe("20:00");
   expect(document.activeElement).toBe(second);
@@ -501,7 +730,7 @@ it("takes several reminder times, and refuses the same one twice", async () => {
   for (let more = 0; more < 4; more++) await click(button("Add another time"));
   // Six is as many as the form offers.
   expect(() => button("Add another time")).toThrow();
-  for (let extra = 6; extra > 2; extra--) await click(button(`Remove reminder time ${extra}`));
+  for (let extra = 6; extra > 2; extra--) await click(button(`Remove dose time ${extra}`));
   expect(document.activeElement).toBe(button("Add another time"));
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
@@ -521,8 +750,8 @@ it("saves a medicine taken as needed whatever its hidden times say", async () =>
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  await eventually(() => button("Add medication", view.host));
-  await click(button("Add medication", view.host));
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
   await fill("#hlt-record-name", "Example spray");
   await click(button("Add another time"));
   await fill("#hlt-time-2", "08:00");

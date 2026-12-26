@@ -1,0 +1,744 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.6
+/**
+ * Changes made to trips with no connection. What is kept is the trips as last read (`base`) and as
+ * the person left them (`now`). The changes are whatever differs between the two, so making one
+ * twice changes nothing, and one that the pod holds already is recognised as saved.
+ */
+import {
+  includes,
+  NOBODY,
+  type Reservation,
+  type ReservationInput,
+  sameDetails,
+  type Trip,
+  type TripSnapshot,
+  type TripsStore,
+} from "@jeswr/solid-trips";
+import { kindLabels } from "../booking-form";
+import { addItems, readNotes, readWords, removeItem, tickItem, writeText } from "../packing";
+import { type SeenReaders, savedStore } from "./saved";
+
+export type Records = Pick<TripSnapshot, "trips" | "reservations">;
+export interface OfflineChanges {
+  base: Records;
+  now: Records;
+  /** When the last change was made, in milliseconds. */
+  at: number;
+  /** After losing access, or a competing edit, wait for a decision before sending again. */
+  paused?: "access" | "conflict" | "missing" | "size";
+  readers?: SeenReaders | undefined;
+  /** The versions offered to the pod. Another tab can still edit the waiting trips. */
+  creating?: Trip[] | undefined;
+}
+/** The dates go together: one of each version could end a trip before it begins. */
+type Field = "name" | "destination" | "dates" | "cover" | "archived" | "notes";
+const FIELDS: readonly Field[] = ["name", "destination", "dates", "cover", "archived", "notes"];
+type Value = string | boolean | undefined;
+export type Operation =
+  | { kind: "new trip"; id: string; trip: Trip }
+  | { kind: "field"; id: string; field: Field; from: Value; to: Value }
+  /** `nth`: how many items with the same words stand before it. */
+  | { kind: "pack" | "unpack" | "tick"; id: string; text: string; nth: number; done: boolean }
+  /** `create`: the booking is new too, and not only new to this trip. */
+  | { kind: "put"; id: string; item: Reservation; create: boolean }
+  | { kind: "booking"; id: string; from: Reservation; to: Reservation }
+  | { kind: "take off"; id: string; item: Reservation }
+  | { kind: "delete trip"; id: string; trip: Trip };
+
+/** A change to a trip's details, notes or packing list. */
+type Edit = Extract<Operation, { kind: "field" | "pack" | "unpack" | "tick" }>;
+
+const byId = <T extends { id: string }>(records: readonly T[], id: string) =>
+  records.find((record) => record.id === id);
+const valueIn = (trip: Trip, field: Field): Value => {
+  if (field === "dates") return `${trip.startDate} ${trip.endDate}`;
+  if (field === "notes") return readNotes(trip.notes).text.trim() || undefined;
+  return trip[field] || undefined;
+};
+const patchFor = (trip: Trip, field: Field, to: Value): Partial<Trip> => {
+  if (field === "dates") {
+    const [startDate, endDate] = (to as string).split(" ") as [string, string];
+    return { startDate, endDate };
+  }
+  if (field === "notes") return { notes: writeText(trip.notes, (to as string | undefined) ?? "") };
+  return { [field]: to };
+};
+/** The name of one change, the same each time it is worked out. */
+export function keyOf(op: Operation): string {
+  const more =
+    op.kind === "field"
+      ? op.field
+      : "text" in op
+        ? `${op.nth} ${op.text}`
+        : "item" in op
+          ? op.item.id
+          : "";
+  return `${op.kind} ${op.id} ${more}`.trim();
+}
+
+const like = (trip: Trip, text: string) =>
+  readWords(trip).packing.filter((item) => item.text === text);
+function packingChanges(was: Trip, now: Trip): Operation[] {
+  const texts = new Set([...readWords(was).packing, ...readWords(now).packing].map((i) => i.text));
+  return [...texts].flatMap((text) => {
+    const before = like(was, text);
+    const after = like(now, text);
+    const op = (kind: "pack" | "unpack" | "tick", nth: number, done: boolean): Operation => ({
+      kind,
+      id: now.id,
+      text,
+      nth,
+      done,
+    });
+    return [
+      ...after.flatMap(({ done }, nth) => {
+        const old = before[nth];
+        if (!old) return [op("pack", nth, done)];
+        return old.done === done ? [] : [op("tick", nth, done)];
+      }),
+      // From the last one, so that the others keep their places.
+      ...before.slice(after.length).map((_, at) => op("unpack", before.length - 1 - at, false)),
+    ];
+  });
+}
+const sameBooking = (a: Reservation, b: Reservation) => a.trust === b.trust && sameDetails(a, b);
+
+/** What the person changed, in an order in which it can be saved. */
+export function differences(base: Records, now: Records): Operation[] {
+  const added: Operation[] = [];
+  const changed: Operation[] = [];
+  const put: Operation[] = [];
+  const off: Operation[] = [];
+  for (const trip of now.trips) {
+    let was = byId(base.trips, trip.id);
+    if (!was) {
+      was = { ...trip, reservations: [] };
+      added.push({ kind: "new trip", id: trip.id, trip: was });
+    }
+    for (const field of FIELDS) {
+      const from = valueIn(was, field);
+      const to = valueIn(trip, field);
+      if (from !== to) changed.push({ kind: "field", id: trip.id, field, from, to });
+    }
+    changed.push(...packingChanges(was, trip));
+    for (const id of trip.reservations) {
+      const item = byId(now.reservations, id);
+      if (item && !was.reservations.includes(id))
+        put.push({ kind: "put", id: trip.id, item, create: !byId(base.reservations, id) });
+    }
+    for (const id of was.reservations) {
+      const item = byId(base.reservations, id);
+      if (item && !trip.reservations.includes(id))
+        off.push({ kind: "take off", id: trip.id, item });
+    }
+  }
+  const booked = now.reservations.flatMap((to): Operation[] => {
+    const from = byId(base.reservations, to.id);
+    return from && !sameBooking(from, to) ? [{ kind: "booking", id: to.id, from, to }] : [];
+  });
+  const deleted = base.trips
+    .filter(({ id }) => !byId(now.trips, id))
+    .map((trip): Operation => ({ kind: "delete trip", id: trip.id, trip }));
+  return [...added, ...changed, ...booked, ...put, ...off, ...deleted];
+}
+
+/** A trip with one change to its details, notes or packing list made. */
+function change(trip: Trip, op: Edit): Trip {
+  if (op.kind === "field") return { ...trip, ...patchFor(trip, op.field, op.to) };
+  const { text, done } = op;
+  const items = like(trip, text);
+  const item = items[op.nth];
+  if (op.kind === "pack") return item ? trip : { ...trip, ...addItems(trip, [{ text, done }]) };
+  if (!item) return trip;
+  const { field } = item;
+  const ref = { field, text, nth: items.slice(0, op.nth).filter((i) => i.field === field).length };
+  return { ...trip, ...(op.kind === "tick" ? tickItem(trip, ref, done) : removeItem(trip, ref)) };
+}
+/** The records with a change made. One that was made already changes nothing. */
+export function apply(records: Records, op: Operation): Records {
+  const { trips, reservations } = records;
+  const onTrip = (next: (trip: Trip) => Trip) =>
+    trips.map((trip) => (trip.id === op.id ? next(trip) : trip));
+  switch (op.kind) {
+    case "new trip":
+      return byId(trips, op.id) ? records : { trips: [...trips, op.trip], reservations };
+    case "delete trip":
+      return { trips: trips.filter(({ id }) => id !== op.id), reservations };
+    case "booking":
+      return {
+        trips,
+        reservations: reservations.map((item) =>
+          item.id === op.id ? { ...op.to, etag: item.etag } : item,
+        ),
+      };
+    case "put":
+      return {
+        trips: onTrip((trip) => ({
+          ...trip,
+          reservations: [...new Set([...trip.reservations, op.item.id])],
+        })),
+        reservations: byId(reservations, op.item.id) ? reservations : [...reservations, op.item],
+      };
+    case "take off":
+      return {
+        trips: onTrip((trip) => ({
+          ...trip,
+          reservations: trip.reservations.filter((id) => id !== op.item.id),
+        })),
+        reservations,
+      };
+    default:
+      return { trips: onTrip((trip) => change(trip, op)), reservations };
+  }
+}
+
+const samePlan = (a: Trip, b: Trip) =>
+  FIELDS.every((field) => valueIn(a, field) === valueIn(b, field)) &&
+  packingChanges(a, b).length === 0;
+
+/**
+ * How a change stands against what the pod holds now.
+ * "done": the pod has it. "gone": what it is about was deleted. "both": that changed there too.
+ */
+export function standing(op: Operation, base: Records, latest: Records) {
+  const trip = byId(latest.trips, op.id);
+  switch (op.kind) {
+    case "new trip":
+      return trip ? "done" : "ready";
+    case "delete trip": {
+      if (!trip) return "done";
+      const was = op.trip;
+      const seen = new Set(byId(base.trips, op.id)?.reservations);
+      return !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
+        ? "both"
+        : "ready";
+    }
+    case "booking": {
+      const item = byId(latest.reservations, op.id);
+      if (!item) return "gone";
+      if (sameBooking(item, op.to)) return "done";
+      return sameBooking(item, op.from) ? "ready" : "both";
+    }
+    case "put":
+      if (!trip) return "gone";
+      return trip.reservations.includes(op.item.id) ? "done" : "ready";
+    case "take off": {
+      if (!trip?.reservations.includes(op.item.id)) return "done";
+      const item = byId(latest.reservations, op.item.id);
+      return item && !sameBooking(item, op.item) ? "both" : "ready";
+    }
+    case "field": {
+      if (!trip) return "gone";
+      const value = valueIn(trip, op.field);
+      return value === op.to ? "done" : value === op.from ? "ready" : "both";
+    }
+    default: {
+      if (!trip) return "gone";
+      const item = like(trip, op.text)[op.nth];
+      if (op.kind === "pack") return item ? "done" : "ready";
+      return !item || (op.kind === "tick" && item.done === op.done) ? "done" : "ready";
+    }
+  }
+}
+/** What a new record was saved as, if the pod gave it an address other than the one it had here. */
+export function savedElsewhere(op: Operation, base: Records, latest: Records): string | undefined {
+  if (op.kind === "new trip" && !byId(latest.trips, op.id))
+    return latest.trips.find(
+      (trip) =>
+        !byId(base.trips, trip.id) &&
+        !!op.trip.created &&
+        trip.created === op.trip.created &&
+        samePlan(op.trip, trip),
+    )?.id;
+  if (op.kind === "put" && op.create && !byId(latest.reservations, op.item.id))
+    return byId(latest.trips, op.id)?.reservations.find((id) => {
+      const item = byId(latest.reservations, id);
+      return item && !byId(base.reservations, id) && sameDetails(item, op.item);
+    });
+  return undefined;
+}
+const readdressed = ({ trips, reservations }: Records, from: string, to: string): Records => {
+  const at = (id: string) => (id === from ? to : id);
+  return {
+    trips: trips.map((trip) => ({
+      ...trip,
+      id: at(trip.id),
+      reservations: trip.reservations.map(at),
+    })),
+    reservations: reservations.map((item) => ({ ...item, id: at(item.id) })),
+  };
+};
+
+/** Gives records that were never saved the address they are to have, so that they are saved once. */
+export function addressed(records: Records, storageUrl: string): Records {
+  const base = new URL("trips/", storageUrl).href;
+  const fresh = (all: readonly { id: string }[], folder: string) =>
+    all
+      .filter(({ id }) => id.startsWith("pending:"))
+      .map(({ id }) => [id, `${folder}${crypto.randomUUID()}.ttl#it`] as const);
+  const created = new Date().toISOString();
+  const addresses = [
+    ...fresh(records.trips, base),
+    ...fresh(records.reservations, `${base}reservations/`),
+  ];
+  return addresses.reduce<Records>((all, [from, to]) => readdressed(all, from, to), {
+    ...records,
+    trips: records.trips.map((trip) => ({ created, ...trip })),
+  });
+}
+
+type Device = () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
+/** The changes kept for one account. Every tab reads and writes the same ones. */
+export function keptChanges(device: Device, key: string) {
+  const read = (): OfflineChanges | undefined => {
+    try {
+      const { base, now, at, paused, readers, creating } =
+        JSON.parse(device().getItem(key) ?? "null") ?? {};
+      const whole = [base, now].every(
+        (records) => Array.isArray(records?.trips) && Array.isArray(records.reservations),
+      );
+      return whole && typeof at === "number"
+        ? {
+            base,
+            now,
+            at,
+            ...(paused && { paused }),
+            ...(readers && { readers }),
+            ...(Array.isArray(creating) && { creating }),
+          }
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /** False if the device didn't take them. */
+  const write = (changes: OfflineChanges): boolean => {
+    const ops = differences(changes.base, changes.now);
+    const waiting = ops.map(keyOf);
+    const creating = changes.creating?.filter((trip) =>
+      ops.some((op) => op.kind === "new trip" && op.id === trip.id),
+    );
+    try {
+      if (waiting.length) device().setItem(key, JSON.stringify({ ...changes, creating, waiting }));
+      else device().removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    read,
+    pause(reason: NonNullable<OfflineChanges["paused"]>) {
+      const kept = read();
+      if (kept) write({ ...kept, paused: reason });
+    },
+    /** Adds what changed from `before` to `after`, to whatever another tab kept meanwhile. */
+    add(before: Records, after: Records, at = Date.now(), readers?: SeenReaders): boolean {
+      const kept = read();
+      if (!kept) return write({ base: before, now: after, at, readers });
+      // Records this one has not held before are taken as they were read.
+      const lacking = (records: Records): Records => ({
+        trips: [
+          ...records.trips,
+          ...before.trips.filter(
+            ({ id }) => !byId(kept.base.trips, id) && !byId(kept.now.trips, id),
+          ),
+        ],
+        reservations: [
+          ...records.reservations,
+          ...before.reservations.filter(
+            ({ id }) => !byId(kept.base.reservations, id) && !byId(kept.now.reservations, id),
+          ),
+        ],
+      });
+      return write({
+        ...kept,
+        ...(readers && { readers: { ...readers, ...kept.readers } }),
+        base: lacking(kept.base),
+        now: differences(before, after).reduce(apply, lacking(kept.now)),
+        at,
+      });
+    },
+    /** Record the exact trip sent before a request that may outlive this tab. */
+    start(changes: OfflineChanges, trip: Trip) {
+      const others = (changes.creating ?? []).filter((earlier) => earlier.id !== trip.id);
+      return write({ ...changes, creating: [...others, trip] });
+    },
+    /** The pod has this change, or the person let it go. */
+    settle(op: Operation, decision: "sent" | "declined" = "sent"): void {
+      const kept = read();
+      if (!kept) return;
+      let base = apply(kept.base, op);
+      if (decision === "declined" && op.kind === "put") {
+        // Declining a move also declines the removal from the original trip. Record
+        // both decisions together, so a reopen can never send the removal alone.
+        for (const other of differences(kept.base, kept.now))
+          if (other.kind === "take off" && other.item.id === op.item.id) base = apply(base, other);
+      }
+      write({ ...kept, base });
+    },
+    /** A new record was saved at another address than it was given here. */
+    readdress(from: string, to: string): void {
+      const kept = read();
+      if (kept)
+        write({
+          ...kept,
+          creating: kept.creating?.map((trip) => (trip.id === from ? { ...trip, id: to } : trip)),
+          base: readdressed(kept.base, from, to),
+          now: readdressed(kept.now, from, to),
+        });
+    },
+    discard(): void {
+      write({ base: { trips: [], reservations: [] }, now: { trips: [], reservations: [] }, at: 0 });
+    },
+  };
+}
+export type KeptChanges = ReturnType<typeof keptChanges>;
+
+/** The changes of a record, each over `saved`, the trips as last read. */
+export const over = (changes: OfflineChanges | undefined, saved: Records): Records =>
+  changes ? differences(changes.base, changes.now).reduce(apply, saved) : saved;
+
+const plain = (records: Records): Records => ({
+  trips: records.trips,
+  reservations: records.reservations,
+});
+/**
+ * Stands in for the pod's store while there is no connection: it takes every change to a trip or
+ * booking at once and hands `kept` the records before and after. What needs the pod is refused.
+ */
+export function offlineStore(
+  storageUrl: string,
+  shown: Records,
+  kept: (before: Records, after: Records) => boolean,
+): TripsStore {
+  const store = savedStore(storageUrl);
+  let held = plain(shown);
+  /** The records at the last change handed over: a booking is new until its trip has it too. */
+  let told = held;
+  const take = (next: Records) => {
+    if (differences(told, next).length) {
+      // Saying it is saved when the device is full would lose it.
+      if (!kept(told, next)) throw new Error("This device couldn't keep the change");
+      told = next;
+    }
+    held = next;
+  };
+  const addressIn = (folder: string, id?: string) =>
+    id && !id.startsWith("pending:") ? id : `${folder}${crypto.randomUUID()}.ttl#it`;
+  const drop = async ({ id }: { id: string }) =>
+    take({ ...held, reservations: held.reservations.filter((item) => item.id !== id) });
+  return {
+    ...store,
+    load: async () => held,
+    async saveTrip(trip) {
+      const now = new Date().toISOString();
+      const saved = {
+        ...trip,
+        id: addressIn(store.base, trip.id),
+        created: trip.created ?? now,
+        modified: now,
+      };
+      take({
+        ...held,
+        trips: byId(held.trips, saved.id)
+          ? held.trips.map((entry) => (entry.id === saved.id ? saved : entry))
+          : [...held.trips, saved],
+      });
+      return saved;
+    },
+    async addReservation(input: ReservationInput, id?: string) {
+      const item: Reservation = {
+        ...input,
+        id: addressIn(`${store.base}reservations/`, id),
+        ...(input.trust === undefined ? { origin: "manual" as const } : {}),
+      };
+      take({ ...held, reservations: [...held.reservations, item] });
+      return item;
+    },
+    async updateReservation(current, input) {
+      const { id, etag, origin } = current;
+      const item: Reservation = { ...input, id, etag, ...(input.trust ? {} : { origin }) };
+      take({
+        ...held,
+        reservations: held.reservations.map((entry) => (entry.id === id ? item : entry)),
+      });
+      return item;
+    },
+    removeReservation: drop,
+    deleteReservation: drop,
+    async deleteTrip({ id }) {
+      take({ ...held, trips: held.trips.filter((trip) => trip.id !== id) });
+    },
+    bookingsInUse: async () => ({
+      ids: new Set(held.trips.flatMap(({ reservations }) => reservations)),
+      complete: true,
+    }),
+  };
+}
+
+/** The part of the Trips state that saving the changes later needs. */
+export interface Target {
+  getSnapshot(): TripSnapshot & { saving: number; error?: string | undefined };
+  subscribe(listener: () => void): () => void;
+  resolveId(id: string): string;
+  edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>): void;
+  editWords(
+    id: string,
+    change: (now: Pick<Trip, "notes" | "checklist">) => Pick<Trip, "notes" | "checklist">,
+  ): void;
+  add(trip: Trip): void;
+  put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]): void;
+  editBooking(id: string, input: ReservationInput): void;
+  removeTrip(id: string): unknown;
+  removeBooking(id: string, tripId: string): unknown;
+}
+const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
+const isWords = (op: Operation) => "text" in op || (op.kind === "field" && op.field === "notes");
+/** Changes to one trip that take one request together. */
+const together = (a: Operation, b: Operation) =>
+  a.id === b.id &&
+  (isWords(a) ? isWords(b) : a.kind === "field" && b.kind === "field" && !isWords(b));
+
+/** Sends changes that take one request together. Answers whether the pod has them. */
+export function send(
+  ops: readonly Operation[],
+  state: Target,
+  signal: AbortSignal,
+  /** The person has chosen this over what was written somewhere else. */
+  chosen = false,
+) {
+  const [op] = ops as [Operation];
+  const trip = byId(state.getSnapshot().trips, op.id);
+  let overtaken = false;
+  if (op.kind === "new trip") state.add(op.trip);
+  else if (op.kind === "delete trip") state.removeTrip(op.id);
+  else if (op.kind === "booking") state.editBooking(op.id, inputOf(op.to));
+  else if (op.kind === "put")
+    state.put(op.id, op.create ? [op.item] : [], op.create ? [] : [op.item]);
+  else if (op.kind === "take off") state.removeBooking(op.item.id, op.id);
+  else if (isWords(op))
+    state.editWords(op.id, (now) =>
+      (ops as readonly Edit[]).reduce(
+        (words, each) => {
+          if (each.kind === "field" && !chosen) {
+            const value = valueIn(words, each.field);
+            // Written somewhere else since this was asked: that stays, and this waits.
+            if (value !== each.from && value !== each.to) {
+              overtaken = true;
+              return words;
+            }
+          }
+          return change(words, each);
+        },
+        { ...trip, ...now } as Trip,
+      ),
+    );
+  else
+    state.edit(
+      op.id,
+      (ops as readonly Extract<Operation, { kind: "field" }>[]).reduce(
+        (patch, { field, to }) => Object.assign(patch, patchFor(trip as Trip, field, to)),
+        {},
+      ),
+    );
+  return new Promise<boolean>((resolve) => {
+    const look = () => {
+      const { saving, error } = state.getSnapshot();
+      if (saving && !signal.aborted) return;
+      stop();
+      signal.removeEventListener("abort", look);
+      resolve(!signal.aborted && !error && !overtaken);
+    };
+    const stop = state.subscribe(look);
+    signal.addEventListener("abort", look);
+    look();
+  });
+}
+const ABOUT: Record<Exclude<Field, "notes">, string> = {
+  name: "name",
+  destination: "destination",
+  dates: "dates",
+  cover: "cover",
+  archived: "place in the archive",
+};
+/** What a change is about, in words that stand in a sentence. */
+export function aboutOf(op: Operation, { trips }: Records): string {
+  const booking = ({ title, provider, kind }: Reservation) =>
+    `“${title ?? provider ?? (kind === "LodgingReservation" ? "Stay" : "Booking")}”`;
+  if (op.kind === "booking") return `the booking ${booking(op.to)}`;
+  if (op.kind === "put" || op.kind === "take off") return `the booking ${booking(op.item)}`;
+  const name = `“${"trip" in op ? op.trip.name : (byId(trips, op.id)?.name ?? "a trip")}”`;
+  if ("text" in op) return `the packing list of ${name}`;
+  if (op.kind !== "field") return `the trip ${name}`;
+  return `the ${op.field === "notes" ? "notes" : ABOUT[op.field]} of ${name}`;
+}
+/** The changes that wait, as the shell lists them. */
+export const queued = (changes: OfflineChanges | undefined) =>
+  changes
+    ? differences(changes.base, changes.now).map((op) => ({
+        id: `trips ${keyOf(op)}`,
+        label: `${op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, changes.now)}`,
+        where: "Trips",
+        queuedAt: new Date(changes.at),
+        state: "pending" as const,
+      }))
+    : [];
+export interface Replayed {
+  /** Changed in the pod as well: the pod's version stands until the person has chosen. */
+  both: Operation[];
+  /** More people can now see the change than the owner saw when making it. */
+  wider?: Operation[];
+  /** About a trip or booking that was deleted somewhere else. */
+  gone: Operation[];
+  /** Changes that the pod didn't take. They are kept, for the next time Trips opens. */
+  failed: Operation[];
+}
+/** Saves the changes kept, each once, over what the pod holds now. */
+export async function replay(
+  kept: KeptChanges,
+  state: Target,
+  signal: AbortSignal,
+  options?: { readers: TripsStore["readers"]; retainMissing: boolean },
+): Promise<Replayed> {
+  const result: Replayed = { both: [], gone: [], failed: [] };
+  const passed = new Set<string>();
+  const pass = (list: Operation[], op: Operation) => {
+    passed.add(keyOf(op));
+    list.push(op);
+  };
+  while (!signal.aborted) {
+    const changes = kept.read();
+    if (!changes) break;
+    const { base, now } = changes;
+    const ops = differences(base, now).filter((op) => !passed.has(keyOf(op)));
+    const [op] = ops;
+    if (!op) break;
+    const latest = state.getSnapshot();
+    // An incomplete list is no evidence of deletion. A booking also depends on its trip
+    // having been created. Keep the whole addition together after a refusal.
+    if (
+      latest.incomplete ||
+      latest.outdated ||
+      latest.notice?.skipped ||
+      result.failed.some((failed) => failed.kind === "new trip" && failed.id === op.id)
+    ) {
+      pass(result.failed, op);
+      continue;
+    }
+    // An earlier request may have succeeded without a response. Match what was actually
+    // sent, then apply only that to the base, leaving any later typing to replay separately.
+    const sent =
+      op.kind === "new trip"
+        ? { ...op, trip: changes.creating?.find((trip) => trip.id === op.id) ?? op.trip }
+        : op;
+    const elsewhere = savedElsewhere(sent, base, latest);
+    if (elsewhere) {
+      passed.add(keyOf(op));
+      kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere);
+      continue;
+    }
+    // Half of a move: without the other trip having it, taking it off this one would delete it.
+    const moved = (list: Operation[]) =>
+      op.kind === "take off" &&
+      list.some((other) => other.kind === "put" && other.item.id === op.item.id);
+    if (moved(result.failed)) {
+      pass(result.failed, op);
+      continue;
+    }
+    if (moved(result.wider ?? [])) {
+      // One choice for the whole move. It isn't a failed request.
+      passed.add(keyOf(op));
+      continue;
+    }
+    const stands = moved(result.gone) ? "done" : standing(op, base, latest);
+    const wider = (id: string) => {
+      const audience = options?.readers(id);
+      if (!audience) return false;
+      const before = changes.readers?.[id];
+      return !includes(
+        before &&
+          Array.isArray(before.people) &&
+          Array.isArray(before.editors) &&
+          typeof before.link === "boolean"
+          ? before
+          : NOBODY,
+        audience,
+      );
+    };
+    if (
+      (stands === "ready" || stands === "both") &&
+      (wider(op.id) || (op.kind === "take off" && wider(op.item.id)))
+    ) {
+      result.wider ??= [];
+      pass(result.wider, op);
+    } else if (stands === "both") pass(result.both, op);
+    else if (stands !== "ready") {
+      if (stands === "gone") result.gone.push(op);
+      passed.add(keyOf(op));
+      if (stands !== "gone" || !options?.retainMissing) kept.settle(sent);
+    } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
+      pass(result.failed, op);
+    } else {
+      const batch = [
+        op,
+        ...ops
+          .slice(1)
+          .filter((other) => together(op, other) && standing(other, base, latest) === "ready"),
+      ];
+      if (await send(batch, state, signal)) {
+        for (const each of batch) {
+          passed.add(keyOf(each));
+          kept.settle(each);
+        }
+        const own = op.kind === "put" ? op.item.id : op.id;
+        const at = state.resolveId(own);
+        if (at !== own) kept.readdress(own, at);
+      } else if (!signal.aborted) for (const each of batch) pass(result.failed, each);
+    }
+  }
+  return result;
+}
+
+/** A copy of the person's work, also when its destination is gone or no longer shared. */
+export function changeText(op: Operation): string {
+  if (op.kind === "field") return `${op.field}: ${op.to ?? "(cleared)"}`;
+  if ("text" in op)
+    return `${op.kind === "unpack" ? "Remove" : op.done ? "Packed" : "Pack"}: ${op.text}`;
+  const record = "trip" in op ? op.trip : "item" in op ? op.item : op.to;
+  const details = Object.entries(record)
+    .filter(
+      ([key, value]) =>
+        ![
+          "id",
+          "modified",
+          "created",
+          "trust",
+          "origin",
+          "etag",
+          "reservations",
+          "inline",
+          "source",
+          "tickets",
+        ].includes(key) &&
+        value !== undefined &&
+        (op.kind !== "booking" || value !== op.from[key as keyof Reservation]),
+    )
+    .map(([key, value]) => {
+      if (key === "kind") return kindLabels[value as Reservation["kind"]];
+      const label =
+        key === "reservationNumber"
+          ? "confirmation number"
+          : key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
+      return `${label}: ${value}`;
+    });
+  const headings = {
+    "new trip": "New trip",
+    "delete trip": "Delete trip",
+    booking: "Edit booking",
+    put: "Add booking",
+    "take off": "Remove booking",
+  };
+  return [headings[op.kind], ...details].join("\n");
+}

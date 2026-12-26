@@ -2,13 +2,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
-import { type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
+import { WalletPrivacyError, type WalletRecord, WalletUnsupportedError } from "@jeswr/solid-wallet";
 import { Toaster } from "@jeswr/suite-ui";
 import { strToU8, zipSync } from "fflate";
 import { act, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AttachedFile } from "@/apps/wallet/components/attached-file";
 import { CodeSymbol } from "@/apps/wallet/components/code-symbol";
 import { ItemDetail } from "@/apps/wallet/components/item-detail";
 import { ItemForm } from "@/apps/wallet/components/item-form";
@@ -209,6 +211,20 @@ it("claims nothing about a credential in the list until it has been checked", as
   expect(dialog).not.toMatch(/signed by its issuer|verified/i);
   expect(card()).toContain("Couldn't be checked");
 });
+it("a refused credential explains access, stays unchecked and can be tried again", async () => {
+  const read = vi.mocked(state.repository.credential);
+  read.mockRejectedValueOnce(new Error("Private file path", { cause: { status: 403 } }));
+  await act(async () => root.render(<WalletHome />));
+  await press(item.name);
+  const message = () => document.querySelector(".wallet-check-result")?.textContent;
+  expect(message()).toContain("You don't have access to the credential file.");
+  expect(document.querySelector(".wallet-check")?.textContent).not.toContain("Private file path");
+  expect(container.querySelector("article")?.textContent).toContain("Couldn't be checked");
+  await press("Check again");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(message()).not.toContain("don't have access");
+  expect(message()).toContain("Couldn't check this credential");
+});
 it("bounds credential name and pasted JSON inputs", async () => {
   const type = CARD_TYPES.find(({ id }) => id === "credential");
   await act(async () => root.render(<ItemForm type={type} close={vi.fn()} />));
@@ -303,6 +319,23 @@ it("offers to open the card that was just added", async () => {
   await vi.waitFor(() => expect(window.location.search).toBe(""));
   await press("Open");
   expect(window.location.search).toBe("?card=two.ttl");
+});
+it("dismisses the add notice on opening a card without having to use its Open button", async () => {
+  state.repository.save = vi.fn(async () => passport);
+  await act(async () => root.render(<Page />));
+  await act(async () =>
+    window.history.pushState({ walletLayer: true }, "", "/wallet?view=new&type=passport"),
+  );
+  await fill("Name for this card", passport.name);
+  await press("Add to wallet");
+  const notice = `Added “${passport.name}”`;
+  await says(notice);
+  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  await press(passport.name);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain(notice);
+  });
 });
 it("F2: wallet's undo runs before the shell's bubble listener, once, and skips handled events", async () => {
   await act(async () => root.render(<WalletHome />));
@@ -407,6 +440,64 @@ it("holds a membership up as a barcode, and says when a number can't be one", as
   expect(dialog().textContent).toContain("CAFÉ-1");
   expect(dialog().textContent).toContain("can't hold the character “É”");
 });
+it.each([
+  "membership",
+  "loyalty",
+  "passport",
+])("keeps a blank %s open with a way to put it right", async (kind) => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType(kind)} close={vi.fn()} />));
+  await fill("Name for this card", "   ");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/name.*number/);
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Name for this card")));
+  await fill("Name for this card", "Bouldering");
+  await press("Add to wallet");
+  expect(savedCard(save).name).toBe("Bouldering");
+});
+it("asks about a two-digit year and keeps all the fields until it is corrected", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("passport")} close={vi.fn()} />));
+  await fill("Passport number", "ABC9");
+  await fill("Expires", "0027-02-28");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/year.*1900/);
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Expires")));
+  await fill("Expires", "2027-02-28");
+  await fill("Valid from", "0026-02-28");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.activeElement).toBe(field("Valid from")));
+  await fill("Valid from", "2026-02-28");
+  await press("Add to wallet");
+  expect(savedCard(save)).toMatchObject({ identifier: "ABC9", expires: new Date("2027-02-28") });
+});
+it("waits for agreement to add a duplicate and doesn't match an edited card to itself", async () => {
+  const existing = cardOf("loyal", {
+    name: "Boots",
+    kind: "loyalty-card",
+    identifier: "6338 1234 5678",
+  });
+  vi.mocked(state.repository.list).mockResolvedValue([existing]);
+  await state.refresh();
+  const save = vi.spyOn(state, "save").mockResolvedValue(existing);
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await fill("Card number", "633812345678");
+  await press("Add to wallet");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Boots");
+  await press("Keep editing");
+  expect(field("Card number").value).toBe("633812345678");
+  await press("Add to wallet");
+  await press("Add another");
+  expect(save).toHaveBeenCalledOnce();
+  await act(async () => root.render(<ItemForm key="edit" item={existing} close={vi.fn()} />));
+  await fill("Notes", "Kept");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe("Kept");
+});
 it("asks only what a kind needs, and keeps what was typed when the kind changes", async () => {
   const save = vi.spyOn(state, "save").mockResolvedValue({ ...passport });
   const close = vi.fn();
@@ -471,6 +562,29 @@ it("keeps details a kind doesn't ask for, and moves an old card to its own kind,
     notes: "Ask at the desk",
   });
   expect(save.mock.calls[0]?.[1]).toBe(kept);
+});
+it("distinguishes a refused edit from a lost connection without losing the new notes", async () => {
+  const denied = new Error("Write", { cause: { status: 403 } });
+  const save = vi
+    .spyOn(state, "save")
+    .mockRejectedValueOnce(denied)
+    .mockRejectedValueOnce(new WalletPrivacyError())
+    .mockResolvedValue(passport);
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm item={passport} close={close} />));
+  await fill("Notes", "Ring the desk first");
+  await press("Save changes");
+  const error = document.querySelector('[role="alert"]')?.textContent;
+  expect(error).toContain("You don't have access");
+  expect(error).not.toMatch(/connection/);
+  expect(close).not.toHaveBeenCalled();
+  expect(field("Notes").value).toBe("Ring the desk first");
+  await press("Save changes");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("confirm private access");
+  expect(field("Notes").value).toBe("Ring the desk first");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe("Ring the desk first");
+  expect(close).toHaveBeenCalledOnce();
 });
 it("keeps the form and what was typed when saving fails", async () => {
   const save = vi.spyOn(state, "save").mockRejectedValueOnce(new Error("offline"));
@@ -586,6 +700,27 @@ it("leaves a number that is there, and one that isn't a number, alone", async ()
   await choosePhoto("From a photo", { state: "found", code: "qrCode:12345" });
   expect(field("Booking reference").value).toBe("EX4Q8R");
   expect(field("What it holds").value).toBe("12345");
+});
+it("a late photo scan cannot overwrite a manual code or bring back one just removed", async () => {
+  serveZxing();
+  await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
+  await chooseKind("qr");
+  const delayed = Promise.withResolvers<Found>();
+  vi.mocked(readCode).mockReturnValueOnce(delayed.promise);
+  await choosePhoto("From a photo", { state: "none" });
+  await fill("What it holds", "Use this code");
+  await act(async () => delayed.resolve({ state: "found", code: "qrCode:123456789" }));
+  expect(field("What it holds").value).toBe("Use this code");
+  expect(field("Booking reference").value).toBe("");
+  await drawn("QR code");
+
+  const next = Promise.withResolvers<Found>();
+  vi.mocked(readCode).mockReturnValueOnce(next.promise);
+  await choosePhoto("From a photo", { state: "none" });
+  await press("Remove code");
+  await act(async () => next.resolve({ state: "found", code: "qrCode:987654321" }));
+  expect(field("What it holds")).toBeNull();
+  expect(field("Booking reference").value).toBe("");
 });
 it("says so when a picture has no code, can't be opened or holds data it can't keep", async () => {
   await act(async () => root.render(<ItemForm type={ofType("ticket")} close={vi.fn()} />));
@@ -809,6 +944,27 @@ it("holds up a ticket's own code, never one made from its booking reference", as
   expect(document.querySelector("figcaption")).toBeNull();
   expect(document.body.textContent).toContain("EX4Q8R");
 });
+it("says when the pod refuses an attachment in both views and still allows a retry", async () => {
+  const file = "https://pod.example/wallet/files/front";
+  const withFile = { ...passport, file };
+  const preview = vi.fn(async () => {
+    throw new Error("Preview failed", {
+      cause: Object.assign(new Error("private"), { status: 403 }),
+    });
+  });
+  state.repository.preview = preview;
+  await act(async () => root.render(<AttachedFile item={withFile} />));
+  expect(document.body.textContent).toContain("You don't have access");
+  expect(document.body.textContent).not.toContain("Check your connection");
+  await press("Try again");
+  expect(preview).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    root.render(<ShowMode item={withFile} close={vi.fn()} focusCard={vi.fn()} />),
+  );
+  expect(document.body.textContent).toContain("You don't have access");
+  await press("Try again");
+  expect(preview).toHaveBeenCalledTimes(4);
+});
 // UPC-A numbers are stored with a 0 before them, which is not on the card.
 it("gives a UPC-A number as the card prints it", async () => {
   serveZxing();
@@ -965,6 +1121,26 @@ it("carries the keyboard on from Edit when the form closes, and from the new car
   await press("Add to wallet");
   await vi.waitFor(() => expect(focused()).toBe("Gym"));
 });
+it("leaves a scrolled picker at the start of the next step on a phone", async () => {
+  await act(async () => root.render(<ItemForm close={vi.fn()} />));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error("The card picker did not open.");
+  dialog.scrollTop = 165;
+  await act(async () =>
+    [...dialog.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+      .find((element) => element.textContent?.startsWith("Library card"))
+      ?.click(),
+  );
+  expect(field("Borrower number")).toBeTruthy();
+  expect(dialog.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(dialog.querySelector("h2"));
+  expect(focused()).toBe("Add library card");
+  dialog.scrollTop = 329;
+  await press("Change");
+  expect(dialog.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(dialog.querySelector("h2"));
+  expect(focused()).toBe("What would you like to add?");
+});
 it("starts in the first box with a mouse and keyboard, and leaves a phone's keys down", async () => {
   await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
   expect(document.activeElement?.getAttribute("role")).toBe("dialog");
@@ -1018,6 +1194,7 @@ it("puts a new card in the place of the old one, and asks for its date", async (
   await press("Travel cover");
   await press("Enter the new one");
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Renew Travel cover");
+  expect(document.activeElement).toBe(field("Expires"));
   expect(field("Expires").value).toBe("");
   expect(field("Valid from").value).toBe("");
   expect(field("Policy number").value).toBe("FF-731");
@@ -1077,6 +1254,40 @@ it("takes the attached photo off a card", async () => {
   expect(document.body.textContent).toContain("The old one is deleted when you save.");
   await press("Save changes");
   expect(savedCard(save).file).toBeUndefined();
+});
+it("an empty file can't replace a saved scan when the owner also edits the notes", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  const scanned = { ...passport, file: "https://pod.example/wallet/files/scan.jpg" };
+  await act(async () => root.render(<ItemForm item={scanned} close={vi.fn()} />));
+  await fill("Notes", "Keep these directions");
+  await act(async () => {
+    const input = photoOf("Choose another");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new File([], "unreadable.pdf", { type: "application/pdf" })],
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(alertText()).toContain("This file is empty");
+  expect(document.body.textContent).not.toContain("The old one is deleted");
+  await press("Save changes");
+  expect(savedCard(save)).toMatchObject({ file: scanned.file, notes: "Keep these directions" });
+  expect(save.mock.calls[0]?.[2]).toBeUndefined();
+});
+it("explains the short Undo window and any file deletion before the person presses Delete", async () => {
+  state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
+  await holding(
+    cardOf("a", { name: "Scanned", file: "https://pod.example/wallet/files/scan" }),
+    passport,
+  );
+  for (const name of ["Scanned", passport.name]) {
+    await press(name);
+    const description = button("Delete").getAttribute("aria-describedby");
+    const warning = document.getElementById(description ?? "")?.textContent;
+    expect(warning).toMatch(/8 seconds.*leave Wallet.*can't be undone/);
+    if (name === "Scanned") expect(warning).toContain("and its attached file");
+    await press("Close");
+  }
 });
 it("says what a delete takes with it", async () => {
   state.repository.preview = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
@@ -1361,6 +1572,34 @@ it("adds the passes chosen from a file of several, and carries on where a save f
   expect(save.mock.calls.map(([data]) => data.name)).toEqual(["One", "Three", "Three"]);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+it("a refused pass says who needs access, keeps the selection and retries only the rest", async () => {
+  const save = keepsWhatIsSaved();
+  await act(async () => root.render(<Page />));
+  await press("New card");
+  await choosePass(
+    passFile(
+      zipSync({
+        "a.pkpass": passBytes(concert("One")),
+        "b.pkpass": passBytes(concert("Two")),
+      }),
+      "all.pkpasses",
+    ),
+  );
+  await says("Add these passes");
+  save.mockImplementationOnce(async (data) => ({
+    ...data,
+    url: "https://pod.example/1",
+    etag: "1",
+  }));
+  save.mockRejectedValueOnce({ status: 403 });
+  await press("Add 2 cards");
+  expect(document.querySelector('.wallet-form [role="alert"]')?.textContent).toContain(
+    "Added 1 so far. You don't have access",
+  );
+  await press("Add 1 card");
+  await says("Added 2 cards");
+  expect(save.mock.calls.map(([data]) => data.name)).toEqual(["One", "Two", "Two"]);
+});
 it("takes a pass dropped on the page, and says so when it is something else", async () => {
   serveZxing();
   await act(async () => root.render(<Page />));
@@ -1619,4 +1858,221 @@ it("moves one card at a time, with the pointer that took it", async () => {
   await point(window, "pointerup", 3, 140);
   expect(rows()).toEqual(["Beta", "Alpha", "Gamma"]);
   expect(document.querySelector("[data-dragged]")).toBeNull();
+});
+
+it("offers a back only for a photo and keeps both pictures when they can't be joined", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("insurance")} close={vi.fn()} />));
+  await fill("Name for this card", "Outdoors");
+  expect(document.body.textContent).not.toContain("Add back photo");
+  await choosePhoto("Choose a file", { state: "none" });
+  await choosePhoto("Add back photo", { state: "none" });
+  expect(document.body.textContent).toMatch(/Front.*card.png.*Back.*card.png/s);
+  await press("Add to wallet");
+  expect(alertText()).toMatch(/join these photos/);
+  expect(save).not.toHaveBeenCalled();
+  expect(field("Name for this card").value).toBe("Outdoors");
+  await press("Remove back");
+  await press("Add to wallet");
+  expect(save.mock.calls[0]?.[2]).toMatchObject({ name: "card.png", type: "image/png" });
+});
+it("locks changes while a save is pending and keeps the form after a failure", async () => {
+  const pending = Promise.withResolvers<WalletRecord>();
+  vi.spyOn(state, "save").mockReturnValue(pending.promise);
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("passport")} close={close} />));
+  await fill("Passport number", "KEEP");
+  await act(async () => button("Add to wallet").click());
+  expect(document.querySelector("form.wallet-form")?.getAttribute("aria-busy")).toBe("true");
+  expect(field("Passport number").matches(":disabled, [inert] *")).toBe(true);
+  await press("Cancel");
+  await press("Change");
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  await act(async () => pending.reject(new Error("offline")));
+  expect(field("Passport number").matches(":disabled, [inert] *")).toBe(false);
+  expect(field("Passport number").value).toBe("KEEP");
+  expect(alertText()).toContain("Couldn't save");
+});
+
+it("links a helpline, email address and web page in the original note without sending the card anywhere", async () => {
+  const notes = "Help +44 (0)20 7946 0001\nclaims@example.org or https://cover.example.org/help.";
+  const insurance = { ...passport, kind: "insurance" as const, notes };
+  vi.mocked(state.repository.list).mockResolvedValueOnce([insurance]);
+  await state.refresh();
+  await act(async () => root.render(<WalletHome />));
+  await press(insurance.name);
+  const block = document.querySelector(".wallet-fields [data-wide=true] dd");
+  expect(block?.textContent).toBe(notes);
+  const links = [...(block?.querySelectorAll("a") ?? [])];
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    "tel:+442079460001",
+    "mailto:claims@example.org",
+    "https://cover.example.org/help",
+  ]);
+  expect(links[2]?.rel).toContain("noreferrer");
+});
+
+it("keeps ticket details and Notes in sync without overwriting other lines on the card", async () => {
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  const trip = {
+    ...passport,
+    kind: "ticket" as const,
+    notes: "Bring ID\nDeparts: 2027-02-03 9:05\nGate: G7\nSeat: 2B\nContact: Sam",
+  };
+  await act(async () => root.render(<ItemForm item={trip} close={vi.fn()} />));
+  expect(field("Time").value).toBe("09:05");
+  expect(field("Seat").value).toBe("2B");
+  expect(field("Gate").value).toBe("G7");
+  await fill("Time", "06:30");
+  await fill("Seat", "15 C");
+  await fill("Gate", "");
+  expect(field("Notes").value).toBe(
+    "Bring ID\nDeparts: 2027-02-03 06:30\nSeat: 15 C\nContact: Sam",
+  );
+  await fill("Notes", `${field("Notes").value}\nGate: West 4`);
+  expect(field("Gate").value).toBe("West 4");
+  await press("Save changes");
+  expect(savedCard(save).notes).toBe(
+    "Bring ID\nDeparts: 2027-02-03 06:30\nSeat: 15 C\nContact: Sam\nGate: West 4",
+  );
+});
+
+it("offers EAN only for a matching number, and switches only when asked", async () => {
+  serveZxing();
+  const save = vi.spyOn(state, "save").mockResolvedValue(passport);
+  await act(async () => root.render(<ItemForm type={ofType("loyalty")} close={vi.fn()} />));
+  await fill("Card number", "2633 0055 5019 4");
+  expect(document.body.textContent).not.toContain("Use EAN barcode");
+  await fill("Card number", "2633 0055 5019 5");
+  expect(field("What it holds")).toBeNull();
+  await press("Use EAN barcode");
+  expect(field("Kind of code").value).toBe("ean");
+  expect(field("What it holds").value).toBe("2633005550195");
+  await drawn("EAN barcode");
+  await press("Add to wallet");
+  expect(savedCard(save)).toMatchObject({
+    code: "barcodeEAN:2633005550195",
+    identifier: "2633 0055 5019 5",
+  });
+});
+
+const chooseCredential = (contents: Promise<ArrayBuffer>) =>
+  act(async () => {
+    const input = document.querySelector<HTMLInputElement>('.wallet-file input[type="file"]');
+    if (!input) throw new Error("The credential file button did not open.");
+    Object.defineProperty(input, "files", {
+      value: [{ size: 42, arrayBuffer: () => contents }],
+      configurable: true,
+    });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const credentialBytes = (value: string) => new TextEncoder().encode(value).buffer;
+const pasteLabel = "Or paste its text";
+it("keeps the latest pasted credential when a slow file arrives", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={vi.fn()} />));
+  const delayed = Promise.withResolvers<ArrayBuffer>();
+  await chooseCredential(delayed.promise);
+  await fill(pasteLabel, "I chose to paste this instead");
+  await act(async () => delayed.resolve(credentialBytes("Too late")));
+  expect(field(pasteLabel).value).toBe("I chose to paste this instead");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(button("Add to wallet").disabled).toBe(false);
+});
+it("uses the last credential file selected even if it loads first and waits to save it", async () => {
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={vi.fn()} />));
+  const delayed = Promise.withResolvers<ArrayBuffer>();
+  await chooseCredential(delayed.promise);
+  expect(button("Add to wallet").disabled).toBe(true);
+  await chooseCredential(Promise.resolve(credentialBytes("The new one")));
+  await act(async () => delayed.resolve(credentialBytes("An earlier file")));
+  expect(field(pasteLabel).value).toBe("The new one");
+  expect(button("Add to wallet").disabled).toBe(false);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+it("asks before replacing pasted text or leaving an unfinished credential for the picker", async () => {
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("credential")} close={close} />));
+  await fill(pasteLabel, "My own paste");
+  await fill("Name for this card (optional)", "My course");
+  await chooseCredential(Promise.resolve(credentialBytes("Another one")));
+  await press("Keep editing");
+  expect(field(pasteLabel).value).toBe("My own paste");
+  await chooseCredential(Promise.resolve(credentialBytes("Another one")));
+  await press("Replace text");
+  expect(field(pasteLabel).value).toBe("Another one");
+  await press("Back");
+  await press("Keep editing");
+  expect(field(pasteLabel).value).toBe("Another one");
+  expect(field("Name for this card (optional)").value).toBe("My course");
+  await press("Back");
+  await press("Discard");
+  expect(document.querySelector(".wallet-picker")).not.toBeNull();
+  expect(close).not.toHaveBeenCalled();
+});
+it("keeps an unsaved ordinary card until the switch to a credential is confirmed", async () => {
+  const close = vi.fn();
+  await act(async () => root.render(<ItemForm type={ofType("membership")} close={close} />));
+  await fill("Name for this card", "Football club");
+  await press("Change");
+  const credential = () =>
+    act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>(".wallet-picker button")]
+        .find((b) => b.textContent?.startsWith("Digital credential"))
+        ?.click();
+    });
+  await credential();
+  await press("Keep editing");
+  expect(field("Name for this card").value).toBe("Football club");
+  await credential();
+  await press("Discard");
+  expect(field(pasteLabel).value).toBe("");
+  await press("Back");
+  expect(document.querySelector(".wallet-picker")).not.toBeNull();
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("archives locally, silences the list alert, finds the card and brings it back", async () => {
+  const card = cardOf("gym", { name: "Gym", kind: "membership", expires: day(2) });
+  const save = vi.fn();
+  state.repository.save = save;
+  await holding(card);
+  const alerts = () => document.querySelector('[aria-label="Expiring soon"]');
+  const archive = () => document.querySelector<HTMLDetailsElement>(".wallet-archive");
+  expect(alerts()?.textContent).toContain("Gym");
+  await press("Gym");
+  await press("Archive on this device");
+  await press("Close");
+  await vi.waitFor(() => expect(focused()).toBe("Archive (1)"));
+  expect(alerts()).toBeNull();
+  expect(archive()?.open).toBe(false);
+  await act(async () => window.history.replaceState(null, "", "/wallet?q=gym"));
+  expect(archive()?.open).toBe(true);
+  expect(archive()?.querySelector("article h2")?.textContent).toBe("Gym");
+  await press("Gym");
+  await press("Return to Wallet");
+  await press("Close");
+  await vi.waitFor(() => expect(focused()).toBe("Gym"));
+  expect(archive()).toBeNull();
+  await act(async () => window.history.replaceState(null, "", "/wallet"));
+  expect(alerts()?.textContent).toContain("Gym");
+  expect(save).not.toHaveBeenCalled();
+  expect(state.repository.remove).not.toHaveBeenCalled();
+});
+it("reports a failed archive without hiding the card", async () => {
+  await holding(passport);
+  await press(passport.name);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("blocked");
+  });
+  try {
+    await press("Archive on this device");
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+      "Couldn't change the archive",
+    );
+    expect(button("Archive on this device")).toBeDefined();
+    expect(document.querySelector(".wallet-archive")).toBeNull();
+  } finally {
+    write.mockRestore();
+  }
 });

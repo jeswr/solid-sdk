@@ -1,12 +1,14 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readdir } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/health/demo/sample";
+import { keepEntry } from "../src/apps/health/lib/browser/pending";
 import { pageHeading } from "../src/apps/health/lib/page-heading";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { SessionResult } from "../src/lib/session/types";
-import { act, deferred, h, mount } from "./drive-ui-dom";
-import { eventually } from "./health-ui-harness";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { control, eventually, field, healthUi } from "./health-ui-harness";
 
 const route = vi.hoisted(() => ({ path: "/health/medications" }));
 const session = vi.hoisted(() => ({ state: { status: "loading" } as unknown }));
@@ -44,10 +46,11 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
   vi.stubGlobal("sessionStorage", window.sessionStorage);
   const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
   const waiting = () => {
-    expect(view.host.querySelector("h1")?.textContent).toBe("Medications");
+    expect(view.host.querySelector("h1")?.textContent).toBe("Medicines");
     expect(view.host.querySelectorAll("h1")).toHaveLength(1);
     expect(view.host.querySelector('nav[aria-label="Health"]')).not.toBeNull();
     expect(view.host.textContent).not.toContain("The page");
+    expect(view.host.textContent).not.toContain("Only you can see this");
   };
   await eventually(waiting);
   expect(view.host.querySelector('[aria-label="Loading Health"]')).not.toBeNull();
@@ -80,6 +83,45 @@ it("shows the page's name and Health's menu before the pod has opened", async ()
   waiting();
   held.resolve();
   await eventually(() => expect(view.host.textContent).toContain("The page"));
+  await eventually(() => expect(view.host.textContent).toContain("Only you can see this"));
+  await view.unmount();
+});
+
+it("does not promise that a local copy is visible only to the account owner", async () => {
+  vi.stubGlobal("sessionStorage", window.sessionStorage);
+  route.path = "/health";
+  const ui = await healthUi("https://opening-local.test/");
+  session.state = { status: "ready", session: ui.session };
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+  try {
+    await act(async () => window.dispatchEvent(new Event("offline")));
+    keepEntry(ui.session, {
+      id: crypto.randomUUID(),
+      type: "reading",
+      at: new Date().toISOString(),
+      parts: [{ kind: "steps", value: 847 }],
+      note: "A walk",
+    });
+    const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(view.host.textContent).not.toContain("Only you can see this");
+    await view.unmount();
+  } finally {
+    Reflect.deleteProperty(navigator, "onLine");
+    await act(async () => window.dispatchEvent(new Event("online")));
+  }
+});
+
+it("opens the summary's plus button ready for a number with Weight selected", async () => {
+  vi.stubGlobal("sessionStorage", window.sessionStorage);
+  route.path = "/health";
+  const ui = await healthUi("https://opening-plus.test/");
+  session.state = { status: "ready", session: ui.session };
+  const view = await mount(h(HealthApp, { children: h("p", null, "The page") }));
+  await eventually(() => expect(view.host.textContent).toContain("The page"));
+  await click(control("Add measurement", view.host));
+  await eventually(() => expect(document.activeElement?.id).toBe("hlt-value"));
+  expect(field("Metric").value).toBe("weight");
   await view.unmount();
 });
 

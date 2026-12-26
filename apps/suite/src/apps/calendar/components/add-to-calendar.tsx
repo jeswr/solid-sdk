@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, Popover, PopoverContent, PopoverTrigger, toast } from "@jeswr/suite-ui";
 import { CalendarPlus, Check, Download } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   addEntries,
   addedHref,
   type CalendarEntry,
+  EntryChangedError,
   entriesICal,
   lastCalendarKey,
   removeAdded,
@@ -31,6 +33,7 @@ type State =
   | { step: "none" }
   | { step: "done"; calendars: CalendarInfo[]; target: CalendarInfo; result: AddResult }
   | { step: "removed" }
+  | { step: "kept"; message: string }
   | { step: "failed"; message: string; retry: () => void };
 
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
@@ -88,6 +91,7 @@ export function AddToCalendar({
     try {
       await work(show);
     } catch (error) {
+      if (error instanceof EntryChangedError) return show({ step: "kept", message: error.message });
       show({
         step: "failed",
         message:
@@ -230,6 +234,7 @@ export function AddToCalendar({
             )}
           </>
         )}
+        {state.step === "kept" && <p role="status">{state.message}</p>}
         {state.step === "removed" && <p role="status">Removed from your calendar.</p>}
         {state.step === "failed" && (
           <div role="alert">

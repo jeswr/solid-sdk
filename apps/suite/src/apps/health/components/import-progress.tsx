@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +23,9 @@ export interface FileProgress {
   /** Measurements saved, known or left out so far, of all that are to be. */
   done?: number;
   total?: number;
+  /** The first reference for each workout, including missing or unreadable files. */
+  routesDone?: number;
+  routeCount?: number;
 }
 /** Between two drawings of the bar, which would otherwise change for every piece of the file. */
 const DRAW_EVERY = 200;
@@ -37,7 +41,10 @@ export function useFileProgress() {
   const update = useCallback((change: Partial<FileProgress>) => {
     const next = { ...latest.current, ...change };
     // What was saved, and the end of the file, are followed by a long wait: never leave them out.
-    const matters = next.done !== latest.current.done || next.bytes >= next.size;
+    const matters =
+      next.done !== latest.current.done ||
+      (next.size > 0 && next.bytes >= next.size) ||
+      (next.routeCount && next.routesDone === next.routeCount);
     latest.current = next;
     const now = Date.now();
     if (!matters && now - drawn.current < DRAW_EVERY) return;
@@ -72,7 +79,7 @@ export function Outcome({
 /** How far a long preview or import is, with a way out. */
 export function ImportProgressBar({
   label,
-  progress: { bytes, size, done = 0, total },
+  progress: { bytes, size, done = 0, total, routesDone = 0, routeCount = 0 },
   cancelling,
   onCancel,
 }: {
@@ -84,6 +91,10 @@ export function ImportProgressBar({
   const parts = total
     ? [`${done.toLocaleString()} of ${total.toLocaleString()} measurements done`]
     : [];
+  if (routeCount)
+    parts.unshift(
+      `${routesDone.toLocaleString()} of ${routeCount.toLocaleString()} ${routeCount === 1 ? "route" : "routes"} checked`,
+    );
   // A small file is read before anybody could see how far it is.
   if (size >= MEGABYTE) parts.push(megabytes(Math.min(bytes, size), size));
   const text = parts.join(" · ");
@@ -98,7 +109,11 @@ export function ImportProgressBar({
   }, []);
   // Reading comes first and saving after it, though a large file takes turns.
   const read = Math.min(bytes / Math.max(size, 1), 1);
-  const value = total ? (read + done / total) / 2 : read;
+  // A ZIP's workouts (with optional routes) are saved before its measurements.
+  const measurements = total ? (read + done / total) / 2 : read;
+  const value = routeCount
+    ? (routesDone / routeCount + measurements) / (total ? 2 : 1)
+    : measurements;
   return (
     <div className="hlt-import-progress">
       <progress aria-label={label} value={value === 0 ? undefined : value} max={1} />

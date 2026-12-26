@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import type { WalletItemData, WalletRecord, WalletRepository } from "@jeswr/solid-wallet";
 import { StorageError } from "@jeswr/storage-client";
 import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
@@ -11,11 +12,14 @@ export interface UndoableDelete {
   item: WalletRecord;
   undo: () => void;
 }
+/** Leaving the wallet commits pending deletes sooner. */
+export const DELETE_UNDO_SECONDS = 8;
 export interface WalletSnapshot {
   phase: "loading" | "ready" | "error";
   items: WalletRecord[];
   busy: readonly string[];
   error?: unknown;
+  denied?: boolean | undefined;
   skippedRecords?: number;
   /** When these cards were read from the pod. */
   loadedAt?: Date;
@@ -23,6 +27,8 @@ export interface WalletSnapshot {
   stale?: boolean;
   /** This device couldn't keep a copy, so they won't open without a connection. */
   unsaved?: boolean;
+  /** The pod accepted an attachment, but we couldn't confirm the copy for offline use. */
+  fileUnsaved?: string | undefined;
   /** Deletes that can still be taken back, the latest last. */
   undoable?: readonly UndoableDelete[] | undefined;
 }
@@ -160,7 +166,9 @@ export function createWalletState(
       );
       if (active && version === readVersion && snapshot.busy.length === 0) {
         const loadedAt = new Date();
-        copy?.save({ items, skippedRecords, savedAt: loadedAt });
+        copy?.save({ items, skippedRecords, savedAt: loadedAt }, (url) =>
+          active ? repository.preview(url) : undefined,
+        );
         publish({
           ...snapshot,
           phase: "ready",
@@ -169,6 +177,7 @@ export function createWalletState(
           loadedAt,
           stale: false,
           unsaved: copy?.unsaved ?? false,
+          fileUnsaved: undefined,
           error: undefined,
         });
         for (const [url, file] of inDoubt)
@@ -191,7 +200,7 @@ export function createWalletState(
       if (saved) publish({ ...snapshot, ...savedSnapshot(saved), error: undefined });
       // Cards already on the screen stay there: a till is no place to lose them.
       else if (failure !== "answered" && ready) publish({ ...snapshot, stale: true });
-      else publish({ phase: "error", items: [], busy: [], error });
+      else publish({ phase: "error", items: [], busy: [], error, denied: watch?.denied() });
     }
   }
   /** Only for a file whose card no longer has it in the pod: that change can't be taken back. */
@@ -240,10 +249,15 @@ export function createWalletState(
       if (!sameFile(existing?.file, fileUrl)) dropped = existing?.file;
       const saved = await repository.save({ ...data, file: fileUrl, credential }, existing);
       copy?.change(saved.url, saved);
+      const fileUnsaved =
+        file && saved.file && (await copy?.keepUpload(saved.file, file)) === false
+          ? saved.file
+          : undefined;
       publish({
         ...snapshot,
         items: snapshot.items.map((item) => (item.url === url ? saved : item)),
         unsaved: copy?.unsaved ?? false,
+        fileUnsaved,
         busy: snapshot.busy.filter((id) => id !== url),
       });
       settled();
@@ -361,7 +375,7 @@ export function createWalletState(
         );
       });
     };
-    const timer = setTimeout(commitDelete, 8000);
+    const timer = setTimeout(commitDelete, DELETE_UNDO_SECONDS * 1000);
     deletionTimers.set(timer, commitDelete);
     return takeBack;
   }
@@ -374,6 +388,9 @@ export function createWalletState(
   }
   return {
     repository,
+    fileCopied(url: string) {
+      if (snapshot.fileUnsaved === url) publish({ ...snapshot, fileUnsaved: undefined });
+    },
     refresh,
     save,
     arrange,

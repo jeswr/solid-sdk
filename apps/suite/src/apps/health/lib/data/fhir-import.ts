@@ -1,0 +1,313 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { mapConcurrent } from "@/lib/parallel";
+import { fingerprint } from "../browser/chunks";
+import { localZone } from "../diary-time";
+import {
+  assertFhirBundle,
+  type FhirResource,
+  type MedicationStatementResource,
+  type ObservationInput,
+  type ObservationResource,
+} from "../fhir";
+import { METRIC_CODES } from "../fhir/codes";
+import { validateSchedule } from "../medication";
+import {
+  addMeasurement,
+  METRICS,
+  type Measurement,
+  type MetricKind,
+  measurementsOfKinds,
+  mentions,
+} from "../model";
+import { pause } from "../pause";
+import { SIMPLE, schedule, toFhirRecords } from "./export";
+import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
+import { changeShard, type HealthStore, NO_TIME } from "./metrics";
+import {
+  type ClinicalKind,
+  isRecordDate,
+  loadRecords,
+  type RecordDraft,
+  saveRecord,
+  scheduleFor,
+} from "./records";
+
+interface Reading {
+  sample: Omit<Measurement, "iri">;
+  diastolic?: number;
+  began: boolean;
+  key: string;
+  occurrence: number;
+}
+interface Item {
+  kind: ClinicalKind;
+  draft: RecordDraft;
+}
+export interface HealthFile {
+  readings: Reading[];
+  records: (Item & { id: string })[];
+  workouts: number;
+  doses: number;
+  unsupported: number;
+}
+export interface RestoreProgress {
+  /** A blood pressure observation counts as one item throughout the preview and save. */
+  added: number;
+  kept: number;
+  full: number;
+}
+
+const simpleKinds = new Map<string, keyof typeof SIMPLE>(
+  (Object.keys(SIMPLE) as (keyof typeof SIMPLE)[]).map((kind) => [
+    METRIC_CODES[SIMPLE[kind].metric].code,
+    kind,
+  ]),
+);
+const sleepStart = "The time is when this sleep began.";
+const sleepNoted = "The time is when this sleep was noted.";
+const sleepDay = "This is only the day this sleep was noted. No time was recorded.";
+const identity = ({
+  metric,
+  effective,
+  value,
+  source,
+  detail,
+}: Pick<ObservationInput, "metric" | "effective" | "value" | "source" | "detail">) =>
+  JSON.stringify([metric, effective, value, source, detail]);
+
+/** Read only the precise units and components checked by assertFhirBundle. */
+function reading(resource: ObservationResource, counts: Map<string, number>): Reading | undefined {
+  const { effectiveDateTime: time, component } = resource;
+  const code = resource.code.coding[0].code;
+  const sleep = code === METRIC_CODES.sleepDuration.code;
+  const untimed = isRecordDate(time);
+  const at = new Date(untimed ? `${time}T12:00:00` : time);
+  const [line, detail, extra] = resource.note[0].text.split("\n", 3);
+  const source = line?.startsWith("Source: ") ? line.slice(8).trim() : "";
+  if (!source || source.length > 256 || extra !== undefined) return;
+  const began = detail === sleepStart;
+  if (
+    sleep ? (untimed ? detail !== sleepDay : !began && detail !== sleepNoted) : detail !== undefined
+  )
+    return;
+
+  const amount = component
+    ? component[0].valueQuantity.value
+    : (resource.valueQuantity as { value: number }).value;
+  const diastolic = component?.[1].valueQuantity.value;
+  const kind = component
+    ? "systolic"
+    : sleep
+      ? "sleep"
+      : (simpleKinds.get(code) as keyof typeof SIMPLE);
+  if (
+    amount < 0 ||
+    (diastolic !== undefined && diastolic < 0) ||
+    (kind === "steps" && !Number.isInteger(amount))
+  )
+    return;
+  // Health exports sleep in hours to four decimal places. Recover whole seconds when they fit.
+  const seconds = amount * 3600;
+  const rounded = Math.round(seconds);
+  const duration = Math.round((rounded / 3600) * 10_000) / 10_000 === amount ? rounded : seconds;
+  const key = identity({
+    metric:
+      kind === "systolic"
+        ? "bloodPressure"
+        : kind === "sleep"
+          ? "sleepDuration"
+          : SIMPLE[kind].metric,
+    effective: untimed ? time : at.toISOString(),
+    source,
+    value: diastolic === undefined ? amount : { systolic: amount, diastolic },
+    ...(detail ? { detail } : {}),
+  });
+  const occurrence = counts.get(key) ?? 0;
+  counts.set(key, occurrence + 1);
+  return {
+    key,
+    occurrence,
+    began,
+    sample: {
+      kind,
+      at,
+      source,
+      value: sleep ? duration : amount,
+      ...(untimed ? { note: NO_TIME } : {}),
+    },
+    ...(diastolic === undefined ? {} : { diastolic }),
+  };
+}
+
+/** Only the schedule suffix Health writes is reversible. Never infer a schedule from clinical text. */
+function medicine(resource: MedicationStatementResource, draft: RecordDraft): boolean {
+  const text = resource.dosage[0].text;
+  if (text.length > 4096) return false;
+  const match = /(?:^|, )(?:As needed|(Daily|Weekly) at ([\d:, and]+) \(([^()]+)\))$/.exec(text);
+  if (!match) return false;
+  const [, repeat, times, zone] = match;
+  draft.dose = text.slice(0, match.index);
+  draft.endDate = resource.effectivePeriod.end;
+  if (repeat && times && zone) {
+    draft.frequency = repeat === "Daily" ? "daily" : "weekly";
+    draft.timeZone = zone;
+    draft.times = times.split(/, | and /);
+  }
+  try {
+    validateSchedule(scheduleFor(resource.id, draft));
+    new Intl.DateTimeFormat("en", { timeZone: draft.timeZone });
+    return [draft.dose, schedule(draft)].filter(Boolean).join(", ") === text;
+  } catch {
+    return false;
+  }
+}
+
+type Clinical = Exclude<FhirResource, { resourceType: "Observation" | "MedicationAdministration" }>;
+function record(resource: Clinical, timeZone: string): Item | undefined {
+  const draftFor = (name: string, date: string): RecordDraft => ({
+    name: name.trim(),
+    date,
+    note: "",
+    frequency: "none",
+    dose: "",
+    times: ["08:00"],
+    timeZone,
+  });
+  if (resource.resourceType === "Condition")
+    return { kind: "conditions", draft: draftFor(resource.code.text, resource.onsetDateTime) };
+  if (resource.resourceType === "Immunization")
+    return {
+      kind: "immunisations",
+      draft: draftFor(resource.vaccineCode.text, resource.occurrenceDateTime),
+    };
+  const draft = draftFor(resource.medicationCodeableConcept.text, resource.effectivePeriod.start);
+  return medicine(resource, draft) ? { kind: "medications", draft } : undefined;
+}
+
+/** Local preview only. No patient links, requests or writes. */
+export function previewHealthFile(json: string): HealthFile {
+  const bundle = assertFhirBundle(JSON.parse(json));
+  const plan: HealthFile = { readings: [], records: [], workouts: 0, doses: 0, unsupported: 0 };
+  const counts = new Map<string, number>();
+  const zone = localZone();
+  for (const { resource } of bundle.entry ?? []) {
+    const patient = resource.resourceType === "Immunization" ? resource.patient : resource.subject;
+    if (patient && "reference" in patient) throw new TypeError("This file names a patient");
+    if (resource.resourceType === "MedicationAdministration") plan.doses++;
+    else if (resource.resourceType === "Observation") {
+      if (resource.code.coding[0].code === METRIC_CODES.exerciseDuration.code) {
+        plan.workouts++;
+        continue;
+      }
+      const item = reading(resource, counts);
+      if (item) plan.readings.push(item);
+      else plan.unsupported++;
+    } else {
+      const item = record(resource, zone);
+      if (item && isRecordDate(item.draft.date)) plan.records.push({ ...item, id: resource.id });
+      else plan.unsupported++;
+    }
+  }
+  return plan;
+}
+
+const EVER = { start: new Date(-8.64e15), end: new Date(8.64e15) };
+const blank = (): RestoreProgress => ({ added: 0, kept: 0, full: 0 });
+const recordKey = ({ date, name }: RecordDraft) =>
+  JSON.stringify([date, name.trim().toLowerCase()]);
+
+/**
+ * Export UUIDs and resource numbers change on each download. Instead, match the reading as
+ * exported, including its source, time precision and occurrence among otherwise equal samples.
+ * Its stable new address also respects corrections and deletion marks. Never merge prescriptions.
+ */
+export async function saveHealthFile(
+  store: HealthStore,
+  owner: string,
+  plan: HealthFile,
+  progress: (result: RestoreProgress) => void,
+  signal: AbortSignal,
+): Promise<RestoreProgress> {
+  const total = blank();
+  const addressed = await mapConcurrent(
+    plan.readings,
+    async (item) => {
+      signal.throwIfAborted();
+      const hash = await fingerprint(JSON.stringify([item.key, item.occurrence]));
+      const iri = `#fhir-${item.began ? "start-" : ""}${hash}-${item.sample.kind}`;
+      return { ...item.sample, iri, item };
+    },
+    64,
+  );
+  signal.throwIfAborted();
+  for (const [month, group] of await byKnownMonth(store, addressed)) {
+    const path = `observations/${month}.ttl`;
+    let saved = blank();
+    await changeShard(store, path, async (document) => {
+      saved = blank();
+      let room = MOST_IN_A_MONTH - [...document.observations].length;
+      const entries = measurementsOfKinds(
+        document,
+        Object.keys(METRICS) as MetricKind[],
+        EVER,
+        () => {},
+      );
+      const known = new Map<string, number>();
+      for (const observation of toFhirRecords(entries, [], []).records.observations) {
+        const key = identity(observation);
+        known.set(key, (known.get(key) ?? 0) + 1);
+      }
+      for (const [index, { iri, item }] of group.entries()) {
+        if (index && index % 200 === 0) await pause();
+        signal.throwIfAborted();
+        const address = `${store.base}${path}${iri}`;
+        const parts: Measurement[] = [{ ...item.sample, iri: address }];
+        if (item.diastolic !== undefined)
+          parts.push({
+            ...item.sample,
+            iri: address.replace(/-systolic$/, "-diastolic"),
+            kind: "diastolic",
+            value: item.diastolic,
+          });
+        if (
+          item.occurrence < (known.get(item.key) ?? 0) ||
+          parts.some((part) => mentions(document, part.iri))
+        )
+          saved.kept++;
+        else if (parts.length > room) saved.full++;
+        else {
+          for (const part of parts) {
+            addMeasurement(document, part);
+            document.observation(part.iri).patient = owner;
+          }
+          room -= parts.length;
+          saved.added++;
+        }
+      }
+      return saved.added > 0;
+    });
+    total.added += saved.added;
+    total.kept += saved.kept;
+    total.full += saved.full;
+    progress({ ...total });
+  }
+  for (const kind of new Set(plan.records.map((item) => item.kind))) {
+    signal.throwIfAborted();
+    const existing = await loadRecords(store, kind);
+    const ids = new Set(existing.map((item) => item.id));
+    const names = new Set(existing.map(recordKey));
+    for (const { draft } of plan.records.filter((item) => item.kind === kind)) {
+      const key = recordKey(draft);
+      const id = `fhir-${await fingerprint(key)}`;
+      signal.throwIfAborted();
+      if (ids.has(id) || names.has(key)) total.kept++;
+      else {
+        await saveRecord(store, owner, kind, id, draft, { create: true }, new Date());
+        names.add(key);
+        total.added++;
+      }
+      progress({ ...total });
+    }
+  }
+  return total;
+}

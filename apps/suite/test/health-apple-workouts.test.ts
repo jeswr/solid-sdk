@@ -1,5 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createHash } from "node:crypto";
+import { NS } from "@jeswr/suite-vocab";
+import { LiteralFrom, OptionalAs } from "@rdfjs/wrapper";
+import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { healthHref } from "../src/apps/health/lib/address";
 import {
@@ -23,6 +27,7 @@ import {
   type AppleWorkout,
   appleWorkout,
   importAppleHealth,
+  WorkoutEnergy,
   type WorkoutSummary,
 } from "../src/apps/health/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -77,6 +82,31 @@ const EXPORT = `<HealthData>${READING}${element(
 async function* chunks(xml: string, size = 40) {
   for (let i = 0; i < xml.length; i += size) yield xml.slice(i, i + size);
 }
+it("keeps only a workout's own direct route references in file order, outside its identity", async () => {
+  const paths = [
+    '<FileReference path="/not-a-route.gpx"/>',
+    '<WorkoutActivity><WorkoutRoute><FileReference path="/part.gpx"/></WorkoutRoute></WorkoutActivity>',
+    '<WorkoutRoute><Other><FileReference path="/nested.gpx"/></Other><FileReference path="/workout-routes/one.gpx"/></WorkoutRoute>',
+    '<Other><FileReference path="/another.gpx"/></Other>',
+    '<WorkoutRoute><FileReference path="workout-routes/two.gpx"/><FileReference/></WorkoutRoute>',
+  ].join("");
+  const xml = `<HealthData>${element("Workout", RUN, paths)}${element("Workout", RUN)}</HealthData>`;
+  const read: AppleWorkout[] = [];
+  await Array.fromAsync(
+    importAppleHealth(
+      chunks(xml, 3),
+      () => "",
+      (workout) => {
+        if (workout) read.push(workout);
+      },
+    ),
+  );
+  expect(read.map((item) => item.routes)).toEqual([
+    ["/workout-routes/one.gpx", "/workout-routes/two.gpx", ""],
+    [],
+  ]);
+  expect(read[0]?.identity).toBe(read[1]?.identity);
+});
 function setup(
   answer: (url: string, method: string) => "refuse" | "lose" | undefined = () => undefined,
 ) {
@@ -137,6 +167,28 @@ describe("reading a workout from an export", () => {
   ])("converts a distance of %s %s", (amount, unit, metres) => {
     expect(distance([], { totalDistance: amount, totalDistanceUnit: unit })).toBe(metres);
     expect(distance([travelled("WalkingRunning", amount, unit)])).toBe(metres);
+  });
+  it.each([
+    ["312.5", "kcal", 312.5],
+    ["312", "Cal", 312],
+    ["1046", "kJ", 250],
+    ["4184", "J", 1],
+    ["0", "kcal", undefined],
+    ["-5", "kcal", undefined],
+    ["many", "kcal", undefined],
+    // A small calorie, or a unit that Apple adds later, is no kilocalorie.
+    ["300", "cal", undefined],
+  ])("reads %s %s as calories, in an older and a newer export", (sum, unit, calories) => {
+    const older = { ...RUN, totalEnergyBurned: sum, totalEnergyBurnedUnit: unit };
+    expect(appleWorkout(older, []).calories).toBe(calories);
+    const newer = [
+      { type: "HKQuantityTypeIdentifierBasalEnergyBurned", sum: "50", unit: "kcal" },
+      { type: "HKQuantityTypeIdentifierActiveEnergyBurned", sum, unit },
+    ];
+    const read = appleWorkout(RUN, newer);
+    expect(read.calories).toBe(calories);
+    expect(read.identity).toBe(appleWorkout(RUN, []).identity);
+    expect(appleWorkout(older, []).identity).toBe(read.identity);
   });
   it("tells the distance that was meant from others beside it", () => {
     const both = [travelled("WalkingRunning", "0.4", "km"), travelled("Cycling", "20", "km")];
@@ -293,6 +345,119 @@ it("deletes one for good, brings it back as it was, and says when it had changed
   expect((await run()).workouts).toMatchObject({ known: 3, leftOut: 0 });
   expect(swim.name).toBe("Swimming");
 });
+/** The same export from a phone that says what the run on the watch burned. */
+const WITH_CALORIES = EXPORT.replace(
+  "<WorkoutRoute>",
+  '<WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="312.5" unit="kcal"/><WorkoutRoute>',
+);
+it("saves the calories as other imports write them, and keeps them", async () => {
+  const { run, all, puts, store, fetch } = setup();
+  await run({ xml: WITH_CALORIES });
+  const watch = (await all())[1] as WorkoutSummary;
+  expect((await all()).map(({ calories }) => calories)).toEqual([undefined, 312.5, undefined]);
+  const { document } = await store.read("workouts/apple-2026.ttl");
+  const said = [...document].filter(({ predicate }) => predicate.value.endsWith("/calories"));
+  expect(said.map(({ subject, object }) => [subject.value, object.value])).toEqual([
+    [watch.iri, "312.5 kcal"],
+  ]);
+  puts.length = 0;
+  // Neither the same file nor one that doesn't have them writes anything.
+  expect((await run({ xml: WITH_CALORIES })).workouts).toMatchObject({ written: 0, known: 3 });
+  expect((await run()).workouts).toMatchObject({ written: 0, known: 3 });
+  expect(puts).toEqual([]);
+  const gone = await deleteWorkout(store, watch, fetch);
+  await restoreWorkout(store, gone.id, gone.xml as string, gone.index);
+  expect((await all())[1]).toEqual(watch);
+});
+it("gives workouts that were saved without calories theirs, and changes nothing else", async () => {
+  const { run, all, puts, store, fetch } = setup();
+  const first = await run();
+  const [, watch, phone] = (await all()) as [WorkoutSummary, WorkoutSummary, WorkoutSummary];
+  await labelImportedWorkout(store, watch, {
+    kind: kindOf(watch).kind,
+    name: "Frosty run",
+    note: "Icy",
+  });
+  await deleteWorkout(store, phone, fetch);
+  const before = await all();
+  puts.length = 0;
+  expect((await run({ xml: WITH_CALORIES })).workouts).toMatchObject({
+    written: 0,
+    known: 2,
+    leftOut: 1,
+    saved: [],
+  });
+  expect(puts).toEqual([YEAR]);
+  const [swim, run2] = before as [WorkoutSummary, WorkoutSummary];
+  expect(await all()).toEqual([swim, { ...run2, calories: 312.5 }]);
+  // Seen before its calories came, it is still the same workout to delete or to undo.
+  await labelImportedWorkout(store, run2, { kind: kindOf(watch).kind, name: "", note: "" });
+  expect(await undoAppleWorkouts(store, first.workouts.saved)).toBe(1);
+  expect(await all()).toEqual([]);
+});
+it("never replaces another app's energy in an unfamiliar format", async () => {
+  const { run, all, store, puts } = setup();
+  await run();
+  const watch = (await all())[1] as WorkoutSummary;
+  const { document, etag } = await store.read(YEAR);
+  const energy = new WorkoutEnergy(watch.iri, document, DataFactory);
+  OptionalAs.object(energy, `${NS.SCHEMA}calories`, "900 kJ", LiteralFrom.string);
+  await store.write(YEAR, document, { etag: etag as string });
+  puts.length = 0;
+  expect((await run({ xml: WITH_CALORIES })).workouts.filled).toEqual([]);
+  expect(puts).toEqual([]);
+});
+
+it("undoes calories added to an older workout without undoing the owner's later note", async () => {
+  const { run, all, store, puts } = setup();
+  await run();
+  const progress = await run({ xml: WITH_CALORIES });
+  const { workouts } = progress;
+  expect(new PartialImportError(progress, new Error()).message).toContain(
+    "Import stopped. 1 workout update saved.",
+  );
+  const watch = (await all())[1] as WorkoutSummary;
+  expect(workouts.filled).toEqual([{ iri: watch.iri, calories: 312.5 }]);
+  expect((await run({ xml: WITH_CALORIES })).workouts.filled).toEqual([]);
+  await labelImportedWorkout(store, watch, {
+    kind: kindOf(watch).kind,
+    name: "Mine",
+    note: "Windy",
+  });
+  const edited = await all();
+  puts.length = 0;
+  expect(await undoAppleWorkouts(store, workouts.saved, workouts.filled)).toBe(0);
+  expect(await all()).toEqual(edited.map((item) => ({ ...item, calories: undefined })));
+  expect(await undoAppleWorkouts(store, workouts.saved, workouts.filled)).toBe(0);
+  expect(puts).toEqual([YEAR]);
+});
+
+it("keeps a replacement calorie value or a deletion when undoing an interrupted update", async () => {
+  let lost = false;
+  const { run, all, store, fetch } = setup((url, method) =>
+    lost && method === "PUT" && url === YEAR ? "lose" : undefined,
+  );
+  await run();
+  lost = true;
+  const stopped = await run({ xml: WITH_CALORIES }).then(
+    () => expect.fail("The response was lost"),
+    (error: PartialImportError) => error.progress.workouts,
+  );
+  lost = false;
+  const watch = (await all())[1] as WorkoutSummary;
+  expect(stopped.filled).toEqual([{ iri: watch.iri, calories: 312.5 }]);
+  expect(stopped.updated).toBe(0);
+  const { document, etag } = await store.read(YEAR);
+  new WorkoutEnergy(watch.iri, document, DataFactory).kilocalories = 99;
+  await store.write(YEAR, document, { etag: etag as string });
+  const undo = () => undoAppleWorkouts(store, stopped.saved, stopped.filled);
+  expect(await undo()).toBe(1);
+  expect((await all())[1]?.calories).toBe(99);
+  await deleteWorkout(store, watch, fetch);
+  expect(await undo()).toBe(1);
+  expect(await all()).toHaveLength(2);
+});
+
 it("undoes an import, except what was changed or deleted since", async () => {
   const { run, all, store, fetch } = setup();
   const { workouts } = await run();
@@ -330,11 +495,13 @@ it("keeps what it may have saved when the answer is lost, and says what was", as
 const many = (count: number): AppleWorkout[] =>
   Array.from({ length: count }, (_, index) => ({
     identity: `n${index}`,
+    routes: [],
     activity: "Run",
     name: undefined,
     start: new Date(Date.UTC(2026, 0, 1) + index * 60_000),
     end: new Date(Date.UTC(2026, 0, 1) + (index + 1) * 60_000),
     distance: undefined,
+    calories: undefined,
     source: "Watch",
   }));
 it("stops at what a year's document can hold", { timeout: 60_000 }, async () => {

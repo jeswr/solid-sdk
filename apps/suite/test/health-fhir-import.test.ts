@@ -1,0 +1,321 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { describe, expect, it, vi } from "vitest";
+import { exportHealth, exportRange, toFhirRecords } from "../src/apps/health/lib/data/export";
+import { previewHealthFile, saveHealthFile } from "../src/apps/health/lib/data/fhir-import";
+import {
+  addMeasurement,
+  isImported,
+  isUntimed,
+  loadMeasurements,
+  startsAsleep,
+} from "../src/apps/health/lib/data/metrics";
+import { deleteReadings } from "../src/apps/health/lib/data/readings";
+import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
+import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { type HealthRecords, serialiseFhirBundle } from "../src/apps/health/lib/fhir";
+import {
+  emptyHealthDocument,
+  type Measurement,
+  addMeasurement as put,
+} from "../src/apps/health/lib/model";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+
+const ROOT = "https://restore.health.test/";
+const OWNER = `${ROOT}profile#me`;
+const storeFor = () => createHealthDataStore(createDemoPod({ root: ROOT }).fetch, ROOT, OWNER);
+const range = exportRange("2026-01-01", "2026-02-28", "UTC");
+const day = "2026-01-09";
+const effective = `${day}T10:00:00.000Z`;
+const now = new Date(effective);
+const options = { clock: () => now, uuid: () => crypto.randomUUID(), unsaved: [] };
+const file = (content: Partial<HealthRecords>, patientReference?: string) =>
+  serialiseFhirBundle(
+    { observations: [], medications: [], conditions: [], ...content },
+    {
+      clock: options.clock,
+      uuid: options.uuid,
+      ...(patientReference ? { patientReference } : {}),
+    },
+  );
+const weight = {
+  id: "w",
+  metric: "weight",
+  value: 67.25,
+  unit: "kg",
+  source: "Manual entry",
+  effective,
+} as const;
+const medicine = {
+  id: "m",
+  name: "Example",
+  dosageText: "2, after food, Daily at 08:00, 12:00 and 19:00 (Europe/London)",
+  start: day,
+  end: "2026-01-12",
+};
+const bp = {
+  id: "bp",
+  metric: "bloodPressure",
+  unit: "mm[Hg]",
+  source: "Cuff",
+  effective,
+  value: { systolic: 109, diastolic: 68 },
+} as const;
+const importFile = (
+  store: ReturnType<typeof storeFor>,
+  json: string,
+  progress = vi.fn(),
+  signal = new AbortController().signal,
+) => saveHealthFile(store, OWNER, previewHealthFile(json), progress, signal);
+
+describe("restoring Health’s own FHIR file", () => {
+  it("keeps space for a pair and counts another app’s unconvertible units towards the month", async () => {
+    const store = storeFor();
+    const document = emptyHealthDocument();
+    const url = `${store.base}observations/2026-01.ttl`;
+    const iri = `${url}#foreign`;
+    put(document, { iri, kind: "weight", value: 19, at: now, source: "Another app" });
+    document.observation(iri).unitCode = "[car_us]";
+    const empty = document.observation(`${url}#blank`);
+    vi.spyOn(document, "observations", "get").mockReturnValue([
+      document.observation(iri),
+      ...Array.from({ length: 9998 }, () => empty),
+    ]);
+    const write = vi.fn();
+    const read = vi.fn(async () => ({ document, etag: '"1"', url }));
+    expect(await importFile({ ...store, read, write }, file({ observations: [bp] }))).toEqual({
+      added: 0,
+      kept: 0,
+      full: 1,
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(document.observation(iri).unitCode).toBe("[car_us]");
+  });
+  it("handles a large month in batches and rejects text outside the export format", async () => {
+    const store = storeFor();
+    const many = Array.from({ length: 201 }, (_, i) => ({ ...weight, id: `w${i}` }));
+    const json = file({
+      observations: [
+        ...many,
+        { ...weight, id: "details", detail: "extra\nlines" },
+        {
+          ...weight,
+          id: "sleep",
+          metric: "sleepDuration",
+          unit: "h",
+          value: 6.1234,
+          detail: "The time is when this sleep was noted.",
+        },
+      ],
+      medications: [{ ...medicine, dosageText: "x".repeat(4097) }],
+    });
+    expect(previewHealthFile(json).unsupported).toBe(2);
+    expect((await importFile(store, json)).added).toBe(202);
+    expect((await importFile(store, json)).kept).toBe(202);
+  });
+  it("brings back Health's readings, medicines, vaccines and conditions, with no duplicate even on the original pod", async () => {
+    const source = storeFor();
+    await addMeasurement(source, "mine", "weight", 67.25, "kg", now);
+    for (const kind of ["conditions", "immunisations", "medications"] as const)
+      await saveRecord(
+        source,
+        OWNER,
+        kind,
+        "mine",
+        {
+          date: day,
+          name: kind,
+          dose: "2, after food",
+          note: "Private",
+          frequency: "daily",
+          times: ["08:00", "12:00", "19:00"],
+          timeZone: "Europe/London",
+          endDate: medicine.end,
+        },
+        { create: true },
+        now,
+      );
+    const { json } = await exportHealth(source, range, options);
+    const preview = previewHealthFile(json);
+    expect(preview.records).toHaveLength(3);
+    expect(preview.readings).toHaveLength(1);
+    const progress = vi.fn();
+    const store = storeFor();
+    expect(await importFile(store, json, progress)).toEqual({ added: 4, kept: 0, full: 0 });
+    expect(progress).toHaveBeenLastCalledWith({ added: 4, kept: 0, full: 0 });
+    expect(await loadRecords(store, "medications")).toEqual([
+      expect.objectContaining({
+        name: "medications",
+        dose: "2, after food",
+        note: "",
+        frequency: "daily",
+        times: ["08:00", "12:00", "19:00"],
+        timeZone: "Europe/London",
+        date: day,
+        endDate: medicine.end,
+      }),
+    ]);
+    for (const kind of ["conditions", "immunisations"] as const)
+      expect(await loadRecords(store, kind)).toEqual([
+        expect.objectContaining({ name: kind, date: day }),
+      ]);
+    expect(await loadMeasurements(store, range)).toEqual([
+      expect.objectContaining({ kind: "weight", value: 67.25, source: "Manual entry", at: now }),
+    ]);
+    const again = await exportHealth(source, range, options);
+    for (const destination of [store, source]) {
+      const write = vi.spyOn(destination, "write");
+      expect(await importFile(destination, again.json)).toEqual({ added: 0, kept: 4, full: 0 });
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+  it("retains pressure pairs, identical samples, seconds, sleep starts, date-only totals and all simple units", async () => {
+    const entries: Measurement[] = (
+      [
+        "heartRate",
+        "steps",
+        "height",
+        "glucose",
+        "temperature",
+        "oxygen",
+        "sleep",
+        "sleep",
+        "sleep",
+      ] as const
+    ).map((kind, i) => ({
+      iri: `https://other.test/month.ttl#${i === 6 ? "apple-" : "manual-"}${i}`,
+      at: now,
+      kind,
+      source: "Watch",
+      value: [74, 1234, 159.5, 6.2, 37, 99, 25001, 28800, 18200][i] as number,
+      ...(i === 1 || i === 8 ? { untimed: true as const } : {}),
+    }));
+    const observations = [
+      ...toFhirRecords(entries, [], []).records.observations,
+      bp,
+      { ...bp, id: "bp2", value: { systolic: 126, diastolic: 79 } },
+      weight,
+      { ...weight, id: "w2" },
+    ];
+    const json = file({ observations });
+    const store = storeFor();
+    expect(await importFile(store, json)).toEqual({ added: 13, kept: 0, full: 0 });
+    const loaded = await loadMeasurements(store, range);
+    expect(loaded.every(isImported)).toBe(true);
+    expect(loaded).toHaveLength(15);
+    expect(
+      loaded
+        .filter(isUntimed)
+        .map((e) => e.kind)
+        .sort(),
+    ).toEqual(["sleep", "steps"]);
+    expect(loaded.filter(startsAsleep).map((e) => e.value)).toEqual([25001]);
+    expect(loaded.filter((e) => e.kind === "weight")).toHaveLength(2);
+    const restored = toFhirRecords(loaded, [], []).records.observations;
+    expect(restored.map(({ id: _, ...rest }) => rest)).toEqual(
+      expect.arrayContaining(observations.map(({ id: _, ...rest }) => rest)),
+    );
+    const deleted = loaded.filter(
+      (e) => e.kind === "diastolic" || e.kind === "systolic" || e.kind === "weight",
+    );
+    await deleteReadings(store, deleted);
+    expect(await importFile(store, json)).toEqual({ added: 0, kept: 13, full: 0 });
+    expect(await loadMeasurements(store, range)).toHaveLength(9);
+  });
+  it("accepts the exact weekly or as-needed wording and leaves unclear schedules, doses and workouts out", async () => {
+    const json = file({
+      medications: [
+        { ...medicine, dosageText: "Weekly at 10:15 (UTC)" },
+        { id: "n", name: "Another", start: day, dosageText: "As needed" },
+        { id: "a", name: "Third", start: day, dosageText: "1 tablet, As needed" },
+        ...[
+          "Repeats as recorded elsewhere (P2D)",
+          "Daily at 25:00 (UTC)",
+          "Daily at 08:42 (Unknown/City)",
+          "Weekly at 08:00 and 08:00 (UTC)",
+          "Daily at 07:00, 20:15 (UTC)",
+        ].map((dosageText, i) => ({ ...medicine, id: `x${i}`, dosageText })),
+      ],
+      observations: [{ ...weight, metric: "exerciseDuration", unit: "min" }],
+      administrations: [{ id: "x", name: "Another", effective, taken: true }],
+    });
+    expect(previewHealthFile(json)).toMatchObject({ workouts: 1, doses: 1, unsupported: 5 });
+    const store = storeFor();
+    expect((await importFile(store, json)).added).toBe(3);
+    expect(await loadRecords(store, "medications")).toMatchObject([
+      { name: "Another", frequency: "none", dose: "" },
+      { name: "Example", frequency: "weekly", times: ["10:15"], timeZone: "UTC" },
+      { name: "Third", frequency: "none", dose: "1 tablet" },
+    ]);
+    expect((await importFile(store, file({ medications: [medicine] }))).kept).toBe(1);
+    expect((await loadRecords(store, "medications"))[1]?.frequency).toBe("weekly");
+  });
+  it("rejects invalid bundles and named patients without dereferencing any address", () => {
+    expect(() => previewHealthFile("{")).toThrow();
+    expect(() => previewHealthFile("{}")).toThrow();
+    expect(() =>
+      previewHealthFile(file({ observations: [weight] }, "https://someone.test/Patient/a")),
+    ).toThrow();
+    expect(() =>
+      previewHealthFile(
+        file(
+          { immunizations: [{ id: "v", name: "Flu", occurrence: day }] },
+          "https://someone.test/Patient/a",
+        ),
+      ),
+    ).toThrow();
+    expect(previewHealthFile(file({}))).toMatchObject({ records: [], readings: [] });
+    const bad = JSON.parse(file({ observations: [weight] }));
+    bad.entry[0].resource.valueQuantity.unit = "lb";
+    expect(() => previewHealthFile(JSON.stringify(bad))).toThrow();
+  });
+  it("counts unusable names, dates, quantities and unknown sleep times before any writes", () => {
+    const withoutSource = JSON.parse(file({ observations: [weight] }));
+    withoutSource.entry[0].resource.note[0].text = "Other";
+    expect(previewHealthFile(JSON.stringify(withoutSource)).unsupported).toBe(1);
+    expect(
+      previewHealthFile(
+        file({
+          observations: [
+            { ...weight, id: "a", value: -1 },
+            { ...weight, id: "b", metric: "steps", value: 0.5, unit: "{steps}" },
+            { ...weight, id: "c", metric: "sleepDuration", unit: "h" },
+            { ...weight, id: "d", metric: "sleepDuration", unit: "h", detail: "Another meaning" },
+            { ...weight, id: "e", value: 5, source: "x".repeat(5000) },
+            { ...bp, value: { systolic: 120, diastolic: -1 } },
+          ],
+          conditions: [{ id: "c", name: "Condition", onset: effective }],
+          medications: [{ ...medicine, start: "1900-01-01" }],
+        }),
+      ).unsupported,
+    ).toBe(8);
+  });
+  it("keeps the first confirmed batch on cancellation, and can resume without duplicates after an uncertain write", async () => {
+    const store = storeFor();
+    const json = file({
+      observations: [weight, { ...weight, id: "b", effective: "2026-02-19" }],
+      medications: [medicine],
+    });
+    const stop = new AbortController();
+    await expect(
+      importFile(
+        store,
+        json,
+        vi.fn(() => stop.abort()),
+        stop.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(await loadMeasurements(store, range)).toHaveLength(1);
+    const original = store.write;
+    const broken = {
+      ...store,
+      write: vi.fn(async (...args: Parameters<typeof original>) => {
+        await original(...args);
+        throw new Error("lost reply");
+      }),
+    };
+    const progress = vi.fn();
+    await expect(importFile(broken, json, progress)).rejects.toThrow("lost reply");
+    expect(progress).toHaveBeenLastCalledWith({ added: 0, kept: 1, full: 0 });
+    expect(await importFile(store, json)).toEqual({ added: 1, kept: 2, full: 0 });
+  });
+});

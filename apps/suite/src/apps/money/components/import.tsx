@@ -2,17 +2,21 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
+import { addAmounts } from "@jeswr/solid-money";
 import { Button, DropZoneOverlay, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Check, FileUp } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDay } from "@/lib/dates";
 import { encodeRef } from "@/lib/refs";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { isOpen } from "../lib/data/accounts";
 import {
   type BankFile,
+  directionHint,
   type Mapping,
   previewPart,
   readBankFile,
@@ -42,7 +46,13 @@ import { MAX_STATEMENT_BYTES, readStatementText } from "../lib/import/statement-
 import { MoneyIoError } from "../lib/model";
 import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { BankCheck } from "./bank-check";
-import { AccountDialog, Amount, CategorySelect, MoneySelect } from "./money-forms";
+import {
+  AccountDialog,
+  Amount,
+  CategorySelect,
+  MoneySelect,
+  useCategoryDrafts,
+} from "./money-forms";
 
 type Step = "choose" | "map" | "preview" | "import" | "done";
 const STEPS: readonly { id: Step; label: string }[] = [
@@ -54,6 +64,38 @@ const STEPS: readonly { id: Step; label: string }[] = [
 ];
 /** A row of the preview, with what the person has settled in it, which another reading keeps. */
 type Row = PreviewRow & { readonly own?: { readonly include?: true; readonly category?: true } };
+
+/** Only selected rows count. Keep the exact precision of the statement, including sub-penny amounts. */
+function SelectedTotals({ rows, currency }: { rows: readonly Row[]; currency: string }) {
+  const totals = useMemo(() => {
+    let incoming = "0";
+    let outgoing = "0";
+    for (const { include, row } of rows) {
+      if (!include) continue;
+      if (row.amount.startsWith("-")) outgoing = addAmounts(outgoing, row.amount);
+      else incoming = addAmounts(incoming, row.amount);
+    }
+    return [
+      ["Money in", incoming],
+      ["Money out", outgoing.replace(/^-/, "")],
+      ["Net change", addAmounts(incoming, outgoing)],
+    ] as const;
+  }, [rows]);
+  return (
+    <section aria-label="Selected totals" aria-live="polite" aria-atomic="true">
+      <dl className="mon-import-totals">
+        {totals.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <Amount amount={value} currency={currency} signed={label === "Net change"} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 /** What went wrong while a file was read, and whether the same file can work another time. */
 const problemOf = (failure: unknown, fallback: string) =>
   failure instanceof TypeError || failure instanceof MoneyIoError
@@ -80,6 +122,8 @@ export function ImportScreen() {
   const account = accounts.find((a) => a.id === accountId);
   const names = accountNames(money.accounts);
   const [step, setStep] = useState<Step>("choose");
+  const drafts = useCategoryDrafts();
+  useEffect(() => (drafts.editing ? warnBeforeLeaving() : undefined), [drafts.editing]);
   const [add, setAdd] = useState(false);
   const [file, setFile] = useState<{
     source: File;
@@ -97,7 +141,9 @@ export function ImportScreen() {
   const [mapping, setMapping] = useState<Mapping>();
   /** A column of a bank's file that may say which way money went. */
   const [unclear, setUnclear] = useState<string>();
-  const [bySign, setBySign] = useState(false);
+  /** What signs alone say of the file's directions, and what is settled about them. */
+  const [signs, setSigns] = useState<Pick<BankFile, "bySign" | "minus">>({});
+  const [direction, setDirection] = useState<"accepted" | "changed">();
   const [options, setOptions] = useState<CsvOptions>({
     columns: { date: 0, description: 1, amount: 2 },
   });
@@ -137,7 +183,10 @@ export function ImportScreen() {
     generation.current++;
     reviewed.current = null;
     reading.current = undefined;
-    if (!keepRows) setRows([]);
+    if (!keepRows) {
+      setRows([]);
+      setDirection(undefined);
+    }
     setRecover(false);
     setError("");
     setRetry(undefined);
@@ -174,7 +223,7 @@ export function ImportScreen() {
     );
     return () => {
       setAnswers(given);
-      setBySign(found.bySign === true);
+      setSigns({ bySign: found.bySign ?? false, minus: found.minus });
       if (found.kind === "bank") {
         setBank(found.statement);
         setUnclear(found.unclear);
@@ -215,7 +264,7 @@ export function ImportScreen() {
       setMapping(undefined);
       setBank(undefined);
       setUnclear(undefined);
-      setBySign(false);
+      setSigns({});
       cantRead(failure, file.source, id);
     } finally {
       if (request === generation.current) setBusy(false);
@@ -251,7 +300,7 @@ export function ImportScreen() {
     setMapping(undefined);
     setBank(undefined);
     setUnclear(undefined);
-    setBySign(false);
+    setSigns({});
     setPartKey(undefined);
     setMatching(false);
     setBusy(true);
@@ -366,17 +415,28 @@ export function ImportScreen() {
     </p>
   );
   const received = rows.filter(({ row }) => !row.amount.startsWith("-")).length;
+  const paidOut = rows.length - received;
+  const doubted =
+    unclear === undefined
+      ? directionHint(
+          rows.map(({ row }) => row),
+          signs,
+          options,
+        )
+      : undefined;
   // Card statements often count spending as positive, and nothing in the file tells.
-  const cardHint = bySign &&
-    unclear === undefined &&
-    !options.flip &&
-    received * 2 >= rows.length && (
-      <p className="mon-hint">
-        {received === 1 ? "1 row comes" : `${received.toLocaleString()} rows come`} in as money
-        received. If those are payments you made, tick “Money in and money out are the wrong way
-        round”.
-      </p>
-    );
+  const cardHint = doubted && (
+    <p className="mon-hint">
+      {doubted === "received"
+        ? `${received === 1 ? "1 row comes" : `${received.toLocaleString()} rows come`} in as money received. Did you spend it instead?`
+        : `${paidOut === 1 ? "1 row comes" : `${paidOut.toLocaleString()} rows come`} in as money out. Was it paid into this account, for example to pay off a card?`}
+    </p>
+  );
+  const checkDirection =
+    file?.format === "csv" &&
+    !recover &&
+    direction !== "changed" &&
+    (unclear !== undefined || doubted !== undefined);
   const unsorted = rows.filter((row) => row.include && !row.category).length;
   /** What was just imported and still has no category, as the ledger has it now. */
   const imported = new Set(made?.transactions.map((row) => row.id));
@@ -410,6 +470,7 @@ export function ImportScreen() {
   const flip = (turned: boolean) => {
     const { flip: _flip, ...rest } = options;
     const next = turned ? { ...rest, flip: true } : rest;
+    setDirection("changed");
     setOptions(next);
     void preview(next, true);
   };
@@ -470,6 +531,7 @@ export function ImportScreen() {
             <p>{error}</p>
             <Button
               variant="outline"
+              disabled={drafts.editing}
               onClick={() => {
                 setError("");
                 if (retry) retry();
@@ -762,6 +824,7 @@ export function ImportScreen() {
               {rows.filter((row) => row.include).length} of {rows.length} transactions selected ·{" "}
               {rows.filter((row) => row.duplicate).length} possible duplicates
             </p>
+            {account && <SelectedTotals rows={rows} currency={account.currency} />}
             <p className="mon-hint">
               {rows.some((row) => row.duplicate) && "Possible duplicates are excluded by default. "}
               Review categories before importing into {account?.label}.
@@ -773,6 +836,7 @@ export function ImportScreen() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={drafts.editing}
                   onClick={() => {
                     setMatching(true);
                     back("map");
@@ -784,7 +848,7 @@ export function ImportScreen() {
             )}
             {!recover && transferHint}
             {!recover && signHint}
-            {!recover && cardHint}
+            {checkDirection && cardHint}
             {bank && bank.skipped > 0 && (
               <p className="mon-hint">
                 {bank.skipped === 1 ? "1 line was" : `${bank.skipped.toLocaleString()} lines were`}{" "}
@@ -796,7 +860,8 @@ export function ImportScreen() {
                 <input
                   type="checkbox"
                   checked={options.flip ?? false}
-                  aria-disabled={busy}
+                  disabled={drafts.editing}
+                  aria-disabled={busy || drafts.editing}
                   onChange={(event) => {
                     // Not disabled meanwhile, as that would leave the keyboard nowhere.
                     if (!busy) flip(event.target.checked);
@@ -875,7 +940,7 @@ export function ImportScreen() {
                         <CategorySelect
                           label={`Category for ${entry.row.description}, row ${index + 1}`}
                           value={entry.category}
-                          canAdd={!recover}
+                          drafts={recover ? undefined : drafts}
                           disabled={recover}
                           onChange={(value) =>
                             setRows((current) =>
@@ -906,12 +971,32 @@ export function ImportScreen() {
                 </tbody>
               </table>
             </section>
+            {checkDirection && (
+              <label className="mon-checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={direction === "accepted"}
+                  onChange={(event) => setDirection(event.target.checked ? "accepted" : undefined)}
+                />
+                Money in and out look right
+              </label>
+            )}
             <div className="mon-wizard-actions">
-              <Button variant="outline" onClick={() => back(matching ? "map" : "choose")}>
+              <Button
+                variant="outline"
+                disabled={drafts.editing}
+                onClick={() => back(matching ? "map" : "choose")}
+              >
                 Back
               </Button>
               <Button
-                disabled={(!recover && !rows.some((row) => row.include)) || money.saving || busy}
+                disabled={
+                  drafts.editing ||
+                  (checkDirection && !direction) ||
+                  (!recover && !rows.some((row) => row.include)) ||
+                  money.saving ||
+                  busy
+                }
                 onClick={async () => {
                   if (!file || !account || reviewed.current !== generation.current) return;
                   setStep("import");

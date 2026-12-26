@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
@@ -333,4 +334,304 @@ test("shows what it read last at once when someone comes back from another app",
   expect(await page.evaluate(() => (window as unknown as { skeleton?: boolean }).skeleton)).toBe(
     false,
   );
+});
+
+for (const [choice, pattern] of [
+  ["Pounds (lb)", /1\d\d(?:\.\d)? lb/],
+  ["Stones and pounds (st)", /\d+ st \d+(?:\.\d)? lb/],
+] as const)
+  test(`weight follows Health's ${choice} in Overview, Trends and Compare`, async ({ page }) => {
+    await open(page);
+    await page.goto("/health/m/weight");
+    await page.getByRole("button", { name: "Units", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Units" });
+    await dialog.getByLabel("Weight", { exact: true }).selectOption({ label: choice });
+    await dialog.getByRole("button", { name: "Save units", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".hlt-latest")).toContainText(pattern);
+    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await page.goto("/insights");
+    const tile = page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: "Weight", exact: true }) });
+    await expect(tile).toContainText(pattern, { timeout: 30_000 });
+    await expect(tile).not.toContainText(" kg");
+    await tile.getByRole("link", { name: "Weight", exact: true }).press("Enter");
+    const trend = page.getByRole("region", { name: "Weight", exact: true });
+    await expect(trend).toContainText(pattern);
+    await expect(trend).not.toContainText(" kg");
+    await noOverflow(page);
+    await page.goto("/insights/explore");
+    await page.getByRole("combobox", { name: "With", exact: true }).click();
+    await page.getByRole("option", { name: "Weight", exact: true }).click();
+    const plot = page.getByRole("group", { name: /and Weight plot/ });
+    await plot.getByRole("button").first().focus();
+    await page.keyboard.press("End");
+    await expect(page.getByText(/Weight.*: .*lb\./).first()).toBeVisible();
+    await noOverflow(page);
+  });
+
+test("the oldest week shows how many days each total covers", async ({ page }) => {
+  await open(page);
+  await page.goto("/insights?week=21");
+  const week = page.getByRole("region", { name: "Seven earlier days" });
+  await expect(week.getByRole("button", { name: "Earlier" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  const tiles = week.getByRole("listitem");
+  await expect(tiles.first()).toBeVisible();
+  for (const tile of await tiles.all()) await expect(tile).toContainText(/from [12] days?/i);
+  await noOverflow(page);
+  await accessible(page);
+});
+
+test("weekday bars say how many days they average and fit the labelled scale", async ({ page }) => {
+  await open(page, "/trends?period=30");
+  const figure = page.getByRole("figure", { name: "Steps by weekday" });
+  await expect(figure).toContainText(/4 Wednesdays/);
+  await expect(figure).toContainText(/5 Tuesdays/);
+  const labels = await figure.locator(".sc-axis g text").allTextContents();
+  const numbers = labels.map((label) => Number(label.replaceAll(",", "")));
+  expect(numbers.length).toBeGreaterThanOrEqual(4);
+  await figure.getByRole("button", { name: "Show table for Steps by weekday" }).click();
+  const averages = await figure
+    .getByRole("table")
+    .locator("tbody tr td:last-child")
+    .allTextContents();
+  const high = Math.max(...averages.map((s) => Number(s.replace(/\D/g, ""))));
+  expect(high).toBeGreaterThan(7000);
+  expect(Math.max(...numbers)).toBeGreaterThanOrEqual(high);
+  await noOverflow(page);
+  await accessible(page);
+});
+
+test("a one-beat difference stays out of findings but can still be examined in Compare", async ({
+  page,
+}) => {
+  await open(page);
+  const together = page.getByRole("region", { name: "What goes together" });
+  await expect(together).toContainText("You sleep longer the day after you walk more");
+  await expect(together).not.toContainText("Your heart rate is lower on days you sleep longer");
+  await page.goto("/insights/explore?x=health.sleep&y=health.heartRate&lag=0");
+  await expect(page.getByRole("heading", { name: "Little difference." })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Sleep and Heart rate" })).toBeVisible();
+  await noOverflow(page);
+});
+
+test("Insights opens its last daily values offline and honours turning copies off elsewhere", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const week = page.getByRole("region", { name: "Last seven days" });
+  const steps = week.getByRole("listitem").filter({ hasText: "Steps" });
+  await expect(steps).toContainText("steps a day");
+  const text = await steps.innerText();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(steps).toHaveText(text, { timeout: 15_000, useInnerText: true });
+  await expect(page.locator(".ins-page .ins-notice")).toHaveCount(1);
+  await expect(page.locator(".ins-page .ins-notice")).toContainText(/offline.*read at/i);
+  await expect(
+    page.getByText(/couldn't read any of your apps|can't reach your storage/i),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Earlier" }).press("Enter");
+  await expect(page.getByRole("region", { name: "Seven earlier days" })).toBeVisible();
+  await accessible(page);
+  await context.setOffline(false);
+  await page.goto("/settings/offline");
+  await page.getByRole("checkbox", { name: "Keep my recent items available offline" }).uncheck();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).filter((key) => key.startsWith("suite.insights.cache.")),
+      ),
+    )
+    .toEqual([]);
+  await context.setOffline(true);
+  await page.goto("/insights");
+  await expect(page.locator(".ins-page .ins-notice")).toContainText(
+    /offline.*once you're connected/i,
+  );
+  await expect(week).toHaveCount(0);
+  await expect(
+    page.getByText(/couldn't read any of your apps|can't reach your storage/i),
+  ).toHaveCount(0);
+  await context.setOffline(false);
+});
+
+test("Overview and Trends count recorded days against the goals saved in Health", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await page.goto("/health");
+  await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  await sheet.getByLabel("Steps a day", { exact: true }).fill("30,007");
+  await sheet.getByLabel("Hours of sleep").fill("7");
+  await sheet.getByLabel("Minutes of sleep").fill("15");
+  await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText(/to go to 30,007/)).toBeVisible();
+  await page.goto("/insights");
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week).toContainText("Current goal of 30,007 steps");
+  await expect(week).toContainText(/Met on 0 of [1-7] recorded days/);
+  await expect(week).toContainText("Current goal of 7 h 15 min");
+  await expect(week).toContainText(/Met on [0-7] of [1-7] recorded nights/);
+  await noOverflow(page);
+  await week.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  const steps = page.getByRole("region", { name: "Steps", exact: true });
+  await expect(steps).toContainText("Current goal of 30,007 steps");
+  await page.getByRole("radio", { name: "30 days" }).check();
+  await expect(steps).toContainText(/Met on 0 of (?:[12]\d|30) recorded days/);
+  await accessible(page);
+  await noOverflow(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(steps).toContainText("Current goal of 30,007 steps");
+  await expect(steps).toContainText(/Met on 0 of (?:[12]\d|30) recorded days/);
+});
+
+test("hide weight alone across views and reloads and bring it back from Sources", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  const details = page.getByText("Choose Health measures", { exact: true });
+  const weight = page.getByRole("switch", { name: "Show Weight" });
+  await details.press("Enter");
+  await expect(weight).toBeChecked();
+  await weight.press("Space");
+  await expect(weight).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Show Steps" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Read Health" })).toBeChecked();
+  await accessible(page);
+  await noOverflow(page);
+  await page.goto("/insights");
+  const week = page.getByRole("region", { name: "Last seven days" });
+  await expect(week.getByRole("link", { name: "Sleep", exact: true })).toBeVisible();
+  await expect(week.getByRole("link", { name: "Weight", exact: true })).toHaveCount(0);
+  await week.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  await expect(page.getByRole("region", { name: "Steps", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Weight", exact: true })).toHaveCount(0);
+  await page.goto("/insights/explore");
+  await page.getByRole("combobox", { name: "With", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Weight", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto("/insights/sources");
+  await details.press("Enter");
+  await expect(weight).not.toBeChecked();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await details.press("Enter");
+  await expect(weight).not.toBeChecked();
+  await weight.press("Space");
+  await expect(page.getByText(/Refresh when you're online to show Weight/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText(/Refresh when you're online to show Weight/)).toHaveCount(0);
+  await page.goto("/insights");
+  await expect(week.getByRole("link", { name: "Weight", exact: true })).toBeVisible();
+});
+
+test("a tile from an earlier week opens its own seven days and its last reading in Trends", async ({
+  page,
+}) => {
+  await open(page, "?week=3");
+  const earlier = page.getByRole("region", { name: "Seven earlier days" });
+  await expect(earlier.getByText(/14.*20 Oct 2026/)).toBeVisible();
+  await earlier.getByRole("link", { name: "Steps", exact: true }).press("Enter");
+  const step = page.getByRole("region", { name: "Steps", exact: true });
+  const week = step.getByRole("region", { name: "Week from Overview" });
+  await expect(week).toContainText(/14.*20 Oct 2026/);
+  await expect(week.locator("time")).toHaveCount(7);
+  await expect(week.locator("time[aria-current=date]")).toHaveAttribute(
+    "datetime",
+    /2026-10-(1[4-9]|20)/,
+  );
+  await expect(step.locator(".sc-chosen")).toHaveCount(1);
+  await expect(page.getByRole("radio", { name: "30 days" })).toBeChecked();
+  await noOverflow(page);
+  await accessible(page);
+  await page.reload();
+  await expect(week).toContainText(/14.*20 Oct 2026/);
+  await page.goBack();
+  await expect(earlier.getByText(/14.*20 Oct 2026/)).toBeVisible();
+});
+
+test("reads older Health days on request and opens the same year offline", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await page.goto("/health");
+  for (const [day, reading] of [
+    ["2026-02-01", "74.1"],
+    ["2026-02-02", "74.2"],
+  ] as const) {
+    await page.getByRole("button", { name: "Add measurement", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Add measurement", exact: true });
+    await dialog.getByLabel("Metric", { exact: true }).selectOption("weight");
+    await dialog.getByLabel("Date and time", { exact: true }).fill(`${day}T12:00`);
+    await dialog.getByLabel("Value", { exact: true }).fill(reading);
+    await dialog.getByRole("button", { name: "Save measurement", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Measurement saved", { exact: true }).last()).toBeVisible();
+    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  }
+  await page.goto("/insights/trends?period=150&health.weight=2026-02-02");
+  const chart = page.getByRole("region", { name: "Weight", exact: true });
+  await expect(chart).toBeVisible({ timeout: 30_000 });
+  await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
+  const year = page.getByRole("radio", { name: "1 year", exact: true });
+  await year.press("Space");
+  await expect(page).toHaveURL(/period=365&health.weight=2026-02-02/);
+  await expect(page.getByText(/Last 365 days, 11 Nov 2025.*10 Nov 2026/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(chart.locator(".ins-day")).toContainText(/2 Feb 2026.*74\.2 kg/);
+  await noOverflow(page);
+  await accessible(page);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(year).toBeChecked();
+  await expect(chart.locator(".ins-day")).toContainText(/2 Feb 2026.*74\.2 kg/);
+  await page.getByRole("radio", { name: "3 months" }).press("Space");
+  await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
+  await context.setOffline(false);
+});
+
+test("double text size keeps source and measure switches inside their tracks", async ({ page }) => {
+  await open(page, "/sources");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  await page.getByText("Choose Health measures", { exact: true }).click();
+  for (const name of ["Read Health", "Show Steps"]) {
+    const control = page.getByRole("switch", { name, exact: true });
+    await expect(control).toBeChecked();
+    const fits = await control.evaluate((element) => {
+      const thumb = element.querySelector('[data-slot="switch-thumb"]')?.getBoundingClientRect();
+      const track = element.getBoundingClientRect();
+      return (
+        thumb &&
+        thumb.left >= track.left &&
+        thumb.right <= track.right &&
+        thumb.top >= track.top &&
+        thumb.bottom <= track.bottom
+      );
+    });
+    expect.soft(fits, name).toBe(true);
+  }
 });
