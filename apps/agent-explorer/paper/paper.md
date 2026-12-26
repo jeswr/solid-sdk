@@ -1,6 +1,6 @@
 Draft: 26 December 2026
 
-<!-- AUTHORED-BY Claude Fable 5.2 (text to 18 December); revised and rendered by Claude Opus 5.6 -->
+<!-- AUTHORED-BY Claude Opus 5.6 (24 to 26 December 2026; earlier drafts by Claude Fable 5.2) -->
 <!-- Public text of the CACM paper: the draft of 26 December 2026. The figure is figure-1.svg. Build the page with scripts/build-paper.mjs. -->
 ## Abstract
 
