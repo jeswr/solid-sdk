@@ -42,6 +42,7 @@ export function pauseFor(error: unknown): PauseError | undefined {
 export const TRIES = 3;
 const MAX_WAIT = 30_000;
 const temporary = new Set([408, 425, 429, 500, 502, 503, 504]);
+export const isTemporary = (status: number) => temporary.has(status);
 const busy = () => new PauseError("busy", "The pod asked us to wait");
 
 function delay(attempt: number, response?: Response) {
@@ -86,7 +87,7 @@ export async function withRetries(
     let lost: PauseError | undefined;
     try {
       response = await request();
-      if (!temporary.has(response.status)) return response;
+      if (!isTemporary(response.status)) return response;
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof Error) || !networkFailure(error)) throw error;

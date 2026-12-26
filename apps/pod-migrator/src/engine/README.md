@@ -125,9 +125,10 @@ DESIGN.md as follows. These notes are colocated with the engine and reflected in
   future membership changes do not follow. `PodSide.publicHttp` must wrap auth-core's
   `publicFetch`; it has no authenticated fallback. Both transports omit browser cookies.
   CSS dereferences groups anonymously, so owner-readable private membership cannot activate
-  sharing. Missing public transport, unreadable or foreign groups offer only skip/abort.
-  The anonymous snapshot is rechecked before execution and again before using the
-  membership to open a copy.
+  sharing. Planning uses one lookup per list document even when access is refused.
+  A private, unreadable or foreign group cannot be expanded. A lost connection pauses
+  the move. The anonymous snapshot is rechecked before execution and again before
+  using the membership to open a copy.
 - RDF rewriting (`rewrite.ts`) is opt-in. Named nodes and `xsd:anyURI` literals are mapped; other text stays untouched.
   Rewritten data uses TriG so named graphs survive. Default copying preserves the source bytes.
   If completeness depends on graph agreement with a converted representation, default copying

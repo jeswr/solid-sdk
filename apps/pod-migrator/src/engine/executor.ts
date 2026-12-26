@@ -1,9 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { extractMediaType } from "@jeswr/fetch-rdf";
-import { Group } from "@solid/object";
-import { DataFactory } from "n3";
-import { isOwnLock, readAccess, writeAccess } from "./access.js";
+import { isOwnLock, readAccess, readPublicGroups, writeAccess } from "./access.js";
 import { movedContent, SourceChanged, strongTag, versionOf } from "./content.js";
 import { RUN_RECORD, reasons, refusedFile } from "./places.js";
 import {
@@ -27,7 +25,6 @@ import {
   PodFullError,
   PodResponseError,
   parent,
-  parse,
   requireOk,
   requireRepresentation,
   requireStored,
@@ -460,14 +457,12 @@ export async function executeMigration(
   async function checkGroup(group: string, expected: string[]) {
     const url = group.split("#")[0] as string;
     const http = state.source.publicHttp as NonNullable<PodSide["publicHttp"]>;
-    const dataset = await parse(
-      requireOk(await http.get(url, { accept: "text/turtle", signal: opts.signal })),
-      url,
-      http,
-      opts.signal,
-      true,
-    );
-    const actual = [...new Group(group, dataset, DataFactory).hasMember];
+    const snapshot = await readPublicGroups(http, url, [group], opts.signal);
+    const actual = snapshot.members.get(group);
+    if (!actual)
+      throw new Error(
+        `The group list could not be read publicly. Make a new plan. ${snapshot.problem}`,
+      );
     if (JSON.stringify(actual.sort()) !== JSON.stringify([...expected].sort()))
       throw new TypeError("Group membership changed; create a new plan");
   }

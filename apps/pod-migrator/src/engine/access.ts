@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { Group } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { assertNotWider, ownerPolicy, policiesEqual, scopePolicy } from "./policy.js";
 import {
@@ -14,11 +15,41 @@ import {
   requireStored,
   serialize,
 } from "./rdf.js";
-import { ResourceReadError } from "./resource-body.js";
+import { download, ResourceReadError } from "./resource-body.js";
+import { isTemporary, PauseError, pauseFor } from "./retry.js";
 import { type AcpDialect, readAcp, writeAcp } from "./systems/acp.js";
 import { readWac, writeWac } from "./systems/wac.js";
 import { assertSpecificAccess } from "./target-access.js";
 import type { AccessDocument, AccessSystem, EffectivePolicy, PodSide } from "./types.js";
+
+/** Read all requested subjects in one public document. An absent entry means
+ * we have no evidence about membership, including when the list is private. */
+export async function readPublicGroups(
+  http: NonNullable<PodSide["publicHttp"]>,
+  url: string,
+  groups: string[],
+  signal?: AbortSignal,
+): Promise<{ members: Map<string, string[]>; problem?: string }> {
+  try {
+    const graph = await download(async () => {
+      const response = await http.get(url, { accept: "text/turtle", signal });
+      if (isTemporary(response.status))
+        throw new PauseError("busy", "The group list is unavailable.");
+      return parse(requireOk(response), url, http, signal, true);
+    }, signal);
+    return {
+      members: new Map(
+        groups.map((group) => [group, [...new Group(group, graph, DataFactory).hasMember]]),
+      ),
+    };
+  } catch (error) {
+    signal?.throwIfAborted();
+    const pause = pauseFor(error);
+    // This request is anonymous. A 401 cannot tell us anything about either session.
+    if (pause && pause.reason !== "signin") throw pause;
+    return { members: new Map(), problem: String(error) };
+  }
+}
 
 async function accessRequest<T>(
   resource: string,

@@ -3,10 +3,10 @@
 import { extractMediaType, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, isWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { ExportLimitError, inventoryPod } from "@jeswr/pod-export";
-import { Container, Group } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { groupBy } from "../group-by.js";
-import { detectAccessSystem, isOwnLock, readAccess } from "./access.js";
+import { detectAccessSystem, isOwnLock, readAccess, readPublicGroups } from "./access.js";
 import { PlanBlock } from "./blocked.js";
 import { type MovedContent, modified, movedContent, strongTag, versionOf } from "./content.js";
 import { checkCapacity, InventoryLimitError, MAX_ITEMS } from "./inventory-limit.js";
@@ -419,29 +419,15 @@ async function buildPlan(opts: {
   const targetDocs = new Map<string, AccessDocument | undefined>();
   const targetErrors = new Set<string>();
   const groups = new Map<string, string[]>();
+  const requested = new Set<string>();
   for (const doc of sourceDocs.values())
     for (const subject of doc?.policy.grants.flatMap((rule) => rule.who.flat()) ?? [])
-      if (subject.kind === "group" && !groups.has(subject.group)) {
-        const documentUrl = subject.group.split("#")[0] as string;
-        if (!isWithinPodScope(source.root, documentUrl) || !source.publicHttp) continue;
-        try {
-          const dataset = await parse(
-            requireOk(
-              await source.publicHttp.get(documentUrl, {
-                accept: "text/turtle",
-                signal: opts.signal,
-              }),
-            ),
-            documentUrl,
-            source.publicHttp,
-            opts.signal,
-            true,
-          );
-          groups.set(subject.group, [...new Group(subject.group, dataset, DataFactory).hasMember]);
-        } catch {
-          opts.signal?.throwIfAborted();
-        }
-      }
+      if (subject.kind === "group") requested.add(subject.group);
+  for (const [url, subjects] of groupBy([...requested], (iri) => iri.split("#")[0] as string)) {
+    if (!isWithinPodScope(source.root, url) || !source.publicHttp) continue;
+    const snapshot = await readPublicGroups(source.publicHttp, url, subjects, opts.signal);
+    for (const [group, members] of snapshot.members) groups.set(group, members);
+  }
   const targetInventory = await targetAccessLinks(target, opts.signal, MAX_ITEMS, opts.onProgress);
   const present = new Set(targetInventory.resources);
   const hasError = (url: string, root: string, errors: Set<string>) => {

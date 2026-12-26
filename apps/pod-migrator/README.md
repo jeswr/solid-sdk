@@ -98,6 +98,11 @@ checked safely, the app stops or asks how to handle it before copying.
 If a rule cannot be carried over and dropping it would change who can open or change
 the item, a new copy stays private. The report lists it after checking the actual rules.
 
+When a rule names a group, the app checks its list without signing in. It looks up each
+list once per plan, even if many files use it. A private list cannot be used to give
+access to its members. A lost connection or a busy service pauses the move. If you
+choose to share with today's members, the app checks the list again before sharing.
+
 The app reads, validates and copies one file at a time. It hashes the exact bytes to send,
 including any chosen link updates. It checks the old file's version and the new file's
 permissions again just before the upload. Before opening a shared copy, and again in the

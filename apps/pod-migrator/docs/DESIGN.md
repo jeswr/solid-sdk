@@ -573,11 +573,15 @@ separate matchers. Existing ESS documents must pass the closed allowlist above f
 Group evidence uses `PodSide.publicHttp`, a separate fenced transport over auth-core's pristine
 `publicFetch`. There is no owner-token fallback, including for unknown implementations. CSS's
 `AgentGroupAccessChecker` dereferences vCard documents without user credentials; privately
-readable membership proves no access. Missing public transport, foreign groups, failed public
-reads and redirects offer only skip/abort. The executor repeats the anonymous membership read
-before its first write and again for grants relying on a group, stopping on changed membership
-or lost readability. WAC output can
-retain the original group IRI.
+readable membership proves no access. Planning groups references by document URL, so one
+anonymous lookup covers repeated references and different group fragments in that document.
+The result, including a refusal, lasts for this plan only. A 401 or 403 on this anonymous
+request says nothing about either signed-in session. Missing public transport, foreign groups,
+unreadable lists and redirects prevent expansion. Lost connections and temporary server
+failures pause the move after bounded retries. The executor repeats the anonymous membership
+read before its first write and again for grants relying on a group. A changed or newly
+private list stops the grant and requires a fresh plan. WAC output can retain the original
+group IRI.
 
 Each cell below records **S** (source enforcement), **T** (target enforcement), and **M**
 (migration behavior). “Absent” means no representation in that implementation's access language;
