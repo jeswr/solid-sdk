@@ -230,7 +230,12 @@ describe("linking Apple routes to their original workouts", () => {
     const added = (await run()).workouts.saved;
     expect(added[0]?.gpx).toBeUndefined();
     expect(pod.has(await expected())).toBe(true);
-    expect(await undoAppleWorkouts(store, added, attempted.saved)).toBe(0);
+    // The import view merges saved workouts by address, retaining the first upload's digest.
+    const retried = added.map((workout) => ({
+      ...attempted.saved.find((previous) => previous.iri === workout.iri),
+      ...workout,
+    }));
+    expect(await undoAppleWorkouts(store, retried)).toBe(0);
     expect(pod.has(await expected())).toBe(false);
     expect(await all()).toEqual([]);
   });

@@ -1867,7 +1867,7 @@ it("offers a back only for a photo and keeps both pictures when they can't be jo
   expect(document.body.textContent).not.toContain("Add back photo");
   await choosePhoto("Choose a file", { state: "none" });
   await choosePhoto("Add back photo", { state: "none" });
-  expect(document.body.textContent).toMatch(/Front.*card.png.*Back.*card.png/s);
+  expect(document.body.textContent).toMatch(/Front[\s\S]*card\.png[\s\S]*Back[\s\S]*card\.png/);
   await press("Add to wallet");
   expect(alertText()).toMatch(/join these photos/);
   expect(save).not.toHaveBeenCalled();
