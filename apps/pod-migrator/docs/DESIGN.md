@@ -79,7 +79,7 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
 2. **Read access** (read only). Detect the access-control system per side (see section 4) and
    read every ACL or ACR into the neutral model (section 3). Unreadable rules (403 / 404 on an
    advertised ACL) become report items.
-3. **Plan** (pure). Compute each source resource's effective permissions, translate them to the
+3. **Plan** (read-only). Compute each source resource's effective permissions, translate them to the
    target's system, and collect every place the translation is not faithful as a `ReportItem`.
    Also inventory the existing target tree and the target's own root ACL and
    WebID profile document, including paths outside the migration. ACL/ACR URLs shared by
@@ -93,10 +93,12 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
    options. Nothing has been written yet. The user resolves each item or aborts. Resolutions can
    be applied in bulk to items of one kind that offer the same options; groups stay separate.
 5. **Execute** (writes, target only). Recheck source and target access before any mutation.
+   Up to four independent metadata reads run together. Wait for each batch and repeat the
+   proof on the fresh documents before writing.
    Repeat the first three steps for one file at a time, then share what arrived.
    - *Read.* Fetch and validate the next file, including any requested IRI rewrite. Skip
-     unreadable, missing, malformed and changed files individually. A branch with only
-     bad files gets no new containers, placeholders or ACLs. Keep a SHA-256 digest of the
+     unreadable, missing, malformed and changed files individually. Files that fail this
+     first read trigger no folder, placeholder or ACL writes. Keep a SHA-256 digest of the
      exact upload bytes and release the body after the write. Memory for file contents
      depends on the largest file and its conversions. Metadata scales with the item count.
      Recheck the source immediately before filling a file and after review for files
@@ -109,7 +111,7 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
      adding contents. Before writing any resource directly into a target container that already
      existed before the migration, first create it empty, lock it owner-only, then write its
      content.
-   - *Copy.* Create each new resource's empty placeholder with its content type and
+   - *Copy.* Create each new resource's empty placeholder with a temporary media type parameter and
      `If-None-Match: *`, lock it, then PUT its bytes with the placeholder's ETag in `If-Match` (never
      overwrite unless the user chose "overwrite" for that path). Pass file bytes to the
      authenticated fetch as a Blob so a sign-in challenge can replay even a large upload.
@@ -205,9 +207,9 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
    App registrations use only confirmed locations, including empty folders. A claim of
    owner-only access, even after a quota refusal, requires a fresh effective-policy check.
 
-Cancel is available at every step. A cancel during execute stops after the in-flight request;
-everything already copied stays owner-only or at its final, never-wider state, and the report
-lists what was and wasn't done. A bounded tab summary is optional. The complete report is
+Cancel is available at every step. During execution, finish any necessary owner lock before
+stopping. Copies keep their safe permissions. The report lists what was and wasn't done.
+A bounded tab summary is optional. The complete report is
 available to download. Neither is executable.
 
 ### Continuing an interrupted move
@@ -508,11 +510,19 @@ controls the target pod.
 | Unreadable, ambiguous or shared target ACL/ACR | — | — | `acl-unreadable`: **skip the resource** / **abort**. Owner-only cannot remove unproven existing restrictions or additive ancestor grants |
 | Unknown source access-control system | — | — | `acl-system-unknown`: **owner-only for everything** / **abort** |
 | Unknown target access-control system or unestablished ACP implementation | — | — | `acl-system-unknown`: **abort** |
-| Target path already exists | — | — | Same content (names that an earlier run gave count as the same link): info item, not copied again. If only the target owner can open it and the source was shared, it is granted the sharing a new copy would get, after the same proof, when the previous move's receipt says sharing is pending and its rules are exactly this app's lock. Without such a record, one `not-shared` question covers all of these: **owner-only** (suggested) / **per-resource** (share again). With other rules, or without the ETags, it is listed in `stillPrivate`. File with other content, `target-exists`: **per-resource** (keep both: copy it to a free `name-from-old-pod.ext` beside it, with its own controls) / **skip** / **overwrite content, keep target permissions** (suggested for an empty file whose source has content, as an interrupted run leaves; that file also gets its planned sharing while its rules are exactly this app's lock) / **abort**. Folder, `target-exists`: **per-resource** (keep the folder and its permissions; copy its contents with their own explicit controls; when more people can read the folder, the plan warns that they see the names) / **skip the folder and subtree** / **abort**. A folder that would let others append, write or control more than the source folder did, or whose ACP member rules would widen a file, is never used: its contents go to a new `folder-from-old-pod/` beside it, with an info item. A later run finds that folder again |
+| File already matches | — | — | Skip the upload and verify the selected copy. When a receipt shows pending sharing and the app’s own lock still matches, finish sharing after the same proof. Without a receipt, eligible private copies get one `not-shared` question with **owner-only** (suggested) or **per-resource** (share again). Preserve changed rules. Only a fresh owner-only check can put a copy in `stillPrivate`. |
+| File with different contents | — | — | `target-exists` offers **per-resource** (keep both using a free `name-from-old-pod.ext`), **skip**, **overwrite** (keep existing permissions) or **abort** when the path can be reviewed safely. An unfinished empty placeholder can receive the planned sharing after the person chooses to finish it. |
+| Existing folder | — | — | `target-exists` offers **per-resource** (keep the folder and its rules, copy children with explicit controls), **skip** the subtree or **abort**. Warn when more people can see names. Use a separate folder beside an unsafe one when others could change more than before or additive member rules would widen access. Later plans recognize that folder. |
+| Interrupted folder | — | — | A pending folder with the recorded owner lock can finish sharing automatically after the child checks. An empty folder still missing the lock needs a `finish` choice to continue, skip the subtree or abort. |
 | Target WebID profile document, target root ACL/ACR | never overwritten | never overwritten | `protected-target`: **keep both** as above (a file that differs) / **skip** / **merge grants** (root only, when the existing controls are readable, exclusive and proven safe: add translated root grants while keeping owner Control) / **abort** |
 | A name the target can't hold: a file beside a folder of the same name, two spellings of one name, an encoded slash, a broken or double percent escape, `$.` before the extension (not on ESS) | — | — | `name-conflict`: **skip** (a folder with all it holds) / **abort**. Never a failed run |
 | A file or folder of the person's own whose name ends in `.acl`, `.acr` or `.meta` (ESS source) | copied as `name.meta.txt`, a folder as `name.acl-from-old-pod/` | same on CSS; its own name on ESS | info item |
 | Source `.meta` / description resources | not copied | not copied | info item |
+
+An interrupted empty file may still need its final content type even when its source has zero
+bytes. If the upload was in flight, compare the type and bytes before deciding to fill it
+or finish its sharing. A matching file that never had a target ETag still gets a full read
+and hash comparison. Losing a previously seen ETag after review invalidates that match.
 
 After a source edit, an unchanged copy from the last verified move can be updated at its
 existing name, including a name beside an earlier clash. This recommendation needs the
@@ -522,7 +532,7 @@ suggestion to keep both. The plan shows each available Last-Modified date. Repla
 and access edits require a single strong ETag. A weak tag, wildcard or list cannot
 authorize a write. Unchanged strong versions can save both comparison downloads when
 the copy is independent of link placement. A weak source version needs a fresh read.
-All matches still undergo a full final hash check.
+All selected matches still undergo a full final hash check.
 
 Target addresses are never the old path pasted after a new root. `targetUrlFor` (`target-url.ts`)
 gives every path segment the one spelling Community Solid Server accepts
@@ -707,6 +717,10 @@ parse the returned media type and normalize to Turtle for later scope checks and
   plan ordering (lock top down, grant bottom up), `PodHttp` fences (path scope on a shared origin,
   redirects, header stripping, `Request` objects refused, `@` / backslash / percent-encoding
   tricks).
+  The scale tests compare incremental and full proofs on 600 generated policy trees,
+  measure planning and review for 3,000 files in nested folders, and reopen a move with
+  10,001 verified files plus folders and files awaiting sharing. A separate test closes
+  the simulated tab after each request in turn and checks access after every write.
 - Integration (`pnpm test:css`, not in the default gate): two local Community Solid Server
   instances, one WAC (`@css:config/file.json`-style) and one ACP
   (`ldp/authorization/acp.json`), seeded with resources and permissions, then migrate WAC→ACP and

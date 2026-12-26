@@ -107,8 +107,9 @@ The app reads, validates and copies one file at a time. It hashes the exact byte
 including any chosen link updates. It checks the old file's version and the new file's
 permissions again just before the upload. Before opening a shared copy, and again in the
 final check, it reads back the file and compares its media type and SHA-256 digest.
-Files that matched at review get checked too. If the old service provides no strong
-version tag the app reads that file again before relying on the match.
+Selected files that matched at review get checked too. If the old service provides no
+strong version tag the app reads that file again before relying on the match. If a
+version tag disappears after review, the app leaves that file alone.
 
 The limit is 65,533 files and folders per pod, counting the top folder and the new pod's
 profile check. The selected copies must fit that limit too so a later plan can check them.
@@ -118,8 +119,8 @@ A file without a version that the new pod can check can still be left out or kep
 The screen counts files as it lists the pods, compares existing copies, checks permissions
 and reads each file. For large plans the app checks choices and sharing in small steps.
 Each change to a folder's rules rechecks the files and folders below it.
-The same checks run on fresh rules before any
-write. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw
+Before writing, the app reads up to four sets of details at a time and repeats the checks
+on the current rules. File uploads use Blob bodies, including files above the sign-in library's 16 MiB raw
 body limit.
 
 The plan shows the size and lets the person leave out folders or files. A 413 while filling a file leaves it out and still tries smaller files. A second refusal, a 507 or a refusal for a folder or its rules pauses the move for space. Cloudflare can hide a refusal over 100 MB. We check the destination before treating a lost reply for a large upload as a size refusal. When files stayed behind, the result says how many before anything else.
