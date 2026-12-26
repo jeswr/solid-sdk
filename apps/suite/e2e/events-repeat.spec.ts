@@ -44,6 +44,10 @@ test.describe("hosting a series", () => {
     page,
   }) => {
     await page.goto("/events");
+    // The demo writes examples one at a time. Check that the one we will copy
+    // exists before interrupting the page with a reload.
+    const games = page.getByRole("article", { name: "Board games night" });
+    await expect(games).toBeVisible({ timeout: 60_000 });
     const form = page.getByRole("dialog", { name: "New event" });
     const name = form.getByLabel("Name", { exact: true });
     await button(page, "New event").click({ timeout: 60_000 });
@@ -66,7 +70,7 @@ test.describe("hosting a series", () => {
     await expect(warning).toHaveCount(0);
     page.on("dialog", (dialog) => void dialog.accept());
     await page.reload();
-    await page.getByRole("article", { name: "Board games night" }).getByRole("link").click();
+    await games.getByRole("link").click();
     await button(page, "More actions").click();
     await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
     const copy = page.getByRole("dialog", { name: "Duplicate event" });

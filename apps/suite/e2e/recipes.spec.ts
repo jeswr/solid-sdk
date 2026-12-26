@@ -5,6 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { serializeRecipe } from "@jeswr/solid-recipe";
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../src/lib/refs";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 
 const STEW = "Roasted tomato & butter bean stew";
@@ -52,6 +53,8 @@ async function view(page: Page, name: "Recipes" | "Meal plan" | "Shopping list")
 async function checkPage(page: Page) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    // Even with reduced motion, a newly opened picker fades in for 80 ms.
+    await fadedIn(page);
     const { violations } = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
@@ -184,6 +187,7 @@ test("plans a week, moves a meal beside another and undoes it", async ({ page })
   await page.getByRole("menuitem", { name: "Move" }).press("Enter");
   const days = page.getByRole("dialog", { name: "Move to which day?" });
   await expect(days.getByRole("button", { name: /^Tue.*Here now/ })).toBeDisabled();
+  await expect(days).toHaveCSS("opacity", "1");
   await checkPage(page);
   await days.getByRole("button", { name: /^Fri.*Lemon & herb traybake/ }).press("Enter");
   // Both are for dinner now: nothing was swapped.
