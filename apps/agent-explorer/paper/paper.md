@@ -611,4 +611,4 @@ This section covers the research. The Acknowledgments of the article cover the w
 
 [S57] Richer, J. (ed.), and Imbault, F. Grant Negotiation and Authorization Protocol (GNAP). RFC 9635, IETF, October 2024.
 
-[S58] Wright, J. Security Experiments of "Trust Me, I'm an Agent": Rows, Scripts and Harness, version 1.0.0. 26 December 2026. The archive bears an earlier title of this paper. https://answerableagents.org/paper/security-experiments-1.0.0.tar.xz. SHA-256: 6583d45a282667b8ad2c31b4721f7cc1506a00f7fa93a53834b69eb7554f8f45.
+[S58] Wright, J. Security Experiments of "Trust Me, I'm an Agent": Rows, Scripts and Harness, version 1.0.0. 26 December 2026. https://answerableagents.org/paper/security-experiments-1.0.0.tar.xz. SHA-256: 6583d45a282667b8ad2c31b4721f7cc1506a00f7fa93a53834b69eb7554f8f45.
