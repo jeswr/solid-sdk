@@ -9,6 +9,7 @@ import { measure } from "../lib/measures";
 import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
 import { isNewerRead, type LastRead } from "./store";
+import { readOff } from "./switched-off";
 
 type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
   hidden?: true;
@@ -90,12 +91,14 @@ function restore(source: SavedSource, start: string, end: string): Source {
  */
 export class InsightsCopy {
   private readonly key: string;
+  private readonly webId: string;
   private generation = 0;
   constructor(
     session: Pick<PodSession, "webId" | "storageUrl">,
     private readonly timeZone: string,
   ) {
     this.key = insightsCacheKey(session);
+    this.webId = session.webId;
   }
   cancel() {
     ++this.generation;
@@ -161,16 +164,17 @@ export class InsightsCopy {
       return false;
     }
   }
-  save({ sources, now, startedAt, year }: LastRead): boolean {
-    // The store captured now before starting the refresh. Allow changes to the same read
-    // (hiding a measure), but never let an older tab replace a newer one or clear it on error.
-    const current = this.stored();
-    if (current && isNewerRead(current, now, startedAt)) return false;
-    try {
-      const kept = sources.map(({ id, status, series, droppedPoints }) => ({
+  private daily({ sources, now, startedAt, year }: LastRead): SavedRead {
+    return {
+      key: this.key,
+      timeZone: this.timeZone,
+      now: now.getTime(),
+      ...(startedAt !== undefined && { startedAt }),
+      ...(year && { year }),
+      sources: sources.map(({ id, status, series, droppedPoints }) => ({
         id,
         status: status === "error" ? "unread" : status,
-        droppedPoints,
+        ...(droppedPoints !== undefined && { droppedPoints }),
         series:
           status !== "found"
             ? []
@@ -179,25 +183,43 @@ export class InsightsCopy {
                   ? { id, hidden: true, values: [] }
                   : {
                       id,
-                      goal,
-                      weightUnit,
+                      ...(goal !== undefined && { goal }),
+                      ...(weightUnit && { weightUnit }),
                       values: dailySeries(points, this.timeZone, aggregation).map(
                         ({ day, value }) => [day, value],
                       ),
                     },
               ),
-      }));
-      const text = JSON.stringify({
-        key: this.key,
-        timeZone: this.timeZone,
-        now: now.getTime(),
-        startedAt,
-        year,
-        sources: kept,
-      });
+      })),
+    };
+  }
+  save(read: LastRead): boolean {
+    const current = this.stored();
+    const stale = current && isNewerRead(current, read.now, read.startedAt);
+    try {
+      // A hide choice can come from an older tab or while this write waits for its lock.
+      // Apply it to the winning copy without ever taking numbers from the older read.
+      const saved = stale ? current : this.daily(read);
+      const off = readOff(this.webId);
+      let changed = !stale;
+      if (off.length)
+        saved.sources = saved.sources.map((source) => {
+          if (off.includes(source.id) && source.status !== "off") {
+            changed = true;
+            return { id: source.id, status: "off", series: [] };
+          }
+          source.series = source.series.map((item) => {
+            if (item.hidden || !off.includes(item.id)) return item;
+            changed = true;
+            return { id: item.id, hidden: true, values: [] };
+          });
+          return source;
+        });
+      if (!changed) return false;
+      const text = JSON.stringify(saved);
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large");
       localStorage.setItem(this.key, text);
-      return true;
+      return !stale;
     } catch {
       this.clear();
       return false;
