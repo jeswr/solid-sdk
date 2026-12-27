@@ -62,9 +62,10 @@ pod uses.
 - A recipe can be put on this week's list without being planned. It is counted with the meals.
   Its ticks carry over and stay in step where the week needs the same amount. If another meal
   needs more, buying the smaller amount leaves the week's line unchecked.
-  Undo cancels that addition by its ID while it waits. Once the pod confirms it, the device's
-  list copy records which ticks and amounts it actually changed. Undo restores only those
-  fields and leaves later edits alone, even when another tab sent the addition.
+  Undo cancels that addition by its ID while it waits. During a write the list copy keeps
+  that ID so even another tab can finish the Undo if this one closes. Once the pod confirms
+  the write, the copy records which ticks and amounts actually changed. Undo restores only
+  those fields and leaves later edits alone.
 - Ticking never waits for the pod and is never refused offline. The list and the note editor
   warn when browser storage is full or blocked. Those edits only last in the open tab until saved.
 - Opening the list writes nothing. Ticks of weeks older than twelve go along with the next change.

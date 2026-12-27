@@ -206,11 +206,29 @@ it("cancels the unsent recipe alone, even after an offline attempt", async () =>
   state.change([milk, amount(meal, 3)]);
   const undo = state.addRecipe(addition);
   await rest();
+  expect(localStorage.getItem(COPY)).toBeNull();
   state.change([eggs]);
   expect(undo?.()).toBe(true);
   expect(state.getSnapshot().list.amounts[meal]).toBe(3);
   await rest();
   expect(now()).toEqual({ got: [carrots], amounts: { [meal]: 3 }, ownItems: ["Eggs", "Milk"] });
+});
+
+it("keeps a failed Add queued when its local copy was cleared mid-write", async () => {
+  const { store, now } = pod();
+  const state = start(store);
+  const wait = Promise.withResolvers<never>();
+  store.changeShoppingList.mockImplementationOnce(() => wait.promise);
+  state.addRecipe(addition);
+  await rest();
+  expect(store.changeShoppingList).toHaveBeenCalledOnce();
+  localStorage.removeItem(COPY);
+  wait.reject(new TypeError("offline"));
+  await rest();
+  expect(localStorage.getItem(COPY)).toBeNull();
+  expect(state.getSnapshot().waiting).toBe(3);
+  await state.retry();
+  expect(now()).toEqual({ ownItems: [], got: [carrots, onion], amounts: { [meal]: 2 } });
 });
 
 it("restores the servings before the successful write, including when another tab sent it", async () => {
@@ -271,10 +289,18 @@ it("keeps the first sender's receipt when a second sender finishes an unchanged 
   expect(now()).toEqual(before);
 });
 
-it("waits for the other tab's write on Undo", async () => {
+it.each([
+  { locks: true, close: false },
+  { locks: true, close: true },
+  { locks: false, close: false },
+  { locks: false, close: true },
+])("undoes the other tab's in-flight write (locks $locks, close $close)", async ({
+  locks,
+  close,
+}) => {
   let turn = Promise.resolve();
   const request = (_name: string, work: () => Promise<void>) => (turn = turn.then(work));
-  vi.stubGlobal("navigator", { locks: { request } });
+  vi.stubGlobal("navigator", locks ? { locks: { request } } : {});
   const before = { ownItems: [], got: [carrots], amounts: { [meal]: 3 } };
   const { store, now } = pod(before);
   const save = store.changeShoppingList.getMockImplementation() as typeof store.changeShoppingList;
@@ -289,10 +315,12 @@ it("waits for the other tab's write on Undo", async () => {
   await rest(0);
   expect(store.changeShoppingList).toHaveBeenCalledOnce();
   expect(undo?.()).toBe(true);
+  if (close) one.dispose();
   wait.resolve();
   await sent;
   await rest();
   expect(now()).toEqual(before);
+  expect(readDevice(COPY)).not.toHaveProperty("adding");
 });
 
 it("sees a receipt in storage even before the other tab's storage event arrives", async () => {
@@ -382,6 +410,17 @@ it("leaves later serving changes alone even between Undo and the next write", as
   put({ ...now(), amounts: { [meal]: 4 } });
   await state.retry();
   expect(now()).toEqual({ ownItems: [], got: [], amounts: { [meal]: 4 } });
+});
+
+it("doesn't restore servings someone took off the list while Undo waited", async () => {
+  const { store, put, now } = pod({ ...EMPTY_SHOPPING_LIST, amounts: { [meal]: 3 } });
+  const state = start(store);
+  const undo = state.addRecipe(addition);
+  await rest();
+  expect(undo?.()).toBe(true);
+  put({ ...now(), amounts: {} });
+  await rest();
+  expect(now()).toEqual(EMPTY_SHOPPING_LIST);
 });
 
 it("can undo a recipe on a device-only list, also after a later edit", () => {
