@@ -1767,6 +1767,23 @@ async function restoreEntriesUnlocked(
       await removeEmptySlot(client, slot);
       outcome.done.push({ entry, url: target, renamed });
     } catch (error) {
+      // Only the board's original address can be restored. If the write
+      // failed and nothing arrived there, release this reservation for a
+      // later explicit choice. Expiry must still respect the attempted restore.
+      if (!("error" in plan) && isBoardOriginal(client, entry.original)) {
+        try {
+          if (!(await exists(client, entry.original)))
+            await updateIndex(client, driveRoot, (index) => {
+              const record = index.record(entry.url);
+              if (record.restoredLocation === entry.original && record.status !== "deleting") {
+                record.restoredLocation = undefined;
+                record.status = "restore-failed";
+              }
+            });
+        } catch {
+          // In doubt the reservation stays in place for a retry.
+        }
+      }
       outcome.failed.push({ url: entry.url, error });
     }
     outcomes.set(entry, outcome);
@@ -2003,6 +2020,7 @@ async function removeBoardParts(
     if (
       record.originalLocation !== original ||
       record.restoredLocation ||
+      (record.status === "restore-failed" && entry.status !== record.status) ||
       record.trashedAt?.getTime() !== entry.trashedAt.getTime() ||
       [...approved].some((version) => !record.sourceVersions.has(version))
     )
@@ -2112,6 +2130,7 @@ async function boardExpired(
   entry: TrashEntry,
   days: number,
 ): Promise<boolean> {
+  if (entry.status === "restore-failed") throw new BoardFilesKeptError(entry.url);
   let age = Number.NaN;
   if (entry.etag)
     await client.stat(entry.url, {

@@ -1052,6 +1052,24 @@ it("honours the choice to restore before a 30-day purge can start", async () => 
   expect((await boards.read(board.id)).scene).toEqual(board.scene);
 });
 
+it("allows an explicit permanent deletion after a refused restore left the destination empty", async () => {
+  const { boards, board, trash, client, refusing, status, parts, server } = await setup();
+  await boards.remove(board);
+  const stale = await trash();
+  refusing.when = (method, url) => method === "PUT" && url === board.id && 403;
+  expect((await restoreItems(client, DRIVE, stale)).failed).toHaveLength(1);
+  refusing.when = () => false;
+  expect(await status(board.id)).toBe(404);
+  server.now = Date.now() + 31 * 86400000;
+  expect((await purgeExpired(client, DRIVE, { now: new Date(server.now) })).done).toEqual([]);
+  expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  const entries = await trash();
+  expect(entries).toHaveLength(1);
+  expect((await deleteForever(client, DRIVE, entries)).failed).toEqual([]);
+  for (const url of parts) expect(await status(url)).toBe(404);
+  expect(await trash()).toEqual([]);
+});
+
 it("can finish removing a board after interruption while removing comments", async () => {
   const { boards, board, trash, client, refusing, share, status } = await setup();
   await share();

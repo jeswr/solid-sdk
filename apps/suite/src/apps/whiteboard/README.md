@@ -72,6 +72,8 @@ Someone with a previous link might still be able to open those files until this 
 Use **Trash** in the sidebar, or **Open Trash** from a deleted board's link. Restore
 returns the description to its original address only with the drawing that went with
 it. Share the board again to invite others.
+If a restore fails and the original address is still empty, you can try again or
+choose **Delete for ever**. The board stays in Trash until you decide.
 
 Whiteboard records the versions of the drawing, history and comments when you choose
 **Delete**. It checks the contents of pending comments and leaves unrelated JSON files

@@ -45,7 +45,7 @@ export interface TrashEntry {
   readonly contentType?: string;
   readonly size?: number;
   /** Partial transfers can be restored. Permanent deletions can only be finished. */
-  readonly status?: "partial" | "deleting";
+  readonly status?: "partial" | "deleting" | "restore-failed";
   /** Remaining recovery resource URLs, derived from the current recovery tree. */
   readonly remaining?: readonly string[];
   /** The other half of a document that was put in Trash as a file and a folder. */
@@ -180,7 +180,9 @@ export function trashEntries(index: TrashIndex): TrashEntry[] {
         ...(by ? { trashedBy: by } : {}),
         ...(format ? { contentType: format } : {}),
         ...(size !== undefined ? { size } : {}),
-        ...(status === "partial" || status === "deleting" ? { status } : {}),
+        ...(status === "partial" || status === "deleting" || status === "restore-failed"
+          ? { status }
+          : {}),
         ...(record.pairedWith ? { pairedWith: record.pairedWith } : {}),
       });
     } catch {
