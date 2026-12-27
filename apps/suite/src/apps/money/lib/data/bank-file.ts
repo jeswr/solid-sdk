@@ -31,6 +31,8 @@ import {
 import { type MoneyClient, readOnce, storeOf } from "./container";
 import {
   cellsOf,
+  columnAt,
+  directionMapping,
   hasBothWords,
   hasSigns,
   importStatus,
@@ -45,11 +47,7 @@ import {
 
 export type { StatementAnswers, StatementPart };
 
-type Suggested = ReturnType<typeof suggestMapping>;
-export type Mapping = Omit<Suggested, "options" | "unclear"> & {
-  readonly options: CsvOptions;
-  readonly unclear?: string | undefined;
-};
+export type Mapping = ReturnType<typeof suggestMapping>;
 /** What is left open, or settled, about the signs of the amounts. */
 interface Signs {
   /** Only signs say which way money went, and no earlier file settled what they mean. */
@@ -188,8 +186,8 @@ async function matchedBefore(
  * in with as many of them.
  */
 function plusSettled({ options, rows }: Earlier) {
-  if (options.flip || options.unmarked || typeof options.columns.amount !== "number") return true;
-  const amounts = cellsOf(rows, options.columns.amount);
+  if (options.flip || options.unmarked || options.columns.amount === undefined) return true;
+  const amounts = cellsOf(rows, columnAt(rows[0] as string[], options.columns.amount));
   return amounts.filter((amount) => !hasSigns([amount])).length * 2 >= amounts.length;
 }
 const signsAlone = ({ columns, by }: CsvOptions) =>
@@ -205,10 +203,8 @@ const mayPayCard = (cell: string) =>
 /** What the signs of a file mean, as far as its own texts and an earlier file say. */
 function minusOf(paid: boolean, earlier: readonly Earlier[]): Signs["minus"] {
   const spent = earlier.some(({ options, rows }) => {
-    const { amount, description } = options.columns;
+    const amount = columnAt(rows[0] as string[], options.columns.amount ?? -1);
     return (
-      typeof amount === "number" &&
-      typeof description === "number" &&
       signsAlone(options) &&
       !options.flip &&
       rows.slice(1).some((row) => hasSigns([row[amount] as string]) && !row.some(mayPayCard))
@@ -355,7 +351,7 @@ export async function readBankFile(
   answers?: StatementAnswers,
 ): Promise<BankFile> {
   const once = readOnce(client);
-  let mapping: Suggested | undefined;
+  let mapping: Mapping | undefined;
   let named = false;
   try {
     mapping = suggestMapping(text);
@@ -366,23 +362,34 @@ export async function readBankFile(
   if (mapping) {
     const earlier = await matchedBefore(once, account, transactions, mapping.headers);
     const [before] = earlier;
+    const matched = before && readable(text, before.options) === "yes" ? before : undefined;
+    const { headers } = mapping;
+    const at = (column: Column) => columnAt(headers, column);
+    if (before && before.options.columns.amount !== undefined) {
+      const { marker, ...saved } = before.options.columns;
+      const guess = mapping.options.columns;
+      // A marker that no longer fits doesn't invalidate the person's other columns.
+      if ((saved.amount !== guess.amount || saved.description !== guess.description) &&
+        (matched || (marker !== undefined && readable(text, { ...before.options, columns: saved }) === "yes"))) {
+        mapping = { ...mapping, ...directionMapping(mapping.rows, before.options) };
+        named = true;
+      }
+    }
     // A mixed card statement may have more payments than purchases. Check the labels
     // beside the minus signs, even when the payee column just names the other bank.
     const { columns: found }: CsvOptions = mapping.options;
-    const amountColumn = found.amount;
+    const amountColumn = at(found.amount ?? -1);
     const negatives = mapping.rows
-      .slice(mapping.options.hasHeader ? 1 : 0)
-      .filter((row) => typeof amountColumn === "number" && hasSigns([row[amountColumn] as string]));
+      .slice(mapping.options.hasHeader === false ? 0 : 1)
+      .filter((row) => amountColumn >= 0 && hasSigns([row[amountColumn] as string]));
     const paid = negatives.length > 0 && negatives.every((row) => row.some(mayPayCard));
     const minus = minusOf(paid, earlier);
     // The same names can come with dates written another way, as from another bank.
     // Nor is their use settled if a column of debits and credits, or its place beside the signs of
     // the amounts, isn't as it was.
-    const { unclear, tells, twoWay, headers } = mapping;
-    if (before && readable(text, before.options) === "yes") {
-      const { options, rows } = before;
-      const at = (column: Column) =>
-        typeof column === "string" ? headers.indexOf(column) : column;
+    const { unclear, tells, twoWay } = mapping;
+    if (matched) {
+      const { options, rows } = matched;
       const amount = at(options.columns.amount ?? -1);
       const saved = options.columns.marker;
       const mixedMarker = tells ? found.marker : undefined;
@@ -453,7 +460,7 @@ export async function readBankFile(
           kind: "columns",
           mapping: { ...mapping, unclear: lost ? unclear : undefined, options },
           sure: true,
-          bySign: signsAlone(options) && !plusSettled(before),
+          bySign: signsAlone(options) && !plusSettled(matched),
           minus,
         };
       if (saved !== undefined)

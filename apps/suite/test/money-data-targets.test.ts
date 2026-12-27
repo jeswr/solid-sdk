@@ -291,6 +291,40 @@ describe("set aside from money ready to assign", () => {
     expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(9000)]);
   });
 
+  it.each([undefined, 0, 1750])("rejects Undo if a merge wins between its category check and PUT, destination held %s", async (held) => {
+    const { client, seen, snapshot } = await setup();
+    const goal = { ...row(5000), start: "2026-12", end: "2026-12" };
+    await saveBudgetAssignments(client, month, [row(5000)], []);
+    const other = held === undefined ? [] : [row(held, bus)];
+    await saveBudgetAssignments(client, "2026-12", [row(-5000), ...other], []);
+    await saveTarget(client, goal, undefined);
+    let waiting = false;
+    const racing: MoneyClient = {
+      ...client,
+      fetch: async (input, init) => {
+        if (waiting && init?.method === "PUT" && String(input).endsWith("/budgets/2026-12.ttl")) {
+          waiting = false;
+          await mergeCategory(client, food, bus);
+        }
+        return client.fetch(input, init);
+      },
+    };
+    const undo = await setAsideForTarget(racing, goal, "2026-12", today, 5000);
+    seen.length = 0;
+    waiting = true;
+    await expect(undo()).rejects.toMatchObject({ status: 412 });
+    expect(waiting).toBe(false);
+    const writes = seen.filter((r) => r.method === "PUT" && r.url.endsWith("/budgets/2026-12.ttl"));
+    expect(writes).toHaveLength(2);
+    expect(writes[0]?.headers.get("if-match")).toBeTruthy();
+    expect(writes[1]?.headers.get("if-match")).toBe(writes[0]?.headers.get("if-match"));
+    const { categories, transactions, budgets } = await snapshot();
+    expect(categories.map(({ id }) => id)).not.toContain(food);
+    expect(budgets[0]?.assignments).toContainEqual(row(5000, bus));
+    expect(budgets[1]?.assignments).toEqual(other);
+    const view = budgetView(budgets, transactions, categories, "2026-12");
+    expect(view.current.currencies[0]?.availableToBudget).toBe(5000 - (held ?? 0));
+  });
   it.each([
     "merged",
     "income",

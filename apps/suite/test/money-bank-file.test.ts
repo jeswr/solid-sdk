@@ -1099,6 +1099,42 @@ it("ignores a saved flip when the stored account choice no longer selects a row"
   expect(next.bySign).toBe(true);
 });
 describe("when a single sign or a single word cannot distinguish both directions", () => {
+  it.each([2, "How much?"])("rechecks directions with a saved amount column %s", async (amount) => {
+    const header = "Date,Description,How much?,Type\n";
+    await take(`${header}2026-06-15,Shop,-15,Debit\n2026-06-16,Return,+3,Debit\n`, {
+      columns: { date: 0, description: 1, amount },
+      dateFormat: "YYYY-MM-DD",
+    });
+    const text = `${header}2026-07-15,Market,15,Debit\n2026-07-16,Pay,3,Credit\n`;
+    const { mapping } = columns(await read(text));
+    const rows = await previewImport(client, account, "GBP", text, "csv", mapping.options);
+    expect(rows.map(({ row }) => row.amount)).toEqual(["-15", "3"]);
+    expect(mapping.unclear).toBe("Type");
+    expect(mapping.options).toMatchObject({
+      columns: { date: 0, description: 1, amount, marker: 3 },
+      dateFormat: "YYYY-MM-DD",
+    });
+    await add(text, mapping.options, rows);
+    expect(await stored()).toContainEqual(["Market", "-15"]);
+    expect(await stored()).toContainEqual(["Pay", "3"]);
+  });
+  it("uses the mapped amount even when another column is called Amount", async () => {
+    const header = "Who?,Amount,Type,When?,How much?\n";
+    await take(`${header}Shop,-10,Debit,15/06/2026,-15\nReturn,-7,Debit,16/06/2026,+3\n`, {
+      columns: { date: "When?", description: "Who?", amount: "How much?" },
+      dateFormat: "DD/MM/YYYY",
+      unmarked: true,
+    });
+    const text = `${header}Market,-5,Debit,15/07/2026,15\nPay,-2,Credit,16/07/2026,3\n`;
+    const { mapping } = columns(await read(text));
+    expect(mapping.unclear).toBe("Type");
+    expect(mapping.options.unmarked).toBeUndefined();
+    const rows = await previewImport(client, account, "GBP", text, "csv", mapping.options);
+    expect(rows.map(({ row }) => [row.date, row.description, row.amount])).toEqual([
+      ["2026-07-15", "Market", "-15"],
+      ["2026-07-16", "Pay", "3"],
+    ]);
+  });
   it("checks a newly complete direction column in place of a remembered card label", async () => {
     const header = "Date,Description,Amount,Card,Type\n";
     await take(`${header}2026-06-15,Shop,15,Debit,Online\n`, {

@@ -3,7 +3,7 @@ import type { Transaction } from "@jeswr/solid-money";
 import { describe, expect, it } from "vitest";
 import { directionHint, readBankFile } from "../src/apps/money/lib/data/bank-file";
 import type { MoneyClient } from "../src/apps/money/lib/data/container";
-import { detectFormat, statementId } from "../src/apps/money/lib/data/import";
+import { detectFormat, directionMapping, statementId } from "../src/apps/money/lib/data/import";
 import { type CsvOptions, importCsv, importOfx } from "../src/apps/money/lib/import";
 import { must } from "./money/helpers";
 
@@ -18,7 +18,7 @@ interface Layout {
 }
 function layouts(): Layout[] {
   const formats: Layout[] = [];
-  for (const amount of ["Amount", "Amount (GBP)"]) {
+  for (const amount of ["Amount", "Amount (GBP)", "How much?"]) {
     for (const column of ["Type", "Kind", "Direction"]) {
       for (const [sign, out, into, payment = "Salary"] of [
         ["unsigned", "Debit", "Credit"],
@@ -166,7 +166,16 @@ describe("no wrong sign without a question and a way to correct it", () => {
           earlier,
         );
         const original = file.kind === "bank" ? must(file.statement.parts[0]).text : text;
-        const options = file.kind === "bank" ? file.options : file.mapping.options;
+        let options = file.kind === "bank" ? file.options : file.mapping.options;
+        // Pick the unfamiliar heading in the first file only. Every later file has
+        // to recover the choice from the same statement plan that the app saves.
+        if (month === 1 && file.kind === "columns" && header.includes("How much?")) {
+          expect(file.sure).toBe(false);
+          options = directionMapping(file.mapping.rows, {
+            ...options,
+            columns: { ...options.columns, amount: 2 },
+          }).options;
+        }
         const preview = (choice: CsvOptions) => importCsv(original, choice);
         const rows = preview(options);
         const check = file.kind === "bank" ? file.unclear : file.mapping.unclear;

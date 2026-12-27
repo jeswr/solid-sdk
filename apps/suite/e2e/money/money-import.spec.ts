@@ -274,6 +274,39 @@ test("a switch from signed amounts to debit and credit labels needs confirmation
   await fits(page);
 });
 
+test("a saved amount mapping still checks new debit and credit labels after reload", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  const header = "Date,Description,How much?,Type\n";
+  const add = page.getByRole("button", { name: "Import 2 transactions", exact: true });
+  const confirm = page.getByRole("checkbox", { name: "Money in and out look right" });
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(page, `${header}2026-09-15,Shop,-15,Debit\n2026-09-16,Return,+3,Debit\n`);
+  await next(page).click();
+  await choose(page, "Amount column", "How much?");
+  await page.getByRole("button", { name: "Preview transactions" }).press("Enter");
+  await confirm.press("Space");
+  await add.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.reload();
+  await choose(page, "Import into account", "Current account · GBP");
+  await take(page, `${header}2026-10-15,Market stall,15,Debit\n2026-10-16,Pay,3,Credit\n`);
+  await next(page).click();
+  await expect(list(page).getByText("-£15.00", { exact: true })).toBeVisible();
+  await expect(list(page).getByText("+£3.00", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selected totals" })).toContainText(
+    "Net change-£12.00",
+  );
+  await expect(add).toBeDisabled();
+  await fits(page);
+  await confirm.press("Space");
+  await add.press("Enter");
+  await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+  await page.goto("/money/transactions?q=Market%20stall");
+  await expect(page.locator(".mon-tx").filter({ hasText: "Market stall" })).toContainText("-£15.00");
+});
+
 test("a repeated Debit label does not silently turn the first card repayment into spending", async ({
   page,
 }) => {

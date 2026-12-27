@@ -26,8 +26,10 @@ import {
 import { type MoneyClient, readOnce } from "../lib/data/container";
 import { accountNames } from "../lib/data/download";
 import {
+  columnAt,
   commitImport,
   detectFormat,
+  directionMapping,
   type PreviewRow,
   previewImport,
   recoveryPreview,
@@ -462,7 +464,7 @@ export function ImportScreen() {
               options.columns.debit,
               options.columns.credit,
             ].flatMap((column) =>
-              column === undefined ? [] : [mapping.headers[Number(column)]?.trim() ?? ""],
+              column === undefined ? [] : [mapping.headers[columnAt(mapping.headers, column)]?.trim() ?? ""],
             ),
           ),
         ].filter(Boolean)
@@ -489,11 +491,21 @@ export function ImportScreen() {
     if (key === "amount" && value !== "none") {
       delete columns.debit;
       delete columns.credit;
+      if (mapping) {
+        const checked = directionMapping(mapping.rows, { ...rest, columns });
+        const marker = checked.options.columns.marker;
+        setUnclear(checked.doubted ?? (marker === undefined ? undefined : mapping.headers[columnAt(mapping.headers, marker)]));
+        setSigns({ bySign: marker === undefined });
+        // Keep an explicit choice made in the column picker.
+        if (columns.marker === undefined && !options.unmarked) return changeOptions(checked.options);
+      }
     }
     if (key === "amount" && value === "none") delete columns.marker;
     if ((key === "debit" || key === "credit") && value !== "none") {
       delete columns.amount;
       delete columns.marker;
+      setUnclear(undefined);
+      setSigns({});
     }
     // Without the column that was found for it, next month's file is read the same way.
     const unmarked = key === "marker" ? value === "none" : options.unmarked;
