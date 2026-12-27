@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import {
 import { planKeepImport } from "../src/apps/notes/lib/keep";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -308,6 +310,31 @@ it.each([
   await click(button("Remove image"));
   expect(mocks.editor?.getHTML()).not.toContain("<img");
   await ui.unmount();
+});
+
+it("opens this phone's pictures directly when editing an existing note", async () => {
+  const previous = globalThis.matchMedia;
+  const media = window.matchMedia.bind(window);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    ...media(query),
+    matches: query.includes("pointer: coarse") || query.includes("max-width"),
+  }));
+  const host = vi.fn();
+  const release = setPickerHost(host);
+  try {
+    const s = await fixture();
+    await mount(h(NoteDialog, { note: s.note }));
+    const input = document.querySelector<HTMLInputElement>(
+      '[aria-label="Choose note image"]',
+    ) as HTMLInputElement;
+    const opened = vi.spyOn(input, "click");
+    await click(button("Add image"));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(host).not.toHaveBeenCalled();
+  } finally {
+    release();
+    vi.stubGlobal("matchMedia", previous);
+  }
 });
 
 it("pastes and drops images through the same accessible upload dialog", async () => {

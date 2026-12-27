@@ -38,7 +38,6 @@ import { ChipEditorTools, suiteChipExtension } from "@/components/chip-editor";
 import { linkPastedItems } from "@/components/paste-item";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { dateLocale, formatDay } from "@/lib/dates";
-import { chooseFiles } from "@/shell/pickers/pick";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { ChecklistTools, NotesTaskItem, showCaret } from "../editor/checklist";
 import { notesExtensions } from "../editor/extensions";
@@ -70,6 +69,7 @@ import { LinkPopover } from "./link-popover";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NoteItemSuggestions } from "./note-item-suggestions";
 import { NoteNews, NotePeople } from "./note-news";
+import { useNotePictures } from "./note-pictures";
 import { NoteToolbar } from "./note-toolbar";
 import { NotesAvailability } from "./notes-states";
 import { ReminderChip, ReminderPicker } from "./reminder-picker";
@@ -152,7 +152,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const others = useDeferredValue(notes);
   const backlinks = useMemo(() => notesLinkingTo(others, note.url), [others, note.url]);
   const [image, setImage] = useState<{ file: File | null; transfer?: RichImageTransfer }>();
-  const imageInput = useRef<HTMLInputElement>(null);
+  const { input: imageInput, add: addImage, browse: browsePictures } = useNotePictures();
   const cameraInput = useRef<HTMLInputElement>(null);
   const transfers = useRef<(data: DataTransfer | null, position?: number) => boolean>(() => false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -607,7 +607,8 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           <NoteToolbar
             editor={editor}
             announce={announce}
-            onImage={() => chooseFiles(imageInput.current, { maxBytes: 20 * 1024 * 1024 })}
+            onImage={addImage}
+            onPictures={browsePictures}
             onCamera={() => cameraInput.current?.click()}
             onImageAlt={() => setImage({ file: null })}
             onLink={() => setLinkOpen(true)}
