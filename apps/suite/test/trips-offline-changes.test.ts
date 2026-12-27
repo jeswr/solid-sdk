@@ -1242,3 +1242,58 @@ it("describes a cleared note, a new destination and each packing change for copy
     "Pack: Hat",
   ]);
 });
+
+it.each([
+  "rename",
+  "booking",
+])("checks the record again if a live read won the race with an offline %s", async (kind) => {
+  const t = await away();
+  const original = t.booking("Casa Azul", t.id);
+  assert.isDefined(original);
+  if (kind === "rename") {
+    t.offline.edit(t.id, { name: "Mine" });
+    await t.store.saveTrip({ ...t.trip(t.id), name: "Theirs" });
+  } else {
+    t.offline.editBooking(original.id, { ...stay, title: "My stay" });
+    await t.store.updateReservation(original, { ...stay, title: "Their stay" });
+  }
+  await t.idle();
+  const loading = t.state.refresh();
+  const replaying = t.back();
+  await loading;
+  expect.soft((await replaying).failed).toHaveLength(1);
+  expect
+    .soft(t.kept.read()?.waiting.map(changeText).join())
+    .toContain(kind === "rename" ? "Mine" : "My stay");
+  const latest = await t.store.load();
+  if (kind === "rename") expect.soft(latest.trips[0]?.name).toBe("Theirs");
+  else expect.soft(latest.reservations[0]?.title).toBe("Their stay");
+  expect.soft((await t.back()).both).toHaveLength(1);
+});
+
+it("asks to restore when an Undo would reach more readers", async () => {
+  const t = await away();
+  const undo = t.offline.removeTrip(t.id);
+  await t.idle();
+  const [op] = t.kept.read()?.waiting ?? [];
+  assert(op?.kind === "delete trip");
+  t.kept.sending(op, t.state.getSnapshot());
+  await undo();
+  await t.idle();
+  const result = await replay(t.kept, t.state, never, {
+    readers: () => ({ people: [], editors: [], link: true }),
+    retainMissing: true,
+  });
+  expect(result.wider).toMatchObject([{ kind: "delete trip", restore: true }]);
+  message.mockClear();
+  const restore = vi.spyOn(t.state, "restore");
+  tellReplayed(result, t.kept, t.state, never, vi.fn(), vi.fn());
+  const [text, options] = message.mock.lastCall ?? [];
+  expect(text).toContain("More people can now open");
+  expect(options.action.label).toBe("Restore");
+  expect(restore).not.toHaveBeenCalled();
+  options.action.onClick();
+  await t.settle();
+  expect(restore).toHaveBeenCalledOnce();
+  expect(t.kept.read()).toBeUndefined();
+});

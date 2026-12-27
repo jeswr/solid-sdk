@@ -613,6 +613,7 @@ export function offlineStore(
 export type Target = Pick<
   TripsState,
   | "getSnapshot"
+  | "version"
   | "resolveId"
   | "edit"
   | "editWords"
@@ -667,7 +668,8 @@ export async function send(
     if (!(await undo()) || signal.aborted) return false;
     kept.settle(pending);
     return true;
-  } else if (op.kind === "booking") saved = state.editBooking(op.id, inputOf(op.to));
+  } else if (op.kind === "booking")
+    saved = state.editBooking(op.id, inputOf(op.to), state.version(op.id));
   else if (op.kind === "put") {
     if (op.replaces) saved = state.replaceBooking(op.id, op.item, op.replaces);
     else if (op.create) saved = state.put(op.id, [op.item], []);
@@ -700,6 +702,7 @@ export async function send(
         (patch, { field, to }) => Object.assign(patch, patchFor(trip as Trip, field, to)),
         {},
       ),
+      state.version(op.id),
     );
   return (await saved) && !signal.aborted && !overtaken;
 }
