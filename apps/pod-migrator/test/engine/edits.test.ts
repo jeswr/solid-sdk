@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
 import { expect, it } from "vitest";
+import { movedContent } from "../../src/engine/content.js";
 import {
   executeMigration,
   finalizePlan,
@@ -79,6 +80,88 @@ function required<T>(value: T | undefined) {
   if (value === undefined) throw new Error("Missing fixture");
   return value;
 }
+
+it.each([
+  "edited source",
+  "edited target",
+  "replace in place",
+  "keep old links",
+  "removed copy",
+])("checks a page against the photo address chosen at review (%s)", async (change) => {
+  const { source, target } = await pods("acp", "wac");
+  const page = `${source.root}page.ttl`,
+    copy = `${target.root}page.ttl`;
+  const photo = `${source.root}photo.jpg`,
+    first = `${target.root}photo.jpg`;
+  const beside = `${target.root}photo-from-old-pod.jpg`;
+  const graph = new Store();
+  new RdfNode(page, graph, DataFactory).add("https://example.org/photo", photo);
+  source.store(page, await serialize(graph), "text/turtle");
+  source.store(photo, "first", "image/jpeg");
+  if (change === "removed copy") target.store(first, "mine", "image/jpeg");
+  const rows = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    rewriteIris: true,
+    rewriteWebId: false,
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const initial = await planMigration(sides);
+  expect(await executeMigration(finalizePlan(initial, resolve(initial)), sides)).toMatchObject({
+    verified: true,
+    copied: expect.arrayContaining([copy]),
+  });
+  const before = required(target.data.get(copy));
+  if (change === "edited target") target.store(first, "a different photo", "image/jpeg");
+  else if (change === "removed copy") target.data.delete(beside);
+  else source.store(photo, "second", "image/jpeg");
+  const p = await planMigration(sides);
+  const answers = {
+    ...resolve(p, {
+      "target-exists": change === "replace in place" ? "overwrite" : "per-resource",
+      "update-links": change === "keep old links" ? "skip" : "overwrite",
+    }),
+  };
+  const question = p.report.find(
+    (item) => item.kind === "update-links" && item.resourceUrl === page,
+  );
+  if (change !== "removed copy") {
+    expect(question?.severity).toBe("needs-decision");
+    const missing = { ...answers };
+    delete missing[required(question).id];
+    expect(() => finalizePlan(p, missing)).toThrow(/Resolve report item/);
+  }
+  const selected = finalizePlan(p, answers);
+  const result = await executeMigration(selected, sides);
+  const places = new Map(selected.plan.resources.map((r) => [r.sourceUrl, r.targetUrl]));
+  expect(places.get(photo)).toBe(change === "replace in place" ? first : beside);
+  const wanted = await movedContent(page, copy, { ...sides, places, onGraphProofOnly() {} });
+  const actual = required(target.data.get(copy));
+  expect(source.requests.every((r) => r.method === "GET" || r.method === "HEAD")).toBe(true);
+  if (change === "keep old links") {
+    expect(result.verified).toBe(false);
+    expect(result.skipped).toContainEqual({ url: page, reason: expect.stringMatching(/links/i) });
+    expect(actual).toEqual(before);
+    expect(actual.bytes).not.toEqual(wanted.bytes);
+  } else {
+    expect(result).toMatchObject({ failed: [], verified: true });
+    expect(actual.bytes).toEqual(wanted.bytes);
+    expect(rows.get(page)?.hash).toBe(await contentHash(wanted.bytes));
+    if (change === "replace in place" || change === "removed copy") expect(actual).toEqual(before);
+    else expect(result.copied).toContain(copy);
+    const next = await planMigration(sides);
+    expect(await executeMigration(finalizePlan(next, resolve(next)), sides)).toMatchObject({
+      verified: true,
+      copied: [],
+    });
+  }
+});
 const name = "photo.jpg";
 async function scenario(beside = false) {
   const { source, target } = await pods("acp", "wac");

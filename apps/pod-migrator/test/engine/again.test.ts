@@ -85,8 +85,17 @@ describe("linked data that is moved again with its links updated", () => {
     const { target, sides } = await linked({});
     await run(sides, { rewriteIris: true });
     target.store(`${target.root}b.ttl`, "<#x> <urn:p> 2 .", "text/turtle");
-    for (const copied of [[`${target.root}b-from-old-pod.ttl`], []])
-      expect((await run(sides, { rewriteIris: true })).result.copied).toEqual(copied);
+    const a = target.data.get(`${target.root}a.ttl`);
+    for (const copied of [[`${target.root}b-from-old-pod.ttl`], []]) {
+      const plan = await planMigration({ ...sides, rewriteIris: true });
+      const result = await executeMigration(
+        finalizePlan(plan, resolve(plan, { "update-links": "skip" })),
+        sides,
+      );
+      expect(result).toMatchObject({ failed: [], verified: false, copied });
+      expect(target.data.get(`${target.root}a.ttl`)).toEqual(a);
+      expect(result.skipped.filter((item) => /links/.test(item.reason))).toHaveLength(3);
+    }
   });
 
   it("is not copied again when the person left out the other file", async () => {

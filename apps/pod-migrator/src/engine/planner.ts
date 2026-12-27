@@ -632,6 +632,7 @@ async function buildPlan(opts: {
   };
   const planAt = new Map([...content.places].map(([from, to]) => [to, from]));
   const matches = new Map<string, { hash: string; contentType: string }>();
+  const linked = new Map<string, Map<string, string>>();
   const unchangedCopies = new Set<string>();
   /** Whether the new pod's file is this very file, or an empty one an interrupted run left. */
   const compare = async (from: string, to: string): Promise<"same" | "empty" | "different"> => {
@@ -675,7 +676,17 @@ async function buildPlan(opts: {
       }
       // What a file says about itself is about the place it is in.
       const changes = new Map([[from, to]]);
-      const places = { get: (url: string) => changes.get(url) ?? content.places.get(url) };
+      // Track just the address lookups used by the rewrite. A later choice
+      // for a linked file can invalidate an otherwise exact byte match.
+      const used = new Map<string, string>();
+      linked.set(from, used);
+      const places = {
+        get(url: string) {
+          const address = changes.get(url) ?? content.places.get(url);
+          if (address && url !== from && url !== source.root) used.set(url, address);
+          return address;
+        },
+      };
       const optsForFile = { ...content, places, version: versions.get(from) };
       const { bytes, contentType } = await movedContent(from, to, optsForFile);
       if (verified) {
@@ -712,6 +723,7 @@ async function buildPlan(opts: {
         const item = planAt.get(nameBefore(address) ?? "");
         if (item !== undefined && item !== from && !planAt.has(address)) changes.set(item, address);
       }
+      used.clear();
       const again = await movedContent(from, to, optsForFile);
       const response = await target.http.get(to, { accept: contentType, signal: opts.signal });
       return (await holds(response, again.bytes, again.contentType)) ? "same" : "different";
@@ -788,6 +800,7 @@ async function buildPlan(opts: {
     taken.add(targetUrl);
   }
   const states: ResourceState[] = [];
+  const destinations = new Map(planned.map((r) => [r.sourceUrl, r]));
   const dialect = target.implementation === "ess" ? "ess" : "css";
   // When durable receipts are available, an older tab's list of names can
   // never authorize sharing, even for the same account pair.
@@ -954,6 +967,13 @@ async function buildPlan(opts: {
       pending &&
       empty.has(resource.sourceUrl) &&
       ((privateLock && owned) || (needsLock && marked));
+    if (resource.already) {
+      const links = [...(linked.get(resource.sourceUrl) ?? [])].filter(([url, address]) => {
+        const destination = destinations.get(url) as PlannedResource;
+        return destination.targetUrl !== address || destination.besideUrl;
+      });
+      if (links.length) resource.links = links;
+    }
     if ((needsLock && (resumeFolder || !marked)) || askFinish)
       report.push({
         ...reportItem(
@@ -977,6 +997,17 @@ async function buildPlan(opts: {
           "resume",
         ),
       );
+    else if (resource.links)
+      report.push({
+        ...reportItem(
+          "target-exists",
+          resource.sourceUrl,
+          "A link in this file may need to change if another file moves to a different address.",
+          canReplace && !guarded ? ["skip", "overwrite", "abort"] : ["skip", "abort"],
+          "links",
+        ),
+        kind: "update-links",
+      });
     else if (resource.already)
       report.push(
         reportItem(
@@ -1309,10 +1340,16 @@ function* review(
         ? {}
         : atNewAddress(state, resource.targetUrl)),
     };
+    const updateLinks = resource.links && !resource.already;
+    if (updateLinks) {
+      resourceState.match = undefined;
+      resourceState.sharing = undefined;
+    }
     const protectedDecision = decisions.get(`protected-target:${resource.sourceUrl}`);
-    const existingDecision =
-      resource.kind === "resource" &&
-      decisions.get(`finish:${resource.sourceUrl}`) === "per-resource"
+    const existingDecision = updateLinks
+      ? decisions.get(`update-links:${resource.sourceUrl}`)
+      : resource.kind === "resource" &&
+          decisions.get(`finish:${resource.sourceUrl}`) === "per-resource"
         ? "overwrite"
         : decisions.get(`target-exists:${resource.sourceUrl}`);
     // An existing container is never written, like the skipped root: only its contents are active.

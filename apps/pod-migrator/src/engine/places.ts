@@ -9,6 +9,7 @@ export const reasons = {
   already: "It is already in the new pod",
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
+  links: "The links in this copy still point to the earlier addresses",
   name: "The new pod can't hold this name",
   invalid: "The file is damaged or could not be read in full",
   missing: "The file is no longer in the old pod",
@@ -99,11 +100,18 @@ export function withPlaces(plan: MigrationPlan, resolutions: Resolutions): Migra
       .filter((item) => keepsBoth(item) && resolutions[item.id] === "per-resource")
       .map((item) => item.resourceUrl),
   );
+  const resources = plan.resources.map((resource) =>
+    resource.besideUrl && both.has(resource.sourceUrl)
+      ? { ...resource, targetUrl: resource.besideUrl }
+      : resource,
+  );
+  if (!resources.some((resource) => resource.links)) return { ...plan, resources };
+  const selected = new Map(resources.map((r) => [r.sourceUrl, r.targetUrl]));
   return {
     ...plan,
-    resources: plan.resources.map((resource) =>
-      resource.besideUrl && both.has(resource.sourceUrl)
-        ? { ...resource, targetUrl: resource.besideUrl }
+    resources: resources.map((resource) =>
+      resource.links?.some(([url, comparedAt]) => selected.get(url) !== comparedAt)
+        ? { ...resource, already: undefined }
         : resource,
     ),
   };
@@ -119,6 +127,14 @@ export function notCopied(
   const skipped = plan.report
     .filter((item) => SKIPS_CONTENT.has(item.kind) && resolutions[item.id] === "skip")
     .map((item) => item.resourceUrl);
+  const declined = new Set(
+    plan.report
+      .filter((item) => item.kind === "update-links" && resolutions[item.id] === "skip")
+      .map((item) => item.resourceUrl),
+  );
+  if (declined.size)
+    for (const item of withPlaces(plan, resolutions).resources)
+      if (declined.has(item.sourceUrl) && !item.already) skipped.push(item.sourceUrl);
   // Leaving the new pod's own top folder as it is says nothing about what goes into it.
   const top = plan.resources.find((resource) => resource.targetUrl === targetRoot)?.sourceUrl;
   const out = new Set([...leaveOut, ...skipped]);

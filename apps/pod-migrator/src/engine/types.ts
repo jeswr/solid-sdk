@@ -21,7 +21,7 @@ export type {
   Subject,
 } from "@jeswr/pod-access";
 /** `not-shared`: files that arrived before, and that only their new owner can open. */
-export type ReportKind = PolicyReportKind | "not-shared" | "finish";
+export type ReportKind = PolicyReportKind | "not-shared" | "finish" | "update-links";
 export type ReportItem = Omit<PolicyReportItem, "kind"> & {
   kind: ReportKind;
   /** The previous move wrote and verified this version. Replacement still needs a choice. */
@@ -63,6 +63,8 @@ export interface PlannedResource {
   size?: number;
   /** The new pod has this very file at `targetUrl`, from an earlier run or by chance. */
   already?: true;
+  /** The comparison depends on these addresses, which may change during review. */
+  links?: [source: string, comparedAt: string][];
   /** A free address next to a different file that is at `targetUrl`, for keeping both. */
   besideUrl?: string;
 }

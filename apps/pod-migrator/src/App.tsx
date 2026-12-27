@@ -420,7 +420,9 @@ function ResultView({ report }: { report: RunReport }) {
                 <br />
                 {result.verified
                   ? "Each copy matches the old file with any link changes you chose."
-                  : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
+                  : result.skipped.some(({ reason }) => reason === reasons.links)
+                    ? "Some links still point to the earlier copies. See the files left out below."
+                    : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
               </p>
             )}
           {report.leaving && result.verified && inPlace && (
@@ -1594,7 +1596,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                     ) : (
                       <>
                         {(behind.length > 0 || !unresolved) && (
-                          <BeforeStart {...{ plan, behind, leaving }} root={source?.root ?? ""} />
+                          <BeforeStart
+                            plan={withPlaces(plan, resolutions)}
+                            {...{ behind, leaving }}
+                            root={source?.root ?? ""}
+                          />
                         )}
                         <p>
                           {unresolved

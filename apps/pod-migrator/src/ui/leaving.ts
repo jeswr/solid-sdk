@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What changes when a person leaves the old pod's service.
-import { isUnder, notCopied } from "../engine/places.js";
+import { isUnder, notCopied, withPlaces } from "../engine/places.js";
 import type { MigrationPlan, Resolutions } from "../engine/types.js";
 
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
@@ -36,8 +36,8 @@ export function staysBehind(
   const out = notCopied(plan, resolutions, leftOut, targetRoot);
   const planned = new Set(plan.resources.map((resource) => resource.sourceUrl));
   return [
-    ...plan.resources
-      .filter(
+    ...withPlaces(plan, resolutions)
+      .resources.filter(
         ({ kind, already, sourceUrl }) => kind === "resource" && !already && out.has(sourceUrl),
       )
       .map((resource) => resource.sourceUrl),

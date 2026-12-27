@@ -120,7 +120,13 @@ export async function executeMigration(
     if (entry.state.match && !entry.leftOut) continue;
     result.skipped.push({
       url: entry.state.resource.sourceUrl,
-      reason: entry.leftOut ? reasons.leftOut : entry.kept ? reasons.already : reasons.notChosen,
+      reason: entry.leftOut
+        ? reasons.leftOut
+        : entry.kept
+          ? reasons.already
+          : entry.state.resource.links
+            ? reasons.links
+            : reasons.notChosen,
     });
   }
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });
@@ -1105,14 +1111,17 @@ export async function executeMigration(
     if (problems.length && !copies.size && !result.stopped) {
       result.failed.push(...problems);
     } else {
-      result.verified = !result.stopped;
+      const wrongLinks = result.skipped.some(({ reason }) => reason === reasons.links);
+      result.verified = !result.stopped && !wrongLinks;
       log(
         "info",
-        !checked.length
-          ? "No copies to check"
-          : result.stopped
-            ? "What arrived is verified"
-            : "Migration verified",
+        wrongLinks
+          ? reasons.links
+          : !checked.length
+            ? "No copies to check"
+            : result.stopped
+              ? "What arrived is verified"
+              : "Migration verified",
       );
     }
   } catch (error) {

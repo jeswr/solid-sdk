@@ -123,6 +123,21 @@ export const kindWords: Record<ReportKind, KindWords> = {
       "per-resource": keepBoth,
     },
   },
+  "update-links": {
+    title: "Links to files with new names",
+    about:
+      "If you keep both copies of a file, links to it may need to change in other files already in your new pod.",
+    options: {
+      skip: {
+        label: "Leave the links as they are",
+        effect: "A link may open the wrong copy. We’ll list the files this affects.",
+      },
+      overwrite: {
+        label: "Update the links",
+        effect: "Replace these files only if the links change. Keep their sharing as it is.",
+      },
+    },
+  },
   "not-shared": {
     title: "Files that only you can open now",
     about:
