@@ -388,12 +388,7 @@ export function publishRepository(
   }
   async function container(parent: string, name: string, privateSource = false): Promise<string> {
     const url = new URL(`${name}/`, parent).href;
-    try {
-      await storage.head(url);
-      return url;
-    } catch (error) {
-      if (!missing(error)) throw error;
-    }
+    if (await exists(url)) return url;
     try {
       return await newContainer(parent, name, privateSource);
     } catch (error) {
@@ -1729,7 +1724,7 @@ export function publishRepository(
     await assertOwnerOnly(page.url);
     // A restored draft may still have the changes file that Restore copied
     // into history. Only a fresh deletion can record that version.
-    const changes = page.changes ?? (await seenChanges(site, page));
+    const changes = await seenChanges(site, page);
     if (changes) await assertOwnerOnly(changesUrl(site, page));
     const was = { page, open };
     const deleted = new Date();
