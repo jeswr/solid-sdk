@@ -11,11 +11,14 @@ import {
   entryEvent,
   isEntryDocument,
   removeAdded,
+  removeEntry,
   resultMessage,
+  usualCalendar,
 } from "../src/apps/calendar/state/add-to-calendar";
 import { applySeriesPlan } from "../src/apps/calendar/state/editing";
 import { discoverCalendars } from "../src/apps/calendar/state/repository";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
+import { ticketEntry } from "../src/apps/wallet/lib/calendar-entry";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { purgeDeviceKeys } from "../src/lib/session/device-storage";
@@ -198,6 +201,33 @@ it("treats every difference as personal without a reliable record, but honours a
   expect(synced.entries[0]?.outcome).toBe("updated");
   expect((await io().loadEvent(url))?.data.name).toBe(later.name);
   set.mockRestore();
+});
+
+it("protects a rescheduled Wallet ticket from stale removal and leaves a removed event out on refresh", async () => {
+  const ticket = ticketEntry({
+    url: new URL("wallet/show.ttl", DEMO_ROOT).href,
+    etag: null,
+    kind: "ticket",
+    name: "Evening show",
+    expires: new Date("2027-02-03"),
+    created: new Date(NOW),
+    modified: new Date(NOW),
+  });
+  if (!ticket) throw new Error("Missing ticket entry");
+  const target = usualCalendar(session.webId, [personal, work]);
+  expect(target).toBe(personal);
+  const first = await addEntries(session, calendars, target, [ticket]);
+  expect(first.entries).toMatchObject([{ outcome: "added", calendar: personal }]);
+  const later = { ...ticket, start: "2027-02-04" };
+  const updated = await addEntries(session, calendars, undefined, [later]);
+  expect(updated.entries).toMatchObject([{ outcome: "updated", start: later.start }]);
+  expect(await removeEntry(session, calendars, ticket.source, ticket)).toBe("changed");
+  expect(await removeEntry(session, calendars, ticket.source, later)).toBe("removed");
+  expect(await addEntries(session, calendars, undefined, [later])).toEqual({
+    entries: [],
+    failed: [],
+  });
+  expect(await removeEntry(session, calendars, ticket.source)).toBe("none");
 });
 
 it("neither replaces a different event at the old address nor undoes someone's later edits", async () => {
