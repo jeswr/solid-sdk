@@ -16,7 +16,7 @@ export function DoseReview({ entries, now }: { entries: DoseRecord[]; now: Date 
       <summary>
         Review {entries.length} {entries.length === 1 ? "dose" : "doses"} under earlier instructions
       </summary>
-      <p>These entries are separate from the current schedule.</p>
+      <p>The dose of the medicine has changed since you logged these.</p>
       <ul>
         {entries.map(({ iri, regimen, outcome, at }) => (
           <li key={iri}>

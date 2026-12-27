@@ -329,6 +329,28 @@ describe("set aside from money ready to assign", () => {
     const view = budgetView(budgets, transactions, categories, "2026-12");
     expect(view.current.currencies[0]?.availableToBudget).toBe(5000 - (held ?? 0));
   });
+  it("doesn't merge a category that an Undo gives money while the merge runs", async () => {
+    const { client, snapshot } = await setup();
+    await saveBudgetAssignments(client, month, [row(5000)], []);
+    await saveBudgetAssignments(client, "2026-12", [row(0)], []);
+    let moved = false;
+    const racing: MoneyClient = {
+      ...client,
+      fetch: async (input, init) => {
+        const reply = await client.fetch(input, init);
+        // The merge has planned by now, with nothing set for December.
+        if (!moved && init?.method === "PUT" && String(input).endsWith(`/budgets/${month}.ttl`)) {
+          moved = true;
+          await saveBudgetAssignments(client, "2026-12", [row(-5000)], [row(0)]);
+        }
+        return reply;
+      },
+    };
+    await expect(mergeCategory(racing, food, bus)).rejects.toThrow();
+    const { categories, budgets } = await snapshot();
+    expect(categories.map(({ id }) => id)).toContain(food);
+    expect(budgets[1]?.assignments).toEqual([row(-5000)]);
+  });
   it.each([
     "merged",
     "income",

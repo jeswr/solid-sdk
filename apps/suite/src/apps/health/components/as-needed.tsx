@@ -4,7 +4,7 @@
 import { Button } from "@jeswr/suite-ui";
 import { Pill } from "lucide-react";
 import { useRef, useState } from "react";
-import { answersFor, DOSE_DAYS, type DoseRecord, isCurrent } from "../lib/data/doses";
+import { DOSE_DAYS, type DoseRecord, isCurrent } from "../lib/data/doses";
 import type { ClinicalRecord } from "../lib/data/records";
 import { diaryDay } from "../lib/diary-time";
 import { momentLabel } from "../lib/format";
@@ -16,11 +16,12 @@ export const asNeeded = (record: ClinicalRecord) =>
 export const active = (record: ClinicalRecord, clock: Date) =>
   isCurrent(record, clock) && record.date <= diaryDay(clock);
 
-/** A skip or a different prescription cannot answer when this one was last taken. */
+/** A skip is never a dose taken. A dose taken before the medicine was edited still counts. */
 export function lastTaken(record: ClinicalRecord, logged: readonly DoseRecord[]) {
   let last: DoseRecord | undefined;
-  for (const dose of answersFor(record, logged))
-    if (dose.outcome === "taken" && (!last || dose.at > last.at)) last = dose;
+  for (const dose of logged)
+    if (dose.statement === record.iri && dose.outcome === "taken" && (!last || dose.at > last.at))
+      last = dose;
   return last;
 }
 export function takenText(last: DoseRecord | undefined, clock: Date) {

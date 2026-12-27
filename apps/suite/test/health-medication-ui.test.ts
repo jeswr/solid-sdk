@@ -366,8 +366,9 @@ it.each([
     await view.unmount();
     const reloaded = await screen();
     await eventually(() => expect(reloaded.host.textContent).toContain("10 mg"));
-    expect(reloaded.host.textContent).not.toContain("Last taken");
-    expect(reloaded.host.textContent).not.toContain("All done for today");
+    expect(reloaded.host.textContent).toContain(
+      frequency === "none" ? "Last taken" : "All done for today",
+    );
     expect(reloaded.host.textContent).toContain("5 mg");
     expect(reloaded.host.textContent).toContain("Review");
   } finally {

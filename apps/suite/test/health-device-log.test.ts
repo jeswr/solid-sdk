@@ -19,6 +19,7 @@ import {
   doseRange,
   loadDoses,
   logDoses,
+  otherAmount,
   removeDose,
   scheduledDoses,
 } from "../src/apps/health/lib/data/doses";
@@ -665,7 +666,7 @@ async function medicine(dose = "") {
   reads.length = 0;
   return { store, record, entry, reads, logged: () => loadDoses(store, doseRange(new Date(at))) };
 }
-it("does not credit a different regimen installed between the last prescription read and PUT", async () => {
+it("keeps the amount that was taken when the medicine changes between the last read and the PUT", async () => {
   const { store, entry, record, logged } = await medicine("5 mg");
   keepEntry(account, entry);
   const write = store.write;
@@ -691,22 +692,18 @@ it("does not credit a different regimen installed between the last prescription 
       ({ scheduledAt }) => scheduledAt.toISOString() === entry.scheduledAt,
     );
   expect(current.dose).toBe("10 mg");
-  expect(state(current)?.dose).toBeNull();
-  expect(state(record)?.state).toBe("taken");
+  // Showing it as due could have the person take it twice. It is listed for review instead.
+  expect(state(current)?.state).toBe("taken");
   expect(answers).toHaveLength(1);
-  // Answering the new prescription keeps the original available for review.
-  await keepAndSend(store, { ...entry, id: `dose-${crypto.randomUUID()}`, etag: current.etag });
-  const both = await logged();
-  expect(both).toHaveLength(2);
-  expect(both.map(({ regimen }) => regimen?.directions.split(" · ")[0]).sort()).toEqual([
-    "10 mg",
-    "5 mg",
-  ]);
-  if (!answers[0]) throw new Error("Lost the original dose");
-  await removeDose(store, answers[0]);
-  expect(await logged()).toMatchObject([
-    { regimen: { directions: expect.stringContaining("10 mg") } },
-  ]);
+  const [answer] = answers;
+  if (!answer) throw new Error("Lost the dose");
+  expect(answer.regimen?.directions).toBe("5 mg");
+  expect(otherAmount(current, answer)).toBe(true);
+  expect(otherAmount(record, answer)).toBe(false);
+  await expect(
+    keepAndSend(store, { ...entry, id: `dose-${crypto.randomUUID()}`, etag: current.etag }),
+  ).rejects.toThrow();
+  expect(await logged()).toHaveLength(1);
 });
 
 it("rechecks both the medicine and the scheduled dose before sending, including across months", async () => {

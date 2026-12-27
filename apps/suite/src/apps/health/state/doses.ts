@@ -9,10 +9,10 @@ import {
   doseIri,
   logDoses,
   medicationOf,
+  otherAmount,
   regimenOf,
   removeDose,
   sameAnswer,
-  sameRegimen,
 } from "../lib/data/doses";
 import { loadDosesFor } from "../lib/data/opening";
 import type { ClinicalRecord } from "../lib/data/records";
@@ -58,24 +58,18 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
   const prescriptions = useMemo(
     () =>
       new Map(
-        "data" in medicines
-          ? medicines.data.map(
-              (record) => [record.iri, { etag: record.etag, regimen: regimenOf(record) }] as const,
-            )
-          : [],
+        "data" in medicines ? medicines.data.map((record) => [record.iri, record] as const) : [],
       ),
     [medicines],
   );
-  const { current, review } = useMemo(() => {
-    const current: DoseRecord[] = [];
-    const review: DoseRecord[] = [];
-    for (const dose of loaded?.records ?? []) {
-      const prescription = prescriptions.get(dose.statement);
-      if (prescription && sameRegimen(dose.regimen, prescription.regimen)) current.push(dose);
-      else if (dose.regimen) review.push(dose);
-    }
-    return { current, review };
-  }, [loaded, prescriptions]);
+  const review = useMemo(
+    () =>
+      (loaded?.records ?? []).filter((dose) => {
+        const record = prescriptions.get(dose.statement);
+        return record && otherAmount(record, dose);
+      }),
+    [loaded, prescriptions],
+  );
   // A lost reply or a failed storage removal can leave a local copy of an
   // answer that is already on the pod. Its Undo must reach the pod too.
   const local = useMemo(() => {
@@ -104,7 +98,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
   }, [loaded]);
   const doses = useMemo(() => {
     if (!loaded) return null;
-    const byKey = new Map(current.map((dose) => [keyOf(dose), dose]));
+    const byKey = new Map(loaded.records.map((dose) => [keyOf(dose), dose]));
     // After reconnecting, the device copy goes away before the next read
     // finishes. Keep the confirmed dose visible until that read catches up.
     if (sentDoses !== loaded.sentDoses)
@@ -121,7 +115,7 @@ export function useDoses(medicines: ReturnType<typeof useRecords>) {
       if (dose) byKey.set(key, dose);
       else byKey.delete(key);
     return [...byKey.values()];
-  }, [loaded, current, prescriptions, edits, local, store, sentDoses]);
+  }, [loaded, prescriptions, edits, local, store, sentDoses]);
   const apply = useCallback(
     async (key: string, dose: DoseRecord | null, write: () => Promise<unknown>) => {
       const edit: Edit = { key, dose, done: false };

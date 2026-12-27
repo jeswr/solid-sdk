@@ -375,6 +375,13 @@ export async function readBankFile(
           (marker !== undefined && readable(text, { ...before.options, columns: saved }) === "yes"))
       ) {
         mapping = { ...mapping, ...directionMapping(mapping.rows, before.options) };
+        // The column that told the direction now has words nobody has explained.
+        if (!matched && marker !== undefined && !mapping.unclear)
+          return {
+            kind: "columns",
+            mapping: { ...mapping, unclear: headers[at(marker)] },
+            sure: false,
+          };
         named = true;
       }
     }

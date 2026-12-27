@@ -362,13 +362,18 @@ function append(waiting: Operation[], next: Operation, sent: Operation[]): Opera
     );
     if (removal?.kind === "delete trip") {
       const reservations = removal.bookings;
+      // Edits that Delete had to wait for, such as a move, are still wanted without it.
+      const kept = removal.sending
+        ? [...rest, restoreOf(removal)]
+        : waiting.filter((op) => op !== removal);
+      const targets = new Set(kept.map(targetOf));
+      // The trip comes back before its bookings do. That isn't taking a moved one off again.
       return [
-        ...rest,
-        ...(removal.sending ? [restoreOf(removal)] : []),
+        ...kept,
         ...differences(
           { trips: [removal.trip], reservations },
           { trips: [next.trip], reservations },
-        ),
+        ).filter((op) => op.kind !== "take off" || !targets.has(targetOf(op))),
       ];
     }
   }

@@ -26,7 +26,7 @@ export interface DoseRecord {
   iri: string;
   /** The medication record (health:MedicationStatement) this dose belongs to. */
   statement: string;
-  /** What the person was taking. Older doses have only the statement link. */
+  /** What the person was taking: the name and the amount. Older doses have only the statement link. */
   regimen?: Regimen;
   outcome: DoseOutcome;
   /** When it was due; null for a medicine taken as needed. */
@@ -59,7 +59,7 @@ export function putDose(document: HealthDocument, input: DoseInput): void {
   if (input.scheduledAt) dose.scheduledTime = input.scheduledAt;
   if (input.outcome === "taken") dose.startTime = input.at;
   dose.created = input.at;
-  if (input.regimen && ownDose(input.iri)) {
+  if (input.regimen?.directions && ownDose(input.iri)) {
     const details = new Details(input.iri, document, DataFactory);
     details.name = input.regimen.name;
     details.note = input.regimen.directions;

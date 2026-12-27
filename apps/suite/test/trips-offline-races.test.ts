@@ -457,3 +457,28 @@ it("keeps a missing destination and its deletion together even without reader ch
   expect((await t.store.load()).trips).toMatchObject([{ id: t.a, reservations: [t.room.id] }]);
   expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
 });
+
+// Undo used to drop the edits that Delete had been waiting for, and the moved booking's file went.
+it.each([
+  "destination",
+  "source",
+])("Undo of an offline Delete keeps an earlier move (%s)", async (which) => {
+  const t = await twoTabs();
+  if (which === "source") {
+    t.offline.edit(t.a, { name: "Faro in May" });
+    await t.offline.finished();
+  }
+  t.offline.move(t.room.id, t.a, t.b);
+  await t.offline.finished();
+  const undo = t.offline.removeTrip(which === "source" ? t.a : t.b);
+  await undo.saved;
+  await undo();
+  await t.offline.finished();
+  await (await t.reopen()).send();
+  const { trips, reservations } = await t.store.load();
+  expect(trips.find(({ id }) => id === t.a)?.reservations).toEqual([]);
+  expect(trips.find(({ id }) => id === t.b)?.reservations).toEqual([t.room.id]);
+  expect(reservations).toMatchObject([{ id: t.room.id }]);
+  if (which === "source") expect(trips.find(({ id }) => id === t.a)?.name).toBe("Faro in May");
+  expect(t.queue().read()).toBeUndefined();
+});

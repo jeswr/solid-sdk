@@ -1118,6 +1118,17 @@ describe("when a single sign or a single word cannot distinguish both directions
     expect(await stored()).toContainEqual(["Market", "-15"]);
     expect(await stored()).toContainEqual(["Pay", "3"]);
   });
+  it("asks again when the words of a saved direction column are new", async () => {
+    const header = "Date,Description,How much?,Type\n";
+    await take(`${header}2026-06-15,Shop,15,Debit\n2026-06-16,Pay,3,Credit\n`, {
+      columns: { date: 0, description: 1, amount: 2, marker: 3 },
+      dateFormat: "YYYY-MM-DD",
+    });
+    const found = columns(await read(`${header}2026-07-15,Market,15,DD\n2026-07-16,Pay,3,BGC\n`));
+    expect(found.sure).toBe(false);
+    expect(found.mapping.unclear).toBe("Type");
+    expect(found.mapping.options.columns.amount).toBe(2);
+  });
   it("uses the mapped amount even when another column is called Amount", async () => {
     const header = "Who?,Amount,Type,When?,How much?\n";
     await take(`${header}Shop,-10,Debit,15/06/2026,-15\nReturn,-7,Debit,16/06/2026,+3\n`, {

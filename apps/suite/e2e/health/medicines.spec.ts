@@ -39,7 +39,7 @@ async function holdDosePut(page: Page) {
   return () => page.evaluate(() => window.dispatchEvent(new Event("sendDose")));
 }
 
-test("a dose saved during a prescription change stays under its earlier instructions", async ({
+test("a dose saved during a change of its amount is not due again and is listed for review", async ({
   page,
   context,
 }) => {
@@ -66,9 +66,10 @@ test("a dose saved during a prescription change stays under its earlier instruct
   await ready(page, "/health", "Summary");
   const medicines = page.getByRole("region", { name: "Medicines", exact: true });
   await expect(medicines).toContainText("2 tablets");
-  await expect(taken).toBeVisible();
+  // It used to look due again, which could have somebody take it twice.
+  await expect(taken).toHaveCount(0);
   await medicines.getByText(/Review 1 dose under earlier instructions/).press("Enter");
-  await expect(medicines.getByText(/Vitamin D · 1 tablet · Daily/)).toBeVisible();
+  await expect(medicines.getByText(/Vitamin D · 1 tablet · taken/)).toBeVisible();
   await accessible(page);
 });
 

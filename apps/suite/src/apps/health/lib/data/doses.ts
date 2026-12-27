@@ -27,7 +27,6 @@ import {
   deleteRecord,
   followsSchedule,
   isRecordDate,
-  schedule,
   scheduleFor,
 } from "./records";
 
@@ -71,35 +70,23 @@ export function doseIri(store: Pick<HealthStore, "base">, input: DoseLogInput): 
   return `${store.base}${pathOf(input)}#${input.id}`;
 }
 /** A statement can change between the last read and the write to the dose month.
- * Save the human-readable prescription with the answer, so a later read can tell. */
+ * Save the amount with the answer, so a later read can tell. */
 export const regimenOf = (record: ClinicalRecord): Regimen => ({
   name: record.name,
-  directions: [
-    record.dose.trim(),
-    schedule(record),
-    record.date && `From ${record.date}`,
-    record.endDate && `Until ${record.endDate}`,
-  ]
-    .filter(Boolean)
-    .join(" · "),
+  directions: record.dose.trim(),
 });
+/** Whether another amount was taken than the medicine says now. Such a dose still answers its
+ * time, since showing it as due could have somebody take it twice, and is listed for review. */
+export const otherAmount = (record: ClinicalRecord, dose: DoseRecord) =>
+  dose.statement === record.iri &&
+  dose.regimen !== undefined &&
+  dose.regimen.directions !== record.dose.trim();
 
-export const sameRegimen = (a?: Regimen, b?: Regimen) =>
-  !a || !b || (a.name === b.name && a.directions === b.directions);
+const answersFor = (record: ClinicalRecord, logged: readonly DoseRecord[]) =>
+  logged.filter((dose) => dose.statement === record.iri);
 
-export const answersFor = (record: ClinicalRecord, logged: readonly DoseRecord[]) => {
-  const current = regimenOf(record);
-  return logged.filter(
-    (dose) => dose.statement === record.iri && sameRegimen(dose.regimen, current),
-  );
-};
-
-export const sameDose = (
-  dose: DoseRecord,
-  input: Pick<DoseRecord, "statement" | "scheduledAt" | "regimen">,
-) =>
+export const sameDose = (dose: DoseRecord, input: Pick<DoseRecord, "statement" | "scheduledAt">) =>
   dose.statement === input.statement &&
-  sameRegimen(dose.regimen, input.regimen) &&
   input.scheduledAt !== null &&
   dose.scheduledAt?.getTime() === input.scheduledAt.getTime();
 /** Saves several doses of one month in one write. */
@@ -131,7 +118,7 @@ export async function logDoses(
 }
 export const sameAnswer = (a: DoseRecord, b: DoseRecord) =>
   a.statement === b.statement &&
-  sameRegimen(a.regimen, b.regimen) &&
+  (!a.regimen || !b.regimen || a.regimen.directions === b.regimen.directions) &&
   a.outcome === b.outcome &&
   a.at.getTime() === b.at.getTime() &&
   a.scheduledAt?.getTime() === b.scheduledAt?.getTime();

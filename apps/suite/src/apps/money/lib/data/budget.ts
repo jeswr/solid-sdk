@@ -133,6 +133,9 @@ export async function saveBudgetAssignments(
 export async function forgetEmptyAssignments(client: MoneyClient, month: string, id: string) {
   const store = storeOf(client);
   const loaded = await store.read(`budgets/${month}.ttl`);
+  // An Undo can have given it money after the merge looked. That must move as well.
+  const rows = nonzero(readBudget(loaded.document, loaded.url, month));
+  if (rows.some(({ categoryId }) => categoryId === id)) throw new MoneyIoError(412);
   dropEmptyAssignments(loaded.document, loaded.url, id);
   await store.write(loaded.url, loaded.document, loaded.condition);
 }
