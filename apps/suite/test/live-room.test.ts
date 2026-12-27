@@ -3,9 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
 import { FakeRelay } from "../../../packages/y-solid/src/testRelay";
 import { makeStorage, members, withRealtime } from "../../../packages/y-solid/src/testStorage";
-import { watchLocalEdits } from "../src/lib/live/local";
-import { livePerson, openPresence, presenceNews } from "../src/lib/live/presence";
-import { LiveRoom } from "../src/lib/live/room";
+import { LiveRoom, livePerson, openPresence, presenceNews, watchLocalEdits } from "../src/lib/live";
 
 const rooms: LiveRoom[] = [];
 let relay: FakeRelay;

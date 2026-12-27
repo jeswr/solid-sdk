@@ -2,6 +2,12 @@
 
 # Live editing
 
+Import from `@/lib/live` or use the individual modules below. Apps with an
+existing save format can use `openPresence` alone and keep their writer. With
+a Yjs log, use `room.provider.awareness` while `room.mode === "live"`. For
+local cursors at other times, use `openPresence` with just `{ instance }`.
+Destroy the previous presence room before switching.
+
 Use `liveServices(session, caps, resource)` from `./services` for the storage
 holding the open item. Check the active account and edit access before joining.
 Pass the authorised Yjs log URL and the app's Y.Doc to `LiveRoom` from `./room`.
