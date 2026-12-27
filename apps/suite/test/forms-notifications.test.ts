@@ -248,27 +248,31 @@ it("recognises a retry when storage assigns an unrelated document name", async (
   expect((await library.store.answers(model)).answers).toHaveLength(1);
   expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
   expect(await library.store.count(model)).toBe(1);
+  // A copy that arrives after the first was seen is no news.
+  markSeen(ALICE, url, await library.store.arrivals(model));
+  await pod.fetch(folder, {
+    method: "POST",
+    headers: { "content-type": "text/turtle", slug: "later.ttl" },
+    body: copy,
+  });
+  expect(await source.list(signal())).toEqual([]);
 });
 
-it("counts equivalent retries once regardless of serialised length", async () => {
-  const { source, form, session, library, folder, pod } = await fixture();
+it("never opens answers of different sizes to count them", async () => {
+  // Counting copies used to open every answer, however many there were.
+  const { source, form, session, requests, folder, library } = await fixture();
   const { model, url } = form;
   markSeen(ALICE, url, []);
-  const values = toValues(model, { [model.fields[0]?.key as string]: "Original" });
-  await sendAnswer(model, values, { id: "order", session, route: "own" });
-  const first = await library.store.arrivals(model);
-  const copy = await (await pod.fetch(`${folder}order.ttl`)).text();
-  await pod.fetch(`${folder}another.ttl`, {
-    method: "PUT",
-    headers: { "content-type": "text/turtle" },
-    body: `${copy}\n`,
-  });
-  expect((await library.store.answers(model)).answers).toHaveLength(1);
-  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
-  expect(await library.store.count(model)).toBe(1);
-  expect(await library.store.arrivals(model)).toEqual(first);
-  markSeen(ALICE, url, first);
-  expect(await source.list(signal())).toEqual([]);
+  for (const words of ["Garlic", "Leeks and onions"])
+    await sendAnswer(model, toValues(model, { [model.fields[0]?.key as string]: words }), {
+      id: words.slice(0, 5),
+      session,
+      route: "own",
+    });
+  requests.length = 0;
+  expect((await source.list(signal()))[0]?.title).toBe("2 new answers to “Meetup”");
+  expect(await library.store.count(model)).toBe(2);
+  expect(requests.filter(({ url }) => url.startsWith(folder) && url !== folder)).toEqual([]);
 });
 
 it("keeps equally sized unreadable arrivals separate and out of the notice text", async () => {

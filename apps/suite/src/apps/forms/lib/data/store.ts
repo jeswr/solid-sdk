@@ -1254,10 +1254,17 @@ export async function listedArrivals(storage: StorageClient, shape: string) {
   return {
     times,
     async distinct(form: FormModel, signal?: AbortSignal, since?: number) {
-      // Equivalent answers can have different names and serialised lengths.
-      const possible = answers.filter(
-        ({ possibleAnswer, size }) => possibleAnswer && size <= MAX_ANSWER_BYTES,
+      // A copy sent again can have another name, but it says the same in the same bytes.
+      // Answers of any other size are never opened just to count them. Where a server lists
+      // no sizes, Forms compares them all, and a notice (`since`) opens none.
+      const bySize = Map.groupBy(
+        answers.filter(
+          ({ possibleAnswer, size }) =>
+            possibleAnswer && size <= MAX_ANSWER_BYTES && (size > 0 || since === undefined),
+        ),
+        ({ size }) => size,
       );
+      const possible = answers.filter((answer) => (bySize.get(answer.size)?.length ?? 0) > 1);
       if (
         possible.length < 2 ||
         (since !== undefined && !possible.some(({ sent }) => Number(sent) >= since))

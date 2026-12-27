@@ -158,7 +158,8 @@ and makes no folders or access changes.
 Anyone can write to an open form's folder. `FormsStore.answers` groups retries across the whole
 listing before dividing it into pages, newest first. For other pages it can compare short keys
 without keeping the answers in memory. Deleting an answer includes all recorded copies on any
-page. Documents too large to be answers are set aside unread, so they
+page. The counts in the list compare only answers of one size, and a notification opens
+none on a server that lists no sizes. Documents too large to be answers are set aside unread, so they
 take no answer's place. It keeps only the form's own questions and counts what it cannot read. A
 folder too large to list is an error of its own (`TooManyAnswersError`), never a partial list.
 
