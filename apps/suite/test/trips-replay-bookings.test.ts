@@ -5,8 +5,10 @@ import {
   changeText,
   keptChanges,
   offlineStore,
+  over,
   queued,
   replay,
+  send,
 } from "../src/apps/trips/lib/data/offline-changes";
 import { createTripsState } from "../src/apps/trips/state/trips-state";
 import { documentOf, MAIL, stay, tripsPod } from "./trips-pod";
@@ -189,4 +191,36 @@ it("retains a missing move even when replay runs without reader checks", async (
     { kind: "put", item: { reservationNumber: "HOTEL7" } },
   ]);
   expect(t.trip(to).reservations).toEqual([]);
+});
+
+it("keeps only the replacement in the offline trip when reopening before reconnect", async () => {
+  const t = await copy("inline");
+  const edited = over(t.edits.read(), t.state.getSnapshot());
+  const [trip] = edited.trips;
+  expect(trip?.reservations).toHaveLength(1);
+  expect(trip?.reservations).not.toContain(t.item.id);
+  expect(trip?.inline ?? []).toEqual([]);
+});
+
+it("saves the chosen copy if another device has already removed the original", async () => {
+  const t = await copy("inline");
+  await t.state.removeBooking(t.item.id, t.tripId).saved;
+  const { both } = await t.send();
+  const [op] = both;
+  assert.isDefined(op);
+  expect(await send([op], t.state, new AbortController().signal, true, t.edits)).toBe(true);
+  const after = await t.store.load();
+  expect(after.reservations).toMatchObject([{ reservationNumber: "IC88" }]);
+  expect(after.trips[0]?.reservations).toEqual([after.reservations[0]?.id]);
+});
+
+it("keeps an unconfirmed copy waiting if a refresh removed the original before replay could write", async () => {
+  const t = await copy("inline");
+  await t.store.saveTrip({ ...t.trip(t.tripId), reservations: [], inline: [] });
+  const refreshed = t.state.refresh();
+  const sending = t.send();
+  await refreshed;
+  expect((await sending).failed).toMatchObject([{ kind: "put" }]);
+  expect(t.edits.read()?.waiting).toHaveLength(1);
+  expect((await t.store.load()).trips[0]?.reservations).toEqual([]);
 });

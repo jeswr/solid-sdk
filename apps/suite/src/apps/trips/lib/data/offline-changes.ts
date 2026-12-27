@@ -14,6 +14,7 @@ import {
 import type { TripsState } from "../../state/trips-state";
 import { kindLabels } from "../booking-form";
 import { addItems, removeItem, tickItem, writeText } from "../packing";
+import { onto, withoutBookings } from "./booking-links";
 import {
   byId,
   changesBetween,
@@ -116,25 +117,16 @@ export function apply(records: Records, op: Operation): Records {
           item.id === op.id ? { ...op.to, etag: item.etag } : item,
         ),
       };
-    case "put":
+    case "put": {
+      const drop = new Set(op.replaces?.map((item) => item.id));
       return {
-        trips: onTrip((trip) => ({
-          ...trip,
-          reservations: [
-            ...new Set([
-              ...trip.reservations.filter((id) => !op.replaces?.some((old) => old.id === id)),
-              op.item.id,
-            ]),
-          ],
-        })),
+        trips: onTrip((trip) => onto(withoutBookings(trip, drop), [op.item])),
         reservations: byId(reservations, op.item.id) ? reservations : [...reservations, op.item],
       };
+    }
     case "take off":
       return {
-        trips: onTrip((trip) => ({
-          ...trip,
-          reservations: trip.reservations.filter((id) => id !== op.item.id),
-        })),
+        trips: onTrip((trip) => withoutBookings(trip, new Set([op.item.id]))),
         reservations,
       };
     default:
@@ -322,15 +314,7 @@ function original(
       if (earlier.kind === "put") bookings.delete(earlier.item.id);
       const old = earlier.kind === "put" ? (earlier.replaces ?? []) : [earlier.item];
       for (const item of old) bookings.set(item.id, item);
-      trip = {
-        ...trip,
-        reservations: [
-          ...new Set([
-            ...trip.reservations.filter((id) => id !== earlier.item.id),
-            ...old.map((item) => item.id),
-          ]),
-        ],
-      };
+      trip = onto(withoutBookings(trip, new Set([earlier.item.id])), old);
     }
   }
   return { ...op, trip, bookings: [...bookings.values()] };

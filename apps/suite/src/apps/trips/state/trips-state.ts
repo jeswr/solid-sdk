@@ -24,6 +24,7 @@ import {
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
+import { merged, onto, withoutBookings } from "../lib/data/booking-links";
 import { unreachable } from "../lib/data/saved";
 import type { Written as Words } from "../lib/packing";
 import type { TripAccess } from "../lib/sharing";
@@ -484,21 +485,6 @@ export function createTripsState(
       },
     });
   }
-  /** `all`, and those of `more` that it doesn't have yet. */
-  const merged = (all: readonly Reservation[], more: readonly Reservation[]) => [
-    ...all,
-    ...more.filter((item) => !all.some(({ id }) => id === item.id)),
-  ];
-  /** One that is kept inside the trip's own document goes back there with its details. */
-  const inside = (trip: Trip, items: readonly Reservation[]) => {
-    const kept = items.filter((item) => isInline(trip.id, item.id));
-    return kept.length ? { inline: merged(trip.inline ?? [], kept) } : {};
-  };
-  const onto = (trip: Trip, items: readonly Reservation[]): Trip => ({
-    ...trip,
-    ...inside(trip, items),
-    reservations: [...new Set([...trip.reservations, ...items.map(({ id }) => id)])],
-  });
   const showOn = (
     snapshot: TripSnapshot,
     tripId: string,
@@ -1056,7 +1042,7 @@ export function createTripsState(
     );
     const without = (entry: Trip) => {
       const drop = new Set(same.flatMap(({ id }) => [id, actual(id)]));
-      return { ...entry, reservations: entry.reservations.filter((id) => !drop.has(id)) };
+      return withoutBookings(entry, drop);
     };
     const deletion: Deletion = { before: view, unsure: false };
     const unchanged = asSeen(same);
@@ -1128,11 +1114,8 @@ export function createTripsState(
   function replaceBooking(tripId: string, copy: Reservation, originals: readonly Reservation[]) {
     const drop = new Set(originals.map(({ id }) => id));
     const unchanged = asSeen(originals);
-    const instead = (trip: Trip) => ({
-      ...trip,
-      reservations: trip.reservations.filter((id) => !drop.has(id)),
-      inline: trip.inline?.filter((item) => !drop.has(item.id)),
-    });
+    const before = new Set(view.trips.find((trip) => is(trip, tripId))?.reservations);
+    const instead = (trip: Trip) => withoutBookings(trip, drop);
     return enqueue({
       of: { what: bookingName(copy) },
       about: () => [tripId],
@@ -1148,8 +1131,10 @@ export function createTripsState(
       persist: async (snapshot) => {
         const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!trip) throw missing(tripId, "Trip no longer exists");
-        // Taken off since, or copied already by an earlier try.
-        if (!trip.reservations.some((id) => drop.has(id))) return snapshot;
+        // If the owner chose their copy after an original disappeared, save it.
+        // If the original disappeared while this request waited, ask first.
+        if (originals.some(({ id }) => before.has(id) !== trip.reservations.includes(id)))
+          throw new ChangedSinceOpenedError();
         unchanged();
         return saveOn(snapshot, instead(trip), [copy], [], true);
       },
@@ -1498,7 +1483,8 @@ export function createTripsState(
      */
     copyBooking(reservationId: string, tripId: string) {
       const item = view.reservations.find((entry) => is(entry, reservationId));
-      if (!item || store.owns(item)) return;
+      const trip = view.trips.find((entry) => is(entry, tripId));
+      if (!item || store.owns(item) || (trip && !trip.reservations.includes(item.id))) return;
       const { source: _source, ...details } = bookingInput(item);
       const copy: Reservation = {
         ...details,
