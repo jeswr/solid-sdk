@@ -74,7 +74,12 @@ const repo = vi.hoisted(() => ({
 // A deleted board's files go at once here: the wait for Undo has its own test in a browser.
 vi.mock("../src/apps/whiteboard/lib/undo-time", () => ({ UNDO_MS: 0 }));
 const notices = vi.hoisted(() =>
-  Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
+  Object.assign(
+    vi.fn().mockImplementation((_message, options) => {
+      if (options?.onAutoClose) setTimeout(options.onAutoClose, options.duration);
+    }),
+    { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+  ),
 );
 vi.mock("@jeswr/suite-ui", () =>
   Object.fromEntries([
@@ -502,6 +507,52 @@ it("brings a deleted board back as it was, and makes a copy once its files have 
   await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
   undo();
   await vi.waitFor(() => expect(repo.create).toHaveBeenCalled());
+});
+
+it("another page waits for an open Undo notification before resuming a deletion", async () => {
+  const local = storage();
+  const { render } = await mount({ local });
+  const goes = vi.spyOn(repo, "goesToTrash").mockReturnValue(true);
+  vi.useFakeTimers();
+  try {
+    notices.mockImplementationOnce(() => "still open");
+    listOf(render()).onDelete(board);
+    const [, options] = notices.mock.lastCall as [string, { action: { onClick: () => void } }];
+    repo.read.mockResolvedValueOnce(board);
+    const again = await mount({ local, expected: null });
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(repo.remove).not.toHaveBeenCalled();
+    options.action.onClick();
+    await vi.waitFor(() => expect(listOf(again.render()).boards).toEqual([board]));
+    expect(listOf(render()).boards).toEqual([board]);
+    expect(new Deletions(local, pod.webId, pod.storageUrl).list()).toEqual([]);
+  } finally {
+    goes.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("each dismissal commits only its own board deletion, once", async () => {
+  const { render } = await mount();
+  const remove = () => {
+    notices.mockImplementationOnce(() => "open");
+    listOf(render()).onDelete(board);
+    return notices.mock.lastCall?.[1] as {
+      action: { onClick: () => void };
+      onDismiss: () => void;
+      onAutoClose: () => void;
+    };
+  };
+  const first = remove();
+  first.action.onClick();
+  const second = remove();
+  first.onDismiss();
+  first.onAutoClose();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(repo.remove).not.toHaveBeenCalled();
+  second.onDismiss();
+  second.onAutoClose();
+  await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
 });
 
 it("says that a board went to Trash, and where to find it once Undo has passed", async () => {

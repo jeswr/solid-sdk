@@ -33,6 +33,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { withBrowserLock } from "@/lib/browser-lock";
 import { lendFirstLoad } from "@/lib/lend-first-load";
 import { changeTouches, reloadOnChange } from "@/lib/pod-reloads";
 import { warnRegistrationFailed } from "@/lib/registration-notice";
@@ -98,6 +99,7 @@ const SharedBoardView = lazy(() =>
   import("./shared-board").then(({ SharedBoardView }) => ({ default: SharedBoardView })),
 );
 const LOCAL = "local:";
+const undoLock = (id: string, at: number) => `whiteboard-undo:${at}:${id}`;
 /** Runs one tab at a time for each new board. */
 const onlyOnce = <T,>(id: string, run: () => Promise<T>): Promise<T> =>
   typeof navigator !== "undefined" && navigator.locks
@@ -858,38 +860,59 @@ function Boards({ session }: { session: PodSession }) {
     }
     setBoards((current) => current.filter((b) => b.id !== board.id));
     if (selected === board.id) show(null, "replace");
+    // A second tab can see the request immediately. Let it resume only after the
+    // person decides, the move settles or the browser releases a closed page's lock.
+    const held = Promise.withResolvers<void>();
+    if (recorded)
+      void withBrowserLock(undoLock(id, at), () => held.promise).catch(() => {
+        if (live.current && deleting.current.has(id))
+          toast.warning("Couldn't check other tabs. Keep this tab open until the move finishes.");
+      });
+    const go = (dismiss = true) => {
+      if (removals.current.get(id) !== go) return;
+      removals.current.delete(id);
+      if (dismiss) toast.dismiss(notice);
+      void erase(repository, board, kept, writer, at, parts, recorded === true, flushing).finally(
+        held.resolve,
+      );
+    };
     let undone = false;
     const recoverable = repository.goesToTrash(board);
-    toast(recoverable ? `“${board.title}” moved to Trash` : `Deleted “${board.title}”`, {
-      duration: UNDO_MS,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          if (undone) return;
-          undone = true;
-          // The message stays up for as long as the pointer rests on it.
-          if (!removals.current.has(id)) {
-            if (!recoverable) create(local.title, local.scene);
-            // One that couldn't be moved is back on the list.
-            else if (!latest.current.some((b) => b.id === id))
-              toast(`“${board.title}” is already in Trash. You can restore it from Drive.`);
-            return;
-          }
-          clearTimeout(timer);
-          removals.current.delete(id);
-          deleting.current.delete(id);
-          unkept.current.delete(warning);
-          deletions?.remove(id, at);
-          onUndo?.();
-          // The same board, at its own address and shared with the same people.
-          setBoards((current) =>
-            current.some((b) => b.id === id)
-              ? current
-              : [dirty.current.get(id) ?? kept, ...current],
-          );
+    const notice = toast(
+      recoverable ? `“${board.title}” moved to Trash` : `Deleted “${board.title}”`,
+      {
+        duration: UNDO_MS,
+        // The notification pauses its own countdown while the pointer rests on it.
+        onAutoClose: () => go(false),
+        onDismiss: () => go(false),
+        action: {
+          label: "Undo",
+          onClick: () => {
+            if (undone) return;
+            undone = true;
+            if (removals.current.get(id) !== go) {
+              if (!recoverable) create(local.title, local.scene);
+              // One that couldn't be moved is back on the list.
+              else if (!latest.current.some((b) => b.id === id))
+                toast(`“${board.title}” is already in Trash. You can restore it from Drive.`);
+              return;
+            }
+            removals.current.delete(id);
+            deleting.current.delete(id);
+            unkept.current.delete(warning);
+            deletions?.remove(id, at);
+            held.resolve();
+            onUndo?.();
+            // The same board, at its own address and shared with the same people.
+            setBoards((current) =>
+              current.some((b) => b.id === id)
+                ? current
+                : [dirty.current.get(id) ?? kept, ...current],
+            );
+          },
         },
       },
-    });
+    );
     let kept = local;
     // Its editor has just closed, and may still be sending the last edit.
     const flushing = writer?.flush().then(() => {
@@ -904,12 +927,6 @@ function Boards({ session }: { session: PodSession }) {
       pendingFields.current.delete(id);
       keep(id);
     });
-    const go = () => {
-      clearTimeout(timer);
-      if (!removals.current.delete(id)) return;
-      erase(repository, board, kept, writer, at, parts, recorded === true, flushing);
-    };
-    const timer = setTimeout(go, UNDO_MS);
     removals.current.set(id, go);
   };
   /** Moves a board to Trash, or deletes its files, and puts it back on the list when that can't be done. */
@@ -928,7 +945,7 @@ function Boards({ session }: { session: PodSession }) {
     const access = closing(id, at, `“${board.title}”`);
     let prepared = false;
     let remote: Board | "deleted" | null | undefined;
-    void task(
+    return task(
       async () => {
         let saved = board;
         let moving = false;
@@ -1018,18 +1035,27 @@ function Boards({ session }: { session: PodSession }) {
       if (!removals.current.delete(id)) return;
       // Leaving early: another tab may still offer Undo, and the next visit takes this up again.
       if (Date.now() < until) return;
-      const marker = due(board);
-      if (marker?.at === at)
-        return erase(pod, board, dirty.current.get(id) ?? board, undefined, at, marker.parts ?? []);
-      // The tab that asked for it has undone it, or has deleted the board itself.
-      pod.read(id).then(
-        (found) => {
-          deleting.current.delete(id);
-          const back = dirty.current.get(id) ?? found;
-          if (live.current) setBoards((now) => [...now.filter((b) => b.id !== id), back]);
-        },
-        () => {},
-      );
+      void withBrowserLock(undoLock(id, at), async () => {
+        if (!live.current) return;
+        const marker = due(board);
+        if (marker?.at === at)
+          return erase(
+            pod,
+            board,
+            dirty.current.get(id) ?? board,
+            undefined,
+            at,
+            marker.parts ?? [],
+          );
+        // The tab that asked for it has undone it, or has deleted the board itself.
+        const found = await pod.read(id).catch(() => null);
+        if (!found || !live.current) return;
+        deleting.current.delete(id);
+        const back = dirty.current.get(id) ?? found;
+        setBoards((now) => [...now.filter((b) => b.id !== id), back]);
+      }).catch(() => {
+        if (live.current) toast.warning("Couldn't check a deleted board. Reconnect to try again.");
+      });
     };
     // A millisecond over, because a timer may fire just short of its time.
     const timer = setTimeout(go, Math.max(0, until - Date.now()) + 1);

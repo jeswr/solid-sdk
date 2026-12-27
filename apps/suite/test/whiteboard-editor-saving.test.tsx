@@ -1112,6 +1112,32 @@ it("deletes at once, names the board and can undo", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Plan" }));
 });
 
+it("keeps the original board available for Undo while its notification is hovered", async () => {
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValueOnce([plan]);
+  pod.remove.mockReset();
+  const trash = vi.spyOn(pod, "goesToTrash").mockReturnValue(true);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan" }), { key: "Enter" });
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.mouseOver(undo);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(9000)));
+    expect(screen.getByRole("button", { name: "Undo" })).toBe(undo);
+    await act(async () => void fireEvent.click(undo));
+    expect(pod.remove).not.toHaveBeenCalled();
+    expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+    expect(screen.queryByText(/already in Trash/)).toBeNull();
+  } finally {
+    trash.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("moves focus to the neighbouring board when a menu action removes its card", async () => {
   pod.list.mockResolvedValue([
     stored("A", emptyScene()),

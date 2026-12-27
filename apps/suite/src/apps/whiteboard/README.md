@@ -57,8 +57,9 @@ any delivered comment alone. When local storage is full, copy the text before le
 
 ## Trash and sharing
 
-**Delete** offers **Undo** for six seconds. During that time the board can come back at
-the same address with its sharing intact. Whiteboard finishes saving before moving the
+**Delete** offers **Undo** for six seconds. Resting the pointer on the notification
+pauses the countdown. While Undo is available, the board can come back at the same
+address with its sharing intact. Whiteboard finishes saving before moving the
 description to Drive's Trash. If the drawing had no version when it was opened,
 Whiteboard checks its contents against the saved drawing. A different drawing stays
 where it is. The browser records the request so a reload can finish it without
