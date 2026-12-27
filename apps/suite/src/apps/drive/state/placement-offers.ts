@@ -173,9 +173,12 @@ export async function offerPlacement(
   documents: readonly FolderDocument[],
   { moved = false } = {},
 ): Promise<void> {
-  if (!documents.length || session.active?.() === false) return;
-  const audience = await readAudience(session, folder).catch(() => undefined);
-  if (session.active?.() === false || (audience && !audience.people.length && !audience.others))
+  // A first save can finish just after leaving Docs. Only this read may finish
+  // with that save. Any later sharing needs a choice in the currently open app.
+  const saving = session.canFinishSave ? { ...session, active: session.canFinishSave } : session;
+  if (!documents.length || saving.active?.() === false) return;
+  const audience = await readAudience(saving, folder).catch(() => undefined);
+  if (saving.active?.() === false || (audience && !audience.people.length && !audience.others))
     return;
   return new Promise((resolve) => {
     queue.push({

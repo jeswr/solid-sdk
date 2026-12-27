@@ -981,4 +981,59 @@ describe("a part of a video", () => {
       vi.useRealTimers();
     }
   });
+
+  it("releases abandoned player requests and keeps a bounded number of unanswered ports per page", async () => {
+    const { play, page, untouched } = await watching(() => undefined);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const requests = Array.from({ length: 30 }, () => {
+        const cancel = new AbortController();
+        const request = ask();
+        Object.defineProperty(request, "signal", { value: cancel.signal });
+        return { cancel, response: play(request) };
+      });
+      await vi.waitFor(() => expect(page.postMessage).toHaveBeenCalledTimes(30));
+      const waiting = vi.getTimerCount();
+      for (const { cancel } of requests) cancel.abort();
+      await vi.advanceTimersByTimeAsync(1);
+      const left = vi.getTimerCount();
+      await vi.advanceTimersByTimeAsync(30_000);
+      const responses = await Promise.all(requests.map(({ response }) => response));
+      expect(responses.every((response) => response?.status === 504)).toBe(true);
+      expect(waiting).toBeLessThanOrEqual(8);
+      expect(left).toBe(0);
+      expect(untouched()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("handles a page disappearing before or during the handoff without leaking a port", async () => {
+    const { play, page, get, untouched } = await watching(() => null);
+    get.mockRejectedValueOnce(new Error("Window closed"));
+    expect((await play())?.status).toBe(404);
+    const request = ask();
+    Object.defineProperty(request, "signal", { value: AbortSignal.abort() });
+    expect((await play(request))?.status).toBe(404);
+    expect(page.postMessage).not.toHaveBeenCalled();
+    page.postMessage.mockImplementationOnce(() => {
+      throw new Error("Window closed");
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect((await play())?.status).toBe(504);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(untouched()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects oversized parts and a reply for the wrong player", async () => {
+    let given = { body: new ArrayBuffer(2 ** 20 + 1), size: 2 ** 21, type: "video/mp4" };
+    const { play } = await watching(() => given);
+    expect((await play())?.status).toBe(504);
+    given = { body: four(), size: 100, type: "audio/mp4" };
+    expect((await play())?.status).toBe(504);
+  });
 });

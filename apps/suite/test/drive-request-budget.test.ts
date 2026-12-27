@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * How many requests Drive's everyday changes may make. Every write is checked again just before it
@@ -41,6 +42,56 @@ beforeEach(async () => {
   await createFolder(client, DRIVE, "home");
   for (const name of ["a.txt", "b.txt"])
     await pod.pod.fetch(`${HOME}${name}`, { method: "PUT", body: name });
+});
+
+it.each([
+  "refusal",
+  "cancel",
+])("bounds Trash preflight across folders and drains reads on %s", async (cause) => {
+  const folder = (url: string) => ({ url, name: "Team", kind: "folder" as const });
+  const picked = [folder(`${HOME}one/`), folder(`${HOME}two/`)];
+  const controller = new AbortController();
+  let active = 0;
+  let peak = 0;
+  let reads = 0;
+  const list = client.list;
+  client.list = async (url, options) => {
+    if (!picked.some((item) => url.startsWith(item.url))) return list(url, options);
+    if (picked.some((item) => url === item.url))
+      return Array.from({ length: 6 }, (_, i) => folder(`${url}nested-${i}/`));
+    return Array.from({ length: 10 }, (_, i) => ({
+      url: `${url}${i}.txt`,
+      name: `${i}.txt`,
+      kind: "file" as const,
+    }));
+  };
+  client.stat = async (url) => {
+    reads++;
+    active++;
+    peak = Math.max(peak, active);
+    try {
+      if (reads === 1) {
+        await Promise.resolve();
+        if (cause === "refusal") throw new Error("Read refused");
+        controller.abort();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { url, name: "File", kind: "file", etag: '"1"', verifyHeaders: () => undefined };
+    } finally {
+      active--;
+    }
+  };
+  const outcome = await trashItems(client, DRIVE, picked, {
+    webId: OWNER,
+    signal: controller.signal,
+  });
+  expect(outcome.failed).toHaveLength(2);
+  expect(outcome.done).toEqual([]);
+  expect(peak).toBeGreaterThan(0);
+  expect(peak).toBeLessThanOrEqual(8);
+  expect(active).toBe(0);
+  expect(reads).toBeLessThanOrEqual(8);
+  expect(pod.calls.some(({ method }) => method === "DELETE")).toBe(false);
 });
 
 it("everyday changes stay within their request budgets", async () => {

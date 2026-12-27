@@ -39,6 +39,7 @@ import { usePodSessionState } from "../../../lib/session/pod-session";
 import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { hrefFor } from "../lib/files/urls";
+import { startInFolder } from "../state/document-destination";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
@@ -68,6 +69,31 @@ const NEW_DOCUMENTS = [
   { app: "sheets", label: "Spreadsheet" },
   { app: "slides", label: "Presentation" },
 ] as const;
+
+/** Mounted afresh each time the menu opens. Reloading Docs keeps the chosen draft. */
+function NewDocument({ folder }: { folder: string | undefined }) {
+  const { session } = useDrive();
+  const [id] = useState(() => crypto.randomUUID());
+  const start = (sameTab: boolean) => {
+    if (folder && !startInFolder(session, id, folder, sameTab))
+      toast.error(
+        "Couldn't remember this folder. After saving in Docs, add the document from Drive.",
+      );
+  };
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        href={folder ? `/docs/new?draft=${id}` : "/docs/new"}
+        onClick={(event) => start(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
+        onAuxClick={(event) => {
+          if (event.button === 1) start(false);
+        }}
+      >
+        <SmallAppIcon app="docs" size={20} /> Document
+      </Link>
+    </DropdownMenuItem>
+  );
+}
 
 export function NewMenu({
   fab = false,
@@ -116,15 +142,7 @@ export function NewMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Docs saves a document once something is written, and puts it in this folder then. */}
-        <DropdownMenuItem asChild>
-          <Link
-            href={
-              ui.currentFolder ? `/docs/new?folder=${encodeRef(ui.currentFolder)}` : "/docs/new"
-            }
-          >
-            <SmallAppIcon app="docs" size={20} /> Document
-          </Link>
-        </DropdownMenuItem>
+        <NewDocument folder={ui.currentFolder} />
         {NEW_DOCUMENTS.map(({ app, label }) => (
           <DropdownMenuItem
             key={app}

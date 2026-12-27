@@ -13,6 +13,7 @@ import {
   fileDescriptions,
   verifyDescriptionLink,
 } from "../src/apps/drive/lib/client/file-description";
+import { deletionLedger } from "../src/apps/drive/lib/client/protection-ledger";
 import { isomorphicGraph } from "../src/apps/drive/lib/client/rdf";
 import { RDF_READ_BACK_LIMIT } from "../src/apps/drive/lib/client/read-back";
 import { DCTERMS, LDP, POSIX, RDF } from "../src/apps/drive/lib/model/vocab";
@@ -22,6 +23,7 @@ import {
   restoreItems,
   trashItems,
 } from "../src/apps/drive/lib/operations/operations";
+import { trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
 import {
   ACL,
   aclBody,
@@ -47,6 +49,9 @@ class Fields extends WacFields {
   }
   text(predicate: string, value: string) {
     RequiredAs.object(this, predicate, value, LiteralFrom.string);
+  }
+  integer(predicate: string, value: number) {
+    RequiredAs.object(this, predicate, value, LiteralFrom.integer);
   }
 }
 
@@ -187,6 +192,113 @@ it("renames the file, relocates its description and fragments and keeps the dest
   );
 });
 
+it("keeps distinct notes about the source and destination from becoming a single statement", async () => {
+  const f = await fixture();
+  const data = extras(original);
+  const fields = new Fields(original, data, DataFactory);
+  fields.iris("urn:refers-to").add(original);
+  fields.iris("urn:refers-to").add(renamed);
+  f.data.set(original, data);
+  await expect(f.rename()).rejects.toThrow();
+  expect(f.patches).toHaveLength(0);
+  expect(f.data.get(original)).toBe(data);
+  expect(f.calls).not.toContainEqual({ url: original, method: "DELETE" });
+});
+
+it.each([
+  "text",
+  "integer",
+])("does not drop a user's stat:mtime (%s) on a server that only generates size", async (kind) => {
+  const f = await fixture();
+  const data = extras(original);
+  const fields = new Fields(original, data, DataFactory);
+  if (kind === "text") fields.text(POSIX.mtime, "recorded at sundown");
+  else fields.integer(POSIX.mtime, 9999);
+  f.data.set(original, data);
+  await expect(f.rename()).rejects.toThrow();
+  expect(f.data.get(original)).toBe(data);
+  expect(f.calls).not.toContainEqual({ url: original, method: "DELETE" });
+});
+
+it("recognises the integer size and mtime generated together on disk", async () => {
+  const f = await fixture();
+  const facts = generated(original, 1000);
+  const fields = new Fields(original, facts, DataFactory);
+  fields.integer(POSIX.size, 15);
+  fields.integer(POSIX.mtime, 1);
+  const data = new Store([...facts, ...extras(original)]);
+  f.before(async (url) =>
+    url === `${original}.meta`
+      ? new Response(await turtle(data), {
+          headers: { "content-type": "text/turtle", link: descriptionType },
+        })
+      : undefined,
+  );
+  const descriptions = fileDescriptions(
+    ROOT,
+    f.fetch,
+    accessControl(f.fetch, ROOT),
+    () => new Error(),
+  );
+  const captured = await descriptions.capture(
+    original,
+    new Headers({ link: `<${original}.meta>; rel=describedby` }),
+  );
+  if (!captured) throw new Error("Missing description");
+  expect(isomorphicGraph(captured.facts, facts)).toBe(true);
+  expect(isomorphicGraph(captured.data, extras(original))).toBe(true);
+});
+
+it("keeps new destination notes on rollback when only the destination has a description", async () => {
+  const f = await fixture(false);
+  f.data.clear();
+  f.link.set(original, "<other>; rel=type");
+  const other = extras(renamed, "Written after the copy");
+  let cancelled = false;
+  await expect(
+    f.client.move(
+      original,
+      renamed,
+      { kind: "preserve-source" },
+      {
+        beforeDelete: async () => {
+          cancelled = true;
+          f.data.set(renamed, other);
+          throw new Error("Cancel the move");
+        },
+      },
+    ),
+  ).rejects.toThrow();
+  expect(cancelled).toBe(true);
+  expect(f.calls).not.toContainEqual({ url: renamed, method: "DELETE" });
+  expect(f.data.get(renamed)).toBe(other);
+  expect(await (await f.pod.fetch(original)).text()).toBe("secret contents");
+});
+
+it.each([
+  "*",
+  '"old", "new"',
+])("never accepts %s as the sole version of a described file", async (tag) => {
+  const f = await fixture();
+  let deletes = 0;
+  f.before(async (url, method, init) => {
+    if (url !== original) return;
+    if (method === "DELETE") {
+      deletes++;
+      return new Response(null, { status: 412 });
+    }
+    if (method !== "GET" && method !== "HEAD") return;
+    const response = await f.pod.fetch(url, { ...init, headers: {} });
+    response.headers.set("etag", tag);
+    response.headers.set("link", `<${original}.policy>; rel="acl"`);
+    return response;
+  });
+  await expect(f.rename()).rejects.toThrow();
+  expect(deletes).toBe(0);
+  expect(f.patches).toEqual([]);
+  await f.assertOriginal();
+});
+
 it.each([
   "move",
   "read",
@@ -283,6 +395,79 @@ it.each([
   if (change === "file") expect(await (await f.pod.fetch(to)).text()).toBe("A later version");
   if (change === "destination policy")
     expect(f.policies.get(`${to}.policy`)).toBe(await aclBody(to, true));
+});
+
+it.each([
+  ["Trash", "archive"],
+  ["Trash", "payload"],
+  ["Trash", "notes"],
+  ["Trash", "deletion"],
+  ["Trash", "promotion"],
+  ["Restore", "payload"],
+  ["Restore", "notes"],
+  ["Restore", "deletion"],
+] as const)("preserves a complete private file when %s stops just after the %s write", async (action, step) => {
+  const f = await fixture();
+  const item = await f.client.stat(original);
+  const entry =
+    action === "Restore"
+      ? (await trashItems(f.client, DRIVE, [item], { webId: OWNER })).done[0]
+      : undefined;
+  if (action === "Restore" && !entry) throw new Error("Missing recovery file");
+  const index = `${DRIVE}.trash/index.ttl`;
+  const source = entry?.url ?? original;
+  // Simulate losing the acknowledgement and all further access to the pod.
+  // No rollback, marker write or recheck after that point may save the test.
+  let stopped = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (stopped) throw new TypeError("Connection lost");
+    const response = await f.fetch(input, init);
+    const url = String(input);
+    if (!response.ok) return response;
+    const put = init?.method === "PUT" && !!init.body;
+    if (
+      (step === "archive" && put && url.endsWith("/.access.json")) ||
+      (step === "payload" && put && url.endsWith("/secret")) ||
+      (step === "notes" && init?.method === "PATCH" && url.endsWith("/secret.meta")) ||
+      (step === "deletion" && init?.method === "DELETE" && url === source) ||
+      (step === "promotion" && put && url === index && !f.pod.has(source))
+    ) {
+      stopped = true;
+      throw new TypeError("Connection lost after the write");
+    }
+    return response;
+  };
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch, webId: OWNER });
+  const result = entry
+    ? await restoreItems(client, DRIVE, [entry])
+    : await trashItems(client, DRIVE, [item], { webId: OWNER });
+  expect(stopped).toBe(true);
+  expect([...result.failed, ...(result.warnings ?? [])].length).toBeGreaterThan(0);
+  const records = trashIndexFrom(
+    await parseRdf(await (await f.pod.fetch(index)).text(), "text/turtle"),
+  ).records;
+  expect(records).toHaveLength(1);
+  const record = records[0];
+  if (!record) throw new Error("Missing transfer record");
+  expect(record.originalLocation).toBe(original);
+  const stored = record.value;
+  const moved = step === "deletion" || step === "promotion";
+  const destination = entry ? original : stored;
+  const intact = moved ? destination : source;
+  expect(f.pod.has(source)).toBe(!moved);
+  expect(await (await f.pod.fetch(intact)).text()).toBe("secret contents");
+  expect(isomorphicGraph(f.data.get(intact) as Store, extras(intact))).toBe(true);
+  const archive = new URL(".access.json", stored).href;
+  expect((await (await f.pod.fetch(archive)).text()).length).toBeGreaterThan(0);
+  for (const url of [index, archive, original, stored]) {
+    if (f.pod.has(url)) expect((await f.anonymous(url)).status, url).toBe(403);
+  }
+  if (step === "deletion") {
+    expect(await deletionLedger(fetch).get(source)).toMatchObject({
+      sources: [source],
+      recovery: destination,
+    });
+  }
 });
 
 it("preserves the description through Trash and Restore", async () => {
@@ -483,6 +668,51 @@ it("does not write server-maintained facts when there is no user data", async ()
 });
 
 it.each([
+  "declared",
+  "streaming",
+  "weak",
+  "unreadable description",
+])("stops reading an unverifiable described file before taking a full copy (%s)", async (kind) => {
+  const f = await fixture();
+  let pulls = 0;
+  let cancelled = false;
+  if (kind === "weak") f.weak.add(original);
+  f.before(async (url, method) => {
+    if (url === `${original}.meta` && kind === "unreadable description")
+      return new Response(null, { status: 503 });
+    if (url !== original || method !== "GET") return;
+    const { headers } = await f.pod.fetch(original, { method: "HEAD" });
+    headers.delete("x-solid-demo-access-control");
+    headers.set("link", `<${original}.policy>; rel="acl"`);
+    headers.set("content-type", "text/turtle");
+    headers.delete("content-length");
+    if (kind === "declared") headers.set("content-length", String(RDF_READ_BACK_LIMIT + 1));
+    return new Response(
+      new ReadableStream(
+        {
+          pull(controller) {
+            if (++pulls === 1) controller.enqueue(new Uint8Array(RDF_READ_BACK_LIMIT + 1));
+            else controller.close();
+          },
+          cancel() {
+            cancelled = true;
+            if (kind === "weak" || kind === "unreadable description")
+              throw new Error("Connection closed");
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers },
+    );
+  });
+  await expect(f.rename()).rejects.toBeInstanceOf(DriveDescriptionError);
+  await f.assertOriginal();
+  expect(f.calls.every(({ method }) => ["GET", "HEAD"].includes(method))).toBe(true);
+  expect(cancelled).toBe(true);
+  expect(pulls).toBe(kind === "streaming" ? 1 : 0);
+});
+
+it.each([
   "file",
   "too large",
   "copy",
@@ -650,6 +880,11 @@ it.each([
   "missing date",
   "wrong date",
   "format IRI",
+  "format text",
+  "size text",
+  "time text",
+  "invalid integer",
+  "typed format",
   "two sizes",
 ])("refuses unsupported metadata without dropping statements (%s)", async (kind) => {
   const f = await fixture();
@@ -665,6 +900,14 @@ it.each([
   if (kind === "two sizes") fields.text(POSIX.size, "99");
   if (kind === "wrong date") fields.text(DCTERMS.modified, "yesterday");
   if (!kind.includes("date")) other.addQuads([...generated(original, 1000)]);
+  if (kind === "format text") fields.text(format, "my favourite");
+  if (kind === "size text") fields.text(POSIX.size, "fits in a pocket");
+  if (kind === "time text") {
+    fields.integer(POSIX.size, 15);
+    fields.text(POSIX.mtime, "at sunset");
+  }
+  if (kind === "invalid integer") fields.integer(POSIX.size, -1);
+  if (kind === "typed format") fields.integer(format, 123);
   f.before(async (url) =>
     url === `${original}.meta`
       ? new Response(await turtle(other), {

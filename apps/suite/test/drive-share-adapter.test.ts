@@ -160,6 +160,108 @@ it("retries a removal or a repair without announcing a second change to an uncha
   expect(adapter.saving).toBe(false);
 });
 
+it.each([
+  "person",
+  "link",
+  "document link",
+])("prevents a grant from starting after the dialog timed out (%s)", async (action) => {
+  const controller = new AbortController();
+  const base = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  const change = async (transport: SharingSession) => {
+    await transport.fetch(FILE);
+    controller.abort();
+    await transport.fetch(FILE, { method: "PUT" });
+    return snapshot();
+  };
+  if (action !== "document link") apply.mockImplementationOnce(change);
+  const adapter = new DriveSharingAdapter(
+    { ...session, fetch: base },
+    action === "document link" ? { apply: change } : {},
+  );
+  await adapter.load(FILE, signal());
+  const opts = { signal: controller.signal };
+  const written =
+    action === "person"
+      ? adapter.setPerson(FILE, CAROL, "viewer", opts)
+      : adapter.setGeneral(FILE, { mode: "link" }, opts);
+  const result = await written.catch((error: unknown) => error);
+  expect(base.mock.calls.map(([, options]) => options?.method ?? "GET")).toEqual(["GET"]);
+  expect(base.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(result).toMatchObject({ code: "network" });
+});
+
+it("refuses an already cancelled grant before opening a plan", async () => {
+  const adapter = new DriveSharingAdapter(session);
+  await adapter.load(FILE, signal());
+  await expect(
+    adapter.setPerson(FILE, CAROL, "editor", { signal: AbortSignal.abort() }),
+  ).rejects.toThrow();
+  expect(apply).not.toHaveBeenCalled();
+  expect(adapter.saving).toBe(false);
+});
+
+it("drops the shown access if the dialog closes as the write begins", async () => {
+  const controller = new AbortController();
+  const adapter = new DriveSharingAdapter(session, {
+    async apply() {
+      controller.abort();
+      return snapshot();
+    },
+  });
+  await adapter.load(FILE, signal());
+  await expect(
+    adapter.setPerson(FILE, BOB, "editor", { signal: controller.signal }),
+  ).rejects.toMatchObject({ code: "network" });
+  expect(adapter.snapshot(FILE)).toBeUndefined();
+  expect(adapter.saving).toBe(false);
+});
+
+it.each([
+  "saved",
+  "conflict",
+])("releases a stalled write on timeout and ignores its answer after a reload (%s)", async (outcome) => {
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<SharingSnapshot>();
+  const onChanged = vi.fn();
+  const adapter = new DriveSharingAdapter(session, { apply: () => pending.promise, onChanged });
+  await adapter.load(FILE, signal());
+  const written = adapter
+    .setPerson(FILE, BOB, "editor", { signal: controller.signal })
+    .catch((error: unknown) => error);
+  expect(adapter.saving).toBe(true);
+  controller.abort();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const held = adapter.saving;
+  const current = snapshot({ people: [] });
+  load.mockResolvedValueOnce(current);
+  await adapter.load(FILE, signal());
+  if (outcome === "saved") pending.resolve(snapshot());
+  else pending.reject(new SharingConflictError(snapshot()));
+  const result = await written;
+  expect(adapter.snapshot(FILE)).toBe(current);
+  expect(held).toBe(false);
+  expect(result).toMatchObject({ code: "network" });
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith("unconfirmed");
+});
+
+it("keeps the app's own Request cancellation when the dialog also has a timeout", async () => {
+  const controller = new AbortController();
+  const base = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  const adapter = new DriveSharingAdapter(
+    { ...session, fetch: base },
+    {
+      async apply(transport, current) {
+        await transport.fetch(new Request(FILE, { signal: controller.signal }));
+        return current;
+      },
+    },
+  );
+  await adapter.load(FILE, signal());
+  await adapter.setPerson(FILE, CAROL, "viewer", { signal: signal() });
+  controller.abort();
+  expect(base.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});
+
 it("stops a folder's follow-up writes when the dialog times out", async () => {
   const controller = new AbortController();
   const base = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));

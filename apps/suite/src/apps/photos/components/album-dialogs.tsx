@@ -288,9 +288,46 @@ export function AlbumDetailsDialog({
 }) {
   const photos = usePhotos();
   const focus = useDialogFocus();
+  const [opened] = useState(album);
   const [name, setName] = useState(album.name);
   const [description, setDescription] = useState(album.description ?? "");
+  const [conflict, setConflict] = useState<StoredAlbum>();
   const { busy, error, submit } = useAlbumSave();
+  const save = async (seen: StoredAlbum) => {
+    // The album can refresh while the dialog is open. Apply only the fields
+    // edited here, and compare those with the values the person actually saw.
+    const rename = name !== opened.name;
+    const describe = description !== (opened.description ?? "");
+    const saved = await submit((failed) =>
+      photos.editAlbum(
+        opened.url,
+        ({ description: current, ...value }) => {
+          const text = describe ? description.trim() : current;
+          return {
+            ...value,
+            name: rename ? name.trim() : value.name,
+            ...(text ? { description: text } : {}),
+          };
+        },
+        "Album saved",
+        failed,
+        (current) => {
+          if (
+            current.dateCreated !== seen.dateCreated ||
+            (rename && current.name !== seen.name && current.name !== name.trim()) ||
+            (describe &&
+              current.description !== seen.description &&
+              (current.description ?? "") !== description.trim())
+          ) {
+            setConflict(current);
+            return false;
+          }
+          return true;
+        },
+      ),
+    );
+    if (saved) onClose();
+  };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="pho-dialog" {...focus}>
@@ -299,21 +336,9 @@ export function AlbumDetailsDialog({
           <DialogDescription className="sr-only">Its name and description</DialogDescription>
         </DialogHeader>
         <form
-          onSubmit={async (event) => {
+          onSubmit={(event) => {
             event.preventDefault();
-            const saved = await submit((failed) =>
-              photos.editAlbum(
-                album.url,
-                ({ description: _, ...value }) => ({
-                  ...value,
-                  name: name.trim(),
-                  ...(description.trim() ? { description: description.trim() } : {}),
-                }),
-                "Album saved",
-                failed,
-              ),
-            );
-            if (saved) onClose();
+            if (!conflict) void save(opened);
           }}
         >
           <label className="pho-field" htmlFor="pho-edit-album">
@@ -338,14 +363,38 @@ export function AlbumDetailsDialog({
               onChange={(event) => setDescription(event.target.value)}
             />
           </label>
-          {error && <p role="alert">Couldn't save the album. {error}</p>}
+          {error && (
+            <div role="alert">
+              <p>Couldn't save the album. {error}</p>
+              {conflict && (
+                <>
+                  <p>The saved name is “{conflict.name}”.</p>
+                  <p>
+                    {conflict.description
+                      ? `The saved description is “${conflict.description}”.`
+                      : "There is no saved description."}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim()}>
-              {busy ? "Saving…" : "Save"}
-            </Button>
+            {conflict ? (
+              <Button
+                type="button"
+                disabled={busy || !name.trim()}
+                onClick={() => void save(conflict)}
+              >
+                {busy ? "Saving…" : "Save my changes instead"}
+              </Button>
+            ) : (
+              <Button type="submit" disabled={busy || !name.trim()}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

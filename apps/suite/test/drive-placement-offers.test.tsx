@@ -140,6 +140,21 @@ it("leaves a closed account alone if the folder check returns after sign-out", a
   expect(load).toHaveBeenCalledOnce();
   expect(currentPlacement(session)).toBeUndefined();
 });
+it("keeps a choice across app navigation only while the original sign-in can still finish the save", async () => {
+  let canFinish = true;
+  const account = { ...session, active: () => false, canFinishSave: () => canFinish };
+  load.mockImplementationOnce(async () => {
+    canFinish = false;
+    return snapshot();
+  });
+  await offerPlacement(account, folder, documents);
+  expect(load).toHaveBeenCalledOnce();
+  expect(currentPlacement(session)).toBeUndefined();
+  canFinish = true;
+  await offerPlacement(account, folder, documents);
+  expect(currentPlacement(session)?.documents).toEqual(documents);
+  expect(run).not.toHaveBeenCalled();
+});
 it("offers one document only once after moving two of its shortcuts", async () => {
   const duplicate = { ...first, shortcut: `${folder}Budget%20(1).shortcut.ttl` };
   await show([first, duplicate], undefined, true);

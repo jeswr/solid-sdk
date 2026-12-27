@@ -198,14 +198,17 @@ export async function listDocuments(
   client: DriveClient,
   wanted: (folder: string) => boolean = () => true,
   requireKnownWorkbooks = false,
+  signal?: AbortSignal,
 ): Promise<DocumentList> {
   const failed: { folder: string; error: unknown }[] = [];
   const folders = documentFolders(client.storageUrl).filter(wanted);
   const listings = await mapConcurrent(folders, async (folder) => {
-    const items = await client.list(folder).catch((error: unknown) => {
-      if (!isMissingItem(error)) failed.push({ folder, error });
-      return [];
-    });
+    const items = await client
+      .list(folder, signal ? { signal } : undefined)
+      .catch((error: unknown) => {
+        if (!isMissingItem(error)) failed.push({ folder, error });
+        return [];
+      });
     return items.flatMap((item) => {
       if (requireKnownWorkbooks && item.workbookUnknown)
         throw new Error("Couldn't check every spreadsheet.");

@@ -3,7 +3,7 @@
 // What scrolling a large library costs: only photos that come into reach are drawn.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LibraryPhoto } from "../src/apps/photos/lib/data/library";
-import { act, deferred, h, mount } from "./drive-ui-dom";
+import { act, deferred, h, key, mount } from "./drive-ui-dom";
 
 const ROOT = "https://scroll.demo.pod/";
 const drawn = vi.hoisted(() => ({ names: [] as string[] }));
@@ -37,6 +37,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 const { PhotoGrid } = await import("../src/apps/photos/components/photo-grid");
+const { DateScrubber } = await import("../src/apps/photos/components/date-scrubber");
 const { PhotoImage } = await import("../src/apps/photos/components/photo-image");
 const { clearMediaCaches } = await import("../src/apps/photos/lib/browser/media-cache");
 
@@ -121,6 +122,44 @@ async function library() {
     },
   };
 }
+
+it("lets the keyboard scroll within one long month and announces each position", async () => {
+  const scroller = document.createElement("div");
+  const grid = document.createElement("div");
+  grid.className = "pho-grid";
+  const section = { top: 0, height: 4000, newest: "2026-10", oldest: "2026-10", days: [] };
+  const view = await mount(
+    h(DateScrubber, {
+      flow: { sections: [section], height: section.height },
+      viewport: { top: 0, width: 400, height: 800 },
+      label: () => "October 2026",
+      grid: { current: grid },
+      scroller: { current: scroller },
+    }),
+  );
+  const rail = view.host.querySelector<HTMLElement>('[role="slider"]');
+  if (!rail) throw new Error("Missing slider");
+  const press = async (name: string) => {
+    await key(rail, name);
+    scrollTop = scroller.scrollTop;
+    await act(async () => {
+      scroller.dispatchEvent(new Event("scroll"));
+      await new Promise((done) => setTimeout(done, 5));
+    });
+  };
+  await press("End");
+  expect(scrollTop).toBe(3200);
+  await press("Home");
+  expect(scrollTop).toBe(0);
+  expect(rail.getAttribute("aria-valuenow")).toBe("1");
+  expect(rail.getAttribute("aria-valuemax")).toBe("5");
+  await press("ArrowDown");
+  expect(scrollTop).toBe(800);
+  expect(rail.getAttribute("aria-valuetext")).toMatch(/October 2026.*2 of 5/);
+  await press("ArrowUp");
+  expect(scrollTop).toBe(0);
+  await view.unmount();
+});
 
 it("draws no tile again for a scroll within a step", async () => {
   const { scrollTo } = await library();

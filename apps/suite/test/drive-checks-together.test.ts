@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { accessControl } from "../src/apps/drive/lib/client/access";
 import { commitHttp } from "../src/apps/drive/lib/client/commit";
+import { aclBody } from "./drive-wac-pod";
 
 const POD = "https://pod.example/";
 const error = (status: number, url: string) => new Error(`${status} ${url}`);
@@ -54,6 +56,33 @@ it("sends nothing after a failed check, and leaves no other check running", asyn
   await expect(commit()).rejects.toThrow(`412 ${POD}policy`);
   expect(open()).toBe(0);
   expect(calls.some((call) => call.endsWith("target"))).toBe(false);
+});
+
+it("bounds speculative item and policy reads on a deep path and drains them on refusal", async () => {
+  const item = `${POD}${"folder/".repeat(48)}file`;
+  const policy = await aclBody(POD);
+  let open = 0;
+  let peak = 0;
+  let refuse = false;
+  const access = accessControl(async (input) => {
+    const url = String(input);
+    peak = Math.max(peak, ++open);
+    await Promise.resolve();
+    --open;
+    if (refuse && item === url) return new Response(null, { status: 403 });
+    if (!url.endsWith(".acl"))
+      return new Response(null, { headers: { etag: '"1"', link: `<${url}.acl>; rel="acl"` } });
+    if (url === `${POD}.acl`)
+      return new Response(policy, { headers: { etag: '"acl"', "content-type": "text/turtle" } });
+    return new Response(null, { status: 404 });
+  }, POD);
+  const check = () => access.effective(item, false, false, access.looks.fresh());
+  expect((await check()).status).toBe("known");
+  expect((await check()).status).toBe("known");
+  refuse = true;
+  expect((await check()).status).toBe("unknown");
+  expect(open).toBe(0);
+  expect(peak).toBeLessThanOrEqual(8);
 });
 
 it("finds an access document that appeared where the last look found none", async () => {

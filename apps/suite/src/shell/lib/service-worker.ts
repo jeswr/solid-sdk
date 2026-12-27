@@ -248,6 +248,9 @@ export function installServiceWorker(
     const hash = given.toString();
     return Response.redirect(absolute(`/bookmarks${hash ? `#${hash}` : ""}`), 303);
   }
+  // A page can disappear or seek repeatedly before answering. Bound the ports
+  // kept open for it, allowing a video and a recording to seek independently.
+  const mediaRequests = new Map<string, Set<() => void>>();
   /**
    * A part of a video or a recording, from the page that plays it and from no other. Only ever one
    * of these, so that nothing from a pod can be opened as a page of the suite.
@@ -256,6 +259,7 @@ export function installServiceWorker(
     const none = (status: number) =>
       new Response(null, { status, headers: { "cache-control": "no-store" } });
     const gen = generation;
+    const { clientId } = event;
     const { headers, signal, destination } = event.request;
     const asked = /^bytes=(\d{1,16})-(\d{1,16})?$/i.exec(headers.get("range") ?? "");
     const start = Number(asked?.[1]);
@@ -263,26 +267,40 @@ export function installServiceWorker(
     if (
       !Number.isSafeInteger(start) ||
       (end !== undefined && (!Number.isSafeInteger(end) || end < start)) ||
-      !event.clientId ||
+      !clientId ||
       signal.aborted
     )
       return none(404);
-    const page = await sw.clients.get(event.clientId).catch(() => undefined);
+    const page = await sw.clients.get(clientId).catch(() => undefined);
     if (!page || signal.aborted || gen !== generation) return none(404);
     const { port1, port2 } = new MessageChannel();
     const given = await new Promise<unknown>((resolve) => {
-      const stop = () => finish(null);
+      const pending = mediaRequests.get(clientId) ?? new Set<() => void>();
+      mediaRequests.set(clientId, pending);
+      // Tell the page too, so that it stops reading a part nobody is waiting for.
+      const stop = () => {
+        port1.postMessage(null);
+        finish(null);
+      };
       const late = setTimeout(stop, 30_000);
       function finish(data: unknown) {
         clearTimeout(late);
         signal.removeEventListener("abort", stop);
         pendingMedia.delete(stop);
+        pending.delete(stop);
+        if (!pending.size) mediaRequests.delete(clientId);
         port1.close();
         resolve(data);
       }
       pendingMedia.add(stop);
+      pending.add(stop);
       signal.addEventListener("abort", stop, { once: true });
       port1.onmessage = ({ data }) => finish(data);
+      port1.onmessageerror = stop;
+      if (pending.size > 8) {
+        const [oldest] = pending;
+        (oldest as () => void)();
+      }
       try {
         page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
           port2,

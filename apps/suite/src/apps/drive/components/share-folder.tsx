@@ -42,11 +42,34 @@ export function DocumentNames({ documents }: { documents: readonly FolderDocumen
   );
 }
 
+export function DocumentScope({ documents }: { documents: readonly FolderDocument[] }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      Each document has one people list, even when it’s in several folders. Changes apply
+      everywhere.
+      {documents.some(({ app }) => app === "docs") &&
+        " People you add can see earlier versions in Docs, including deleted text."}
+    </p>
+  );
+}
+
 type List = "loading" | "failed" | FolderDocument[];
 
-export function ShareFolder(
-  props: DriveShareDialogProps & { client: DriveClient; session: PodSession },
-) {
+type FolderProps = DriveShareDialogProps & { client: DriveClient; session: PodSession };
+
+export function ShareFolder(props: FolderProps) {
+  const { session, item } = props;
+  // Never display a previous account's document names or apply its selection
+  // while the new list is loading, even when the folder address is the same.
+  return (
+    <FolderSharing
+      key={JSON.stringify([session.mode, session.webId, session.storageUrl, item.url])}
+      {...props}
+    />
+  );
+}
+
+function FolderSharing(props: FolderProps) {
   const {
     session,
     client,
@@ -63,22 +86,21 @@ export function ShareFolder(
   choice.current = { checked, list };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the retry button starts a fresh read
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     void bounded(
-      () => folderDocuments(client, url),
+      (signal) => folderDocuments(client, url, signal),
       SAVE_RELOAD_TIMEOUT_MS,
       "Folder documents",
+      controller.signal,
     ).then(
       (documents) => {
-        if (active) setList(documents);
+        if (!controller.signal.aborted) setList(documents);
       },
       () => {
-        if (active) setList("failed");
+        if (!controller.signal.aborted) setList("failed");
       },
     );
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [client, url, attempt]);
 
   const remember = useCallback(
@@ -218,6 +240,7 @@ export function ShareFolder(
                         : `Changes here also apply to the ${count} documents in it`}
                     </label>
                     <DocumentNames documents={list} />
+                    {checked && <DocumentScope documents={list} />}
                     <p className="mt-1 text-muted-foreground">
                       {checked
                         ? "Only people you add, change or remove by name. Links, groups and other items with separate access stay as they are."

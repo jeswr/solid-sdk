@@ -6,10 +6,11 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ImageOff } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { mediaCache } from "../lib/browser/media-cache";
-import { canStream, openVideo, type VideoStream } from "../lib/browser/video-stream";
+import { canStream, openVideo, PATIENCE_MS, type VideoStream } from "../lib/browser/video-stream";
 import { PhotoIoError } from "../lib/model/io";
+import { usePhotos } from "../state/photos-context";
 import { useMediaSource } from "./media-source";
 
 /**
@@ -22,23 +23,41 @@ export const VIDEO_PLAYBACK_LIMIT = 512 * 2 ** 20;
  * The body, read in chunks so that one growing past `limit` is cancelled without being kept
  * (`undefined`): a missing or understated Content-Length cannot get past the limit.
  */
-async function readCapped(response: Response, limit: number | undefined) {
+async function readCapped(
+  response: Response,
+  limit: number | undefined,
+  signal: AbortSignal,
+  progress: () => void,
+) {
   const type = response.headers.get("content-type") ?? "";
-  if (limit === undefined || !response.body) return response.blob();
+  if (!response.body) return response.blob();
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let read = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    read += value.byteLength;
-    if (read > limit) {
-      await reader.cancel();
-      return undefined;
+  // Some transports stop listening to the signal once headers arrive. This also
+  // applies to the full download after the person chose to go over the limit.
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      read += value.byteLength;
+      if (limit !== undefined && read > limit) {
+        cancel();
+        return undefined;
+      }
+      if (value.byteLength) {
+        progress();
+        chunks.push(value);
+      }
     }
-    chunks.push(value);
+    return new Blob(chunks, { type });
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
-  return new Blob(chunks, { type });
 }
 
 interface LoadedPhoto {
@@ -89,8 +108,18 @@ export function usePhotoUrl(url: string | undefined, { orient = false } = {}) {
  */
 export function useVideoUrl(url: string | undefined) {
   const source = useMediaSource();
+  const { session } = usePhotos();
+  // A shared address can stay the same when the person or the grant changes.
+  // Never carry the previous stream or permission to load a large file across it.
+  const scope = useMemo(() => ({ session, source, url }), [session, source, url]);
+  const [choice, setChoice] = useState<{
+    scope: typeof scope;
+    unlimited: boolean;
+    whole?: number | undefined;
+  }>();
+  const key = useMemo(() => ({ scope, choice }), [scope, choice]);
   const [state, setState] = useState<{
-    key: string;
+    key: typeof key;
     url?: string;
     size?: number;
     error?: ErrorCategory;
@@ -99,17 +128,17 @@ export function useVideoUrl(url: string | undefined) {
     /** The video is over the playback limit and was not loaded; `size` is set when declared. */
     tooLarge?: boolean;
   }>();
-  const [attempt, setAttempt] = useState(0);
-  const [unlimited, setUnlimited] = useState(false);
   // Remember the length we already know so fallback can ask before even starting
   // a download above the memory limit, including on a server with no Content-Length.
-  const [whole, setWhole] = useState<number>();
-  const streamSize = state?.stream?.size;
-  const readWhole = useCallback(() => setWhole(streamSize), [streamSize]);
-  const key = `${attempt}:${unlimited}:${whole}:${url}`;
+  const { unlimited = false, whole } = choice?.scope === scope ? choice : {};
+  const streamSize = state?.key === key ? state.stream?.size : undefined;
+  const readWhole = useCallback(
+    () => setChoice({ scope, unlimited, whole: streamSize }),
+    [scope, unlimited, streamSize],
+  );
   useEffect(() => {
     // Model values are already http(s)-only; never fetch anything else for a <video>.
-    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (!url || !/^https?:\/\//i.test(url) || session.active?.() === false) return;
     let live = true;
     let objectUrl: string | undefined;
     const controller = new AbortController();
@@ -120,6 +149,21 @@ export function useVideoUrl(url: string | undefined) {
       return;
     }
     const { signal } = controller;
+    // A whole download may take a long time. Bound how long it can make
+    // no progress, including before the headers or the first byte arrive.
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const progress = () => {
+      if (session.active?.() === false) {
+        controller.abort();
+        signal.throwIfAborted();
+      }
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        live = false;
+        controller.abort();
+        setState({ key, error: "unreachable" });
+      }, PATIENCE_MS);
+    };
     const ready = (blob: Blob) => {
       objectUrl = mediaBlobUrl(blob);
       setState({ key, url: objectUrl, size: blob.size });
@@ -127,56 +171,70 @@ export function useVideoUrl(url: string | undefined) {
     // A server that refuses the question for a part may still give the file.
     const opened =
       canStream() && whole === undefined
-        ? openVideo(fetch, url, signal).catch(() => undefined)
+        ? openVideo(fetch, url, signal, "video", session.active).catch((error: unknown) => {
+            const why = classifyError(error);
+            if (why === "reauth" || why === "forbidden") throw error;
+            return undefined;
+          })
         : Promise.resolve();
     void opened
       .then(async (video) => {
-        if (!live) return;
+        if (!live || session.active?.() === false) {
+          if (video instanceof Response) void video.body?.cancel().catch(() => {});
+          controller.abort();
+          return;
+        }
         if (video && "broken" in video) {
           setState({ key, url: video.url, size: video.size, stream: video });
           return;
         }
         if (video instanceof Blob) return ready(video);
-        const response = video ?? (await fetch(url, { signal }));
-        if (!response.ok) {
-          controller.abort();
-          throw new PhotoIoError(url, response.status);
-        }
+        progress();
+        const response = video ?? (await fetch(url, { signal, cache: "no-store" }));
         const declared = Number(response.headers.get("content-length"));
-        if (limit !== undefined && declared > limit) {
+        if (
+          !live ||
+          session.active?.() === false ||
+          response.status !== 200 ||
+          (limit !== undefined && declared > limit)
+        ) {
+          void response.body?.cancel().catch(() => {});
           controller.abort();
-          if (live) setState({ key, tooLarge: true, size: declared });
+          if (!live || session.active?.() === false) return;
+          if (response.status !== 200) throw new PhotoIoError(url, response.status);
+          setState({ key, tooLarge: true, size: declared });
           return;
         }
-        const blob = await readCapped(response, limit);
+        progress();
+        const blob = await readCapped(response, limit, signal, progress);
         if (!blob) {
           if (live) setState({ key, tooLarge: true });
           return;
         }
         if (!blob.type.startsWith("video/")) throw new Error("Unexpected media type");
-        if (!live) return;
+        if (!live || session.active?.() === false) return;
         ready(blob);
       })
       .catch((error: unknown) => {
         if (live) setState({ key, error: classifyError(error) });
-      });
+      })
+      .finally(() => clearTimeout(idle));
     return () => {
       live = false;
+      clearTimeout(idle);
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url, source, key, unlimited, whole]);
+  }, [url, source, session, key, unlimited, whole]);
   return {
-    ...(state?.key === key ? state : {}),
+    scope,
+    ...(state?.key === key && session.active?.() !== false ? state : {}),
     /** From the start, part by part again where that is possible. */
-    retry: () => {
-      setWhole(undefined);
-      setAttempt((value) => value + 1);
-    },
+    retry: () => setChoice({ scope, unlimited }),
     /** Read the file whole after all: playing it part by part didn't work. */
     readWhole,
     /** Load a video over the playback limit anyway, at the person's request. */
-    loadAnyway: () => setUnlimited(true),
+    loadAnyway: () => setChoice({ scope, whole, unlimited: true }),
   };
 }
 const waiting = new Map<Element, () => void>();

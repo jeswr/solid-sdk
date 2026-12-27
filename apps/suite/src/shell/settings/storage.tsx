@@ -24,8 +24,8 @@ import { useAccounts } from "../session/accounts-provider";
 import { useDisplayPreferences } from "./display";
 
 type Usage =
-  | { id: string; report: UsageReport; largest: LargestItem[] }
-  | { id: string; failed: true }
+  | { scope: string; report: UsageReport; largest: LargestItem[] }
+  | { scope: string; failed: true }
   | null;
 
 /**
@@ -34,19 +34,20 @@ type Usage =
  */
 function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => void } {
   const accounts = useAccounts();
-  const { active, status } = accounts;
+  const { active, status, sessionVersion } = accounts;
   const [usage, setUsage] = useState<Usage>(null);
   const [attempt, setAttempt] = useState(0);
   const id = active?.id;
   const kind = active?.kind;
   const storageUrl = active?.storageUrl;
+  const scope = JSON.stringify([id, active?.webId, storageUrl, kind, sessionVersion]);
   // `fetchFor` throws once the session has ended (expired, retiring), so it is never called
   // during render: an ended session fails the walk, not the page.
   const latest = useRef(accounts);
   latest.current = accounts;
   useEffect(() => {
     void attempt;
-    if (!id) return;
+    if (!id || status !== "ready") return;
     const controller = new AbortController();
     const { signal } = controller;
     setUsage(null);
@@ -55,38 +56,50 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
       void getDemoPod()
         .then((pod) => {
           const report = demoUsage(pod.snapshot().resources, largest.add);
-          if (!signal.aborted) setUsage({ id, largest: largest.items, report });
+          if (!signal.aborted) setUsage({ scope, largest: largest.items, report });
         })
         .catch(() => {
-          if (!signal.aborted) setUsage({ id, failed: true });
+          if (!signal.aborted) setUsage({ scope, failed: true });
         });
-    else if (storageUrl && status === "ready") {
+    else if (storageUrl) {
       // The walk belongs to the account it started for: every request goes out as that account,
       // even if another account becomes active meanwhile (the effect then aborts the walk).
       const { active: account, fetch, fetchFor } = latest.current;
       const accountFetch: typeof globalThis.fetch = async (input, init) => {
-        if (!account) throw new Error("Signed out");
-        if (fetchFor) return fetchFor(account)(input, init);
+        const now = latest.current;
+        if (
+          !account ||
+          sessionVersion !== now.sessionVersion ||
+          (now.active?.id === id &&
+            (now.status !== "ready" ||
+              now.active.storageUrl !== storageUrl ||
+              now.active.webId !== account.webId ||
+              now.isActiveAccount?.(id, sessionVersion) === false))
+        )
+          throw new Error("Signed out");
         // Older adapters without fetchFor only offer the active account's fetch.
-        if (latest.current.active?.id !== id) throw new Error("Account changed");
-        return fetch(input, init);
+        if (!fetchFor && now.active?.id !== id) throw new Error("Account changed");
+        return (fetchFor ? fetchFor(account) : fetch)(input, {
+          ...init,
+          signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+        });
       };
       void createPodClient({ storage: storageUrl, fetch: accountFetch, signal })
         .then(({ storage }) => measureUsage(storage, signal, undefined, largest.add))
         .then((measurement) => {
           if (!signal.aborted)
-            setUsage({ id, largest: largest.items, report: usageReport(measurement) });
+            setUsage({ scope, largest: largest.items, report: usageReport(measurement) });
         })
         .catch(() => {
-          if (!signal.aborted) setUsage({ id, failed: true });
+          if (!signal.aborted) setUsage({ scope, failed: true });
         });
     }
     return () => controller.abort();
-  }, [id, kind, storageUrl, status, attempt]);
-  const current = usage && usage.id === id ? usage : null;
+  }, [id, kind, storageUrl, status, attempt, scope, sessionVersion]);
+  const current = usage && usage.scope === scope && status === "ready" ? usage : null;
   return {
     usage: current,
-    measuring: Boolean(id) && !current,
+    measuring: Boolean(id) && !current && (status === "ready" || status === "loading"),
     measure: () => setAttempt((value) => value + 1),
   };
 }
@@ -99,7 +112,7 @@ const partialCopy = {
 
 export function StorageSettings() {
   const caps = useCapabilities();
-  const { active } = useAccounts();
+  const { active, status } = useAccounts();
   const { technicalDetails } = useDisplayPreferences();
   const { usage, measuring, measure } = useStorageUsage();
   const report = usage && "report" in usage ? usage.report : null;
@@ -123,7 +136,8 @@ export function StorageSettings() {
             items.
           </p>
         )}
-        {!measuring && active?.kind !== "demo" && (
+        {status === "expired" && <p>Sign in again to measure your storage.</p>}
+        {status === "ready" && !measuring && active?.kind !== "demo" && (
           <Button className="justify-self-start" variant="outline" onClick={measure}>
             Measure again
           </Button>

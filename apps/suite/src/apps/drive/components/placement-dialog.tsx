@@ -24,7 +24,7 @@ import {
   updatePlacement,
 } from "../state/placement-offers";
 import { sharePlacement } from "../state/share-placement";
-import { DocumentNames } from "./share-folder";
+import { DocumentNames, DocumentScope } from "./share-folder";
 
 function MissedNotice({ offer }: { offer: Placement }) {
   const [copied, setCopied] = useState<boolean>();
@@ -130,6 +130,7 @@ export default function PlacementDialog({
           </DialogDescription>
         </DialogHeader>
         {(!retry || done) && <DocumentNames documents={documents} />}
+        {!done && !!audience?.people.length && <DocumentScope documents={documents} />}
         {!audience ? (
           <p role="alert">
             Couldn't check who can open the folder. Document access hasn't changed.

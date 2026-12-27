@@ -128,14 +128,13 @@ export async function placeDocument(
   const app = appOfDocument(document.url, client.storageUrl);
   if (!app) throw new DriveError("failed", 400, document.url);
   const listed = await client.list(folder);
-  const targets = await Promise.all(
-    listed
-      .filter((item) => isShortcut(item.url))
-      .map(async ({ url }) => ({
-        url,
-        // One that can't be read is no reason not to add another.
-        target: await readShortcut(client, url).catch(() => undefined),
-      })),
+  const targets = await mapConcurrent(
+    listed.filter((item) => isShortcut(item.url)),
+    async ({ url }) => ({
+      url,
+      // One that can't be read is no reason not to add another.
+      target: await readShortcut(client, url).catch(() => undefined),
+    }),
   );
   const there = targets.find(({ target }) => target === document.url);
   if (there) return { url: there.url, already: true };
@@ -241,19 +240,19 @@ export async function findPlaced(
   client: DriveClient,
   shortcuts: readonly DriveItem[],
   /** A sharing decision needs every answer. A listing can show what it knows so far. */
-  { strict = false } = {},
+  { strict = false, signal }: { strict?: boolean; signal?: AbortSignal | undefined } = {},
 ): Promise<Placed> {
   const unread = new Set<string>();
-  const targets = await Promise.all(
-    shortcuts.map(async ({ url }) => ({
-      url,
-      target: await readShortcut(client, url).catch((error: unknown) => {
-        if (strict) throw error;
-        if (!isAnswer(error)) unread.add(url);
-        return undefined;
-      }),
-    })),
-  );
+  const targets = await mapConcurrent(shortcuts, async ({ url }) => {
+    signal?.throwIfAborted();
+    const target = await readShortcut(client, url).catch((error: unknown) => {
+      if (strict) throw error;
+      if (!isAnswer(error)) unread.add(url);
+      return undefined;
+    });
+    return { url, target };
+  });
+  signal?.throwIfAborted();
   const wanted = targets.filter(
     (row): row is { url: string; target: string } =>
       row.target !== undefined && appOfDocument(row.target, client.storageUrl) !== undefined,
@@ -263,6 +262,7 @@ export async function findPlaced(
     client,
     (folder) => wanted.some(({ target }) => target.startsWith(folder)),
     strict,
+    signal,
   );
   if (strict && failed.length) throw failed[0]?.error;
   const known = new Map(items.map((item) => [item.url, item]));

@@ -295,6 +295,9 @@ describe("renaming in the listing", () => {
     await key(input(), "Enter");
     await vi.waitFor(() => expect(rename.mock.calls[1]?.[2]).toBe("C.txt"));
     expect(input()).toBeNull();
+    // History follows the write. Its success must arrive in this test, before
+    // the next case checks that a partial copy never reports success.
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Renamed to C.txt"));
   });
 
   it("reports the private recovery location if copying a description only partly succeeded", async () => {

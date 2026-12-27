@@ -218,6 +218,66 @@ it("doesn't copy other readers to a private Docs companion on the strength of a 
   );
 }, 30000);
 
+it.each([
+  "viewer",
+  "editor",
+] as const)("a downgrade never grants a private Docs history to someone with only %s on the document", async (roleBefore) => {
+  const { client, folder, session, grant, run, role, writes } = await story();
+  const { container } = docContainerUrls(brief);
+  await placeDocument(client, folder, { url: brief });
+  const docs = await folderDocuments(client, folder);
+  const sharing = new DriveSharingAdapter(session);
+  await sharing.load(brief, signal());
+  await sharing.setPerson(brief, webId, roleBefore);
+  await grant("editor");
+  await grant("viewer");
+  expect(await role(container)).toBeUndefined();
+  writes.length = 0;
+  const result = await run(change("viewer", true), docs);
+  expect(await role(container)).toBeUndefined();
+  expect(writes).not.toContain(`${container}.acl`);
+  expect(result.failed).toEqual(docs);
+});
+
+it("rejects a spreadsheet that is now an ordinary folder before granting folder-wide access", async () => {
+  const { client, folder, session, grant, run, role, writes } = await story();
+  const book = (await listDocuments(client)).items.find((item) => item.app === "sheets");
+  if (!book) throw new Error("Missing workbook");
+  await placeDocument(client, folder, { url: book.url });
+  const docs = await folderDocuments(client, folder);
+  expect(docs.map((d) => d.url)).toEqual([book.url]);
+  await grant("viewer");
+  const snapshot = workbookLayout(book.url).snapshot;
+  expect((await session.fetch(snapshot, { method: "DELETE" })).ok).toBe(true);
+  expect((await client.stat(book.url)).workbook).toBeUndefined();
+  writes.length = 0;
+  const result = await run(viewer, docs);
+  expect(await role(book.url)).toBeUndefined();
+  expect(writes).not.toContain(`${book.url}.acl`);
+  expect(result.failed).toEqual(docs);
+});
+
+it("reports a separate sheet editor on downgrade even when the workbook itself was never shared", async () => {
+  const { client, session, folder, grant, run, role, denied } = await story();
+  const book = (await listDocuments(client)).items.find((item) => item.app === "sheets");
+  if (!book) throw new Error("Missing workbook");
+  const file = workbookLayout(book.url).sheet(1).csv;
+  await placeDocument(client, folder, { url: book.url });
+  const docs = await folderDocuments(client, folder);
+  const sharing = new DriveSharingAdapter(session);
+  await sharing.load(file, signal());
+  await sharing.setPerson(file, webId, "editor");
+  await grant("editor");
+  await grant("viewer");
+  const downgrade = change("viewer", true);
+  const result = await run(downgrade, docs);
+  expect(await role(book.url)).toBeUndefined();
+  expect(await role(file)).toBe("editor");
+  expect(result.remaining[0]).toContain("separate access");
+  denied.add(`GET ${file}.acl`);
+  expect((await run(downgrade, docs)).failed).toEqual(docs);
+}, 30000);
+
 it("reports denied workbook changes, failures walking the sheets and independent file access", async () => {
   const { client, session, folder, grant, run, denied, role } = await story();
   const book = (await listDocuments(client)).items.find((d) => d.app === "sheets");

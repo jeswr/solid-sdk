@@ -51,13 +51,23 @@ const TYPES = {
 type Kind = keyof typeof TYPES;
 
 /** A part of a video, or nothing when the server didn't answer with exactly that. */
-async function partOf(response: Response, start: number, kind: Kind): Promise<Part | undefined> {
-  const part = await exactPart(response, start, kind);
+async function partOf(
+  response: Response,
+  start: number,
+  kind: Kind,
+  signal: AbortSignal,
+): Promise<Part | undefined> {
+  const part = signal.aborted ? undefined : await exactPart(response, start, kind, signal);
   // What is not read to its end would go on arriving.
   if (!part) void response.body?.cancel().catch(() => {});
   return part;
 }
-async function exactPart(response: Response, start: number, kind: Kind): Promise<Part | undefined> {
+async function exactPart(
+  response: Response,
+  start: number,
+  kind: Kind,
+  signal: AbortSignal,
+): Promise<Part | undefined> {
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
   const etag = response.headers.get("etag") ?? "";
   const type = TYPES[kind].exec(response.headers.get("content-type") ?? "");
@@ -81,23 +91,28 @@ async function exactPart(response: Response, start: number, kind: Kind): Promise
     end - start >= PART_BYTES
   )
     return undefined;
-  // Content-Range is a claim. Enforce the limit as the bytes arrive.
-  const body = new Uint8Array(end - start + 1);
-  const reader = response.body.getReader();
-  let received = 0;
+  // Even a lying Content-Range must not turn a part into an unbounded download.
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const bytes = new Uint8Array(end - start + 1);
+  let at = 0;
+  // Some transports stop listening to the signal after returning the headers.
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      const { done, value } = await reader.read();
       if (done) break;
-      if (value.byteLength > body.length - received) return undefined;
-      body.set(value, received);
-      received += value.byteLength;
+      if (!value.byteLength || value.byteLength > bytes.length - at) return undefined;
+      bytes.set(value, at);
+      at += value.byteLength;
     }
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
-  if (received !== body.length) return undefined;
-  return { start, size, etag, type: type[0], body: body.buffer };
+  if (signal.aborted || at !== bytes.length) return undefined;
+  return { start, size, etag, type: type[0], body: bytes.buffer };
 }
 /** Some servers refuse a part that ends after the file does, so the last one has no end. */
 const rangeOf = (start: number, size = Number.POSITIVE_INFINITY) => {
@@ -108,12 +123,18 @@ const rangeOf = (start: number, size = Number.POSITIVE_INFINITY) => {
 async function firstPart(read: typeof fetch, url: string, signal: AbortSignal, kind: Kind) {
   const limit = new AbortController();
   const rangeSignal = AbortSignal.any([signal, limit.signal]);
-  const opening = read(url, { signal: rangeSignal, headers: rangeOf(0) }).then(async (response) =>
-    // A denied or missing recording doesn't need a second request for the whole file.
-    [200, 401, 403].includes(response.status) ||
-    (kind === "audio" && [404, 410].includes(response.status))
-      ? response
-      : partOf(response, 0, kind),
+  const opening = read(url, { signal: rangeSignal, cache: "no-store", headers: rangeOf(0) }).then(
+    async (response) => {
+      if (rangeSignal.aborted) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
+      // A denied or missing recording doesn't need a second request for the whole file.
+      return [200, 401, 403].includes(response.status) ||
+        (kind === "audio" && [404, 410].includes(response.status))
+        ? response
+        : partOf(response, 0, kind, rangeSignal);
+    },
   );
   const timer = setTimeout(() => limit.abort(), isWebKitPlayer() ? VIDEO_START_MS : PATIENCE_MS);
   try {
@@ -137,6 +158,7 @@ export async function openVideo(
   url: string,
   signal: AbortSignal,
   kind: Kind = "video",
+  active?: () => boolean,
 ): Promise<Blob | VideoStream | Response | undefined> {
   signal.throwIfAborted();
   const first = await firstPart(read, url, signal, kind);
@@ -153,30 +175,52 @@ export async function openVideo(
     recent.length = 0;
     for (const one of asking) one.abort();
   };
+  const allowed = () => {
+    if (!refused && active?.() === false) {
+      refused = "reauth";
+      stop();
+    }
+    return !refused && !signal.aborted;
+  };
   signal.addEventListener("abort", stop);
   const fetchPart = async (start: number, wanted: AbortSignal): Promise<Part | undefined> => {
     for (let tried = 1; ; tried += 1) {
-      if (wanted.aborted) return undefined;
-      const answer = await read(url, { signal: wanted, headers: rangeOf(start, first.size) })
-        .then(async (given) => {
-          if (given.status === 401 || given.status === 403) {
-            refused = classifyError(given);
-            // A seek may still have other reads and retries pending.
-            stop();
-          }
-          const part = await partOf(given, start, kind);
-          return given.status < 500 && { part };
-        })
-        .catch(() => undefined);
-      if (answer) {
-        const { part } = answer;
+      if (wanted.aborted || !allowed()) return undefined;
+      try {
+        const given = await read(url, {
+          signal: wanted,
+          cache: "no-store",
+          headers: rangeOf(start, first.size),
+        });
+        if (given.status === 401 || given.status === 403) {
+          void given.body?.cancel().catch(() => {});
+          throw given;
+        }
+        const part = await partOf(given, start, kind, wanted);
         // Parts of two versions of a file must never be joined.
-        return part?.etag === first.etag && part.size === first.size && part.type === first.type
-          ? part
-          : undefined;
+        if (given.status < 500)
+          return part?.etag === first.etag && part.size === first.size && part.type === first.type
+            ? part
+            : undefined;
+      } catch (cause) {
+        const why = classifyError(cause);
+        if (why === "reauth" || why === "forbidden") {
+          refused = why;
+          // A seek may still have other reads and retries pending.
+          stop();
+          return undefined;
+        }
       }
       if (tried === TRIES || wanted.aborted) return undefined;
-      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS * tried));
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          wanted.removeEventListener("abort", done);
+          resolve();
+        };
+        const timer = setTimeout(done, PAUSE_MS * tried);
+        wanted.addEventListener("abort", done, { once: true });
+      });
     }
   };
   /** Send a copy, never the cache's buffer: transferring it would detach it on this page. */
@@ -215,7 +259,7 @@ export async function openVideo(
     const { type, id: asked, start, end } = (event.data ?? {}) as Record<string, unknown>;
     const [port] = event.ports;
     if (type !== MEDIA_PART || asked !== id || !port) return;
-    if (refused) return port.postMessage(null);
+    if (!allowed()) return port.postMessage(null);
     if (
       typeof start !== "number" ||
       !Number.isSafeInteger(start) ||
@@ -226,6 +270,7 @@ export async function openVideo(
     if (end !== undefined && (typeof end !== "number" || !Number.isSafeInteger(end) || end < start))
       return port.postMessage(null);
     const one = new AbortController();
+    port.onmessage = () => one.abort("left");
     asking.add(one);
     if (asking.size > AT_ONCE) {
       const [oldest] = asking;
@@ -240,8 +285,9 @@ export async function openVideo(
       }),
     ]);
     clearTimeout(late);
+    port.onmessage = null;
     asking.delete(one);
-    const sent = !one.signal.aborted && !signal.aborted && !refused && body;
+    const sent = !one.signal.aborted && !signal.aborted && !refused && allowed() && body;
     // A two-byte probe alone doesn't establish that the player can stream.
     if (sent && sent.byteLength > 2) answered = true;
     // The last answer counts: a player that got its part after all has nothing to complain of.

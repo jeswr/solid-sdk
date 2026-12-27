@@ -29,7 +29,12 @@ export function DateScrubber(props: ScrubberProps) {
 }
 const LEAD = 80;
 /** Keep the thumb in step with the scroll, but only redraw the labels when the month changes. */
-function useRail({ scroller, grid, viewport, flow }: ScrubberProps, reach: number, drift: number) {
+function useRail(
+  { scroller, grid, viewport, flow }: ScrubberProps,
+  reach: number,
+  drift: number,
+  pages: number,
+) {
   const rail = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLSpanElement>(null);
   const [section, setSection] = useState(() =>
@@ -50,7 +55,7 @@ function useRail({ scroller, grid, viewport, flow }: ScrubberProps, reach: numbe
       const top = origin - grid.current.getBoundingClientRect().top;
       const at = Math.min(1, Math.max(0, top / reach));
       thumb.current.style.transform = `translateY(${at * rail.current.clientHeight}px)`;
-      setSection(sectionAt(flow, Math.max(0, top * drift + LEAD)));
+      setSection(pages ? Math.round(at * pages) : sectionAt(flow, Math.max(0, top * drift + LEAD)));
     };
     const scrolled = () => {
       frame ||= requestAnimationFrame(measure);
@@ -65,8 +70,8 @@ function useRail({ scroller, grid, viewport, flow }: ScrubberProps, reach: numbe
       clearTimeout(still);
       target.removeEventListener("scroll", scrolled);
     };
-  }, [scroller, grid, flow, drift, reach]);
-  return { rail, thumb, current: Math.min(section, flow.sections.length - 1), moving };
+  }, [scroller, grid, flow, drift, reach, pages]);
+  return { rail, thumb, current: Math.min(section, pages || flow.sections.length - 1), moving };
 }
 function Rail(props: ScrubberProps) {
   const { flow, viewport, scroller, grid, label } = props;
@@ -77,7 +82,10 @@ function Rail(props: ScrubberProps) {
    * end, so that the last months can be reached though they never scroll to the top.
    */
   const drift = 1 + Math.max(0, viewport.height - LEAD * 1.5) / reach;
-  const { rail, thumb, current, moving } = useRail(props, reach, drift);
+  // When everything is from one month, give the keyboard one stop per screen.
+  const pages = flow.sections.length === 1 ? Math.ceil(reach / viewport.height) : 0;
+  const count = pages ? pages + 1 : flow.sections.length;
+  const { rail, thumb, current, moving } = useRail(props, reach, drift, pages);
   const startOf = (section: FlowSection) =>
     Math.min(reach, Math.max(0, (section.top + 4 - LEAD) / drift + 1));
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the layout and the window's height move the years, not each scroll
@@ -119,17 +127,17 @@ function Rail(props: ScrubberProps) {
       ArrowRight: 1,
       PageUp: -12,
       PageDown: 12,
-      Home: -flow.sections.length,
-      End: flow.sections.length,
+      Home: -count,
+      End: count,
     };
     const by = step[event.key];
     if (by === undefined) return;
     event.preventDefault();
-    const next = Math.min(flow.sections.length - 1, Math.max(0, current + by));
-    const last = next === flow.sections.length - 1;
-    go(last ? reach : startOf(flow.sections[next] as FlowSection));
+    const next = Math.min(count - 1, Math.max(0, current + by));
+    if (pages) go((reach * next) / pages);
+    else go(next === count - 1 ? reach : startOf(flow.sections[next] as FlowSection));
   };
-  const month = label(flow.sections[current] as FlowSection);
+  const month = label(flow.sections[pages ? 0 : current] as FlowSection);
   return (
     <div
       className="pho-scrub"
@@ -142,12 +150,12 @@ function Rail(props: ScrubberProps) {
         className="pho-scrub-rail"
         role="slider"
         tabIndex={0}
-        aria-label="Jump to a month"
+        aria-label={pages ? "Scroll through photos" : "Jump to a month"}
         aria-orientation="vertical"
         aria-valuemin={1}
-        aria-valuemax={flow.sections.length}
+        aria-valuemax={count}
         aria-valuenow={current + 1}
-        aria-valuetext={month}
+        aria-valuetext={pages ? `${month}, ${current + 1} of ${count}` : month}
         onKeyDown={key}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);

@@ -116,8 +116,20 @@ async function documentAccess(
                   .map((person) => [person.webId, person.role])
                   .sort(),
               ]);
-            if (companions.some((part) => others(part.state) !== others(snapshot.state)))
-              throw incomplete();
+            for (const { state } of companions) {
+              if (others(state) !== others(snapshot.state)) throw incomplete();
+              // Docs applies the main selection to its history as well. A partial
+              // change may have left that history private, or shared more widely
+              // with this person. Neither is consent to reverse direction here.
+              const prior = state.people.find((person) => person.webId === webId);
+              if (
+                role &&
+                (change.narrowOnly
+                  ? !prior
+                  : prior && shareRoleRank[prior.role] > shareRoleRank[role])
+              )
+                throw incomplete();
+            }
           }
           return applyDocumentSharing(session, snapshot, selection);
         },
@@ -125,7 +137,10 @@ async function documentAccess(
       return {
         adapter,
         check: async () => {
-          if (adapter.snapshot(url)?.needsSave) throw incomplete();
+          const fresh = adapter.snapshot(url) as Awaited<ReturnType<typeof loadDocumentSharing>>;
+          if (fresh.needsSave) throw incomplete();
+          if (change.narrowOnly && fresh.companions.some((part) => part.state.groups?.length))
+            return "Some parts of the document may still be available through a group.";
           return undefined;
         },
       };
@@ -269,29 +284,29 @@ export async function changeDocumentAccess(
   const current = await adapter.load(url, signal);
   const person = current.people.find((entry) => entry.webId === webId);
   if (!current.canManage || current.readOnly || current.pendingAccess) throw incomplete();
-  if (role) {
-    // Adding someone to a folder doesn't demote an existing editor. Reducing a folder
-    // role doesn't add someone to documents they couldn't open before.
-    if (!narrowOnly && person && shareRoleRank[person.role] > shareRoleRank[role])
-      return { added: false };
-    if (narrowOnly && (!person || shareRoleRank[person.role] < shareRoleRank[role]))
-      return { added: false };
-  }
+  // Adding someone to a folder doesn't demote an existing editor. Reducing a folder
+  // role doesn't add someone to documents they couldn't open before.
+  if (role && !narrowOnly && person && shareRoleRank[person.role] > shareRoleRank[role])
+    return { added: false };
+  const keep = role && narrowOnly && (!person || shareRoleRank[person.role] < shareRoleRank[role]);
   if (
-    person?.role === "owner" ||
-    person?.inherited ||
-    !sharingGrantPolicy(current).allowsPerson(person?.role, role)
+    !keep &&
+    (person?.role === "owner" ||
+      person?.inherited ||
+      !sharingGrantPolicy(current).allowsPerson(person?.role, role))
   )
     throw incomplete();
   await confirm();
   signal.throwIfAborted();
-  const adding = !!role && (!person || shareRoleRank[person.role] < shareRoleRank[role]);
+  const adding = !keep && !!role && (!person || shareRoleRank[person.role] < shareRoleRank[role]);
   // A write may land even if a later verification fails. A retry can confirm
   // that invitation without creating one for a reader who was already there.
   if (adding) inviting?.add(url);
   // Also replay a removal when the main document is already clear. A previous attempt
   // may still have left a comment, picture, or other workbook member open.
-  await adapter.setPerson(url, webId, role, { signal, narrowOnly });
+  if (!keep) await adapter.setPerson(url, webId, role, { signal, narrowOnly });
+  // Even a private entry point can have shared sheets, pictures, history or
+  // comments. Keep checking the other ways this person might still have access.
   let remaining: string | undefined;
   if (narrowOnly && app === "sheets" && adapter.clearInside) {
     let from: InsideAccess["next"];
@@ -316,10 +331,14 @@ export async function changeDocumentAccess(
       }
     } while (from);
   }
+  // Even when there was nothing to narrow, a grant may have changed while
+  // checking the folder and its bookmark. Only the fresh state can settle this.
   const after = await adapter.load(url, signal);
   const verified = after.people.find((entry) => entry.webId === webId);
   if (
-    (verified?.role ?? null) !== role ||
+    (keep
+      ? verified && shareRoleRank[verified.role] > shareRoleRank[role]
+      : (verified?.role ?? null) !== role) ||
     !after.canManage ||
     after.readOnly ||
     after.updateWarning ||

@@ -7,7 +7,12 @@ import { ancestorGuard } from "../src/apps/drive/lib/client/ancestors";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { commitHttp, settleTogether } from "../src/apps/drive/lib/client/commit";
 import { protectionLedger } from "../src/apps/drive/lib/client/protection-ledger";
-import { listTrash, restoreItems, trashItems } from "../src/apps/drive/lib/operations/operations";
+import {
+  deleteForever,
+  listTrash,
+  restoreItems,
+  trashItems,
+} from "../src/apps/drive/lib/operations/operations";
 import {
   addTrashRecord,
   emptyTrashIndex,
@@ -54,9 +59,306 @@ it.each([
 });
 
 it.each([
+  "gone",
+  "retargeted",
+  "retargeted after deletion",
+  "new before purge",
+  "new after purge",
+])("does not drain or clean up against a different destination receipt (%s)", async (change) => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const [entry] = (await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER }))
+    .done;
+  if (!entry) throw new Error("Missing Trash entry");
+  const marker = new URL("partial.ttl", entry.url).href;
+  const purge = change.includes("purge");
+  const late = change.includes("after");
+  const replacement = emptyTrashIndex();
+  addTrashRecord(replacement, entry);
+  replacement.record(entry.url).status = "complete";
+  replacement.record(entry.url).restoredLocation = `${PRIVATE}another`;
+  const body = await serializeTrashIndex(replacement);
+  // The index is readable. A failed PUT makes the slot's receipt the only destination record.
+  if (!purge)
+    pod.intercept(async (url, init) =>
+      url === index && init?.method === "PUT" ? new Response(null, { status: 503 }) : undefined,
+    );
+  let changed = false;
+  pod.after(async (url, method, response) => {
+    if (changed || !response.ok) return response;
+    if (late) {
+      if (url !== entry.url || method !== "DELETE") return response;
+    } else if (purge) {
+      if (!url.endsWith("/.access.json") || method !== "GET") return response;
+    } else if (
+      url !== source ||
+      method !== "PUT" ||
+      (await (await pod.pod.fetch(source)).text()) !== "secret contents"
+    )
+      return response;
+    if (!purge) expect(pod.pod.has(marker)).toBe(true);
+    changed = (
+      await pod.pod.fetch(
+        marker,
+        change === "gone"
+          ? { method: "DELETE" }
+          : { method: "PUT", headers: { "content-type": "text/turtle" }, body },
+      )
+    ).ok;
+    return response;
+  });
+  const result = await (purge ? deleteForever : restoreItems)(client, DRIVE, [entry]);
+  expect(changed).toBe(true);
+  if (!late) {
+    expect(pod.calls).not.toContainEqual({ url: entry.url, method: "DELETE" });
+    expect(await (await pod.pod.fetch(entry.url)).text()).toBe("secret contents");
+  }
+  if (change !== "gone") expect(await (await pod.pod.fetch(marker)).text()).toBe(body);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(1);
+});
+
+it.each([
+  "before the restore intent",
+  "after the restore intent",
+  "before permanent deletion",
+  "after restoring",
+  "after deleting forever",
+  "while listing a missing file",
+])("preserves another tab's Trash record when it takes over %s", async (when) => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const [entry] = (await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER }))
+    .done;
+  if (!entry) throw new Error("Missing Trash entry");
+  const listing = when === "while listing a missing file";
+  const purge = when === "before permanent deletion" || when === "after deleting forever";
+  const finished = when === "after restoring" || when === "after deleting forever";
+  if (listing) await pod.pod.fetch(entry.url, { method: "DELETE" });
+  let replaced = "";
+  pod.after(async (url, method, response) => {
+    if (replaced) return response;
+    if (listing) {
+      if (url !== entry.url || response.status !== 404) return response;
+    } else if (finished) {
+      if (url !== entry.url || method !== "DELETE" || !response.ok) return response;
+    } else if (purge) {
+      if (!url.endsWith("/.access.json") || method !== "GET") return response;
+    } else if (url !== index || method !== (when === "before the restore intent" ? "GET" : "PUT"))
+      return response;
+    const data = trashIndexFrom(
+      await parseRdf(await (await pod.pod.fetch(index)).text(), "text/turtle"),
+    );
+    const record = data.record(entry.url);
+    record.leaseOwner = "urn:uuid:other-tab";
+    record.leaseUntil = new Date(Date.now() + 60_000);
+    record.status = "pending";
+    record.restoredLocation = undefined;
+    replaced = await serializeTrashIndex(data);
+    await pod.pod.fetch(index, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: replaced,
+    });
+    return response;
+  });
+  const requireOtherRecord = async () => {
+    expect(replaced).not.toBe("");
+    const stored = await (await pod.pod.fetch(index)).text();
+    const data = trashIndexFrom(await parseRdf(stored, "text/turtle"));
+    expect(data.record(entry.url).leaseOwner).toBe("urn:uuid:other-tab");
+    expect(stored).toBe(replaced);
+  };
+  if (listing) {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await listTrash(client, DRIVE)).toEqual([]);
+    await requireOtherRecord();
+    expect(warning).toHaveBeenCalled();
+  } else {
+    const result = await (purge ? deleteForever : restoreItems)(client, DRIVE, [entry]);
+    await requireOtherRecord();
+    expect(result.done).toHaveLength(finished ? 1 : 0);
+    if (finished) expect(result.warnings).toMatchObject([{ kind: "trash-index-persistence" }]);
+    else {
+      expect(result.failed[0]?.error).toMatchObject({ kind: "invalid-trash-record" });
+      expect(await (await pod.pod.fetch(entry.url)).text()).toBe("secret contents");
+      expect(pod.pod.has(source)).toBe(false);
+      expect(pod.pod.has(new URL("partial.ttl", entry.url).href)).toBe(false);
+    }
+  }
+});
+
+it.each([
+  "restore",
+  "purge",
+])("keeps the file if the index disappears before %s", async (action) => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const [entry] = (
+    await trashItems(client, DRIVE, [await client.stat(`${PRIVATE}secret`)], { webId: OWNER })
+  ).done;
+  if (!entry) throw new Error("Missing Trash entry");
+  let removed = false;
+  pod.after(async (url, method, response) => {
+    if (!removed && url.endsWith("/.access.json") && method === "GET") {
+      const result = await pod.pod.fetch(`${DRIVE}.trash/index.ttl`, { method: "DELETE" });
+      removed = result.ok;
+    }
+    return response;
+  });
+  const result = await (action === "purge" ? deleteForever : restoreItems)(client, DRIVE, [entry]);
+  expect(removed).toBe(true);
+  expect(result.done).toEqual([]);
+  expect(result.failed[0]?.error).toMatchObject({ kind: "invalid-trash-record" });
+  expect(pod.calls).not.toContainEqual({ url: entry.url, method: "DELETE" });
+  expect(await (await pod.pod.fetch(entry.url)).text()).toBe("secret contents");
+});
+
+it.each([
+  "restore",
+  "purge",
+])("accepts removal already reconciled by a refresh during %s", async (action) => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const [entry] = (
+    await trashItems(client, DRIVE, [await client.stat(`${PRIVATE}secret`)], { webId: OWNER })
+  ).done;
+  if (!entry) throw new Error("Missing Trash entry");
+  let refreshed = false;
+  let rewrites = 0;
+  pod.after(async (url, method, response) => {
+    if (url === entry.url && method === "DELETE" && response.ok) {
+      expect(await listTrash(client, DRIVE)).toEqual([]);
+      refreshed = true;
+    }
+    if (refreshed && url === `${DRIVE}.trash/index.ttl` && method === "PUT") rewrites++;
+    return response;
+  });
+  const result = await (action === "purge" ? deleteForever : restoreItems)(client, DRIVE, [entry]);
+  expect(refreshed).toBe(true);
+  expect(result.done).toHaveLength(1);
+  expect(result.warnings).toBeUndefined();
+  expect(rewrites).toBe(0);
+});
+
+it("skips heartbeats before a recorded intent and never queues renewals behind a slow one", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const { prepareTrash, write, readRdf } = client;
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let moving = false;
+  let reads = 0;
+  let early = 0;
+  let writes = 0;
+  client.prepareTrash = async function (...args) {
+    await vi.advanceTimersByTimeAsync(15_000);
+    early = pod.calls.filter(({ url }) => url === index).length;
+    return prepareTrash.apply(this, args);
+  };
+  client.readRdf = async function (url, ...args) {
+    if (moving && url === index) reads++;
+    return readRdf.call(this, url, ...args);
+  };
+  client.write = async function (url, ...args) {
+    if (moving && url === index) {
+      started.resolve();
+      await release.promise;
+      const result = await write.call(this, url, ...args);
+      writes++;
+      return result;
+    }
+    return write.call(this, url, ...args);
+  };
+  client.move = async () => {
+    moving = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(60_000);
+    release.resolve();
+    throw new Error("Transfer stopped");
+  };
+  try {
+    const result = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
+    expect(result.done).toEqual([]);
+    expect(early).toBe(0);
+    expect(reads).toBe(1);
+    expect(writes).toBe(0);
+    expect(warning).toHaveBeenCalled();
+    expect(pod.pod.has(source)).toBe(true);
+  } finally {
+    release.resolve();
+    warning.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  "expired",
+  "shortened",
+  "extended",
+  "replaced",
+])("a heartbeat cannot rewrite a Trash intent that was %s", async (change) => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const move = client.move;
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  let observed: number | undefined;
+  let expected: number | undefined;
+  client.move = async function (from, to, policy, options) {
+    const current = await this.readRdf(index);
+    if (!current) throw new Error("Missing intent");
+    const intent = trashIndexFrom(current.dataset);
+    const pending = intent.record(to);
+    const until = (pending.leaseUntil as Date).getTime();
+    if (change === "expired") vi.setSystemTime(until + 1000);
+    else if (change === "replaced") pending.sourceVersions.clear();
+    else pending.leaseUntil = new Date(until + (change === "extended" ? 120_000 : -15_000));
+    if (change !== "expired")
+      await pod.pod.fetch(index, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await serializeTrashIndex(intent),
+      });
+    expected = pending.leaseUntil?.getTime();
+    await vi.advanceTimersByTimeAsync(15_000);
+    try {
+      return await move.call(this, from, to, policy, options);
+    } finally {
+      const fresh = await this.readRdf(index);
+      if (fresh) observed = trashIndexFrom(fresh.dataset).record(to).leaseUntil?.getTime();
+    }
+  };
+  try {
+    const result = await trashItems(client, DRIVE, [await client.stat(source)], { webId: OWNER });
+    expect(expected).toBeDefined();
+    expect(result.done).toHaveLength(change === "extended" ? 1 : 0);
+    expect(pod.pod.has(source)).toBe(change !== "extended");
+    expect(observed).toBe(expected);
+    if (change !== "extended") expect(warning).toHaveBeenCalled();
+  } finally {
+    warning.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
   "before container archive",
   "different source version",
   "different pairing",
+  "shorter lease",
+  "lost lease after DELETE",
   "changed archive",
   "unlisted record",
   "before DELETE",
@@ -67,7 +369,7 @@ it.each([
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
   const index = `${DRIVE}.trash/index.ttl`;
   const source = when === "before container archive" ? PRIVATE : `${PRIVATE}secret`;
-  const afterDelete = when === "after DELETE" || when === "after final index read";
+  const afterDelete = when.endsWith("after DELETE") || when === "after final index read";
   let replaced = "";
   let deleted = false;
   let copy = "";
@@ -91,6 +393,9 @@ it.each([
     copy = record.value;
     if (when === "different source version") record.sourceVersions.clear();
     else if (when === "different pairing") record.pairedWith = `${PRIVATE}wrong`;
+    else if (when === "shorter lease")
+      record.leaseUntil = new Date((record.leaseUntil as Date).getTime() - 15_000);
+    else if (when === "lost lease after DELETE") record.leaseUntil = undefined;
     else if (when === "changed archive") record.containerAcls = "{}";
     else if (when === "unlisted record") record.types.clear();
     else record.leaseOwner = "urn:uuid:another-tab";
@@ -110,6 +415,11 @@ it.each([
   expect(pod.pod.has(source)).toBe(!afterDelete);
   if (afterDelete) {
     expect(result.warnings).toMatchObject([{ kind: "trash-index-persistence" }]);
+    if (when === "lost lease after DELETE") {
+      expect(await (await pod.pod.fetch(index)).text()).toBe(replaced);
+      expect(await listTrash(client, DRIVE)).toMatchObject([{ status: "partial", url: copy }]);
+      return;
+    }
     expect(await listTrash(client, DRIVE)).toEqual([]);
     expect(await (await pod.pod.fetch(copy)).text()).toBe("secret contents");
   }
@@ -135,6 +445,67 @@ it.each([
     }),
   ).rejects.toThrow(`412 ${url}`);
   expect(http).not.toHaveBeenCalled();
+});
+
+it.each([
+  "target",
+  "survivor",
+  "protected file",
+  "parent link",
+])("rejects a contradictory %s even if the server could satisfy the reads in sequence", async (part) => {
+  const http = vi.fn<typeof fetch>(async (_url, init) => {
+    const headers = new Headers(init?.headers);
+    if (headers.has("if-none-match")) return new Response(null, { status: 404 });
+    return new Response(null, { headers: { etag: headers.get("if-match") ?? '"old"' } });
+  });
+  const error = (status: number, url: string) => new Error(`${status} ${url}`);
+  const url = part === "target" ? PRIVATE : `${PRIVATE}other`;
+  const verifyHeaders = () => undefined;
+  const first = { url, etag: '"old"', verifyHeaders };
+  const second = { ...first, etag: '"new"' };
+  await expect(
+    commitHttp({
+      url: PRIVATE,
+      http,
+      error,
+      verifyHeaders,
+      init: { method: "DELETE", headers: { "if-match": '"new"' } },
+      policyGuards:
+        part === "parent link"
+          ? [
+              { url, etag: null },
+              { ...first, url: `${url}.acl`, inheritedFrom: [first] },
+            ]
+          : [first],
+      finalIdentities: part === "survivor" ? [{ ...second, http, error }] : [],
+      resourceGuards: part === "protected file" ? [second] : [],
+      response: async () => {},
+    }),
+  ).rejects.toThrow(`412 ${url}`);
+  expect(http).not.toHaveBeenCalled();
+});
+
+it("checks thousands of captures of the same inherited policy without recursive calls", async () => {
+  const http = vi.fn<typeof fetch>(async () => new Response(null, { headers: { etag: '"1"' } }));
+  let checks = 0;
+  await commitHttp({
+    url: PRIVATE,
+    http,
+    verifyHeaders: () => undefined,
+    init: { method: "DELETE", headers: { "if-match": '"1"' } },
+    policyGuards: Array.from({ length: 20000 }, () => ({
+      url: `${PRIVATE}.policy`,
+      etag: '"1"',
+      verifyHeaders: () => {
+        checks++;
+        return undefined;
+      },
+    })),
+    error: (status) => new Error(String(status)),
+    response: async () => {},
+  });
+  expect(checks).toBe(20000);
+  expect(http).toHaveBeenCalledTimes(3);
 });
 
 it("waits for every positive guard, including the last batch, before testing absence", async () => {

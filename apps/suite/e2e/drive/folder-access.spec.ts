@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
 import { historySettled } from "../history";
 
@@ -211,6 +212,24 @@ test("a failed removal names the document still shared, stays visible and can fi
   await expect(person(doc, bob)).toHaveCount(0);
   await expect(person(doc, /Sam Briar|sam\.demo\.pod/)).toContainText("Editor");
   await done(doc);
+});
+
+test("opening a link to a new document cannot put its title in a shared folder", async ({
+  page,
+}) => {
+  await page.goto("/drive/my");
+  const address = await row(page, folder).getAttribute("data-url");
+  if (!address) throw new Error("Missing shared folder");
+  await page.goto(`/docs/new?folder=${encodeRef(address)}`);
+  const privateTitle = "Private notes for the committee";
+  await page.getByRole("textbox", { name: "Document body", exact: true }).fill(privateTitle);
+  await expect(page).toHaveURL(/\/docs\/d\//);
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page.getByText(privateTitle, { exact: true }).first()).toBeVisible();
+  await expect(offer(page)).toHaveCount(0);
+  await page.goto(`/drive/f/${encodeRef(address)}`);
+  await expect(row(page, "Map sketch.svg")).toBeVisible();
+  await expect(row(page, privateTitle)).toHaveCount(0);
 });
 
 test("Back during the first Docs save keeps the folder and offers its people on return", async ({

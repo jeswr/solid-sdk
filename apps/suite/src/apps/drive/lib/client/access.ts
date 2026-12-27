@@ -8,6 +8,7 @@ import type { Term } from "@rdfjs/types";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { isStrongEtag } from "../../../../lib/strong-etag";
 import { readSharing } from "../sharing/sharing";
 import {
   type AccessLink,
@@ -372,7 +373,7 @@ export function accessControl(
           return response;
         },
       });
-      if (!result.etag || result.etag.startsWith("W/"))
+      if (!result.etag || !isStrongEtag(result.etag))
         throw new DriveAccessError("Missing policy validator");
       if (expected) {
         if (result.etag !== expected.etag)
@@ -487,8 +488,7 @@ export function accessControl(
     folders?.committed(parents, response);
     rejectAcp(response.headers);
     const receipt = response.headers.get("etag");
-    if (!receipt || receipt.startsWith("W/"))
-      throw new DriveAccessError("Missing policy PUT validator");
+    if (!isStrongEtag(receipt)) throw new DriveAccessError("Missing policy PUT validator");
     // Persist only this conditional PUT's receipt, before a verification read
     // can fail. A later GET must never invent the installed ACL's identity.
     const written: OwnAccess = {
@@ -540,7 +540,7 @@ export function accessControl(
    * something else goes on from there one read at a time.
    */
   const walked = new Map<string, { acl?: string; own: boolean }>();
-  /** Begin at once every read that a walk from here is expected to need. */
+  /** Start a bounded prefix of this walk. Longer paths continue in discovery order. */
   const readAhead = (start: string | undefined, look: AccessLook | undefined): AccessLook => {
     const ahead: AccessLook = new Map();
     let address = start;
@@ -548,8 +548,9 @@ export function accessControl(
       const step = walked.get(address);
       // Only the item itself may be new here. Nothing is guessed about folders not walked yet.
       if (!step && address !== start) break;
-      ahead.set(`item ${address}`, checkAddress(look, address));
       const acl = step?.acl;
+      if (ahead.size + (acl ? 2 : 1) > 8) break;
+      ahead.set(`item ${address}`, checkAddress(look, address));
       // More than one resource can advertise the same absent ACL. Replacing
       // its promise here would let the first read escape the final drain.
       if (acl && !ahead.has(`policy ${acl}`))
@@ -703,7 +704,7 @@ export function accessControl(
       const url = discover(to, response.headers) ?? guard?.knownAcl;
       if (!url) throw new DriveAccessError("Destination has no ACL support");
       const etag = guard?.identity.etag ?? response.headers.get("etag");
-      if (!etag || etag.startsWith("W/")) throw new DriveAccessError("Missing resource validator");
+      if (!isStrongEtag(etag)) throw new DriveAccessError("Missing resource validator");
       const saved = await store(
         url,
         retargetAccess(source, from, to, url).dataset,
@@ -736,7 +737,7 @@ export function accessControl(
         if (response.headers.get("x-solid-demo-access-control") === "none") return;
         const acl = discover(url, response.headers);
         const etag = response.headers.get("etag");
-        if (!acl || !webId || !etag || etag.startsWith("W/")) throw new DriveAccessError();
+        if (!acl || !webId || !isStrongEtag(etag)) throw new DriveAccessError();
         await store(acl, privateAcl(url, webId), url, {
           identity: { url, etag, verifyHeaders: captureEndpoint(url, response.headers) },
         });
@@ -874,7 +875,7 @@ export async function bindAccess(
     if (!receipt || receipt === baseline.creation) return;
     const etag = receipt.get("etag");
     const endpoint = access.discover(url, receipt);
-    if (!etag || etag.startsWith("W/") || !endpoint) return;
+    if (!isStrongEtag(etag) || !endpoint) return;
     if (baseline.own && baseline.own.url !== endpoint)
       throw new DriveAccessChangedError(["The item's own ACL endpoint changed"]);
     baseline.own = {

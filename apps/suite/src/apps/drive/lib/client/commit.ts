@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+import { type CheckedInit, isCheckedTag, verifyCheckedWrite } from "./server-gaps";
 
 export const unconfirmedIdentityMessage =
   "This item's version or access discovery could not be confirmed. Refresh and confirm again.";
@@ -132,22 +133,33 @@ export async function settleTogether<T, R>(
   return done;
 }
 
-/** No access discovery, cleanup or persistence may intervene after the identity checks.
- * The step resolves only once its mutation is confirmed; ambiguous deletes keep their undo.
- */
-export async function commitIrreversible<T>(
-  options: CommitChecks &
-    CommitEffects & {
-      readonly step: () => Promise<T>;
-      /** Data only: the helper owns the final HTTP checks, with no hydration callbacks. */
-      readonly finalIdentities?: readonly HttpIdentity[];
-      readonly links?: readonly (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
-      /** The target itself, asked after all the others have answered. */
-      readonly target?: HttpIdentity | undefined;
-      /** What must be asked after the target. */
-      readonly afterTarget?: readonly HttpIdentity[];
-    },
-): Promise<T> {
+interface HttpChecks extends CommitChecks {
+  /** Data only: the helper owns the final HTTP checks, with no hydration callbacks. */
+  readonly finalIdentities?: readonly HttpIdentity[];
+  readonly links?: readonly (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
+  /** The target itself, asked after all the others have answered. */
+  readonly target?: HttpIdentity | undefined;
+  /** What must be asked after the target. */
+  readonly afterTarget?: readonly HttpIdentity[];
+}
+
+async function verifyCommit(options: HttpChecks): Promise<void> {
+  // The same address can occur in different groups, for example as both
+  // a missing parent and a link on another item's inherited path. A sequence
+  // of individually valid answers cannot certify incompatible snapshots.
+  const others = options.finalIdentities ?? [];
+  const expected = new Map<string, string | null>();
+  for (const identity of [
+    ...others,
+    ...(options.target ? [options.target] : []),
+    ...(options.afterTarget ?? []),
+  ]) {
+    if (expected.has(identity.url) && expected.get(identity.url) !== identity.etag)
+      throw identity.error(412, identity.url);
+    expected.set(identity.url, identity.etag);
+  }
+  for (const link of options.links ?? [])
+    if (expected.get(link.url) === null) throw link.error(412, link.url);
   for (const recheck of options.rechecks ?? []) await recheck();
   for (const check of options.identityChecks ?? []) await check();
   // The checks of one group don't depend on each other. Asked together, each is also nearer to the
@@ -155,7 +167,6 @@ export async function commitIrreversible<T>(
   // Absence is checked last among the guards. A nearer ACL installed while the governing
   // policy or a survivor was being checked must be found. The target's conditional HEAD
   // (and for an ACL write, the protected resource) still immediately precedes the mutation.
-  const others = options.finalIdentities ?? [];
   const confirm = (identity: HttpIdentity) =>
     checkIdentity(
       identity.http,
@@ -185,6 +196,15 @@ export async function commitIrreversible<T>(
   );
   if (options.target) await confirm(options.target);
   await settleTogether(options.afterTarget ?? [], confirm);
+}
+
+/** No access discovery, cleanup or persistence may intervene after the identity checks.
+ * The step resolves only once its mutation is confirmed; ambiguous deletes keep their undo.
+ */
+export async function commitIrreversible<T>(
+  options: HttpChecks & CommitEffects & { readonly step: () => Promise<T> },
+): Promise<T> {
+  await verifyCommit(options);
   const result = await options.step();
   for (const compensation of options.disarm ?? []) compensation.disarm();
   for (const compensation of options.arm ?? []) compensation.arm();
@@ -215,8 +235,8 @@ export async function commitHttp<T>(
   const headers = new Headers(options.init.headers);
   const etag = headers.get("if-match");
   if (!etag && headers.get("if-none-match") !== "*") throw options.error(428, options.url);
-  const init = { ...options.init, headers };
-  return commitIrreversible({
+  const init: CheckedInit = { ...options.init, headers };
+  const checks = {
     ...options,
     ...finalPolicyChecks(options),
     target: etag
@@ -234,6 +254,17 @@ export async function commitHttp<T>(
       http: options.http,
       error: options.error,
     })),
+  };
+  if (checks.target && isCheckedTag(etag)) {
+    // The bridge makes a last check for a weak tag. It must cover discovery
+    // and the lease, too. After a 412 even the bytes and policies can be stale.
+    const target = { ...checks.target, allowMissing: false };
+    const afterTarget = checks.afterTarget;
+    init[verifyCheckedWrite] = (retry) =>
+      verifyCommit(retry ? { ...checks, target } : { target, afterTarget });
+  }
+  return commitIrreversible({
+    ...checks,
     step: async () => options.response(await options.http(options.url, init)),
   });
 }
@@ -249,8 +280,14 @@ export function finalPolicyChecks(
   links: (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
   finalIdentities: HttpIdentity[];
 } {
-  const policies = new Map<string, PolicyIdentity>();
-  const links = new Map<string, Set<AccessLink["verifyHeaders"]>>();
+  type Assertions = Set<AccessLink["verifyHeaders"]>;
+  const policies = new Map<string, { etag: string | null; checks: Assertions }>();
+  const links = new Map<string, Assertions>();
+  const verify =
+    (checks: Assertions) =>
+    (headers: Headers): undefined => {
+      for (const check of checks) check(headers);
+    };
   for (const identity of options.policyGuards ?? []) {
     for (const link of identity.inheritedFrom ?? []) {
       const checks = links.get(link.url) ?? new Set();
@@ -261,37 +298,24 @@ export function finalPolicyChecks(
     // A single policy cannot have two validators, or be both present and absent.
     // Checking both in turn could accept a replacement between the responses.
     if (previous && previous.etag !== identity.etag) throw options.error(412, identity.url);
-    // Deduplicate HTTP checks, never captured assertions. A supplemental guard
-    // cannot erase discovery captured earlier for the same content validator.
-    policies.set(
-      identity.url,
-      previous
-        ? {
-            ...identity,
-            ...(previous.verifyHeaders || identity.verifyHeaders
-              ? {
-                  verifyHeaders: (headers: Headers): undefined => {
-                    previous.verifyHeaders?.(headers);
-                    identity.verifyHeaders?.(headers);
-                  },
-                }
-              : {}),
-          }
-        : identity,
-    );
+    // A large folder can inherit one policy thousands of times. Keep every
+    // discovery assertion without nesting one function call per child.
+    const checks = previous?.checks ?? new Set();
+    if (identity.verifyHeaders) checks.add(identity.verifyHeaders);
+    policies.set(identity.url, { etag: identity.etag, checks });
   }
   return {
     links: [...links].map(([url, checks]) => ({
       url,
       http: options.http,
       error: options.error,
-      verifyHeaders: (headers) => {
-        for (const check of checks) check(headers);
-      },
+      verifyHeaders: verify(checks),
     })),
     finalIdentities: [
-      ...[...policies.values()].map((identity) => ({
-        ...identity,
+      ...[...policies].map(([url, { etag, checks }]) => ({
+        url,
+        etag,
+        ...(checks.size ? { verifyHeaders: verify(checks) } : {}),
         http: options.http,
         error: options.error,
       })),

@@ -34,13 +34,14 @@ export function sharingSession(session: PodSession, signal: AbortSignal): PodSes
 export async function folderDocuments(
   client: DriveClient,
   folder: string,
+  signal?: AbortSignal,
 ): Promise<FolderDocument[]> {
   if (!folder.endsWith("/") || !isOwnStorage(folder, client.storageUrl))
     throw new Error("This isn't your folder.");
-  const links = (await client.list(folder)).filter(
+  const links = (await client.list(folder, signal ? { signal } : undefined)).filter(
     (item) => isShortcut(item.url) && isDirectChild(item.url, folder),
   );
-  const { documents } = await findPlaced(client, links, { strict: true });
+  const { documents } = await findPlaced(client, links, { strict: true, signal });
   const seen = new Set<string>();
   return mapConcurrent(
     [...documents].filter(([, item]) => {
@@ -49,6 +50,7 @@ export async function folderDocuments(
       return true;
     }),
     async ([shortcut, item]) => {
+      signal?.throwIfAborted();
       const app = appOfDocument(item.url, client.storageUrl);
       if (!app) throw new Error("Unknown document.");
       const title = !item.workbook && (await readDocumentText(client, item)).title;
@@ -138,6 +140,9 @@ export async function applyToDocuments(
           signal.throwIfAborted();
           if (
             (await readShortcut(client, shortcut)) !== url ||
+            // A folder left behind after a workbook was removed is not a
+            // spreadsheet. A grant there would cover every inheriting file.
+            (document.app === "sheets" && !(await client.stat(url)).workbook) ||
             !stillChosen(await loadSharing(account, folder), change) ||
             session.active?.() === false
           )

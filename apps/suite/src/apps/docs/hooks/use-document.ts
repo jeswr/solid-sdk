@@ -10,6 +10,7 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { takeDestination } from "../../drive/state/document-destination";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { startPollMerge } from "../lib/editor/poll-merge";
@@ -97,10 +98,10 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       drawn = now;
       render((n) => n + 1);
     };
-    // Capture the starting folder before Back or a move to another draft changes the URL.
-    const folder = !resource && new URL(window.location.href).searchParams.get("folder");
-    if (folder)
+    if (!resource)
       next.onFirstSave = (url, title) => {
+        const folder = takeDestination(session, next.draftId);
+        if (!folder) return;
         const place = () => {
           void import("../../drive/state/place-new").then(
             ({ placeNewDocument }) => placeNewDocument(session, folder, url, title),

@@ -172,7 +172,7 @@ export class DriveSharingAdapter implements SharingAdapter {
         link: snapshot.state.link,
         public: snapshot.state.public,
       },
-      this.options.apply && opts.signal,
+      opts.signal,
     );
   }
 
@@ -188,11 +188,16 @@ export class DriveSharingAdapter implements SharingAdapter {
       general.mode === "restricted" ? "none" : (general.role ?? "viewer");
     if (opts.narrowOnly && RANK[link] > RANK[snapshot.state.link])
       throw new ShareError("would-grant");
-    await this.write(url, snapshot, {
-      people: snapshot.state.people.map(({ webId, role }) => ({ webId, role })),
-      link,
-      public: link === "none" ? "none" : "viewer",
-    });
+    await this.write(
+      url,
+      snapshot,
+      {
+        people: snapshot.state.people.map(({ webId, role }) => ({ webId, role })),
+        link,
+        public: link === "none" ? "none" : "viewer",
+      },
+      opts.signal,
+    );
   }
 
   clearInside(url: string, agent: AgentRef, opts?: InsideOptions) {
@@ -222,17 +227,20 @@ export class DriveSharingAdapter implements SharingAdapter {
     selection: SharingSelection,
     signal?: AbortSignal,
   ) {
+    signal?.throwIfAborted();
     this.writes += 1;
     const session = this.session;
+    let stop: (() => void) | undefined;
     try {
       const transport: SharingSession = signal
         ? {
             ...session,
             fetch: (input, init) => {
               signal.throwIfAborted();
+              const other = init?.signal ?? (input instanceof Request && input.signal);
               return session.fetch(input, {
                 ...init,
-                signal: AbortSignal.any([signal, init?.signal ?? signal]),
+                signal: other ? AbortSignal.any([signal, other]) : signal,
               });
             },
           }
@@ -240,12 +248,24 @@ export class DriveSharingAdapter implements SharingAdapter {
       const pending = this.options.apply
         ? this.options.apply(transport, snapshot, selection, signal)
         : applySharing(transport, snapshot, selection);
-      const fresh = await pending;
+      // The storage may already have received a write. Release the dialog on
+      // timeout even if the transport ignores abort, invalidate the snapshot
+      // and never let a late answer replace the result of a subsequent reload.
+      const fresh = await (signal
+        ? new Promise<SharingSnapshot>((resolve, reject) => {
+            pending.then(resolve, reject);
+            stop = () => reject(signal.reason);
+            if (signal.aborted) stop();
+            else signal.addEventListener("abort", stop, { once: true });
+          })
+        : pending);
+      signal?.throwIfAborted();
       this.store(url, fresh);
       if (fresh !== snapshot) this.options.onChanged?.("saved");
     } catch (reason) {
-      throw this.failure(url, reason);
+      throw this.failure(url, signal?.aborted ? new SharingRefreshError(reason, false) : reason);
     } finally {
+      if (stop) signal?.removeEventListener("abort", stop);
       this.writes -= 1;
     }
   }

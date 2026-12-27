@@ -59,7 +59,7 @@ import { DocumentVersionStore } from "../lib/model/versions";
 import { CollaborativeProvider, documentServices, type Services } from "./collaboration";
 import { copyDocument } from "./copy";
 import { documentScopedFetch } from "./document-fetch";
-import { draftMirrorName, withDraftLock } from "./drafts";
+import { draftLock, draftMirrorName, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -935,9 +935,11 @@ export class DocumentPersistence {
     let pending: unknown;
     let cached: { webId: string; document: StoredDocument } | undefined;
     if (!recover || !url) {
-      this.local = this.createMirror(
-        url ? this.accountMirror(url) : draftMirrorName(this.session.webId, this.draftId),
-      );
+      const mirror = url
+        ? this.accountMirror(url)
+        : await draftMirrorName(this.session.webId, this.draftId, this.session.storageUrl, recover);
+      this.assertActive();
+      this.local = this.createMirror(mirror);
       await this.local.whenSynced;
       this.assertActive();
       if (url && !(await this.local.get("nextMirror"))) {
@@ -1646,7 +1648,7 @@ export class DocumentPersistence {
     this.tail = (
       this.creation === "created"
         ? write()
-        : withDraftLock(draftMirrorName(this.session.webId, this.draftId), write)
+        : withDraftLock(draftLock(this.session.webId, this.draftId), write)
     ).finally(() => {
       this.tail = undefined;
     });

@@ -205,14 +205,24 @@ it("asks before the account's own profile is closed, and says it stays public wi
 });
 
 it("adds, changes and removes people through conditional full selections", async () => {
-  show();
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  show({ session: { ...session, fetch: send } });
   await ready();
   const input = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(input, { target: { value: "https://example.org/carol#me" } });
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Share" }));
   await waitFor(() => expect(apply).toHaveBeenCalledOnce());
-  expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
+  // The write keeps this exact account's fetch, with the dialog's timeout.
+  const transport = apply.mock.calls[0]?.[0];
+  if (!transport) throw new Error("Missing sharing transport");
+  expect(transport.fetch).not.toBe(send);
+  await transport.fetch(FILE, { method: "HEAD" });
+  expect(send).toHaveBeenCalledExactlyOnceWith(FILE, {
+    method: "HEAD",
+    signal: expect.any(AbortSignal),
+  });
+  expect(apply).toHaveBeenLastCalledWith({ ...session, fetch: transport.fetch }, snapshot(), {
     people: [
       { webId: ALICE, role: "owner" },
       { webId: BOB, role: "viewer" },

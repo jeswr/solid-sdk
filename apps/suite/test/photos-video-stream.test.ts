@@ -292,6 +292,26 @@ it("cancels the other reads and retries as soon as one of them is refused", asyn
   expect(read).toHaveBeenCalledTimes(4);
 });
 
+it.each([
+  [401, "reauth"],
+  [403, "forbidden"],
+] as const)("a thrown %i on a seek stops all reads, including cached parts", async (status, why) => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  read.mockRejectedValueOnce(Object.assign(new Error("Refused"), { status }));
+  expect(await ask(idOf(stream), PART_BYTES, { end: PART_BYTES + 1 })).toBeNull();
+  expect(stream.refusal()).toBe(why);
+  expect(await ask(idOf(stream), 0, { end: 1 })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("keeps authenticated range reads out of the browser's ordinary HTTP cache", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  await ask(idOf(stream), PART_BYTES);
+  expect(read.mock.calls.map(([, init]) => init?.cache)).toEqual(["no-store", "no-store"]);
+});
+
 it("rejects inconsistent and short answers without asking for parts indefinitely", async () => {
   const part = (body: string, start: number, size = long, type = "video/mp4") =>
     new Response(body, {
@@ -554,4 +574,35 @@ it("never mixes a decoded part with byte offsets from a compressed response", as
   });
   expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("stops a stalled body even when the transport ignores cancellation after headers", async () => {
+  const cancel = vi.fn();
+  const response = new Response(new ReadableStream({ cancel }), {
+    status: 206,
+    headers: { "content-type": "video/mp4", "content-range": "bytes 0-7/1234", etag: '"one"' },
+  });
+  const close = new AbortController();
+  const opening = openVideo(async () => response, CLIP, close.signal);
+  await vi.waitFor(() => expect(response.body?.locked).toBe(true));
+  close.abort();
+  expect(await opening).toBeUndefined();
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("stops reading a part the worker has already given up", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const ended: string[] = [];
+  stalled(read, ended);
+  const { port1, port2 } = new MessageChannel();
+  try {
+    const data = { type: MEDIA_PART, id: idOf(stream), start: PART_BYTES };
+    worker.dispatchEvent(Object.assign(new Event("message"), { data, ports: [port2] }));
+    expect(read).toHaveBeenCalledTimes(2);
+    port1.postMessage(null);
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+  } finally {
+    port1.close();
+  }
 });

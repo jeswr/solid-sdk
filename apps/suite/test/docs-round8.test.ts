@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
@@ -6,8 +7,14 @@ import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import { generateHTML, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IndexeddbPersistence } from "y-indexeddb";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
-import { currentDraftId, listLocalDrafts } from "../src/apps/docs/editor/drafts";
+import {
+  currentDraftId,
+  draftMirrorName,
+  listLocalDrafts,
+  UnassignedDraftError,
+} from "../src/apps/docs/editor/drafts";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
@@ -102,6 +109,102 @@ async function legacy(runtime: DocumentPersistence, updateLog?: string) {
   return (await runtime.store.read(created.url)) as StoredDocument;
 }
 
+it("keeps a new Drive draft off a second pod of the same WebID, even with its draft URL", async () => {
+  const { session, client } = await fixture();
+  const first = client();
+  await first.open();
+  first.online = false;
+  edit(first, json("Private words for the first pod"));
+  await first.flush();
+  await first.destroy();
+  const other = { ...session, storageUrl: `${DEMO_ROOT}other/`, fetch: vi.fn(session.fetch) };
+  const second = client(first.draftId, other);
+  await second.open();
+  expect(second.body).not.toContain("Private words");
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([]);
+  await second.flush();
+  expect(other.fetch).not.toHaveBeenCalled();
+  const reopened = client(first.draftId);
+  await reopened.open();
+  expect(reopened.body).toContain("Private words for the first pod");
+});
+
+it("does not send an older unassigned draft until the person chooses a pod", async () => {
+  const { session, client } = await fixture();
+  const id = "older";
+  const other = { ...session, storageUrl: `${DEMO_ROOT}other/` };
+  const content = json("Legacy private words");
+  const doc = prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), content);
+  const mirror = new IndexeddbPersistence(
+    `suite.docs.draft:${JSON.stringify([session.webId, id])}`,
+    doc,
+  );
+  await mirror.whenSynced;
+  await mirror.set("pending", 1);
+  await mirror.set("title", "Legacy private words");
+  await mirror.destroy();
+  doc.destroy();
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([
+    { id, title: "Draft on this device" },
+  ]);
+  const undecided = client(id, other);
+  await expect(undecided.open()).rejects.toBeInstanceOf(UnassignedDraftError);
+  expect(undecided.local).toBeUndefined();
+  const chosen = client(id);
+  await chosen.open(undefined, true);
+  expect(chosen.body).toContain("Legacy private words");
+  expect(await listLocalDrafts(session.webId, other.storageUrl)).toEqual([]);
+  const elsewhere = client(id, other);
+  await elsewhere.open(undefined, true);
+  expect(elsewhere.body).not.toContain("Legacy private words");
+  await chosen.reconnect();
+  expect(chosen.stored?.url).toBe(`${DEMO_ROOT}docs/legacy-private-words.ttl`);
+  const reopened = client(id);
+  await reopened.open();
+  expect(reopened.stored?.url).toBe(chosen.stored?.url);
+});
+
+it("lets only one of two tabs claim an older draft, even without Web Locks", async () => {
+  const id = "two-claims";
+  const old = `suite.docs.draft:${JSON.stringify([DEMO_WEBID, id])}`;
+  const doc = new Doc();
+  const mirror = new IndexeddbPersistence(old, doc);
+  await mirror.whenSynced;
+  await mirror.set("pending", 1);
+  await mirror.destroy();
+  doc.destroy();
+
+  // Both tabs see the same IndexedDB but have independent in-memory locks.
+  vi.stubGlobal("navigator", {});
+  vi.resetModules();
+  const second = await import("../src/apps/docs/editor/drafts");
+  expect(second.draftMirrorName).not.toBe(draftMirrorName);
+  // In the split read/write implementation, let both read the empty assignment
+  // before either can set it. An atomic claim doesn't expose a separate read.
+  const both = Promise.withResolvers<void>();
+  const get = IndexeddbPersistence.prototype.get;
+  let readings = 0;
+  vi.spyOn(IndexeddbPersistence.prototype, "get").mockImplementation(async function (
+    this: IndexeddbPersistence,
+    key,
+  ) {
+    const value = await get.call(this, key);
+    if (key === "draftStorage" && !value) {
+      if (++readings === 2) both.resolve();
+      await both.promise;
+    }
+    return value;
+  });
+  const other = `${DEMO_ROOT}other/`;
+  const claims = await Promise.all([
+    draftMirrorName(DEMO_WEBID, id, DEMO_ROOT, true),
+    second.draftMirrorName(DEMO_WEBID, id, other, true),
+  ]);
+  expect(claims.filter((name) => name === old)).toHaveLength(1);
+  expect(await draftMirrorName(DEMO_WEBID, id, DEMO_ROOT, false)).toBe(claims[0]);
+  expect(await draftMirrorName(DEMO_WEBID, id, other, false)).toBe(claims[1]);
+});
+
 it("isolates two offline new tabs and resumes each draft without merging their persisted bodies", async () => {
   const { session, client } = await fixture();
   const first = client();
@@ -123,13 +226,13 @@ it("isolates two offline new tabs and resumes each draft without merging their p
   await resumedSecond.open();
   expect(yDocToProsemirrorJSON(resumedFirst.doc)).toEqual(json("First private draft"));
   expect(yDocToProsemirrorJSON(resumedSecond.doc)).toEqual(json("Second private draft"));
-  expect(await listLocalDrafts(session.webId)).toEqual(
+  expect(await listLocalDrafts(session.webId, session.storageUrl)).toEqual(
     expect.arrayContaining([
       { id: first.draftId, title: "First private draft" },
       { id: second.draftId, title: "Second private draft" },
     ]),
   );
-  expect(await listLocalDrafts("https://another.test/#me")).toEqual([]);
+  expect(await listLocalDrafts("https://another.test/#me", session.storageUrl)).toEqual([]);
   // Opening a mirror must hydrate the snapshot too; reconnect has no mounted TipTap editor.
   await resumedFirst.reconnect();
   await resumedSecond.reconnect();
@@ -144,7 +247,7 @@ it("isolates two offline new tabs and resumes each draft without merging their p
   );
   expect(resumedFirst.stored?.data.body).toBe("<p>First private draft</p>");
   expect(resumedSecond.stored?.data.body).toBe("<p>Second private draft</p>");
-  expect(await listLocalDrafts(session.webId)).toEqual([]);
+  expect(await listLocalDrafts(session.webId, session.storageUrl)).toEqual([]);
   const reopened = client(first.draftId);
   await reopened.open();
   expect(reopened.stored?.url).toBe(resumedFirst.stored?.url);

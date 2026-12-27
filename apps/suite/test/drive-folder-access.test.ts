@@ -2,6 +2,7 @@
 import { serializeBookmark } from "@jeswr/solid-bookmark";
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { describe, expect, it, vi } from "vitest";
+import type { DriveClient } from "@/apps/drive/lib/client/client";
 import {
   changeDocumentAccess,
   type FolderDocument,
@@ -14,6 +15,7 @@ import {
   sharingSession,
 } from "@/apps/drive/lib/documents/folder-sharing";
 import { placeDocument } from "@/apps/drive/lib/documents/shortcuts";
+import { createFolder } from "@/apps/drive/lib/operations/operations";
 import { loadSharing } from "@/apps/drive/lib/sharing/adapter";
 import { DriveSharingAdapter } from "@/apps/drive/lib/sharing/share-adapter";
 import { CommentAccess } from "@/apps/slides/lib/data/comment-access";
@@ -25,6 +27,63 @@ import type { SharingAdapter, SharingState } from "@/shell/share/types";
 import { brief, change, removal, signal, story, viewer, webId } from "./drive-folder-pod";
 
 describe("a folder's named people", () => {
+  it("limits simultaneous bookmark reads and stops starting them when the dialog closes", async () => {
+    const folder = `${DEMO_ROOT}drive/large/`;
+    const links = Array.from({ length: 90 }, (_, n) => ({
+      url: `${folder}${n}.shortcut.ttl`,
+      kind: "file" as const,
+      name: String(n),
+    }));
+    let active = 0;
+    let peak = 0;
+    const controller = new AbortController();
+    const readRdf = vi.fn(async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return undefined;
+    });
+    const client = {
+      storageUrl: DEMO_ROOT,
+      list: async () => links,
+      readRdf,
+    } as unknown as DriveClient;
+    expect(await folderDocuments(client, folder)).toEqual([]);
+    expect(readRdf).toHaveBeenCalledTimes(links.length);
+    expect(peak).toBeLessThanOrEqual(8);
+    readRdf.mockClear().mockImplementationOnce(async () => {
+      controller.abort();
+      return undefined;
+    });
+    await expect(folderDocuments(client, folder, controller.signal)).rejects.toThrow();
+    expect(readRdf.mock.calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it("changes the one document in both folders but never copies either folder's other people", async () => {
+    const { client, session, folder, role, run, grant, writes } = await story();
+    const otherFolder = await createFolder(client, `${DEMO_ROOT}drive/`, "Other");
+    const other = "https://other.example/me";
+    const sharing = new DriveSharingAdapter(session);
+    await sharing.load(otherFolder, signal());
+    await sharing.setPerson(otherFolder, other, "editor");
+    await sharing.setPerson(otherFolder, webId, "editor");
+    for (const parent of [folder, otherFolder]) await placeDocument(client, parent, { url: brief });
+    const docs = await folderDocuments(client, folder);
+    const [second] = await folderDocuments(client, otherFolder);
+    expect(second?.url).toBe(brief);
+    writes.length = 0;
+    await grant("viewer");
+    expect((await run(viewer, docs)).failed).toEqual([]);
+    expect(await role(brief)).toBe("viewer");
+    expect((await loadSharing(session, brief)).state.people.map((p) => p.webId)).not.toContain(
+      other,
+    );
+    await grant(null);
+    expect((await run(removal, docs)).failed).toEqual([]);
+    expect(await role(brief)).toBeUndefined();
+    expect(await role(otherFolder)).toBe("editor");
+    expect(writes).not.toContain(`${otherFolder}.acl`);
+  });
   it("counts a document once even when two pointers name it, using the document's own title", async () => {
     const { client, folder, session } = await story();
     await placeDocument(client, folder, { url: brief, title: "Old name" });
@@ -442,6 +501,24 @@ it.each<Partial<SharingState>>([
 ])("refuses a removal the app can't make before any write (%o)", async (state) => {
   const { run, load, setPerson } = fixture(removal);
   load.mockReset().mockResolvedValue({ ...shared, ...state });
+  await expect(run()).rejects.toThrow();
+  expect(setPerson).not.toHaveBeenCalled();
+});
+it("reports other ways to edit on a downgrade even without a named grant", async () => {
+  const { load, run, setPerson } = fixture(change("viewer", true));
+  load
+    .mockReset()
+    .mockResolvedValue({ ...privateState, general: { mode: "link", role: "editor" } });
+  expect((await run()).remaining).toMatch(/link/);
+  load.mockReset().mockResolvedValue({ ...privateState, groups: ["team"] });
+  expect((await run()).remaining).toMatch(/group/);
+  load.mockReset().mockResolvedValue({ ...privateState, updateWarning: "Comments unchecked" });
+  await expect(run()).rejects.toThrow();
+  expect(setPerson).not.toHaveBeenCalled();
+});
+it("detects a new editor while confirming a downgrade that started with no named grant", async () => {
+  const { load, run, setPerson } = fixture(change("viewer", true));
+  load.mockResolvedValue({ ...shared, people: [{ webId, role: "editor" }] });
   await expect(run()).rejects.toThrow();
   expect(setPerson).not.toHaveBeenCalled();
 });

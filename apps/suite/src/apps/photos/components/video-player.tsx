@@ -13,19 +13,30 @@ import { LibraryFailure } from "./library-state";
 import { useMediaSource } from "./media-source";
 import { usePhotoUrl, useVideoUrl, VIDEO_PLAYBACK_LIMIT } from "./photo-image";
 
-export function VideoPlayer({
-  photo,
-  autoPlay = false,
-  onEnded,
-  onUnplayable,
-}: {
+interface VideoProps {
   photo: LibraryPhoto;
   autoPlay?: boolean;
   onEnded?: () => void;
   /** Whether it can't be shown, or not without asking. */
   onUnplayable?: (unplayable: boolean) => void;
-}) {
-  const media = useVideoUrl(photo.contentUrl);
+}
+
+export function VideoPlayer(props: VideoProps) {
+  const media = useVideoUrl(props.photo.contentUrl);
+  // A retry can resume this recording. A new source or session starts with
+  // fresh metadata, position and error state, even at the same address.
+  const [player, setPlayer] = useState({ scope: media.scope, key: 0 });
+  if (player.scope !== media.scope) setPlayer({ scope: media.scope, key: player.key + 1 });
+  return <Playback key={player.key} {...props} media={media} />;
+}
+
+function Playback({
+  photo,
+  autoPlay = false,
+  onEnded,
+  onUnplayable,
+  media,
+}: VideoProps & { media: ReturnType<typeof useVideoUrl> }) {
   const source = useMediaSource();
   const poster = usePhotoUrl(photo.thumbnailUrl);
   const video = useRef<HTMLVideoElement>(null);

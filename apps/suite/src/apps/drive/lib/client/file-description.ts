@@ -2,6 +2,7 @@
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { isWithinPodRoot } from "@jeswr/guarded-fetch";
 import { isAuxiliaryResourceTarget, parseLinkHeaders } from "@jeswr/storage-capabilities";
+import { NS } from "@jeswr/suite-vocab";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { DriveResource } from "../model/model";
@@ -104,12 +105,31 @@ function separate(file: string, dataset: Store) {
     throw new DriveDescriptionError();
   modified.clear();
   resource.type.delete(LDP.Resource);
-  for (const predicate of [FORMAT, POSIX.size, POSIX.mtime]) {
+  const fact = (predicate: string) => {
     const existing = values(predicate);
-    if (existing.size > 1 || [...existing].some((value) => value.termType !== "Literal"))
+    const [value] = existing;
+    if (existing.size > 1 || (value && value.termType !== "Literal"))
       throw new DriveDescriptionError();
     existing.clear();
-  }
+    return value;
+  };
+  const format = fact(FORMAT);
+  const size = fact(POSIX.size);
+  const time = fact(POSIX.mtime);
+  // CSS memory storage reports a string size. Its disk accessor reports integer
+  // size and mtime together. An arbitrary stat:mtime is not a generated fact.
+  const string = `${NS.XSD}string`;
+  if (
+    (format &&
+      (format.datatype.value !== string ||
+        !/^[^\s/;]+\/[^\s/;]+(?:\s*;.*)?$/.test(format.value))) ||
+    (size && (!/^\d+$/.test(size.value) || ![string, XSD.integer].includes(size.datatype.value))) ||
+    (time &&
+      (size?.datatype.value !== XSD.integer ||
+        time.datatype.value !== XSD.integer ||
+        !/^\d+$/.test(time.value)))
+  )
+    throw new DriveDescriptionError();
   // N3 Patch forbids blank nodes in inserts. Never silently omit part of a graph.
   for (const q of data)
     if (
@@ -124,10 +144,18 @@ function separate(file: string, dataset: Store) {
 }
 
 function movedData(source: FileDescription, target: FileDescription) {
-  return relocate(source.data, [
+  const moved = relocate(source.data, [
     [source.file, target.file],
     [source.url, target.url],
   ]);
+  // A note may already name the future file or its description. Once the two
+  // names merge, Restore could not tell which references belonged to which file.
+  const restored = relocate(moved, [
+    [target.file, source.file],
+    [target.url, source.url],
+  ]);
+  if (!isomorphicGraph(source.data, restored)) throw new DriveDescriptionError();
+  return moved;
 }
 
 export function fileDescriptions(

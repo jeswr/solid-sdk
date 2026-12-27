@@ -25,6 +25,7 @@ import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
 import { clearMediaCaches, mediaCache } from "../lib/browser/media-cache";
 import { sharedFromHere } from "../lib/data/access";
 import {
+  AlbumAddressConflict,
   changeMembers,
   createAlbum,
   createAlbumWriter,
@@ -75,7 +76,7 @@ import { type UploadFile, type UploadResult, uploadFiles } from "../lib/data/upl
 import { takenAt } from "../lib/library/dates";
 import { type Edit, editedName } from "../lib/library/edit";
 import { quarterTurn } from "../lib/library/turn";
-import { PrivateDestinationError, thumbnailPlan } from "../lib/model";
+import { PhotoIoError, PrivateDestinationError, thumbnailPlan } from "../lib/model";
 import { accessRunner } from "./access-runner";
 import { useOfferUndo } from "./offer-undo";
 import { UploadQueue, type UploadState } from "./upload-queue";
@@ -94,6 +95,8 @@ type Patch = (state: Snapshot) => Snapshot;
 type SaveFailure = (reason: string) => void;
 
 function saveFailure(error: unknown) {
+  if (error instanceof AlbumAddressConflict)
+    return "Your storage didn't accept a new address for the album. Try again.";
   if (statusOf(error) === 412)
     return "This item changed elsewhere. Check the latest version and try again.";
   if (error instanceof PrivateDestinationError)
@@ -452,6 +455,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
       transform: (album: StoredAlbum) => StoredAlbum,
       message = "Album saved",
       onFailure?: SaveFailure,
+      accepts?: (current: StoredAlbum) => boolean,
     ) => {
       const patch: Patch = (state) => ({
         ...state,
@@ -473,6 +477,7 @@ function usePhotosState(session: PodSession, keep: boolean | null) {
         let saved: StoredAlbum;
         try {
           saved = await writeAlbum.edit(url, (fresh) => {
+            if (accepts && !accepts(fresh)) throw new PhotoIoError(url, 412);
             const changed = transform(fresh);
             added = changed.members.filter((member) => !fresh.members.includes(member));
             return changed;

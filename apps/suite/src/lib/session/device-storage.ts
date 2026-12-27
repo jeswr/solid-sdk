@@ -235,6 +235,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.new-document.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
   // Only announces a sign-out to other tabs, and is removed at once.

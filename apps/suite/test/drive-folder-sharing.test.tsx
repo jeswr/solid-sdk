@@ -160,6 +160,7 @@ it("lists the documents and sends just the folder notice for a new person", asyn
   show();
   expect((await scope()).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByText("Budget")).toBeTruthy();
+  expect(screen.getByText(/several folders/).textContent).toContain("including deleted text");
   invite();
   await waitFor(() => expect(tellShared).toHaveBeenCalledOnce());
   expect(run.mock.calls[0]?.[3]).toEqual({
@@ -171,6 +172,7 @@ it("lists the documents and sends just the folder notice for a new person", asyn
 it("keeps the documents' access if the person unticks the choice, also on removal", async () => {
   show();
   fireEvent.click(await scope());
+  expect(screen.queryByText(/Changes apply everywhere/)).toBeNull();
   invite();
   await waitFor(() => expect(tellShared).toHaveBeenCalledOnce());
   remove();
@@ -315,6 +317,53 @@ it("never writes a document when the folder write fails, even if previously sele
   expect(run).not.toHaveBeenCalled();
   expect(tellShared).not.toHaveBeenCalled();
 });
+it("keeps an unsent invitation through a lost answer and a fresh read of the folder", async () => {
+  apply.mockRejectedValueOnce(new SharingRefreshError("lost", false));
+  show();
+  await scope();
+  const message = "Please review the agenda before Friday";
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: message } });
+  fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
+  invite();
+  await screen.findByRole("button", { name: "Retry documents" });
+  expect(tellShared).not.toHaveBeenCalled();
+  expect(screen.getByLabelText<HTMLInputElement>("Message").value).toBe(message);
+  const share = screen.getByRole<HTMLButtonElement>("button", { name: "Share" });
+  await waitFor(() => expect(share.disabled).toBe(false));
+  fireEvent.click(share);
+  await waitFor(() =>
+    expect(tellShared).toHaveBeenCalledExactlyOnceWith(
+      session,
+      expect.objectContaining({ message, people: [guest], role: "editor" }),
+    ),
+  );
+  expect(run).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Retry documents" })).toBeNull();
+});
+it("clears the invitation when the account changes at the same folder", async () => {
+  const view = show();
+  await scope();
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Keep this private" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Add people" }), {
+    target: { value: guest },
+  });
+  list.mockImplementationOnce(() => new Promise(() => {}));
+  view.rerender(
+    <ShareFolder
+      session={{ ...session, webId: "https://pod.example/other/me" }}
+      client={{} as DriveClient}
+      item={{ url: folder, name: "Team" }}
+      link="/drive/f/team"
+      onSaved={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  expect((await screen.findByLabelText<HTMLInputElement>("Message")).value).toBe("");
+  expect(screen.queryByText("Budget")).toBeNull();
+  expect(screen.getByText("Checking documents in this folder…")).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Add people" }).value).toBe("");
+  expect(tellShared).not.toHaveBeenCalled();
+});
 it("offers a read and a separate document retry for a lost answer to the folder write", async () => {
   apply.mockImplementationOnce(async () => {
     snapshot.state.people.push({ webId: guest, role: "viewer", ...direct });
@@ -332,6 +381,36 @@ it("offers a read and a separate document retry for a lost answer to the folder 
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
   expect(apply).toHaveBeenCalledOnce();
 });
+it("remembers every unchecked document after a lost folder removal response", async () => {
+  snapshot.state.people.push({ webId: guest, role: "editor", ...direct });
+  apply.mockImplementationOnce(async () => {
+    snapshot.state.people = snapshot.state.people.filter((person) => person.webId !== guest);
+    throw new SharingRefreshError("Gateway error", false);
+  });
+  show();
+  await scope();
+  remove();
+  await screen.findByText(/may still have access/);
+  expect(run).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Removed access|from the folder’s people list/)).toBeNull();
+  const retry = screen.getByRole("button", { name: "Retry documents" }) as HTMLButtonElement;
+  await waitFor(() => expect(retry.disabled).toBe(false));
+  expect(
+    reportsFor({ ...session }, folder)
+      .get(guest)
+      ?.documents.map(({ url }) => url),
+  ).toEqual(documents.map(({ url }) => url));
+  fireEvent.click(retry);
+  await waitFor(() => expect(run).toHaveBeenCalledOnce());
+  expect(run.mock.lastCall?.[3]).toEqual({
+    documents,
+    change: { webId: guest, role: null, narrowOnly: true },
+  });
+  await waitFor(() => expect(screen.queryByText(/may still have access/)).toBeNull());
+  expect(apply).toHaveBeenCalledOnce();
+  expect(tellShared).not.toHaveBeenCalled();
+});
+
 it("requires a fresh list or explicit folder-only consent after an unreadable listing", async () => {
   list.mockRejectedValueOnce(new Error("offline"));
   show();

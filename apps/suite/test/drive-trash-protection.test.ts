@@ -6,7 +6,17 @@ import { privateAcl, samePolicy } from "../src/apps/drive/lib/client/access";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { protectionLedger } from "../src/apps/drive/lib/client/protection-ledger";
 import { trashItems } from "../src/apps/drive/lib/operations/operations";
-import { ACL, aclBody, DRIVE, OWNER, PRIVATE, ROOT, WacFields, wacPod } from "./drive-wac-pod";
+import {
+  ACL,
+  aclBody,
+  DRIVE,
+  OWNER,
+  PRIVATE,
+  policyTag,
+  ROOT,
+  WacFields,
+  wacPod,
+} from "./drive-wac-pod";
 
 const trash = `${DRIVE}.trash/`;
 const index = `${trash}index.ttl`;
@@ -57,6 +67,25 @@ it("checks the existing own policies but writes neither one for a private Trash 
     expect((await f.anonymous(resource)).status).toBe(403);
   }
   expect(f.exposures).toEqual([]);
+});
+
+it.each([
+  "*",
+  '"first", "second"',
+  "no-quotes",
+])("cannot use %s to certify an existing private ACL", async (etag) => {
+  const f = await existing();
+  const url = `${trash}.policy`;
+  f.intercept(async (address, init) => {
+    if (address === url && init?.method !== "PUT")
+      return new Response(init?.method === "HEAD" ? null : f.policies.get(url), {
+        headers: { "content-type": "text/turtle", etag },
+      });
+  });
+  expect((await f.move()).failed).toHaveLength(1);
+  expect(f.puts(url)).toHaveLength(0);
+  expect(f.puts(index)).toHaveLength(0);
+  expect(f.calls).not.toContainEqual({ url: source, method: "DELETE" });
 });
 
 it.each([
@@ -209,7 +238,7 @@ it("checks the rules themselves on confirmation even if the server repeats the E
     ) {
       checked = true;
       return new Response(wider, {
-        headers: { "content-type": "text/turtle", etag: JSON.stringify(f.policies.get(acl)) },
+        headers: { "content-type": "text/turtle", etag: policyTag(f.policies.get(acl)) },
       });
     }
   });
@@ -225,8 +254,7 @@ it.each([
   `${trash}.policy`,
 ])("does not use a weak validator to skip protection of %s", async (weak) => {
   const f = await existing();
-  // This test pod uses serialized Turtle as its policy version. Give the proxy a
-  // valid opaque tag and translate the strong If-Match back on the way to the pod.
+  // Give the proxy a different opaque tag and translate the strong If-Match back on the way to the pod.
   f.intercept(async (url, init) => {
     if (url !== weak || !(init?.headers instanceof Headers)) return;
     const match = init.headers.get("if-match");

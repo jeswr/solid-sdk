@@ -194,6 +194,7 @@ export function ShellPodSessionProvider({
       fetch,
       subscribe,
       active: () => usable(),
+      canFinishSave: () => usable(maySend()),
       resume: () => {
         if (!usable(true)) return false;
         closedAt.current = Date.now();

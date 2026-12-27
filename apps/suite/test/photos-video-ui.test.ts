@@ -4,7 +4,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VIDEO_START_MS } from "../src/apps/photos/lib/browser/video-stream";
+import { PATIENCE_MS, VIDEO_START_MS } from "../src/apps/photos/lib/browser/video-stream";
 import type { LibraryPhoto } from "../src/apps/photos/lib/data/library";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -75,7 +75,7 @@ async function setup(type = "video/mp4") {
     albums: [],
     albumFailures: [],
     io: { root: ROOT },
-    session: { fetch, storageUrl: ROOT },
+    session: { fetch, storageUrl: ROOT, active: vi.fn(() => true) },
   };
   state.usePhotos.mockReturnValue(library);
   vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => `blob:${(blob as Blob).type}`);
@@ -271,12 +271,13 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
           ? { done: false, value: { byteLength: sizes[next++] } }
           : { done: true, value: undefined },
       cancel,
+      releaseLock: vi.fn(),
     };
     const response = {
       ok: true,
       status: 200,
       headers: new Headers({ "content-type": "video/mp4", ...headers }),
-      body: { getReader: () => reader },
+      body: { getReader: () => reader, cancel },
     } as unknown as Response;
     return { response, cancel };
   }
@@ -288,6 +289,121 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
     );
     return { ...context, real };
   }
+  it.each(["headers", "body"])("can retry a stalled whole video (%s)", async (when) => {
+    const cancel = vi.fn();
+    const late = Promise.withResolvers<Response>();
+    const response = new Response(new ReadableStream({ cancel }));
+    const { fetch, real } = await override(response);
+    if (when === "headers")
+      fetch.mockImplementation((input, init) =>
+        String(input) === photo.contentUrl ? late.promise : real(input, init),
+      );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const view = await mount(h(VideoPlayer, { photo }));
+      await act(() => vi.advanceTimersByTimeAsync(PATIENCE_MS));
+      expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+        "Can't reach your storage",
+      );
+      expect(
+        fetch.mock.calls.find(([url]) => String(url) === photo.contentUrl)?.[1]?.signal?.aborted,
+      ).toBe(true);
+      fetch.mockImplementation(real);
+      await click(getByRole(view.host, "button", { name: "Retry" }));
+      await act(async () => late.resolve(response));
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps a slow whole video while bytes are arriving", async () => {
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    await override(new Response(stream.readable, { headers: { "content-type": "video/mp4" } }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const view = await mount(h(VideoPlayer, { photo }));
+      await act(() => vi.advanceTimersByTimeAsync(PATIENCE_MS - 1));
+      await act(() => writer.write(Uint8Array.of(7)));
+      await act(() => vi.advanceTimersByTimeAsync(PATIENCE_MS - 1));
+      await act(() => writer.close());
+      expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("stops a whole video when sign-in expires during the download", async () => {
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const { library } = await override(new Response(stream.readable));
+    const view = await mount(h(VideoPlayer, { photo }));
+    library.session.active.mockReturnValue(false);
+    await act(() => writer.write(Uint8Array.of(1)));
+    expect(stream.readable.locked).toBe(false);
+    expect(view.host.querySelector("video")).toBeNull();
+  });
+  it("doesn't offer a partial response as the whole video", async () => {
+    await override(
+      new Response("short", {
+        status: 206,
+        headers: { "content-type": "video/mp4", "content-range": "bytes 0-4/42" },
+      }),
+    );
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(getByRole(view.host, "button", { name: "Retry" })).toBeTruthy();
+  });
+  it.each([
+    "leaving",
+    "too large",
+    "refused",
+    "after opting in",
+  ])("cancels the whole-file body when the transport ignores abort (%s)", async (when) => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ cancel }), {
+      status: when === "refused" ? 403 : 200,
+      headers: {
+        "content-type": "video/mp4",
+        ...(when === "too large" ? { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) } : {}),
+      },
+    });
+    const initial =
+      when === "after opting in"
+        ? new Response(null, { headers: { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) } })
+        : response;
+    const { fetch } = await override(initial);
+    const view = await mount(h(VideoPlayer, { photo }));
+    if (when === "after opting in") {
+      fetch.mockResolvedValueOnce(response);
+      await click(getByRole(view.host, "button", { name: "Load it anyway" }));
+    }
+    if (when === "leaving" || when === "after opting in") {
+      expect(response.body?.locked).toBe(true);
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(cancel).toHaveBeenCalledOnce();
+    }
+    await view.unmount();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(response.body?.locked).toBe(false);
+  });
+  it("discards a whole-file response whose headers arrive after leaving", async () => {
+    const cancel = vi.fn();
+    const late = Promise.withResolvers<Response>();
+    const { fetch } = await setup();
+    const send = fetch.getMockImplementation() as typeof globalThis.fetch;
+    fetch.mockImplementation((input, init) =>
+      String(input) === photo.contentUrl ? late.promise : send(input, init),
+    );
+    const view = await mount(h(VideoPlayer, { photo }));
+    await view.unmount();
+    await act(async () => late.resolve(new Response(new ReadableStream({ cancel }))));
+    expect(cancel).toHaveBeenCalledOnce();
+  });
   it("does not read a video whose declared size is over the limit until asked", async () => {
     const { response } = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) });
     const { fetch, real } = await override(response);
@@ -442,6 +558,62 @@ describe("a video that plays while it loads", () => {
     expect(view.host.querySelector("video")?.controls).toBe(true);
     expect(view.host.querySelector('[role="alert"]')).toBeNull();
     await view.unmount();
+  });
+
+  it.each([
+    401, 403,
+  ])("never falls back to a whole video on a thrown %i opening it", async (status) => {
+    const { fetch } = await setup();
+    Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });
+    const send = fetch.getMockImplementation() as typeof globalThis.fetch;
+    fetch.mockImplementation(async (input, init) => {
+      if (String(input) === photo.contentUrl && new Headers(init?.headers).has("range"))
+        throw Object.assign(new Error("Refused"), { status });
+      return send(input, init);
+    });
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(fetch.mock.calls.filter(([url]) => String(url) === photo.contentUrl)).toHaveLength(1);
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("stops giving even cached bytes to the player as soon as the session ends", async () => {
+    const { player, reads, library } = await streaming();
+    expect(await ask(player(), 0, 1)).toBeTruthy();
+    library.session.active.mockReturnValue(false);
+    expect(await ask(player(), 0, 1)).toBeNull();
+    expect(await ask(player(), 2 ** 20)).toBeNull();
+    expect(reads()).toHaveLength(1);
+  });
+
+  it("does not display an old video during a change of media source at the same URL", async () => {
+    const { library, view } = await streaming();
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}));
+    state.usePhotos.mockReturnValue({ ...library, session: { ...library.session, fetch } });
+    await view.render(h(VideoPlayer, { photo }));
+    expect(fetch).toHaveBeenCalled();
+    expect(view.host.querySelector("video")).toBeNull();
+  });
+  it("drops the previous player's decode error when the session changes at the same URL", async () => {
+    const { library, view, player } = await streaming();
+    await ask(player(), 0, 31);
+    await fail(player(), 4);
+    expect(view.host.textContent).toContain("can't play this video");
+    state.usePhotos.mockReturnValue({ ...library, session: { ...library.session } });
+    await view.render(h(VideoPlayer, { photo }));
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(player().src).toContain("/media-part/");
+  });
+  it("requires fresh metadata and starts from zero after a change of session", async () => {
+    const { library, view, player } = await streaming();
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    player().currentTime = 19;
+    await fail(player(), 2);
+    state.usePhotos.mockReturnValue({ ...library, session: { ...library.session } });
+    await view.render(h(VideoPlayer, { photo }));
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain("Loading");
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(0);
   });
   it("keeps streaming after Safari gets metadata", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
