@@ -5,6 +5,8 @@
 
 The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm workspace.
 
+Drive’s Trash is a private folder. Permanently deleting a Trash entry removes everything in its slot.
+
 ## Forms and Publish
 
 - In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.

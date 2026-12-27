@@ -207,6 +207,10 @@ too (`storageTime`), because a device's clock can be wrong. Both read the form a
 if it was restored or deleted again elsewhere. Only the tab that restored the exact deletion
 can undo its access change. A lost reply leaves the restored form private.
 
+Moving a form to Trash records the versions of its pictures, quiz key, answers and named
+uploads. Forms checks that the files belong to this form before removing them. It leaves
+unrecognised or changed files and any folder that still holds something, and lists what stayed.
+
 Before removing anything permanently, the store conditionally changes the shape subject from
 `#form` to `#deleting`. The form stays in Trash with Finish deleting if a request is interrupted.
 The document goes last. Another tab can no longer restore a partly removed form.

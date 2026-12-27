@@ -13,11 +13,12 @@ import {
 } from "../src/apps/forms/lib/data/access";
 import { openForm, openPicture } from "../src/apps/forms/lib/data/fill";
 import { formReader, openForms } from "../src/apps/forms/lib/data/open-store";
-import { eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
+import { eraseExpired, eraseForm, restoreForm, trashForm } from "../src/apps/forms/lib/data/remove";
 import {
   createFormsStore,
   FormChangedError,
   type StoredForm,
+  writeAnswer,
 } from "../src/apps/forms/lib/data/store";
 import { newPictureName } from "../src/apps/forms/lib/files";
 import { answersFolder, picturesFolder, pictureUrl } from "../src/apps/forms/lib/form-url";
@@ -1332,6 +1333,60 @@ it("leaves the form in place while a pictured file cannot be checked", async () 
   expect(library.pod.has(url)).toBe(true);
   expect(library.pod.has(stored.url)).toBe(true);
 });
+it("keeps unrelated Turtle and unclaimed files in the answers folder", async () => {
+  const library = await setup();
+  const { access, shape, pod, form, tab } = library;
+  await access.open(shape, anyone);
+  const folder = answersFolder(shape);
+  const answer = `${folder}first.ttl`;
+  const { body } = await writeAnswer(form.model, `${answer}#response`, {});
+  await pod.fetch(answer, { method: "PUT", headers: TTL, body });
+  const unrelated = [
+    [`${folder}notes.ttl`, "# An answer"],
+    [`${folder}invalid.ttl`, "This is personal"],
+    [
+      `${folder}somewhere.ttl`,
+      (await writeAnswer(form.model, "https://x.example/note#response", {})).body,
+    ],
+    [`${folder}local.ttl`, (await writeAnswer(form.model, `${folder}local.ttl#other`, {})).body],
+    [`${folder}first-file-${crypto.randomUUID()}`, "a separate file"],
+  ] as const;
+  for (const [at, body] of unrelated) await pod.fetch(at, { method: "PUT", headers: TTL, body });
+  const { stored } = await trashForm(library, form);
+  const kept: string[] = [];
+  await eraseForm(await tab(), stored, (urls) => kept.push(...urls));
+  expect(pod.has(answer)).toBe(false);
+  for (const [at, body] of unrelated) {
+    expect(await (await pod.fetch(at)).text()).toBe(body);
+    expect(kept).toContain(at);
+  }
+  expect(pod.has(folder)).toBe(true);
+  expect(kept).toContain(folder);
+});
+
+it("keeps a later note and its folder when storage confirms expiry", async () => {
+  const library = await setup();
+  const { form, shape, pod, access, store } = library;
+  await access.open(shape, anyone);
+  const { stored } = await trashForm(library, form, new Date(0));
+  const folder = answersFolder(shape);
+  const note = `${folder}notes.txt`;
+  await pod.fetch(note, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Notes",
+  });
+  vi.spyOn(store, "storageTime").mockResolvedValue(new Date(40 * 86_400_000));
+  const kept: string[] = [];
+  await eraseExpired(library, { ...stored, modified: new Date(0) }, vi.fn(), (urls) =>
+    kept.push(...urls),
+  );
+  expect(pod.has(form.url)).toBe(false);
+  expect(await (await pod.fetch(note)).text()).toBe("Notes");
+  expect(pod.has(folder)).toBe(true);
+  expect(kept).toEqual(expect.arrayContaining([note, folder]));
+});
+
 it("keeps files beside an answer and its attachments when they cannot be matched", async () => {
   const library = await setup();
   const { access, shape, pod, form } = library;
@@ -1345,7 +1400,14 @@ it("keeps files beside an answer and its attachments when they cannot be matched
     headers: { "content-type": "text/plain" },
     body: "Personal notes",
   });
-  await pod.fetch(answer, { method: "PUT", headers: TTL, body: "# An answer" });
+  const { body } = await writeAnswer(
+    form.model,
+    `${answer}#response`,
+    {},
+    undefined,
+    new Map([[upload, "bird.png"]]),
+  );
+  await pod.fetch(answer, { method: "PUT", headers: TTL, body });
   await pod.fetch(upload, {
     method: "PUT",
     headers: { "content-type": "image/png" },
@@ -1404,6 +1466,30 @@ it("keeps a newly arrived private file that a quiz in Trash could not identify",
   await eraseForm(library, stored, (files) => kept.push(...files));
   expect(kept).toContain(url);
   expect(await (await library.pod.fetch(url)).text()).toBe("Other private notes");
+});
+
+it("leaves private notes in place when marking ends", async () => {
+  const { store, form, pod } = await setup();
+  const quiz = await store.save(form, { ...form.model, quiz: { shown: false } });
+  const url = quiz.url.replace("/forms/", "/forms/marks/");
+  await pod.fetch(url, { method: "PUT", headers: TTL, body: "# Private notes" });
+  await store.save(await store.read(quiz.url), form.model);
+  expect(await (await pod.fetch(url)).text()).toBe("# Private notes");
+});
+
+it("keeps a private document with no answers for the quiz", async () => {
+  const library = await setup();
+  const quiz = await library.store.save(library.form, {
+    ...library.form.model,
+    quiz: { shown: false },
+  });
+  const url = quiz.url.replace("/forms/", "/forms/marks/");
+  await library.pod.fetch(url, { method: "PUT", headers: TTL, body: "# Other private notes" });
+  const { stored } = await trashForm(library, await library.store.read(quiz.url));
+  const kept: string[] = [];
+  await eraseForm(library, stored, (files) => kept.push(...files));
+  expect(kept).toContain(url);
+  expect(await (await library.pod.fetch(url)).text()).toBe("# Other private notes");
 });
 
 it("excludes access documents from the file record", async () => {

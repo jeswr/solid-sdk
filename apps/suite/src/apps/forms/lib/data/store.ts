@@ -117,11 +117,11 @@ const clash = (error: unknown) =>
   error instanceof StorageError &&
   (error.code === "precondition-failed" || error.code === "conflict");
 const missing = (error: unknown) => error instanceof StorageError && error.code === "not-found";
-/** Delete a document, or a folder and everything in it. One that is already gone is fine. */
-export async function discard(storage: StorageClient, url: string, recursive = false) {
+/** Remove a demo document. One that is already gone is fine. */
+export async function discard(storage: StorageClient, url: string) {
   try {
     const { etag } = await storage.head(url, { revalidate: true });
-    await storage.delete(url, { recursive, ...(etag ? { ifMatch: etag } : {}) });
+    await storage.delete(url, { recursive: false, ...(etag ? { ifMatch: etag } : {}) });
   } catch (error) {
     if (!missing(error)) throw error;
   }
@@ -466,7 +466,8 @@ export function createFormsStore(options: {
       model: right
         ? { ...model, fields: model.fields.map((one) => withRight(one, right.get(one.path))) }
         : model,
-      ...(key ? { key } : {}),
+      // Only a document with answers for this quiz may go with it on deletion.
+      ...(key && right?.size ? { key } : {}),
     };
     return { stored, dataset: result.dataset };
   };
@@ -506,18 +507,41 @@ export function createFormsStore(options: {
             files.set(url, null);
           } else children.push(url);
         }
+        // The folder can also hold a person's own documents. A media type or
+        // an upload-shaped name alone cannot identify an answer or its files.
+        const uploads = Map.groupBy(children, fileOwner);
+        const claimed = new Set<string>();
         await mapConcurrent(children, async (url) => {
           try {
-            const { contentType, etag } = await storage.head(url, { revalidate: true });
-            const ours =
-              folder === pictures
-                ? isPictureFile(url.slice(folder.length), contentType)
-                : fileOwner(url) || contentType?.split(";")[0] === "text/turtle";
-            files.set(url, ours ? etag : null);
+            if (folder === pictures || fileOwner(url)) {
+              const { contentType, etag } = await storage.head(url, { revalidate: true });
+              files.set(
+                url,
+                folder === answers || isPictureFile(url.slice(folder.length), contentType)
+                  ? etag
+                  : null,
+              );
+              return;
+            }
+            const { dataset, etag } = await storage.readRdf(url, {
+              maxBytes: MAX_ANSWER_BYTES,
+              revalidate: true,
+            });
+            const { subject } = readEnvelope(dataset, model.shape);
+            const id =
+              subject.startsWith(answers) &&
+              /^([\w-]+)\.ttl#response$/.exec(subject.slice(answers.length))?.[1];
+            if (id)
+              for (const file of uploads.get(id) ?? [])
+                if (readFileName(dataset, file)) claimed.add(file);
+            files.set(url, id ? etag : null);
           } catch (error) {
-            if (!missing(error)) throw error;
+            if (missing(error)) return;
+            if (folder === pictures || interrupted(error)) throw error;
+            files.set(url, null);
           }
         });
+        for (const url of children) if (fileOwner(url) && !claimed.has(url)) files.set(url, null);
         files.set(folder, before.etag);
       } catch (error) {
         if (!missing(error)) throw error;
