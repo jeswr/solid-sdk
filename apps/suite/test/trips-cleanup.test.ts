@@ -159,3 +159,40 @@ it("does not risk any file when the latest list of uses cannot be loaded", async
   expect(t.state.getSnapshot().retained).toMatchObject([{ count: 2, unused: [] }]);
   expect((await t.store.load()).reservations).toHaveLength(2);
 });
+
+it("remembers the editor seen offline when the trip becomes private before replay in another session", async () => {
+  const t = await reopened(true);
+  let text: string | null = null;
+  const changes = keptChanges(
+    () => ({
+      getItem: () => text,
+      setItem: (_, value) => {
+        text = value;
+      },
+      removeItem: () => {
+        text = null;
+      },
+    }),
+    "k",
+  );
+  const audience = t.store.readers(t.id);
+  assert.isDefined(audience);
+  changes.add(t.snapshot, { ...t.snapshot, trips: [t.trip(t.other)] }, 123, { [t.id]: audience });
+  await t.allow(t.id, ANNA, null);
+  const { store, snapshot } = await openTrips(t.session);
+  const online = createTripsState(
+    store,
+    snapshot,
+    t.failure,
+    undefined,
+    undefined,
+    tripAccess(t.session),
+  );
+  await replay(changes, online, new AbortController().signal, {
+    readers: store.readers,
+    retainMissing: true,
+  });
+  expect((await store.load()).reservations).toHaveLength(2);
+  expect(online.getSnapshot().retained).toMatchObject([{ count: 2 }]);
+  expect(changes.read()).toBeUndefined();
+});

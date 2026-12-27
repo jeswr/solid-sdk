@@ -1262,7 +1262,8 @@ export function createTripsState(
      * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
      * Returns the way back, which gives the trip and those bookings new documents.
      */
-    removeTrip(id: string): Removal {
+    removeTrip(id: string, earlier?: Readers): Removal {
+      if (isShared(earlier)) shared.add(actual(id));
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };

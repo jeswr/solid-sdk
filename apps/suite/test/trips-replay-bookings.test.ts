@@ -172,3 +172,21 @@ it("waits for a choice when an inline original changed after the copy was reques
   expect(t.trip(t.tripId).inline?.[0]?.title).toBe("Later train");
   expect(queued(t.edits.read())).toHaveLength(1);
 });
+
+it("retains a missing move even when replay runs without reader checks", async () => {
+  const t = await tripsPod();
+  const from = await t.make("Lisbon", [stay]);
+  const to = await t.make("Braga", []);
+  const room = t.booking("Casa Azul", from);
+  assert.isDefined(room);
+  const device = disconnect(t);
+  device.offline.move(room.id, from, to);
+  await device.offline.finished();
+  await t.state.removeBooking(room.id, from).saved;
+  const result = await replay(device.edits, t.state, new AbortController().signal);
+  expect(result.gone).toMatchObject([{ kind: "put", id: to }]);
+  expect(device.edits.read()?.waiting).toMatchObject([
+    { kind: "put", item: { reservationNumber: "HOTEL7" } },
+  ]);
+  expect(t.trip(to).reservations).toEqual([]);
+});

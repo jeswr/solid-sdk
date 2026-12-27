@@ -146,6 +146,9 @@ const samePlan = (a: Trip, b: Trip) =>
   FIELDS.every((field) => valueIn(a, field) === valueIn(b, field)) &&
   packingChanges(a, b).length === 0;
 
+const missingFile = (op: Operation, latest: Records, owns?: TripsStore["owns"]) =>
+  op.kind === "put" && !op.create && owns?.(op.item) && !byId(latest.reservations, op.item.id);
+
 /**
  * How a change stands against what the pod holds now.
  * "done": the pod has it. "gone": what it is about was deleted. "both": that changed there too.
@@ -186,7 +189,7 @@ export function standing(op: Operation, latest: Records, owns?: TripsStore["owns
     }
     case "put":
       if (!trip) return "gone";
-      if (!op.create && owns?.(op.item) && !byId(latest.reservations, op.item.id)) return "gone";
+      if (missingFile(op, latest, owns)) return "gone";
       if (op.replaces && !trip.reservations.includes(op.item.id)) {
         for (const old of op.replaces) {
           const current = byId(latest.reservations, old.id);
@@ -455,7 +458,7 @@ export function keptChanges(device: Device, key: string) {
     sending(op: Removal, latest: Records) {
       const kept = read();
       const current = kept?.waiting.find((other) => keyOf(other) === keyOf(op));
-      if (!kept || !current || restoring(current)) return false;
+      if (!kept || !current || restoring(current)) return;
       const trip = byId(latest.trips, op.id);
       const sent: Removal =
         op.kind === "delete trip" && trip
@@ -466,10 +469,13 @@ export function keptChanges(device: Device, key: string) {
               bookings: latest.reservations.filter((item) => trip.reservations.includes(item.id)),
             }
           : { ...op, sending: true };
-      return write({
-        ...kept,
-        waiting: kept.waiting.map((other) => (other === current ? sent : other)),
-      });
+      if (
+        write({
+          ...kept,
+          waiting: kept.waiting.map((other) => (other === current ? sent : other)),
+        })
+      )
+        return kept;
     },
     settle(op: Operation, decision: "sent" | "declined" = "sent") {
       const kept = read();
@@ -623,6 +629,15 @@ export type Target = Pick<
 >;
 const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
 const isWords = (op: Operation) => "text" in op || (op.kind === "field" && op.field === "notes");
+function previousReaders(changes: OfflineChanges, id: string) {
+  const before = changes.readers?.[id];
+  return before &&
+    Array.isArray(before.people) &&
+    Array.isArray(before.editors) &&
+    typeof before.link === "boolean"
+    ? before
+    : NOBODY;
+}
 /** Changes to one trip that take one request together. */
 const together = (a: Operation, b: Operation) =>
   a.id === b.id &&
@@ -648,10 +663,11 @@ export async function send(
         ? state.restore(op.id, op.bookings ?? [], op.trip)
         : state.restore(op.id, [op.item]);
   else if (op.kind === "delete trip" || op.kind === "take off") {
-    if (!kept?.sending(op, state.getSnapshot())) return false;
+    const sent = kept?.sending(op, state.getSnapshot());
+    if (!kept || !sent) return false;
     const undo =
       op.kind === "delete trip"
-        ? state.removeTrip(op.id)
+        ? state.removeTrip(op.id, previousReaders(sent, op.id))
         : state.removeBooking(op.item.id, op.id, true);
     const removed = await undo.saved;
     if (signal.aborted) return false;
@@ -803,16 +819,7 @@ export async function replay(
     const wider = (id: string) => {
       const audience = options?.readers(id);
       if (!audience) return false;
-      const before = changes.readers?.[id];
-      return !includes(
-        before &&
-          Array.isArray(before.people) &&
-          Array.isArray(before.editors) &&
-          typeof before.link === "boolean"
-          ? before
-          : NOBODY,
-        audience,
-      );
+      return !includes(previousReaders(changes, id), audience);
     };
     if (
       (stands === "ready" || stands === "both") &&
@@ -824,7 +831,8 @@ export async function replay(
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
       passed.add(keyOf(op));
-      if (stands !== "gone" || !options?.retainMissing) kept.settle(sent);
+      if (stands !== "gone" || !(options?.retainMissing || missingFile(op, latest, state.owns)))
+        kept.settle(sent);
     } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
       pass(result.failed, op);
     } else {
