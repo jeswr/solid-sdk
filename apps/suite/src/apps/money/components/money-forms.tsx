@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -266,7 +267,13 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog
+      open={open}
+      // When Home opened an empty form, Back goes straight home. Once there
+      // is something to lose the dialog must get Back first to ask about it.
+      backLayer={losing || undefined}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {
