@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -299,6 +300,7 @@ function compileField(
   if (constraint.minLength !== undefined && hasStringRuntimeValue(constraint)) {
     guards.minLength = constraint.minLength;
   }
+  if (constraint.maxLength !== undefined) guards.maxLength = constraint.maxLength;
   if (constraint.pattern === "\\S" && hasStringRuntimeValue(constraint)) guards.nonBlank = true;
   // Shape-derived closed string pattern (such as `^[A-Z]{3}$`, on an xsd:string literal).
   const stringPattern = stringPatternGuard(constraint);
