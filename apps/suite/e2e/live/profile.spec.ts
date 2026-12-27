@@ -3,11 +3,14 @@
 // "Make private" in Permissions on a real server: it leaves the person's own profile readable, or
 // they could not sign in again. And the way back for someone whose profile was closed.
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { writeAcp } from "@jeswr/pod-access";
+import { type EffectivePolicy, readWac, writeAcp, writeWac } from "@jeswr/pod-access";
+import { MATERIALIZED_FROM } from "@jeswr/pod-access/roles";
 import { serialize } from "@jeswr/rdf-serialize";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
+import { AccessNode } from "../../src/apps/home/lib/permissions/vocab";
+import { encodeRef } from "../../src/lib/refs";
 import { POD_ORIGIN } from "./origins";
 import {
   createPerson,
@@ -136,6 +139,97 @@ async function onlyProfilePublic(browser: Browser) {
   expect(await strangerGets(readme)).toBe(401);
   expect(await strangerGets(profile())).toBe(200);
 }
+
+/** A folder closed after it shared a file. WAC copied a rule to the file.
+ * On ACP there are no copies, so give the file an independent rule instead. */
+async function sharedFile(browser: Browser) {
+  const folder = new URL("archive/", robin.storage).href;
+  const file = new URL("holiday.ttl", folder).href;
+  const rules = async (resource: string) => {
+    const url = resource + (ACP ? ".acr" : ".acl");
+    const policy: EffectivePolicy = {
+      grants: [
+        {
+          who: [[{ kind: "agent", webId: robin.webId }]],
+          modes: new Set(["read", "write", "control"]),
+          appliesTo: resource === folder ? "both" : "resource",
+          except: [],
+          source: { url, node: url },
+        },
+      ],
+      denials: [],
+    };
+    if (resource === file)
+      policy.grants.push({
+        who: [[{ kind: "public" }]],
+        modes: new Set(["read"]),
+        appliesTo: "resource",
+        except: [],
+        source: { url, node: `${url}#reader` },
+      });
+    let body = ACP
+      ? await writeAcp(policy, resource, url, "css")
+      : await writeWac(policy, resource, url);
+    if (!ACP && resource === file) {
+      const dataset = await parseRdf(body, "text/turtle", { baseIRI: url });
+      const reader = readWac(dataset, resource, url).grants.find(
+        (grant) => grant.who[0]?.[0]?.kind === "public",
+      );
+      if (!reader) throw new Error("Missing file reader");
+      new AccessNode(reader.source.node, dataset, DataFactory)
+        .values(MATERIALIZED_FROM)
+        .add(`${folder}.acl`);
+      body = await serialize([...dataset], { format: "text/turtle" });
+    }
+    return { method: "PUT", url, body };
+  };
+  expect(
+    await requestsAs(browser, robin, [
+      { method: "PUT", url: file, body: "" },
+      await rules(folder),
+      await rules(file),
+    ]),
+  ).toEqual([]);
+  return { file, folder };
+}
+
+test("Permissions removes and restores only the file's public access", async ({ browser }) => {
+  const page = await context.newPage();
+  await signIn(page, robin);
+  const { file, folder } = await sharedFile(browser);
+  const visitor = await stranger.newPage();
+  await visitor.goto(`${POD_ORIGIN}/.account/login/password/`);
+  const read = (url: string) =>
+    visitor.evaluate(
+      async (url) =>
+        (await fetch(url, { credentials: "omit", cache: "no-store", redirect: "error" })).status,
+      url,
+    );
+  expect(await read(file)).toBe(200);
+  expect(await read(folder)).toBe(401);
+  await page.goto("/permissions/a/public");
+  const cleanup = page.getByRole("button", { name: /^Remove left-over access for/ });
+  const item = page.getByRole("link", { name: "holiday", exact: true });
+  await expect(item).toHaveAttribute("href", `/drive/p/${encodeRef(file)}`);
+  if (ACP) {
+    const line = page.locator(".hm-permission-line").filter({ has: item });
+    await expect(line).toBeVisible();
+    await expect(cleanup).toHaveCount(0);
+    await line.getByRole("switch").click();
+  } else {
+    await cleanup.click();
+  }
+  const undo = page
+    .locator("[data-sonner-toast]")
+    .getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  expect(await read(file)).toBe(401);
+  await undo.click();
+  await expect(page.getByText("Access restored", { exact: true })).toBeVisible();
+  expect(await read(file)).toBe(200);
+  expect(await read(folder)).toBe(401);
+  expect(await read(profile())).toBe(200);
+});
 
 test("Make private leaves the profile open, and its owner can sign in again", async () => {
   test.setTimeout(240_000);
