@@ -329,7 +329,8 @@ describe("Custom Modified filter (DRV-04)", () => {
         "?type=documents&modified=custom&from=2026-11-01&to=2026-11-30",
       );
       expect(window.location.pathname).toBe(mocks.pathname);
-      expect(window.history.length).toBe(before);
+      // Back undoes one filter at a time.
+      expect(window.history.length).toBe(before + 1);
       expect(mocks.router.replace).not.toHaveBeenCalled();
       expect(mocks.router.push).not.toHaveBeenCalled();
     } finally {

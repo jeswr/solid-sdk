@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// First: the page has to exist before the components that look for one are loaded.
+import "../drive-ui-dom";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { createTracker } from "../../src/apps/tasks/lib/model/tracker";

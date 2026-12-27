@@ -302,9 +302,9 @@ export class DocumentPersistence {
     // Test doubles of the copy may have no database.
     void mirror._db?.then(
       (database) =>
-        database?.addEventListener("versionchange", ({ newVersion }) => {
-          if (newVersion === null) this.copyDeleted();
-        }),
+        // Discarding first asks this connection to close, with an upgrade it then gives up
+        // (`closeWriters`). The deletion that follows is never announced to a closed connection.
+        database?.addEventListener("versionchange", () => this.copyDeleted()),
       () => {},
     );
     const save = mirror._storeUpdate;

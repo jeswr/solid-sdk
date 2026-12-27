@@ -320,7 +320,7 @@ export function MeasurementSheet({
           trigger.current = openedBy();
           // The phone keyboard can open on the number straight away, including
           // when the sheet first mounts before useSheetSide's effect.
-          if (!chosen && !matchMedia("(pointer: coarse), (max-width: 767px)").matches) return;
+          if (!chosen && !phoneSheet().matches && !matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
           document.getElementById("hlt-value")?.focus();
         }}

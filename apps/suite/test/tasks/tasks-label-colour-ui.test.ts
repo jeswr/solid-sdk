@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3 Astra
+// First: the page has to exist before the components that look for one are loaded.
+import "../drive-ui-dom";
+
 import { PROJECT_COLOURS } from "@jeswr/suite-ui/tokens";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
