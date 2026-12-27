@@ -24,10 +24,26 @@ afterEach(() => {
   localStorage.clear();
 });
 const signal = () => new AbortController().signal;
-async function fixture() {
+async function fixture({ sizes = true } = {}) {
   const wac = createWacPod();
   await wac.ready;
-  const session = wac.session();
+  const own = wac.session();
+  const session = sizes
+    ? own
+    : {
+        ...own,
+        fetch: (async (...args) => {
+          const res = await own.fetch(...args);
+          if (!res.headers.get("content-type")?.startsWith("text/turtle")) return res;
+          const body = (await res.text()).replace(
+            /<http:\/\/www\.w3\.org\/ns\/posix\/stat#size>|\b\w*:size\b/g,
+            "<https://example.org/none>",
+          );
+          const plain = new Response(res.status === 204 ? null : body, res);
+          Object.defineProperty(plain, "url", { value: res.url });
+          return plain;
+        }) as typeof fetch,
+      };
   const source = createFormNotificationSource(session);
   const library = await openForms(session);
   const form = await library.store.create(
@@ -230,6 +246,27 @@ it("counts a distinct answer in the same storage tick as a retried answer", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("clears the notice about a copy on a server that lists no sizes", async () => {
+  // The notice opened nothing there and counted the copy; reading the answers never cleared it.
+  const { source, form, session, library } = await fixture({ sizes: false });
+  const { model, url } = form;
+  const values = toValues(model, { [model.fields[0]?.key as string]: "Green" });
+  const send = () => sendAnswer(model, values, { id: "survey-1", session, route: "own" });
+  const look = async () => {
+    const page = await library.store.answers(model);
+    markSeen(ALICE, url, [page.newest], page.newestCount);
+    expect(page.answers).toHaveLength(1);
+  };
+  await send();
+  await look();
+  expect(await source.list(signal())).toEqual([]);
+  await send();
+  expect((await source.list(signal()))[0]?.title).toBe("1 new answer to “Meetup”");
+  await look();
+  expect(await source.list(signal())).toEqual([]);
+  expect(countNew(ALICE, url, await library.store.arrivals(model))).toBe(0);
 });
 
 it("recognises a retry when storage assigns an unrelated document name", async () => {

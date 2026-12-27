@@ -1144,8 +1144,10 @@ export function createFormsStore(options: {
         pages,
         total: groups.length,
         newest: listed[0]?.sent,
-        newestCount: arrivals.filter(({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime())
-          .length,
+        // Without listed sizes a notice opens nothing, so it counts copies too.
+        newestCount: (listed[0]?.size ? arrivals : listed).filter(
+          ({ sent }) => sent?.getTime() === listed[0]?.sent?.getTime(),
+        ).length,
       };
     },
     async prepareAnswerDeletion(urls, form, selection) {
