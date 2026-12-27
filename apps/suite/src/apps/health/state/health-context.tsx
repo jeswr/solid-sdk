@@ -411,14 +411,18 @@ export function useHealthResource<T>(
 ): AsyncState<T> {
   const { revision, saving } = useHealth();
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
-  // Writes invalidate after settlement. Avoid exposing a half-written shard batch.
+  const read = useRef<() => Promise<T>>(undefined);
+  // Writes invalidate after settlement. Avoid exposing a half-written shard batch, but don't
+  // keep a page empty for it: a write can wait on another tab. It is read again afterwards.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision is the invalidation event
   useEffect(() => {
-    if (saving) return;
+    if (saving && read.current === loader) return;
     let live = true;
     void loader().then(
       (data) => {
-        if (live) setState({ status: empty(data) ? "empty" : "ready", data });
+        if (!live) return;
+        read.current = loader;
+        setState({ status: empty(data) ? "empty" : "ready", data });
       },
       (error: unknown) => {
         if (live) setState({ status: "error", error });

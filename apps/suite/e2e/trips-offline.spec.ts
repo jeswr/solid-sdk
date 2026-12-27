@@ -848,7 +848,9 @@ test("a matching archive on screen cannot confirm a queued archive after a refus
     // Reconnection keeps the detail page open. The link now reflects the
     // unarchived version read from the pod while the other trip is saving.
     await expect(page.getByRole("heading", { name: "Ghent by train", level: 1 })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Past trips", exact: true })).toBeVisible();
+    await expect(
+      page.locator("#main-content").getByRole("link", { name: "Past trips", exact: true }),
+    ).toBeVisible();
     await choose(page, "More actions for this trip", "Archive");
     await press(page, "More actions for this trip");
     await expect(page.getByRole("menuitem", { name: "Restore from archive" })).toBeVisible();
