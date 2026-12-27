@@ -42,6 +42,18 @@ const readOnly = async (page: Page, ...kept: string[]) => {
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+/** A phone menu owns a temporary history entry. The new query can appear on that entry
+ * before the menu closes and carries the choice back to the page being reloaded. */
+const chooseComparison = async (page: Page, label: string, option: string) => {
+  const entry = () => page.evaluate(() => window.navigation.currentEntry?.key);
+  const before = await entry();
+  const field = page.getByRole("combobox", { name: label, exact: true });
+  await field.click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+  await expect(field).toHaveText(option);
+  await expect.poll(entry).toBe(before);
+};
+
 test("a source turned off is not read, stays off after a reload, and comes back", async ({
   page,
 }) => {
@@ -143,14 +155,15 @@ test("a comparison survives a reload, trades sides, and leads to the days behind
   page,
 }) => {
   await open(page, "/explore");
-  const pick = async (label: string, option: string) => {
-    await page.getByRole("combobox", { name: label, exact: true }).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
-  await pick("Compare", "Sleep");
+  await chooseComparison(page, "Compare", "Sleep");
   await expect(page.getByRole("combobox", { name: "With", exact: true })).toHaveText("Steps");
-  await pick("When", "On the same day");
+  await chooseComparison(page, "When", "On the same day");
+  await expect(page).toHaveURL(/\?x=health\.sleep&y=health\.steps&lag=0$/);
   await page.reload();
+  await expect(page.getByRole("combobox", { name: "When", exact: true })).toHaveText(
+    "On the same day",
+    { timeout: 30_000 },
+  );
   await expect(page.getByRole("figure", { name: "Sleep and Steps" })).toBeVisible({
     timeout: 30_000,
   });
@@ -226,13 +239,9 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("heading", { name: "Compare", level: 1 })).toBeVisible();
   await expect(page.getByRole("status").getByRole("heading", { name: title })).toBeVisible();
 
-  const pick = async (label: string, option: string) => {
-    await page.getByRole("combobox", { name: label, exact: true }).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
-  await pick("Compare", "Steps");
-  await pick("With", "Sleep");
-  await pick("When", "The next day");
+  await chooseComparison(page, "Compare", "Steps");
+  await chooseComparison(page, "With", "Sleep");
+  await chooseComparison(page, "When", "The next day");
   await expect(page.getByText("with sleep from the next day", { exact: false })).toBeVisible();
   await page.getByText("The statistics", { exact: true }).click();
   await expect(page.getByText("Pearson correlation", { exact: true })).toBeVisible();
