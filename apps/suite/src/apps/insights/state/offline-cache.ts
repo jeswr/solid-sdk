@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { calendarDay, dailySeries } from "@jeswr/suite-insights";
+import { calendarDay, type DailyPoint, dailySeries } from "@jeswr/suite-insights";
 import { validGoal } from "@/apps/health/lib/data/goals";
 import { MAX_CACHE_CHARS } from "@/lib/offline/read-cache";
 import type { PodSession } from "@/lib/session/pod-session";
@@ -13,7 +13,7 @@ import { readOff } from "./switched-off";
 
 type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
   hidden?: true;
-  values: [string, number][];
+  values: [string, DailyPoint["value"]][];
 };
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
 interface SavedRead {
@@ -59,7 +59,8 @@ function restore(source: SavedSource, start: string, end: string): Source {
         throw new TypeError("Invalid daily value");
       previous = at;
       days.add(at);
-      return { at, value };
+      // Number.isFinite above also rejects a missing (null) daily value.
+      return { at, value: value as number };
     });
     return {
       ...measure(item.id),

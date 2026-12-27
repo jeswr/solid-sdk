@@ -353,6 +353,7 @@ it("rejects a damaged, oversized or mislabelled copy as a whole", () => {
     valid.replace("health.steps", "calendar.events"),
     valid.replace("2026-11-10", "2026-02-30"),
     valid.replace("2000", '"0"'),
+    valid.replace('["2026-11-10",2000]', '["2026-11-10",null]'),
     valid.replace("health", "unknown"),
     valid.replace('"found"', '"unknown"'),
     valid.replace('"found"', '"empty"'),
