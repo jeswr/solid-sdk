@@ -4,9 +4,12 @@
 // to what is inside them.
 
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { readAcp } from "@jeswr/pod-access";
 import { NS } from "@jeswr/suite-vocab";
+import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
+import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { subjectOf } from "../src/apps/home/lib/model/rdf";
+import { serializeTurtle, subjectOf } from "../src/apps/home/lib/model/rdf";
 import type { AgentRow } from "../src/apps/home/lib/permissions";
 import {
   AclConflictError,
@@ -16,8 +19,11 @@ import {
   type PermissionsSnapshot,
   ProfileNotKeptError,
   planRevoke,
+  removalUnsupported,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
+
+import { ACL, ACP, AccessNode } from "../src/apps/home/lib/permissions/vocab";
 
 const ROOT = "https://pod.test/alice/";
 const OWNER = `${ROOT}profile/card#me`;
@@ -36,6 +42,32 @@ const acr = (url: string, own: string[], members: string[] = []) =>
 const listing = (url: string, members: string[]) =>
   `${PREFIX} <${url}> a ldp:BasicContainer. ${members.map((m) => `<${url}> ldp:contains <${m}>.`).join(" ")}`;
 const all = rule(`<${OWNER}>`, "acl:Read, acl:Write, acl:Control");
+
+async function withExtraPolicy(body: string, condition: string) {
+  const endpoint = `${PAGE}.acr`;
+  const dataset = new Store([...(await parseRdf(body, "text/turtle", { baseIRI: endpoint }))]);
+  const node = (name: string) =>
+    new AccessNode(DataFactory.namedNode(endpoint + name), dataset, DataFactory);
+  const control = node("#extra");
+  const policy = node("#policy");
+  const matcher = node("#who");
+  if (condition === "another resource") node("#other").values(`${ACP}resource`).add(SITE);
+  if (condition === "unrelated type")
+    node("#other").values(`${NS.RDF}type`).add(`${NS.FOAF}Person`);
+  if (condition === "unrelated metadata") node("#other").values(`${NS.FOAF}knows`).add(BOB);
+  node("").values(`${ACP}accessControl`).add(control.value);
+  control.values(`${ACP}apply`).add(policy.value);
+  const modes = policy.values(ACP + (condition === "unknown allow" ? "allow" : "deny"));
+  modes.add(`${ACL}Read`);
+  if (condition.startsWith("unknown")) modes.add("https://example.test/other");
+  policy.values(ACP + (condition === "negative only" ? "noneOf" : "allOf")).add(matcher.value);
+  if (condition === "blank agent")
+    SetFrom.subjectPredicate(matcher, `${ACP}agent`, TermAs.term, TermFrom.itself).add(
+      DataFactory.blankNode(),
+    );
+  else if (condition !== "missing matcher") matcher.values(`${ACP}agent`).add(BOB);
+  return serializeTurtle(dataset);
+}
 
 function pod(rules: Record<string, string>, above = 401) {
   const docs = new Map<string, string>([
@@ -87,6 +119,93 @@ const places = (snapshot: PermissionsSnapshot, kind: string) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Permissions on an ACP pod", () => {
+  it.each([
+    "revoke",
+    "undo",
+  ])("only confirms an ACP %s after reading the changed document", async (operation) => {
+    const current = pod({ [`${PAGE}.acr`]: acr(PAGE, [all, rule(EVERYONE)]) });
+    const plan = planRevoke(await current.load(), "make-private", ROOT, OWNER);
+    const attempt = operation === "undo" ? (await current.apply(plan)).undo : plan;
+    await expect(
+      applyRevoke(attempt, {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : current.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+  });
+
+  it("does not edit a different document just because its name ends in .acr", async () => {
+    const other = `${SITE}policy.acr`;
+    const current = pod({
+      [other]: acr(PAGE, [all, rule(EVERYONE)]).replace(`${PAGE}.acr`, other),
+    });
+    const snapshot = await loadPermissions({
+      storage: ROOT,
+      webId: OWNER,
+      records: "skip",
+      fetch: async (input, init) => {
+        const response = await current.fetch(input, init);
+        if (String(input) === PAGE) response.headers.set("link", `<${other}>; rel=acl`);
+        return response;
+      },
+    });
+    expect(places(snapshot, "public")).toContain(`${PAGE} resource read`);
+    const access = row(snapshot, "public")?.lines.flatMap((line) => line.resources);
+    expect(access?.map(removalUnsupported)).toEqual([true]);
+    const plan = planRevoke(snapshot, "make-private", ROOT, OWNER);
+    await expect(current.apply(plan)).rejects.toBeInstanceOf(UnsupportedAccessError);
+    await expect(
+      current.apply({
+        changes: [],
+        restore: [{ source: other, resource: PAGE, add: [], remove: [] }],
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedAccessError);
+    expect(current.versions.size).toBe(0);
+  });
+
+  it.each([
+    "negative only",
+    "unknown denial",
+    "unknown allow",
+    "blank agent",
+    "missing matcher",
+    "another resource",
+    "unrelated type",
+    "unrelated metadata",
+  ])("refuses to drop an unrepresented ACP policy during an edit (%#)", async (extra) => {
+    const endpoint = `${PAGE}.acr`;
+    const basic = [all, rule(EVERYONE)];
+    const current = pod({ [endpoint]: acr(PAGE, basic) });
+    const plan = planRevoke(await current.load(), "make-private", ROOT, OWNER);
+    current.docs.set(endpoint, await withExtraPolicy(acr(PAGE, basic), extra));
+    await expect(current.apply(plan)).rejects.toBeInstanceOf(UnsupportedAccessError);
+    expect(current.versions.size).toBe(0);
+  });
+
+  it("retains a denial when revoking and restoring a different ACP rule", async () => {
+    const endpoint = `${PAGE}.acr`;
+    const current = pod({
+      [endpoint]: await withExtraPolicy(acr(PAGE, [all, rule(EVERYONE)]), "deny"),
+    });
+    const plan = planRevoke(await current.load(), "make-private", ROOT, OWNER);
+    const denied = async () => {
+      const dataset = await parseRdf(current.docs.get(endpoint) as string, "text/turtle", {
+        baseIRI: endpoint,
+      });
+      return readAcp(dataset, PAGE, endpoint, "css", true).denials;
+    };
+    const done = await current.apply(plan);
+    expect(await denied()).toMatchObject([
+      { who: [[{ kind: "agent", webId: BOB }]], modes: new Set(["read"]) },
+    ]);
+    await current.apply(done.undo);
+    expect(await denied()).toMatchObject([
+      { who: [[{ kind: "agent", webId: BOB }]], modes: new Set(["read"]) },
+    ]);
+  });
+
   it("shows what a place gives itself apart from what its folder gives, and undoes a removal", async () => {
     const it = pod({
       [`${SITE}.acr`]: acr(SITE, [rule(EVERYONE)], [rule(EVERYONE)]),
@@ -95,6 +214,11 @@ describe("Permissions on an ACP pod", () => {
     const before = await it.load();
     expect(before.failures).toEqual([]);
     expect(before.openToAll).toBeUndefined();
+    expect(
+      row(before, "public")
+        ?.lines.flatMap((line) => line.resources)
+        .every((r) => !removalUnsupported(r)),
+    ).toBe(true);
     expect(new Set(places(before, "public"))).toEqual(
       new Set([`${SITE} resource read`, `${SITE} members read`, `${PAGE} resource read`]),
     );

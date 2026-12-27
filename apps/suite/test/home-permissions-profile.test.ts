@@ -311,6 +311,21 @@ describe("when the profile can't be kept", () => {
   const open = {
     [`${FOLDER}.acl`]: acl(owner(all(FOLDER)), rule(EVERYONE, all(FOLDER), "acl:Read")),
   };
+  it("keeps the parent WAC grant when a successful profile write had no effect", async () => {
+    const pod = server(open);
+    const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
+    await expect(
+      applyRevoke(plan, {
+        ...pod.options,
+        fetch: async (input, init) =>
+          String(input) === `${CARD}.acl` && init?.method === "PUT"
+            ? new Response(null, { status: 205 })
+            : pod.options.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(ProfileNotKeptError);
+    expect(pod.writes).toEqual([]);
+    expect(await pod.everyone(CARD)).toContain("read");
+  });
   it("tries again when the rules changed, and then changes nothing at all", async () => {
     const pod = server(open);
     const plan = planRevoke(await pod.load(), "make-private", ROOT, ME);
@@ -469,6 +484,44 @@ describe("on a pod with ACP", () => {
     }
     expect(wac.writes).toEqual([]);
     expect(acp.puts()).toBe(0);
+  });
+  it("stops when the new ACP profile read is missing after a successful write", async () => {
+    strangers(200);
+    const { session } = pod(acr(CARD, [mine]));
+    await expect(
+      keepProfileReadable({
+        ...session,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : session.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(ProfileNotKeptError);
+  });
+  it("never creates the profile's public rule at a sibling's address", async () => {
+    strangers(200);
+    for (const session of [
+      pod().session,
+      server({
+        [`${FOLDER}.acl`]: acl(owner(all(FOLDER)), rule(EVERYONE, all(FOLDER), "acl:Read")),
+      }).session,
+    ]) {
+      const writes: string[] = [];
+      await expect(
+        keepProfileReadable({
+          ...session,
+          fetch: async (input, init) => {
+            if (init?.method === "PUT") writes.push(String(input));
+            const response = await session.fetch(input, init);
+            if (String(input) === CARD)
+              response.headers.set(
+                "link",
+                `<${NOTE}${response.headers.get("link")?.includes(".acr") ? ".acr" : ".acl"}>; rel=acl`,
+              );
+            return response;
+          },
+        }),
+      ).rejects.toBeInstanceOf(ProfileNotKeptError);
+      expect(writes).toEqual([]);
+    }
   });
   it("gives it a rule of its own beside those it has", async () => {
     strangers(200);

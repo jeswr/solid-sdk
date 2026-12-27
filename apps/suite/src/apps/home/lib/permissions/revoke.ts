@@ -48,6 +48,7 @@ import {
   UnsupportedAccessError,
 } from "./vocab";
 import { accessSystem, readWacPolicy } from "./walk";
+import { rulesWereSaved } from "./written";
 
 export class LockoutError extends Error {
   override name = "LockoutError";
@@ -808,12 +809,11 @@ export class PartialRevokeError extends Error {
   }
 }
 /** Whether this page can't take the access away. Grants on LWS are records, not rules in a document. */
-export const removalUnsupported = ({
-  system,
-  source,
-  implementation,
-}: Pick<PermissionResource, "system" | "source" | "implementation">): boolean =>
-  system === "lws" || (system === "acp" && !(implementation === "css" && isAcr(source)));
+export function removalUnsupported(entry: PermissionResource | RevokeChange): boolean {
+  if (entry.system !== "acp") return entry.system === "lws";
+  const resource = "resource" in entry ? entry.resource : ruleScope(entry).resource;
+  return entry.implementation !== "css" || entry.source !== `${resource}.acr`;
+}
 
 /** A document after a change, and what puts the change back. */
 interface Changed {
@@ -829,7 +829,7 @@ async function changedAcp(
   owner: string,
 ): Promise<Changed> {
   const resource = restore ? restore.resource : changes[0]?.resource;
-  if (!resource) throw new UnsupportedAccessError();
+  if (!resource || url !== `${resource}.acr`) throw new UnsupportedAccessError();
   let changed: Awaited<ReturnType<typeof changeAcp>>;
   try {
     const work = restore ? { restore } : { changes, keepReadable };
@@ -962,6 +962,7 @@ export async function applyRevoke(
           throw new AclConflictError();
         }
         if (!response.ok) throw new Error(`Access update failed (${response.status})`);
+        if (!(await rulesWereSaved(http, url, body))) throw new AclConflictError();
         undo.restore?.push(delta);
         break;
       }

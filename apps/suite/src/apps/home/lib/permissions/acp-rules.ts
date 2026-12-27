@@ -12,10 +12,18 @@ import {
   type Subject,
   writeAcp,
 } from "@jeswr/pod-access";
+import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
-import { parseResource } from "../model/rdf";
+import { parseResource, subjectOf } from "../model/rdf";
 import type { RestoreDelta, RevokeChange } from "./revoke";
-import { clauseSignature, grantSignature, isExposureCondition } from "./vocab";
+import {
+  ACL,
+  ACP,
+  clauseSignature,
+  grantSignature,
+  isExposureCondition,
+  UnsupportedAccessError,
+} from "./vocab";
 
 /** That server's name for an access document. Others with ACP keep theirs at addresses of their own. */
 export const isAcr = (document: string): boolean => new URL(document).pathname.endsWith(".acr");
@@ -30,6 +38,39 @@ const exposed = (clause: Subject[]): Subject[] =>
 /** Whether these are rules that add up with those of the folders above, as on that server. */
 export const addsUp = (document: string, implementation?: PodImplementation): boolean =>
   isAcr(document) && (implementation === undefined || implementation === "css");
+
+const modes = new Set(["Read", "Append", "Write", "Control"].map((mode) => ACL + mode));
+const clauses = ["anyOf", "allOf", "noneOf"].map((name) => ACP + name);
+const attributes = ["agent", "client", "issuer", "vc"].map((name) => ACP + name);
+const types = new Set(
+  ["AccessControlResource", "AccessControl", "Policy", "Matcher"].map((name) => ACP + name),
+);
+
+/** The access reader can omit inactive policies and unknown modes when reporting
+ * grants. Replacing an ACR would erase them, including possible restrictions. */
+export function editableAcp(dataset: DatasetCore, resource: string, url: string): EffectivePolicy {
+  const policy = readAcp(dataset, resource, url, "css", true);
+  for (const { subject, predicate, object } of dataset) {
+    const name = predicate.value;
+    if (name === `${ACP}allow` || name === `${ACP}deny`) {
+      const rule = subjectOf(dataset, subject);
+      if (
+        !modes.has(object.value) ||
+        (!rule.objects(`${ACP}allOf`).length && !rule.objects(`${ACP}anyOf`).length)
+      )
+        throw new UnsupportedAccessError();
+    } else if (clauses.includes(name)) {
+      const matcher = subjectOf(dataset, object);
+      if (!attributes.some((attribute) => matcher.iris(attribute).length))
+        throw new UnsupportedAccessError();
+    } else if (name === `${ACP}resource`) {
+      if (object.value !== resource) throw new UnsupportedAccessError();
+    } else if (!name.startsWith(ACP) && (name !== `${NS.RDF}type` || !types.has(object.value))) {
+      throw new UnsupportedAccessError();
+    }
+  }
+  return policy;
+}
 
 /** A document's rules, as the page shows them. */
 export function readAcpPolicy(
@@ -118,7 +159,7 @@ export async function changeAcp(
   work: { changes: readonly RevokeChange[]; keepReadable: boolean } | { restore: RestoreDelta },
   owner: string,
 ): Promise<AcpChange | undefined> {
-  const policy = readAcp(dataset, resource, document, "css", true);
+  const policy = editableAcp(dataset, resource, document);
   const before = entries(policy.grants);
   const taken = new Set<Entry>();
   const added: Entry[] = [];
@@ -132,13 +173,8 @@ export async function changeAcp(
         await Promise.all(
           documents.map(async (turtle) =>
             entries(
-              readAcp(
-                await parseResource(turtle, "text/turtle", document),
-                resource,
-                document,
-                "css",
-                true,
-              ).grants,
+              editableAcp(await parseResource(turtle, "text/turtle", document), resource, document)
+                .grants,
             ),
           ),
         )

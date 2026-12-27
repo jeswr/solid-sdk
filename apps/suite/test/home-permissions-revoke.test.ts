@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -264,6 +265,22 @@ describe("pure revoke planning", () => {
   });
 });
 describe("WAC revocation and inverse plans", () => {
+  it.each([
+    "revoke",
+    "undo",
+  ])("only confirms a WAC %s after reading the changed document", async (operation) => {
+    const pod = fixture();
+    const plan = { changes: [change()] };
+    const attempt = operation === "undo" ? (await pod.apply(plan)).undo : plan;
+    await expect(
+      applyRevoke(attempt, {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : pod.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+  });
   it.each([
     "combined",
     "separate",

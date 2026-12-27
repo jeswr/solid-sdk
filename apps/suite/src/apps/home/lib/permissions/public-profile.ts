@@ -5,7 +5,7 @@
 // from them: closed, it can lock its owner out of every app and of the pod itself.
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { type EffectivePolicy, readAcp, type Subject, writeAcp } from "@jeswr/pod-access";
+import { type EffectivePolicy, type Subject, writeAcp } from "@jeswr/pod-access";
 import { addGrant, MATERIALIZED_FROM } from "@jeswr/pod-access/roles";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
@@ -14,6 +14,7 @@ import { DataFactory, Store } from "n3";
 import { strongETag } from "@/lib/strong-etag";
 import { viewedTransport } from "../../../../lib/wac-view";
 import { readResource, serializeTurtle } from "../model/rdf";
+import { editableAcp } from "./acp-rules";
 import { holdsProfile, profileOf } from "./profile-place";
 import type { AgentRow, PermissionLine, PermissionResource } from "./types";
 import {
@@ -26,6 +27,7 @@ import {
   SELECTORS,
 } from "./vocab";
 import { accessSystem, aclLink } from "./walk";
+import { rulesWereSaved } from "./written";
 
 export { holdsProfile, profileOf };
 
@@ -194,7 +196,11 @@ export async function keepProfileReadable(
         },
         body: write.body,
       });
-      if (response.ok) return;
+      if (response.ok) {
+        if (!(await rulesWereSaved(http, write.url, write.body)))
+          throw new Error("The profile's access rules weren't saved");
+        return;
+      }
       if (response.status !== 412 || attempt === 2)
         throw new Error(`Access update failed (${response.status})`);
     }
@@ -227,10 +233,8 @@ async function plan(
 ): Promise<{ url: string; body: string; etag?: string } | undefined> {
   const { url, dataset, etag, system } = await documentOf(http, profile);
   // Community Solid Server's ACP: rules add up, so one more never takes anything away.
-  if (url.endsWith(".acr")) {
-    const policy = dataset
-      ? readAcp(dataset, profile, url, "css", true)
-      : { grants: [], denials: [] };
+  if (url === `${profile}.acr`) {
+    const policy = dataset ? editableAcp(dataset, profile, url) : { grants: [], denials: [] };
     const own = policy.grants.some(
       ({ who, except, modes, appliesTo }) =>
         appliesTo !== "members" &&
@@ -259,6 +263,8 @@ async function plan(
       ? { url, etag, body: await serializeTurtle(next) }
       : undefined;
   }
+  // Never create a new public policy for another place named in a Link header.
+  if (url !== `${profile}.acl`) throw new Error("Unexpected profile access address");
   for (let at = parentOf(profile); ; at = parentOf(at)) {
     const above = await documentOf(http, at);
     if (!above.dataset) {
