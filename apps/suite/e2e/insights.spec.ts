@@ -462,6 +462,48 @@ test("a one-beat difference stays out of findings but can still be examined in C
   await noOverflow(page);
 });
 
+test("an earlier Health read cannot restore the offline copy after another tab is refused", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  await readOnly(page, "Health");
+  await page.goto("/insights");
+  const steps = page.getByRole("link", { name: "Steps", exact: true });
+  await expect(steps).toBeVisible();
+  const other = await context.newPage();
+  await open(other);
+  await other.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Open the demo before refusing a read");
+    const send = pod.fetch;
+    const refuse: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (method === "GET" && /\/health\/observations\/.*\.ttl$/.test(url))
+        return new Response(null, { status: 403 });
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: refuse });
+  });
+  const held = await holdDemoRead(page, /\/health\/observations\/.*\.ttl$/);
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+  await held.waiting();
+  await other.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(other.getByText("Check that this account has access, then refresh.")).toBeVisible();
+  await held.release();
+  await expect(page.getByText(/^Read at /)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  const notice = page.locator(".ins-page .ins-notice");
+  await expect(notice).toContainText(/offline.*once you're connected/i);
+  await expect(steps).toHaveCount(0);
+  await page.reload();
+  await expect(notice).toContainText(/offline.*once you're connected/i);
+  await expect(steps).toHaveCount(0);
+  await context.setOffline(false);
+});
+
 test("Insights opens its last daily values offline and honours turning copies off elsewhere", async ({
   page,
   context,

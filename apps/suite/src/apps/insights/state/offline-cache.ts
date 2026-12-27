@@ -8,7 +8,7 @@ import { startOfHistory } from "../lib/history";
 import { measure } from "../lib/measures";
 import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
-import { isNewerRead, type LastRead } from "./store";
+import { type LastRead, type ReadStart, takesPrecedence } from "./store";
 import { readOff } from "./switched-off";
 
 type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
@@ -16,13 +16,20 @@ type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
   values: [string, DailyPoint["value"]][];
 };
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
-interface SavedRead {
+interface SavedStart {
   key: string;
-  timeZone: string;
   now: number;
   startedAt?: number;
+}
+interface SavedRead extends SavedStart {
+  timeZone: string;
   year?: true;
   sources: SavedSource[];
+}
+
+/** A partial refusal may still leave other apps' daily values available. */
+export function refusedRead({ sources }: LastRead) {
+  return sources.some((s) => s.denied) && !sources.some((s) => s.status === "found");
 }
 
 function restore(source: SavedSource, start: string, end: string): Source {
@@ -112,7 +119,7 @@ export class InsightsCopy {
       // The browser may deny access to device storage altogether.
     }
   }
-  private stored(): SavedRead | undefined {
+  private stored(): SavedRead | SavedStart | undefined {
     try {
       const text = localStorage.getItem(this.key);
       if (!text || text.length > MAX_CACHE_CHARS) return;
@@ -129,10 +136,19 @@ export class InsightsCopy {
     return undefined;
   }
   read(): LastRead | undefined {
+    const latest = this.latest();
+    return latest && "sources" in latest ? latest : undefined;
+  }
+  /** Going offline also needs the time of a refusal so it can discard older in-memory data. */
+  latest(): LastRead | ReadStart | undefined {
     try {
       const saved = this.stored();
-      if (!saved || saved.timeZone !== this.timeZone) return;
+      if (!saved) return;
       const now = new Date(saved.now);
+      const { startedAt } = saved;
+      const version = { now, ...(startedAt !== undefined && { startedAt }) };
+      if (!("sources" in saved)) return version;
+      if (saved.timeZone !== this.timeZone) return;
       const end = calendarDay(now, this.timeZone);
       const year = saved.year === true;
       const start = startOfHistory(end, year);
@@ -142,13 +158,7 @@ export class InsightsCopy {
         seen.add(s.id);
         return restore(s, start, end);
       });
-      const { startedAt } = saved;
-      return {
-        now,
-        sources,
-        ...(year && { year: true }),
-        ...(startedAt !== undefined && { startedAt }),
-      };
+      return { ...version, sources, ...(year && { year: true }) };
     } catch {
       return undefined;
     }
@@ -165,12 +175,17 @@ export class InsightsCopy {
       return false;
     }
   }
-  private daily({ sources, now, startedAt, year }: LastRead): SavedRead {
-    return {
+  private daily(read: LastRead): SavedRead | SavedStart {
+    const { sources, now, startedAt, year } = read;
+    const version = {
       key: this.key,
-      timeZone: this.timeZone,
       now: now.getTime(),
       ...(startedAt !== undefined && { startedAt }),
+    };
+    if (refusedRead(read)) return version;
+    return {
+      ...version,
+      timeZone: this.timeZone,
       ...(year && { year }),
       sources: sources.map(({ id, status, series, droppedPoints }) => ({
         id,
@@ -196,14 +211,14 @@ export class InsightsCopy {
   }
   save(read: LastRead): boolean {
     const current = this.stored();
-    const stale = current && isNewerRead(current, read.now, read.startedAt);
+    const stale = current && takesPrecedence(current, read.now, read.startedAt);
     try {
       // A hide choice can come from an older tab or while this write waits for its lock.
       // Apply it to the winning copy without ever taking numbers from the older read.
       const saved = stale ? current : this.daily(read);
       const off = readOff(this.webId);
       let changed = !stale;
-      if (off.length)
+      if (off.length && "sources" in saved)
         saved.sources = saved.sources.map((source) => {
           if (off.includes(source.id) && source.status !== "off") {
             changed = true;
