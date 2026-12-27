@@ -11,6 +11,7 @@ import {
   type Reservation,
   type ReservationInput,
   sameDetails,
+  standsFor,
   type Trip,
   type TripSnapshot,
   type TripsStore,
@@ -42,7 +43,7 @@ export type Operation =
   /** `nth`: how many items with the same words stand before it. */
   | { kind: "pack" | "unpack" | "tick"; id: string; text: string; nth: number; done: boolean }
   /** `create`: the booking is new too, and not only new to this trip. */
-  | { kind: "put"; id: string; item: Reservation; create: boolean }
+  | { kind: "put"; id: string; item: Reservation; create: boolean; replaces?: Reservation[] }
   | { kind: "booking"; id: string; from: Reservation; to: Reservation }
   | { kind: "take off"; id: string; item: Reservation }
   | { kind: "delete trip"; id: string; trip: Trip };
@@ -123,16 +124,30 @@ export function differences(base: Records, now: Records): Operation[] {
       if (from !== to) changed.push({ kind: "field", id: trip.id, field, from, to });
     }
     changed.push(...packingChanges(was, trip));
+    const removed = new Set(
+      was.reservations.flatMap((id) => {
+        const item = byId(base.reservations, id);
+        return item && !trip.reservations.includes(id) ? [item] : [];
+      }),
+    );
     for (const id of trip.reservations) {
       const item = byId(now.reservations, id);
-      if (item && !was.reservations.includes(id))
-        put.push({ kind: "put", id: trip.id, item, create: !byId(base.reservations, id) });
+      if (!item || was.reservations.includes(id)) continue;
+      const create = !byId(base.reservations, id);
+      // Copy into Trips replaces the old links in the same write. A copy has no mail
+      // source and retains the trust of the original, even without a confirmation number.
+      const replaces =
+        create && item.trust
+          ? [...removed].filter(
+              (old) =>
+                !old.origin &&
+                (standsFor(item, old) || sameDetails(item, { ...old, source: undefined })),
+            )
+          : [];
+      for (const old of replaces) removed.delete(old);
+      put.push({ kind: "put", id: trip.id, item, create, ...(replaces.length && { replaces }) });
     }
-    for (const id of was.reservations) {
-      const item = byId(base.reservations, id);
-      if (item && !trip.reservations.includes(id))
-        off.push({ kind: "take off", id: trip.id, item });
-    }
+    for (const item of removed) off.push({ kind: "take off", id: trip.id, item });
   }
   const booked = now.reservations.flatMap((to): Operation[] => {
     const from = byId(base.reservations, to.id);
@@ -177,7 +192,12 @@ export function apply(records: Records, op: Operation): Records {
       return {
         trips: onTrip((trip) => ({
           ...trip,
-          reservations: [...new Set([...trip.reservations, op.item.id])],
+          reservations: [
+            ...new Set([
+              ...trip.reservations.filter((id) => !op.replaces?.some((old) => old.id === id)),
+              op.item.id,
+            ]),
+          ],
         })),
         reservations: byId(reservations, op.item.id) ? reservations : [...reservations, op.item],
       };
@@ -202,7 +222,7 @@ const samePlan = (a: Trip, b: Trip) =>
  * How a change stands against what the pod holds now.
  * "done": the pod has it. "gone": what it is about was deleted. "both": that changed there too.
  */
-export function standing(op: Operation, base: Records, latest: Records) {
+export function standing(op: Operation, base: Records, latest: Records, owns?: TripsStore["owns"]) {
   const trip = byId(latest.trips, op.id);
   switch (op.kind) {
     case "new trip":
@@ -228,6 +248,14 @@ export function standing(op: Operation, base: Records, latest: Records) {
     }
     case "put":
       if (!trip) return "gone";
+      if (!op.create && owns?.(op.item) && !byId(latest.reservations, op.item.id)) return "gone";
+      if (op.replaces && !trip.reservations.includes(op.item.id)) {
+        for (const old of op.replaces) {
+          const current = byId(latest.reservations, old.id);
+          if (!current || !trip.reservations.includes(old.id) || !sameBooking(old, current))
+            return "both";
+        }
+      }
       return trip.reservations.includes(op.item.id) ? "done" : "ready";
     case "take off": {
       if (!trip?.reservations.includes(op.item.id)) return "done";
@@ -494,6 +522,8 @@ export type Target = Pick<
   | "add"
   | "put"
   | "editBooking"
+  | "owns"
+  | "replaceBooking"
   | "removeTrip"
   | "removeBooking"
 >;
@@ -519,9 +549,15 @@ export async function send(
   if (op.kind === "new trip") saved = state.add(op.trip);
   else if (op.kind === "delete trip") saved = state.removeTrip(op.id).saved;
   else if (op.kind === "booking") saved = state.editBooking(op.id, inputOf(op.to));
-  else if (op.kind === "put")
-    saved = state.put(op.id, op.create ? [op.item] : [], op.create ? [] : [op.item]);
-  else if (op.kind === "take off") saved = state.removeBooking(op.item.id, op.id).saved;
+  else if (op.kind === "put") {
+    if (op.replaces) saved = state.replaceBooking(op.id, op.item, op.replaces);
+    else if (op.create) saved = state.put(op.id, [op.item], []);
+    else {
+      const item = byId(state.getSnapshot().reservations, op.item.id);
+      if (!item && state.owns(op.item)) return false;
+      saved = state.put(op.id, [], [item ?? op.item]);
+    }
+  } else if (op.kind === "take off") saved = state.removeBooking(op.item.id, op.id, true).saved;
   else if (isWords(op))
     saved = state.editWords(op.id, (now) =>
       (ops as readonly Edit[]).reduce(
@@ -645,7 +681,7 @@ export async function replay(
       passed.add(keyOf(op));
       continue;
     }
-    const stands = moved(result.gone) ? "done" : standing(op, base, latest);
+    const stands = moved(result.gone) ? "done" : standing(op, base, latest, state.owns);
     const wider = (id: string) => {
       const audience = options?.readers(id);
       if (!audience) return false;

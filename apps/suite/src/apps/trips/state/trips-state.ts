@@ -557,6 +557,12 @@ export function createTripsState(
       throw error;
     }
   }
+  /** A reservation loaded from Trips must still exist after any refresh ahead of this
+   * write. A result just returned by a Mail scan may not be in the trip list yet. */
+  function requireBooking(snapshot: TripSnapshot, item: Reservation) {
+    if (store.owns(item) && !snapshot.reservations.some((entry) => is(entry, item.id)))
+      throw new GoneError();
+  }
   /** Put bookings on a trip, shown at once. */
   function put(
     tripId: string,
@@ -565,6 +571,7 @@ export function createTripsState(
     onRefused?: Refused,
   ) {
     const all = [...create, ...link];
+    const known = link.filter((item) => view.reservations.some((entry) => is(entry, item.id)));
     const [first] = all;
     const withThese = (snapshot: TripSnapshot): TripSnapshot => ({
       ...snapshot,
@@ -587,6 +594,7 @@ export function createTripsState(
       persist: async (snapshot) => {
         const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!trip) throw missing(tripId, "Trip no longer exists");
+        for (const item of known) requireBooking(snapshot, item);
         lost.before = withThese(snapshot);
         return saveOn(snapshot, trip, create, link, true);
       },
@@ -952,15 +960,15 @@ export function createTripsState(
    * Take a booking off a trip. One the person added is deleted with it; one from the mail
    * connector keeps its own document. Returns the way back.
    */
-  function removeBooking(reservationId: string, tripId: string): Removal {
+  function removeBooking(reservationId: string, tripId: string, exact = false): Removal {
     const selected = view.reservations.find((item) => is(item, reservationId));
     const trip = view.trips.find((entry) => is(entry, tripId));
     // Every document that confirms the same booking: leaving one would bring it straight back.
     const same = view.reservations.filter(
       (item) =>
         selected &&
-        standsFor(selected, item) &&
-        (item === selected || trip?.reservations.includes(item.id)),
+        (item === selected ||
+          (!exact && trip?.reservations.includes(item.id) && standsFor(selected, item))),
     );
     const without = (entry: Trip) => {
       const drop = new Set(same.flatMap(({ id }) => [id, actual(id)]));
@@ -1031,10 +1039,44 @@ export function createTripsState(
     const saved = enqueue(operation);
     return Object.assign(undoFor(tripId, same, false, deletion), { saved });
   }
+  /** Write the copy first, then replace exactly the original links in one conditional
+   * trip write. Never run an interactive "delete matching bookings" against the result. */
+  function replaceBooking(tripId: string, copy: Reservation, originals: readonly Reservation[]) {
+    const drop = new Set(originals.map(({ id }) => id));
+    const unchanged = asSeen(originals);
+    const instead = (trip: Trip) => ({
+      ...trip,
+      reservations: trip.reservations.filter((id) => !drop.has(id)),
+      inline: trip.inline?.filter((item) => !drop.has(item.id)),
+    });
+    return enqueue({
+      of: { what: bookingName(copy) },
+      about: () => [tripId],
+      apply: (snapshot) =>
+        showOn(
+          {
+            ...snapshot,
+            trips: snapshot.trips.map((trip) => (is(trip, tripId) ? instead(trip) : trip)),
+          },
+          tripId,
+          [copy],
+        ),
+      persist: async (snapshot) => {
+        const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
+        if (!trip) throw missing(tripId, "Trip no longer exists");
+        // Taken off since, or copied already by an earlier try.
+        if (!trip.reservations.some((id) => drop.has(id))) return snapshot;
+        unchanged();
+        return saveOn(snapshot, instead(trip), [copy], [], true);
+      },
+    });
+  }
   return {
     getSnapshot: () => view,
     finished: () => writing,
     resolveId: actual,
+    owns: store.owns,
+    replaceBooking,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -1242,6 +1284,7 @@ export function createTripsState(
           const from = snapshot.trips.find((trip) => trip.id === actual(fromId));
           const to = snapshot.trips.find((trip) => trip.id === actual(toId));
           if (!from || !to) throw missing(from ? toId : fromId, "Trip no longer exists");
+          if (selected && !selected.id.startsWith("pending:")) requireBooking(snapshot, selected);
           const target = await store.saveTrip({
             ...to,
             reservations: [...new Set([...to.reservations, actual(reservationId)])],
@@ -1358,35 +1401,10 @@ export function createTripsState(
         modified: new Date().toISOString(),
         id: `pending:${crypto.randomUUID()}`,
       };
-      const drop = new Set(
-        view.reservations
-          .filter((entry) => entry === item || (standsFor(item, entry) && !store.owns(entry)))
-          .map(({ id }) => id),
+      const originals = view.reservations.filter(
+        (entry) => entry === item || (standsFor(item, entry) && !store.owns(entry)),
       );
-      const instead = (trip: Trip) => ({
-        ...trip,
-        reservations: trip.reservations.filter((id) => !drop.has(id)),
-      });
-      enqueue({
-        of: { what: bookingName(item) },
-        about: () => [tripId],
-        apply: (snapshot) =>
-          showOn(
-            {
-              ...snapshot,
-              trips: snapshot.trips.map((trip) => (is(trip, tripId) ? instead(trip) : trip)),
-            },
-            tripId,
-            [copy],
-          ),
-        persist: async (snapshot) => {
-          const trip = snapshot.trips.find((entry) => entry.id === actual(tripId));
-          if (!trip) throw missing(tripId, "Trip no longer exists");
-          // Taken off since, or copied already by an earlier try.
-          if (!trip.reservations.some((id) => drop.has(id))) return snapshot;
-          return saveOn(snapshot, instead(trip), [copy], []);
-        },
-      });
+      return replaceBooking(tripId, copy, originals);
     },
     accept(trip: Trip, reservations: TripSnapshot["reservations"]) {
       const draft = { ...trip, id: `pending:${crypto.randomUUID()}` };
