@@ -94,7 +94,9 @@ test.describe("On a touch screen", () => {
     await label.fill("Book club");
     const visible = await showKeyboard(page);
     const save = page.getByRole("button", { name: "Save contact", exact: true });
-    await expect.poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(visible);
+    await expect
+      .poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(visible);
     await expect(label).toBeFocused();
     await save.tap();
     const detail = page.getByRole("region", { name: "Contact details", exact: true });

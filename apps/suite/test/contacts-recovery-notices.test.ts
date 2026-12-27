@@ -34,7 +34,7 @@ import {
 
 const WEBID = `${ROOT}profile/card#me`;
 const ID = `${ALICE}#this`;
-const NEW = `${ROOT}contacts/people/new.ttl`;
+const NEW = `${ROOT}contacts/people/11111111-2222-4333-8444-555555555555.ttl`;
 const refuse = (status: number) => new Response(null, { status });
 
 async function harness(queue = false) {
@@ -217,8 +217,8 @@ describe("a refused save never hides the contacts", () => {
 });
 
 describe("a contact saved again after its add failed", () => {
-  async function interruptedScan(lost: string) {
-    const { pod, controller, model } = await harness();
+  async function interruptedScan(lost: string, queue = false) {
+    const { pod, controller, model, outbox, make, errors } = await harness(queue);
     const scan = readScan("MECARD:N:Lane,Petra;EMAIL:petra@example.org;;", {
       origin: "https://suite.example",
     });
@@ -246,17 +246,26 @@ describe("a contact saved again after its add failed", () => {
     pod.fetch = send;
     // Sometimes recovery has already finished by the time the person presses Save.
     if (lost === PEOPLE) await controller.refresh();
-    return { controller, model, draft, pod };
+    return { controller, model, draft, pod, outbox, make, errors };
   }
-  it.each([NEW, PEOPLE])("keeps another device's edits on an unchanged retry after losing %s", async (lost) => {
+  it.each([
+    NEW,
+    PEOPLE,
+  ])("keeps another device's edits on an unchanged retry after losing %s", async (lost) => {
     const { controller, model, draft, pod } = await interruptedScan(lost);
     const writes = () => pod.writes.filter(({ url }) => url === NEW).length;
     const before = writes();
     await controller.create(draft, NEW);
-    expect((await model.loadContact(NEW)).data).toMatchObject({ jobTitle: "Editor", note: draft.note });
+    expect((await model.loadContact(NEW)).data).toMatchObject({
+      jobTitle: "Editor",
+      note: draft.note,
+    });
     expect(writes()).toBe(before);
   });
-  it.each([NEW, PEOPLE])("applies only subsequent edits to a recovered scan after losing %s", async (lost) => {
+  it.each([
+    NEW,
+    PEOPLE,
+  ])("applies only subsequent edits to a recovered scan after losing %s", async (lost) => {
     const { controller, model, draft } = await interruptedScan(lost);
     const { note: _cleared, ...edited } = draft;
     await controller.create({ ...edited, organization: "Orchard" }, NEW);
@@ -271,6 +280,108 @@ describe("a contact saved again after its add failed", () => {
       current: { jobTitle: "Editor" },
     });
     expect((await model.loadContact(NEW)).data.jobTitle).toBe("Editor");
+  });
+  it.each([
+    NEW,
+    PEOPLE,
+  ])("keeps later changes retried offline after losing %s, even across a reload", async (lost) => {
+    const { controller, model, draft, outbox, make } = await interruptedScan(lost, true);
+    controller.setOnline(false);
+    const { note: _cleared, ...edited } = draft;
+    await controller.create({ ...edited, organization: "Orchard" }, NEW);
+    expect(outbox.list().length).toBeGreaterThan(0);
+    const shown = controller.getSnapshot().data.people.find((person) => person.url === NEW)?.data;
+    expect(shown?.organization).toBe("Orchard");
+    expect(shown?.note).toBeUndefined();
+    if (lost === PEOPLE) expect(shown?.jobTitle).toBe("Editor");
+    const next = make();
+    await next.refresh();
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    const { data } = await model.loadContact(NEW);
+    expect(data).toMatchObject({ organization: "Orchard", jobTitle: "Editor" });
+    expect(data.note).toBeUndefined();
+    expect(next.getSnapshot().data.people.filter((person) => person.url === NEW)).toHaveLength(1);
+  });
+  it("asks about a known conflict before queueing a retry while offline", async () => {
+    const { controller, draft, outbox } = await interruptedScan(PEOPLE, true);
+    controller.setOnline(false);
+    await expect(controller.create({ ...draft, jobTitle: "Writer" }, NEW)).rejects.toMatchObject({
+      fields: ["jobTitle"],
+      current: { jobTitle: "Editor" },
+      created: { url: NEW, base: { name: draft.name } },
+    });
+    expect(outbox.list()).toEqual([]);
+  });
+  it.each([
+    true,
+    false,
+  ])("keeps both versions for review on reconnect and saves the choice (mine: %s)", async (mine) => {
+    const { controller, draft, outbox, model, make } = await interruptedScan(NEW, true);
+    controller.setOnline(false);
+    await controller.create({ ...draft, jobTitle: "Writer", organization: "Orchard" }, NEW);
+    await controller.update(ID, { note: "Unrelated edit" });
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().reviews).toHaveLength(1));
+    await vi.waitFor(() => expect(outbox.list()).toHaveLength(1));
+    expect((await model.loadContact(ALICE)).data.note).toBe("Unrelated edit");
+    expect((await model.loadContact(NEW)).data.jobTitle).toBe("Editor");
+    const next = make();
+    await next.refresh();
+    const review = next.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("The draft should survive a reload");
+    expect(review).toMatchObject({
+      fields: ["jobTitle"],
+      current: { jobTitle: "Editor" },
+      mine: { jobTitle: "Writer" },
+    });
+    await next.resolveRetry(review, mine);
+    await vi.waitFor(() => expect(outbox.list()).toEqual([]));
+    expect(next.getSnapshot().reviews).toBeUndefined();
+    expect((await model.loadContact(NEW)).data).toMatchObject({
+      jobTitle: mine ? "Writer" : "Editor",
+      organization: "Orchard",
+    });
+  });
+  it("does not apply an old choice to a newer edit of the draft", async () => {
+    const { controller, draft, outbox, model } = await interruptedScan(NEW, true);
+    controller.setOnline(false);
+    await controller.create({ ...draft, jobTitle: "Writer" }, NEW);
+    controller.setOnline(true);
+    await vi.waitFor(() => expect(controller.getSnapshot().reviews).toHaveLength(1));
+    const review = controller.getSnapshot().reviews?.[0];
+    if (!review) throw new Error("Missing review");
+    outbox.queueUpdate(NEW, { jobTitle: "Author" }, draft);
+    await controller.resolveRetry(review, true);
+    expect(controller.getSnapshot().reviews?.[0]?.mine.jobTitle).toBe("Author");
+    expect((await model.loadContact(NEW)).data.jobTitle).toBe("Editor");
+  });
+  it("keeps a retry if the other device edits the field just as the queue writes", async () => {
+    const { controller, draft, model, outbox } = await interruptedScan(PEOPLE, true);
+    controller.setOnline(false);
+    await controller.create({ ...draft, organization: "Orchard" }, NEW);
+    const load = controller.model.loadContact.bind(controller.model);
+    let changed = false;
+    vi.spyOn(controller.model, "loadContact").mockImplementation(async (url) => {
+      const person = await load(url);
+      if (person.url === NEW && !changed) {
+        changed = true;
+        await model.updateContact(await model.loadAddressBook(), person, {
+          ...person.data,
+          organization: "Meadow",
+        });
+      }
+      return person;
+    });
+    controller.setOnline(true);
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().reviews?.[0]).toMatchObject({
+        fields: ["organization"],
+        mine: { organization: "Orchard" },
+        current: { organization: "Meadow" },
+      }),
+    );
+    expect(outbox.list()).toHaveLength(1);
+    expect((await model.loadContact(NEW)).data.organization).toBe("Meadow");
   });
   const stopIndex = (url: string, method: string) =>
     url === PEOPLE && method === "PUT" ? refuse(503) : undefined;

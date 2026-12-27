@@ -203,7 +203,9 @@ export function alreadyKnown(
   const phones = new Set(data.phones?.map(number));
   phones.delete(undefined);
   return people.filter(
-    (known) => sameEmail.has(known.data) || (!!data.webId && known.data.webId === data.webId) ||
+    (known) =>
+      sameEmail.has(known.data) ||
+      (!!data.webId && known.data.webId === data.webId) ||
       (phones.size > 0 && known.data.phones?.some((phone) => phones.has(number(phone)))),
   );
 }

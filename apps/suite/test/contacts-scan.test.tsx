@@ -13,7 +13,9 @@ const env = vi.hoisted(() => ({
   read: vi.fn(),
   open: vi.fn(),
   create: vi.fn(async (_data: unknown, url: string) => `${url}#this`),
-  createLabel: vi.fn(async (name: string) => `https://pod.example/contacts/groups/${name}.ttl#this`),
+  createLabel: vi.fn(
+    async (name: string) => `https://pod.example/contacts/groups/${name}.ttl#this`,
+  ),
   setLabel: vi.fn(),
   savePhoto: vi.fn(async (_blob: Blob) => "https://pod.example/contacts/photos/stored.png"),
 }));
@@ -146,7 +148,10 @@ it.each([false, true])("fills in a new contact from a photo (wide: %s)", async (
   env.read.mockResolvedValue(holds("MECARD:N:Fern,Ada;EMAIL:ada@example.org;;"));
   await choose();
   await handedOver();
-  expect(scanned(session, scanId())?.data).toMatchObject({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
+  expect(scanned(session, scanId())?.data).toMatchObject({
+    name: "Ada Fern",
+    emails: ["mailto:ada@example.org"],
+  });
   expect(env.replace).toHaveBeenCalledTimes(1);
   expect(toast).not.toHaveBeenCalled();
 });
@@ -156,13 +161,23 @@ it("closes to the contacts from the panel", async () => {
   await click(button("Close"));
   expect(env.replace).toHaveBeenCalledWith("/contacts");
 });
-const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const pixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 async function scanCard(photo: string) {
   await show();
-  env.read.mockResolvedValue(holds([
-    "BEGIN:VCARD", "VERSION:3.0", "FN:Ada", "CATEGORIES:family,School,school,Starred",
-    `PHOTO;ENCODING=b;TYPE=PNG:${photo}`, "END:VCARD", "",
-  ].join("\r\n")));
+  env.read.mockResolvedValue(
+    holds(
+      [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        "FN:Ada",
+        "CATEGORIES:family,School,school,Starred",
+        `PHOTO;ENCODING=b;TYPE=PNG:${photo}`,
+        "END:VCARD",
+        "",
+      ].join("\r\n"),
+    ),
+  );
   await choose();
   await handedOver();
   await view.render(<ContactEditor />);
@@ -171,7 +186,8 @@ const ticks = () => [...view.host.querySelectorAll<HTMLInputElement>(".con-label
 it("brings a photo, an existing label and a new label through the scanner and Save", async () => {
   await scanCard(pixel);
   expect(ticks().map((input) => [input.labels?.[0]?.textContent, input.checked])).toEqual([
-    ["Family", true], ["School", true],
+    ["Family", true],
+    ["School", true],
   ]);
   expect(view.host.textContent).toContain("Starred");
   expect(button("Remove photo")).toBeDefined();
@@ -182,12 +198,16 @@ it("brings a photo, an existing label and a new label through the scanner and Sa
   expect(env.createLabel).toHaveBeenCalledExactlyOnceWith("School");
   const id = `${env.create.mock.calls[0]?.[1]}#this`;
   expect(env.setLabel.mock.calls).toEqual([
-    [id, `${BOOK}groups/family.ttl#this`, true], [id, `${BOOK}groups/School.ttl#this`, true],
+    [id, `${BOOK}groups/family.ttl#this`, true],
+    [id, `${BOOK}groups/School.ttl#this`, true],
   ]);
   const picture = env.savePhoto.mock.calls[0]?.[0] as Blob;
   expect(picture.type).toBe("image/png");
   expect(Buffer.from(await picture.arrayBuffer()).toString("base64")).toBe(pixel);
-  expect(env.create.mock.calls[0]?.[0]).toMatchObject({ name: "Ada", photo: `${BOOK}photos/stored.png` });
+  expect(env.create.mock.calls[0]?.[0]).toMatchObject({
+    name: "Ada",
+    photo: `${BOOK}photos/stored.png`,
+  });
 });
 it("lets someone leave out the suggested photo and labels before saving", async () => {
   await scanCard(pixel);

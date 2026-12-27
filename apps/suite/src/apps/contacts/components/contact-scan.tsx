@@ -61,10 +61,9 @@ export function ContactScan() {
   const [busy, setBusy] = useState<"camera" | "photo">();
   const [problem, setProblem] = useState("");
   const [person, setPerson] = useState<ScannedDraft & { more: number }>();
-  const [country] = useState(() => phoneRegion(
-    homeCountry(navigator.language),
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-  ));
+  const [country] = useState(() =>
+    phoneRegion(homeCountry(navigator.language), Intl.DateTimeFormat().resolvedOptions().timeZone),
+  );
   const region = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => {

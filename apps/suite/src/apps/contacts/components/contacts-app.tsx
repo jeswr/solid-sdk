@@ -334,6 +334,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const detail = ref ? (
     <ContactDetail contactRef={ref} onClose={close} onDeleted={leave} />
   ) : undefined;
+  const awaitingChoice = state.reviews !== undefined && state.reviews.length === state.queued;
   const filter = (text: string) => {
     setTyped(text);
     forget();
@@ -403,13 +404,15 @@ function ContactsChrome({ children }: { children: ReactNode }) {
                 : `${state.queued} changes wait on this device`}
               {state.queuedOffline
                 ? " and will be saved when you're back online."
-                : state.saving
-                  ? state.queued === 1
-                    ? " and is being saved."
-                    : " and are being saved."
-                  : ": your contacts couldn't be saved yet."}
+                : awaitingChoice
+                  ? " for review."
+                  : state.saving
+                    ? state.queued === 1
+                      ? " and is being saved."
+                      : " and are being saved."
+                    : ": your contacts couldn't be saved yet."}
             </p>
-            {!state.queuedOffline && !state.saving && (
+            {!state.queuedOffline && !state.saving && !awaitingChoice && (
               <Button variant="outline" size="sm" onClick={() => void state.retry()}>
                 Try again
               </Button>

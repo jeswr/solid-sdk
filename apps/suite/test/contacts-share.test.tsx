@@ -268,7 +268,10 @@ describe("the share dialog", () => {
     const field = box("Name to share");
     const name = async (value: string) => {
       await act(async () => {
-        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(
+          field,
+          value,
+        );
         field.dispatchEvent(new Event("input", { bubbles: true }));
       });
     };
@@ -396,7 +399,10 @@ describe("the share dialog", () => {
     data: { ...zoe, webId: env.session.webId },
   } as Snapshot<ContactData>;
 
-  it.each([false, true])("waits for a choice between my cards, even after reordering (%s)", async (reverse) => {
+  it.each([
+    false,
+    true,
+  ])("waits for a choice between my cards, even after reordering (%s)", async (reverse) => {
     const card = (kind: string) => ({
       ...own,
       url: `https://pod.example/${kind}.ttl`,

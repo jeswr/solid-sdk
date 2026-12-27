@@ -22,11 +22,20 @@ const vcard = (version: string, ...lines: string[]) =>
 
 describe("a contact card in a code", () => {
   it("keeps the first person's embedded photo and labels with their details", () => {
-    const photo = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    const first = vcard("3.0", "FN:Ada", "CATEGORIES:Family,School", `PHOTO;ENCODING=b;TYPE=PNG:${photo}`);
+    const photo =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const first = vcard(
+      "3.0",
+      "FN:Ada",
+      "CATEGORIES:Family,School",
+      `PHOTO;ENCODING=b;TYPE=PNG:${photo}`,
+    );
     const next = vcard("3.0", "FN:Ben", "CATEGORIES:Other");
     expect(person([first, next].join("\r\n"))).toMatchObject({
-      data: { name: "Ada" }, labels: ["Family", "School"], photo, more: 1,
+      data: { name: "Ada" },
+      labels: ["Family", "School"],
+      photo,
+      more: 1,
     });
   });
   it.each([
@@ -222,10 +231,19 @@ it.each([
 });
 
 it("distinguishes extensions, uses the chosen country and ignores unreadable numbers", () => {
-  const people = ["tel:02079460958", "tel:+442079460958;ext=12", "tel:02079460958;ext=14", "tel:bad"]
-    .map((phone) => ({ url: phone, data: { name: "Reception", phones: [phone] } }) as Snapshot<ContactData>);
+  const people = [
+    "tel:02079460958",
+    "tel:+442079460958;ext=12",
+    "tel:02079460958;ext=14",
+    "tel:bad",
+  ].map(
+    (phone) =>
+      ({ url: phone, data: { name: "Reception", phones: [phone] } }) as Snapshot<ContactData>,
+  );
   const data = { name: "", phones: ["tel:+44 20 7946 0958 ext. 14", "tel:not-a-phone"] };
   expect(alreadyKnown(data, people, "GB")).toEqual([people[2]]);
   expect(alreadyKnown(data, people, "US")).toEqual([]);
-  expect(alreadyKnown({ name: "", phones: ["tel:02079460958"] }, people, "GB")).toEqual([people[0]]);
+  expect(alreadyKnown({ name: "", phones: ["tel:02079460958"] }, people, "GB")).toEqual([
+    people[0],
+  ]);
 });

@@ -41,9 +41,12 @@ test("a picture of someone's code fills in a new contact", async ({ page }) => {
 
 test("a scanned photo and labels can be checked before saving", async ({ page }) => {
   await openScan(page);
-  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  await choose(page, vcard("FN:Wren Scanwell", "CATEGORIES:Family,Scan club",
-    `PHOTO;ENCODING=b;TYPE=PNG:${pixel}`));
+  const pixel =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await choose(
+    page,
+    vcard("FN:Wren Scanwell", "CATEGORIES:Family,Scan club", `PHOTO;ENCODING=b;TYPE=PNG:${pixel}`),
+  );
   await expect(page).toHaveURL(scanUrl);
   await expect(box(page, "Full name")).toHaveValue("Wren Scanwell");
   await expect(page.locator(".con-photo img")).toHaveAttribute("src", /^blob:/);
