@@ -98,6 +98,10 @@ export function propertyCount(dataset: DatasetCore, subject: string, predicate: 
     if (canonicalize(q.predicate.value) === predicate) count++;
   return count;
 }
+/** Whether any subject in this document still points at the resource. */
+export function hasReferences(dataset: DatasetCore, id: string): boolean {
+  return dataset.match(null, null, DataFactory.namedNode(id)).size > 0;
+}
 export function singleRef(dataset: DatasetCore, id: string, predicate: string): string | undefined {
   return propertyCount(dataset, id, predicate) === 1
     ? readRefs(dataset, id, predicate)[0]

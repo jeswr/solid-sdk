@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -27,6 +28,7 @@ import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
+import { trackKeyboard } from "@/shell/phone/keyboard";
 import type { LocalSearchItem } from "@/shell/search/local-source";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { type ChatClient, classifyChatError, type Room, roomTitle } from "../lib/client";
@@ -305,6 +307,15 @@ function Chrome({ children }: { children: ReactNode }) {
   );
 }
 export function ChatApp({ children }: { children: ReactNode }) {
+  // The native shell already tracks the keyboard. Touch browsers need the same inset
+  // for the message box and for the actions in the poll dialog.
+  useEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+      window.matchMedia("(pointer: coarse)").matches
+    )
+      return trackKeyboard();
+  }, []);
   return (
     <AppSession name="Chat" className="chat-state" retry>
       {(session) => (

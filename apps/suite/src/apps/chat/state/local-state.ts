@@ -245,13 +245,14 @@ export class ChatLocalState {
   };
   /** Only the storage operation takes the lock. Typing and sending never hold it over a request. */
   private async withPollLock(key: string, update: () => void): Promise<void> {
-    if (typeof navigator !== "undefined" && navigator.locks) {
-      try {
-        await navigator.locks.request(keyFor("draft", this.webId, key), update);
+    try {
+      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      if (locks) {
+        await locks.request(keyFor("draft", this.webId, key), update);
         return;
-      } catch {
-        // Some browsers expose Web Locks but deny their use in private windows.
       }
+    } catch {
+      // Private windows can deny access to the lock manager or to the lock itself.
     }
     update();
   }

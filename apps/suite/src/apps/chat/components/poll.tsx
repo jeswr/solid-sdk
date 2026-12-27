@@ -52,29 +52,33 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
   const actions = useChatActions();
   const { webId } = session;
   const closed = message.poll?.closed !== undefined;
-  const [pending, setPending] = useState<readonly string[]>();
-  const confirmed = useRef<readonly string[]>(undefined);
+  const [choice, setChoice] = useState<{
+    answers: readonly string[];
+    status: "pending" | "timed-out" | "confirmed";
+  }>();
   const next = useRef<readonly string[]>(undefined);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    const expected = pending ?? confirmed.current;
-    if (!expected || saving) return;
+    if (!choice || saving) return;
     const saved = message.votes?.find(({ voter }) => voter === webId)?.answers ?? [];
-    const counted = same(saved, expected);
-    if (closed || counted || !pending) {
+    const counted = same(saved, choice.answers);
+    if (closed) {
+      if (!counted) toast.error(CLOSED_BEFORE_CHANGE);
+      setChoice(undefined);
+    } else if (counted) {
       // Our write can appear in the open poll before the author publishes an older count.
-      // Remember it until close, unless another device changes our vote while still open.
-      confirmed.current = !closed && counted ? expected : undefined;
-      if (closed && !counted) toast.error(CLOSED_BEFORE_CHANGE);
-      if (pending) setPending(undefined);
-      return;
+      if (choice.status !== "confirmed") setChoice({ ...choice, status: "confirmed" });
+    } else if (choice.status === "confirmed") {
+      // Another device has since changed the vote in the open poll.
+      setChoice(undefined);
+    } else if (choice.status === "pending") {
+      // A slow refresh ends the temporary tick. We still need the choice at close.
+      const timer = setTimeout(() => setChoice({ ...choice, status: "timed-out" }), SETTLES_MS);
+      return () => clearTimeout(timer);
     }
-    const timer = setTimeout(() => setPending(undefined), SETTLES_MS);
-    return () => clearTimeout(timer);
-  }, [message.votes, webId, pending, saving, closed]);
+  }, [message.votes, webId, choice, saving, closed]);
   const choose = async (answers: readonly string[]) => {
-    confirmed.current = undefined;
-    setPending(answers);
+    setChoice({ answers, status: "pending" });
     next.current = answers;
     if (saving) return;
     setSaving(true);
@@ -90,7 +94,7 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
           // A later tap is a complete choice in its own right, even if this write failed.
           if (next.current && !forbidden && !ended) continue;
           next.current = undefined;
-          setPending(undefined);
+          setChoice(undefined);
           toast.error(
             forbidden
               ? "You don't have access"
@@ -107,7 +111,7 @@ function useOwnVote(url: string, message: Message, refreshThread?: () => void) {
   };
   const votes = message.votes ?? [];
   const saved = votes.find(({ voter }) => voter === webId)?.answers ?? [];
-  const own = closed ? saved : (pending ?? saved);
+  const own = !closed && choice?.status === "pending" ? choice.answers : saved;
   const others = votes.filter(({ voter }) => voter !== session.webId);
   const all: PollVote[] = own.length
     ? [...others, { voter: session.webId, answers: own }]
@@ -187,7 +191,7 @@ export function PollCard({
                 <span className="chat-poll-mark" aria-hidden="true">
                   {chosen && <Check size={12} strokeWidth={3} />}
                 </span>
-                <span className="chat-poll-text">{text}</span>
+                <span className="chat-poll-text">{text}</span>{" "}
                 <span className="chat-poll-count">{count}</span>
                 <span className="chat-poll-bar" aria-hidden="true">
                   <span style={{ width: `${all.length ? (100 * count) / all.length : 0}%` }} />

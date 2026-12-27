@@ -60,6 +60,8 @@ test("a colon and the start of a name suggest emoji, chosen without leaving the 
   await expect(list).toBeInViewport({ ratio: 1 });
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await composer.press("ArrowDown");
+  await expect(marked).toContainText(":smirk:");
+  await composer.press("ArrowDown");
   await expect(marked).toContainText(":smiley:");
   await composer.press("Enter");
   await expect(list).toBeHidden();

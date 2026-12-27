@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
 import { expect, it } from "vitest";
 import {
@@ -474,4 +475,17 @@ it("never empties an unrelated or ambiguous collection linked from a question", 
     expect(readRefs(gone, collection, `${NS.AS}items`)).toEqual([bob]);
     expect(node(gone, collection).types.has(`${NS.AS}Collection`)).toBe(true);
   }
+});
+
+it("keeps a closed poll's collection when another message also uses it", () => {
+  const data = closePoll(vote(asked(), "first", [answer(1)]), message, alice, later(1));
+  const shared = `${answer(1)}/likes`;
+  const other = messageSubject(room, at, "m2");
+  node(data, other).setIri(`${NS.AS}likes`, shared);
+  const gone = tombstoneMessage(data, message, alice, later(2));
+  expect(readRefs(gone, answer(1), `${NS.AS}likes`)).toEqual([]);
+  expect(readRefs(gone, other, `${NS.AS}likes`)).toEqual([shared]);
+  expect(readRefs(gone, shared, `${NS.AS}items`)).toEqual([`${day}#vote-first`]);
+  expect(node(gone, shared).types.has(`${NS.AS}Collection`)).toBe(true);
+  expect(node(gone, `${answer(2)}/likes`).types.size).toBe(0);
 });

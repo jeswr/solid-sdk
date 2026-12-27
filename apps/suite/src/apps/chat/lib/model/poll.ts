@@ -7,6 +7,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, type Store } from "n3";
 import {
   ChatNode,
+  hasReferences,
   NS,
   propertyCount,
   RDF_TYPE,
@@ -192,6 +193,8 @@ export function removePoll(dataset: Store, id: string): void {
       node.setText(`${NS.AS}name`, undefined);
       if (results && singleRef(dataset, likes, RDF_TYPE) === `${NS.AS}Collection`) {
         node.refs(`${NS.AS}likes`).delete(likes);
+        // Another message can use this collection too, even at the expected address.
+        if (hasReferences(dataset, likes)) continue;
         const collection = new ChatNode(likes, dataset, DataFactory);
         collection.types.delete(`${NS.AS}Collection`);
         collection.refs(`${NS.AS}items`).clear();

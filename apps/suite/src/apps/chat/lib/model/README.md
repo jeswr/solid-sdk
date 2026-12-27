@@ -114,8 +114,8 @@ A poll is an ordinary message whose text carries the question and the answers, s
 copies, quotes, forwarding and any other chat app show that text. Beside it the message is an
 `as:Question` with its question as `as:name`, and its answers under `as:oneOf` (choose one) or
 `as:anyOf` (choose several). Each answer is `<message>-answer-<n>`, with its words as `as:name` and
-no type; `<n>` gives the order. A poll has 2 to 10 different answers. One that breaks these rules
-shows as its text.
+no type; `<n>` gives the order. A poll has 2 to 10 different answers. Chat shows the message text
+if the poll breaks these rules or if another editor changed the text without updating the poll.
 
 A vote is an `as:Like` whose `as:object` values are all the answers a person chose. It has no
 `as:content`, so it is distinct from a reaction. Chat appends it to the voter's own member folder
@@ -137,7 +137,8 @@ rules protect each person's folder from other members. They do not prevent the p
 from changing files, a poll author from omitting votes by editing the collections outside Chat,
 or a voter from deleting their own record. A missing or changed choice no longer counts.
 
-Chat disallows editing a poll. Deleting it removes the question, answers and result collections.
+Chat disallows editing a poll. Deleting it removes the question, answers and the poll's own result
+collections. Chat leaves a collection intact if another subject in the document still refers to it.
 The votes stay with the voters and count nowhere. A forwarded poll is its text alone.
 
 ## Starred messages
