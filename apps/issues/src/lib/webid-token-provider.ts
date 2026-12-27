@@ -24,6 +24,7 @@ import type { GetCodeCallback } from "@solid/reactive-authentication";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { isWithinPodRoot } from "@jeswr/pod-access";
 import { resolveIssuers, validateWebId } from "./login-ux";
+import { isOwnSubscription } from "./own-subscription";
 import { isPeerNotification } from "./peer-notification";
 
 /**
@@ -379,7 +380,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   readonly #getWebId: GetWebIdCallback;
   readonly #getStorage?: () => string | null;
   #sharedTracker?: { storage: string; document: string; collections: string[] };
-  readonly #notices = new WeakMap<Request, { storage: string; actor: string }>();
+  readonly #confirmed = new WeakMap<Request, { storage: string; actor: string }>();
   #account?: string;
   readonly #clientId?: string;
   readonly #chooseIssuer?: ChooseIssuerCallback;
@@ -518,7 +519,7 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     const storage = this.#getStorage?.();
     if (!storage || !this.#canSign(new URL(request.url))) return;
     if (isWithinPodRoot(storage, request.url, { allowRoot: true })) return storage;
-    const notice = this.#notices.get(request);
+    const notice = this.#confirmed.get(request);
     if (notice?.storage === storage && notice.actor === this.#account) return storage;
     const shared = this.#sharedTracker;
     if (
@@ -533,10 +534,15 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     if (this.#storageFor(request) !== undefined) return true;
     const actor = this.#account;
     const storage = this.#getStorage?.();
-    if (!actor || !storage || !(await isPeerNotification(request, actor, storage))) return false;
+    if (!actor || !storage) return false;
+    if (
+      !(await isOwnSubscription(request, storage)) &&
+      !(await isPeerNotification(request, actor, storage))
+    )
+      return false;
     // The provider receives this same Request in upgrade. A second request,
     // even one for the exact same address, must be checked from scratch.
-    this.#notices.set(request, { storage, actor });
+    this.#confirmed.set(request, { storage, actor });
     return this.#storageFor(request) !== undefined;
   }
 

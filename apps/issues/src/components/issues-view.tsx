@@ -599,7 +599,7 @@ export function IssuesView() {
   useEffect(() => {
     let live = true;
     void loadActivityLog(commentsUrl ?? "").then((log) => {
-      if (live) setActivity(commentsUrl ? log : []);
+      if (live) setActivity((shown) => (log.length > 0 || shown.length > 0 ? log : shown));
     });
     return () => {
       live = false;

@@ -462,6 +462,48 @@ describe("the selected account and storage", () => {
     expect(await provider.matches(send(inbox))).toBe(false);
   });
 
+  it("asks its own server for live updates, only about the selected storage", async () => {
+    const { provider } = client(() => pod);
+    const endpoint = `${POD_ROOT}.notifications/WebSocketChannel2023/`;
+    const type = "http://www.w3.org/ns/solid/notifications#WebSocketChannel2023";
+    const ask = (body: unknown, url = endpoint, contentType = "application/ld+json") =>
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+    const good = { type, topic: `${pod}tracker/issues/` };
+    expect(await provider.matches(ask(good))).toBe(false);
+    await provider.upgrade(new Request(pod));
+    const request = ask(good);
+    expect(await provider.matches(request)).toBe(true);
+    const signed = await provider.upgrade(request);
+    expect(signed.redirect).toBe("error");
+    expect(await signed.json()).toEqual(good);
+    expect(await provider.matches(ask({ ...good, type: "WebSocketChannel2023" }))).toBe(true);
+    for (const wrong of [
+      ask({ ...good, topic: `${POD_ROOT}bob/` }),
+      ask({ ...good, topic: [good.topic] }),
+      ask({ ...good, topic: "not an address" }),
+      ask({ ...good, sendTo: "https://other.example/" }),
+      ask({ ...good, type: type.replace("WebSocket", "Webhook") }),
+      ask({ topic: good.topic }),
+      ask({ ...good, padding: "x".repeat(20_000) }),
+      ask("null"),
+      ask("not JSON"),
+      ask(good, endpoint, "text/turtle"),
+      ask(good, `${endpoint}one`),
+      ask(good, `${endpoint}?to=other`),
+      ask(good, `${POD_ROOT}.notifications/WebhookChannel2023/`),
+      ask(good, "https://other.example/.notifications/WebSocketChannel2023/"),
+      new Request(ask(good), { credentials: "omit" }),
+      new Request(endpoint),
+    ]) {
+      expect(await provider.matches(wrong)).toBe(false);
+      await expect(provider.upgrade(wrong)).rejects.toThrow();
+    }
+  });
+
   it("checks again when the chosen storage changes during sign-in", async () => {
     let root = pod;
     const { provider, saved } = client(
