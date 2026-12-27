@@ -972,15 +972,12 @@ export function createTripsState(
         ...snapshot,
         trips: snapshot.trips.map((entry) => (is(entry, tripId) ? without(entry) : entry)),
       }),
-      again: async (snapshot) => {
-        unchanged();
-        return operation.persist(snapshot);
-      },
       persist: async (snapshot) => {
         const before = snapshot.trips.find((entry) => entry.id === actual(tripId));
         if (!before) throw missing(tripId, "Trip no longer exists");
         deletion.before = snapshot;
         if (deletion.undone) return snapshot;
+        unchanged();
         const saved = await store.saveTrip(without(before));
         const { free: doomed, unsure } = await unused(
           ownedOnlyBy(
@@ -1138,20 +1135,18 @@ export function createTripsState(
           ...snapshot,
           trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
-        again: async (snapshot) => {
-          const now = snapshot.trips.find((trip) => trip.id === actual(id));
-          if (!now) return snapshot;
-          unchanged();
-          // A booking added since would go too, and the person hasn't seen it.
-          const seen = new Set(shown?.reservations.map(actual));
-          if (now.reservations.some((item) => !seen.has(item))) throw new ChangedSinceOpenedError();
-          return operation.persist(snapshot);
-        },
+        again: async (snapshot) =>
+          snapshot.trips.some((trip) => is(trip, id)) ? operation.persist(snapshot) : snapshot,
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
           if (!trip) throw missing(id, "Trip no longer exists");
           deletion.before = snapshot;
           if (deletion.undone) return snapshot;
+          // The first request can wait behind a refresh just as a retry can.
+          unchanged();
+          const seen = new Set(shown?.reservations.map(actual));
+          if (trip.reservations.some((item) => !seen.has(item)))
+            throw new ChangedSinceOpenedError();
           await store.deleteTrip(trip);
           noteReaders(deletion, [trip.id]);
           // A trip's links alone don't say who put a booking on it. Editors may already

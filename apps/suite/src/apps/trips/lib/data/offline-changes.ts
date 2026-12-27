@@ -209,8 +209,13 @@ export function standing(op: Operation, base: Records, latest: Records) {
     case "delete trip": {
       if (!trip) return "done";
       const was = op.trip;
-      const seen = new Set(byId(base.trips, op.id)?.reservations);
-      return !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
+      const seen = new Set(was.reservations);
+      // Inline bookings disappear with the trip. Their IDs survive an editor's changes.
+      const changed = trip.inline?.some((item) => {
+        const original = byId(was.inline ?? base.reservations, item.id);
+        return !original || !sameBooking(original, item);
+      });
+      return changed || !samePlan(was, trip) || trip.reservations.some((id) => !seen.has(id))
         ? "both"
         : "ready";
     }
