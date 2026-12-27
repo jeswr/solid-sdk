@@ -1,13 +1,14 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { PresenceRoom, type PresenceRoomOptions, Y_PROTOCOL_V1 } from "@jeswr/y-solid/presence";
 import type { PodSession } from "@/lib/session/pod-session";
+import { accountChannel, accountScope, accountSocket } from "./account";
 import type { Services } from "./services";
 
 export type Awareness = PresenceRoom["awareness"];
 
 /** For apps with their own persistence. No content flows through this room. */
 export function openPresence(
-  session: Pick<PodSession, "webId" | "mode" | "storageUrl">,
+  session: Pick<PodSession, "webId" | "mode" | "storageUrl" | "active">,
   container: string,
   options: Pick<PresenceRoomOptions, "channel" | "webSocket"> & {
     services?: Services;
@@ -15,16 +16,25 @@ export function openPresence(
   } = {},
 ): PresenceRoom {
   const { services, instance, ...transport } = options;
+  let room: PresenceRoom;
+  const active =
+    session.active || services?.active
+      ? () => session.active?.() !== false && services?.active?.() !== false
+      : undefined;
+  const open = accountScope(active, () => room.destroy());
   const feature = services?.storage.features.realtimeCollab;
   if (services?.mode !== "log" && services?.fetch && feature?.state === "available") {
     const { endpoint, protocols, roomTemplate } = feature.detail;
     if (endpoint && protocols.includes(Y_PROTOCOL_V1)) {
-      return new PresenceRoom({
+      const socket = active && accountSocket(open, transport.webSocket);
+      room = new PresenceRoom({
         ...transport,
+        ...(socket && { webSocket: socket }),
         channel: false,
         container,
         relay: { endpoint, fetch: services.fetch, ...(roomTemplate && { roomTemplate }) },
       });
+      return room;
     }
   }
   // Keep a browser's accounts, storage roots and replacements of the same resource separate.
@@ -35,7 +45,12 @@ export function openPresence(
     container,
     instance,
   ]);
-  return new PresenceRoom({ ...transport, container: key });
+  room = new PresenceRoom({
+    ...transport,
+    ...(active && { channel: accountChannel(open, transport.channel) }),
+    container: key,
+  });
+  return room;
 }
 
 /** A self-reported label, never evidence of identity or permission. Never fetch this address. */

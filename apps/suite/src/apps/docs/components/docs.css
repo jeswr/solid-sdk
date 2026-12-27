@@ -738,12 +738,13 @@
   min-height: max(36px, var(--control-h));
 }
 .docs-page-wrap {
+  --docs-page-surround: var(--surface-2);
   container: docs-canvas / inline-size;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   padding: 20px 24px 120px;
-  background: var(--surface-2);
+  background: var(--docs-page-surround);
 }
 .docs-page-scale {
   position: relative;
@@ -940,7 +941,7 @@
 /* AUTHORED-BY Claude Opus 5.6 */
 /* The character itself stays for the caret and the clipboard; its number is drawn over it. */
 .docs-removed-footnote[data-slot] {
-  max-height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   gap: 14px;
 }
@@ -1016,21 +1017,29 @@
     background: var(--primary-soft);
   }
 }
-.docs-footnote-number {
+.docs-page .docs-footnote-number {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  min-height: 24px;
   align-self: flex-start;
   min-width: 24px;
   height: 24px;
   padding: 0 4px;
   border-radius: var(--radius-sm);
   font-size: 11px;
-  line-height: 24px;
+  line-height: 1.25;
   text-align: right;
   color: var(--primary);
   cursor: pointer;
 }
-.docs-footnote-number:hover {
+.docs-page .docs-footnote-number:is(:hover, :focus-visible) {
   text-decoration: underline;
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
 }
 .docs-footnote-text {
   position: relative;
@@ -1076,20 +1085,20 @@
     translate: -50% -50%;
     content: "";
   }
-  .docs-footnote-number {
+  .docs-page .docs-footnote-number {
     min-width: 44px;
-    height: 44px;
-    margin-block: -8px;
-    line-height: 44px;
+    min-height: 44px;
+    margin-block: -10px;
+    justify-content: center;
     text-align: center;
   }
   .docs-footnotes li {
-    padding-block: 8px;
+    padding-block: 10px;
   }
 }
 @media print {
   .docs-footnote-mark::before,
-  .docs-footnote-number {
+  .docs-page .docs-footnote-number {
     color: inherit;
     -webkit-text-fill-color: currentcolor;
   }
@@ -1257,6 +1266,18 @@
   max-width: 100%;
   height: auto;
 }
+/* Until the private bytes are available the image has no src. Keep its alt
+   text accessible without showing the browser's broken image icon. */
+@media screen {
+  .docs-image:has(.docs-private-image[aria-busy="true"]) {
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+  }
+  .docs-private-image[aria-busy="true"] {
+    min-height: 72px;
+    opacity: 0;
+  }
+}
 .docs-page p.is-editor-empty:first-child::before {
   color: var(--foreground-muted);
   content: attr(data-placeholder);
@@ -1345,8 +1366,52 @@
   color: var(--foreground-muted);
 }
 .docs-page-setup-dialog[data-slot] {
-  max-height: calc(100dvh - 24px);
+  width: min(660px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px - var(--keyboard-inset, 0px));
+  padding: 20px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  overflow: hidden;
+}
+.docs-page-setup-dialog [data-slot="dialog-title"] {
+  margin: 0;
+  padding-inline-end: 28px;
+}
+.docs-page-setup {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.docs-page-setup-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 204px;
+  align-items: start;
+  gap: 20px;
+  min-height: 0;
+  padding: 4px;
+  margin: -4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+}
+.docs-page-setup-fields {
+  min-width: 0;
+  gap: 10px;
+}
+.docs-page-setup-fields > label:not(.docs-checkbox) {
+  margin-bottom: -6px;
+}
+.docs-page-setup [data-slot="dialog-footer"] {
+  position: static;
+  background: transparent;
+  padding-block-end: 0;
+  flex-direction: row;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-block-start: 12px;
 }
 .docs-page-setup-row {
   display: flex;
@@ -1401,7 +1466,7 @@
 }
 .docs-page-setup-margins {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
 }
 .docs-page-setup-margins label {
@@ -1414,9 +1479,42 @@
 }
 /* A small sheet of paper that shows where the words and numbers go. */
 .docs-page-setup-preview {
+  --docs-page-preview: 180px;
   display: grid;
   place-items: center;
-  height: 188px;
+  position: sticky;
+  top: 0;
+  order: 1;
+  height: calc(var(--docs-page-preview) + 24px);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+@media (max-width: 639px) {
+  .docs-page-setup-dialog[data-slot] {
+    padding: 16px;
+    gap: 10px;
+  }
+  .docs-page-setup-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .docs-page-setup-preview {
+    --docs-page-preview: 124px;
+    position: static;
+    order: 0;
+  }
+}
+@media (max-height: 460px) {
+  .docs-page-setup-dialog[data-slot] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .docs-page-setup-dialog [data-slot="dialog-description"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .docs-page-setup-preview > div {
   container-type: size;
@@ -1457,6 +1555,19 @@
 .docs-form-note {
   color: var(--foreground-muted);
   font-size: 13px;
+}
+.docs-image-details[data-slot] {
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.docs-image-details .docs-form {
+  gap: 8px;
+}
+.docs-image-details button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .docs-picture-question {
   width: 300px;
@@ -1820,8 +1931,14 @@
     padding: 0;
     background: none;
   }
+  .docs-toolbar .docs-footnote-back[data-slot] {
+    padding-inline: 0;
+  }
+  .docs-footnote-back > :is(span, kbd) {
+    display: none;
+  }
   .docs-toolbar .docs-style-select[data-slot] {
-    width: 78px;
+    width: 88px;
     padding-inline: 4px;
   }
   .docs-toolbar .docs-mode-select[data-slot] {
@@ -2049,7 +2166,7 @@
     padding: var(--docs-sheet-top) var(--docs-sheet-right) var(--docs-sheet-bottom)
       var(--docs-sheet-left);
     border: 0;
-    background: none;
+    background: var(--surface);
     box-shadow: none;
   }
   .docs-page-scale[data-paper] .tiptap {
@@ -2083,6 +2200,8 @@
     row-gap: calc(var(--docs-sheet-bottom) + var(--docs-sheet-gap) + var(--docs-sheet-top));
   }
   .docs-page-scale[data-pages] .docs-sheets {
+    /* Leave the gaps the colour of the surround when the paper is light on a dark screen. */
+    background: var(--docs-page-surround);
     display: block;
     position: absolute;
     inset: 0;
@@ -2133,19 +2252,12 @@
     bottom: 0;
     height: var(--docs-sheet-bottom);
   }
-  /* What print does, so that the breaks agree. */
+  /* Keep the label in flow so the separator has a visible selection
+     outline. Only print collapses the label. */
   .docs-page-scale[data-pages] .docs-page-break {
-    position: relative;
-    height: 0;
-    margin-top: 0;
+    margin-block: 0;
+    justify-content: flex-end;
     break-after: column;
-  }
-  .docs-page-scale[data-pages] .docs-page-break::before {
-    position: absolute;
-    right: 0;
-    top: 0;
-    font-size: 11px;
-    opacity: 0.7;
   }
   .docs-page-scale[data-pages] .docs-page-break::after {
     display: none;
@@ -2189,7 +2301,6 @@
 }
 .docs-page-count {
   position: sticky;
-  bottom: 12px;
   z-index: 5;
   display: flex;
   justify-content: flex-end;
@@ -2544,6 +2655,7 @@
   margin-inline: -1px;
   border-left: 2px solid var(--docs-person);
   pointer-events: none;
+  user-select: none;
 }
 .docs-remote-cursor > span {
   position: absolute;

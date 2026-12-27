@@ -30,17 +30,27 @@ export function startInFolder(session: PodSession, draft: string, folder: string
   }, lifetime);
 }
 
+/** Opening the editor can be interrupted or restarted while it opens the
+ * device copy. Keep the choice until an opener has durably recorded it. */
+export function pendingStartFolder(session: PodSession, draft: string) {
+  return readStartFolder(session, draft, false);
+}
+
 export function takeStartFolder(session: PodSession, draft: string) {
+  return readStartFolder(session, draft, true);
+}
+
+function readStartFolder(session: PodSession, draft: string, consume: boolean) {
   const key = keyOf(session, draft);
   const previous = fallback.get(session);
   let choice: string | null;
   if (previous?.key === key) {
-    fallback.delete(session);
+    if (consume) fallback.delete(session);
     choice = previous.choice;
   } else {
     try {
       choice = localStorage.getItem(key);
-      if (choice) localStorage.removeItem(key);
+      if (consume && choice) localStorage.removeItem(key);
     } catch {
       return;
     }

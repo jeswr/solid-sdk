@@ -9,8 +9,17 @@ import {
   DialogTitle,
   Input,
 } from "@jeswr/suite-ui";
-import { useCallback, useId, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { Doc } from "yjs";
+import { trackKeyboard } from "@/shell/phone/keyboard";
 import {
   MAX_MARGIN_MM,
   MAX_MARGIN_TEXT,
@@ -239,6 +248,28 @@ export function PageSetupDialog({
   done: () => void;
 }) {
   const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  // The native shell already tracks this. In a touch browser, page setup
+  // uses the same inset to leave room for both the field and the buttons.
+  useLayoutEffect(() => {
+    if (
+      process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+      window.matchMedia?.("(pointer: coarse)").matches
+    )
+      return trackKeyboard();
+  }, []);
+  // The keyboard can arrive after the browser has scrolled to the field.
+  useLayoutEffect(() => {
+    const body = panel.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => {
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && body.contains(field))
+        field.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
+    watch.observe(body);
+    return () => watch.disconnect();
+  }, []);
   const [before] = useState(() => initial ?? readPageSetup(doc));
   const [draft, setDraft] = useState<PageSetup>({ header: "", footer: "", ...before });
   const [typed, setTyped] = useState<Partial<Record<Side, string>>>({});
@@ -261,10 +292,10 @@ export function PageSetupDialog({
       >
         <DialogTitle>Page setup</DialogTitle>
         <DialogDescription>
-          How the pages of this document look, for everyone who has it.
+          These settings apply to the whole document for everyone.
         </DialogDescription>
         <form
-          className="docs-form docs-page-setup"
+          className="docs-page-setup"
           onSubmit={(event) => {
             event.preventDefault();
             if (error) {
@@ -277,82 +308,88 @@ export function PageSetupDialog({
             close();
           }}
         >
-          <div className="docs-page-setup-preview" aria-hidden="true">
-            <div
-              style={{
-                aspectRatio: `${sheet.width} / ${sheet.height}`,
-                ...(sheet.width > sheet.height ? { width: 180 } : { height: 180 }),
-              }}
-            >
+          <div className="docs-page-setup-body" ref={panel}>
+            <div className="docs-page-setup-preview" aria-hidden="true">
               <div
-                className="docs-page-setup-sheet"
                 style={{
-                  gridTemplateRows: `${part(sheet.marginTop)} minmax(0, 1fr) ${part(sheet.marginBottom)}`,
-                  paddingInline: `${part(sheet.marginLeft)} ${part(sheet.marginRight)}`,
+                  aspectRatio: `${sheet.width} / ${sheet.height}`,
+                  ...(sheet.width > sheet.height
+                    ? { width: "var(--docs-page-preview)" }
+                    : { height: "var(--docs-page-preview)" }),
                 }}
               >
-                <p>
-                  <span>{shown.header}</span>
-                  <span>{numberAt("top-right")}</span>
-                </p>
-                <div />
-                <p>
-                  <span>{shown.footer}</span>
-                  <span>{numberAt("bottom-center")}</span>
-                  <span>{numberAt("bottom-right")}</span>
-                </p>
+                <div
+                  className="docs-page-setup-sheet"
+                  style={{
+                    gridTemplateRows: `${part(sheet.marginTop)} minmax(0, 1fr) ${part(sheet.marginBottom)}`,
+                    paddingInline: `${part(sheet.marginLeft)} ${part(sheet.marginRight)}`,
+                  }}
+                >
+                  <p>
+                    <span>{shown.header}</span>
+                    <span>{numberAt("top-right")}</span>
+                  </p>
+                  <div />
+                  <p>
+                    <span>{shown.footer}</span>
+                    <span>{numberAt("bottom-center")}</span>
+                    <span>{numberAt("bottom-right")}</span>
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-          <PaperFields
-            settings={settings}
-            // What a document from before there was a choice prints with is kept beside the change.
-            change={(next) => setDraft({ ...draft, ...settings, ...next } as PageSetup)}
-            typed={typed}
-            setTyped={setTyped}
-            error={error}
-            unit={unit}
-          />
-          <label htmlFor={`${id}-header`}>Header</label>
-          <Input
-            id={`${id}-header`}
-            maxLength={MAX_MARGIN_TEXT}
-            value={draft.header}
-            onChange={(event) => setDraft({ ...draft, header: event.target.value })}
-          />
-          <label htmlFor={`${id}-footer`}>Footer</label>
-          <Input
-            id={`${id}-footer`}
-            maxLength={MAX_MARGIN_TEXT}
-            value={draft.footer}
-            onChange={(event) => setDraft({ ...draft, footer: event.target.value })}
-          />
-          <div className="docs-page-setup-row">
-            <span aria-hidden="true">Page numbers</span>
-            <DocsSelect
-              label="Page numbers"
-              value={draft.numbers ?? "off"}
-              options={PLACES}
-              change={(value) => {
-                const { numbers: _, ...rest } = draft;
-                setDraft(value === "off" ? rest : { ...rest, numbers: value as NumberPlace });
-              }}
-            />
-          </div>
-          {draft.numbers && (
-            <label className="docs-checkbox">
-              <input
-                type="checkbox"
-                checked={draft.total ?? false}
-                onChange={(event) => {
-                  const { total: _, ...rest } = draft;
-                  setDraft(event.target.checked ? { ...rest, total: true } : rest);
-                }}
+            <div className="docs-form docs-page-setup-fields">
+              <PaperFields
+                settings={settings}
+                // What a document from before there was a choice prints with is kept beside the change.
+                change={(next) => setDraft({ ...draft, ...settings, ...next } as PageSetup)}
+                typed={typed}
+                setTyped={setTyped}
+                error={error}
+                unit={unit}
               />
-              Show how many pages there are
-            </label>
-          )}
-          <DialogFooter>
+              <label htmlFor={`${id}-header`}>Header</label>
+              <Input
+                id={`${id}-header`}
+                maxLength={MAX_MARGIN_TEXT}
+                value={draft.header}
+                onChange={(event) => setDraft({ ...draft, header: event.target.value })}
+              />
+              <label htmlFor={`${id}-footer`}>Footer</label>
+              <Input
+                id={`${id}-footer`}
+                maxLength={MAX_MARGIN_TEXT}
+                value={draft.footer}
+                onChange={(event) => setDraft({ ...draft, footer: event.target.value })}
+              />
+              <div className="docs-page-setup-row">
+                <span aria-hidden="true">Page numbers</span>
+                <DocsSelect
+                  label="Page numbers"
+                  value={draft.numbers ?? "off"}
+                  options={PLACES}
+                  change={(value) => {
+                    const { numbers: _, ...rest } = draft;
+                    setDraft(value === "off" ? rest : { ...rest, numbers: value as NumberPlace });
+                  }}
+                />
+              </div>
+              {draft.numbers && (
+                <label className="docs-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.total ?? false}
+                    onChange={(event) => {
+                      const { total: _, ...rest } = draft;
+                      setDraft(event.target.checked ? { ...rest, total: true } : rest);
+                    }}
+                  />
+                  Show how many pages there are
+                </label>
+              )}
+            </div>
+          </div>
+          <DialogFooter data-form-actions="">
             <Button type="button" variant="outline" onClick={close}>
               Cancel
             </Button>

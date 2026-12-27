@@ -41,6 +41,7 @@ import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
 import { Autoformat } from "./autoformat";
 import { caretKeys } from "./caret-keys";
+import { CursorLayer } from "./cursors";
 import type { ImageConsent } from "./document-fetch";
 import { FindDecorations } from "./find-plugin";
 import { Footnotes, footnoteStorage } from "./footnotes";
@@ -363,5 +364,6 @@ export function editorExtensions(doc: Doc, fetchImpl: typeof fetch, images?: Ima
   return [
     ...baseExtensions(fetchImpl, images, doc),
     Collaboration.configure({ document: doc, field: "prosemirror" }),
+    CursorLayer,
   ];
 }

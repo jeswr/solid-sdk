@@ -71,6 +71,42 @@ describe("page breaks", () => {
     expect(entry?.isConnected).toBe(true);
   });
 
+  it("renumbers contents after the sheets resize without changing the document", () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const editor = open(doc(rule("contents"), heading(1, "Map")));
+      const { dom } = editor.view;
+      const before = editor.getJSON();
+      dom.dataset.pages = "100";
+      dom.style.width = "200px";
+      dom.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
+      const title = dom.querySelector("h1") as HTMLElement;
+      title.getBoundingClientRect = () => new DOMRect(0, 150, 180, 24);
+      const entry = dom.querySelector("nav li") as HTMLElement;
+      resized();
+      expect(entry.dataset.page).toBe("2");
+      dom.dataset.pages = "180";
+      resized();
+      expect(entry.dataset.page).toBe("1");
+      delete dom.dataset.pages;
+      resized();
+      expect(entry.dataset.page).toBeUndefined();
+      expect(editor.getJSON()).toEqual(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("splits the paragraph at the caret with Ctrl+Enter and goes on after the break", () => {
     const editor = open(doc(text("One two")));
     editor.commands.setTextSelection(4);

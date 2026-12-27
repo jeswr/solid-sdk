@@ -51,11 +51,13 @@ it.each([
     expect(fetchImage).toHaveBeenCalledTimes(initialRequests + 1);
     expect(image.dataset.docsImageState).toBe("loading");
     expect(image.alt).toBe("Photo");
+    expect(image.getAttribute("aria-busy")).toBe("true");
     window.dispatchEvent(new Event("online"));
     expect(fetchImage).toHaveBeenCalledTimes(initialRequests + 1);
     resolve(new Response("pixels", { headers: { "content-type": "image/png" } }));
     await vi.waitFor(() => expect(image.getAttribute("src")).toBe("blob:reconnected"));
     expect(image.dataset.docsImageState).toBe("loaded");
+    expect(image.hasAttribute("aria-busy")).toBe(false);
     expect(editor.getJSON().content?.[0]?.attrs?.src).toBe("https://pod.test/image.png");
     window.dispatchEvent(new Event("online"));
     expect(fetchImage).toHaveBeenCalledTimes(initialRequests + 1);

@@ -26,12 +26,9 @@ async function newInFolder(page: Page) {
   return { row, open };
 }
 
-test("files a new document in the open Drive folder when leaving before the first save", async ({
+test("files a new document in the open Drive folder once when leaving before a lost first save response", async ({
   page,
 }) => {
-  page.on("console", (message) => {
-    if (message.text().includes("POD ")) console.log(message.text());
-  });
   await page.addInitScript(() => {
     let pod: typeof window.__suiteDemoPod;
     Object.defineProperty(window, "__suiteDemoPod", {
@@ -40,10 +37,19 @@ test("files a new document in the open Drive folder when leaving before the firs
         if (next === pod) return;
         const send = next.fetch;
         const asked: typeof fetch = async (input, init) => {
-          const method = init?.method ?? "GET";
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
           const response = await send(input, init);
-          if (method !== "GET" && method !== "HEAD")
-            console.info("POD " + method + " " + input + " " + response.status);
+          // The first save reached storage but the editor never saw its acknowledgement.
+          if (
+            method === "PUT" &&
+            /\/docs\/[^/]+\.ttl$/.test(url) &&
+            response.ok &&
+            !sessionStorage.getItem("first-save")
+          ) {
+            sessionStorage.setItem("first-save", url);
+            throw new TypeError("Connection closed");
+          }
           return response;
         };
         pod = Object.assign(next, { fetch: asked });
@@ -51,41 +57,7 @@ test("files a new document in the open Drive folder when leaving before the firs
       configurable: true,
     });
   });
-  const describe = async () =>
-    console.info(
-      "drafts",
-      await page.evaluate(async () => {
-        const entries = await indexedDB.databases();
-        return Promise.all(
-          entries
-            .filter((d) => d.name?.startsWith("suite.docs.draft:"))
-            .map(
-              async (d) =>
-                new Promise((resolve) => {
-                  const db = indexedDB.open(d.name as string);
-                  db.onsuccess = () => {
-                    const results: Record<string, unknown> = {};
-                    const t = db.result.transaction("custom", "readonly");
-                    for (const key of ["promoted", "startFolder", "creating", "pending", "title"]) {
-                      const item = t.objectStore("custom").get(key);
-                      item.onsuccess = () =>
-                        (results[key] =
-                          typeof item.result === "string"
-                            ? item.result.substring(0, 130)
-                            : !!item.result);
-                    }
-                    t.oncomplete = () => {
-                      db.result.close();
-                      resolve(results);
-                    };
-                  };
-                }),
-            ),
-        );
-      }),
-    );
   const { row, open } = await newInFolder(page);
-  console.info("url", page.url());
   const title = "Hillside directions";
   await page.keyboard.insertText(title);
   await expect(page).toHaveURL(/\/docs\/new\?/);
@@ -94,15 +66,17 @@ test("files a new document in the open Drive folder when leaving before the firs
   await expect(page.getByRole("link", { name: new RegExp(title) }).first()).toBeVisible({
     timeout: 20_000,
   });
-  console.info(
-    "found",
-    await page
-      .getByRole("link", { name: new RegExp(title) })
-      .first()
-      .getAttribute("href"),
-  );
-  await describe();
+  const published = () => page.evaluate(() => sessionStorage.getItem("first-save"));
+  await expect.poll(published).toMatch(/\/docs\/[^/]+\.ttl$/);
+  const original = await published();
   await open();
-  await describe();
   await expect(row(title)).toHaveCount(1);
+  await page.reload();
+  await expect(row(title)).toHaveCount(1);
+  if ((page.viewportSize()?.width ?? 0) < 768) await row(title).click();
+  else await row(title).dblclick();
+  await expect(bodyOf(page)).toContainText(title);
+  expect(decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string)).toBe(original);
+  await page.goto("/docs");
+  await expect(page.locator('a[href^="/docs/d/"]').filter({ hasText: title })).toHaveCount(1);
 });

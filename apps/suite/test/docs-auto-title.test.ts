@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { Editor } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { expect, it, vi } from "vitest";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
@@ -55,6 +56,38 @@ it("names a new document after its whole first line, and no further", async () =
   await view.unmount();
   editor.destroy();
 });
+it("keeps the first title when another tab joins in on the first line", async () => {
+  const { editor, runtime, type, open } = draft();
+  const view = await open();
+  type("Meeting agenda");
+  await vi.waitFor(() => expect(runtime.title).toBe("Meeting agenda"));
+  runtime.stageTitle.mockClear();
+  editor.view.dispatch(
+    editor.state.tr.insertText("Today’s ", 1).setMeta(ySyncPluginKey, { isChangeOrigin: true }),
+  );
+  type(" and notes");
+  editor.view.dom.dispatchEvent(new FocusEvent("blur"));
+  await view.unmount();
+  expect(editor.getText()).toBe("Today’s Meeting agenda and notes");
+  expect(runtime.stageTitle).not.toHaveBeenCalled();
+  expect(runtime.title).toBe("Meeting agenda");
+  editor.destroy();
+});
+
+it("still follows a local undo on the first line", async () => {
+  const { editor, runtime, type, open } = draft();
+  const view = await open();
+  type("Meeting agenda");
+  editor.view.dispatch(
+    editor.state.tr
+      .delete(8, 15)
+      .setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: true }),
+  );
+  await view.unmount();
+  expect(runtime.title).toBe("Meeting");
+  editor.destroy();
+});
+
 it("leaves a title the person chose alone", async () => {
   const { editor, runtime, type, open } = draft();
   const view = await open();

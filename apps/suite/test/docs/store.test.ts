@@ -1176,6 +1176,34 @@ describe("makeCopy", () => {
     ).rejects.toBeInstanceOf(OutOfScopeError);
     expect(s.calls).toHaveLength(0);
   });
+  it.each([
+    404, 410, 403,
+  ])("uses a placeholder only for a confirmed missing picture (HTTP %i)", async (status) => {
+    const s = await server();
+    const source = await document();
+    const asset = `${docContainerUrls(DOC).assets}chart.png`;
+    const persistFullState = vi.fn(async () => {});
+    const snapshot = vi.fn((mapping: ReadonlyMap<string, string>) => {
+      expect(mapping.get(asset)).toBe("");
+      return { format: "text/html", body: "<p>Picture unavailable</p>" };
+    });
+    const copy = s.store.makeCopy(source, {
+      assets: [asset],
+      readAsset: async () => new Response(null, { status }),
+      allowMissingAssets: true,
+      snapshot,
+      persistFullState,
+    });
+    if (status === 403) {
+      await expect(copy).rejects.toBeInstanceOf(ResourceReadError);
+      expect(persistFullState).not.toHaveBeenCalled();
+      expect(snapshot).not.toHaveBeenCalled();
+    } else {
+      expect((await copy).data.body).toBe("<p>Picture unavailable</p>");
+      expect(persistFullState).toHaveBeenCalledOnce();
+    }
+  });
+
   it("propagates asset read/write and state-persistence failures", async () => {
     for (const status of [404, 403]) {
       const s = await server();

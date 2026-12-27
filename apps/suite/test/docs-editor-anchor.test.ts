@@ -15,3 +15,12 @@ it("keeps the whole selection where the window is too low for the form anyway", 
   expect(anchorHeight(200, 390, 400)).toBe(190);
   expect(anchorHeight(50, 50, 900)).toBe(1);
 });
+
+it("leaves room for a picture's caption, replacement and both actions", () => {
+  const top = 280;
+  const bottom = 562;
+  const height = 900;
+  const needed = 490;
+  expect(height - top - anchorHeight(top, bottom, height, needed)).toBeGreaterThanOrEqual(needed);
+  expect(anchorHeight(180, 295, height, needed)).toBe(115);
+});

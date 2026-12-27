@@ -55,6 +55,12 @@ describe("Docs trash feedback", () => {
     expect(onRestored).toHaveBeenCalledExactlyOnceWith(new Map([[original, url]]));
   });
 
+  it("passes the version shown when the selected document predates identifiers", async () => {
+    mocks.remove.mockResolvedValue({ done: entries, failed: [] });
+    await trashDocumentsWithUndo([{ url: "a", title: "Plan", etag: '"one"' }], session, vi.fn());
+    expect(mocks.remove).toHaveBeenCalledWith("a", session, "Plan", { etag: '"one"' });
+  });
+
   it("asks to reopen a replacement before a new choice", async () => {
     const instanceId = crypto.randomUUID();
     const document = { url: "a", title: "Plan", instanceId };

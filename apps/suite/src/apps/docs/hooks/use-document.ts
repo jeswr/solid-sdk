@@ -8,7 +8,7 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
-import { takeStartFolder } from "../../drive/state/start-document";
+import { pendingStartFolder, takeStartFolder } from "../../drive/state/start-document";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { newPaper } from "../lib/editor/paper";
@@ -80,7 +80,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       !recovering
     )
       return;
-    const folder = !resource && draft ? takeStartFolder(session, draft) : undefined;
+    const folder = !resource && draft ? pendingStartFolder(session, draft) : undefined;
     const next = new DocumentPersistence(
       session,
       resource ? undefined : currentDraftId(),
@@ -109,6 +109,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     };
     void next.open(resource, recovering && request.repair).then(
       () => {
+        if (folder && draft) takeStartFolder(session, draft);
         if (current.current === next) {
           next.online = next.online && navigator.onLine;
           setRuntime(next);

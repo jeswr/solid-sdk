@@ -44,6 +44,7 @@ import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
 import { prepareReplacement } from "../editor/document-edit";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
+import { DraftStorageError } from "../editor/drafts";
 import { type DownloadFormat, downloadDocument } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
@@ -157,6 +158,7 @@ export function DocumentEditor({
     [session, resource, capabilities],
   );
   if (error) {
+    const elsewhere = error instanceof DraftStorageError;
     const grant = resource && sharedLinkGrant(session, resource, error);
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
     const missing =
@@ -166,13 +168,15 @@ export function DocumentEditor({
       <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
         <DocsError
           title={
-            missing
-              ? "This document isn't here any more"
-              : forbidden
-                ? "You don't have access to this"
-                : grant
-                  ? "This document is private"
-                  : "We couldn't open this document"
+            elsewhere
+              ? "This draft belongs to another pod"
+              : missing
+                ? "This document isn't here any more"
+                : forbidden
+                  ? "You don't have access to this"
+                  : grant
+                    ? "This document is private"
+                    : "We couldn't open this document"
           }
         >
           {grant && (
@@ -183,7 +187,8 @@ export function DocumentEditor({
               onGranted={withAccount}
             />
           )}
-          {!missing && !forbidden && !grant && (
+          {elsewhere && <p>Open the pod where you started it to carry on writing.</p>}
+          {!elsewhere && !missing && !forbidden && !grant && (
             <Button onClick={recover}>Open last saved copy</Button>
           )}
           {resource && !missing && !forbidden && !grant && (
@@ -811,7 +816,12 @@ function HydratedEditor({
             toast.error("Check that your changes are saved before deleting this document.");
             return;
           }
-          const document = { url, title: runtime.title, instanceId: data?.instanceId };
+          const document = {
+            url,
+            title: runtime.title,
+            instanceId: data?.instanceId,
+            etag: runtime.stored.etag ?? null,
+          };
           const moved = await trashDocumentsWithUndo([document], runtime.session, (restored) => {
             const back = restored.get(url);
             if (back) router.push(`/docs/d/${encodeRef(back)}`);

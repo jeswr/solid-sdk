@@ -3,8 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Doc, encodeStateAsUpdate } from "yjs";
 import { FakeRelay } from "../../../packages/y-solid/src/testRelay";
 import { makeStorage, members, withRealtime } from "../../../packages/y-solid/src/testStorage";
-import { livePerson, openPresence, presenceNews } from "../src/lib/live/presence";
-import { LiveRoom } from "../src/lib/live/room";
+import { LiveRoom, livePerson, openPresence, presenceNews, watchLocalEdits } from "../src/lib/live";
 
 const rooms: LiveRoom[] = [];
 let relay: FakeRelay;
@@ -22,12 +21,13 @@ afterEach(() => {
 
 async function fixture() {
   const { storage, container } = await makeStorage();
-  const join = (agent: string, endpoint = relay.endpoint) => {
+  const join = (agent: string, endpoint = relay.endpoint, active?: () => boolean) => {
     const room = new LiveRoom({
       doc: new Doc(),
       container,
       services: {
         storage: withRealtime(storage, endpoint),
+        ...(active && { active }),
         fetch: (url, init) => relay.fetch(url, { ...init, headers: { "x-agent": agent } }),
         live: { WebSocket: relay.socketClass, roomTemplate: relay.roomTemplate },
       },
@@ -337,7 +337,7 @@ it("keeps a room address tied to the exact log after URL normalisation", async (
     services: {
       storage: withRealtime(storage, relay.endpoint),
       fetch: relay.fetch,
-      live: { WebSocket: relay.socketClass, roomTemplate: relay.roomTemplate + "/../same" },
+      live: { WebSocket: relay.socketClass, roomTemplate: `${relay.roomTemplate}/../same` },
     },
   });
   rooms.push(room);
@@ -371,5 +371,145 @@ it("releases the provider when initial checks stop a room from opening", async (
   } finally {
     await provider?.destroy();
     doc.destroy();
+  }
+});
+
+it.each([
+  "local",
+  "remote",
+])("ends the open socket before a %s edit can cross an account switch", async (direction) => {
+  const { join, storage, container } = await fixture();
+  let active = true;
+  const tab = join("one", relay.endpoint, () => active);
+  const peer = join("two");
+  await vi.waitFor(() => expect([tab.mode, peer.mode]).toEqual(["live", "live"]));
+  const [from, to] = direction === "local" ? [tab, peer] : [peer, tab];
+  if (!from || !to) throw Error("Both writers should be connected");
+  active = false;
+  from.doc.getText().insert(0, "After switching accounts");
+  await vi.waitFor(() => expect(tab.destroyed).toBe(true));
+  expect(from.doc.getText().toString()).toBe("After switching accounts");
+  expect(to.doc.getText().toString()).toBe("");
+  expect(await members(storage, container)).toHaveLength(0);
+});
+
+it("requires the original account before joining either kind of room", async () => {
+  const { storage, container } = await makeStorage();
+  const services = { storage, active: () => false };
+  const doc = new Doc();
+  try {
+    expect(() => {
+      rooms.push(new LiveRoom({ doc, container, services }));
+    }).toThrow(/account/i);
+    const session = {
+      mode: "solid" as const,
+      webId: "https://test.example/#me",
+      storageUrl: "https://test.example/",
+    };
+    expect(() => openPresence(session, container, { services }).destroy()).toThrow(/account/i);
+  } finally {
+    doc.destroy();
+  }
+});
+
+it.each([
+  "flush",
+  "sync",
+] as const)("keeps %s with the account that opened the log", async (method) => {
+  let active = true;
+  const { join, storage, container } = await fixture();
+  const tab = join("one", relay.endpoint, () => active);
+  await tab.whenSynced;
+  tab.doc.getText().insert(0, "Here");
+  active = false;
+  await expect(tab[method]()).rejects.toMatchObject({ name: "AbortError" });
+  expect(tab.destroyed).toBe(true);
+  expect(await members(storage, container)).toHaveLength(0);
+});
+
+it("stops a late request for the original text after sign-out", async () => {
+  const { storage, container } = await makeStorage();
+  const doc = new Doc();
+  doc.getText().insert(0, "Text in this tab");
+  let active = true;
+  relay.holdStep1 = true;
+  const room = new LiveRoom({
+    doc,
+    container,
+    services: {
+      storage: withRealtime(storage, relay.endpoint),
+      live: { WebSocket: relay.socketClass, roomTemplate: relay.roomTemplate },
+      fetch: relay.fetch,
+      active: () => active,
+    },
+  });
+  rooms.push(room);
+  await vi.waitFor(() => expect(room.mode).toBe("live"));
+  const socket = relay.sockets[0];
+  if (!socket) throw Error("Expected a connected tab");
+  const sent = socket.sent.length;
+  active = false;
+  relay.sendStep1(socket);
+  await vi.waitFor(() => expect(room.destroyed || socket.sent.length > sent).toBe(true));
+  expect(socket.sent).toHaveLength(sent);
+  expect(room.destroyed).toBe(true);
+  expect(relay.room(container).doc.getText().toString()).toBe("");
+});
+
+it("signals only that a local copy is ready and stops as soon as its account changes", async () => {
+  let current = true;
+  const sent = vi.fn(),
+    close = vi.fn(),
+    fresh = vi.fn();
+  let announce: ((...args: unknown[]) => void) | null = null;
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      set onmessage(handler: typeof announce) {
+        announce = handler;
+      }
+      postMessage = sent;
+      close = close;
+    },
+  );
+  const channel = watchLocalEdits("local copy", fresh, () => current);
+  channel?.saved();
+  expect(sent.mock.calls).toEqual([[null]]);
+  const receive = () =>
+    (announce as ((...args: unknown[]) => void) | null)?.({ data: { content: "Ignore" } });
+  receive();
+  expect(fresh.mock.calls).toEqual([[]]);
+  current = false;
+  receive();
+  channel?.saved();
+  await Promise.resolve();
+  expect(fresh).toHaveBeenCalledOnce();
+  expect(sent).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(announce).toBeNull();
+  channel?.close();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("stops publishing positions in other tabs after an account switch", async () => {
+  let current = true;
+  const session = {
+    mode: "solid" as const,
+    webId: "https://test.example/#me",
+    storageUrl: "https://test.example/",
+    active: () => current,
+  };
+  const channel = { onmessage: null, postMessage: vi.fn(), close: vi.fn() };
+  const room = openPresence(session, "https://test.example/item/", { channel: () => channel });
+  try {
+    room.awareness.setLocalState({ row: 5 });
+    expect(channel.postMessage).toHaveBeenCalledTimes(2);
+    current = false;
+    room.awareness.setLocalState({ row: 12 });
+    await Promise.resolve();
+    expect(channel.postMessage).toHaveBeenCalledTimes(2);
+    expect(channel.close).toHaveBeenCalledOnce();
+  } finally {
+    room.destroy();
   }
 });

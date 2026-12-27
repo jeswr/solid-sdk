@@ -4,16 +4,21 @@ import { PopoverAnchor } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { useRef } from "react";
 
-/** Room that the largest form here needs. */
+/** Room for a standard popover, including the distance below the selection. */
 const FORM_HEIGHT = 380;
 
 /**
  * How much of the selection to sit below. A tall picture can leave no room under it or over it; the
  * form then covers its lower part, so that its buttons stay on the screen.
  */
-export function anchorHeight(top: number, bottom: number, windowHeight: number): number {
-  const fits = windowHeight - bottom >= FORM_HEIGHT || top >= FORM_HEIGHT;
-  const room = windowHeight - FORM_HEIGHT - top;
+export function anchorHeight(
+  top: number,
+  bottom: number,
+  windowHeight: number,
+  formHeight = FORM_HEIGHT,
+): number {
+  const fits = windowHeight - bottom >= formHeight || top >= formHeight;
+  const room = windowHeight - formHeight - top;
   return Math.max(1, fits || room < 1 ? bottom - top : Math.min(bottom - top, room));
 }
 
@@ -21,8 +26,10 @@ export function anchorHeight(top: number, bottom: number, windowHeight: number):
 export function SelectionAnchor({
   editor,
   range,
+  formHeight,
 }: {
   editor: Editor;
+  formHeight?: number | undefined;
   /** The text to sit beside, when it is not the selection. */
   range?: { from: number; to: number } | undefined;
 }) {
@@ -38,7 +45,7 @@ export function SelectionAnchor({
           left,
           start.top,
           Math.max(1, end.right - left),
-          anchorHeight(start.top, end.bottom, window.innerHeight),
+          anchorHeight(start.top, end.bottom, window.innerHeight, formHeight),
         );
       } catch {
         // A document with no layout yet still gets its popover, near the top of the window.

@@ -3,7 +3,7 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { TooltipProvider } from "@jeswr/suite-ui";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { XmlElement, XmlText } from "yjs";
@@ -37,6 +37,8 @@ const { IDBFactory, IDBKeyRange: KeyRange } = createRequire(
   `${process.cwd()}/../../packages/solid-offline/package.json`,
 )("fake-indexeddb") as { IDBFactory: new () => IDBFactory; IDBKeyRange: typeof IDBKeyRange };
 beforeEach(() => {
+  navigation.router.replace.mockClear();
+  navigation.router.push.mockClear();
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubGlobal("IDBKeyRange", KeyRange);
   vi.stubGlobal("BroadcastChannel", undefined);
@@ -96,6 +98,42 @@ it("lists separate orphaned drafts with links that resume their own URL identiti
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it.each([
+  true,
+  false,
+])("keeps a draft with the original storage when starting in a folder is %s", async (filed) => {
+  const account = await session();
+  const id = crypto.randomUUID();
+  const folder = encodeRef(`${account.storageUrl}drive/Plans/`);
+  const original = new DocumentPersistence(
+    account,
+    id,
+    undefined,
+    filed ? { folder, paper: {} } : undefined,
+  );
+  await original.open();
+  original.online = false;
+  original.rename("Private notes");
+  await original.flush();
+  await original.destroy();
+
+  const other = { ...account, storageUrl: "https://elsewhere.test/", fetch: vi.fn<typeof fetch>() };
+  const second = new DocumentPersistence(other, id);
+  second.online = false;
+  try {
+    await expect(second.open()).rejects.toThrow(/another pod/);
+    expect(await listLocalDrafts(other.webId, { session: other, store: second.store })).toEqual([]);
+    expect(other.fetch).not.toHaveBeenCalled();
+  } finally {
+    await second.destroy();
+  }
+  const back = new DocumentPersistence(account, id);
+  back.online = false;
+  await back.open();
+  expect(back.title).toBe("Private notes");
+  await back.destroy();
 });
 
 it("keeps the URL draft on rerender and opens a fresh draft on New or account switch", async () => {
@@ -170,7 +208,7 @@ it("hides the previous account's draft titles while the next account's list load
   }
 });
 
-async function inFolder(fromDrive = true) {
+async function inFolder(fromDrive = true, repeatOpening = false) {
   vi.stubGlobal("Blob", NodeBlob);
   const account = await session();
   const folder = new URL("drive/Plans/", DEMO_ROOT).href;
@@ -195,7 +233,10 @@ async function inFolder(fromDrive = true) {
     fromDrive ? { draft } : { folder: encodeRef(folder), start: draft },
   );
   window.history.replaceState({}, "", `/docs/new?${navigation.params}`);
-  await act(async () => root.render(createElement(Harness)));
+  const child = createElement(Harness);
+  await act(async () =>
+    root.render(repeatOpening ? createElement(StrictMode, null, child) : child),
+  );
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(created).toHaveLength(1);
@@ -208,6 +249,24 @@ async function inFolder(fromDrive = true) {
   };
   return { account, folder, runtime, shortcuts, leave };
 }
+it("keeps the folder through a repeated mount until the draft records it", async () => {
+  const { account, runtime, folder, leave, shortcuts } = await inFolder(true, true);
+  try {
+    expect(await runtime.local?.get("startFolder")).toBe(encodeRef(folder));
+    expect(takeStartFolder(account, runtime.draftId)).toBeUndefined();
+    await act(async () => {
+      runtime.rename("Assembly point");
+      await runtime.flush();
+    });
+    expect(await shortcuts()).toEqual([runtime.stored?.url]);
+    expect(navigation.router.replace).toHaveBeenCalledExactlyOnceWith(
+      `/docs/d/${encodeRef(runtime.stored?.url as string)}`,
+    );
+  } finally {
+    await leave();
+    await runtime.destroy();
+  }
+});
 it("keeps a new document in the chosen folder when the editor closes during the first save", async () => {
   const { runtime, leave, shortcuts } = await inFolder();
   expect(await shortcuts()).toEqual([]);
@@ -284,7 +343,7 @@ it("finishes an offline first save only in the chosen folder of this account", a
     await resumeFolderDocuments({ ...account, storageUrl: "https://other.example/" }, folder),
   ).toBe(false);
   expect(await resumeFolderDocuments({ ...account, active: () => false }, folder)).toBe(false);
-  expect(await resumeFolderDocuments(account, folder + "Old/")).toBe(false);
+  expect(await resumeFolderDocuments(account, `${folder}Old/`)).toBe(false);
   expect(fetch).not.toHaveBeenCalled();
   const resume = () => resumeFolderDocuments(account, folder);
   const done = await Promise.all([resume(), resume()]);

@@ -2,12 +2,15 @@
 // @vitest-environment jsdom
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { createRequire } from "node:module";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Editor } from "@tiptap/react";
+import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ImageUpload } from "../src/apps/docs/components/image-upload";
 import { copyDocument } from "../src/apps/docs/editor/copy";
 import { documentImageConsent } from "../src/apps/docs/editor/document-fetch";
 import { editorExtensions } from "../src/apps/docs/editor/extensions";
-import { insertPictures } from "../src/apps/docs/editor/insert-pictures";
+import { insertPictures, picturePosition } from "../src/apps/docs/editor/insert-pictures";
 import { resumeListedPictures, resumePictures } from "../src/apps/docs/editor/pending-pictures";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import {
@@ -50,6 +53,7 @@ beforeEach(() => {
   );
 });
 afterEach(async () => {
+  cleanup();
   for (const clean of cleanups.splice(0)) clean();
   await closeOpenCopies(DEMO_WEBID);
   vi.restoreAllMocks();
@@ -126,6 +130,69 @@ async function fixture() {
   };
 }
 
+it("saves a replacement with its caption before sending it and resumes after closing", async () => {
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [new DOMRect()],
+  });
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(),
+  });
+  const f = await fixture();
+  f.upload(f.pod.fetch);
+  const original = await f.insert();
+  await vi.waitFor(async () => expect(await f.queued()).toBe(0));
+  f.editor.commands.setNodeSelection(picturePosition(f.editor, original) as number);
+  f.editor.commands.updateAttributes("image", { width: 320, alt: "At sunset", caption: "Before" });
+  const lost = Promise.withResolvers<Response>();
+  f.upload(() => lost.promise);
+  const close = vi.fn();
+  const view = render(
+    createElement(ImageUpload, {
+      runtime: f.initial,
+      editor: f.editor,
+      file: null,
+      figure: true,
+      close,
+    }),
+  );
+  const replacement = new NodeFile(["new picture"], "new.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Replacement image"), {
+    target: { files: [replacement] },
+  });
+  fireEvent.change(screen.getByLabelText("Caption (optional)"), {
+    target: { value: "At sunrise" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Replace image" }));
+  });
+  await vi.waitFor(() => expect(f.puts).toHaveLength(2));
+  const src = f.puts[1] as string;
+  try {
+    expect(close).toHaveBeenCalledOnce();
+    expect(f.editor.getAttributes("image")).toMatchObject({
+      src,
+      alt: "At sunset",
+      caption: "At sunrise",
+      width: 320,
+    });
+    expect(await f.queued()).toBe(1);
+    expect(await (await readPicture(f.owner, src))?.file.text()).toBe("new picture");
+    view.unmount();
+    await f.initial.flush();
+    expect(f.initial.stored?.data.body).toContain(src);
+    await f.close();
+    f.upload(f.pod.fetch);
+    const reopened = await f.open(f.url);
+    expect(reopened.stored?.data.body).toContain("At sunrise");
+    await vi.waitFor(async () => expect(await f.queued()).toBe(0));
+    expect(f.puts).toEqual([original, src, src]);
+    expect(await (await f.pod.fetch(src)).text()).toBe("new picture");
+  } finally {
+    lost.resolve(new Response(null, { status: 503 }));
+  }
+});
 it("keeps an interrupted picture across sign-out and sends the same bytes on reopening", async () => {
   const f = await fixture();
   f.upload(

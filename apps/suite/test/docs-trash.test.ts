@@ -51,6 +51,81 @@ async function fixture(companion = true) {
 }
 
 describe("Docs uses Drive trash records", () => {
+  it("moves an older document only with the exact version shown in the list", async () => {
+    const { pod, session, client } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    await pod.fetch(DOC, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTurtle(buildDocument(DOC, { title: "Plan", body: "Another document" })),
+    });
+    for (const expected of [etag, null]) {
+      await expect(deleteDocument(DOC, session, "Plan", { etag: expected })).rejects.toThrow(
+        /replaced/,
+      );
+      expect(await listTrash(client, DRIVE)).toEqual([]);
+      expect((await pod.fetch(`${TREE}assets/chart.png`)).ok).toBe(true);
+    }
+    const current = (await pod.fetch(DOC)).headers.get("etag");
+    expect((await deleteDocument(DOC, session, "Plan", { etag: current })).done).toHaveLength(2);
+  });
+
+  it("can finish a selected document move after its deleted address stops answering", async () => {
+    const { pod, session } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    let deleted = false;
+    const unavailable = vi.fn();
+    const duringMove: typeof fetch = async (input, init) => {
+      if (deleted && String(input) === DOC) {
+        unavailable();
+        return new Response(null, { status: 503 });
+      }
+      const response = await pod.fetch(input, init);
+      if (String(input) === DOC && init?.method === "DELETE" && response.ok) deleted = true;
+      return response;
+    };
+    const moved = await deleteDocument(DOC, { ...session, fetch: duringMove }, "Plan", { etag });
+    expect(deleted).toBe(true);
+    expect(unavailable).not.toHaveBeenCalled();
+    expect(moved.failed).toEqual([]);
+    expect(moved.done).toHaveLength(2);
+  });
+
+  it("leaves the companion files with a replacement that arrives during the move", async () => {
+    const { pod, session } = await fixture();
+    const etag = (await pod.fetch(DOC)).headers.get("etag");
+    const replacement = await serializeTurtle(
+      buildDocument(DOC, {
+        title: "Plan",
+        body: "Another document",
+        instanceId: crypto.randomUUID(),
+      }),
+    );
+    let replaced = false;
+    const duringMove: typeof fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (!replaced && String(input) === DOC && init?.method === "DELETE" && response.ok) {
+        replaced = true;
+        await pod.fetch(DOC, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: replacement,
+        });
+        await pod.fetch(`${TREE}assets/chart.png`, {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: "New picture",
+        });
+      }
+      return response;
+    };
+    const moved = await deleteDocument(DOC, { ...session, fetch: duringMove }, "Plan", { etag });
+    expect(replaced).toBe(true);
+    expect(await (await pod.fetch(DOC)).text()).toBe(replacement);
+    expect(await (await pod.fetch(`${TREE}assets/chart.png`)).text()).toBe("New picture");
+    expect(moved.failed.map((item) => item.url)).toContain(TREE);
+  });
+
   it("moves only the document selected before its address was reused", async () => {
     const { pod, session, client } = await fixture();
     const current = crypto.randomUUID();
