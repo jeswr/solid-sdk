@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -184,4 +185,41 @@ it("keeps the drafts of a storage the account left, and never mixes them with th
     (url) => url === alice.storageUrl,
   );
   expect(beside.getStranded()).toEqual([]);
+});
+
+it("protects each memory-only draft until it is stored, discarded or the editor closes", () => {
+  const written = storage();
+  const release = vi.fn();
+  const hold = vi.fn(() => release);
+  let full = true;
+  const drafts = createJournalDrafts(
+    () => ({
+      ...written,
+      setItem(key: string, value: string) {
+        if (full) throw new Error("Full");
+        written.setItem(key, value);
+      },
+    }),
+    alice,
+    undefined,
+    undefined,
+    undefined,
+    hold,
+  );
+  expect(drafts.put(draft("one"))).toBe(false);
+  expect(drafts.put(draft("one", 2))).toBe(false);
+  expect(drafts.put(draft("two"))).toBe(false);
+  expect(drafts.put(draft("three"))).toBe(false);
+  expect(drafts.hasUnstored()).toBe(true);
+  expect(hold).toHaveBeenCalledTimes(3);
+  expect(release).not.toHaveBeenCalled();
+  full = false;
+  expect(drafts.put(draft("one", 3))).toBe(true);
+  expect(release).toHaveBeenCalledOnce();
+  drafts.remove("two");
+  expect(drafts.hasUnstored()).toBe(true);
+  expect(release).toHaveBeenCalledTimes(2);
+  drafts.dispose();
+  expect(drafts.hasUnstored()).toBe(false);
+  expect(release).toHaveBeenCalledTimes(3);
 });

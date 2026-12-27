@@ -9,12 +9,15 @@ import {
   type DeletionTime,
   daysLeft,
   isExpired,
+  strongVersion,
 } from "@/lib/bin";
 import {
   attachment,
   journalLockName,
+  MAX_BYTES,
   MAX_RESOURCES,
   mentions,
+  pendingPhotoLock,
   photoReferences,
   photoVersion,
   withJournalChange,
@@ -39,13 +42,25 @@ export interface Purged {
   failed: number;
   /** Photos left in the pod because something else may still use them. */
   photosKept: number;
-  /** Photos nothing uses, which the pod did not delete. */
+  /** Photo deletes that failed or could not be confirmed. */
   photosFailed: number;
+  /** Of these, how many could no longer be checked. */
+  photosUnconfirmed?: number;
 }
 export interface BinStoreOptions {
   /** Opened when first needed, so it never holds up the entries. */
   open: () => Promise<{ bin: Bin<JournalEntry>; storage: StorageClient }>;
-  store: Pick<JournalStore, "container" | "list" | "photo">;
+  store: Pick<JournalStore, "container" | "list" | "photo"> & {
+    /** Only a server with both guarantees can release attachments. A normal Solid
+     * DELETE with If-Match cannot exclude a link or restore on another device. */
+    photoCleanup?: {
+      /** From the original upload, never inferred from a later read or timestamp. */
+      originalVersion(url: string): string | null;
+      /** Atomically check all references (including restores) and the upload version.
+       * Return false if in use. Never implement this as separate client requests. */
+      deleteIfUnused(url: string, etag: string): Promise<boolean>;
+    };
+  };
   /** Photos of words only this browser has; undefined when that can't be told. */
   inUse: () => ReadonlySet<string> | undefined;
   /** Shows a restored entry. */
@@ -65,15 +80,20 @@ export function deletedWhen(item: DeletionTime, now = Date.now()): string {
 }
 
 /** What to tell the person about photos that are still in the pod, if any. */
-export function photosLeft({ photosKept, photosFailed }: Purged): string {
+export function photosLeft({ photosKept, photosFailed, photosUnconfirmed = 0 }: Purged): string {
   const said: string[] = [];
   if (photosKept)
     said.push(
       `${photosKept === 1 ? "1 photo was" : `${photosKept} photos were`} kept because we couldn't check whether ${photosKept === 1 ? "it was" : "they were"} still in use.`,
     );
-  if (photosFailed)
+  const left = photosFailed - photosUnconfirmed;
+  if (left)
     said.push(
-      `${photosFailed === 1 ? "1 photo" : `${photosFailed} photos`} couldn't be deleted and ${photosFailed === 1 ? "is" : "are"} still in your journal folder in Drive.`,
+      `${left === 1 ? "1 photo" : `${left} photos`} couldn't be deleted and ${left === 1 ? "is" : "are"} still in your journal folder in Drive.`,
+    );
+  if (photosUnconfirmed)
+    said.push(
+      `We couldn't confirm whether ${photosUnconfirmed === 1 ? "1 photo was" : `${photosUnconfirmed} photos were`} deleted.`,
     );
   return said.join(" ");
 }
@@ -123,10 +143,13 @@ export class BinStore {
   async put(item: { url: string; etag: string }): Promise<void> {
     const { bin } = await this.open();
     await this.inTurn(() => bin.put(item));
-    if (this.snapshot.status !== "idle") void this.load();
+    if (this.snapshot.status !== "idle") void this.read(false);
   }
   /** Reads what is here, then quietly deletes for good what has been here for 30 days. */
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    return this.read(true);
+  }
+  private async read(expire: boolean): Promise<void> {
     const reading = ++this.reading;
     if (this.snapshot.status !== "ready") this.publish({ status: "loading" });
     let expired: DeletedEntry[] = [];
@@ -138,7 +161,7 @@ export class BinStore {
       }
       const { items, unreadable, incomplete = false } = await this.inTurn(() => bin.list());
       if (reading !== this.reading) return;
-      if (!incomplete && !unreadable) expired = items.filter((item) => isExpired(item));
+      if (expire && !incomplete && !unreadable) expired = items.filter((item) => isExpired(item));
       this.publish({
         status: "ready",
         items: items.filter((item) => !expired.includes(item)),
@@ -197,6 +220,17 @@ export class BinStore {
   }
   /** An entry in the middle of a move must be seen on at least one side. */
   private async photosUsed(bin: Bin<JournalEntry>, storage: StorageClient, photos: Set<string>) {
+    // Both model listings load the body of each entry. Count membership first.
+    let budget = MAX_RESOURCES;
+    for (const folder of [bin.folder, this.options.store.container]) {
+      for await (const _ of storage.listAll(folder, {
+        revalidate: true,
+        maxBytes: MAX_BYTES,
+        signal: AbortSignal.timeout(30_000),
+      })) {
+        if (--budget < 0) return;
+      }
+    }
     let skipped = false;
     const before = await bin.list();
     const entries = await this.options.store.list({
@@ -227,7 +261,7 @@ export class BinStore {
     remaining: string[],
     result: Purged,
   ): Promise<void> {
-    const { container } = this.options.store;
+    const { container, photoCleanup } = this.options.store;
     const times = new Map<string, number>();
     for (const item of gone) {
       for (const url of item.data.images ?? []) {
@@ -236,6 +270,10 @@ export class BinStore {
       }
     }
     if (!times.size) return;
+    if (!photoCleanup) {
+      result.photosKept = times.size;
+      return;
+    }
     const drafts = this.options.inUse();
     const photos = new Set(times.keys());
     const versions = new Map<string, string>();
@@ -257,7 +295,8 @@ export class BinStore {
           photos.delete(url);
           continue;
         }
-        if (!Number.isFinite(time)) return;
+        const original = photoCleanup.originalVersion(url);
+        if (!strongVersion(original) || !Number.isFinite(time)) return;
         try {
           const version = photoVersion(url, time, await head(url));
           if (!version) {
@@ -265,7 +304,8 @@ export class BinStore {
             result.photosFailed++;
             return;
           }
-          versions.set(url, version);
+          if (version !== original) return;
+          versions.set(url, original);
         } catch (error) {
           if (!missing(error)) throw error;
           photos.delete(url);
@@ -280,19 +320,25 @@ export class BinStore {
         const etag = versions.get(url);
         if (!etag || photoVersion(url, times.get(url) as number, await head(url)) !== etag) return;
         // An entry waiting to save in another tab isn't in either listing yet.
-        const { pending } = await navigator.locks.query();
+        const { pending, held } = await navigator.locks.query();
         if (
           !pending ||
+          !held ||
+          [...pending, ...held].some((lock) => lock.name === pendingPhotoLock(container)) ||
           pending.some((lock) => lock.name === journalLockName(container) && lock.mode === "shared")
         )
           return;
         const waiting = this.options.inUse();
         if (!waiting) return;
-        photos.delete(url);
-        if (mentions(waiting, url)) continue;
+        if (mentions(waiting, url)) {
+          photos.delete(url);
+          continue;
+        }
         try {
-          await storage.delete(url, { ifMatch: etag });
+          if (!(await photoCleanup.deleteIfUnused(url, etag))) return;
+          photos.delete(url);
         } catch (error) {
+          photos.delete(url);
           // A lost answer is not permission to retry against a new version.
           if (missing(error)) continue;
           if (accessDenied(error)) result.denied = true;
@@ -301,6 +347,7 @@ export class BinStore {
           } catch (check) {
             if (missing(check)) continue;
             if (accessDenied(check)) result.denied = true;
+            result.photosUnconfirmed = (result.photosUnconfirmed ?? 0) + 1;
           }
           result.photosFailed++;
           return;

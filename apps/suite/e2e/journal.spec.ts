@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HILLS_PNG } from "../src/lib/demo-pod/binaries";
+import { fadedIn } from "./axe-results";
 import { seedDemoSession } from "./demo-session";
 import { searchFor } from "./header-search";
 import { historySettled } from "./history";
@@ -185,9 +186,12 @@ test("restores an entry from Recently deleted, then deletes it for good", async 
   await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete this entry for good?" });
   await expect(dialog).toContainText("This can't be undone.");
+  await expect(dialog).toContainText("Photos stay in your journal folder in Drive.");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(section.getByRole("button", { name: `Delete for good “${name}”` })).toBeFocused();
   await section.getByRole("button", { name: `Delete for good “${name}”` }).click();
+  await expect(dialog).toBeVisible();
+  await fadedIn(page);
   await accessible(page);
   await dialog.getByRole("button", { name: "Delete for good", exact: true }).click();
   await expect(section.getByRole("status")).toContainText(`“${name}” deleted for good.`);
@@ -745,8 +749,7 @@ test.describe("Writing", () => {
     await form.getByLabel("Title (optional)").fill("Notes for tomorrow");
     await words.fill(`${"Keep the first line.\n".repeat(24)}And the last.`);
     const save = form.getByRole("button", { name: "Save entry", exact: true });
-    await saveInReach(page, words, save);
-    await save.click();
+    await saveInReach(page, [words], save);
     await saved(page);
     await expect(
       page.getByRole("button", { name: "Notes for tomorrow", exact: true }),
@@ -758,10 +761,12 @@ test.describe("Writing", () => {
       await page.getByRole("menuitem", { name: "Remind me to write" }).click();
       await expect(reminder).toBeVisible();
     };
-    const exported = async (name: string) => {
-      const download = page.waitForEvent("download");
-      await reminder.getByRole("button", { name, exact: true }).click();
-      const file = await download;
+    const exported = async (name: string, field?: Locator) => {
+      const save = reminder.getByRole("button", { name, exact: true });
+      const [file] = await Promise.all([
+        page.waitForEvent("download"),
+        field ? saveInReach(page, [field], save) : save.click(),
+      ]);
       expect(file.suggestedFilename()).toBe("writing-reminder.ics");
       const calendar = (await readFile(await file.path(), "utf8")).replace(/\r?\n[ \t]/g, "");
       expect(calendar.match(/BEGIN:VEVENT/g)).toHaveLength(1);
@@ -778,9 +783,9 @@ test.describe("Writing", () => {
     const time = reminder.getByLabel("Time", { exact: true });
     await time.fill("07:30");
     await reminder.getByRole("button", { name: "Sunday", exact: true }).click();
-    await saveInReach(page, time, reminder.getByRole("button", { name: "Save for my calendar" }));
+    await fadedIn(page);
     await accessible(page);
-    const uid = await exported("Save for my calendar");
+    const uid = await exported("Save for my calendar", time);
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
     await open();
     await expect(time).toHaveValue("07:30");

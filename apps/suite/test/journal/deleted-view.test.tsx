@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeletedView } from "../../src/apps/journal/components/deleted-view";
 import type { BinSnapshot, DeletedEntry, Purged } from "../../src/apps/journal/state/bin-store";
+import { BinMovePendingError } from "../../src/lib/bin";
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date("2026-12-25T12:00:00Z");
@@ -84,6 +85,8 @@ it("lists what was deleted, restores it and moves on to the next", async () => {
 it("asks before deleting for good and before emptying", async () => {
   await click("Delete for good “one”");
   expect(dialog().textContent).toContain("“one” will be deleted for good");
+  expect(dialog().textContent).toContain("Photos stay in your journal folder in Drive.");
+  expect(dialog().textContent).toContain("This can't be undone.");
   await click("Cancel", dialog());
   expect(bin.purge).not.toHaveBeenCalled();
   await focused("Delete for good “one”");
@@ -174,4 +177,45 @@ it("disables destructive actions offline", async () => {
   expect(dialog()).toBeNull();
   expect(bin.restore).not.toHaveBeenCalled();
   expect(bin.purge).not.toHaveBeenCalled();
+});
+
+it("leaves focus on another action chosen during a slow restore", async () => {
+  const waiting = Promise.withResolvers<void>();
+  bin.restore.mockImplementationOnce(async (entry) => {
+    await waiting.promise;
+    drop([entry]);
+  });
+  await click("Restore “one”");
+  const chosen = [...host.querySelectorAll("button")].find(
+    (node) => node.textContent === "Delete for good “three”",
+  );
+  if (!chosen) throw new Error("Missing action");
+  chosen.focus();
+  expect(document.activeElement).toBe(chosen);
+  await act(async () => waiting.resolve());
+  expect(status()).toBe("“one” is back in your journal.");
+  expect(document.activeElement).toBe(chosen);
+});
+
+it("focuses the heading as the final row leaves, even while the journal is reloading", async () => {
+  const reloading = Promise.withResolvers<void>();
+  await act(async () => set({ items: [item("one")] }));
+  bin.restore.mockImplementationOnce(async (entry) => {
+    drop([entry]);
+    await reloading.promise;
+  });
+  await click("Restore “one”");
+  expect(status()).toBe("Working…");
+  expect(document.activeElement).toBe(host.querySelector("h2"));
+  await act(async () => reloading.resolve());
+  await focused("Recently deleted");
+});
+
+it("explains why a move still in progress cannot be restored yet", async () => {
+  bin.restore.mockRejectedValueOnce(new BinMovePendingError());
+  await click("Restore “one”");
+  expect(status()).toBe("This item is still being moved. Try again in a moment.");
+  await focused("Restore “one”");
+  await click("Restore “one”");
+  expect(status()).toBe("“one” is back in your journal.");
 });

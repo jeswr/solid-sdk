@@ -100,6 +100,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 async function render() {
   await act(async () => root.render(<JournalPage />));
@@ -935,4 +936,108 @@ it("shows Recently deleted at its own address, without the journal's entries", a
   expect(host.querySelector(".jn-entry")).toBeNull();
   const link = host.querySelector('nav[aria-label="Journal views"] a[aria-current]');
   expect(link?.textContent).toBe("Recently deleted");
+});
+
+function prepareDeletedView() {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
+  const deleted = {
+    url: "https://pod.example/journal/.trash/one.ttl",
+    data: { ...entry, title: "Deleted words" },
+    deletedAt: new Date(),
+    ageMs: 0,
+  };
+  const snapshot = { status: "ready", items: [deleted], unreadable: 0 };
+  Object.assign(state, {
+    bin: { load: vi.fn(), getSnapshot: () => snapshot, subscribe: () => () => {} },
+  });
+}
+async function showDeletedView() {
+  const link = [...host.querySelectorAll("aside a")].find(
+    (node) => node.textContent === "Recently deleted",
+  ) as HTMLAnchorElement;
+  await act(async () => {
+    link.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(location.search).toBe("?view=deleted");
+  expect(host.querySelector(".jn-deleted")?.textContent).toContain("Deleted words");
+  expect(host.querySelector("main")?.textContent).not.toContain("A good day");
+}
+async function journalOptions() {
+  await act(async () => {
+    const options = button("Journal options");
+    options.focus();
+    options.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }),
+    );
+  });
+}
+it.each([
+  "",
+  "good",
+])("keeps hidden entries out of the print menu in Recently deleted after searching for ‘%s’", async (search) => {
+  prepareDeletedView();
+  await render();
+  searched = search;
+  await click("Search from the header");
+  await showDeletedView();
+  await journalOptions();
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu?.textContent).toContain("Remind me to write");
+  expect(menu?.textContent).not.toContain("Print");
+  expect(document.querySelector(".jn-print")).toBeNull();
+});
+
+it("cancels a print job still waiting for a photo when Recently deleted opens", async () => {
+  prepareDeletedView();
+  const picture = Promise.withResolvers<Blob>();
+  state.entries = [{ ...entry, images: ["https://pod.example/journal/one.png"] }];
+  state.photo = () => picture.promise;
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  try {
+    await render();
+    await journalOptions();
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (choice) => choice.textContent === "Print or save as PDF",
+    );
+    if (!action) throw new Error("Missing print option on Entries");
+    await act(async () => action.click());
+    expect(document.querySelector(".jn-print")).not.toBeNull();
+    expect(host.textContent).toContain("Preparing pages to print");
+    await showDeletedView();
+    expect(document.querySelector(".jn-print")).toBeNull();
+    expect(host.textContent).not.toContain("Preparing pages to print");
+    await act(async () => picture.resolve(new Blob(["photo"], { type: "image/png" })));
+    expect(print).not.toHaveBeenCalled();
+  } finally {
+    print.mockRestore();
+  }
+});
+
+it("tracks the visible top of a phone browser while writing and tapping Save", async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 900, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.stubGlobal("innerHeight", 900);
+  vi.stubGlobal("innerWidth", 375);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
+  await render();
+  await click("New entry");
+  const html = document.documentElement;
+  expect(document.activeElement).toBe(words());
+  viewport.height = 410;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("490px");
+  viewport.offsetTop = 120;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("120px");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("370px");
+  button("Save entry").focus();
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  viewport.height = 900;
+  viewport.offsetTop = 0;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.hasAttribute("data-phone-keyboard")).toBe(false);
+  await act(async () => root.render(null));
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("");
 });

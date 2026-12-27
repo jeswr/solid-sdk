@@ -12,7 +12,11 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
-import { mentionsPhotoId, withJournalChange } from "@/apps/journal/lib/photo-references";
+import {
+  mentionsPhotoId,
+  reservePhotos,
+  withJournalChange,
+} from "@/apps/journal/lib/photo-references";
 import { accessDenied, type Bin, BinUnavailableError } from "@/lib/bin";
 import { PrivateContainerError } from "@/lib/private-container-error";
 import { type BookmarkItem, cleanTags } from "../lib/library";
@@ -92,8 +96,10 @@ export function createLibraryStore(
   /** A link to a photo can be saved while Journal is deciding whether it is safe to delete. */
   journalFolder?: string,
 ) {
+  const linksPhoto = (fields: BookmarkData | BookmarkPatch) =>
+    mentionsPhotoId(Object.values(fields).join("\n"));
   const saveWithLinks = <T>(fields: BookmarkData | BookmarkPatch, write: () => Promise<T>) =>
-    journalFolder && mentionsPhotoId(JSON.stringify(fields))
+    journalFolder && linksPhoto(fields)
       ? withJournalChange(journalFolder, "shared", write)
       : write();
   const confirmed = new Map<string, StoredBookmark>();
@@ -320,7 +326,15 @@ export function createLibraryStore(
         });
       return !failure;
     };
-    const task = queue.then(run);
+    const protect =
+      journalFolder &&
+      (change.kind === "add"
+        ? change.items.some(({ data }) => linksPhoto(data))
+        : change.kind === "edit"
+          ? linksPhoto(change.patch)
+          : change.kind === "tag" && mentionsPhotoId(change.tags.join("\n")));
+    const release = protect ? reservePhotos(journalFolder) : undefined;
+    const task = queue.then(run).finally(release);
     const done = () => {};
     queue = task.then(done, done);
     return task;

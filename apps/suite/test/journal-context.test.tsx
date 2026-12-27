@@ -25,7 +25,7 @@ import {
 import { type BinOptions, BinUnavailableError, createBin } from "../src/lib/bin";
 import { RELOAD_GAP_MS } from "../src/lib/pod-reloads";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { photo as attached, photoLocks, photoPod } from "./journal-photo-fixture";
+import { photo as attached, photoCleanup, photoLocks, photoPod } from "./journal-photo-fixture";
 
 vi.mock("../src/apps/journal/demo/sample", () => ({ ensureSample: vi.fn(async () => {}) }));
 vi.mock("../src/apps/journal/lib/data/store", () => ({ openJournalData: vi.fn() }));
@@ -33,7 +33,13 @@ const pod = vi.hoisted(() => ({
   storage: {
     delete: vi.fn(async () => {}),
   },
-  bin: { put: vi.fn(), list: vi.fn(), restore: vi.fn(), remove: vi.fn(async (item) => item) },
+  bin: {
+    folder: "https://pod.example/journal/.trash/",
+    put: vi.fn(),
+    list: vi.fn(),
+    restore: vi.fn(),
+    remove: vi.fn(async (item) => item),
+  },
 }));
 vi.mock("../src/lib/session/pod-client", () => ({
   openPodClient: vi.fn(async () => ({ storage: pod.storage })),
@@ -529,6 +535,7 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
     data: { ...entry, images: [photo] },
   };
   vi.mocked(store.list).mockResolvedValue([entry]);
+  Object.assign(store, { photoCleanup: photoCleanup(pod.storage) });
   Object.assign(pod.storage, photoPod({ items: [], entries: [entry], files: [photo] }));
   vi.mocked(store.photo).mockResolvedValue(new Blob(["image"], { type: "image/png" }));
   pod.bin.list.mockResolvedValue({ items: [item], unreadable: 0 });
@@ -574,6 +581,28 @@ it("keeps deleted entries in the bin, whose changes do not read the journal agai
   await act(async () => void (await value.bin.purge([item])));
   expect(pod.storage.delete).not.toHaveBeenCalled();
   localStorage.clear();
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    expect(
+      value.drafts.put({
+        ...draft,
+        text: `[Unstored](${photo})`,
+        tags: [],
+        location: "",
+        weather: "",
+        images: [],
+        updated: 2,
+      }),
+    ).toBe(false);
+    expect(localStorage.length).toBe(0);
+    await act(async () => void (await value.bin.purge([item])));
+    expect(pod.storage.delete).not.toHaveBeenCalled();
+  } finally {
+    full.mockRestore();
+  }
+  await act(async () => value.drafts.remove(draft.id));
   await act(async () => void (await value.bin.purge([item])));
   expect(pod.storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
   expect(store.photo).toHaveBeenCalledExactlyOnceWith(photo);

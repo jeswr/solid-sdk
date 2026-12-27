@@ -30,8 +30,10 @@ const DOCUMENT_MAX_BYTES = 20 * 1024 * 1024;
 
 export interface DeletionTime {
   deletedAt: Date;
-  /** Measured entirely on the pod. null means we can't safely expire this copy. */
+  /** Exact age on the pod. null means we can't show a countdown. */
   ageMs?: number | null;
+  /** A server timestamp can prove expiry without telling us the age today. */
+  minimumAgeMs?: number;
 }
 
 export interface BinItem<T> extends DeletionTime {
@@ -53,7 +55,7 @@ export interface BinOptions<T> {
   /** Reads the item at its original address from the document. */
   parse: (original: string, dataset: DatasetCore) => T | undefined;
   /** Server time, when available. Neither device's clock can trigger a delete. */
-  now?: () => Promise<number | undefined>;
+  now?: () => Promise<PodTime | undefined>;
   /** The item is restored, but the pod refused to let this person remove the bin copy. */
   onCleanupDenied?: () => void;
 }
@@ -75,6 +77,13 @@ export class BinUnavailableError extends Error {
   constructor() {
     super("This storage can't keep deleted items. Nothing was deleted.");
     this.name = "BinUnavailableError";
+  }
+}
+
+export class BinMovePendingError extends Error {
+  constructor() {
+    super("This item is still being moved. Try again in a moment.");
+    this.name = "BinMovePendingError";
   }
 }
 
@@ -119,11 +128,21 @@ function serial<T>(original: string, work: () => Promise<T>): Promise<T> {
   return locks ? locks.request(`suite-bin:${original}`, work) : work();
 }
 
+/** One opaque name per source version, shared by independent devices. The UUIDv8
+ * also identifies a copy whose original DELETE may still be in flight. */
+async function copyName(url: string, etag: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([url, etag]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}.ttl`;
+}
+
+type PodTime = number | { lowerBound: number };
 /** The pod's clock. Last-Modified is a lower bound when CORS hides Date. */
 export async function podTime(
   fetch: typeof globalThis.fetch,
   folder: string,
-): Promise<number | undefined> {
+): Promise<PodTime | undefined> {
   try {
     const response = await fetch(folder, {
       method: "HEAD",
@@ -131,10 +150,11 @@ export async function podTime(
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    const time = Date.parse(
-      response.headers.get("date") ?? response.headers.get("last-modified") ?? "",
-    );
-    if (response.ok && Number.isFinite(time)) return time;
+    if (!response.ok) return;
+    const time = Date.parse(response.headers.get("date") ?? "");
+    if (Number.isFinite(time)) return time;
+    const lowerBound = Date.parse(response.headers.get("last-modified") ?? "");
+    if (Number.isFinite(lowerBound)) return { lowerBound };
   } catch {
     // Without a date, leave the items available for restore.
   }
@@ -229,6 +249,13 @@ export function createBin<T>({
       (etag !== null && item.etag !== etag)
     )
       changed(item.url);
+    if (etag === null) {
+      // We can restore from an identical graph re-read at the listed version, but
+      // never authorise a delete on the strength of the unversioned response.
+      const checked = await read(item.url);
+      if (checked.etag !== item.etag || !isomorphicGraph(dataset, checked.dataset))
+        changed(item.url);
+    }
     return { ...record, etag };
   };
 
@@ -237,6 +264,21 @@ export function createBin<T>({
       return (await storage.head(url, { revalidate: true })).etag;
     } catch (error) {
       return isGone(error) ? "gone" : null;
+    }
+  };
+  const rejectPending = async (original: string, copy: string, etag: string | null) => {
+    if (!strongVersion(etag) || binFolder + (await copyName(original, etag)) === copy)
+      throw new BinMovePendingError();
+  };
+  const requireMoved = async (original: string, copy: string, action: "restore" | "remove") => {
+    try {
+      const { etag } = await storage.head(original, { revalidate: true });
+      await rejectPending(original, copy, etag);
+      // Restore also checks the actual words on a clash. A purge has no such
+      // second check, so request the same representation used to make the copy.
+      if (action === "remove") await rejectPending(original, copy, (await read(original)).etag);
+    } catch (error) {
+      if (!isGone(error)) throw error;
     }
   };
   /** Roll back only our exact copy, and only while the original version is still there. */
@@ -268,45 +310,93 @@ export function createBin<T>({
     if (!strongVersion(etag) || original.etag !== etag) changed(url);
     if (parse(url, original.dataset) === undefined) throw new TypeError("This item can't be read.");
     await open(true);
-    const copy = `${binFolder}${crypto.randomUUID()}.ttl`;
-    const dataset = new Store([...original.dataset]);
-    const record = new TrashRecord(copy, dataset, DataFactory);
-    record.types.add(TRASH_ENTITY);
-    record.originalDocument = url;
-    record.deletedAt = new Date();
-    let made: Awaited<ReturnType<typeof create>>;
+    const copy = binFolder + (await copyName(url, etag));
+    // Reserve the name with just the link to the source. A lost CREATE reply can
+    // only roll back this reservation, never a verified backup made by another
+    // device at the same instant. The words are written once, with If-Match.
+    const reservation = new Store();
+    const link = new TrashRecord(copy, reservation, DataFactory);
+    link.types.add(TRASH_ENTITY);
+    link.originalDocument = url;
+    let reserved: Awaited<ReturnType<typeof create>> | undefined;
     try {
-      made = await create(binFolder, copy, dataset);
+      reserved = await create(binFolder, copy, reservation);
     } catch (error) {
-      if (uncertain(error) && (await version(url)) === etag) await discard(copy, dataset);
-      throw error;
+      if (!(error instanceof StorageError && error.code === "conflict" && error.status === 412)) {
+        if (uncertain(error) && (await version(url)) === etag) await discard(copy, reservation);
+        throw error;
+      }
     }
-    const stored = await read(copy);
-    if (
-      !isomorphicGraph(dataset, stored.dataset) ||
-      !strongVersion(stored.etag ?? made.etag) ||
-      (made.etagSource === "response" && stored.etag && stored.etag !== made.etag)
-    )
-      changed(copy);
+    const matchingBackup = (graph: DatasetCore) => {
+      const previous = decode(copy, graph);
+      if (previous?.original !== url || !isomorphicGraph(previous.content, original.dataset))
+        changed(copy);
+      return previous;
+    };
+    const dataset = new Store([...original.dataset, ...reservation]);
+    const record = new TrashRecord(copy, dataset, DataFactory);
+    let deletedAt = new Date();
+    let claim = reserved?.etagSource === "response" ? reserved.etag : null;
+    let reused = false;
+    if (!strongVersion(claim)) {
+      const existing = await read(copy);
+      if (!strongVersion(existing.etag)) changed(copy);
+      claim = existing.etag;
+      if (!isomorphicGraph(reservation, existing.dataset)) {
+        // A previous attempt got as far as copying. Reclaim only that same
+        // graph, with a new version its first writer cannot roll back under us.
+        const previous = matchingBackup(existing.dataset);
+        if (deletedAt.getTime() === previous.deletedAt.getTime())
+          deletedAt = new Date(previous.deletedAt.getTime() + 1);
+        reused = true;
+      }
+    }
+    record.deletedAt = deletedAt;
+    let stored: Awaited<ReturnType<typeof read>>;
+    try {
+      const made = await storage.writeRdf(copy, dataset, { ifMatch: claim });
+      stored = await read(copy);
+      if (
+        !isomorphicGraph(dataset, stored.dataset) ||
+        !strongVersion(stored.etag) ||
+        (made.etagSource === "response" && stored.etag !== made.etag)
+      )
+        changed(copy);
+    } catch (error) {
+      // Another device may have finished this move while we held the reservation.
+      if (!failedWith(error, "precondition-failed") || (await version(url)) !== "gone") throw error;
+      const completed = await read(copy);
+      if (!strongVersion(completed.etag)) changed(copy);
+      matchingBackup(completed.dataset);
+      return;
+    }
     try {
       await storage.delete(url, { ifMatch: etag });
     } catch (error) {
       const still = await version(url);
       if (still === "gone" && !accessDenied(error)) return;
-      if (still === etag) await discard(copy, dataset, stored.etag);
+      // A timeout can precede a successful DELETE. Even a visible original
+      // cannot authorise rollback unless this attempt was definitively refused.
+      if (!reused && still === etag && accessDenied(error))
+        await discard(copy, dataset, stored.etag);
       throw error;
     }
   };
 
   /** Compare an existing restore or a lost reply, without overwriting a newer occupant. */
-  const restoreTo = async (url: string, content: DatasetCore) => {
+  const restoreTo = async (url: string, content: DatasetCore, sourceCopy?: string) => {
     try {
       await create(folder, url, content);
     } catch (error) {
       const taken = failedWith(error, "conflict");
       if (!taken && !uncertain(error)) throw error;
       try {
-        if (isomorphicGraph(content, (await read(url)).dataset)) return true;
+        const existing = await read(url);
+        if (isomorphicGraph(content, existing.dataset)) {
+          // HEAD and an RDF GET may describe different representations.
+          if (sourceCopy) await rejectPending(url, sourceCopy, existing.etag);
+          return true;
+        }
       } catch (failure) {
         if (!isGone(failure) && !isDamaged(failure) && !failedWith(failure, "forbidden"))
           throw failure;
@@ -344,7 +434,8 @@ export function createBin<T>({
       }
       const items: BinItem<T>[] = [];
       if (entries.length) await open(false);
-      const time = entries.length ? await now?.() : undefined;
+      const clock = entries.length ? await now?.() : undefined;
+      const time = typeof clock === "number" ? clock : clock?.lowerBound;
       const work = async () => {
         for (let entry = entries.pop(); entry; entry = entries.pop()) {
           const { url, modified } = entry;
@@ -373,7 +464,8 @@ export function createBin<T>({
               original,
               deletedAt,
               data,
-              ageMs,
+              ageMs: typeof clock === "number" ? ageMs : null,
+              ...(typeof clock === "object" && ageMs !== null && { minimumAgeMs: ageMs }),
               ...(modified && { storedAt: modified }),
             });
           } catch (error) {
@@ -394,12 +486,21 @@ export function createBin<T>({
       serial(item.original, async () => {
         const { original, content, etag } = await current(item);
         await secure(folder, false);
-        let restored = original;
-        if (!(await restoreTo(original, content))) {
-          // One stable alternative per deletion, even after an interrupted restore.
-          restored = folder + item.url.slice(binFolder.length);
-          if (!(await restoreTo(restored, relocate(content, [[original, restored]]))))
-            changed(restored);
+        await requireMoved(original, item.url, "restore");
+        // An earlier restore may have succeeded at the fallback while its cleanup
+        // failed. Check it first, even if the original address has since become free.
+        const fallback = folder + item.url.slice(binFolder.length);
+        const moved = relocate(content, [[original, fallback]]);
+        let restored = fallback;
+        let alreadyThere = false;
+        try {
+          alreadyThere = isomorphicGraph(moved, (await read(fallback)).dataset);
+        } catch (error) {
+          if (!isGone(error) && !isDamaged(error)) throw error;
+        }
+        if (!alreadyThere) {
+          if (await restoreTo(original, content, item.url)) restored = original;
+          else if (!(await restoreTo(fallback, moved))) changed(fallback);
         }
         try {
           if (etag) await storage.delete(item.url, { ifMatch: etag });
@@ -423,6 +524,7 @@ export function createBin<T>({
             if (head.lastModified)
               storedAt = new Date(Math.min(head.lastModified.getTime(), item.storedAt.getTime()));
           }
+          await requireMoved(original, item.url, "remove");
           await storage.delete(item.url, { ifMatch: etag });
           return {
             url: item.url,
@@ -442,7 +544,9 @@ export function createBin<T>({
 }
 
 export function isExpired(item: DeletionTime, now = Date.now()): boolean {
-  return item.ageMs !== null && (item.ageMs ?? now - item.deletedAt.getTime()) >= BIN_DAYS * DAY;
+  const age =
+    item.ageMs === null ? item.minimumAgeMs : (item.ageMs ?? now - item.deletedAt.getTime());
+  return age !== undefined && age >= BIN_DAYS * DAY;
 }
 
 /** Whole days left, bounded even when the clock shown on this device is wrong. */

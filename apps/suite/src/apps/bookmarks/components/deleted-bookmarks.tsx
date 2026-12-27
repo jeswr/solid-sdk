@@ -16,8 +16,8 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { accessDenied, BIN_DAYS, NO_ACCESS } from "@/lib/bin";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { accessDenied, BIN_DAYS, BinMovePendingError, NO_ACCESS } from "@/lib/bin";
 import { AppHeading } from "@/shell/app-frame";
 import { deletedWhen } from "../lib/deleted";
 import { bookmarkTitle } from "../lib/library";
@@ -48,6 +48,14 @@ export function DeletedBookmarks({
 }) {
   const bin = useBookmarkBin();
   const store = useMemo(() => (bin ? createBinStore(bin) : undefined), [bin]);
+  // A pending restore can finish after sign-out, when notices belong to the next account.
+  const active = useRef(store);
+  useLayoutEffect(() => {
+    active.current = store;
+    return () => {
+      active.current = undefined;
+    };
+  }, [store]);
   const { status, items, unreadable, incomplete, expiryError } = useSyncExternalStore(
     store?.subscribe ?? noSubscribe,
     store?.getSnapshot ?? (() => OPENING),
@@ -96,11 +104,17 @@ export function DeletedBookmarks({
     left.current = items.indexOf(item);
     try {
       await store?.restore(item);
+      if (active.current !== store) return;
       say(`Restored '${title(item)}'.`);
       onRestored();
     } catch (error) {
+      if (active.current !== store) return;
       toast.error(
-        accessDenied(error) ? NO_ACCESS : `Couldn't restore '${title(item)}'. Try again.`,
+        accessDenied(error)
+          ? NO_ACCESS
+          : error instanceof BinMovePendingError
+            ? error.message
+            : `Couldn't restore '${title(item)}'. Try again.`,
       );
     }
   };
@@ -116,12 +130,16 @@ export function DeletedBookmarks({
       failed =
         (await store?.purge(chosen, (count) => {
           missing = count;
-          if (count) onRestored();
+          if (count && active.current === store) onRestored();
         })) ?? 0;
     } catch (error) {
-      toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't delete these bookmarks. Try again.");
+      if (active.current === store)
+        toast.error(
+          accessDenied(error) ? NO_ACCESS : "Couldn't delete these bookmarks. Try again.",
+        );
       return;
     }
+    if (active.current !== store) return;
     const [only] = chosen;
     if (failed)
       toast.error(

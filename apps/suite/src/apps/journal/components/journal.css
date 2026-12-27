@@ -457,6 +457,11 @@
   overflow-y: auto;
 }
 @media (max-width: 767px), (max-height: 480px) {
+  /* Keep the whole form between the panned top edge and the keyboard. */
+  html[data-phone-keyboard] .jn-reminder[data-slot="dialog-content"]:has([data-form-actions]) {
+    top: calc((100dvh - var(--keyboard-inset, 0px) + var(--keyboard-offset, 0px)) / 2);
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
+  }
   .jn-reminder[data-slot="dialog-content"] {
     display: flex;
     flex-direction: column;
@@ -472,11 +477,11 @@
 }
 /* Writing fills the screen: the words come first and everything else follows them. */
 .jn-editor {
-  inset: 0;
+  inset: var(--keyboard-offset, 0px) 0 0;
   width: 100vw;
   max-width: none;
   max-inline-size: none;
-  height: calc(100dvh - var(--keyboard-inset, 0px));
+  height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
   max-height: none;
   translate: none;
   display: flex;

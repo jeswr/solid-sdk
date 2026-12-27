@@ -5,6 +5,8 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { DataFactory, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deletedWhen as bookmarkWhen } from "../src/apps/bookmarks/lib/deleted";
+import { deletedWhen as journalWhen } from "../src/apps/journal/state/bin-store";
 import { noteAccessChange, OWNER_ONLY_TRUST_MS } from "../src/lib/access-changes";
 import { createBin, daysLeft, isExpired, podTime } from "../src/lib/bin";
 import { TRASH_ENTITY, TrashRecord } from "../src/lib/trash-record";
@@ -28,7 +30,7 @@ async function setup() {
     storage.write(to, await words(to, text), { ifMatch: "*", contentType: turtle });
   const saved = { url, etag: (await write(url, "Original")).etag as string };
   const secure = vi.fn(async (_address: string, _created: boolean) => {});
-  const now = vi.fn(async () => time as number | undefined);
+  const now = vi.fn(async () => time as Awaited<ReturnType<typeof podTime>>);
   const open = (onCleanupDenied?: () => void) =>
     createBin({
       storage,
@@ -124,7 +126,7 @@ describe("safe copies", () => {
     expect(entryEntity.parse(url, (await storage.readRdf(url)).dataset)?.text).toBe("New words");
   });
   it("verifies what was copied before deleting either the original or the bin item", async () => {
-    const { storage, bin, saved, put, names, write } = await setup();
+    const { storage, bin, saved, names, write } = await setup();
     const create = storage.create;
     const corrupt = () =>
       vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => {
@@ -135,7 +137,17 @@ describe("safe copies", () => {
     corrupt();
     await expect(bin.put(saved)).rejects.toThrow();
     expect(await names(folder)).toContain(url);
-    const item = await put();
+    const [damaged] = await names();
+    expect(damaged).toBeDefined();
+    // A damaged backup must never be adopted or overwritten on retry.
+    await expect(bin.put(saved)).rejects.toThrow();
+    expect(await names()).toEqual([damaged]);
+    expect(await names(folder)).toContain(url);
+    // Repair the source independently. This is now a new version to move.
+    const next = await write(url, "Original");
+    await bin.put({ url, etag: next.etag as string });
+    const [item] = (await bin.list()).items;
+    if (!item) throw new Error("Missing new version");
     corrupt();
     await expect(bin.restore(item)).rejects.toThrow();
     expect(await names()).toContain(item.url);
@@ -366,7 +378,7 @@ describe("listing and expiry", () => {
       expect.objectContaining({ method: "HEAD", cache: "no-store", redirect: "error" }),
     );
     fetch.mockResolvedValueOnce(new Response(null, { headers: { "last-modified": date } }));
-    expect(await podTime(fetch, folder)).toBe(created.getTime());
+    expect(await podTime(fetch, folder)).toEqual({ lowerBound: created.getTime() });
     fetch.mockResolvedValueOnce(new Response(null));
     expect(await podTime(fetch, folder)).toBeUndefined();
     fetch.mockResolvedValueOnce(new Response(null, { status: 403, headers: { date } }));
@@ -450,4 +462,326 @@ describe("listing and expiry", () => {
     expect(isExpired(await first())).toBe(false);
     expect(daysLeft({ deletedAt: new Date(Date.now() + 80 * day) })).toBe(30);
   });
+});
+
+describe("independent devices and interrupted moves", () => {
+  it("cannot restore or purge the backup while the source delete is in flight", async () => {
+    const { storage, bin, saved, open, names } = await setup();
+    const second = open();
+    const remove = storage.delete;
+    vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+      vi.stubGlobal("navigator", {});
+      const [copy] = (await second.list()).items;
+      if (!copy) throw new Error("Missing backup");
+      expect(copy.data.text).toBe("Original");
+      await expect(second.restore(copy)).rejects.toMatchObject({ name: "BinMovePendingError" });
+      await expect(second.remove(copy)).rejects.toMatchObject({ name: "BinMovePendingError" });
+      expect(await names()).toEqual([copy.url]);
+      return remove(...args);
+    });
+    await bin.put(saved);
+    const [copy] = (await second.list()).items;
+    if (!copy) throw new Error("Lost both copies");
+    expect(await second.restore(copy)).toBe(url);
+    expect(entryEntity.parse(url, (await storage.readRdf(url)).dataset)?.text).toBe("Original");
+    expect(await names()).toEqual([]);
+  });
+  it.each([
+    "network",
+    "server",
+  ] as const)("a late DELETE after a %s error still leaves the backup", async (code) => {
+    const { storage, bin, saved, names } = await setup();
+    const remove = storage.delete;
+    let finish!: () => Promise<void>;
+    vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+      finish = () => remove(...args);
+      throw error(code);
+    });
+    await expect(bin.put(saved)).rejects.toMatchObject({ code });
+    expect(await names(folder)).toContain(url);
+    await finish();
+    expect(await names(folder)).not.toContain(url);
+    const [copy] = (await bin.list()).items;
+    if (!copy) throw new Error("Backup rolled back");
+    expect(copy.data.text).toBe("Original");
+    expect(await bin.restore(copy)).toBe(url);
+  });
+  it("two devices moving one version reuse one verified copy", async () => {
+    const { storage, bin, saved, open, names } = await setup();
+    const remove = storage.delete;
+    const second = open();
+    vi.useFakeTimers({ toFake: ["Date"], now: created });
+    vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+      vi.stubGlobal("navigator", {});
+      const before = await names();
+      await second.put(saved);
+      expect(await names()).toEqual(before);
+      return remove(...args);
+    });
+    await bin.put(saved);
+    expect(await names(folder)).not.toContain(url);
+    const { items } = await second.list();
+    expect(items).toMatchObject([{ original: url, data: { text: "Original" } }]);
+    if (!items[0]) throw new Error("Missing copy");
+    await second.remove(items[0]);
+    expect(await names()).toEqual([]);
+  });
+  it("a refused retry cannot discard the copy protecting a late delete", async () => {
+    const { storage, bin, saved, names, open } = await setup();
+    const remove = storage.delete;
+    let finish!: () => Promise<void>;
+    vi.spyOn(storage, "delete")
+      .mockImplementationOnce(async (...args) => {
+        finish = () => remove(...args);
+        throw error("network");
+      })
+      .mockRejectedValueOnce(error("forbidden"));
+    await expect(bin.put(saved)).rejects.toMatchObject({ code: "network" });
+    const copies = await names();
+    expect(copies).toHaveLength(1);
+    await expect(open().put(saved)).rejects.toMatchObject({ code: "forbidden" });
+    expect(await names()).toEqual(copies);
+    await finish();
+    expect((await bin.list()).items).toMatchObject([{ data: { text: "Original" } }]);
+  });
+  it("an interrupted restore reuses its fallback even if the old address is now free", async () => {
+    const { storage, bin, put, names, write, open } = await setup();
+    const item = await put();
+    const occupied = await write(url, "Other words");
+    vi.spyOn(storage, "delete").mockRejectedValueOnce(error("network"));
+    const first = await bin.restore(item);
+    expect(first).not.toBe(url);
+    expect(await names()).toEqual([item.url]);
+    await storage.delete(url, { ifMatch: occupied.etag as string });
+    expect(await open().restore(item)).toBe(first);
+    expect(await names(folder)).toEqual([binFolder, first]);
+    expect(await names()).toEqual([]);
+  });
+  it("refuses different words when the current read has lost its validator", async () => {
+    const { storage, bin, put, names } = await setup();
+    const item = await put();
+    const graph = entryEntity.build(url, { created, text: "Someone else's words" });
+    const record = new TrashRecord(item.url, graph, DataFactory);
+    record.types.add(TRASH_ENTITY);
+    record.originalDocument = url;
+    record.deletedAt = item.deletedAt;
+    await storage.writeRdf(item.url, graph, { ifMatch: item.etag });
+    const read = storage.readRdf;
+    vi.spyOn(storage, "readRdf").mockImplementation(async (id, opts) => {
+      const result = await read(id, opts);
+      return id === item.url ? { ...result, etag: null } : result;
+    });
+    await expect(bin.restore(item)).rejects.toMatchObject({ code: "precondition-failed" });
+    expect(await names()).toEqual([item.url]);
+    expect(await names(folder)).toEqual([binFolder]);
+  });
+  it("does not show a countdown from a folder's last change but expires on a proven lower bound", async () => {
+    const { bin, put, now } = await setup();
+    await put();
+    const clock = async (days: number) =>
+      podTime(
+        async () =>
+          new Response(null, {
+            headers: { "last-modified": new Date(created.getTime() + days * day).toUTCString() },
+          }),
+        folder,
+      );
+    now.mockResolvedValueOnce(await clock(0));
+    const [first] = (await bin.list()).items;
+    if (!first) throw new Error("No copy");
+    const later = created.getTime() + 31 * day;
+    expect(isExpired(first, later)).toBe(false);
+    for (const when of [journalWhen, bookmarkWhen])
+      expect(when(first, later)).toBe("We couldn't check when this was deleted");
+    now.mockResolvedValueOnce(await clock(31));
+    const [expired] = (await bin.list()).items;
+    if (!expired) throw new Error("No copy");
+    expect(isExpired(expired, created.getTime())).toBe(true);
+    expect(expired.ageMs).toBeNull();
+  });
+});
+
+it("a timed out copy request cannot roll back a second device's backup with the same timestamp", async () => {
+  const { bin, storage, saved, open, names } = await setup();
+  vi.useFakeTimers({ toFake: ["Date"], now: created });
+  vi.stubGlobal("navigator", {});
+  const other = open();
+  const deleting = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const remove = storage.delete;
+  vi.spyOn(storage, "delete").mockImplementation(async (address, options) => {
+    if (address === url) {
+      deleting.resolve();
+      await finish.promise;
+    }
+    await remove(address, options);
+  });
+  let moving!: Promise<void>;
+  vi.spyOn(storage, "create").mockImplementationOnce(async () => {
+    moving = other.put(saved);
+    await deleting.promise;
+    throw error("network");
+  });
+  await expect(bin.put(saved)).rejects.toMatchObject({ code: "network" });
+  finish.resolve();
+  await moving;
+  expect(await names(folder)).toEqual([binFolder]);
+  expect((await bin.list()).items).toMatchObject([{ original: url, data: { text: "Original" } }]);
+});
+
+it.each([
+  "forbidden",
+  "network",
+] as const)("preserves the backup when the previous fallback can't be checked (%s)", async (code) => {
+  const { bin, storage, put, names } = await setup();
+  const item = await put();
+  const fallback = folder + item.url.slice(binFolder.length);
+  const read = storage.readRdf;
+  vi.spyOn(storage, "readRdf").mockImplementation(async (address, options) => {
+    if (address === fallback) throw error(code);
+    return read(address, options);
+  });
+  await expect(bin.restore(item)).rejects.toMatchObject({ code });
+  expect(await names(folder)).toEqual([binFolder]);
+  expect(await names()).toEqual([item.url]);
+});
+
+it("never overwrites an unversioned reservation, and can retry once versions return", async () => {
+  const { storage, bin, saved, names } = await setup();
+  const create = storage.create;
+  vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => ({
+    ...(await create(...args)),
+    etag: null,
+    etagSource: "follow-up",
+  }));
+  const read = storage.readRdf;
+  const unknown = vi.spyOn(storage, "readRdf").mockImplementation(async (address, options) => {
+    const value = await read(address, options);
+    return address.startsWith(binFolder) ? { ...value, etag: null } : value;
+  });
+  const write = vi.spyOn(storage, "writeRdf");
+  const remove = vi.spyOn(storage, "delete");
+  await expect(bin.put(saved)).rejects.toMatchObject({ code: "precondition-failed" });
+  expect(write).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  expect(await names(folder)).toContain(url);
+  const addresses = await names();
+  expect(addresses).toHaveLength(1);
+  unknown.mockRestore();
+  await bin.put(saved);
+  expect(await names()).toEqual(addresses);
+  expect((await bin.list()).items).toMatchObject([{ data: { text: "Original" } }]);
+});
+
+it("reuses the verified backup when a conditional write commits without its reply", async () => {
+  const { storage, bin, saved, names } = await setup();
+  const write = storage.writeRdf;
+  vi.spyOn(storage, "writeRdf").mockImplementationOnce(async (...args) => {
+    await write(...args);
+    throw error("network");
+  });
+  await expect(bin.put(saved)).rejects.toMatchObject({ code: "network" });
+  expect(await names(folder)).toContain(url);
+  const [copy] = (await bin.list()).items;
+  if (!copy) throw new Error("Missing backup");
+  expect(copy.data.text).toBe("Original");
+  await bin.put(saved);
+  expect(await names()).toEqual([copy.url]);
+  expect(await names(folder)).not.toContain(url);
+});
+
+it("two devices racing to claim a fresh version finish with one restore point", async () => {
+  const { bin, open, saved, names } = await setup();
+  vi.stubGlobal("navigator", {});
+  const moves = await Promise.allSettled([bin.put(saved), open().put(saved)]);
+  expect(await names(folder)).toEqual([binFolder]);
+  expect((await bin.list()).items).toMatchObject([{ original: url, data: { text: "Original" } }]);
+  expect(moves.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+});
+
+it("keeps a move in progress safe even if HEAD reports a different version from the actual words", async () => {
+  const { storage, bin, saved, open, names } = await setup();
+  const head = storage.head;
+  vi.spyOn(storage, "head").mockImplementation(async (address, options) => {
+    const result = await head(address, options);
+    return address === url ? { ...result, etag: '"another-representation"' } : result;
+  });
+  const remove = storage.delete;
+  vi.spyOn(storage, "delete").mockImplementationOnce(async (...args) => {
+    vi.stubGlobal("navigator", {});
+    const other = open();
+    const [copy] = (await other.list()).items;
+    if (!copy) throw new Error("Missing backup");
+    await expect(other.restore(copy)).rejects.toMatchObject({ name: "BinMovePendingError" });
+    await expect(other.remove(copy)).rejects.toMatchObject({ name: "BinMovePendingError" });
+    expect(await names()).toEqual([copy.url]);
+    return remove(...args);
+  });
+  await bin.put(saved);
+  expect(await names(folder)).toEqual([binFolder]);
+  expect((await bin.list()).items).toMatchObject([{ original: url, data: { text: "Original" } }]);
+});
+
+it("can purge a completed move without touching a newer entry at the original address", async () => {
+  const { bin, storage, put, write, names } = await setup();
+  const item = await put();
+  const newer = await write(url, "Newer words");
+  await expect(bin.remove(item)).resolves.toMatchObject({ data: { text: "Original" } });
+  expect(await names()).toEqual([]);
+  const active = await storage.readRdf(url);
+  expect(active.etag).toBe(newer.etag);
+  expect(entryEntity.parse(url, active.dataset)?.text).toBe("Newer words");
+});
+
+it("recognises the restored fallback even when its first write reply is lost", async () => {
+  const { bin, storage, put, write, names } = await setup();
+  const item = await put();
+  await write(url, "New occupant");
+  const fallback = folder + item.url.slice(binFolder.length);
+  const create = storage.create;
+  vi.spyOn(storage, "create").mockImplementation(async (parent, content, options) => {
+    const response = await create(parent, content, options);
+    if (options?.exactUrl === fallback) throw error("network");
+    return response;
+  });
+  expect(await bin.restore(item)).toBe(fallback);
+  expect(entryEntity.parse(fallback, (await storage.readRdf(fallback)).dataset)?.text).toBe(
+    "Original",
+  );
+  expect(entryEntity.parse(url, (await storage.readRdf(url)).dataset)?.text).toBe("New occupant");
+  expect(await names()).toEqual([]);
+});
+
+it("recognises a second device finishing the same move between reservation and write", async () => {
+  const { bin, storage, saved, names, open } = await setup();
+  vi.stubGlobal("navigator", {});
+  const write = storage.writeRdf;
+  const second = open();
+  vi.spyOn(storage, "writeRdf").mockImplementationOnce(async (...args) => {
+    await second.put(saved);
+    return write(...args);
+  });
+  await bin.put(saved);
+  expect(await names(folder)).toEqual([binFolder]);
+  expect((await bin.list()).items).toMatchObject([{ original: url, data: { text: "Original" } }]);
+});
+
+it.each([
+  "unversioned",
+  "changed",
+])("rejects a competing move with an %s backup", async (problem) => {
+  const { bin, storage, saved, open, write } = await setup();
+  vi.stubGlobal("navigator", {});
+  const publish = storage.writeRdf;
+  vi.spyOn(storage, "writeRdf").mockImplementationOnce(async (...args) => {
+    await open().put(saved);
+    if (problem === "changed") await write(args[0], "Other words");
+    else
+      vi.spyOn(storage, "readRdf").mockResolvedValueOnce({
+        ...(await storage.readRdf(args[0])),
+        etag: null,
+      });
+    return publish(...args);
+  });
+  await expect(bin.put(saved)).rejects.toMatchObject({ code: "precondition-failed" });
 });
