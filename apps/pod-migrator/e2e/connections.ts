@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -85,7 +86,9 @@ export function createConnections(): [PodConnection, PodConnection] {
     const listeners = new Map<AuthEventType, Set<(event: AuthEvent) => void>>();
     const auth: PodAuth = {
       fetch: publicFetch,
+      nonInteractiveFetch: publicFetch,
       fetchFor: () => publicFetch,
+      retireIfOwnedBy: async () => ({ retired: false, reason: "missing-grant" }),
       restore: async () => identity,
       remembered: async () => [],
       identity: async () => identity,

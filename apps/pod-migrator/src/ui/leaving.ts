@@ -1,6 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // What changes when a person leaves the old pod's service.
-import { isUnder, notCopied } from "../engine/places.js";
+import { isUnder, notCopied, withPlaces } from "../engine/places.js";
 import type { MigrationPlan, Resolutions } from "../engine/types.js";
 
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
@@ -23,7 +24,7 @@ export function peopleLeftBehind(plan: MigrationPlan, webId: string): string[] {
 /** Whether something is in what the person left out: itself, or a folder around it. */
 export const inside = (address: string, folders: readonly string[]): boolean =>
   // `list.ttl#this` is in `list.ttl`.
-  isUnder(address.split("#", 1)[0] as string, folders);
+  isUnder(address.split("#", 1)[0] as string, new Set(folders));
 
 /** Old addresses of the files that stay in the old pod only, as things are answered now. */
 export function staysBehind(
@@ -35,14 +36,18 @@ export function staysBehind(
   const out = notCopied(plan, resolutions, leftOut, targetRoot);
   const planned = new Set(plan.resources.map((resource) => resource.sourceUrl));
   return [
-    ...plan.resources
-      .filter(
+    ...withPlaces(plan, resolutions)
+      .resources.filter(
         ({ kind, already, sourceUrl }) => kind === "resource" && !already && out.has(sourceUrl),
       )
       .map((resource) => resource.sourceUrl),
     // Names the new pod can't hold never became part of the plan.
     ...plan.report
-      .filter(({ kind, resourceUrl }) => kind === "name-conflict" && !planned.has(resourceUrl))
+      .filter(
+        ({ kind, resourceUrl, severity }) =>
+          (kind === "name-conflict" || (kind === "resource-unreadable" && severity === "info")) &&
+          !planned.has(resourceUrl),
+      )
       .map((item) => item.resourceUrl),
   ];
 }
@@ -79,7 +84,7 @@ export function planTree(plan: MigrationPlan): Entry | undefined {
     });
   }
   // From the deepest up, so that each total is complete when it is added to the next.
-  for (const { sourceUrl } of byLength.toReversed()) {
+  for (const { sourceUrl } of byLength.reverse()) {
     const entry = entries.get(sourceUrl) as Entry;
     const parent = entries.get(new URL(entry.folder ? ".." : ".", sourceUrl).href);
     if (!parent || parent === entry) continue;
@@ -95,7 +100,8 @@ export function planTree(plan: MigrationPlan): Entry | undefined {
 
 /** Totals of what still moves. */
 export function selection(plan: MigrationPlan, leftOut: readonly string[]) {
-  const moving = plan.resources.filter((resource) => !inside(resource.sourceUrl, leftOut));
+  const exclusions = new Set(leftOut);
+  const moving = plan.resources.filter((resource) => !isUnder(resource.sourceUrl, exclusions));
   const moved = moving.filter((resource) => resource.kind === "resource");
   let largest = moved[0];
   for (const file of moved) if ((file.size ?? 0) > (largest?.size ?? 0)) largest = file;
