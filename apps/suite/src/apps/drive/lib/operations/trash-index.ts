@@ -45,7 +45,9 @@ export interface TrashEntry {
   readonly contentType?: string;
   readonly size?: number;
   /** Partial transfers can be restored. Permanent deletions can only be finished. */
-  readonly status?: "partial" | "deleting" | "restore-failed";
+  readonly status?: "partial" | "deleting";
+  /** Only a fresh selection can supersede an interrupted board restore. */
+  readonly boardRestore?: string;
   /** Checked for this listing only. A missing or changed drawing leaves just the entry to remove. */
   readonly boardIssue?: "missing" | "changed" | "unchecked";
   /** Remaining recovery resource URLs, derived from the current recovery tree. */
@@ -182,9 +184,7 @@ export function trashEntries(index: TrashIndex): TrashEntry[] {
         ...(by ? { trashedBy: by } : {}),
         ...(format ? { contentType: format } : {}),
         ...(size !== undefined ? { size } : {}),
-        ...(status === "partial" || status === "deleting" || status === "restore-failed"
-          ? { status }
-          : {}),
+        ...(status === "partial" || status === "deleting" ? { status } : {}),
         ...(record.pairedWith ? { pairedWith: record.pairedWith } : {}),
       });
     } catch {

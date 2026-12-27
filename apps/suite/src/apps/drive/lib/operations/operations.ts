@@ -743,9 +743,10 @@ export async function listTrash(
       else console.warn(error);
       continue;
     }
-    let status = transferRecord(index, entry.url).status;
+    const record = transferRecord(index, entry.url);
+    let status = record.status;
     if (status === "pending") {
-      status = await reconcilePending(client, driveRoot, entry, index.record(entry.url));
+      status = await reconcilePending(client, driveRoot, entry, record);
       if (!status) continue;
     } else if (!(await exists(client, entry.url))) {
       // Restore/delete may have succeeded while their final index PUT failed.
@@ -754,20 +755,23 @@ export async function listTrash(
     }
     try {
       const identity = await client.stat(entry.url);
+      const board = !options.forPurge && isBoardOriginal(client, entry.original);
       const displayed = {
         ...entry,
         ...(identity.etag ? { etag: identity.etag } : {}),
+        ...(board && record.restoredLocation === entry.original && !ownerIsLive(record)
+          ? { boardRestore: record.leaseOwner ?? entry.original }
+          : {}),
         ...discoveryOptions(identity),
       };
       // Only a person viewing Trash can choose to remove the entry alone.
       // Automatic cleanup checks drawings at deletion, after the age check.
-      const boardIssue =
-        !options.forPurge && isBoardOriginal(client, entry.original)
-          ? await boardDrawing(client, displayed, index.record(entry.url)).then(
-              ({ issue }) => issue,
-              () => "unchecked" as const,
-            )
-          : undefined;
+      const boardIssue = board
+        ? await boardDrawing(client, displayed, record).then(
+            ({ issue }) => issue,
+            () => "unchecked" as const,
+          )
+        : undefined;
       entries.push(
         boardIssue
           ? { ...displayed, boardIssue }
@@ -807,7 +811,10 @@ export async function trashItems(
   return exclusiveBatch(
     client,
     items.map(({ url }) => url),
-    (scoped) => trashItemsUnlocked(scoped, driveRoot, items, options),
+    (scoped) =>
+      withTransferLease(scoped, driveRoot, (owner) =>
+        runTrash(scoped, driveRoot, items, options, owner),
+      ),
   );
 }
 
@@ -826,12 +833,11 @@ export async function exclusiveBatch<T>(
   }
 }
 
-async function trashItemsUnlocked(
+async function withTransferLease<T>(
   client: DriveClient,
   driveRoot: string,
-  items: readonly TrashSource[],
-  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
-): Promise<BatchResult<TrashEntry>> {
+  work: (owner: string) => Promise<T>,
+): Promise<T> {
   const owner = `urn:uuid:${crypto.randomUUID()}`;
   liveTransfers.add(owner);
   let renewing: Promise<void> = Promise.resolve();
@@ -840,7 +846,10 @@ async function trashItemsUnlocked(
       .then(() =>
         updateIndex(client, driveRoot, (index) => {
           for (const record of index.records) {
-            if (record.leaseOwner === owner && record.status === "pending")
+            if (
+              record.leaseOwner === owner &&
+              (record.status === "pending" || record.restoredLocation)
+            )
               record.leaseUntil = new Date(Date.now() + LEASE_MS);
           }
         }),
@@ -850,7 +859,7 @@ async function trashItemsUnlocked(
       });
   }, LEASE_MS / 4);
   try {
-    return await runTrash(client, driveRoot, items, options, owner);
+    return await work(owner);
   } finally {
     clearInterval(heartbeat);
     await renewing;
@@ -1444,7 +1453,13 @@ async function restoreItemsUnlocked(
   return exclusiveBatch(
     client,
     entries.flatMap((entry) => [entry.url, entry.original]),
-    (scoped) => restoreEntriesUnlocked(scoped, driveRoot, entries, pairings),
+    (scoped) => {
+      const restore = (owner?: string) =>
+        restoreEntriesUnlocked(scoped, driveRoot, entries, pairings, owner);
+      return entries.some(({ original }) => isBoardOriginal(scoped, original))
+        ? withTransferLease(scoped, driveRoot, restore)
+        : restore();
+    },
     entries.map((entry) => entry.url),
   );
 }
@@ -1454,6 +1469,7 @@ async function restoreEntriesUnlocked(
   driveRoot: string,
   entries: readonly TrashEntry[],
   pairings: ReadonlyMap<string, string>,
+  boardOwner?: string,
 ): Promise<BatchResult<{ entry: TrashEntry; url: string; renamed: boolean }>> {
   const result: BatchResult<{ entry: TrashEntry; url: string; renamed: boolean }> = {
     done: [],
@@ -1656,11 +1672,16 @@ async function restoreEntriesUnlocked(
         for (const { entry, target } of ready) {
           const record = transferRecord(index, entry.url);
           // A concurrent Delete forever must win or lose before either touches the drawing.
-          if (
-            isBoardOriginal(client, entry.original) &&
-            (record.status === "deleting" || record.originalLocation !== entry.original)
-          )
-            throw new DriveError("conflict", 409, entry.url);
+          if (isBoardOriginal(client, entry.original)) {
+            if (
+              record.status === "deleting" ||
+              record.originalLocation !== entry.original ||
+              ownerIsLive(record)
+            )
+              throw new DriveError("conflict", 409, entry.url);
+            record.leaseOwner = boardOwner;
+            record.leaseUntil = new Date(Date.now() + LEASE_MS);
+          }
           record.restoredLocation = target;
         }
       });
@@ -1713,6 +1734,7 @@ async function restoreEntriesUnlocked(
         const owner = current && trashIndexFrom(current.dataset).record(entry.url).leaseOwner;
         const settled =
           !owner ||
+          owner === boardOwner ||
           stoppedTransfers.has(owner) ||
           !!(await recoveryStatus(client, driveRoot, entry));
         const remaining = await restoreMissing(
@@ -1786,23 +1808,6 @@ async function restoreEntriesUnlocked(
       await removeEmptySlot(client, slot);
       outcome.done.push({ entry, url: target, renamed });
     } catch (error) {
-      // Only the board's original address can be restored. If the write
-      // failed and nothing arrived there, release this reservation for a
-      // later explicit choice. Expiry must still respect the attempted restore.
-      if (!("error" in plan) && isBoardOriginal(client, entry.original)) {
-        try {
-          if (!(await exists(client, entry.original)))
-            await updateIndex(client, driveRoot, (index) => {
-              const record = index.record(entry.url);
-              if (record.restoredLocation === entry.original && record.status !== "deleting") {
-                record.restoredLocation = undefined;
-                record.status = "restore-failed";
-              }
-            });
-        } catch {
-          // In doubt the reservation stays in place for a retry.
-        }
-      }
       outcome.failed.push({ url: entry.url, error });
     }
     outcomes.set(entry, outcome);
@@ -2042,14 +2047,24 @@ async function removeBoardParts(
   // can never bring back a descriptor that has already lost one of its parts.
   await updateIndex(client, driveRoot, (index) => {
     const record = index.record(url);
+    // Only the selection made after this particular restore stopped can
+    // supersede it. A purge never has that confirmation.
+    if (
+      record.restoredLocation &&
+      (record.restoredLocation !== original ||
+        (record.leaseOwner ?? original) !== entry.boardRestore ||
+        ownerIsLive(record))
+    )
+      throw new BoardFilesKeptError(url);
     if (
       record.originalLocation !== original ||
-      record.restoredLocation ||
-      (record.status === "restore-failed" && entry.status !== record.status) ||
       record.trashedAt?.getTime() !== entry.trashedAt.getTime() ||
       [...approved].some((version) => !record.sourceVersions.has(version))
     )
       throw new DriveError("conflict", 409, url);
+    record.restoredLocation = undefined;
+    record.leaseOwner = undefined;
+    record.leaseUntil = undefined;
     record.status = "deleting";
     for (const other of trashEntries(index))
       if (other.original === original && index.record(other.url).status !== "deleting")
@@ -2155,7 +2170,6 @@ async function boardExpired(
   entry: TrashEntry,
   days: number,
 ): Promise<boolean> {
-  if (entry.status === "restore-failed") throw new BoardFilesKeptError(entry.url);
   let age = Number.NaN;
   if (entry.etag)
     await client.stat(entry.url, {

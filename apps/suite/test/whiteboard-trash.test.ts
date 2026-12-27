@@ -281,7 +281,7 @@ it.each([
 });
 
 it("removes a pending comment even when the pod selected its file name", async () => {
-  const { boards, board, client, share, trash, pod, status } = await setup();
+  const { boards, board, client, share, trash, pod, status, refusing } = await setup();
   await share();
   const pending = `${remarksOf(board.id)}renamed.json`;
   await pod.fetch(pending, {
@@ -290,6 +290,13 @@ it("removes a pending comment even when the pod selected its file name", async (
     body: comment,
   });
   await boards.remove(await boards.read(board.id));
+  refusing.when = (method, url) => method === "GET" && url === pending;
+  expect((await deleteForever(client, DRIVE, await trash())).failed[0]?.error).toMatchObject({
+    url: pending,
+  });
+  expect(await status(pending)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+  refusing.when = () => false;
   expect((await deleteForever(client, DRIVE, await trash())).failed).toEqual([]);
   expect(await status(pending)).toBe(404);
 });
@@ -1158,13 +1165,39 @@ it("honours the choice to restore before a 30-day purge can start", async () => 
   expect((await boards.read(board.id)).scene).toEqual(board.scene);
 });
 
-it("allows an explicit permanent deletion after a refused restore left the destination empty", async () => {
-  const { boards, board, trash, client, refusing, status, parts, server } = await setup();
+it.each([
+  "refused",
+  "offline",
+  "earlier reservation",
+])("allows an explicit permanent deletion after a restore left the destination empty (%s)", async (failure) => {
+  const { boards, board, trash, client, refusing, status, parts, server, pod } = await setup();
   await boards.remove(board);
   const stale = await trash();
-  refusing.when = (method, url) => method === "PUT" && url === board.id && 403;
+  let offline = false;
+  refusing.when = (method, url) => {
+    if (method === "PUT" && url === board.id) {
+      offline = failure === "offline";
+      return offline ? 503 : 403;
+    }
+    return offline && 503;
+  };
   expect((await restoreItems(client, DRIVE, stale)).failed).toHaveLength(1);
   refusing.when = () => false;
+  if (failure === "earlier reservation") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current || !stale[0]) throw new Error("Expected a board in Trash");
+    const index = trashIndexFrom(current.dataset);
+    const record = index.record(stale[0].url);
+    expect(record.restoredLocation).toBe(board.id);
+    record.leaseOwner = undefined;
+    record.leaseUntil = undefined;
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+  }
   expect(await status(board.id)).toBe(404);
   server.now = Date.now() + 31 * 86400000;
   expect((await purgeExpired(client, DRIVE, { now: new Date(server.now) })).done).toEqual([]);
@@ -1174,6 +1207,40 @@ it("allows an explicit permanent deletion after a refused restore left the desti
   expect((await deleteForever(client, DRIVE, entries)).failed).toEqual([]);
   for (const url of parts) expect(await status(url)).toBe(404);
   expect(await trash()).toEqual([]);
+});
+
+it("keeps a board reserved while its restore is still running", async () => {
+  const sent = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const renewed = Promise.withResolvers<void>();
+  let pending = false;
+  const { boards, board, trash, client, refusing, status } = await setup(
+    async (url, method, response) => {
+      if (method === "PUT" && url.endsWith("/whiteboards/plan.ttl") && response.status === 403) {
+        pending = true;
+        sent.resolve();
+        await finish.promise;
+      }
+      if (pending && method === "PUT" && url === `${DRIVE}.trash/index.ttl`) renewed.resolve();
+      return response;
+    },
+  );
+  await boards.remove(board);
+  refusing.when = (method, url) => method === "PUT" && url === board.id;
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const attempt = restoreItems(client, DRIVE, await trash());
+  try {
+    await sent.promise;
+    await vi.advanceTimersByTimeAsync(15000);
+    await renewed.promise;
+    expect((await trash())[0]?.boardRestore).toBeUndefined();
+  } finally {
+    finish.resolve();
+  }
+  expect((await attempt).failed).toHaveLength(1);
+  expect((await trash())[0]?.boardRestore).toBeTruthy();
+  expect(await status(board.blob)).toBe(200);
 });
 
 it("can finish removing a board after interruption while removing comments", async () => {

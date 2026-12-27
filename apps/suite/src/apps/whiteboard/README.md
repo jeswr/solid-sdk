@@ -74,8 +74,9 @@ returns the description to its original address only with the drawing that went 
 it. Share the board again to invite others.
 If the drawing is missing or has changed, Trash explains why Restore is unavailable.
 You can delete just that entry. Any drawing, versions and comments stay in your pod.
-If a restore fails and the original address is still empty, you can try again or
-choose **Delete for ever**. The board stays in Trash until you decide.
+If a restore stops and the original address is still empty, reopen Trash after
+reconnecting. You can try again or choose **Delete for ever**. The board stays
+in Trash until you decide.
 
 Whiteboard records the versions of the drawing, history and comments when you choose
 **Delete**. It checks the contents of pending comments and leaves unrelated JSON files
