@@ -1327,9 +1327,12 @@ test("Trash keeps a replacement drawing separate when restoring a board", async 
   await expect(
     page.getByText(/Couldn't confirm “.+\.excalidraw”. The board stays in Trash\./),
   ).toBeVisible();
-  await expect(restore).toBeVisible();
-  await page.reload();
   const note = page.getByRole("note").filter({ hasText: "The drawing has changed" });
+  await expect(note).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  expect(await savedText(page, drawing)).toBe(body);
+  expect(await savedText(page, descriptor)).toBeNull();
+  await page.reload();
   await expect(note).toBeVisible();
   await expect(restore).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Select Floor plan" }).check();
