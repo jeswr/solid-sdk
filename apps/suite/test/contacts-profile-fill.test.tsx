@@ -341,6 +341,20 @@ async function newContact(account = ME) {
 }
 
 describe("Fill in from their profile, in the form", () => {
+  it("does not open a saved contact for the next account", async () => {
+    let active = true;
+    env.session.active = () => active;
+    const save = deferred<string>();
+    env.create.mockReturnValueOnce(save.promise);
+    const { host } = await newContact();
+    await type(host, "name", "Mira");
+    await click(button(host, "Save contact") as HTMLButtonElement);
+    await settle(() => expect(env.create).toHaveBeenCalledOnce());
+    active = false;
+    await act(() => save.resolve(`${env.create.mock.calls[0]?.[1]}#this`));
+    expect(env.replace).not.toHaveBeenCalled();
+  });
+
   it("is offered for a whole address only, after the job title, and asks nobody until pressed", async () => {
     const { host } = await newContact("https:/");
     expect(button(host, FILL)).toBeUndefined();
@@ -917,6 +931,20 @@ describe("Add these to the contact, on the card", () => {
     expect(live.textContent).toBe("Profile details loaded for Bob Meadow.");
     expect(waiting).toContain("Loading");
     expect(button(host, "Show profile details")).toBeUndefined();
+  });
+  it("keeps a profile lookup that finished after sign-out off the card", async () => {
+    let active = true;
+    env.session.active = () => active;
+    const reply = deferred<Response>();
+    publicFetch.mockReturnValueOnce(reply.promise);
+    const { host } = await mount(
+      h(ContactProfile, { contactName: "Bob", contactUrl: second.url, webId: ME, onOpen: vi.fn() }),
+    );
+    await click(button(host, "Show profile details") as HTMLButtonElement);
+    expect(publicFetch).toHaveBeenCalledOnce();
+    active = false;
+    await act(() => reply.resolve(new Response(null, { status: 403 })));
+    expect(host.textContent).not.toContain("You don't have access");
   });
   it("ignores repeated lookup presses and keeps focus on a refusal", async () => {
     const response = deferred<Response>();

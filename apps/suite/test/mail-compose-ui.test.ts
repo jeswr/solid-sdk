@@ -16,6 +16,7 @@ import { act, click, deferred, h, mount } from "./drive-ui-dom";
 const mocks = vi.hoisted(() => ({
   session: {
     mode: "demo" as "demo" | "solid" | "extension",
+    active: vi.fn(() => true),
     storageUrl: "https://mail.example/",
     subscribe: () => () => undefined,
   },
@@ -69,6 +70,7 @@ let client: MailClient;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mode = "demo";
+  mocks.session.active.mockReturnValue(true);
   mocks.params = new URLSearchParams();
   const pod = createDemoPod({ root: "https://mail.example/" });
   client = new MailClient(pod.fetch, pod.root, `${pod.root}profile/card#me`, "demo");
@@ -483,6 +485,53 @@ async function editWithFile(input: Parameters<MailClient["saveDraft"]>[1] = fiel
   await vi.waitFor(() => expect(view.host.textContent).toContain("agenda.txt"));
   return { ...view, saved: next };
 }
+
+it("does not offer an email handover when the session ends during the draft check", async () => {
+  const { host, saved } = await editWithFile();
+  const draft = await client.draft(saved.iri);
+  const waiting = deferred<typeof draft>();
+  const read = vi.spyOn(client, "draft").mockReturnValueOnce(waiting.promise);
+  await click(button(host, "Send"));
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  mocks.session.active.mockReturnValue(false);
+  await act(() => waiting.resolve(draft));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("keeps a late attachment notice out of the next account", async () => {
+  const { host, saved } = await editWithFile();
+  const pending = deferred<SavedDraft & { leftover: boolean }>();
+  const remove = vi.spyOn(client, "detachFromDraft").mockReturnValueOnce(pending.promise);
+  await click(host.querySelector('[aria-label="Remove agenda.txt"]') as Element);
+  await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  mocks.session.active.mockReturnValue(false);
+  await act(() => pending.resolve({ ...saved, leftover: true }));
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
+
+it("does not open a device save for a previous account's email", async () => {
+  const { host } = await editWithFile();
+  const result = deferred<File>();
+  const build = vi.spyOn(unsent, "unsentMessage").mockReturnValueOnce(result.promise);
+  await click(button(host, "Send"));
+  await click(await vi.waitFor(() => dialogButton("save the whole message as a file")));
+  expect(build).toHaveBeenCalledOnce();
+  mocks.session.active.mockReturnValue(false);
+  await act(() => result.resolve(new File(["private"], "letter.eml")));
+  expect(mocks.saveBlob).not.toHaveBeenCalled();
+});
+
+it("does not offer a link to a saved message after the sending session ends", async () => {
+  const { view, draft } = await editing();
+  const pending = deferred<{ iri: string; thread: string }>();
+  const send = vi.spyOn(client, "sendDemo").mockReturnValueOnce(pending.promise);
+  await click(button(view.host, "Send"));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  mocks.session.active.mockReturnValue(false);
+  await act(() => pending.resolve(draft));
+  expect(mocks.toast).not.toHaveBeenCalled();
+  expect(mocks.router.push).not.toHaveBeenCalled();
+});
 
 it.each([
   "Send",

@@ -7,6 +7,7 @@ import type { PodSession } from "../src/lib/session/types";
 import { act, click, mount } from "./drive-ui-dom";
 
 const env = vi.hoisted(() => ({
+  active: vi.fn(() => true),
   replace: vi.fn(),
   wide: false,
   book: {} as Record<string, unknown>,
@@ -54,6 +55,7 @@ import { clearScanned, handScanned, scanned } from "../src/apps/contacts/state/s
 
 const BOOK = "https://pod.example/contacts/";
 const session: PodSession = {
+  active: env.active,
   mode: "demo",
   storageUrl: "https://pod.example/",
   webId: "https://pod.example/profile/card#me",
@@ -74,6 +76,7 @@ const holds = (content: string): Found => ({ state: "found", code: `qrCode:${con
 let view: Awaited<ReturnType<typeof mount>>;
 beforeEach(() => {
   vi.clearAllMocks();
+  env.active.mockReturnValue(true);
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   clearScanned(session);
   env.book = ready();
@@ -299,6 +302,19 @@ it("says what went wrong, and lets the person try again", async () => {
   expect(env.replace).not.toHaveBeenCalled();
   expect(scanned(session, scanId())).toBeUndefined();
   expect(scanned(session, previous)?.data.name).toBe("Unrelated");
+});
+it("does not show possible matches after the scanning account signs out", async () => {
+  env.book = ready({ name: "Ada Fern", emails: ["mailto:ada@example.org"] });
+  const read = Promise.withResolvers<Found>();
+  env.read.mockReturnValueOnce(read.promise);
+  await show();
+  await choose();
+  await says("Looking for a code…");
+  await vi.waitFor(() => expect(env.read).toHaveBeenCalledOnce());
+  env.active.mockReturnValue(false);
+  await act(() => read.resolve(holds("mailto:ada@example.org")));
+  expect(document.querySelector(".con-scan-known")).toBeNull();
+  expect(env.replace).not.toHaveBeenCalled();
 });
 it("takes nothing from a photo once the page was left", async () => {
   const previous = handScanned(session, { data: { name: "Unrelated" } });

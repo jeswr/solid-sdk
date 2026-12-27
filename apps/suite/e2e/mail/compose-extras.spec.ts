@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { zipSync } from "fflate";
+import { savedPod } from "../demo-storage";
 import { importSampleMailbox, resetMailDemo } from "./helpers";
 
 // Takeout ZIP import, recipient suggestions and draft files (lane 9 follow-ups).
@@ -86,6 +88,71 @@ test("attaches a file to a new message, keeps it on reload and removes it", asyn
   await page.reload();
   await expect(page.getByLabel("Subject", { exact: true })).toHaveValue("Seed list");
   await expect(files.getByRole("listitem")).toHaveCount(0);
+});
+
+test("a lost reply to Remove leaves the replacement attached in another tab", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        if (pod === next) return;
+        const send = next.fetch;
+        let lost = false;
+        const intercept: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          const response = await send(input, init);
+          if (!lost && method === "DELETE" && url.includes("/mail/attachments/") && response.ok) {
+            lost = true;
+            document.documentElement.dataset.removed = "true";
+            await new Promise<void>((resolve) =>
+              window.addEventListener("lose-reply", () => resolve(), { once: true }),
+            );
+            throw new TypeError("Lost reply");
+          }
+          return response;
+        };
+        pod = Object.assign(next, { fetch: intercept });
+      },
+    });
+  });
+  await page.goto("/mail/compose");
+  const attach = async (tab: Page, name: string, contents: string) => {
+    await tab.getByLabel("Files to attach", { exact: true }).setInputFiles({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(contents),
+    });
+    const remove = tab.getByRole("button", { name: `Remove ${name}`, exact: true });
+    await expect(remove).toBeEnabled();
+    return remove;
+  };
+  await page.getByLabel("Message", { exact: true }).fill("My plans");
+  const remove = await attach(page, "first.txt", "Original");
+  await expect(page).toHaveURL(/\/mail\/compose\?draft=/);
+  await remove.click();
+  await expect(page.locator("html")).toHaveAttribute("data-removed", "true");
+  const other = await context.newPage();
+  try {
+    await other.goto(page.url());
+    const message = other.getByLabel("Message", { exact: true });
+    await expect(message).toHaveValue("My plans");
+    const replacement = await attach(other, "next.txt", "Updated");
+    await page.evaluate(() => window.dispatchEvent(new Event("lose-reply")));
+    await expect(remove).toHaveCount(0);
+    await other.reload();
+    await expect(message).toHaveValue("My plans");
+    await expect(replacement).toBeVisible();
+    const pod = await savedPod(other);
+    const files = pod.snapshot().resources.filter(([url]) => url.includes("/mail/attachments/"));
+    expect(files.map(([, file]) => new TextDecoder().decode(file.body))).toEqual(["Updated"]);
+  } finally {
+    await other.close();
+  }
 });
 
 test("writes to someone in Bcc and says so only in the sent copy", async ({ page }) => {

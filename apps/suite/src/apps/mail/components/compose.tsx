@@ -677,13 +677,15 @@ function ComposeForm({ start, onCreated }: { start: Start; onCreated: (draft: st
     setBusy(true);
     setError("");
     try {
-      const { leftover, ...next } = await enqueue(() =>
+      const { leftover, cause, ...next } = await enqueue(() =>
         client.detachFromDraft(latest.current.saved as SavedDraft, file.url),
       );
       latest.current.saved = next;
       setSaved(next);
       setFiles((current) => current.filter((item) => item.url !== file.url));
-      if (leftover) toast("Removed from the draft. The stored copy couldn't be deleted.");
+      if (leftover) toast(isForbidden(cause)
+        ? "Removed from the draft. You don't have access to delete the stored copy."
+        : "Removed from the draft. The stored copy couldn't be deleted.");
       invalidate();
     } catch (failure) {
       setError(mailErrorMessage(failure));

@@ -200,6 +200,22 @@ it("doesn't begin discovery for a check dropped while the reader was loading", a
   expect(discover).not.toHaveBeenCalled();
 });
 
+it("keeps shared items private if the account changes during a check", async () => {
+  let active = true;
+  const pod = { ...session(vi.fn()), active: () => active };
+  const late = deferred<reader.DirectShares>();
+  const check = vi.spyOn(reader, "sharedItems").mockReturnValueOnce(late.promise);
+  const view = await mount(<ContactSharing name="Bob" webId={BOB} session={pod} />);
+  await click(view.host.querySelector("button") as HTMLButtonElement);
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+  active = false;
+  await act(() => late.resolve({
+    items: [{ name: "Private meeting", key: "1", access: "Read" }],
+    more: false, partial: false, forbidden: false,
+  }));
+  expect(view.host.textContent).not.toContain("Private meeting");
+});
+
 it("stops a long check, retries and keeps a late result out of the new list", async () => {
   const late = deferred<reader.DirectShares>();
   const empty = { items: [], more: false, partial: false, forbidden: false };

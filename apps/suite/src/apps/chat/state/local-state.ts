@@ -171,6 +171,7 @@ export class ChatLocalState {
    */
   unsentCount(): number {
     let count = 0;
+    const drafts = new Set<string>();
     try {
       for (let index = 0; index < localStorage.length; index++) {
         const key = String(localStorage.key(index));
@@ -179,18 +180,18 @@ export class ChatLocalState {
           const queued = this.read("outbox", room);
           if (Array.isArray(queued)) count += queued.length;
         } else if (this.ownKey(key, "draft")) {
-          const [, draftRoom] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
-          if (
-            typeof draftRoom === "string" &&
-            hasDraftText(draftRoom, this.read("draft", draftRoom))
-          )
-            count++;
+          const [, room, revision] = JSON.parse(key.slice(`${PREFIX}draft:`.length)) as unknown[];
+          if (typeof room !== "string") continue;
+          const words = revision === undefined
+            ? hasDraftText(room, this.read("draft", room))
+            : localStorage.getItem(key) === "1";
+          if (words) drafts.add(room);
         }
       }
     } catch {
       /* Unavailable storage holds nothing. */
     }
-    return count;
+    return count + drafts.size;
   }
   private ownKey(key: string, kind: Kind): boolean {
     if (!key.startsWith(`${PREFIX}${kind}:`)) return false;
@@ -263,7 +264,21 @@ export class ChatLocalState {
     const at = Date.now();
     this.drafts.set(key, { text, revision });
     this.draftTimes.set(key, at);
+    // Discard can run in another tab while this edit waits for its lock. Register it
+    // first, under the same draft prefix, without keeping a second copy of the words.
+    const pending = `${PREFIX}draft:${JSON.stringify([this.webId, key, revision])}`;
+    try {
+      localStorage.setItem(pending, hasDraftText(key, text) ? "1" : "0");
+    } catch {
+      // The live draft is still editable when the browser denies storage.
+    }
     const saved = this.withPollLock(key, () => {
+      try {
+        if (localStorage.getItem(pending) === null) return;
+        localStorage.removeItem(pending);
+      } catch {
+        return;
+      }
       if (sending) {
         const current = this.envelope("draft", key);
         if (current && (current.revision !== previous?.revision || current.data !== previous?.text))

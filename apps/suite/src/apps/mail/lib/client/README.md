@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # Mail client (MAI-01)
 
 `new MailClient(fetch, storageUrl)` owns one `MailStore`. Pass an optional third
@@ -69,8 +70,8 @@ callbacks are fenced by wizard lifetime and import generation.
   `onRead` reports bytes of the chosen file, so progress stays within its size.
 - `replyPrefill(client, messageIri, "reply" | "all" | "forward")` (`reply.ts`) builds the
   draft fields with `lib/compose` in the message's own account (`client.accountOf`). Replies
-  go to the addresses in `Reply-To`, read from the message's stored original because the model has
-  no field for them, or else to the sender. They carry `inReplyTo`: the draft joins the answered
+  go to the email addresses in `Message.replyTo`. If none are usable, Mail checks the original
+  message's `Reply-To` header, then falls back to the sender. The draft carries `inReplyTo` and joins the answered
   conversation. `draftThreading` gives
   In-Reply-To / References for a future `composeMessage` transport.
 - The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
@@ -84,6 +85,9 @@ callbacks are fenced by wizard lifetime and import generation.
   deliver mail; `paste` names what was too long for the link. `fileInSent` then files the draft in
   Sent once the person says it went.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
-  them on the draft; discarding a draft deletes its files. Nothing is sent from here.
+  them on the draft. Removal unlinks the file first and deletes only the file version
+  checked before unlinking. Before a retry the draft keeps just the detached file's media
+  type triple so that a delayed delete can never hit another upload at the same address.
+  Discarding a draft deletes its files. Nothing is sent from here.
 - `renameLabel` changes a label's title and never its address, so its messages and links stay;
   `deleteLabel` takes it off its messages first and archives those in no other folder.

@@ -814,6 +814,66 @@ describe("labels named while a contact is being made", () => {
       );
     });
   const box = (form: HTMLFormElement) => form.querySelector("#con-new-label") as HTMLInputElement;
+  const choices = (form: HTMLFormElement, name: string) =>
+    [...form.querySelectorAll<HTMLInputElement>('.con-label-option input[type="checkbox"]')]
+      .filter((input) => input.parentElement?.textContent === name);
+
+  it("does not make or apply a label unticked while the contact is being saved", async () => {
+    const view = await editor(390);
+    await fill(view.field("name"), "Mira");
+    await fill(box(view.form), "Choir");
+    const pending = Promise.withResolvers<string>();
+    mutations.create.mockReturnValueOnce(pending.promise);
+    await submit(view.form);
+    const choir = choices(view.form, "Choir")[0] as HTMLInputElement;
+    expect(choir.checked).toBe(true);
+    await act(() => choir.click());
+    expect(choices(view.form, "Choir")).toHaveLength(0);
+    await act(() => pending.resolve(mira));
+    expect(mutations.createLabel).not.toHaveBeenCalled();
+    expect(mutations.setLabel).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledOnce();
+  });
+
+  it("holds just the label being created and lets a later one be unticked", async () => {
+    const view = await editor(1280);
+    await fill(view.field("name"), "Mira");
+    await fill(box(view.form), "Choir");
+    await enter(box(view.form));
+    await fill(box(view.form), "Work");
+    const pending = Promise.withResolvers<string>();
+    mutations.createLabel.mockReturnValueOnce(pending.promise);
+    await submit(view.form);
+    // The controller also shows its proposed label in the book during the request.
+    const url = `${BOOK}groups/choir.ttl`;
+    env.groups = [{ url, data: { name: "Choir", members: [] } }];
+    await view.render(h(ContactEditor));
+    expect(choices(view.form, "Choir")).toHaveLength(1);
+    const choir = choices(view.form, "Choir")[0] as HTMLInputElement;
+    expect(choir.disabled).toBe(true);
+    await act(() => choir.click());
+    expect(choir.checked).toBe(true);
+    await act(() => choices(view.form, "Work")[0]?.click());
+    await act(() => pending.resolve(`${url}#this`));
+    expect(mutations.createLabel.mock.calls).toEqual([["Choir"]]);
+    expect(mutations.setLabel.mock.calls).toEqual([[expect.any(String), `${url}#this`, true]]);
+    expect(replace).toHaveBeenCalledOnce();
+  });
+
+  it("allows a refused label to be unticked before retrying", async () => {
+    const view = await editor(390);
+    await fill(view.field("name"), "Mira");
+    await fill(box(view.form), "Choir");
+    mutations.createLabel.mockRejectedValueOnce(new Error("refused"));
+    await submit(view.form);
+    const choir = choices(view.form, "Choir")[0] as HTMLInputElement;
+    expect(choir.disabled).toBe(false);
+    await act(() => choir.click());
+    await submit(view.form);
+    expect(mutations.createLabel).toHaveBeenCalledOnce();
+    expect(mutations.setLabel).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledOnce();
+  });
 
   it("makes them when the contact is saved, and chooses the one there is", async () => {
     env.groups = [{ url: Family, data: { name: "Family", members: [] } }];
