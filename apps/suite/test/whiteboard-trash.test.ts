@@ -1407,6 +1407,44 @@ it("keeps the recovery file if only the content request reports it missing", asy
   expect(await status(url)).toBe(200);
 });
 
+it("keeps every board file when a recorded version is withdrawn during the final check", async () => {
+  let withdraw: (() => Promise<void>) | undefined;
+  const { boards, board, client, pod, status, parts, trash } = await setup(
+    async (url, method, response) => {
+      if (withdraw && method === "HEAD" && url.endsWith("/plan.excalidraw")) {
+        await withdraw();
+        withdraw = undefined;
+      }
+      return response;
+    },
+  );
+  await boards.remove(board);
+  const entries = await trash();
+  const url = `${DRIVE}.trash/index.ttl`;
+  const current = await client.readRdf(url);
+  const entry = entries[0];
+  if (!current || !entry) throw new Error("Expected a board in Trash");
+  const index = trashIndexFrom(current.dataset);
+  const drawing = JSON.stringify([board.blob, (await client.stat(board.blob)).etag]);
+  expect(index.record(entry.url).sourceVersions.delete(drawing)).toBe(true);
+  withdraw = async () => {
+    expect(
+      (
+        await pod.fetch(url, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: await serializeTrashIndex(index),
+        })
+      ).ok,
+    ).toBe(true);
+  };
+  expect((await deleteForever(client, DRIVE, entries)).failed).toMatchObject([
+    { error: { kind: "conflict", status: 409 } },
+  ]);
+  expect(withdraw).toBeUndefined();
+  for (const file of [entry.url, ...parts]) expect(await status(file)).toBe(200);
+});
+
 it("respects a deletion claimed between reading and updating the Trash index", async () => {
   let replacement: string | undefined;
   let indexReads = 0;
