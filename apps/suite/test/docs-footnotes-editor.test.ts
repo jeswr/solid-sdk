@@ -134,6 +134,24 @@ it("writing beside a sign leaves the new words unlinked", () => {
     text: " more",
   });
 });
+it("shares a note between references in one insertion and gives each paste its own copy", () => {
+  const page = shared("<p>One</p>");
+  const id = add(page, 4, "Original");
+  const back = `<a href="#fnref-${id}">back</a>`;
+  const sign = `<sup><a href="#fn-${id}" role="doc-noteref">1</a></sup>`;
+  const html = `<p>From<sup id="fnref-${id}"><a href="#fn-${id}" role="doc-noteref">1</a></sup> to${sign}${sign}</p><ol><li id="fn-${id}"><p>Copied ${back}</p></li></ol>`;
+  page.editor.commands.setTextSelection(5);
+  page.editor.view.pasteHTML(html);
+  const names = signs(page.editor).map(({ id }) => id);
+  expect(names).toHaveLength(4);
+  expect(names[1]).not.toBe(id);
+  expect(names).toEqual([id, names[1], names[1], names[1]]);
+  expect(words(page)).toEqual(["Original", "Copied", "Copied", "Copied"]);
+  expect(copiedText(page.editor.state.doc.content, "\n", page.doc)).toContain("From[2] to[2][2]");
+  page.editor.view.pasteHTML(html);
+  expect(new Set(signs(page.editor).map(({ id }) => id)).size).toBe(3);
+});
+
 it("a copy gets a note of its own and a move keeps the note it had", () => {
   const page = shared("<p>One</p><p>Two</p>");
   const id = add(page, 4, "Note");

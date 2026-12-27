@@ -1700,14 +1700,15 @@ function parseWithFootnotes(source: string, mode: "text" | "editable") {
       readingNote = false;
     }
   };
-  const found = (pattern: string) =>
-    Array.from(source.matchAll(new RegExp(pattern, "gm")), (match) => match[1] as string);
-  const noted = new Set(mode === "editable" ? found(`${FOOTNOTE.source}:`) : []);
-  let labels = new Map(
-    found(`${FOOTNOTE.source}(?!:)`)
-      .filter((label) => noted.has(label))
-      .map((label) => [label, newFootnoteId()]),
-  );
+  // A colon can also follow an inline sign. Let the block tokenizer find
+  // definitions and the inline parser decide which labels were used.
+  let labels = new Map<string, string>();
+  if (mode === "editable") {
+    for (const match of source.matchAll(new RegExp(`${FOOTNOTE.source}:`, "g"))) {
+      const label = match[1] as string;
+      if (!labels.has(label)) labels.set(label, newFootnoteId());
+    }
+  }
   for (;;) {
     mappingSkipped = [];
     if (/\r/.test(source))
