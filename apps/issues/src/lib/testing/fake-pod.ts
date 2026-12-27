@@ -12,13 +12,16 @@ export function fakePod(seed: Record<string, string> = {}) {
   };
 
   const containerListing = (container: string): string => {
-    const members = [...store.keys()].filter(
-      (k) => k.startsWith(container) && k !== container && !k.slice(container.length).includes("/"),
-    );
-    const triples = members.map((m) => `<${m}> a ldp:Resource.`).join("\n");
+    const members = new Set<string>();
+    for (const url of store.keys()) {
+      if (!url.startsWith(container) || url === container) continue;
+      const [name, ...below] = url.slice(container.length).split("/");
+      members.add(`${container}${name}${below.length > 0 ? "/" : ""}`);
+    }
+    const triples = [...members].map((m) => `<${m}> a ldp:Resource.`).join("\n");
     return `@prefix ldp: <http://www.w3.org/ns/ldp#>.
 <${container}> a ldp:Container, ldp:BasicContainer.
-${members.map((m) => `<${container}> ldp:contains <${m}>.`).join("\n")}
+${[...members].map((m) => `<${container}> ldp:contains <${m}>.`).join("\n")}
 ${triples}`;
   };
 

@@ -1,3 +1,6 @@
+import { fetchRdf } from "@jeswr/fetch-rdf";
+import { ContainerDataset } from "@solid/object";
+import { DataFactory } from "n3";
 import { Repository } from "./repository";
 import { trackerDocumentUrl } from "./profile";
 import { registerTracker, resolveTrackersFromTypeIndex } from "./type-index";
@@ -26,19 +29,46 @@ export function projectTrackerUrl(storageUrl: string, slug: string): string {
   return new URL(`issue-tracker/${slug}/tracker.ttl`, storageUrl).toString();
 }
 
+/** Folders of the default tracker itself, which sit beside the projects. */
+const TRACKER_FOLDERS = new Set(["issues", "activity", "attachments"]);
+
+/**
+ * Projects found by looking in the storage. The type index can miss them: it may belong to
+ * another storage of the same person, where this app's sign-in is not sent.
+ */
+async function projectsInStorage(storageUrl: string, fetchImpl?: typeof fetch): Promise<string[]> {
+  const folder = new URL("issue-tracker/", storageUrl).href;
+  try {
+    const { dataset } = await fetchRdf(folder, fetchImpl ? { fetch: fetchImpl } : {});
+    const found: string[] = [];
+    for (const { id } of new ContainerDataset(dataset, DataFactory).container?.contains ?? []) {
+      const slug = id.startsWith(folder) ? id.slice(folder.length, -1) : "";
+      if (id.endsWith("/") && slug === slugify(slug) && slug && !TRACKER_FOLDERS.has(slug)) {
+        found.push(projectTrackerUrl(storageUrl, slug));
+      }
+    }
+    return found.sort();
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The user's own projects: the default tracker first, then every type-index
- * registration under this storage (deduped). Registrations elsewhere are
- * other people's trackers and not "projects" of this pod.
+ * registration under this storage and every project folder in it (deduped).
+ * Registrations elsewhere are other people's trackers, not projects of this pod.
  */
 export async function listProjects(
   webId: string,
   storageUrl: string,
   fetchImpl?: typeof fetch,
 ): Promise<string[]> {
-  const registered = await resolveTrackersFromTypeIndex(webId, fetchImpl);
+  const [registered, stored] = await Promise.all([
+    resolveTrackersFromTypeIndex(webId, fetchImpl),
+    projectsInStorage(storageUrl, fetchImpl),
+  ]);
   const own = registered.filter((u) => u.startsWith(storageUrl));
-  return [...new Set([trackerDocumentUrl(storageUrl), ...own])];
+  return [...new Set([trackerDocumentUrl(storageUrl), ...own, ...stored])];
 }
 
 /**

@@ -40,6 +40,7 @@ import { IssueCard, shortWebId, type IssueCardActions } from "@/components/issue
 import { IssuesTable } from "@/components/issues-table";
 import { makeInlineEditController, type EditableField } from "@/lib/inline-edit";
 import type { IssueStatusRef } from "@/lib/workflow-editor";
+import { isOwnPodUrl } from "@/lib/own-pod";
 import {
   Badge,
   Button,
@@ -201,7 +202,9 @@ export function IssuesView() {
       const saved = localStorage.getItem(`${PROJECT_KEY}:${profile!.webId}`);
       if (saved) {
         const last = JSON.parse(saved) as TrackerLocation;
-        if (last.ownerWebId === profile!.webId) return last;
+        if (last.ownerWebId === profile!.webId && isOwnPodUrl(last.trackerUrl, [storageUrl!])) {
+          return last;
+        }
       }
     } catch {
       /* private mode / corrupt entry */
@@ -210,7 +213,8 @@ export function IssuesView() {
   });
   const switchTracker = useCallback(
     (t: TrackerLocation) => {
-      const own = t.ownerWebId === profile!.webId;
+      // A person can keep trackers in several storages; only the chosen one is "own" here.
+      const own = t.ownerWebId === profile!.webId && isOwnPodUrl(t.trackerUrl, [storageUrl!]);
       selectSharedTracker(own ? null : t.trackerUrl);
       setTracker(t);
       if (!own) return;
@@ -220,9 +224,10 @@ export function IssuesView() {
         /* private mode */
       }
     },
-    [profile, selectSharedTracker],
+    [profile, selectSharedTracker, storageUrl],
   );
-  const isOwn = tracker.ownerWebId === profile?.webId;
+  const isOwn =
+    tracker.ownerWebId === profile?.webId && isOwnPodUrl(tracker.trackerUrl, [storageUrl!]);
   // The user's own pod storage root — the live-sync SSRF allow-list. A live
   // WebSocket subscription is only opened against the user's OWN pod (a foreign
   // subscription/socket URL degrades to polling — own-pod.ts). Memoised so the

@@ -138,7 +138,7 @@ interface Recorded {
  * Any unexpected URL fails loudly (a 500) so a routing regression can't
  * silently pass.
  */
-function makeMockWorld(authenticated = WEBID): {
+function makeMockWorld(authenticated = WEBID, announcesIssuer = false): {
   baseFetch: typeof fetch;
   /**
    * The manager's OWN captured "before" transport, modelling a context that
@@ -176,6 +176,7 @@ function makeMockWorld(authenticated = WEBID): {
           token_endpoint: `${ISSUER}/token`,
           jwks_uri: `${ISSUER}/jwks`,
           code_challenge_methods_supported: ["S256"],
+          ...(announcesIssuer ? { authorization_response_iss_parameter_supported: true } : {}),
           id_token_signing_alg_values_supported: ["ES256"],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -318,8 +319,9 @@ describe("the selected account and storage", () => {
     change: (response: URL, attempt: number) => void = () => {},
     authenticated = WEBID,
     getAccount = () => WEBID,
+    announcesIssuer = false,
   ) {
-    const { baseFetch, recorded, setNonce } = makeMockWorld(authenticated);
+    const { baseFetch, recorded, setNonce } = makeMockWorld(authenticated, announcesIssuer);
     const saved: string[] = [];
     const provider = new WebIdDPoPTokenProvider(
       CALLBACK_URI,
@@ -548,7 +550,6 @@ describe("the selected account and storage", () => {
     "origin",
     "path",
     "retry",
-    "anonymous error",
   ])("stops when a sign-in is unconfirmed (%s)", async (kind) => {
     const { provider, recorded } = client(
       () => pod,
@@ -556,10 +557,6 @@ describe("the selected account and storage", () => {
         if (kind === "retry" && attempt === 1) {
           response.searchParams.delete("code");
           response.searchParams.set("error", "login_required");
-        } else if (kind === "anonymous error") {
-          response.searchParams.delete("iss");
-          response.searchParams.delete("code");
-          response.searchParams.set("error", "interaction_required");
         } else if (kind === "unnamed" || kind === "retry") response.searchParams.delete("iss");
         else if (kind === "other") response.searchParams.set("iss", "https://other.example");
         else if (kind === "duplicate") response.searchParams.append("iss", ISSUER);
@@ -571,6 +568,38 @@ describe("the selected account and storage", () => {
     expect(recorded.authorizeHops).toHaveLength(kind === "retry" ? 2 : 1);
     expect(recorded.baseUrls).not.toContain(`${ISSUER}/token`);
     expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  // PodSpaces leaves the provider's name out when it needs the person. Refusing that answer would
+  // lock out everyone who is not already signed in there.
+  it.each([true, false])("asks the person when the provider needs them (announces iss: %s)", async (announced) => {
+    const { provider, recorded } = client(
+      () => pod,
+      (response, attempt) => {
+        if (attempt > 1) return;
+        response.searchParams.delete("iss");
+        response.searchParams.delete("code");
+        response.searchParams.set("error", "interaction_required");
+      },
+      WEBID,
+      () => WEBID,
+      announced,
+    );
+    await provider.upgrade(new Request(pod));
+    expect(recorded.authorizeHops.map((url) => url.searchParams.get("prompt"))).toEqual([
+      "none",
+      null,
+    ]);
+    expect(provider.authenticatedWebId()).toBe(WEBID);
+  });
+
+  it("keeps a shared tracker opened before the first sign-in", async () => {
+    const { provider } = client(() => pod);
+    const tracker = "https://shared.example/team/tracker.ttl";
+    provider.selectSharedTracker(tracker);
+    const request = new Request(tracker);
+    expect(await provider.matches(request)).toBe(true);
+    expect((await provider.upgrade(request)).headers.get("authorization")).toMatch(/^DPoP /);
   });
 });
 

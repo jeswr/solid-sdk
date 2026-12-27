@@ -43,6 +43,22 @@ describe("listProjects / createProject", () => {
     expect(await listProjects(WEBID, POD, impl)).toEqual([DEFAULT_TRACKER, url]);
   });
 
+  // Someone whose profile is in another storage: the sign-in is not sent there, so the project
+  // can't be registered. It must still be offered, or there is no way back to it.
+  it("lists a project that could not be registered", async () => {
+    const { impl } = fakePod({ [`${POD}profile/card`]: profileTtl });
+    const work = "http://localhost:3000/work/";
+    const url = await createProject(WEBID, work, "Website", (async (input: string, init?: RequestInit) =>
+      init?.method === "PUT" && !String(input).startsWith(work)
+        ? new Response(null, { status: 401 })
+        : impl(input, init)) as typeof fetch);
+    await new Repository(`${work}issue-tracker/tracker.ttl`, impl).create({ title: "One" });
+    expect(await listProjects(WEBID, work, impl)).toEqual([
+      `${work}issue-tracker/tracker.ttl`,
+      url,
+    ]);
+  });
+
   it("rejects a project whose slug already exists", async () => {
     const { impl } = fakePod({ [`${POD}profile/card`]: profileTtl });
     await createProject(WEBID, POD, "Website", impl);

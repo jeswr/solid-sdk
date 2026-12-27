@@ -492,7 +492,6 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
     const folder = new URL(".", address);
     if (
       !storage ||
-      !this.#account ||
       !isWithinPodRoot(folder.href, address, { allowRoot: false }) ||
       !this.#canSign(folder)
     ) {
@@ -548,8 +547,9 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
 
   #selectAccount(webId: string): void {
     if (webIdsEqual(this.#account, webId)) return;
+    // The first sign-in keeps a shared tracker opened before anything needed one.
+    if (this.#account !== undefined) this.#sharedTracker = undefined;
     this.#account = webId;
-    this.#sharedTracker = undefined;
     this.#issuer = undefined;
     this.#authenticatedWebId = undefined;
     this.#sessions.clear();
@@ -722,10 +722,11 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
       );
     } catch (e) {
       if (
-        e instanceof oauth.AuthorizationResponseError &&
+        (e instanceof oauth.AuthorizationResponseError &&
           (e.error === "interaction_required" ||
             e.error === "consent_required" ||
-            e.error === "login_required")
+            e.error === "login_required")) ||
+        isUnnamedInteractionNeeded(e)
       ) {
         // The IdP needs the user to interact: retry once without `prompt=none`.
         const retryUrl = buildAuthorizationUrl(false);
@@ -1201,7 +1202,21 @@ export class WebIdDPoPTokenProvider implements TokenProvider {
   }
 }
 
-/** Every response, including a request to retry, must come back to this page and name the provider. */
+/**
+ * PodSpaces (login.inrupt.com) says that it sends `iss`, yet leaves it out when it asks for the
+ * person. oauth4webapi reports that as a missing issuer. The answer carries no code, so opening
+ * the provider's own page again is safe.
+ */
+function isUnnamedInteractionNeeded(e: unknown): boolean {
+  if (!(e instanceof oauth.OperationProcessingError)) return false;
+  const { parameters } = (e.cause ?? {}) as { parameters?: unknown };
+  return parameters instanceof URLSearchParams && parameters.get("error") === "interaction_required";
+}
+
+/**
+ * Every answer must come back to this page. One with a code must name the provider, and none may
+ * name another. An error carries no code, so it may leave the name out.
+ */
 function signInResponse(value: string, callback: string, issuer: string): URL {
   const response = new URL(value);
   const expected = new URL(callback);
@@ -1212,10 +1227,17 @@ function signInResponse(value: string, callback: string, issuer: string): URL {
     response.username ||
     response.password ||
     response.hash ||
-    providers.length !== 1 ||
-    providers[0] !== issuer
+    providers.length > 1 ||
+    (providers.length === 1 && providers[0] !== issuer)
   ) {
     throw new Error("We could not confirm this sign-in. Please try again.");
+  }
+  if (providers.length === 0 && !response.searchParams.get("error")) {
+    const { host } = new URL(issuer);
+    throw new Error(
+      `${host} did not confirm that this answer came from it, so the sign-in was stopped. ` +
+        `Use another sign-in provider, or ask ${host} to update its software.`,
+    );
   }
   return response;
 }
