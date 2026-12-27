@@ -751,7 +751,9 @@ export class WorkbookCollaboration {
       this.webId,
       this.instance.workbook,
       snapshot.id,
-      this.doc,
+      // An owner's view-only read must show the pod log. Keep their pending
+      // cells separate for the explicit copy, even when access has changed.
+      this.instance.foreign ? this.doc : undefined,
       // As if read from the log, so nothing tries to send them.
       this.provider,
       this.skippedUpdates ? undefined : confirmed,

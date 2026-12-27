@@ -230,6 +230,8 @@ it("recovers an offline edit from the WebID-scoped mirror after failed teardown 
     )) as WorkbookCollaboration;
     runtimes.push(viewer);
     expect(JSON.stringify(sheetStates(viewer.doc).toJSON())).not.toContain("Offline edit");
+    expect(JSON.stringify(viewer.snapshotForCopy(book.snapshot))).toContain("Offline edit");
+    expect(viewer.copiedEdits().included(book.snapshot)).toBe(false);
     const recovered = (await h.service.collaborate?.(
       book.container,
       pending,

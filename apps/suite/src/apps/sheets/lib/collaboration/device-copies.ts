@@ -32,8 +32,8 @@ async function copied(webId: string): Promise<string[] | undefined> {
 }
 
 /**
- * Put the edits this device still holds for a workbook that is now view only into `doc`, so the
- * person sees them and can keep them. `confirmed` is the edit log, when all of it could be read.
+ * Read the edits this device still holds and, when supplied, replay them into `doc`.
+ * `confirmed` is the edit log, when all of it could be read.
  * Return the device's own state as well. A concurrent write to the same cell
  * can win the merge even though the merged state covers both updates.
  */
@@ -41,7 +41,7 @@ export async function showUnsentEdits(
   webId: string,
   workbook: string,
   instanceId: string,
-  doc: Doc,
+  doc: Doc | undefined,
   origin: unknown,
   confirmed?: Uint8Array,
   missingTabs?: (copy: Doc) => Set<string>,
@@ -64,7 +64,7 @@ export async function showUnsentEdits(
       if (!missing?.size && !(await local.hasUnconfirmedLocalState(mirror, async () => confirmed)))
         return false;
       const state = encodeStateAsUpdate(copy);
-      applyUpdate(doc, state, origin);
+      if (doc) applyUpdate(doc, state, origin);
       return { state, missing };
     } finally {
       await mirror.destroy();

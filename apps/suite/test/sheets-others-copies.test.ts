@@ -534,7 +534,11 @@ it("reads only this account's earlier copies of this workbook without database e
   try {
     expect(await earlierCopy(BOB.webId, folder, "now")).toBeUndefined();
     await registry.set("retiredMirrors", "{}");
-    await registry.set("retainedMirrors", []);
+    // The registry stores arrays directly in IndexedDB.
+    (await registry._db)
+      .transaction("custom", "readwrite")
+      .objectStore("custom")
+      .put([], "retainedMirrors");
     expect(await earlierCopy(BOB.webId, folder, "now")).toBeUndefined();
     await registry.set(
       "retiredMirrors",
@@ -572,6 +576,50 @@ it("reads a late delta with its earlier base even if the old tab confirmed its u
     await mirror.destroy();
     doc.destroy();
   }
+});
+
+it("opens the current workbook even when its earlier copy list is unreadable", async () => {
+  const here = await shared();
+  const folder = here.book.container;
+  const doc = new Doc();
+  const registry = await openLocalMirror(workbookMirrorName(BOB.webId, folder), doc);
+  await registry.set("retiredMirrors", "[");
+  await registry.destroy();
+  doc.destroy();
+  vi.stubGlobal("indexedDB", { open: indexedDB.open.bind(indexedDB) });
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  expect(viewer.earlierCopy).toBeUndefined();
+  await viewer.destroy();
+});
+
+it("keeps an owner's private import separate from the log until a personal copy is saved", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Data", snapshot: snapshot() });
+  const open = async (viewer: boolean) =>
+    (await h.service.collaborate?.(book.container, book.snapshot, viewer)) as WorkbookCollaboration;
+  const writer = await open(false);
+  h.setHook(({ url, method }) =>
+    method === "PUT" && url.includes("/collab/") ? new Response(null, { status: 403 }) : undefined,
+  );
+  writer.doc.transact(() => seedSheets(writer.doc, snapshot(undefined, true)), SEED_ORIGIN);
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  await writer.destroy().catch(() => {});
+  const viewer = await open(true);
+  expect(viewer.unsent).toBe(true);
+  expect(viewer.recoveredSnapshot).toBeUndefined();
+  expect(sheetStates(viewer.doc).has("other")).toBe(false);
+  const copying = h.service.create({
+    title: "Kept",
+    snapshot: viewer.snapshotForCopy(book.snapshot),
+    copy: true,
+  });
+  expect(await h.service.dropUnsent?.(book.container, copying)).toBe(true);
+  const kept = await h.service.open((await copying).container);
+  expect(JSON.stringify(kept.snapshot)).toContain("value");
+  const after = await open(true);
+  expect(after.unsent).toBe(false);
+  await after.destroy();
 });
 
 it("shows the readable copies when an earlier store has an unfamiliar format", async () => {
@@ -781,6 +829,16 @@ it.each([
     await act(() => vi.waitFor(() => expect(keep.disabled).toBe(false)));
     const merged = (await grid(0)).snapshot();
     const proof = viewer.copiedEdits();
+    if (when === "before opening") {
+      const download = await import("../src/apps/sheets/lib/download");
+      const excel = vi.spyOn(download, "downloadAsExcel").mockResolvedValue(undefined);
+      try {
+        await click(labelled("Download") as HTMLButtonElement);
+        expect(JSON.stringify(excel.mock.calls[0]?.[1])).toContain("My local words");
+      } finally {
+        excel.mockRestore();
+      }
+    }
     await click(keep);
     await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1)));
     const copy = decodeURIComponent(String(mocks.push.mock.calls[0]?.[0]).slice("/sheets/".length));
@@ -820,7 +878,7 @@ it("keeps the original references and literal words when a row or column is remo
     const data = cells(sheet);
     data.set(`${rowIds[0]}|${colIds[0]}`, { f: "=B2" });
     data.set(`${rowIds[1]}|${colIds[1]}`, { p: { body: { dataStream: "My words\r\n" } } } as never);
-    data.set(`${rowIds[1]}|${colIds[2]}`, { v: "" });
+    data.set(`${rowIds[1]}|${colIds[2]}`, { s: "format only" });
     data.set("gone|gone", { v: "Deleted before saving" });
     data.set(`${rowIds[0]}|gone`, { v: "No longer here" });
     applyUpdate(merged, encodeStateAsUpdate(local));

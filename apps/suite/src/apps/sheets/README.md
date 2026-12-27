@@ -239,7 +239,7 @@ When Write is withdrawn while editing, the grid locks and the unsaved edits stay
 download. The same is offered when the workbook is opened again later and this device still holds
 edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
 they are shown in the view-only grid, and this device drops them once they are in a copy.
-If another edit wins the same cell, the copy starts with “On this device”. It lists the
+If another edit wins the same cell, the copy or Excel download starts with “On this device”. It lists the
 different local words, including formulae as text, by sheet and original cell address.
 The copy must contain those words as well as the current grid before cleanup can proceed.
 An import missing from the saved layout opens as “Recovered sheet 1”, even if its

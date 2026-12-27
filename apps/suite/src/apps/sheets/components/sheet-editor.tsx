@@ -785,10 +785,12 @@ export function SheetEditor({ container }: { container: string }) {
       );
       await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
+  const forCopy = (grid: Snapshot) => collaboration?.snapshotForCopy?.(grid) ?? grid;
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      await downloadAsExcel(title, engine.current.exportSnapshot?.() ?? engine.current.snapshot());
+      const grid = engine.current.exportSnapshot?.() ?? engine.current.snapshot();
+      await downloadAsExcel(title, forCopy(grid));
     });
   const importExcel = async (file: File) => {
     setBusy(true);
@@ -896,8 +898,7 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
-      const grid = current.snapshot();
-      const snapshot = collaboration?.snapshotForCopy?.(grid) ?? grid;
+      const snapshot = forCopy(current.snapshot());
       const finish = leaving ? state.discardAfterCopy() : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
