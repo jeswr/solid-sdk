@@ -46,7 +46,6 @@ import {
   accountPair,
   listMoves,
   MissingChoices,
-  type MoveOptions,
   openMove,
   type PreparedMove,
   RecordConflict,
@@ -656,7 +655,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [moves, setMoves] = useState<SavedMove[]>([]);
   const [saved, setSaved] = useState<SavedMove | null>(null);
   const prepared = useRef<PreparedMove | null>(null);
-  const continuing = useRef<{ id: string; options: MoveOptions } | undefined>(undefined);
+  const continuing = useRef<Pick<SavedMove, "id" | "options" | "pair"> | undefined>(undefined);
   const retryReview = useRef(false);
   const [priorAnswers, setPriorAnswers] = useState<Resolutions>({});
   const [accepted, setAccepted] = useState(false);
@@ -776,7 +775,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     operation.current?.abort();
     operation.current = null;
     prepared.current = null;
-    continuing.current = undefined;
+    // The report stays on screen through another sign-in. Keep its move
+    // identity too. Only the same account pair can reopen its saved choices.
     retryReview.current = false;
     setPriorAnswers({});
     setSaved(null);
@@ -893,15 +893,9 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   }
 
   async function prepare(resuming = false, selected?: SavedMove): Promise<void> {
-    if (
-      !source ||
-      !target ||
-      !pair ||
-      operation.current ||
-      (selected && selected.pair !== pair.key)
-    )
-      return;
     const resume = resuming ? (selected ?? continuing.current) : undefined;
+    if (!source || !target || !pair || operation.current || (resume && resume.pair !== pair.key))
+      return;
     if (!resuming || selected) retryReview.current = false;
     continuing.current = resume;
     const place = resume?.options.destination ?? destination;
@@ -1113,7 +1107,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
 
   async function start(): Promise<void> {
     const move = prepared.current;
-    if (!ready || !plan || !source || !target || !move || operation.current) return;
+    if (!ready || !plan || !source || !target || !pair || !move || operation.current) return;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
@@ -1197,7 +1191,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         async () => {
           controller.signal.throwIfAborted();
           entered = true;
-          continuing.current = { id: move.id, options: move.options };
+          continuing.current = { id: move.id, options: move.options, pair: pair.key };
           setPrevious(null);
           setSaved(null);
           persist();

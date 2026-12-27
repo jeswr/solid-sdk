@@ -18,9 +18,11 @@ import { InventoryLimitError } from "../../src/engine/inventory-limit.js";
 import type { MigrationPlan } from "../../src/engine/types.js";
 import { accountPair, listMoves, openMove } from "../../src/history.js";
 import {
+  fakeAuth,
   fakeConnections,
   profileTurtle,
   samplePlan,
+  sessionFor,
   sourceRoot,
   sourceWebId,
   targetRoot,
@@ -608,6 +610,43 @@ describe("a move kept after closing the tab", () => {
     rewriteIris: false,
     rewriteWebId: false,
   };
+  it("keeps the paused move and its exclusions through sign-in on the report screen", async () => {
+    const connections = fakeConnections();
+    const options = { ...settings, destination: `${targetRoot}here/`, rewriteIris: true };
+    const omitted = `${sourceRoot}keep-here.txt`;
+    const next = structuredClone(samplePlan);
+    next.resources.push({
+      kind: "resource",
+      sourceUrl: omitted,
+      targetUrl: `${options.destination}keep-here.txt`,
+    });
+    next.stats.resources++;
+    vi.mocked(planMigration).mockResolvedValue(next);
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      verified: false,
+      paused: "signin",
+    });
+    const move = await openMove(pair, options);
+    await move.run([omitted], async () => false);
+    render(<App connections={connections} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const start = await screen.findByRole("button", { name: "Start the move" });
+    chooseAll();
+    accept();
+    fireEvent.click(start);
+    await screen.findByRole("heading", { name: "The move is paused" });
+    await act(async () => connections[0].updateSession(sessionFor(fakeAuth(), null)));
+    await act(async () => connections[0].updateSession(sessionFor(fakeAuth())));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Start the move" });
+    expect(vi.mocked(planMigration).mock.calls[1]?.[0]).toMatchObject({
+      targetContainer: options.destination,
+      rewriteIris: true,
+    });
+    expect(screen.getByText(/Staying behind: keep-here/)).toBeVisible();
+    expect(executeMigration).toHaveBeenCalledOnce();
+  });
   it("checks the saved choices before offering Continue after reload", async () => {
     const { stores } = browserHistory();
     const first = await openMove(pair, settings);
