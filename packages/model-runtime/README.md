@@ -59,6 +59,10 @@ the spelling they will store. The guard inventory is:
   The generated `shapes.ttl` lowers `sh:class` to `sh:in`: validate pod data for these fields
   against it, not against the sector SHACL profile.
 - **Singleton / default semantics** — `default`, `materializeDefault`, `defaultNow`, `emptyStringDrop`.
+- **Text length** uses Unicode code points. An optional `xsd:string` singleton can have
+  `guards.maxLength` alongside `guards.minLength`. A value outside the bounds drops on
+  read or write. Assigning such a value clears the field. Defaults and enumeration
+  members must fit both bounds.
 - **Control-char sanitization** on every untrusted text write (C0/C1 stripped; tab/newline/cr preserved).
 - **One serialization boundary**, after alias migration: `serializeTurtle` checks every
   emitted term's kind and position, NamedNode and datatype IRI, Turtle blank-node label,

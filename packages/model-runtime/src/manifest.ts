@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -32,6 +33,7 @@ import {
   matchesStringPattern,
   STRING_PATTERNS,
   type StringPattern,
+  withinLengthBounds,
 } from "./guards.js";
 import {
   type EntityInvariant,
@@ -88,6 +90,8 @@ export interface ManifestFieldGuards {
   maxInclusive?: number;
   /** Minimum string length (`sh:minLength`) — a shorter string value is dropped. */
   minLength?: number;
+  /** Maximum number of Unicode code points in optional text (`sh:maxLength`). */
+  maxLength?: number;
   /** Singleton non-blank string: a blank (whitespace-only / empty) value is dropped. */
   nonBlank?: boolean;
   /**
@@ -328,6 +332,7 @@ const GUARD_KEYS = new Set<string>([
   "minInclusive",
   "maxInclusive",
   "minLength",
+  "maxLength",
   "nonBlank",
   "stringPattern",
 ]);
@@ -440,6 +445,11 @@ function validateGuards(raw: unknown): ManifestFieldGuards {
   }
   if (raw.minLength !== undefined)
     g.minLength = checkCount(raw.minLength, "field.guards.minLength");
+  if (raw.maxLength !== undefined) {
+    g.maxLength = checkCount(raw.maxLength, "field.guards.maxLength");
+    if (!Number.isSafeInteger(g.maxLength)) fail("field.guards.maxLength must be a safe integer");
+    if ((g.minLength ?? 0) > g.maxLength) fail("field.guards.minLength exceeds maxLength");
+  }
   if (raw.nonBlank !== undefined) g.nonBlank = checkBoolean(raw.nonBlank, "field.guards.nonBlank");
   if (raw.stringPattern !== undefined) {
     const pattern = STRING_PATTERNS.find((known) => known === raw.stringPattern);
@@ -688,6 +698,24 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   const jsType = datatypeMapper?.jsType ?? "string";
   if (g.iriScheme !== undefined && kind !== "iri") fail("iriScheme requires an IRI field");
   if (g.iriPattern !== undefined && kind !== "iri") fail("iriPattern requires an IRI field");
+  if (g.maxLength !== undefined) {
+    if (
+      kind !== "literal" ||
+      expandDatatype(datatype as string) !== `${XSD}string` ||
+      collection !== undefined ||
+      field.maxCount !== 1 ||
+      (field.minCount ?? 0) > 0 ||
+      g.requiredFailClosed ||
+      raw.hasValue !== undefined
+    )
+      fail("maxLength requires an optional xsd:string singleton");
+    const fits = (v: unknown) =>
+      typeof v === "string" && withinLengthBounds(v, g.minLength, g.maxLength);
+    if (field.default !== undefined && !fits(field.default))
+      fail("field.default must satisfy minLength and maxLength");
+    if (field.in?.some((member) => !fits(member)))
+      fail("field.in members must satisfy minLength and maxLength");
+  }
   for (const key of ["minLength", "nonBlank", "trim", "dropBlank"] as const) {
     if (g[key] !== undefined && jsType !== "string") fail(`${key} requires string values`);
   }
