@@ -267,6 +267,16 @@ it("never shares with a namesake of someone who has access", async () => {
   const { open, setPerson } = show({ contacts: [{ webId: EVIL, displayName: "Bob Meadow" }] });
   open();
   await screen.findByRole("listitem", { name: "Bob Meadow" });
+  const input = await box();
+  fireEvent.change(input, { target: { value: "Bob" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.queryByRole("list", { name: /selected/i })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  add();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
   await type("bob  meadow");
   expect((await screen.findByRole("alert")).textContent).toMatch(
     /More than one person matches .*Pick one from the list/,
@@ -274,8 +284,21 @@ it("never shares with a namesake of someone who has access", async () => {
   expect(setPerson).not.toHaveBeenCalled();
   // Picking shows the address, and then Add shares with exactly that one.
   await pick("bob", /evil\.example/);
+  expect(screen.queryByRole("alert")).toBeNull();
   add();
   await waitFor(() => expect(order).toEqual([EVIL]));
+});
+
+it("asks for a choice on a partial name and drops the warning once the person is chosen", async () => {
+  const { open, setPerson } = show({ contacts: [{ webId: DANA, displayName: "Dana Finch" }] });
+  open();
+  await type("dana");
+  expect((await screen.findByRole("alert")).textContent).toContain("Choose the person");
+  expect(setPerson).not.toHaveBeenCalled();
+  await pick("dan", /Dana Finch/);
+  expect(chips()).toContain(DANA);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(setPerson).not.toHaveBeenCalled();
 });
 
 it("shows the address a typed name leads to, and shares only at the next press", async () => {

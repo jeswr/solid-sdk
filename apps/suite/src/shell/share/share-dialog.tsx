@@ -59,6 +59,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { emailAppLink } from "@/apps/mail/lib/client/handoff";
 import { useDiscardQuestion } from "@/components/discard-question";
 import { shortWebId } from "@/lib/profile/display-name";
 import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
@@ -173,6 +174,17 @@ function isNarrowed(state: SharingState, { agent, role }: Narrowing): boolean {
 }
 /** The dialog's toasts render in its own region, inside the modal's focus trap. */
 const SHARE_TOASTER = "share-dialog";
+
+/** Leave the recipients to the person sharing. Never offer an email missing its link. */
+function emailLink(name: string, text: string) {
+  const subject = [...name.trim()].slice(0, 80).join("");
+  const draft = (subject: string) => emailAppLink({ to: [], cc: [], subject, text });
+  const message = draft(subject);
+  if (!message.paste.length) return message.href;
+  const short = draft("");
+  return short.paste.length ? undefined : short.href;
+}
+
 /**
  * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
  * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
@@ -329,6 +341,7 @@ function SharingContent({
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
+  const [queryError, setQueryError] = useState("");
   const [selected, setSelected] = useState<SharingPerson[]>([]);
   const [role, setRole] = useState<ShareRole>("viewer");
   const [notify, setNotify] = useState(true);
@@ -528,6 +541,8 @@ function SharingContent({
   const mayShare = !!state?.canManage && !state.readOnly;
   /** Someone is chosen, or typed, who has no access yet: the main button gives it. */
   const pending = mayShare && (selected.length > 0 || !!query.trim());
+  const remind = noticesFailed || untold.length > 0 || quiet.length > 0;
+  const email = remind && emailLink(name, suiteHref);
   const namesOf = (webIds: readonly string[], known: readonly SharingPerson[] = []) =>
     new Intl.ListFormat("en").format(
       webIds.map(
@@ -799,13 +814,18 @@ function SharingContent({
         unaddressed: contacts.unaddressed,
       });
       if ("error" in entry) {
-        setError(entry.error);
+        setQueryError(entry.error);
+        return;
+      }
+      if (contacts.incomplete && !entry.typed) {
+        setQueryError("Choose the person you mean from the list.");
         return;
       }
       if (!selected.some((person) => person.webId === entry.person.webId))
         picked = [...selected, entry.person];
       setSelected(picked);
       setQuery("");
+      setQueryError("");
       if (!entry.typed) {
         setError("");
         setFound(entry.person.webId);
@@ -970,8 +990,8 @@ function SharingContent({
       </div>
       {/* The dialog's own region, inside the modal: the page's region is inert while it is
           open, so an Undo there could not be reached. Its own label keeps the two
-          regions distinguishable. On phones it hangs below the title and stays at the top of the
-          sheet as that scrolls, clear of the title, Close and Done. Elsewhere it stands above the buttons. */}
+          regions distinguishable. Keep it by the title on every screen, clear of the
+          link role and the buttons at the bottom. */}
       {/* Leaving a toast gives focus back to where it was before (Sonner). Here that is Close, the
           last control before the toasts, so Tab went round the two and never reached the rest. */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Nothing to operate: it follows focus. */}
@@ -985,15 +1005,9 @@ function SharingContent({
         <Toaster
           id={SHARE_TOASTER}
           containerAriaLabel="Sharing notifications"
-          position={mobile ? "top-center" : "bottom-right"}
-          offset={{ bottom: 88 }}
+          position="top-center"
         />
       </div>
-      {noticesFailed && (
-        <p role="alert">
-          Access was saved, but people couldn't be notified. Copy the link and send it to them.
-        </p>
-      )}
       {(error || warning) && <p role="alert">{error || warning}</p>}
       <InsideNotices
         entries={inside.entries}
@@ -1052,7 +1066,19 @@ function SharingContent({
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
               <PeoplePicker
-                contacts={{ people: recipients, state: { kind: "ready" } }}
+                contacts={{
+                  people: recipients,
+                  state: { kind: "ready" },
+                  // A namesake who already has access or has no account is
+                  // absent from this list. Ask for an explicit choice then.
+                  requireChoice:
+                    !!contacts.incomplete ||
+                    !!unaddressed ||
+                    people.some(({ name }) => name?.toLowerCase().includes(wanted)) ||
+                    sharedGroups.some(({ displayName }) =>
+                      displayName?.toLowerCase().includes(wanted),
+                    ),
+                }}
                 addButton={false}
                 // Focus starts here, and the list would cover who has access.
                 openOnFocus={false}
@@ -1068,7 +1094,11 @@ function SharingContent({
                   setSelected(people);
                 }}
                 query={query}
-                onQueryChange={setQuery}
+                queryError={queryError}
+                onQueryChange={(value) => {
+                  setQueryError("");
+                  setQuery(value);
+                }}
                 useProfile={useProfile ?? accounts.profile}
               />
               {toCheck && (
@@ -1150,6 +1180,26 @@ function SharingContent({
       {/* Before the list of people, so that Tab reaches Share without passing every one of them.
           The style sheet shows it last. */}
       <div className={styles.footer}>
+        {remind && (
+          <div className={styles.reminder}>
+            {noticesFailed && (
+              <p role="alert">
+                Access was saved, but people couldn't be notified. Copy the link and send it to
+                them.
+              </p>
+            )}
+            {untold.length > 0 && (
+              <p role="status">
+                {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
+              </p>
+            )}
+            {quiet.length > 0 && (
+              <p role="status">
+                {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
+              </p>
+            )}
+          </div>
+        )}
         <Button
           variant="outline"
           onClick={async () => {
@@ -1163,7 +1213,14 @@ function SharingContent({
         >
           Copy link
         </Button>
-        <span role="status">{copied ? "Link copied" : ""}</span>
+        {email && (
+          <Button variant="outline" asChild>
+            <a href={email}>Email</a>
+          </Button>
+        )}
+        <span role="status" className={styles.copied}>
+          {copied ? "Link copied" : ""}
+        </span>
         <span role="status" className="suite-sr-only">
           {announcement}
         </span>
@@ -1530,16 +1587,6 @@ function SharingContent({
         >
           {additionalAction.label}
         </Button>
-      )}
-      {untold.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(untold)} can open this, but couldn't be told. Copy the link and send it to them.`}
-        </p>
-      )}
-      {quiet.length > 0 && (
-        <p role="status" className="text-sm">
-          {`${namesOf(quiet, [...contacts.people, ...sharedGroups, ...groups])} can open this, but ${quiet.length === 1 ? "isn't" : "aren't"} told. Send them the link.`}
-        </p>
       )}
       {/* Someone who can't open the link can ask for access, if a request can reach the owner. */}
       {copied && session && state?.canManage && (
