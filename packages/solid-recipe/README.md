@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.6 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 # @jeswr/solid-recipe
 
 Generated recipes and weekly meal plans, browser-safe schema.org JSON-LD import,
@@ -203,6 +204,10 @@ applying them twice gives the same list, so an app can keep them on the device w
 send them later, also when it can't tell whether they arrived. `parseShoppingListOperations(stored)`
 reads them back and leaves out anything else. `applyShoppingListOperations(list, operations)` gives
 the list without saving. Send several changes in one call: each call checks who has access.
+
+For Undo, `store.changeShoppingList(before => operations)` lets the caller see the list that
+its changes will replace. A conflict calls the function again with the newer list. Use the last
+value of `before` only after the save succeeds.
 
 The limits are in `SHOPPING_LIST_LIMITS`. Changes that would go over them are refused with a
 `ShoppingListFullError`. Values that make no sense are left out when reading and kept in the file.
