@@ -2,10 +2,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
+import "./drive-ui-dom";
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { Transaction } from "@jeswr/solid-money";
+import { BackLayerProvider, type OpenBackLayer } from "@jeswr/suite-ui";
 import { Fragment } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
@@ -1628,6 +1630,64 @@ function OpenAdd() {
   const add = useAddTransaction();
   return h("button", { type: "button", onClick: () => add() }, "Open");
 }
+
+it("asks before Back loses an amount in an expense opened from Home", async () => {
+  const f = await setup();
+  navigation.query = "create=transaction";
+  let back: (() => void) | undefined;
+  const host: OpenBackLayer = (close, options) => {
+    // A dialog opened by its own address normally has no entry over that page.
+    if (options.page && !options.always) return;
+    back = close;
+    return () => {
+      back = undefined;
+    };
+  };
+  await f.app.render(
+    h(MoneyProvider, {
+      session: f.session,
+      children: h(BackLayerProvider, {
+        value: host,
+        children: h(AddTransactionProvider, { children: h(TransactionsScreen) }),
+      }),
+    }),
+  );
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  expect(back).toBeUndefined();
+  await fill("Amount (GBP)", "10");
+  expect(back).toBeDefined();
+  await act(() => back?.());
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Discard this transaction?",
+  );
+  await click(button("Keep editing"));
+  expect(field("Amount (GBP)").value).toBe("10");
+  expect(leavingNeedsWarning()).toBe(true);
+  await key(must(dialog()), "Escape");
+  await click(button("Discard"));
+  expect(dialog()).toBeNull();
+  expect(leavingNeedsWarning()).toBe(false);
+});
+it("can save just the amount on a quick expense, while income still asks for its source", async () => {
+  const f = await setup();
+  navigation.query = "create=transaction";
+  await screen(f, h(TransactionsScreen));
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  await fill("Amount (GBP)", "15.45");
+  await click(must(document.querySelector('input[type="radio"][value="in"]')));
+  await submit();
+  expect(dialog()?.textContent).toContain("Enter who it came from");
+  await click(must(document.querySelector('input[type="radio"][value="out"]')));
+  await click(button("Add transaction", must(dialog())));
+  await saved();
+  expect(dialog()).toBeNull();
+  expect(money.transactions.find((row) => row.amount === "-15.45")).toMatchObject({
+    description: "Expense",
+    currency: "GBP",
+  });
+  const stored = await allTransactions(f.session);
+  expect(stored.find((row) => row.amount === "-15.45")?.description).toBe("Expense");
+});
 
 it("asks for a first account before a first transaction", async () => {
   const f = await setup(true);

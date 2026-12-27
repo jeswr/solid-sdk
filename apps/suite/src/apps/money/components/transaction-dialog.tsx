@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -47,6 +48,7 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
 ];
 /** `readAmount` reads an amount in the chosen account's currency, when that is known. */
 const entrySchema = (
+  quick: boolean,
   readAmount: (typed: string, account: string) => { message?: string | undefined },
 ) =>
   z
@@ -66,13 +68,16 @@ const entrySchema = (
       if (input.kind === "transfer") {
         if (!input.to)
           context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
-      } else if (!input.description)
+      } else if (!input.description && !(quick && input.kind === "out"))
         context.addIssue({
           code: "custom",
           path: ["description"],
           message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
         });
-    });
+    })
+    .transform((input) =>
+      input.kind === "out" && !input.description ? { ...input, description: "Expense" } : input,
+    );
 type Entry = z.infer<ReturnType<typeof entrySchema>>;
 
 /** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
@@ -101,6 +106,7 @@ export function TransactionDialog({
   onOpenChange,
   transaction,
   kind: startKind = "out",
+  quick = false,
 }: {
   /** The account to start with; otherwise the one used last. */
   account?: AccountSummary | undefined;
@@ -108,6 +114,8 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   transaction?: Transaction | undefined;
   kind?: EntryKind;
+  /** Opened directly by a shortcut, including Home’s Expense action. */
+  quick?: boolean;
 }) {
   const money = useMoney();
   const id = useId();
@@ -139,14 +147,14 @@ export function TransactionDialog({
     resolver: useMemo(
       () =>
         zodResolver(
-          entrySchema((typed, id) => {
+          entrySchema(quick, (typed, id) => {
             const currency =
               transaction?.currency ??
               latest.current.accounts.find((row) => row.id === id)?.currency;
             return currency ? readAmount(currency, typed, transaction) : {};
           }),
         ),
-      [transaction],
+      [transaction, quick],
     ),
   });
   const undoable = useUndoable();
@@ -349,6 +357,8 @@ export function TransactionDialog({
       open={open}
       onOpenChange={onOpenChange}
       unsaved={unsaved}
+      // Opened by the page address, there is no layer for Back until typing starts.
+      backLayer={quick && unsaved ? true : undefined}
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
@@ -417,7 +427,7 @@ export function TransactionDialog({
           <>
             <MerchantField
               id={`${id}-description`}
-              label={kind === "in" ? "Received from" : "Paid to"}
+              label={kind === "in" ? "Received from" : quick ? "Paid to (optional)" : "Paid to"}
               value={watch("description") ?? ""}
               onChange={describe}
               suggestions={matchMerchants(known, watch("description") ?? "", kind)}

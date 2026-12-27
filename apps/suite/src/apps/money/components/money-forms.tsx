@@ -244,6 +244,7 @@ export function Modal({
   description,
   initialFocus,
   unsaved = false,
+  backLayer,
   discard = "Discard your changes?",
   returnFocus,
   children,
@@ -256,6 +257,7 @@ export function Modal({
   initialFocus?: string | undefined;
   /** Something has been typed that closing would lose, so closing asks first. */
   unsaved?: boolean;
+  backLayer?: boolean | undefined;
   /** The question it asks. */
   discard?: string;
   /** Where to go on closing when what opened it is gone. */
@@ -267,7 +269,11 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog
+      open={open}
+      backLayer={backLayer}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+    >
       <DialogContent
         className="mon-dialog"
         onOpenAutoFocus={(event) => {
