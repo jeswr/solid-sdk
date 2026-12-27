@@ -653,6 +653,29 @@ for (const system of ["wac", "acp"] as const)
     }
   });
 
+it("keeps an ACP folder locked if a child becomes unreadable during the final proof", async () => {
+  const { source, target } = await pods("acp", "acp");
+  const from = `${source.root}folder/`;
+  const to = `${target.root}folder/`;
+  source.store(from, "", "text/turtle");
+  source.setAcl(from, await acl(source, from, policy(grant(undefined, { appliesTo: "both" }))));
+  source.store(`${from}a`, "a");
+  const sides = { source: source.side(), target: target.side(), leaving: true };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress({ phase, current }) {
+      if (phase === "grant" && current === `${to}a`) source.denied.set(`HEAD ${from}a`, 403);
+    },
+  });
+  expect(result.verified).toBe(false);
+  expect(result.failed).toEqual([{ url: to, error: reasons.refused }]);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(
+    target.requests.filter((r) => r.method === "PUT" && r.url === target.acl(to)),
+  ).toHaveLength(1);
+});
+
 it("rechecks the contents of a folder during a delayed sharing request", async () => {
   const { target, to, review, sides } = await shared("folder/");
   let attempts = 0;
