@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { SsrfError } from "@jeswr/guarded-fetch";
@@ -41,6 +42,29 @@ vi.mock("@jeswr/pod-access/notify", () => ({
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
+it("keeps an old overlapping schedule only if the invitation on the pod has it", async () => {
+  const { repository, storage } = harness();
+  const event = await repository.create(eventData(), [], "clock");
+  const old = {
+    ...event,
+    repeats: "FREQ=DAILY;COUNT=2",
+    timeZone: "America/New_York",
+    startDate: new Date("2027-03-13T15:00Z"),
+    endDate: new Date("2027-03-14T14:30Z"),
+  };
+  await expect(repository.update(old, old)).rejects.toThrow("Each date has to end");
+  await storage.write(event.url, await entities.Event.serialize(event.url, old), {
+    ifMatch: event.etag as string,
+    contentType: "text/turtle",
+  });
+  const read = await repository.read(event.url);
+  expect(read).toMatchObject({ startDate: old.startDate, endDate: old.endDate });
+  await expect(
+    repository.update(read, { ...read, eventStatus: EVENT_STATUS.cancelled }),
+  ).resolves.toMatchObject({
+    eventStatus: EVENT_STATUS.cancelled,
+  });
+});
 it("keeps an unfamiliar rule from the stored invitation through an edit, but never creates one", async () => {
   const { repository, storage, fetch } = harness();
   const event = await repository.create(eventData(), [], "birthday");

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   AISLES,
@@ -259,7 +260,7 @@ export function RecipeShoppingList({
   offline: boolean;
 }) {
   const { recipes, plans, session } = useRecipes();
-  const { list, status, change } = useShopping();
+  const { list, status, change, addRecipe: submitRecipe } = useShopping();
   const [memory, setMemory] = useDevice(session.webId, "shopping", parseShopping);
   const { factor } = route;
   const { ticked } = memory[only.url] ?? EMPTY_LIST;
@@ -286,14 +287,15 @@ export function RecipeShoppingList({
     );
   const add = () => {
     const checked = rows.filter((row) => row.ticked && !row.shared).map((row) => row.id);
-    const { changes, undo, moved } = addRecipe(key, factor, list, checked, project);
-    if (!change(changes)) return sayFull();
+    const { changes, moved } = addRecipe(key, factor, list, checked, project);
+    const undo = submitRecipe(changes);
+    if (!undo) return sayFull();
     if (moved.length) remember(moved, false);
     toast.success(`Added ${only.data.name} to your shopping list`, {
       action: {
         label: "Undo",
         onClick: () => {
-          if (!change(undo)) return sayFull();
+          if (!undo()) return sayFull();
           if (moved.length) remember(moved, true);
         },
       },

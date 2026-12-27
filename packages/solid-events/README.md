@@ -57,14 +57,21 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
   `nextDate` gives the one that is on or comes next.
   `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
   `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
-  clock time, the length and the reply deadline of the first. A time that the clocks skip moves on by as much as they do; one that comes twice is the first.
+  clock time, the length and the reply deadline of the first. The first start and deadline keep their exact instants.
+  Later dates move a missing time forward by the clock change and use the first occurrence of a repeated time.
+  If that would put a deadline after the start, the deadline keeps its original lead time instead.
 - A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
 - No event is followed for more than 20,000 dates, or past the year 9998.
-- A reply with `onDate` is about that date, and one without is about every date. `repliesOn(replies, day)` gives those that count for a
-  date; the newest of a person's then decides.
+- `hasClockGap` checks that schedule for missing local starts. Calendar leaves these out and can add a later date
+  to reach the count, so Events blocks copying or exporting such a series.
+- A reply with `onDate` is about that date, and one without is about every date. Pass `repliesOn(replies, day)` to
+  `summariseRsvps` to count a date. Pass `undefined` for a one-off invitation, even if it used to repeat.
+  Only undated answers count then. The replies themselves stay on the pod.
 
-`validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next one starts, and a time zone or
-skipped dates on an event that doesn't repeat. On read or edit, `validateEvent(data, stored)` lets an unfamiliar rule,
+`validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next actual start
+(including dates that can be restored), and a time zone or skipped dates on an event that doesn't repeat.
+Existing schedules that overlap across a clock change remain readable and can be cancelled.
+On read or edit, `validateEvent(data, stored)` lets an unfamiliar rule,
 its zone and its skipped dates pass through together unchanged. The repository checks these against the version on the
 pod. The host can also replace an unfamiliar rule with a supported one or stop repeating.
 
@@ -252,7 +259,9 @@ without one there are no such lists, and a requested one is stored hidden.
   says what failed. `unshare`, a failed publication and `remove` delete it too, and none reports success otherwise.
 - Anyone with the link chooses the name on their reply. `removeReply(event, replyUrl)` deletes one reply from the
   organiser's pod; the next `updateGuestList` then leaves it out. Don't update the list while `readReplies` reports `missed`.
-- `updateGuestList(event, guests, ensureCurrent)` checks the version when writing. The optional
+- `updateGuestList(event, guests, ensureCurrent)` checks the invitation version before returning an
+  unchanged list or writing with the list's own version. On a conflict, the app reads the invitation
+  and replies again to build the list for the current schedule. The optional
   `ensureCurrent` callback can throw just before the write if the host has since deleted a reply
   or begun a newer update. Before publishing changed names it receives an uncached listing of the
   reply URLs. If a reply has arrived or gone, the app reads the replies again before retrying the update.

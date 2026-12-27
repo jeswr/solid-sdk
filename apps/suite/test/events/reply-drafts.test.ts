@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { RSVP_RESPONSE } from "@jeswr/solid-events";
 import { beforeEach, expect, it } from "vitest";
+import { keepForm, keptForm } from "../../src/apps/events/lib/kept-form";
 import {
   keepReplyDrafts,
   type ReplyDraft,
@@ -50,6 +52,26 @@ it("keeps a one-off reply just in the tab, until discard or sign-out of that acc
   expect(unsavedDrafts()).toBeUndefined();
   expect(keepReplyDrafts(guest, "same", new Map())).toBe(true);
   expect(sessionStorage.length).toBe(0);
+});
+
+it.each([
+  ".smith",
+  ":smith",
+])("keeps the forms of a WebID ending in %s when its prefix signs out", (suffix) => {
+  const alex = { ...me, webId: "https://me.example/u/alex" };
+  const smith = { ...alex, webId: alex.webId + suffix, id: "smith" };
+  const drafts = new Map([["2027-03-15", { ...draft, scope: "one" as const }]]);
+  for (const { webId } of [alex, smith]) {
+    keepForm(webId, { id: webId, template: {}, invitees: [] });
+    keepReplyDrafts(replyDraftKey(webId, url), webId, drafts);
+  }
+  purgeDeviceKeys(alex, [smith]);
+  expect(keptForm(alex.webId)).toBeUndefined();
+  expect(readReplyDrafts(replyDraftKey(alex.webId, url))).toBeUndefined();
+  expect(readReplyDrafts(replyDraftKey(smith.webId, url))?.drafts).toEqual(drafts);
+  expect(keptForm(smith.webId)?.id).toBe(smith.webId);
+  expect(unsavedDrafts([alex])).toBeUndefined();
+  expect(unsavedDrafts([smith])).toBe("Events");
 });
 
 it("never offers malformed data as an answer", () => {

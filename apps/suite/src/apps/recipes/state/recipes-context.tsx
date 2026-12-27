@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { openRecipeStore, RecipePrivacyError } from "@jeswr/solid-recipe";
 import { StorageError } from "@jeswr/storage-client";
@@ -286,5 +287,10 @@ export function useShopping() {
     shopping.getSnapshot,
     shopping.getSnapshot,
   );
-  return { ...snapshot, change: shopping.change, retry: shopping.retry };
+  return {
+    ...snapshot,
+    change: shopping.change,
+    addRecipe: shopping.addRecipe,
+    retry: shopping.retry,
+  };
 }

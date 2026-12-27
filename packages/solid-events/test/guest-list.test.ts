@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // The guest list that people with an event's link can see, on the memory pod through the real
 // pod-access code.
 import { createRequire } from "node:module";
@@ -103,6 +104,15 @@ function signal() {
 }
 
 describe("what the list says", () => {
+  it("uses only undated answers after the host stops repeating", () => {
+    const all = reply({ guestKey: "all" });
+    const later = { ...all, response: no, onDate: dayDate("2027-03-15"), repliedAt: NOW };
+    const one = reply({ displayName: "Kai", onDate: dayDate("2027-03-13") });
+    const once = { url, startDate: new Date("2027-03-13T10:00Z") };
+    expect(listedGuests([all, later, one], once, SINCE, NOW)).toEqual([
+      { name: "Cleo", response: yes },
+    ]);
+  });
   it("has names and answers, by answer and then by name", () => {
     expect(
       listedGuests(
@@ -902,6 +912,41 @@ describe("when something fails", () => {
     await expect(updated).rejects.toThrow("The replies changed");
     expect(write).not.toHaveBeenCalled();
     expect((await pod.repository.guestList(shown))?.guests).toEqual([]);
+  });
+  it("checks the invitation version after reading reply URLs, before the public write", async () => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    vi.mocked(readContainerMembers).mockImplementationOnce(async () => {
+      await other.update(shown, { ...shown, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" });
+      return [];
+    });
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(
+        shown,
+        () => [{ name: "Cleo", response: yes }],
+        () => {},
+      ),
+    ).rejects.toMatchObject({ code: "precondition-failed", url });
+    expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
+  });
+  it.each([
+    { publication: "draft" },
+    { guestListVisible: false },
+  ] as const)("never refreshes an orphaned public list when the stored invitation says %j", async (patch) => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    await pod.storage.write(url, await entities.Event.serialize(url, { ...shown, ...patch }), {
+      contentType: "text/turtle",
+      ifMatch: shown.etag as string,
+    });
+    const current = await pod.repository.read(url);
+    const write = vi.spyOn(pod.storage, "write");
+    await expect(
+      pod.repository.updateGuestList(current, () => [{ name: "Cleo", response: yes }]),
+    ).resolves.toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
   });
   it("an update that was under way when hiding began writes nothing", async () => {
     const { pod, event } = await broken();

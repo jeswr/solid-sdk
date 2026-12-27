@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import {
   currentDate,
@@ -7,6 +8,7 @@ import {
   dayKey,
   type EventData,
   eventDates,
+  hasClockGap,
   lastDate,
   MAX_REPEATS,
   nextDate,
@@ -197,6 +199,35 @@ describe("rules", () => {
 });
 
 describe("clock changes", () => {
+  it("checks for shifted meetings beyond the first page, ignoring a jump after the last date", () => {
+    expect(hasClockGap(single())).toBe(false);
+    for (let count = 90; count <= 125; count++) {
+      // November 28 to the London gap on March 28 is 120 days.
+      const series = from("2026-11-28T01:30Z", `FREQ=DAILY;COUNT=${count}`);
+      expect(hasClockGap(series)).toBe(count > 120);
+    }
+    expect(
+      hasClockGap(from("2027-03-27T01:30:00Z", "FREQ=DAILY;COUNT=3", { timeZone: "UTC" })),
+    ).toBe(false);
+  });
+  it("keeps the exact first reply deadline in the second occurrence of an autumn hour", () => {
+    const due = from("2027-11-07T07:30:00Z", "FREQ=DAILY;COUNT=2", {
+      timeZone: "America/New_York",
+      rsvpDeadline: at("2027-11-07T06:15:00.125Z"),
+    });
+    expect(eventDates(due)[0]?.deadline).toEqual(due.rsvpDeadline);
+  });
+  it("keeps the original lead time when the spring jump would put a cutoff after the start", () => {
+    const due = from("2027-03-13T08:15:00Z", "FREQ=DAILY;COUNT=3", {
+      timeZone: "America/New_York",
+      rsvpDeadline: at("2027-03-13T07:45:00Z"),
+    });
+    expect(eventDates(due).map(({ deadline }) => deadline)).toEqual([
+      at("2027-03-13T07:45:00Z"),
+      at("2027-03-14T06:45:00Z"),
+      at("2027-03-15T06:45:00Z"),
+    ]);
+  });
   it("keeps the time on the clock in spring and in autumn", () => {
     expect(starts(from("2027-03-21T19:00:00Z", "FREQ=WEEKLY;COUNT=2"))).toEqual([
       "2027-03-21T19:00Z",
@@ -422,6 +453,54 @@ describe("replies to a date", () => {
 });
 
 describe("what can be saved", () => {
+  it("checks the actual time between consecutive starts, even after the first two dates", () => {
+    const startDate = at("2027-03-13T15:00:00Z");
+    const meeting = event({
+      startDate,
+      endDate: at("2027-03-14T14:30:00Z"),
+      timeZone: "America/New_York",
+      repeats: "FREQ=DAILY;COUNT=2",
+    });
+    expect(() => validateRepeat(meeting)).toThrow("Each date has to end");
+    expect(() => validateRepeat({ ...meeting, endDate: at("2027-03-14T14:00:00Z") })).not.toThrow();
+    const longer = {
+      ...meeting,
+      startDate: at("2027-03-12T15:00:00Z"),
+      endDate: at("2027-03-13T14:30:00Z"),
+    };
+    expect(() => validateRepeat(longer)).not.toThrow();
+    for (const repeats of ["FREQ=DAILY;COUNT=3", "FREQ=DAILY;UNTIL=20270314T140000Z", "FREQ=DAILY"])
+      expect(() => validateRepeat({ ...longer, repeats })).toThrow("Each date has to end");
+    // A formerly accepted invitation must still be readable and cancellable.
+    expect(() => validateEvent(meeting, meeting)).not.toThrow();
+    expect(() => validateEvent({ ...meeting, name: "Renamed" }, meeting)).not.toThrow();
+    expect(() => validateEvent({ ...meeting, endDate: at("2027-03-14T14:10Z") }, meeting)).toThrow(
+      "Each date has to end",
+    );
+  });
+  it("allows a meeting to end at the next start on a 25-hour day", () => {
+    const later = event({
+      startDate: at("2027-11-06T14:00Z"),
+      endDate: at("2027-11-07T15:00Z"),
+      timeZone: "America/New_York",
+      repeats: "FREQ=DAILY;COUNT=2",
+    });
+    expect(() => validateRepeat(later)).not.toThrow();
+    expect(() => validateRepeat({ ...later, endDate: at("2027-11-07T15:00:00.001Z") })).toThrow(
+      "Each date has to end",
+    );
+  });
+  it("validates a formerly opaque weekday rule when the new start matches it", () => {
+    const stored = event({ repeats: "FREQ=MONTHLY;BYDAY=1FR" });
+    expect(repeatOf(stored)).toBeUndefined();
+    const changed = {
+      ...stored,
+      startDate: at("2027-01-01T19:00Z"),
+      endDate: at("2027-02-05T19:00Z"),
+    };
+    expect(repeatOf(changed)).toBeDefined();
+    expect(() => validateEvent(changed, stored)).toThrow("Each date has to end");
+  });
   it("is an event that doesn't repeat, without a zone or skipped dates", () => {
     expect(() => validateRepeat(single())).not.toThrow();
     expect(() => validateRepeat(single({ skippedDates: [] }))).not.toThrow();
@@ -438,7 +517,18 @@ describe("what can be saved", () => {
     ["FREQ=MONTHLY", 28],
   ])("lets a date of %s last until the next one and no longer", (repeats, length) => {
     const end = +event().startDate + length * 86_400_000;
-    expect(() => validateRepeat(event({ repeats, endDate: new Date(end) }))).not.toThrow();
+    const exact = event({ repeats, endDate: new Date(end) });
+    // A fixed offset keeps the old 24-hour boundary. In London a spring day is shorter.
+    expect(() => validateRepeat({ ...exact, timeZone: "UTC" })).not.toThrow();
+    expect(() => validateRepeat({ ...exact, timeZone: "UTC", endDate: new Date(end + 1) })).toThrow(
+      "Each date has to end before the next one starts",
+    );
+    const shortest = repeats === "FREQ=MONTHLY" ? end : end - 3_600_000;
+    expect(() => validateRepeat({ ...exact, endDate: new Date(shortest) })).not.toThrow();
+    expect(() => validateRepeat({ ...exact, endDate: new Date(shortest + 1) })).toThrow(
+      "Each date has to end before the next one starts",
+    );
+    if (shortest !== end) expect(() => validateRepeat(exact)).toThrow("Each date has to end");
     expect(() => validateRepeat(event({ repeats, endDate: new Date(end + 1) }))).toThrow(
       "Each date has to end before the next one starts",
     );

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   EVENT_STATUS,
@@ -232,7 +233,7 @@ function ReadyInvitation({
             : `From ${hostOf(event.url)}. Says the host is at ${hostOf(event.organizer)}.`
         }
         actions={
-          session ? (
+          entry.unavailable ? null : session ? (
             <AddToCalendar session={session} entries={[entry]} openAt={calendarDate(event, date)} />
           ) : (
             <Button
@@ -256,14 +257,10 @@ function ReadyInvitation({
           {listed && (
             <RepliesPanel
               event={date ? onlyOn(event, date) : event}
-              replies={
-                day
-                  ? {
-                      ...replies,
-                      state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
-                    }
-                  : replies
-              }
+              replies={{
+                ...replies,
+                state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
+              }}
               date={date && dayText(date.start)}
             />
           )}

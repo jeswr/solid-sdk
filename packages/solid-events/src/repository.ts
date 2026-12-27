@@ -69,7 +69,6 @@ import {
   validateRsvp,
 } from "./model.js";
 import { buildEvent, parseEvent } from "./picture.js";
-import { repeatOf } from "./repeat.js";
 import type { Reply } from "./summary.js";
 
 const INVITATION_BYTES = 2 * 1024 * 1024;
@@ -1095,9 +1094,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
   async function change(existing: Invitation, data: EventData): Promise<Invitation> {
     data = { ...data };
     existing = { ...existing };
-    // An unsupported rule can only come from this exact stored version. The caller's copy
-    // (even with the right ETag) is not evidence that the rule was already there.
-    if (data.repeats && !repeatOf(data)) existing = (await judged(existing, "edit")).stored;
+    // A legacy schedule can only come from this exact stored version. The caller's
+    // copy (even with the right ETag) is not evidence that it was already there.
+    if (data.repeats) existing = (await judged(existing, "edit")).stored;
     validateEvent(data, existing);
     assertWithinPodScope(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
@@ -1209,16 +1208,22 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     const there = await storedGuestList(storage, event.url);
     if (!there?.open) return undefined;
     const list = { ...there.list, guests: [...guests(there.list)] };
-    if (sameGuests(list.guests, there.list.guests)) return there.list;
-    const body = await serializeGuestList(event.url, list, listFactory());
+    const body = sameGuests(list.guests, there.list.guests)
+      ? undefined
+      : await serializeGuestList(event.url, list, listFactory());
     // Another device may have received or removed a reply before this tab read the
     // public list. Its ETag alone can't catch either change, even when clearing it.
     let present: Set<string> | undefined;
-    if (ensureCurrent) {
+    if (body !== undefined && ensureCurrent) {
       const container = new URL("rsvps/", event.url).href;
       present = new Set((await replyMembers(fresh, container)).filter(replyFile));
     }
-    if (hiding.has(event.url)) return undefined;
+    // The list and reply URLs can both be unchanged after the host moves a meeting.
+    // Check even a no-op so the caller can regenerate an out-of-date list.
+    const { stored } = await judged(event, "update the guest list for");
+    if (hiding.has(event.url) || stored.publication !== "published" || !showsGuestList(stored))
+      return undefined;
+    if (body === undefined) return there.list;
     // The host may have deleted a reply or started a newer update during serialization.
     ensureCurrent?.(present);
     const { created } = await storage.write(guestListUrl(event.url), body, {

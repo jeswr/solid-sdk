@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   appendRsvp,
@@ -13,6 +14,7 @@ import {
   type Reply,
   RSVP_RESPONSE,
   type RsvpData,
+  repeatOf,
   showsGuestList,
 } from "@jeswr/solid-events";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
@@ -31,6 +33,7 @@ import {
   planChange,
   planOf,
   readAnswers,
+  receiptKey,
   responseText,
 } from "../lib/invitations";
 import {
@@ -50,11 +53,19 @@ const RESPONSES = [
 /** Whether others can see an answer to this event. */
 const seenByOthers = (event: Invitation) => guestListAvailable(event) || showsGuestList(event);
 /** Whether the event changed so much while it was open that an answer to it may not be meant. */
-const needsAnotherLook = (shown: Invitation, now: Invitation) =>
+const needsAnotherLook = (shown: Invitation, now: Invitation, day?: string) =>
   (seenByOthers(now) && !seenByOthers(shown)) ||
   now.eventStatus !== shown.eventStatus ||
   now.publication !== shown.publication ||
-  planChange(planOf(shown), now) !== undefined;
+  (day && (!repeatOf(now) || dateOn(now, day)?.skipped !== false)) ||
+  planChange(planOf(shown), now, new Date(), day) !== undefined;
+
+// appendRsvp returns the key hash the host sees. The next reply needs the original key.
+const receiptOf = (reply: RsvpData, { url, receivedAt }: Reply): Reply => ({
+  ...reply,
+  url,
+  ...(receivedAt && { receivedAt }),
+});
 
 export function RsvpPanel({
   event,
@@ -106,7 +117,16 @@ export function RsvpPanel({
     // One guest has one key, whichever dates they answered.
     const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey);
     guestKey.current = key?.guestKey ?? old?.guestKey ?? crypto.randomUUID();
+    // Another tab may have received a later answer. Refresh only the receipts,
+    // so that any unsent fields and the guest key they use stay together.
+    const address = receiptKey(session?.webId, event.url);
+    const changed = ({ key }: StorageEvent) => {
+      if (!key || key === address || key.startsWith(`${address}#`))
+        setAnswers(readAnswers(session?.webId, event.url));
+    };
+    window.addEventListener("storage", changed);
     return () => {
+      window.removeEventListener("storage", changed);
       ++revision.current;
     };
   }, [draftKey, event.url, session?.webId]);
@@ -161,7 +181,7 @@ export function RsvpPanel({
       kept.guestKey === reply.guestKey &&
       JSON.stringify(kept.drafts.get(day)) === JSON.stringify(draft)
     ) {
-      keepAnswer(session?.webId, reply, event);
+      keepAnswer(session?.webId, receiptOf(reply, result), event);
       kept.drafts.delete(day);
       keepReplyDrafts(draftKey, kept.guestKey, kept.drafts);
     }
@@ -230,7 +250,7 @@ export function RsvpPanel({
             setSending(true);
             const send = async () => {
               const now = (await again?.()) ?? event;
-              if (needsAnotherLook(event, now)) return undefined;
+              if (needsAnotherLook(event, now, about)) return undefined;
               return appendRsvp(fetch, now, reply);
             };
             void send().then(
@@ -248,13 +268,14 @@ export function RsvpPanel({
                   );
                   return;
                 }
-                const remembered = keepAnswer(session?.webId, reply, event);
+                const confirmed = receiptOf(reply, result);
+                const remembered = keepAnswer(session?.webId, confirmed, event);
                 if (remembered) setAnswers(readAnswers(session?.webId, event.url));
                 else
                   setAnswers((previous) =>
                     about
-                      ? { ...previous, dates: new Map(previous.dates).set(about, reply) }
-                      : { all: reply, dates: new Map() },
+                      ? { ...previous, dates: new Map(previous.dates).set(about, confirmed) }
+                      : { all: confirmed, dates: new Map() },
                   );
                 // The guest may have switched dates or kept typing while the host responded.
                 discard();

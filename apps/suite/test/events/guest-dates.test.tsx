@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** A guest and an event that repeats: picking a date, answering for it, and hearing of changes. */
 import {
   dayDate,
@@ -11,6 +12,8 @@ import {
   readGuestList,
   readInvitation,
   readReplies,
+  repliesOn,
+  summariseRsvps,
 } from "@jeswr/solid-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -197,6 +200,39 @@ it("keeps the newest applicable receipt when replies from two tabs finish out of
   keepAnswer(ME, reply(yes), event);
   keepAnswer(ME, reply(maybe, day), event);
   expect([answer(), answer(day)]).toEqual([no, no]);
+});
+it.each([
+  "different times",
+  "same second",
+  "same date",
+  "same scope",
+])("matches the host's answer regardless of completion order (%s)", (scenario) => {
+  const day = "2027-01-14";
+  const earlier: Reply = {
+    ...reply(no, scenario === "same date" ? day : undefined),
+    repliedAt: new Date(+now + 3_000),
+    receivedAt: new Date(+now + 5_000),
+    url: "https://host.example/events/e/rsvps/a.ttl",
+  };
+  const later: Reply = {
+    ...reply(yes, scenario === "same scope" ? undefined : day),
+    receivedAt: new Date(+now + (scenario === "same second" ? 5_000 : 8_000)),
+    url: "https://host.example/events/e/rsvps/z.ttl",
+  };
+  for (const rows of [
+    [earlier, later],
+    [later, earlier],
+  ]) {
+    localStorage.clear();
+    const host = summariseRsvps(repliesOn(rows, day), event, now);
+    expect(host.unverified).toEqual([later]);
+    for (const row of rows) expect(keepAnswer(ME, row, event)).toBe(true);
+    expect(answerOn(readAnswers(ME, event.url), day)).toMatchObject({
+      response: yes,
+      receivedAt: later.receivedAt,
+      url: later.url,
+    });
+  }
 });
 it("ignores a superseded answer even if removing its old receipt was refused", () => {
   const day = "2027-01-14";
@@ -425,6 +461,92 @@ const typeNote = (host: HTMLElement, value: string) =>
     );
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
+it("uses the response time and URL of a delayed reply and keeps the guest's original key", async () => {
+  const day = "2027-01-21";
+  const pending = deferred<Response>();
+  const fetch = vi.fn(() => pending.promise);
+  const onReply = vi.fn();
+  store(yes);
+  const view = await mount(h(RsvpPanel, { event, day, fetch, onReply }));
+  await click(radio(view.host, "one"));
+  await submit(view.host);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const other = {
+    ...reply(no),
+    repliedAt: new Date(+now + 1_000),
+    receivedAt: new Date(+now + 2_000),
+    url: "https://host.example/events/e/rsvps/other.ttl",
+  };
+  keepAnswer(undefined, other, event);
+  const receivedAt = new Date(+now + 3_000);
+  await act(async () =>
+    pending.resolve(
+      new Response(null, {
+        status: 201,
+        headers: { location: "one.ttl", "last-modified": receivedAt.toUTCString() },
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(onReply).toHaveBeenCalledOnce());
+  expect(answerOn(readAnswers(undefined, event.url), day)).toMatchObject({
+    response: yes,
+    receivedAt,
+    url: onReply.mock.lastCall?.[0].url,
+    guestKey: "k",
+  });
+  expect(text(view)).toContain("You replied: Going");
+  expect(text(view)).toContain("only.");
+});
+it("refreshes the answer from the other tab without replacing an unsent note", async () => {
+  const day = "2027-01-21";
+  store(yes);
+  const view = await mount(h(RsvpPanel, { event, day, fetch: web, onReply: vi.fn() }));
+  await typeNote(view.host, "My unfinished note");
+  store(no, day);
+  await act(() => {
+    window.dispatchEvent(
+      new window.StorageEvent("storage", { key: receiptKey(undefined, `${event.url}#${day}`) }),
+    );
+  });
+  expect(text(view)).toContain("You replied: Can't go");
+  expect(noteOf(view.host).value).toBe("My unfinished note");
+  store(maybe);
+  await act(() => {
+    window.dispatchEvent(
+      new window.StorageEvent("storage", { key: receiptKey(undefined, event.url) }),
+    );
+  });
+  expect(text(view)).toContain("You replied: Maybe");
+  expect(noteOf(view.host).value).toBe("My unfinished note");
+});
+it("leaves a note in drafts instead of posting to the 101st meeting after the series is shortened", async () => {
+  const full = {
+    ...event,
+    startDate: at("2027-01-11"),
+    endDate: at("2027-01-11", "21:00:00Z"),
+    repeats: "FREQ=DAILY;COUNT=101",
+  };
+  const day = "2027-04-21";
+  const shorter = { ...full, repeats: "FREQ=DAILY;COUNT=100" };
+  expect(dateOn(full, day)).toBeDefined();
+  expect(dateOn(shorter, day)).toBeUndefined();
+  const onReply = vi.fn();
+  const panel = () =>
+    h(RsvpPanel, { event: full, day, fetch: web, again: async () => shorter, onReply });
+  store(yes);
+  const view = await mount(panel());
+  await click(radio(view.host, "one"));
+  await typeNote(view.host, "I can bring the piano");
+  await submit(view.host);
+  await vi.waitFor(() => expect(text(view)).not.toContain("Sending…"));
+  expect(web).not.toHaveBeenCalled();
+  expect(onReply).not.toHaveBeenCalled();
+  expect(notices.warning.mock.lastCall?.[0]).toContain("wasn't sent");
+  await view.unmount();
+  const reopened = await mount(panel());
+  expect(noteOf(reopened.host).value).toBe("I can bring the piano");
+  expect(radio(reopened.host, "one").checked).toBe(true);
+});
 it("keeps unsent notes and choices separate as the guest moves between dates", async () => {
   store(yes);
   store(no, "2027-01-28");
@@ -768,6 +890,23 @@ it("shows the guests who may see all replies those that count for the picked dat
   expect(text(view)).not.toContain("Dee");
   await click(radio(view.host, "2027-01-21"));
   expect(text(view)).toContain("Dee");
+});
+it("explains why the series cannot be copied while the guest is still on the first date", async () => {
+  vi.mocked(readInvitation).mockResolvedValue({
+    ...event,
+    startDate: new Date("2027-03-13T07:30Z"),
+    endDate: new Date("2027-03-13T08:30Z"),
+    timeZone: "America/New_York",
+    repeats: "FREQ=DAILY;COUNT=3",
+  });
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  await vi.waitFor(() => expect(text(view)).toContain("Choir"));
+  expect(text(view)).toContain("A clock change would give Calendar different dates.");
+  expect(text(view)).not.toContain("Add to calendar");
+  await click(radio(view.host, "2027-03-14"));
+  expect(text(view)).toContain("Calendar skips this date");
+  expect(text(view)).not.toContain("Add to calendar");
+  expect(saveFile).not.toHaveBeenCalled();
 });
 it("reports a clock change a calendar file cannot express instead of downloading a different time", async () => {
   vi.mocked(readInvitation).mockResolvedValue({

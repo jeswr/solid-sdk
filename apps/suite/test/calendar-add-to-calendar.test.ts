@@ -13,10 +13,12 @@ import {
   removeAdded,
   removeEntry,
   resultMessage,
+  updateSchedule,
   usualCalendar,
 } from "../src/apps/calendar/state/add-to-calendar";
 import { applySeriesPlan } from "../src/apps/calendar/state/editing";
 import { discoverCalendars } from "../src/apps/calendar/state/repository";
+import { loadSelection } from "../src/apps/calendar/state/selection";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import { ticketEntry } from "../src/apps/wallet/lib/calendar-entry";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -70,6 +72,113 @@ beforeEach(async () => {
 const io = () => calendarIO(session.fetch, session.storageUrl);
 const documentsOf = async (calendar: CalendarInfo) =>
   (await io().listResources(calendar.container)).filter(isEntryDocument);
+
+const choir = {
+  source: "https://host.example/events/choir/index.ttl#it",
+  name: "Choir",
+  start: new Date("2027-01-08T09:00Z"),
+  timeZone: "UTC",
+  repeats: "FREQ=WEEKLY;COUNT=4",
+};
+const longer = { ...choir, start: new Date("2027-01-08T11:00Z"), repeats: "FREQ=WEEKLY;COUNT=8" };
+const selected = (href: string) => {
+  const query = new URL(href, "https://suite.example").searchParams;
+  return loadSelection(session, calendars, query.get("event") as string, query.get("at"), "UTC");
+};
+
+it("keeps flagging a changed series after sign-out and links to the saved meeting", async () => {
+  const original = await addEntries(session, calendars, personal, [choir]);
+  purgeDeviceKeys({ ...session, id: "alice", kind: "demo" });
+  expect(Object.keys(localStorage)).toEqual([]);
+  for (const offer of [longer, longer, { ...choir, repeats: longer.repeats }]) {
+    const result = await addEntries(session, calendars, work, [offer]);
+    expect(resultMessage(result)).toContain("different schedule");
+    expect(Object.keys(localStorage)).toEqual([]);
+    const href = addedHref(result.entries, new Date("2027-01-15T11:00Z"));
+    expect((await selected(href))?.data.start).toEqual(new Date("2027-01-15T09:00Z"));
+    const beyond = addedHref(result.entries, new Date("2027-02-26T11:00Z"));
+    expect((await selected(beyond))?.data.start).toEqual(choir.start);
+  }
+  expect((await io().loadEvent(original.entries[0]?.url as string))?.data.recurrence?.count).toBe(
+    4,
+  );
+  expect(await documentsOf(work)).toEqual([]);
+});
+
+it("treats damaged schedule history as unknown and offers the change again", async () => {
+  await addEntries(session, calendars, personal, [choir]);
+  const key = Object.keys(localStorage)[0] as string;
+  for (const damaged of [
+    "broken",
+    JSON.stringify([[entryDocumentName(choir.source), { start: "?", end: "?" }]]),
+  ]) {
+    localStorage.setItem(key, damaged);
+    const result = await addEntries(session, calendars, personal, [longer]);
+    expect(resultMessage(result)).toContain("different schedule");
+    expect(localStorage.getItem(key)).toBe(damaged);
+  }
+});
+
+it("refuses schedule updates without a strong version, after deletion and on a failed save", async () => {
+  const added = (await addEntries(session, calendars, personal, [choir])).entries[0];
+  if (!added) throw new Error("Missing choir");
+  await expect(updateSchedule(session, added)).rejects.toThrow("changed in Calendar");
+  localStorage.clear();
+  const pending = (await addEntries(session, calendars, work, [longer])).entries[0];
+  if (!pending?.different?.review) throw new Error("Expected different dates");
+  for (const version of [null, 'W/"1"', "*"]) {
+    const item = {
+      ...pending,
+      different: { ...pending.different, review: { ...pending.different.review, version } },
+    };
+    await expect(updateSchedule(session, item)).rejects.toThrow("can't verify");
+  }
+  const unavailable = { ...session, fetch: async () => new Response(null, { status: 503 }) };
+  await expect(updateSchedule(unavailable, pending)).rejects.toMatchObject({ status: 503 });
+  expect((await io().loadEvent(added.url))?.data.start).toEqual(choir.start);
+  await removeEntry(session, calendars, choir.source);
+  await expect(updateSchedule(session, pending)).rejects.toThrow("changed in Calendar");
+  expect(await documentsOf(personal)).toEqual([]);
+  expect(Object.keys(localStorage)).toEqual([]);
+});
+
+it("opens the saved single event when the new offer starts repeating", async () => {
+  await addEntries(session, calendars, personal, [{ ...choir, repeats: undefined }]);
+  localStorage.clear();
+  const result = await addEntries(session, calendars, work, [longer]);
+  const href = addedHref(result.entries, new Date("2027-01-15T11:00Z"));
+  expect(href).not.toContain("&at=");
+  expect((await selected(href))?.data.start).toEqual(choir.start);
+});
+it("opens the saved event if finding the day would exceed Calendar's expansion limit", async () => {
+  const saved = { ...choir, repeats: "FREQ=DAILY;COUNT=26000" };
+  await addEntries(session, calendars, personal, [saved]);
+  localStorage.clear();
+  const result = await addEntries(session, calendars, work, [longer]);
+  const href = addedHref(result.entries, new Date("2100-01-15T11:00Z"));
+  expect(href).not.toContain("&at=");
+  expect((await selected(href))?.data.start).toEqual(choir.start);
+});
+
+it("opens the person's chosen time when their own schedule has been kept", async () => {
+  const original = await addEntries(session, calendars, personal, [choir]);
+  const url = original.entries[0]?.url as string;
+  const stored = await io().loadEvent(url);
+  if (!stored) throw new Error("Missing choir");
+  await io().saveEvent(
+    url,
+    {
+      ...stored.data,
+      start: new Date("2027-01-08T10:00Z"),
+      end: new Date("2027-01-08T11:00Z"),
+    },
+    { etag: stored.etag as string },
+  );
+  const kept = await addEntries(session, calendars, work, [{ ...longer, was: choir }]);
+  expect(kept.entries[0]?.outcome).toBe("unchanged");
+  const href = addedHref(kept.entries, new Date("2027-01-15T11:00Z"));
+  expect((await selected(href))?.data.start).toEqual(new Date("2027-01-15T10:00Z"));
+});
 
 it("turns an entry into an event with an exclusive end and whole seconds", () => {
   expect(entryEvent(stay)).toMatchObject({ start: "2027-01-08", end: "2027-01-12" });
@@ -422,6 +531,79 @@ const button = (name: string) =>
   ) as HTMLElement;
 const panel = () => document.querySelector<HTMLElement>(".cal-add") as HTMLElement;
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  false,
+  true,
+])("offers a versioned schedule update without changing personal details (edited in between: %s)", async (changed) => {
+  const { entries } = await addEntries(session, calendars, personal, [choir]);
+  const url = entries[0]?.url as string;
+  const stored = await io().loadEvent(url);
+  if (!stored) throw new Error("Missing choir");
+  const mine = {
+    ...stored.data,
+    name: "My practice",
+    description: "Bring my score",
+    location: "Stage door",
+    reminders: [{ triggerOffset: "-PT30M" }],
+  };
+  await io().saveEvent(url, mine, { etag: stored.etag as string });
+  localStorage.clear();
+  const mounted = await mount(
+    h(AddToCalendar, {
+      session,
+      entries: [longer],
+      openAt: new Date("2027-01-15T11:00Z"),
+    }),
+  );
+  await click(button("Add to calendar"));
+  await settle();
+  await click(button("Add event"));
+  await settle();
+  expect(panel().textContent).toContain("different schedule");
+  expect(panel().textContent).not.toContain("Already in");
+  expect(panel().textContent).toContain("4 occurrences");
+  expect(panel().textContent).toContain("8 occurrences");
+  const open = () => selected(panel().querySelector("a")?.getAttribute("href") as string);
+  expect((await open())?.data.start).toEqual(new Date("2027-01-15T09:00Z"));
+  const before = await io().loadEvent(url);
+  expect(before?.data).toMatchObject(mine);
+  if (changed)
+    await io().saveEvent(
+      url,
+      { ...mine, description: "Edited elsewhere" },
+      {
+        etag: before?.etag as string,
+      },
+    );
+  await click(button("Update schedule"));
+  await settle();
+  const saved = (await io().loadEvent(url))?.data;
+  if (changed) {
+    expect(panel().textContent).toContain("changed in Calendar");
+    expect(saved).toMatchObject({ ...mine, description: "Edited elsewhere" });
+    expect(resultMessage(await addEntries(session, calendars, work, [longer]))).toContain(
+      "different schedule",
+    );
+  } else {
+    expect(panel().textContent).toContain("Updated in Personal");
+    expect((await open())?.data.start).toEqual(new Date("2027-01-15T11:00Z"));
+    expect(saved).toMatchObject({
+      ...mine,
+      start: longer.start,
+      end: new Date("2027-01-08T12:00Z"),
+      recurrence: { count: 8 },
+    });
+    const next = await addEntries(session, calendars, work, [
+      { ...longer, repeats: "FREQ=WEEKLY;COUNT=9" },
+    ]);
+    expect(next.entries[0]?.outcome).toBe("updated");
+    expect((await io().loadEvent(url))?.data.recurrence?.count).toBe(9);
+  }
+  expect(await documentsOf(personal)).toEqual([url]);
+  expect(await documentsOf(work)).toEqual([]);
+  await mounted.unmount();
+});
 
 it("asks which calendar, adds, links to the event and can undo", async () => {
   localStorage.setItem(`suite:calendar:last:${DEMO_WEBID}`, work.url);

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import type { EventData, InviteeData, RsvpData } from "./generated/model.js";
 import { entities } from "./generated/model.js";
@@ -72,11 +73,18 @@ export function showsGuestList(event: Pick<EventData, "visibility" | "guestListV
   return event.guestListVisible && event.visibility === "link";
 }
 
-/** An unfamiliar rule is opaque. Its exceptions are an unordered set of calendar days. */
-function keepsForeignRule(data: EventData, stored?: EventData): boolean {
+/** Older schedules can overlap at a clock change. Keep them readable and cancellable,
+ * but check every new or changed schedule. An unfamiliar rule stays opaque. */
+function keepsStoredRule(data: EventData, stored?: EventData): boolean {
   if (!stored?.repeats || stored.repeats !== data.repeats || stored.timeZone !== data.timeZone)
     return false;
-  if (repeatOf(stored) || repeatOf(data)) return false;
+  if (repeatOf(stored))
+    return (
+      !!repeatOf(data) &&
+      +stored.startDate === +data.startDate &&
+      stored.endDate?.getTime() === data.endDate?.getTime()
+    );
+  if (repeatOf(data)) return false;
   const days = (event: EventData) => (event.skippedDates ?? []).map(Number).sort().join(",");
   return days(stored) === days(data);
 }
@@ -100,7 +108,7 @@ export function validateEvent(data: EventData, stored?: EventData): void {
     (!Number.isFinite(data.rsvpDeadline.getTime()) || data.rsvpDeadline > data.startDate)
   )
     throw new TypeError("The reply deadline must be before the event starts");
-  if (!keepsForeignRule(data, stored)) validateRepeat(data);
+  if (!keepsStoredRule(data, stored)) validateRepeat(data);
   if (
     data.capacity !== undefined &&
     (!Number.isSafeInteger(data.capacity) || data.capacity < 0 || data.capacity > 1000000)

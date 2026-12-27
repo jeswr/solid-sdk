@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The guest list that people with an event's link can see (`showsGuestList`). Only the host can
  * write it, so the host's own copy of this app keeps it up to date whenever it has read the
@@ -13,9 +14,12 @@ import {
   type Reply,
   readGuestList,
   readReplies,
+  repeatOf,
+  repliesOn,
   showsGuestList,
   summariseRsvps,
 } from "@jeswr/solid-events";
+import { StorageError } from "@jeswr/storage-client";
 import { DataFactory } from "n3";
 import { useCallback, useEffect, useState } from "react";
 import type { EventsController } from "./controller";
@@ -64,7 +68,7 @@ export async function bringUpToDate(
   turns.set(event.url, turn);
   const overtaken = () => turns.get(event.url) !== turn;
   let stale = false;
-  const update = async (): Promise<HostedList> => {
+  const update = async (invitation: Invitation): Promise<HostedList> => {
     const read: typeof fetch = stale
       ? (input, init) => fetch(input, { ...init, cache: "no-store" })
       : fetch;
@@ -90,16 +94,19 @@ export async function bringUpToDate(
       }
     };
     const list = await repository.updateGuestList(
-      event,
+      invitation,
       ({ since }) => {
         kept = replies.filter((reply) => !state.deleted?.has(reply.url));
         ensureCurrent();
         // One person may appear on several dates, or only on a date beyond the public list.
-        const { latest, unverified } = summariseRsvps(kept, event);
+        const { latest, unverified } = summariseRsvps(
+          repeatOf(invitation) ? kept : repliesOn(kept, undefined),
+          invitation,
+        );
         earlier = [...latest, ...unverified].filter(
           (reply) => (reply.receivedAt ?? reply.repliedAt) <= since,
         ).length;
-        return listedGuests(kept, event, since);
+        return listedGuests(kept, invitation, since);
       },
       ensureCurrent,
     );
@@ -107,11 +114,19 @@ export async function bringUpToDate(
     return { status: "shown", earlier };
   };
   try {
-    return await update();
+    return await update(event);
   } catch (error) {
     // Another tab that wrote the list just now makes this fail once.
     if (overtaken()) throw error;
-    return update();
+    if (error instanceof StorageError && error.code === "precondition-failed") {
+      // The invitation and public list are separate, independently versioned documents.
+      // Rebuild from the current schedule and replies, even if their URLs have not changed.
+      const latest = await repository.read(event.url);
+      if (latest.publication !== "published" || !showsGuestList(latest)) return OFF;
+      stale = true;
+      return update(latest);
+    }
+    return update(event);
   }
 }
 
@@ -153,7 +168,7 @@ export function useHostedList(
 /** The part of the list that is about one date. A guest without a day answered an event that
  * didn't repeat when the list was written, so they count for each. */
 export const guestsOn = (guests: readonly ListedGuest[], day: string | undefined) =>
-  day ? guests.filter((guest) => !guest.day || guest.day === day) : guests;
+  guests.filter((guest) => !guest.day || guest.day === day);
 
 /** What a guest sees of it. */
 export interface SeenList {
