@@ -414,7 +414,7 @@ describe("choosing what to move", () => {
     expect(screen.getByText("Files that were left out (1)")).toBeVisible();
   });
 
-  it("explains the missing mark and names the empty item without suggesting another attempt", async () => {
+  it("explains the missing mark and offers Continue to review the saved move before any more writes", async () => {
     const url = `${fresh}photos/me.jpg`;
     vi.mocked(executeMigration).mockResolvedValue({
       ...result,
@@ -431,10 +431,20 @@ describe("choosing what to move", () => {
     expect(screen.getByText(/An empty file may still be here/)).toBeVisible();
     expect(screen.getByText(/1 file was not tried/)).toBeVisible();
     expect(screen.queryByText(/Make a new plan to go on/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(screen.getByRole("region", { name: "What stopped the move" })).toHaveTextContent(
       "photos/me.jpg",
     );
+    const resume = screen.getByRole("button", { name: "Continue" });
+    expect(resume).toBeEnabled();
+    expect(screen.getByText(/Continue to review the saved move/)).toHaveTextContent(
+      /leave it out/i,
+    );
+    expect(screen.queryByRole("button", { name: "Remove move record" })).toBeNull();
+    fireEvent.click(resume);
+    expect(await screen.findByRole("button", { name: "Start the move" })).toBeDisabled();
+    expect(planMigration).toHaveBeenCalledTimes(2);
+    expect(executeMigration).toHaveBeenCalledTimes(1);
+    expect(addRegistrations).not.toHaveBeenCalled();
   });
 
   it("explains a full pod and what can be done", async () => {

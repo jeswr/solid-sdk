@@ -350,7 +350,6 @@ function resultTitle(
 }
 
 function canContinue({ result, status }: RunReport) {
-  if (result?.stopped === "unconfirmed") return false;
   return (
     status === "interrupted" ||
     !result?.verified ||
@@ -390,7 +389,7 @@ function ResultView({ report }: { report: RunReport }) {
             : "Every file was reached."}{" "}
           Your old pod still has everything.{" "}
           {result.stopped === "unconfirmed"
-            ? "Check the name below. Ask your new pod’s service for help before trying again."
+            ? "Choose Continue to review the saved move. If you don’t recognise the empty item below, leave it out. If this keeps happening, ask your new pod’s service for help."
             : "Make a new plan to go on: it finds the files that arrived and copies the rest."}
         </p>
       ) : (

@@ -770,10 +770,12 @@ documents. Recover an empty file's ETag by HEAD only with zero length and the ex
 neutral type and random identifier saved before creation. If the pod also strips the
 identifier from the neutral empty file, stop at the first unconfirmed creation. Apply
 the same rule if the result check after a lost reply or a 429 finds those empty bytes.
-Add its address to `cleanup` and leave it untouched. A different type, another identifier
-or new bytes indicate a possible intervening edit to one file. Leave it alone and
-continue with its siblings. The locked fill uses the original content type, even for
-an empty source.
+An unmarked empty octet-stream file from another writer looks identical. Add its
+address to `cleanup`, leave it untouched and offer Continue for a fresh review.
+A different strong version before locking, a different type, another identifier or
+new bytes indicate a possible intervening edit to one file. Leave it alone and
+continue with its siblings. The locked fill uses the original content type, even
+for an empty source.
 
 CSS generates a folder listing and discards media type parameters on folders. A
 live 201 with the exact folder Location after conditional creation permits an attempt

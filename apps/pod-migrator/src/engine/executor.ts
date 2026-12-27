@@ -475,8 +475,14 @@ export async function executeMigration(
     if (advertised !== acl) throw new TypeError("Target access document changed before write");
     // A lock also changes access. A competing creation must keep its rules
     // even if the later conditional content upload would have failed.
-    if (locking?.etag && head.headers.get("etag") !== locking.etag)
+    const version = head.headers.get("etag");
+    if (locking?.etag && version !== locking.etag) {
+      // A different strong version before the lock is someone else's
+      // item. There is no placeholder of ours to clean up at this name.
+      if (strongTag(version) && created?.entry.state.resource.targetUrl === url)
+        created = undefined;
       throw new SourceChanged(reasons.targetChanged);
+    }
     if (
       locking &&
       url.endsWith("/") &&

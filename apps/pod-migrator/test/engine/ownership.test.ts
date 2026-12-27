@@ -22,7 +22,7 @@ async function move(folder: boolean, system: "wac" | "acp" = "wac") {
     stop.abort();
     stop.signal.throwIfAborted();
   };
-  const run = async (cut?: MoveRow["stage"]) => {
+  const run = async (cut?: MoveRow["stage"], leaveOut: string[] = []) => {
     const options = {
       source: source.side(),
       target: target.side(),
@@ -36,7 +36,7 @@ async function move(folder: boolean, system: "wac" | "acp" = "wac") {
       },
     };
     const plan = await planMigration(options);
-    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    const result = await executeMigration(finalizePlan(plan, resolve(plan), leaveOut), {
       ...options,
       signal: cut ? stop.signal : undefined,
     });
@@ -256,6 +256,66 @@ it.each([
       (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
     ),
   ).toHaveLength(1);
+});
+
+it.each([
+  false,
+  true,
+])("protects another writer’s empty octet-stream file between PUT and HEAD (PUT version %s)", async (version) => {
+  const { source, target, from, to, run } = await move(false);
+  target.writeEtags = version;
+  const siblings = ["other", "rest"];
+  for (const name of siblings) source.store(source.root + name, name, "image/png");
+  let other: string | undefined;
+  target.afterWrite = (url) => {
+    if (url === to && !other) {
+      target.store(to, "", "application/octet-stream");
+      other = target.data.get(to)?.etag;
+    }
+  };
+  const { result } = await run();
+  target.afterWrite = undefined;
+  expect(other).toBeTruthy();
+  const copied = siblings.map((name) => target.root + name);
+  if (version) {
+    expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+    expect(result).toMatchObject({ copied, failed: [], verified: true });
+    expect(result.stopped).toBeUndefined();
+    expect(result.cleanup).toBeUndefined();
+  } else {
+    // The new pod may instead have dropped the mark. A fresh HEAD
+    // version alone cannot tell us which of the two happened.
+    expect(result).toMatchObject({
+      stopped: "unconfirmed",
+      failed: [{ url: to, error: reasons.unconfirmed }],
+      copied: [],
+      cleanup: [to],
+      verified: false,
+    });
+    expect(target.requests.filter((r) => r.method === "PUT")).toHaveLength(1);
+    const next = await run(undefined, [from]);
+    expect(
+      next.plan.report.find((q) => q.resourceUrl === from && q.kind === "finish"),
+    ).toMatchObject({ recommended: "skip" });
+    expect(next.result).toMatchObject({ copied, verified: true, failed: [] });
+    expect(next.result.unshared).toBeUndefined();
+    expect(next.result.skipped).toContainEqual({ url: from, reason: reasons.leftOut });
+  }
+  expect(target.data.get(to)).toEqual({
+    type: "application/octet-stream",
+    etag: other,
+    bytes: new Uint8Array(),
+  });
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter(
+      (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
+    ),
+  ).toHaveLength(1);
+  for (const name of siblings)
+    expect(target.data.get(target.root + name)?.bytes).toEqual(
+      source.data.get(source.root + name)?.bytes,
+    );
 });
 
 it("leaves an unmarked folder alone if a different one appeared before a failed lock", async () => {

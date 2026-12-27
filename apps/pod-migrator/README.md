@@ -99,8 +99,10 @@ the file’s type and contents. This also applies to files that were empty to st
 
 Some pods give no usable version when they create an empty file and drop the mark
 that identifies it. If the app cannot tell which empty item it made, it stops at the
-first such item. It leaves the item untouched and lists the name to check in your new
-pod. Ask your new pod’s service for help before trying again.
+first such item. Someone else might have saved an empty file there. The app leaves
+it untouched and lists the name to check in your new pod. Choose **Continue** to review
+the saved move. Untick any item you don’t recognise under **Choose what to move**.
+If this keeps happening, ask your new pod’s service for help.
 
 A damaged, missing, refused or changed file is listed under “Files that were left out” with its
 own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
