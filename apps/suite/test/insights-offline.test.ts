@@ -60,6 +60,11 @@ const money: Source = {
   ],
 };
 const snapshot = { now, sources: [health, money] };
+const refused: LastRead = {
+  now,
+  startedAt: now.getTime() + 0.5,
+  sources: [{ id: "health", label: "Health", status: "error", denied: true, days: 0, series: [] }],
+};
 const stored = () => localStorage.getItem(key) as string;
 afterEach(() => {
   vi.restoreAllMocks();
@@ -134,6 +139,35 @@ it("rejects an older result before it can replace or clear a newer copy for the 
     cache().save({ now: earlier, sources: [{ ...money, id: "x".repeat(MAX_CACHE_CHARS) }] }),
   ).toBe(false);
   expect(stored()).toBe(fresh);
+});
+
+it("keeps only the start of a refused read and allows only a later read to replace it", async () => {
+  const first = { ...snapshot, startedAt: now.getTime() };
+  expect(await cache().update(first)).toBe(true);
+  expect(await cache().update(refused)).toBe(true);
+  expect(cache().read()).toBeUndefined();
+  const marker = stored();
+  expect(JSON.parse(marker)).toEqual({ key, now: now.getTime(), startedAt: refused.startedAt });
+  writeOff(owner.webId, ["health.weight"]);
+  expect(await cache("Asia/Tokyo").update(first)).toBe(false);
+  expect(await cache().update({ ...snapshot, startedAt: now.getTime() + 0.5 })).toBe(false);
+  expect(stored()).toEqual(marker);
+  expect(await cache().update({ ...snapshot, startedAt: now.getTime() + 0.75 })).toBe(true);
+  expect(cache().read()?.sources[0]?.series[0]?.points[0]?.value).toBe(2000);
+  expect(stored()).not.toContain("weightUnit");
+});
+
+it("compares a queued refusal against the success saved while the write lock was held", async () => {
+  const held = Promise.withResolvers<void>();
+  const lock = navigator.locks.request(key, () => held.promise);
+  const queued = cache().update(refused);
+  const fresh = { ...snapshot, startedAt: now.getTime() + 1 };
+  expect(cache().save(fresh)).toBe(true);
+  const before = stored();
+  held.resolve();
+  await lock;
+  expect(await queued).toBe(false);
+  expect(stored()).toBe(before);
 });
 
 it("honours a hide choice from the older tab without rolling back the other daily values", async () => {
@@ -353,6 +387,7 @@ it("rejects a damaged, oversized or mislabelled copy as a whole", () => {
     valid.replace("health.steps", "calendar.events"),
     valid.replace("2026-11-10", "2026-02-30"),
     valid.replace("2000", '"0"'),
+    valid.replace('["2026-11-10",2000]', '["2026-11-10",null]'),
     valid.replace("health", "unknown"),
     valid.replace('"found"', '"unknown"'),
     valid.replace('"found"', '"empty"'),

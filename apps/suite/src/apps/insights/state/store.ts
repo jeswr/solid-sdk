@@ -26,23 +26,28 @@ export interface StoreDependencies {
   now: () => Date;
   startTime?: () => number;
 }
-/** What was read last, kept while someone moves between apps. */
-export interface LastRead {
-  sources: Source[];
+/** A refusal keeps its place in refresh order without retaining any source data. */
+export interface ReadStart {
   now: Date;
   /** A higher resolution start time, comparable between tabs even in the same millisecond. */
   startedAt?: number;
+}
+/** What was read last, kept while someone moves between apps. */
+export interface LastRead extends ReadStart {
+  sources: Source[];
   year?: true;
 }
-/** Older device copies have just the date captured at the start of a read. */
-export function isNewerRead(
+/** A refusal wins ties. Older copies have only the date captured at refresh start. */
+export function takesPrecedence(
   previous: { now: number | Date; startedAt?: number },
   now: Date,
   startedAt?: number,
 ) {
-  return previous.startedAt !== undefined && startedAt !== undefined
-    ? previous.startedAt > startedAt
-    : previous.now.valueOf() > now.getTime();
+  const order =
+    previous.startedAt !== undefined && startedAt !== undefined
+      ? previous.startedAt - startedAt
+      : previous.now.valueOf() - now.getTime();
+  return order > 0 || (order === 0 && !("sources" in previous));
 }
 /** Session-owned state; late reads and unmounted sessions can never publish results. */
 export function createInsightsStore(
@@ -202,20 +207,25 @@ export function createInsightsStore(
       generation++;
       if (snapshot.refreshing) publish({ ...snapshot, refreshing: false });
     },
-    connection(connected: boolean, copy?: LastRead) {
+    connection(connected: boolean, copy?: LastRead | ReadStart) {
       online = connected;
       if (online) return;
       generation++;
-      // Another tab may have refreshed the device copy since this tab last opened Insights.
-      if (snapshot.status === "ready" && (!copy || !isNewerRead(copy, snapshot.now, startedAt))) {
+      // A refusal can still be waiting for the write lock when the connection drops.
+      // An older device copy must not bring those values back to the screen.
+      if (
+        (snapshot.status === "ready" || snapshot.sources.some((s) => s.denied)) &&
+        (!copy || !takesPrecedence(copy, snapshot.now, startedAt))
+      ) {
         if (snapshot.refreshing) publish({ ...snapshot, refreshing: false });
         return;
       }
-      loaded = copy?.sources ?? [];
+      const saved = copy && "sources" in copy ? copy : undefined;
+      loaded = saved?.sources ?? [];
       startedAt = copy?.startedAt;
       publish({
-        status: copy ? "ready" : "error",
-        ...visible(copy?.now ?? snapshot.now, !!copy?.year),
+        status: saved ? "ready" : "error",
+        ...visible(copy?.now ?? snapshot.now, !!saved?.year),
         now: copy?.now ?? snapshot.now,
         refreshing: false,
       });

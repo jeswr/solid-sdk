@@ -42,6 +42,24 @@ const readOnly = async (page: Page, ...kept: string[]) => {
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+/** A phone menu owns a temporary history entry. The new query can appear on that entry
+ * before the menu closes and carries the choice back to the page being reloaded. */
+const chooseComparison = async (page: Page, label: string, option: string) => {
+  const entry = () => page.evaluate(() => window.navigation.currentEntry?.key);
+  const before = await entry();
+  const field = page.getByRole("combobox", { name: label, exact: true });
+  await field.click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+  await expect(field).toHaveText(option);
+  await expect.poll(entry).toBe(before);
+};
+
+/** A saved Health dialog can still be closing its phone history entry. */
+const healthSaved = async (page: Page) => {
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await historySettled(page);
+};
+
 test("a source turned off is not read, stays off after a reload, and comes back", async ({
   page,
 }) => {
@@ -143,14 +161,15 @@ test("a comparison survives a reload, trades sides, and leads to the days behind
   page,
 }) => {
   await open(page, "/explore");
-  const pick = async (label: string, option: string) => {
-    await page.getByRole("combobox", { name: label, exact: true }).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
-  await pick("Compare", "Sleep");
+  await chooseComparison(page, "Compare", "Sleep");
   await expect(page.getByRole("combobox", { name: "With", exact: true })).toHaveText("Steps");
-  await pick("When", "On the same day");
+  await chooseComparison(page, "When", "On the same day");
+  await expect(page).toHaveURL(/\?x=health\.sleep&y=health\.steps&lag=0$/);
   await page.reload();
+  await expect(page.getByRole("combobox", { name: "When", exact: true })).toHaveText(
+    "On the same day",
+    { timeout: 30_000 },
+  );
   await expect(page.getByRole("figure", { name: "Sleep and Steps" })).toBeVisible({
     timeout: 30_000,
   });
@@ -226,13 +245,9 @@ test("the week, what stands out, a comparison, trends, sources and offline brows
   await expect(page.getByRole("heading", { name: "Compare", level: 1 })).toBeVisible();
   await expect(page.getByRole("status").getByRole("heading", { name: title })).toBeVisible();
 
-  const pick = async (label: string, option: string) => {
-    await page.getByRole("combobox", { name: label, exact: true }).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
-  await pick("Compare", "Steps");
-  await pick("With", "Sleep");
-  await pick("When", "The next day");
+  await chooseComparison(page, "Compare", "Steps");
+  await chooseComparison(page, "With", "Sleep");
+  await chooseComparison(page, "When", "The next day");
   await expect(page.getByText("with sleep from the next day", { exact: false })).toBeVisible();
   await page.getByText("The statistics", { exact: true }).click();
   await expect(page.getByText("Pearson correlation", { exact: true })).toBeVisible();
@@ -378,7 +393,7 @@ for (const [choice, pattern] of [
     await dialog.getByRole("button", { name: "Save units", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator(".hlt-latest")).toContainText(pattern);
-    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await healthSaved(page);
     await page.goto("/insights");
     const tile = page
       .getByRole("listitem")
@@ -391,8 +406,7 @@ for (const [choice, pattern] of [
     await expect(trend).not.toContainText(" kg");
     await noOverflow(page);
     await page.goto("/insights/explore");
-    await page.getByRole("combobox", { name: "With", exact: true }).click();
-    await page.getByRole("option", { name: "Weight", exact: true }).click();
+    await chooseComparison(page, "With", "Weight");
     const plot = page.getByRole("group", { name: /and Weight plot/ });
     await plot.getByRole("button").first().focus();
     await page.keyboard.press("End");
@@ -446,6 +460,48 @@ test("a one-beat difference stays out of findings but can still be examined in C
   await expect(page.getByRole("heading", { name: "Little difference." })).toBeVisible();
   await expect(page.getByRole("figure", { name: "Sleep and Heart rate" })).toBeVisible();
   await noOverflow(page);
+});
+
+test("an earlier Health read cannot restore the offline copy after another tab is refused", async ({
+  page,
+  context,
+}) => {
+  await open(page, "/sources");
+  await readOnly(page, "Health");
+  await page.goto("/insights");
+  const steps = page.getByRole("link", { name: "Steps", exact: true });
+  await expect(steps).toBeVisible();
+  const other = await context.newPage();
+  await open(other);
+  await other.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Open the demo before refusing a read");
+    const send = pod.fetch;
+    const refuse: typeof fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (method === "GET" && /\/health\/observations\/.*\.ttl$/.test(url))
+        return new Response(null, { status: 403 });
+      return send(input, init);
+    };
+    Object.assign(pod, { fetch: refuse });
+  });
+  const held = await holdDemoRead(page, /\/health\/observations\/.*\.ttl$/);
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+  await held.waiting();
+  await other.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(other.getByText("Check that this account has access, then refresh.")).toBeVisible();
+  await held.release();
+  await expect(page.getByText(/^Read at /)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  const notice = page.locator(".ins-page .ins-notice");
+  await expect(notice).toContainText(/offline.*once you're connected/i);
+  await expect(steps).toHaveCount(0);
+  await page.reload();
+  await expect(notice).toContainText(/offline.*once you're connected/i);
+  await expect(steps).toHaveCount(0);
+  await context.setOffline(false);
 });
 
 test("Insights opens its last daily values offline and honours turning copies off elsewhere", async ({
@@ -509,6 +565,7 @@ test("Overview and Trends count recorded days against the goals saved in Health"
   await sheet.getByRole("button", { name: "Save goals", exact: true }).click();
   await expect(sheet).toBeHidden();
   await expect(page.getByText(/to go to 30,007/)).toBeVisible();
+  await healthSaved(page);
   await page.goto("/insights");
   const week = page.getByRole("region", { name: "Last seven days" });
   await expect(week).toContainText("Current goal of 30,007 steps");
@@ -619,7 +676,7 @@ test("reads older Health days on request and opens the same year offline", async
     await dialog.getByRole("button", { name: "Save measurement", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText("Measurement saved", { exact: true }).last()).toBeVisible();
-    await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+    await healthSaved(page);
   }
   await page.goto("/insights/trends?period=150&health.weight=2026-02-02");
   const chart = page.getByRole("region", { name: "Weight", exact: true });

@@ -18,7 +18,7 @@ import { useDateRefresh } from "@/lib/use-date-format";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { useOptionalPreferences } from "@/shell/settings/preferences";
 import { useConnectionState } from "@/shell/sync/connection-state";
-import { InsightsCopy } from "./offline-cache";
+import { InsightsCopy, refusedRead } from "./offline-cache";
 import { insightsCacheKey } from "./offline-cache-key";
 import { createInsightsStore, type LastRead } from "./store";
 import { offKey } from "./switched-off";
@@ -55,22 +55,23 @@ export function InsightsProvider({
       undefined,
       last?.timeZone === timeZone && last.key === key ? last : undefined,
       (read) => {
-        if (read.sources.some((s) => s.denied) && !read.sources.some((s) => s.status === "found")) {
-          if (account) lastReads.delete(account);
-          copy.clear();
-          return;
+        if (account) {
+          if (refusedRead(read)) lastReads.delete(account);
+          else lastReads.set(account, { ...read, timeZone, key });
         }
-        if (account) lastReads.set(account, { ...read, timeZone, key });
         if (enabled.current) void copy.update(read);
       },
     );
   }, [session, timeZone, account, copy]);
   const connection = useConnectionState();
+  // A network change ends pending pod reads. It must let a refusal already received
+  // reach the device copy, even if another tab is still holding the write lock.
+  useEffect(() => () => copy.cancel(), [copy]);
   useEffect(() => {
     enabled.current = keep === true;
     if (keep === false) copy.clear();
     const online = connection === "online";
-    store.connection(online, !online && keep ? copy.read() : undefined);
+    store.connection(online, !online && keep ? copy.latest() : undefined);
     if (online && keep !== null) void store.refresh();
     const unregister = registerOpenCopy(session.webId, async () => {
       enabled.current = false;
@@ -104,7 +105,6 @@ export function InsightsProvider({
       clearTimeout(timer);
       unsubscribe();
       unregister();
-      copy.cancel();
       store.cancel();
     };
   }, [session, store, connection, timeZone, copy, keep, account]);
