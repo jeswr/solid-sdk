@@ -820,6 +820,22 @@ it("turns money in and out round in the preview, and remembers it for the accoun
   expect(document.querySelector(".mon-preview-list")?.textContent).toContain("-£4.50");
 });
 
+it("checks debit and credit when the amount is matched by hand", async () => {
+  await open(() => <ImportScreen />);
+  await choose("Date,Description,How much?,Type\n2026-12-01,Market,15,Debit\n2026-12-02,Pay,3,Credit\n");
+  press("Continue");
+  await screen.findByRole("heading", { name: "Map columns" });
+  await pick("Amount column", "How much?");
+  expect(screen.getByRole("combobox", { name: "Column that says debit or credit" }).textContent).toBe("Type");
+  press("Preview transactions");
+  await shows("2 of 2 transactions selected");
+  expect(screen.getByRole("region", { name: "Selected totals" }).textContent).toContain("Net change-£12.00");
+  expect(screen.getByRole("button", { name: "Import 2 transactions" }).matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Money in and out look right" }));
+  press("Import 2 transactions");
+  await shows("Money now has -£12.00 in Main.");
+});
+
 it("matches the columns once: next month's file goes straight to the preview", async () => {
   const f = await open(() => <ImportScreen key="first" />);
   const month = (day: string, shop: string) => `When,Seen at,Sum,Extra\n${day},${shop},-4,x\n`;
@@ -1744,6 +1760,32 @@ it("counts a possible duplicate in the preview totals only when explicitly selec
   fireEvent.click(screen.getByLabelText("Include Corner shop, row 1"));
   expect(summary()).toContain("Money out£14.75");
 });
+it("shows the amount set aside twice after reconnecting and lets the person put it back", async () => {
+  navigation.query = "m=2027-01";
+  const f = await open(() => <BudgetScreen />, {
+    paid: [["Pay", "100"]],
+    budget: { Food: 10000 },
+  });
+  const jan = { categoryId: f.id("Fun"), amount: amountOf("GBP", 10000) };
+  await saveBudgetAssignments(f.session, "2027-01", [jan], []);
+  await act(() => state.refresh());
+  const ready = () => document.querySelector(".mon-budget-ready")?.textContent;
+  expect(ready()).toContain("Over-assigned by £100.00");
+  expect(ready()).toContain("put money back");
+  fireEvent.click(screen.getByText("Review 1 category"));
+  const review = screen.getByRole("button", { name: "Review Fun (GBP)" });
+  expect(review.textContent).toContain("£100.00 assigned");
+  fireEvent.click(review);
+  const field = screen.getByRole("textbox", { name: "Assigned to Fun (GBP)" });
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "0" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await settled();
+  expect(ready()).not.toContain("Over-assigned");
+  expect(ready()).toContain("Ready to assign£0.00");
+  expect((await loadBudgetHistory(f.session)).map(({ assignments }) => assignments[0]?.amount.minor)).toEqual([10000, 0]);
+});
+
 it("reviews overspending and unfunded targets together, without double-counting a category", async () => {
   await open(() => <BudgetScreen />, {
     paid: [
