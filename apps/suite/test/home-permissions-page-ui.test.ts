@@ -193,6 +193,50 @@ it("tells the owner when a server rule leaves everything public, even without a 
   await view.unmount();
 });
 
+it("reopens only the chosen person's new details after reloading the list", async () => {
+  const account = session.webId;
+  show({ rows: [person("Bob")] });
+  const view = await mount(h(PermissionsPage));
+  const render = async (change: Partial<PermissionsBinding>) => {
+    show(change);
+    await view.render(h(PermissionsPage));
+  };
+  const expanded = () =>
+    [...view.host.querySelectorAll(".su-permission-trigger")].map((button) =>
+      button.getAttribute("aria-expanded"),
+    );
+  try {
+    await open(view.host);
+    expect(expanded()).toEqual(["true"]);
+    await render({ status: "loading", rows: [] });
+    expect(expanded()).toEqual([]);
+    const rows = [
+      person("Alice", [line([`${ROOT}drive/notes.txt`])]),
+      person("Bob", [line([`${ROOT}drive/b.txt`])]),
+    ];
+    await render({ status: "ready", rows });
+    expect(expanded()).toEqual(["false", "true"]);
+    expect(view.host.textContent).toContain("b.txt");
+    expect(view.host.textContent).not.toContain("a.txt");
+    await render({ status: "error", rows: [] });
+    expect(expanded()).toEqual([]);
+    await render({ status: "ready", rows: [person("Bob")] });
+    expect(expanded()).toEqual(["true"]);
+    await open(view.host);
+    expect(state.collapse).toHaveBeenCalledWith("Bob");
+    await render({ rows: [] });
+    await render({ rows: [person("Bob")] });
+    expect(expanded()).toEqual(["false"]);
+    await open(view.host);
+    session.webId = "https://another.test/card#me";
+    await render({ rows: [person("Bob")] });
+    expect(expanded()).toEqual(["false"]);
+  } finally {
+    session.webId = account;
+    await view.unmount();
+  }
+});
+
 it("speaks of saved copies only when it shows some", async () => {
   show({ online: false, status: "error" });
   const empty = await mount(h(PermissionsPage));

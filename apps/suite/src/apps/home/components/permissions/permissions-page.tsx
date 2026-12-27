@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 import {
@@ -226,10 +227,29 @@ function PendingRequestsLink() {
 }
 
 export function PermissionsPage() {
+  const session = useHomeSession();
+  return (
+    <AccountPermissions
+      key={JSON.stringify([session.webId, session.storageUrl])}
+      session={session}
+    />
+  );
+}
+
+function AccountPermissions({ session }: { session: ReturnType<typeof useHomeSession> }) {
   const binding = usePermissions();
   const caps = useRequestCaps();
-  const session = useHomeSession();
   const preferences = usePermissionPreferences();
+  // Reloading replaces the rows. Remember which ones were open, never their old access details.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  function expand(key: string, open: boolean) {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
   const [tab, setTab] = useState("people");
   const [search, setSearch] = useState("");
   const [agentMatches, setAgentMatches] = useState(false);
@@ -286,6 +306,10 @@ export function PermissionsPage() {
                     <PermissionAccessRow
                       key={row.key}
                       row={row}
+                      expansion={{
+                        open: expanded.has(row.key),
+                        change: (open) => expand(row.key, open),
+                      }}
                       binding={binding}
                       storage={session.storageUrl}
                       webId={session.webId}

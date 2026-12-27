@@ -372,6 +372,7 @@ export function PermissionAccessRow({
   view,
   technical,
   alwaysExpanded = false,
+  expansion,
 }: {
   row: AgentRow;
   binding: PermissionsBinding;
@@ -381,9 +382,11 @@ export function PermissionAccessRow({
   view: PermissionsView;
   technical: boolean;
   alwaysExpanded?: boolean;
+  expansion?: { open: boolean; change: (open: boolean) => void };
 }) {
   const { row, groups } = splitGroupsFolder(whole, storage);
-  const [expanded, setExpanded] = useState(alwaysExpanded);
+  const [openHere, setOpenHere] = useState(false);
+  const expanded = alwaysExpanded || (expansion?.open ?? openHere);
   const [confirm, setConfirm] = useState<"all" | PermissionLine | null>(null);
   const focus = useRef<HTMLElement | null>(null);
   /** A confirmed Revoke all disables its button, so focus then goes to the row's header. */
@@ -450,7 +453,8 @@ export function PermissionAccessRow({
       : binding.revoke(pseudo ? "makePrivate" : { ...row, lines: active });
   const expand = (next: boolean) => {
     if (alwaysExpanded) return;
-    setExpanded(next);
+    if (expansion) expansion.change(next);
+    else setOpenHere(next);
     if (!next) binding.collapse(row.key);
   };
   const open = (target: "all" | PermissionLine) => {
