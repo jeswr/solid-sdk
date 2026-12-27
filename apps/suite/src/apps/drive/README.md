@@ -17,6 +17,7 @@ Restore retains the trash copy if its original workbook slug is occupied, avoidi
 broken absolute RDF links or changes to the occupying workbook.
 
 Drive's Trash folder is private. Anything placed inside a trashed item's folder goes with it when the item is deleted for ever.
+Restore keeps both parts of a document in Trash if its completed record lacks the version of the copied snapshot.
 
 Documents, notes, spreadsheets, presentations, albums and photos in other people's pods open in
 their own apps
