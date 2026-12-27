@@ -1,0 +1,280 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { TripSnapshot } from "@jeswr/solid-trips";
+import { assert, expect, it, vi } from "vitest";
+import {
+  addressed,
+  keptChanges,
+  offlineStore,
+  over,
+  replay,
+  send,
+} from "../src/apps/trips/lib/data/offline-changes";
+import { createTripsState } from "../src/apps/trips/state/trips-state";
+import { documentOf, stay, tripsPod } from "./trips-pod";
+
+/** Two tabs share storage. Each opens its own Trips state and keeps its own view. */
+async function twoTabs() {
+  const pod = await tripsPod();
+  const a = await pod.make("Faro", [stay]);
+  const b = await pod.make("Porto", []);
+  const room = pod.booking("Casa Azul", a);
+  assert.isDefined(room);
+  const memory = new Map<string, string>();
+  const device = () => ({
+    getItem: (name: string) => memory.get(name) ?? null,
+    setItem: (name: string, value: string) => void memory.set(name, value),
+    removeItem: (name: string) => void memory.delete(name),
+  });
+  const queue = () => keptChanges(device, "queue");
+  const { storageUrl } = pod.session;
+  function disconnected(snapshot: TripSnapshot) {
+    const edits = queue();
+    const shown = over(edits.read(), snapshot);
+    const store = offlineStore(storageUrl, shown, (was, now) => edits.add(was, now));
+    return createTripsState(store, shown, vi.fn());
+  }
+  async function reopen() {
+    const edits = queue();
+    const stop = new AbortController();
+    const state = createTripsState(
+      pod.store,
+      await pod.store.load(),
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      {
+        keepUnsent: (confirmed, now) => {
+          if (!edits.add(confirmed, addressed(now, storageUrl))) return false;
+          stop.abort();
+          state.dispose();
+          return true;
+        },
+      },
+    );
+    const send = () =>
+      replay(edits, state, stop.signal, { readers: pod.store.readers, retainMissing: true });
+    return { edits, state, send, stop };
+  }
+  const offline = disconnected(pod.state.getSnapshot());
+  return { ...pod, a, b, room, queue, disconnected, offline, reopen };
+}
+
+it("keeps the source trip and its only booking when saving a move before Delete is refused", async () => {
+  const t = await twoTabs();
+  t.offline.move(t.room.id, t.a, t.b);
+  await t.offline.finished();
+  await t.offline.removeTrip(t.a).saved;
+  t.calls.length = 0;
+  t.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(t.b) ? new Response(null, { status: 403 }) : undefined;
+  await (await t.reopen()).send();
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.a)}`);
+  expect((await t.store.load()).trips.find(({ id }) => id === t.a)?.reservations).toEqual([
+    t.room.id,
+  ]);
+  t.wire.refuse = undefined;
+  expect((await (await t.reopen()).send()).gone).toEqual([]);
+  const current = await t.store.load();
+  expect(current.trips).toMatchObject([{ id: t.b, reservations: [t.room.id] }]);
+  expect(current.reservations).toMatchObject([{ id: t.room.id }]);
+  expect(t.queue().read()).toBeUndefined();
+});
+
+it.each([
+  "offline",
+  "refresh",
+])("keeps and reports the file behind an unreadable booking link on delete (%s)", async (how) => {
+  const t = await twoTabs();
+  const partial = { trips: t.state.getSnapshot().trips, reservations: [] };
+  await t.store.updateReservation(t.room, { ...stay, notes: "Use door 7" });
+  t.calls.length = 0;
+  const state = createTripsState(t.store, partial, vi.fn());
+  if (how === "refresh") {
+    const reading = state.refresh();
+    const deletion = state.removeTrip(t.a);
+    await reading;
+    expect(await deletion.saved).toBe(true);
+  } else {
+    await t.disconnected(partial).removeTrip(t.a).saved;
+    await state.refresh();
+    await replay(t.queue(), state, new AbortController().signal);
+  }
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  const latest = await t.store.load();
+  expect(latest.trips.map(({ id }) => id)).toEqual([t.b]);
+  expect(latest.reservations).toMatchObject([{ id: t.room.id, notes: "Use door 7" }]);
+  expect(state.getSnapshot().retained).toMatchObject([{ count: 1, unused: [{ id: t.room.id }] }]);
+});
+
+it("keeps another tab's Undo when the delete committed but its reply was lost", async () => {
+  const t = await twoTabs();
+  const undo = t.offline.removeTrip(t.a);
+  await undo.saved;
+  const tab = await t.reopen();
+  const remove = t.store.deleteTrip;
+  vi.spyOn(t.store, "deleteTrip").mockImplementationOnce(async (trip) => {
+    await remove(trip);
+    await undo();
+    throw new TypeError("Lost the reply");
+  });
+  await tab.send();
+  expect(tab.stop.signal.aborted).toBe(true);
+  const next = await t.reopen();
+  await next.send();
+  const latest = await t.store.load();
+  expect(latest.trips.find(({ id }) => id === t.a)).toMatchObject({
+    name: "Faro",
+    reservations: [t.room.id],
+  });
+  expect(latest.reservations).toMatchObject([{ id: t.room.id }]);
+  expect(t.store.deleteTrip).toHaveBeenCalledOnce();
+  expect(next.edits.read()).toBeUndefined();
+});
+
+it("never takes an optimistic archive as confirmation of a waiting archive", async () => {
+  const t = await twoTabs();
+  await t.offline.edit(t.a, { name: "My Faro" });
+  await t.offline.edit(t.b, { archived: true });
+  const tab = await t.reopen();
+  const write = t.store.saveTrip;
+  vi.spyOn(t.store, "saveTrip").mockImplementationOnce(async (trip, options) => {
+    void tab.state.edit(t.b, { archived: true });
+    return write(trip, options);
+  });
+  t.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(t.b) ? new Response(null, { status: 403 }) : undefined;
+  await tab.send();
+  await tab.state.finished();
+  expect(tab.edits.read()?.waiting).toMatchObject([
+    { kind: "field", id: t.b, field: "archived", to: true },
+  ]);
+  expect((await t.store.load()).trips.find(({ id }) => id === t.b)?.archived).toBeFalsy();
+  t.wire.refuse = undefined;
+  await (await t.reopen()).send();
+  expect((await t.store.load()).trips.find(({ id }) => id === t.b)?.archived).toBe(true);
+  expect(tab.edits.read()).toBeUndefined();
+});
+
+it("sends a reversal typed in another tab after the first rename is confirmed", async () => {
+  const t = await twoTabs();
+  await t.offline.edit(t.a, { name: "My Faro" });
+  await t.offline.edit(t.b, { archived: true });
+  const tab = await t.reopen();
+  const write = t.store.saveTrip;
+  vi.spyOn(t.store, "saveTrip").mockImplementationOnce(async (trip, options) => {
+    await t.offline.edit(t.a, { name: "Faro" });
+    return write(trip, options);
+  });
+  await tab.send();
+  await (await t.reopen()).send();
+  const latest = await t.store.load();
+  expect(latest.trips.find(({ id }) => id === t.a)?.name).toBe("Faro");
+  expect(latest.trips.find(({ id }) => id === t.b)?.archived).toBe(true);
+  expect(tab.edits.read()).toBeUndefined();
+});
+
+it("offers cleanup instead of silently removing an owned file that changed during refresh", async () => {
+  const t = await twoTabs();
+  await t.store.updateReservation(t.room, { ...stay, notes: "New instructions" });
+  const read = t.state.refresh();
+  const deleting = t.state.removeTrip(t.a);
+  await read;
+  expect(await deleting.saved).toBe(true);
+  expect((await t.store.load()).reservations).toMatchObject([{ notes: "New instructions" }]);
+  expect(t.state.getSnapshot().retained).toMatchObject([{ count: 1, unused: [{ id: t.room.id }] }]);
+});
+
+it("does not use Delete anyway to remove an updated file the owner never reviewed", async () => {
+  const t = await twoTabs();
+  await t.offline.removeTrip(t.a).saved;
+  await t.store.updateReservation(t.room, { ...stay, notes: "New instructions" });
+  const tab = await t.reopen();
+  const [conflict] = (await tab.send()).both;
+  assert.isDefined(conflict);
+  expect(await send([conflict], tab.state, tab.stop.signal, true, tab.edits)).toBe(true);
+  expect((await t.store.load()).reservations).toMatchObject([{ notes: "New instructions" }]);
+  expect(tab.state.getSnapshot().retained).toMatchObject([
+    { count: 1, unused: [{ id: t.room.id }] },
+  ]);
+});
+
+/** Reproducible interleavings. The oracle is the last text entered and the set of files the
+ * person never saw. It reads the pod and a newly opened tab, never queue implementation flags. */
+it.each([
+  19, 44, 70, 101,
+])("retains typing and unseen files across two tabs and interrupted replies (seed %i)", async (seed) => {
+  let n = seed;
+  const random = (size: number) => {
+    n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
+    return Math.floor((n / 2 ** 32) * size);
+  };
+  const t = await twoTabs();
+  const expected = { name: "Porto", notes: "", destination: "" };
+  const read = () => t.store.load();
+  const check = (snapshot: TripSnapshot) => {
+    const trip = snapshot.trips.find(({ id }) => id === t.b);
+    assert.isDefined(trip);
+    expect({
+      name: trip.name,
+      notes: trip.notes ?? "",
+      destination: trip.destination ?? "",
+    }).toEqual(expected);
+    expect(snapshot.reservations.find(({ id }) => id === t.room.id)).toMatchObject({
+      reservationNumber: "HOTEL7",
+    });
+    expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  };
+  const outcomes = ["ok", "lost", "refused", "closed"] as const;
+  const fields = ["name", "notes", "destination"] as const;
+  const save = t.store.saveTrip;
+  const remove = t.store.deleteTrip;
+  const saves = vi.spyOn(t.store, "saveTrip");
+  const removals = vi.spyOn(t.store, "deleteTrip");
+  const ending = seed % outcomes.length;
+  for (let step = 0; step < 8; step++) {
+    const latest = await read();
+    const offline = t.disconnected({ trips: latest.trips, reservations: [] });
+    const field = fields[random(fields.length)];
+    assert.isDefined(field);
+    const before = expected[field];
+    expected[field] = `Plan ${seed} at ${step}`;
+    await offline.edit(t.b, { [field]: expected[field] });
+    const tab = await t.reopen();
+    const result = outcomes[(step + ending) % outcomes.length];
+    saves.mockImplementationOnce(async (trip, options) => {
+      expected[field] = random(2) ? before : `Revised ${seed} at ${step}`;
+      await offline.edit(t.b, { [field]: expected[field] });
+      if (result === "refused") throw new Error("Refused");
+      const saved = await save(trip, options);
+      if (result === "lost") throw new TypeError("Lost reply");
+      if (result === "closed") tab.stop.abort();
+      return saved;
+    });
+    await tab.send();
+    check(over(t.queue().read(), await read()));
+    const retry = await t.reopen();
+    await retry.send();
+    check(await read());
+    expect(retry.edits.read()).toBeUndefined();
+    if (random(2) && step !== 7) continue;
+    const away = t.disconnected({ trips: (await read()).trips, reservations: [] });
+    const undo = away.removeTrip(t.a);
+    await undo.saved;
+    const sender = await t.reopen();
+    removals.mockImplementationOnce(async (trip) => {
+      await undo();
+      if (result === "refused") throw new Error("Refused");
+      await remove(trip);
+      if (result === "lost") throw new TypeError("Lost reply");
+      if (result === "closed") sender.stop.abort();
+    });
+    await sender.send();
+    await (await t.reopen()).send();
+    const now = await read();
+    check(now);
+    expect(now.trips.find(({ id }) => id === t.a)?.reservations).toEqual([t.room.id]);
+    expect(sender.edits.read()).toBeUndefined();
+  }
+});
