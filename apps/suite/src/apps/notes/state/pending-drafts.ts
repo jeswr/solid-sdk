@@ -32,6 +32,7 @@ type Listener = (url: string, saved?: StoredNote) => void;
 export function createPendingDrafts(seams: {
   initial: readonly PendingDraft[];
   persist: (drafts: readonly PendingDraft[]) => void;
+  beforeDiscard?: (url: string) => void;
   saved?: (url: string) => void;
 }) {
   const entries = new Map(seams.initial.map((entry) => [entry.note.url, entry]));
@@ -180,6 +181,7 @@ export function createPendingDrafts(seams: {
           status: "saving",
         });
       } else {
+        seams.beforeDiscard?.(latest.url);
         entries.delete(latest.url);
         // Load latest also settles the exact snapshots adopted from a closed tab.
         seams.saved?.(latest.url);
@@ -187,7 +189,11 @@ export function createPendingDrafts(seams: {
       changed(latest.url, latest);
     },
     /** Drop one draft, because the person discarded it or saved it elsewhere. */
-    discard(url: string) {
+    discard(url: string, reviewed?: NoteDraft) {
+      if (reviewed) {
+        if (entries.get(url)?.draft !== reviewed) throw new Error("The draft changed");
+        seams.beforeDiscard?.(url);
+      }
       if (!entries.delete(url)) return;
       seams.saved?.(url);
       changed(url);

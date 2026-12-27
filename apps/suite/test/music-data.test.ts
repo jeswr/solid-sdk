@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 
+import { buildListingDataset } from "@jeswr/ldp-container";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it } from "vitest";
 import {
@@ -43,6 +44,7 @@ import {
   Track,
 } from "../src/apps/music/lib/model";
 import { M, MO, S } from "../src/apps/music/lib/model/vocab";
+import { smartTracks } from "../src/apps/music/lib/smart/saved";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://music.test/alice/";
@@ -296,6 +298,57 @@ describe("Music library on the demo pod", () => {
     await expect(
       createDocument(pod.fetch, root, `${base}tracks/catalog.ttl`, new Store()),
     ).rejects.toMatchObject({ status: 412 });
+  });
+  const listing = async (url: string, children: string[]) => {
+    const dataset = new Store(
+      buildListingDataset(
+        url,
+        children.map((url) => ({
+          url,
+          title: "Member",
+          modified: null,
+          size: null,
+          contentType: null,
+          types: [],
+        })),
+      ),
+    );
+    return new Response(await serializeMusic(dataset), {
+      headers: { "Content-Type": "text/turtle" },
+    });
+  };
+  it("visits a song only once and never reads Trash or shared copies listed below their parent", async () => {
+    const folder = `${base}tracks/`;
+    const song = `${folder}one.ttl`;
+    const seen: string[] = [];
+    const send: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.startsWith(base)) return new Response(null, { status: 404 });
+      seen.push(url);
+      if (url === base)
+        return listing(url, [
+          folder,
+          song,
+          `${base}trash/one.ttl`,
+          `${base}shared/list/`,
+          `${base}playback/save.json`,
+          `${base}files/a.wav`,
+        ]);
+      if (url === folder) return listing(folder, [song]);
+      return listing(url, []);
+    };
+    await loadLibrary(send, root);
+    expect(seen).toEqual([base, folder, song]);
+  });
+  it("bounds runaway descendants and reports a partial library rather than authorizing a delete", async () => {
+    let reads = 0;
+    const send: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.startsWith(base)) return new Response(null, { status: 404 });
+      return listing(url, ++reads > 50 ? [] : [`${url}nested/`]);
+    };
+    await expect(loadLibrary(send, root)).rejects.toThrow("too many");
+    expect(reads).toBeLessThan(50);
   });
   it("does not follow poisoned listing members", async () => {
     const pod = createDemoPod({ root });
@@ -739,6 +792,18 @@ describe("Music preferences and history", () => {
   });
 });
 
+it("applies a saved genre filter to songs without an album year or a usable genre", async () => {
+  const { pod } = await fixture();
+  const library = await loadLibrary(pod.fetch, root);
+  const tracks = library.tracks.map((track, i) => ({ ...track, genre: i ? "  " : "Folk" }));
+  const picked = smartTracks({ ...library, tracks, albums: [] }, [], {
+    match: "all",
+    conditions: [{ field: "genre", test: "is", value: "folk" }],
+    order: "year",
+  });
+  expect(picked).toEqual([tracks[0]]);
+});
+
 it("skips a document that has just gone, and reports a Spotify import that can't be read", async () => {
   const { pod, tracks } = await fixture();
   const song = (tracks[0] as Track).value.split("#")[0] as string;
@@ -748,6 +813,18 @@ it("skips a document that has just gone, and reports a Spotify import that can't
   };
   const { tracks: left } = await loadLibrary(answers(song, 404), root);
   expect(left.map(({ id }) => id)).not.toContain(tracks[0]?.value);
+  const prior = await loadLibrary(pod.fetch, root);
+  for (const status of [404, 410]) {
+    const missing: string[] = [];
+    const after = await loadLibrary(
+      answers(song, status),
+      root,
+      ({ url }) => missing.push(url),
+      prior.documents,
+    );
+    expect(missing).toEqual([song]);
+    expect(after.documents.has(song)).toBe(false);
+  }
   const spotify = `${root}integrations/spotify/music/`;
   await expect(loadLibrary(answers(spotify, 500), root)).rejects.toThrow();
   const unread: string[] = [];

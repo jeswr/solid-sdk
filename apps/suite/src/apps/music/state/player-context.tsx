@@ -138,7 +138,14 @@ function usePlayerKeys(player: Player | undefined): void {
   useEffect(() => {
     if (!player) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat)
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.repeat ||
+        event.isComposing
+      )
         return;
       if (!(event.target instanceof Element)) return;
       const target = event.target;
@@ -148,7 +155,7 @@ function usePlayerKeys(player: Player | undefined): void {
         )
       )
         return;
-      const dialog = target.closest('[role="dialog"]');
+      const dialog = target.closest('[role="dialog"], [role="alertdialog"]');
       if (dialog && !dialog.hasAttribute("data-music-player")) return;
       const run = (action: () => void) => {
         event.preventDefault();
@@ -157,7 +164,7 @@ function usePlayerKeys(player: Player | undefined): void {
       if (
         event.code === "Space" &&
         !target.closest(
-          "button, a, summary, [role=button], [role=checkbox], [role=switch], [role=tab], [role=option], [role=menuitem], [role=slider], [role=radio]",
+          "button, a, summary, [role=button], [role=checkbox], [role=switch], [role=tab], [role=option], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=treeitem], [role=slider], [role=radio]",
         )
       )
         run(player.toggle);

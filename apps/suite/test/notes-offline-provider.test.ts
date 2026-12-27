@@ -845,6 +845,62 @@ const queuedFor = (podRoot: string | undefined, id: string, title: string) =>
 const waitingTitles = (s: ReturnType<typeof fixture>) =>
   s.value.elsewhere.map(({ title, storage }) => [title, storage]);
 
+it.each([
+  "discard",
+  "move",
+])("does not %s a capture another tab has moved or the device cannot update", async (action) => {
+  const current = queuedFor(OTHER, "aaaaaaaa-1", "Before");
+  const s = fixture();
+  await s.mount();
+  await settle();
+  const item = s.value.elsewhere[0];
+  const tryAction = async () => {
+    if (action === "discard") {
+      await act(async () => item?.discard());
+      expect(toasts.success).not.toHaveBeenCalledWith("Note discarded", expect.anything());
+      expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("discard"));
+    } else {
+      await act(async () => {
+        await expect(item?.saveHere?.()).rejects.toThrow();
+      });
+    }
+  };
+  const method = action === "move" ? "setItem" : "removeItem";
+  const spy = vi.spyOn(window.Storage.prototype, method).mockImplementation(() => {
+    throw new Error("Device blocked");
+  });
+  try {
+    await tryAction();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([current]);
+  const changed = queuedFor("https://third.example/", current.id, "After");
+  await tryAction();
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([changed]);
+  expect(s.value.notes).toEqual([]);
+});
+
+it("Undo of a discarded capture never replaces a later version and reports device failure", async () => {
+  const original = queuedFor(OTHER, "aaaaaaaa-1", "Before");
+  const s = fixture();
+  await s.mount();
+  await act(async () => s.value.elsewhere[0]?.discard());
+  const undo = toasts.success.mock.lastCall?.[1]?.action?.onClick as () => void;
+  const spy = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await act(async () => undo());
+  } finally {
+    spy.mockRestore();
+  }
+  expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("restore"));
+  const changed = queuedFor("https://third.example/", original.id, "After");
+  await act(async () => undo());
+  expect(listQueuedCaptures(localStorage, WEBID)).toEqual([changed]);
+});
+
 // An account whose storage left its profile keeps its id, so its notes went to the next storage.
 it("keeps notes for another storage waiting, and saves one here only when asked", async () => {
   queuedFor(OTHER, "aaaaaaaa-1", "For the other storage");

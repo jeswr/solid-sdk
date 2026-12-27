@@ -218,6 +218,7 @@ function useNotesValue(session: PodSession) {
   );
   const changes = useNotesOfflineChanges({
     webId: session.webId,
+    active: () => session.active?.() !== false,
     here,
     ready,
     storageUrl: session.storageUrl,

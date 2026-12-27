@@ -333,7 +333,7 @@ async function slow() {
     isOwned: vi.fn(async () => true),
     prepare: vi.fn(async () => folder),
     end: vi.fn(async (_folder: string) => {}),
-    tidy: vi.fn(async () => {}),
+    tidy: vi.fn(async () => true),
   } satisfies SharedFiles;
   const audience = vi.fn(async (): Promise<string | undefined> => "Shared with 1 person");
   const store = new SharingStore({ storageUrl: root, files: async () => files, audience });
@@ -366,6 +366,19 @@ it("passes nothing on to a list whose sharing is ending", async () => {
     await vi.waitFor(() => expect(store.getSnapshot()).toEqual({}));
   }
 });
+it("ignores a late cleanup refusal when the owner finished closing the folder meanwhile", async () => {
+  const { store, files, list, records } = await slow();
+  await store.follow([list], records);
+  files.describe.mockResolvedValueOnce(false);
+  files.tidy.mockImplementationOnce(async () => {
+    await store.end(list.url);
+    return false;
+  });
+  await store.follow([{ ...list, data: { ...list.data, title: "Next" } }], records);
+  expect(files.tidy).toHaveBeenCalledOnce();
+  expect(files.end).toHaveBeenCalledOnce();
+  expect(store.getSnapshot()).toEqual({});
+});
 it("ends every folder that two devices made for the same list", async () => {
   const { store, files, folder, list, records, digest } = await slow();
   await store.follow([list], records);
@@ -379,6 +392,45 @@ it("ends every folder that two devices made for the same list", async () => {
   await store.end(list.url);
   expect(store.getSnapshot()).toEqual({});
 });
+it("retries a failed second copy even if the listing comes back empty", async () => {
+  const { store, files, folder, list, records, digest } = await slow();
+  await store.follow([list], records);
+  const other = folder.replace(/a{20}/, "b".repeat(20));
+  files.folders.mockResolvedValueOnce(new Map([[digest, [folder, other]]]));
+  files.end.mockImplementation(async (url) => {
+    if (url === other) throw new Error("Still shared");
+  });
+  await expect(store.end(list.url)).rejects.toMatchObject({ closed: false });
+  files.folders.mockResolvedValue(new Map());
+  await expect(store.end(list.url)).rejects.toMatchObject({ closed: false });
+  expect(store.getSnapshot()[list.url]).toMatchObject({ state: "stuck", closed: false });
+  files.end.mockResolvedValue(undefined);
+  await store.end(list.url);
+  expect(files.end.mock.calls.filter(([url]) => url === other)).toHaveLength(3);
+  expect(store.getSnapshot()).toEqual({});
+});
+
+it("does not lose a list change while the first sharing lookup is pending", async () => {
+  const { store, files, list, records } = await slow();
+  const gate = Promise.withResolvers<void>();
+  files.describe.mockImplementationOnce(async () => {
+    await gate.promise;
+    return true;
+  });
+  const first = store.follow([list], records);
+  await vi.waitFor(() => expect(files.describe).toHaveBeenCalledOnce());
+  const changed = { ...list, data: { ...list.data, items: [] } };
+  const next = store.follow([changed], records);
+  gate.resolve();
+  await Promise.all([first, next]);
+  expect(files.describe).toHaveBeenCalledTimes(2);
+  expect(files.describe).toHaveBeenLastCalledWith(
+    expect.any(String),
+    expect.objectContaining({ items: [] }),
+    expect.any(Function),
+  );
+});
+
 it("goes on when an ending fails, and forgets an answer about a folder that has gone", async () => {
   const { store, files, audience, list, records } = await slow();
   files.end.mockRejectedValueOnce(new Error("offline"));

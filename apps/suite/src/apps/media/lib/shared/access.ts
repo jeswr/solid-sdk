@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6
-import { parseRdf } from "@jeswr/fetch-rdf";
 import { checkOwnerOnlyAuto, checkPresetAccess } from "@jeswr/pod-access";
 import { isSecuring, setGrants } from "@jeswr/pod-access/roles";
 import {
@@ -24,7 +23,7 @@ import {
   ownDigest,
   sharedRoot,
 } from "./binding";
-import { contentsOf } from "./contents";
+import { contentsOf, matchesDescription } from "./contents";
 
 /** Folder access can't take away a permission written on a child in its own right. */
 async function checkInherited(session: PodSession, url: string, storage: StorageClient) {
@@ -118,14 +117,7 @@ export function sharingSession(session: PodSession, folder: string, choice?: Cho
         url,
         contentsOf(data, records, session.storageUrl),
       );
-      const expected = await parseRdf(allowed, "text/turtle", { baseIRI: url });
-      // A successful parse alone could hide a second, unrelated subject or a private note.
-      // The shared-list writer uses stable named nodes, so compare the complete graphs.
-      if (
-        dataset.size !== expected.size ||
-        [...expected].some((statement) => !dataset.has(statement))
-      )
-        throw new ShareError("unsupported");
+      if (!(await matchesDescription(url, allowed, dataset))) throw new ShareError("unsupported");
       await assertSelected(storage, folder);
       if (closingHere(session.webId, session.storageUrl).load().has(folder))
         throw new ShareError("unsupported");

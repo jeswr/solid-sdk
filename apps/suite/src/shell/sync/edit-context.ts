@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 "use client";
-import type { Outbox as DurableOutbox } from "@jeswr/suite-sdk/offline";
+import type { Outbox as DurableOutbox, OutboxItem } from "@jeswr/suite-sdk/offline";
 import { createContext, useContext, useMemo } from "react";
 import type { TasksOffline } from "@/apps/tasks/state/offline";
 import type { ConflictChoice, Outbox, OutboxSnapshot } from "../lib/outbox";
@@ -29,6 +29,7 @@ export interface EditSession {
 }
 export const EditContext = createContext<EditSession | null | undefined>(undefined);
 export const useEditSession = () => useContext(EditContext);
+export const stalledEdit = (item: OutboxItem) => item.status === "failed" || !!item.blocked;
 
 const PREFIX = "edit:";
 export const editConflictId = (id: string) =>

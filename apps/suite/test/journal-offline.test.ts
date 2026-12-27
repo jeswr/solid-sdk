@@ -426,6 +426,90 @@ it.each(["upload", "verify", "delete"])("protects a queued photo when %s fails",
   if (step === "delete") expect(item.error).toContain("other people may be able to see it");
 });
 
+it("protects a replacement on a connected photo upload through the same Journal store", async () => {
+  const deletes: string[] = [];
+  let uploaded = "";
+  const f = await fixture(async (url, init, send) => {
+    if (url.endsWith(".png") && init.method === "PUT") {
+      const answer = await send();
+      uploaded = url;
+      answer.headers.delete("ETag");
+      await f.pod.fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "image/png" },
+        body: "dog",
+      });
+      return answer;
+    }
+    if (uploaded && url.endsWith(".acl")) return new Response(null, { status: 403 });
+    if (init.method === "DELETE") deletes.push(url);
+    return send();
+  });
+  const connected = new EditableJournal({ ...f.session, fetch: f.fetch }, () => ({
+    edits: null,
+    online: true,
+  }));
+  await connected.initialize();
+  await expect(connected.attach(new Blob(["cat"], { type: "image/png" }))).rejects.toThrow(
+    "other people may be able to see it",
+  );
+  expect(deletes).toEqual([]);
+  expect(await (await f.pod.fetch(uploaded)).text()).toBe("dog");
+});
+
+it.each([
+  "unchanged",
+  "replaced",
+  "unreadable",
+  "changed before DELETE",
+])("checks the uploaded picture itself before cleanup after a PUT without an ETag (%s)", async (step) => {
+  let uploaded = false;
+  const deletes: string[] = [];
+  const f = await fixture(async (url, init, send) => {
+    if (url.endsWith(".png") && init.method === "PUT") {
+      const response = await send();
+      uploaded = true;
+      if (step === "replaced") await replace(url);
+      response.headers.delete("ETag");
+      return response;
+    }
+    if (uploaded && url.endsWith(".acl")) return new Response(null, { status: 403 });
+    if (url.endsWith(".png") && (init.method ?? "GET") === "GET" && step === "unreadable")
+      return new Response(null, { status: 403 });
+    if (init.method === "DELETE") {
+      deletes.push(url);
+      if (step === "changed before DELETE") await replace(url);
+    }
+    return send();
+  });
+  const replace = async (url: string) => {
+    expect(
+      (
+        await f.pod.fetch(url, {
+          method: "PUT",
+          body: "dog",
+          headers: { "Content-Type": "image/png" },
+        })
+      ).ok,
+    ).toBe(true);
+  };
+  const mine = await keepEntry(owner, queue, data, undefined, [
+    new Blob(["cat"], { type: "image/png" }),
+  ]);
+  const photo = mine.images?.[0];
+  if (!photo) throw new Error("No photo");
+  await f.sync();
+  expect(uploaded).toBe(true);
+  expect(queue.pending()).toHaveLength(1);
+  expect(f.pod.has(mine.url)).toBe(false);
+  expect(deletes).toEqual(step === "unchanged" || step === "changed before DELETE" ? [photo] : []);
+  if (step === "unchanged") expect(f.pod.has(photo)).toBe(false);
+  else {
+    expect(await (await f.pod.fetch(photo)).text()).toBe(step === "unreadable" ? "cat" : "dog");
+    expect(queue.pending()[0]?.error).toContain("other people may be able to see it");
+  }
+});
+
 it("restores an entry with a photo and sends the later edit only after the first one", async () => {
   const f = await fixture();
   const photo = new Blob(["picture"], { type: "image/jpeg" });
@@ -528,6 +612,24 @@ async function deliveryFor(entry: JournalEntry): Promise<GuardedDelivery> {
     ...(original && !original.previous ? { ifMatch: original.etag } : {}),
   };
 }
+
+it("can show a failed journal change for local recovery without reading the pod", async () => {
+  const f = await fixture();
+  const first = await keepEntry(owner, queue, data, undefined, []);
+  vi.mocked(f.fetch).mockClear();
+  const review = await reviewJournal(
+    owner,
+    first.url,
+    (await deliveryFor(first)).body,
+    null,
+    f.fetch,
+    true,
+    new AbortController().signal,
+  );
+  expect(review.mine).toContain(words);
+  expect(review.theirs).toBeUndefined();
+  expect(f.fetch).not.toHaveBeenCalled();
+});
 
 it("compares the words only on request and tells the person about saved photos", async () => {
   const f = await fixture();
@@ -688,6 +790,39 @@ it.each([
   expect(queue.pending()).toHaveLength(1);
   expect(storage.write).not.toHaveBeenCalled();
   expect(storage.delete).not.toHaveBeenCalled();
+  if (kind === "photo")
+    expect(queue.pending()[0]?.error).toContain("other people may be able to see it");
+  else expect(queue.conflicts()).toHaveLength(1);
+});
+
+it.each(["photo", "entry"])("will not delete or fill a renamed %s during replay", async (kind) => {
+  let uploaded = false;
+  const f = await fixture(async (url, _init, send) => {
+    if (uploaded && url.endsWith(".acl")) return new Response(null, { status: 403 });
+    return send();
+  });
+  const photos = kind === "photo" ? [new Blob(["photo"], { type: "image/png" })] : [];
+  const entry = await keepEntry(owner, queue, data, undefined, photos);
+  const name = kind === "photo" ? "other.png" : "other.ttl";
+  const storage: typeof f.storage = {
+    ...f.storage,
+    async create(parent, body, options) {
+      const answer = await f.storage.create(parent, kind === "photo" ? body : "", {
+        ...options,
+        name,
+      });
+      uploaded = kind === "photo";
+      return answer;
+    },
+    write: vi.fn(),
+    delete: vi.fn(),
+  };
+  await queue.replay(storage);
+  expect(queue.pending()).toHaveLength(1);
+  expect(storage.write).not.toHaveBeenCalled();
+  expect(storage.delete).not.toHaveBeenCalled();
+  expect(f.pod.has(entry.url)).toBe(false);
+  expect(f.pod.has(f.journal.container + name)).toBe(true);
   if (kind === "photo")
     expect(queue.pending()[0]?.error).toContain("other people may be able to see it");
   else expect(queue.conflicts()).toHaveLength(1);
@@ -937,6 +1072,29 @@ it("can actually save both versions after a different photo took the original ad
   expect(await (await f.journal.photo(saved?.images?.[0] as string)).text()).toBe("my photo");
   expect(await (await f.journal.photo(first)).text()).toBe("other");
   expect(queue.pending()).toEqual([]);
+});
+
+it.each([
+  "missing",
+  "weak",
+])("sends a new entry once when PUT versions are %s but reads have strong versions", async (kind) => {
+  const writes: string[] = [];
+  const f = await fixture(async (url, init, send) => {
+    const answer = await send();
+    if (init.method === "PUT" && url.endsWith(".ttl")) {
+      const match = new Headers(init.headers).get("If-Match");
+      if (match) writes.push(match);
+      if (kind === "missing") answer.headers.delete("ETag");
+      else answer.headers.set("ETag", 'W/"weak"');
+    }
+    return answer;
+  });
+  const mine = await keepEntry(owner, queue, data, undefined, []);
+  await f.sync();
+  await f.sync();
+  expect(queue.pending()).toEqual([]);
+  expect(writes).toEqual([expect.stringMatching(/^".+"$/)]);
+  expect(await f.journal.list()).toMatchObject([{ url: mine.url, text: words }]);
 });
 
 it("uses the normal conditional write if the server normalizes the new reservation to empty Turtle", async () => {

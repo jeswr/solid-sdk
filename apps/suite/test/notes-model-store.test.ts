@@ -448,6 +448,23 @@ describe("notes store", () => {
     }
   });
 
+  it("keeps a note with unknown permissions after a temporary server failure", async () => {
+    const s = await fixture();
+    const kept = await s.store.create({ title: "Retry" });
+    let attempts = 0;
+    s.intercept(async (url, init) => {
+      if (url !== kept.url) return;
+      if (!attempts++) return new Response(null, { status: 503 });
+      const response = await s.pod.fetch(url, init);
+      response.headers.delete("WAC-Allow");
+      return response;
+    });
+    const listed = await s.store.list("active");
+    expect(listed.map((item) => item.title)).toEqual(["Retry"]);
+    expect(listed[0]?.readOnly).toBeUndefined();
+    expect(attempts).toBe(2);
+  });
+
   it("says so when the note went while it was being changed", async () => {
     const s = await fixture();
     const start = await s.store.create({ title: "Shop", body: "" });
@@ -1353,4 +1370,132 @@ it("rebases a queued move when an identical save is confirmed after a lost reply
   const retried = await store.save(note, input, note.etag);
   expect(saved).toHaveBeenCalledExactlyOnceWith(note.url, note.etag, accepted?.etag);
   expect(retried.etag).toBe(accepted?.etag);
+});
+
+it("uses an exact read after a weak PUT before editing or moving the note again", async () => {
+  const s = await fixture();
+  s.intercept(async (url, init) => {
+    if (init?.method !== "PUT") return;
+    const { status } = await s.pod.fetch(url, init);
+    return new Response(null, { status, headers: { ETag: 'W/"transformed"' } });
+  });
+  const note = await s.store.create({ title: "Train", body: "On time" });
+  const edited = await s.store.save(note, { body: "Platform 5" }, note.etag);
+  const archived = await s.store.archive(edited);
+  expect(archived.body).toBe("Platform 5");
+  expect(archived.etag).toBe((await s.store.read(archived.url))?.etag);
+  expect(s.calls.some(({ headers }) => headers.get("If-Match") === 'W/"transformed"')).toBe(false);
+});
+
+it.each([
+  null,
+  'W/"weak"',
+])("keeps unsendable text for review when a read names %s", async (etag) => {
+  const s = await fixture();
+  const note = await s.store.create({ title: "Plan", body: "Before" });
+  s.intercept(async (url, init) => {
+    if (url !== note.url) return;
+    const response = await s.pod.fetch(url, init);
+    if (etag) response.headers.set("ETag", etag);
+    else response.headers.delete("ETag");
+    return response;
+  });
+  const current = await s.store.read(note.url);
+  assert(current);
+  expect(current.etag).toBeNull();
+  s.calls.length = 0;
+  await expect(s.store.save(current, { body: "New words" }, current.etag)).rejects.toBeInstanceOf(
+    NoteConflictError,
+  );
+  expect(s.calls.every(({ method }) => method === "GET")).toBe(true);
+});
+
+it("never merges into an older note replaced by another author with the same timestamp", async () => {
+  const s = await fixture();
+  const original = await s.store.create({ title: "Letter", body: "Hello" });
+  await writeRdf(
+    original.url,
+    buildNote(original.url, {
+      title: original.title,
+      body: original.body,
+      creator: "https://other.example/#me",
+      now: NOW,
+    }),
+    { etag: original.etag, fetchImpl: s.pod.fetch },
+  );
+  await expect(s.store.save(original, { body: "Personal" }, original.etag)).rejects.toBeInstanceOf(
+    NoteConflictError,
+  );
+  expect((await s.store.read(original.url))?.body).toBe("Hello");
+});
+
+it.each([
+  "changed",
+  "missing",
+  "refused",
+  "weak",
+])("keeps the source when the only confirmation of the new copy is %s", async (failure) => {
+  const s = await fixture();
+  const note = await s.store.create({ title: "Letter", body: "Only copy" });
+  const destination = s.store.destinationOf(note, "archive") as string;
+  s.intercept(async (url, init) => {
+    if (url !== destination) return;
+    if (init?.method === "PUT") {
+      const response = await s.pod.fetch(url, init);
+      if (failure === "changed") {
+        await writeRdf(url, buildNote(url, { title: "Replacement", body: "Other" }), {
+          etag: response.headers.get("ETag"),
+          fetchImpl: s.pod.fetch,
+        });
+      }
+      return new Response(null, { status: response.status });
+    }
+    if (failure === "missing") return new Response(null, { status: 404 });
+    if (failure === "refused") return new Response(null, { status: 403 });
+    if (failure === "weak") {
+      const response = await s.pod.fetch(url, init);
+      response.headers.set("ETag", 'W/"weak"');
+      return response;
+    }
+  });
+  await expect(s.store.archive(note)).rejects.toBeInstanceOf(NoteMoveUncertainError);
+  expect(s.calls.filter(({ method }) => method === "DELETE")).toEqual([]);
+  expect((await s.store.read(note.url))?.body).toBe("Only copy");
+  s.intercept(async () => undefined);
+  expect((await s.store.read(destination))?.body).toBe(failure === "changed" ? "Other" : note.body);
+});
+
+it.each([
+  "same",
+  "other",
+  "different input",
+])("recognizes only the exact restore after losing its reply (%s)", async (state) => {
+  const s = await fixture();
+  const note = await s.store.create({ title: "Draft", body: "Before" });
+  const input = { body: "Restored", preserveCurrent: true };
+  s.intercept(async (url, init) => {
+    if (url !== note.url || init?.method !== "PUT") return;
+    await s.pod.fetch(url, init);
+    throw new TypeError("Network interrupted");
+  });
+  await expect(s.store.save(note, input, note.etag)).rejects.toThrow();
+  s.intercept(async () => undefined);
+  const confirmed = await s.store.read(note.url);
+  assert(confirmed);
+  if (state === "other") {
+    const other = createNotesStore(s.options);
+    await other.save(confirmed, { labels: ["Changed"] }, confirmed.etag);
+  }
+  const retry = s.store.save(
+    note,
+    state === "different input" ? { ...input, body: "Something else" } : input,
+    note.etag,
+  );
+  if (state === "same") {
+    const saved = await retry;
+    expect(saved.etag).toBe(confirmed.etag);
+    expect(saved.revisions).toEqual(confirmed.revisions);
+    expect(saved.revisions.some((item) => item.body === "Before")).toBe(true);
+  } else await expect(retry).rejects.toBeInstanceOf(NoteConflictError);
+  expect((await s.store.read(note.url))?.body).toBe("Restored");
 });

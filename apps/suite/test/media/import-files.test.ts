@@ -92,6 +92,23 @@ it("skips other files in a ZIP and gives large ordinary files their own limit", 
   expect(result.separate).toBeUndefined();
 });
 
+it("bounds the selection as a whole before reading hundreds of files at once", async () => {
+  const single = new File(["a"], "mine.csv");
+  await expect(unpackImports(Array(241).fill(single))).rejects.toThrow("smaller groups");
+  const archive = zip(
+    Object.fromEntries(Array.from({ length: 110 }, (_, index) => [`lists/${index}.csv`, "x"])),
+  );
+  await expect(unpackImports([archive, archive])).rejects.toThrow("smaller groups");
+  const part = Object.defineProperty(new File([], "part.csv"), "size", { value: MAX_IMPORT_CHARS });
+  await expect(unpackImports(Array(13).fill(part))).rejects.toThrow("smaller groups");
+});
+
+it("counts the expanded CSV bytes as well as the files selected outside a ZIP", async () => {
+  const part = Object.defineProperty(new File([], "part.csv"), "size", { value: MAX_IMPORT_CHARS });
+  const archive = zip({ "diary.csv": "a".repeat(3 * 1024 * 1024) });
+  await expect(unpackImports([...Array(12).fill(part), archive])).rejects.toThrow("smaller groups");
+});
+
 it("refuses a ZIP with two lists at one path before either can overwrite the other", async () => {
   const archive = zip({ "lists/a.csv": "first", "lists/b.csv": "second" });
   const bytes = new Uint8Array(await archive.arrayBuffer());

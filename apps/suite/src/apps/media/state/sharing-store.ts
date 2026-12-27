@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 import { type MediaList, type MediaRecord, sharedListText } from "@jeswr/solid-media-log";
+import { mapConcurrent } from "@/lib/parallel";
 import { collections } from "../lib/lists";
 import { type Choice, chosenList } from "../lib/shared/access";
 import { digestIn, listDigest } from "../lib/shared/address";
@@ -44,9 +45,22 @@ export class SharingStore {
   private queue: Promise<unknown> = Promise.resolve();
   private last: { text: string; at: number } | undefined;
   private readonly unfinished;
+  /** Remember every failed copy, including when this browser refuses storage. */
+  private readonly closing = new Set<string>();
   constructor(private readonly options: SharingOptions) {
     const { webId = "", storageUrl } = options;
     this.unfinished = closingHere(webId, storageUrl);
+  }
+  private pending() {
+    return new Set([...this.closing, ...this.unfinished.load()]);
+  }
+  private remember(folder: string) {
+    this.closing.add(folder);
+    this.unfinished.save(new Set([folder]));
+  }
+  private forget(folder: string) {
+    this.closing.delete(folder);
+    this.unfinished.remove?.(new Set([folder]));
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -76,17 +90,20 @@ export class SharingStore {
   ): Promise<boolean> {
     const lists = collections(all);
     if (!lists.length && !checkEmpty) return Promise.resolve(true);
-    const text = JSON.stringify(
-      lists.map((list) => [
-        list.url,
-        // What a list says matters only once others can read it.
-        this.snapshot[list.url] ? sharedListText(this.contents(list, records)) : "",
-      ]),
-    );
-    const refresh = !this.last || Date.now() - this.last.at >= LOOK_AGAIN_MS;
-    if (this.last?.text === text && !refresh) return Promise.resolve(true);
-    this.last = { text, at: Date.now() };
-    return this.inTurn(() => this.look(lists, records, refresh)).catch((error: unknown) => {
+    // The previous lookup can discover a live link. Compare only once it has
+    // finished or a change queued during discovery can look like a duplicate.
+    return this.inTurn(async () => {
+      const text = JSON.stringify(
+        lists.map((list) => [
+          list.url,
+          this.snapshot[list.url] ? sharedListText(this.contents(list, records)) : "",
+        ]),
+      );
+      const refresh = !this.last || Date.now() - this.last.at >= LOOK_AGAIN_MS;
+      if (this.last?.text === text && !refresh) return true;
+      this.last = { text, at: Date.now() };
+      return this.look(lists, records, refresh);
+    }).catch((error: unknown) => {
       this.last = undefined;
       throw error;
     });
@@ -99,17 +116,24 @@ export class SharingStore {
   ) {
     const files = await this.options.files();
     if (!files.canShare) return true;
-    const known = [
-      ...Object.values(this.snapshot).map(({ folder }) => folder),
-      ...this.unfinished.load(),
-    ];
-    const found = await files.folders(
-      known.map(digestIn).filter((digest): digest is string => !!digest),
-    );
-    let complete = true;
     const byDigest = new Map(
-      await Promise.all(lists.map(async (list) => [await listDigest(list.url), list] as const)),
+      await mapConcurrent(lists, async (list) => [await listDigest(list.url), list] as const),
     );
+    const pending = this.pending();
+    const known = [...Object.values(this.snapshot).map(({ folder }) => folder), ...pending];
+    const found = await files.folders([
+      ...byDigest.keys(),
+      ...known.map(digestIn).filter((digest): digest is string => !!digest),
+    ]);
+    // A failed ending still needs the exact address, even after a different
+    // folder has been selected or the pod stopped listing the old one.
+    for (const folder of pending) {
+      const digest = digestIn(folder);
+      if (!digest) continue;
+      const copies = found.get(digest) ?? [];
+      if (!copies.includes(folder)) found.set(digest, [...copies, folder]);
+    }
+    let complete = true;
     const shared = new Set<string>();
     for (const [digest, folders] of found) {
       const list = byDigest.get(digest);
@@ -117,11 +141,10 @@ export class SharingStore {
       if (!list) {
         if (!(await files.isOwned(digest)))
           for (const folder of folders) {
-            const one = new Set([folder]);
-            this.unfinished.save(one);
+            this.remember(folder);
             try {
               await files.end(folder);
-              this.unfinished.remove?.(one);
+              this.forget(folder);
             } catch {
               // The list no longer has a page of its own to warn the owner.
               complete = false;
@@ -150,7 +173,7 @@ export class SharingStore {
   ) {
     const { url } = list;
     const current = this.snapshot[url];
-    if (current?.state === "stuck" || this.unfinished.load().has(folder)) {
+    if (current?.state === "stuck" || this.pending().has(folder)) {
       if (current?.state !== "stuck")
         this.show(url, { folder, audience: undefined, state: "stuck" });
       return;
@@ -173,8 +196,10 @@ export class SharingStore {
           await this.end(url);
           return;
         }
-        this.show(url, undefined);
-        await files.tidy(folder);
+        const gone = await files.tidy(folder);
+        if (this.busy(url) || current !== this.snapshot[url]) return;
+        if (!gone) this.remember(folder);
+        this.show(url, gone ? undefined : { folder, audience: undefined, state: "stuck" });
         return;
       }
     } catch (error) {
@@ -226,11 +251,10 @@ export class SharingStore {
             return this.contents({ ...list, data }, records);
           };
           const current = await latest();
-          const pending = this.unfinished.load();
+          const pending = this.pending();
           if (pending.size) {
             const digest = await listDigest(list.url);
-            const folders = (await files.folders([digest])).get(digest) ?? [];
-            if (folders.some((item) => pending.has(item)))
+            if ([...pending].some((folder) => digestIn(folder) === digest))
               throw new TypeError("Finish closing this list before sharing it again.");
           }
           return files.prepare(list.url, current, latest);
@@ -256,7 +280,9 @@ export class SharingStore {
       if (this.busy(list)) throw new Error("Access is still changing");
       const files = await this.options.files();
       const digest = await listDigest(list);
-      const folder = (await files.folders([digest])).get(digest)?.[0];
+      const folder =
+        (await files.folders(digest)).get(digest)?.[0] ??
+        [...this.pending()].find((item) => digestIn(item) === digest);
       if (!folder) return false;
       if (this.snapshot[list]?.folder !== folder)
         this.show(list, { folder, audience: undefined, state: "shared" });
@@ -285,7 +311,7 @@ export class SharingStore {
     const already = this.ending.get(list);
     if (already || !before) return already ?? Promise.resolve();
     this.managed.delete(list);
-    this.unfinished.save(new Set([before.folder]));
+    this.remember(before.folder);
     this.show(list, { ...before, state: "ending" });
     const work = (async () => {
       try {
@@ -294,13 +320,12 @@ export class SharingStore {
         const failed: unknown[] = [];
         const close = (folder: string) => {
           if (closing.has(folder)) return;
-          const one = new Set([folder]);
-          this.unfinished.save(one);
+          this.remember(folder);
           closing.set(
             folder,
             files.end(folder).then(
               () => {
-                this.unfinished.remove?.(one);
+                this.forget(folder);
               },
               (error: unknown) => {
                 failed.push(error);
@@ -311,9 +336,10 @@ export class SharingStore {
         close(before.folder);
         // Close all the copies, even when one of them or the first listing is refused.
         const digest = await listDigest(list);
+        for (const folder of this.pending()) if (digestIn(folder) === digest) close(folder);
         const others = await files
-          .folders([digest])
-          .catch(() => files.folders([digest]))
+          .folders(digest)
+          .catch(() => files.folders(digest))
           .catch(() => undefined);
         for (const folder of others?.get(digest) ?? []) close(folder);
         await Promise.all(closing.values());

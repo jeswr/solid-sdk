@@ -6,6 +6,7 @@ import { isomorphic } from "rdf-isomorphic";
 import { PrivateContainerError, privateContainerCheck } from "@/lib/private-container";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { restoreTracks } from "../../lib/data/catalog";
 import { documentUrl, musicRoot } from "../../lib/data/library";
 import { createMusicBinary, matchesMusicBinary } from "../../lib/data/owned";
@@ -124,13 +125,18 @@ export function musicTrash(
     body: Blob,
     supplied?: string | null,
   ) {
-    if (supplied) {
+    const version = supplied ?? null;
+    if (isStrongEtag(version)) {
       const current = await head(storage, url);
-      check(current?.etag === supplied);
-      return tag(supplied);
+      check(current);
+      if (isStrongEtag(current.etag)) {
+        check(current.etag === version);
+        return version;
+      }
     }
     const copy = await storage.read(url, { revalidate: true, maxBytes: Math.max(1, body.size) });
     check(await matchesMusicBinary(copy.body, body));
+    check(!isStrongEtag(version) || version === copy.etag);
     return tag(copy.etag);
   }
   const read = async (storage: StorageClient, id: string, etag?: string) => {

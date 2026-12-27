@@ -6,9 +6,9 @@
  */
 import { createPodScopedFetch, readBoundedText } from "@jeswr/guarded-fetch";
 import type { Library, MusicTrack } from "../data/library";
-import { musicRoot, requireEtag, sortTracks } from "../data/library";
+import { musicRoot, requireEtag, saveMusicJson, sortTracks } from "../data/library";
 import { ShownError } from "../errors";
-import { MusicWriteError, type Playback, putConfirmed } from "../model";
+import { MusicWriteError, type Playback } from "../model";
 import { evaluateSmartPlaylist } from "./evaluate";
 import type { SmartPlaylistRule, SmartPlaylistSort } from "./types";
 
@@ -248,17 +248,8 @@ export function smartStore(fetch: typeof globalThis.fetch, storage: string) {
         version: VERSION,
         playlists: mergeEntries(current.source?.playlists ?? [], playlists),
       };
-      const headers = new Headers({ "Content-Type": "application/json" });
-      if (current.etag === null) headers.set("If-None-Match", "*");
-      else headers.set("If-Match", current.etag);
-      const response = await scoped(url, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(source),
-      });
-      if (!putConfirmed(response.status))
-        throw new MusicWriteError(response.status, response.headers.get("etag"));
-      return { playlists, etag: requireEtag(response.headers.get("etag")), source };
+      const etag = await saveMusicJson(scoped, url, current.etag, source, MAX_BYTES);
+      return { playlists, etag, source };
     },
   };
 }

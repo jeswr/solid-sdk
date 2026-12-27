@@ -56,7 +56,6 @@ async function readCapped(
     return new Blob(chunks, { type });
   } finally {
     signal.removeEventListener("abort", cancel);
-    reader.releaseLock();
   }
 }
 
@@ -208,6 +207,7 @@ export function useVideoUrl(url: string | undefined) {
         progress();
         const blob = await readCapped(response, limit, signal, progress);
         if (!blob) {
+          controller.abort();
           if (live) setState({ key, tooLarge: true });
           return;
         }
@@ -216,6 +216,7 @@ export function useVideoUrl(url: string | undefined) {
         ready(blob);
       })
       .catch((error: unknown) => {
+        controller.abort();
         if (live) setState({ key, error: classifyError(error) });
       })
       .finally(() => clearTimeout(idle));

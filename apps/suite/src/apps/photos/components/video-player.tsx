@@ -50,6 +50,14 @@ function Playback({
   const streamed = Boolean(media.stream);
   const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
   const { stream, readWhole } = media;
+  // An access refusal ends even the initial buffering, without waiting for the
+  // metadata timeout or for a browser error that might never come.
+  useEffect(() => {
+    return stream?.onRefusal((reason) => {
+      if (loaded) resume.current = video.current?.currentTime ?? 0;
+      setFailed(reason);
+    });
+  }, [loaded, stream]);
   useEffect(() => {
     if (!media.url || failed || loaded) return;
     const quick = stream && isWebKitPlayer();

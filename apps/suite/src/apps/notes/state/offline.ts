@@ -19,6 +19,7 @@ import {
   type QueuedPicture,
   queuedCaptureNote,
   removeQueuedCapture,
+  restoreQueuedCapture,
   updateQueuedCapture,
 } from "../lib/offline/capture-queue";
 import type { NoteCopies, NoteCopy } from "../lib/offline/copies";
@@ -321,9 +322,8 @@ export function useNotesOffline(options: {
                 entry.id,
                 (sent) => {
                   // Whatever the drain writes about this entry next keeps the addresses too.
-                  entry.pictures = sent;
-                  entry.tries = undefined;
-                  updateQueuedCapture(storage, entry);
+                  const changes = { pictures: sent, tries: undefined };
+                  if (updateQueuedCapture(storage, entry, changes)) Object.assign(entry, changes);
                 },
               ),
             unreachable: isNetworkFailure,
@@ -436,17 +436,23 @@ export function useNotesOffline(options: {
     if (!storage) return;
     // The addresses of pictures already in the other storage are of no use here.
     const kept = entry.pictures?.map(({ src: _src, ...picture }) => picture);
-    const moved = await alone(() =>
-      updateQueuedCapture(storage, {
-        ...entry,
-        podRoot: session.storageUrl,
-        error: undefined,
-        tries: undefined,
-        ...(kept ? { pictures: kept } : {}),
-      }),
-    );
-    if (!moved) throw new Error("Another tab is sending notes");
-    reload();
+    try {
+      const moved = await alone(() => {
+        if (
+          session.active?.() === false ||
+          !updateQueuedCapture(storage, entry, {
+            podRoot: session.storageUrl,
+            error: undefined,
+            tries: undefined,
+            ...(kept ? { pictures: kept } : {}),
+          })
+        )
+          throw new Error("Couldn't change the storage for this note");
+      });
+      if (!moved) throw new Error("Another tab is sending notes");
+    } finally {
+      reload();
+    }
     if (latestOnline.current) await drain();
   };
 
@@ -455,9 +461,12 @@ export function useNotesOffline(options: {
     if (!storage || draining.current) return;
     let removed: boolean;
     try {
-      removed = await alone(() => removeQueuedCapture(storage, entry));
+      removed = await alone(() => {
+        if (session.active?.() === false || !removeQueuedCapture(storage, entry))
+          throw new Error("Couldn't remove this capture");
+      });
     } catch {
-      // The browser refused the lock: nothing was removed (review F5).
+      reload();
       toast.error("This note couldn't be discarded. Try again.");
       return;
     }
@@ -470,8 +479,13 @@ export function useNotesOffline(options: {
       action: {
         label: "Undo",
         onClick: () => {
-          const { version: _version, error: _error, ...rest } = entry;
-          enqueueCapture(storage, rest);
+          try {
+            if (session.active?.() === false) throw new Error("The account changed");
+            restoreQueuedCapture(storage, entry);
+            if (latestOnline.current) scheduleRetry();
+          } catch {
+            toast.error("Couldn't restore this note on this device.");
+          }
           reload();
         },
       },

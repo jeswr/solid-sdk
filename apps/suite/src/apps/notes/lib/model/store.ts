@@ -13,6 +13,7 @@ import { AclResource, Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { listedSize } from "../../../../lib/listed-size";
 import { mapConcurrent } from "../../../../lib/parallel";
+import { isStrongEtag } from "../../../../lib/strong-etag";
 import { wacView } from "../../../../lib/wac-view";
 import { wacOnlyFetch } from "../../../../shell/share/verified-wac-adapter";
 import { uploadPodImage } from "../../../docs/lib/editor/image-upload";
@@ -247,7 +248,12 @@ export class NotesStore {
     });
     const note = parseNote(url, dataset, location);
     return (
-      note && { ...note, etag, localGeneration, ...(readOnly === undefined ? {} : { readOnly }) }
+      note && {
+        ...note,
+        etag: isStrongEtag(etag) ? etag : null,
+        localGeneration,
+        ...(readOnly === undefined ? {} : { readOnly }),
+      }
     );
   }
 
@@ -405,7 +411,7 @@ export class NotesStore {
    */
   private async stored(note: Note, etag: string | null): Promise<StoredNote> {
     const localGeneration = ++this.generation;
-    if (etag !== null) {
+    if (isStrongEtag(etag)) {
       const saved = { ...note, etag, localGeneration };
       this.seen.set(note.url, saved);
       return saved;
@@ -414,7 +420,10 @@ export class NotesStore {
     const latest = await this.read(note.url).catch(() => undefined);
     return {
       ...note,
-      etag: latest && noteDigest(latest) === noteDigest(note) ? latest.etag : null,
+      etag:
+        latest && isStrongEtag(latest.etag) && noteDigest(latest) === noteDigest(note)
+          ? latest.etag
+          : null,
       localGeneration,
     };
   }
@@ -536,8 +545,7 @@ export class NotesStore {
       if (etag === null) throw new NoteConflictError(note.url);
       saved = await this.write(note, input, etag);
     } catch (error) {
-      // A restored version replaces the whole note, so there is nothing to merge.
-      if (!(error instanceof NoteConflictError) || input.preserveCurrent) throw error;
+      if (!(error instanceof NoteConflictError)) throw error;
       ({ saved, from } = await this.saveMerged(note, input, error, etag));
     }
     this.recordOverdueIdentity(note, saved);
@@ -556,6 +564,9 @@ export class NotesStore {
   ): Promise<{ saved: StoredNote; from: string | null }> {
     const last = this.unanswered.get(note.url);
     let sent = last?.from === etag ? last : undefined;
+    // A restore replaces the whole note. A retry can recognize the exact
+    // restore that landed, but must never merge it into another version.
+    if (input.preserveCurrent && !sent) throw conflict;
     for (let attempt = 1; ; attempt++) {
       const latest = await this.read(note.url).catch((error) => {
         // Moved or deleted since: the person decides, as for any other change they can't share.
@@ -564,20 +575,22 @@ export class NotesStore {
       });
       // A deleted note's address can be reused. A different note there
       // must never inherit a pending edit, even when the words match.
-      if (!latest || latest.instanceId !== note.instanceId || latest.created !== note.created)
+      if (
+        !latest ||
+        !isStrongEtag(latest.etag) ||
+        latest.instanceId !== note.instanceId ||
+        latest.created !== note.created ||
+        latest.creator !== note.creator
+      )
         throw conflict;
       // A lost reply may be the only link between a queued move and the new
       // version. Only a read-back of the exact write can supply that link.
-      if (
-        sent &&
-        sent.from !== null &&
-        latest.etag !== null &&
-        sent.content === noteDigest(latest)
-      ) {
+      if (sent && sent.from !== null && sent.content === noteDigest(latest)) {
         this.unanswered.delete(note.url);
         if (sent.input === digest(JSON.stringify(input))) return { saved: latest, from: sent.from };
         this.onSaved?.(note.url, sent.from, latest.etag);
       }
+      if (input.preserveCurrent) throw conflict;
       // Two people set different reminders: neither can stand for the other.
       if (
         input.reminder !== undefined &&
@@ -720,6 +733,12 @@ export class NotesStore {
     // After an interruption the original might be the only intact copy.
     // Re-read the recorded destination immediately before deleting anything.
     if (progress) moved = await progress.verify();
+    // With no usable PUT validator, stored() only supplies one for the
+    // exact note we sent. A failed or different read must keep the source.
+    if (!isStrongEtag(moved.etag))
+      throw new NoteMoveUncertainError(note.url, moved.url, {
+        cause: new ConcurrencyValidatorError(moved.url),
+      });
     this.recordOverdueIdentity(note, moved);
     try {
       await this.remove(note.url, sourceEtag);

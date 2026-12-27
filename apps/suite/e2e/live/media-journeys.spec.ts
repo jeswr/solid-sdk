@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // A film and a book from the list to the diary, a yearly goal, a list, and an order for what is
 // next, in an empty pod on a real server.
@@ -60,8 +61,14 @@ test("Media logs a film that was on the list, moves a book on, and keeps a goal"
 
   await page.goto("/media/year");
   await main.getByRole("button", { name: "Set a goal" }).click();
-  await main.getByLabel("Things to finish").fill("10");
-  await main.getByRole("button", { name: "Save", exact: true }).click();
+  const goalDialog = page.getByRole("dialog", { name: /^Goal for \d{4}$/ });
+  const number = goalDialog.getByLabel("Things to finish", { exact: true });
+  await expect(goalDialog.getByRole("combobox", { name: "Count", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(number).toBeFocused();
+  await number.fill("10");
+  await goalDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(goalDialog).toBeHidden();
   const goal = main.getByRole("progressbar", { name: /Goal for/ });
   // Other journeys of the same person may have finished something this year as well.
   await expect(goal).toHaveAttribute("aria-valuenow", /^[1-9]/);
@@ -149,12 +156,26 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   const main = page.getByRole("main");
   await shelve(page, ["Hollow Keep", "Red Kite", "Paper Boats"], "game");
   await page.goto("/media?kind=game");
-  const next = main.getByRole("region", { name: "Up next" });
+  const row = main.getByRole("region", { name: "Up next", exact: true });
+  const narrow = (page.viewportSize()?.width ?? 0) < 768;
+  // On a phone the shelf scrolls horizontally. Its Change order link opens
+  // the same keyboard controls as the wider shelf.
+  const openOrder = async () => {
+    await expect(row.getByRole("listitem")).toHaveCount(3);
+    if (narrow) await row.getByRole("link", { name: "Change order", exact: true }).click();
+  };
+  const next = narrow
+    ? main.getByRole("list", { name: "Up next, in your order", exact: true })
+    : row;
   const at = (title: string, position: number, of: number) =>
     expect(
-      next.getByRole("button", { name: `Move ${title}, position ${position} of ${of}` }),
+      next.getByRole("button", {
+        name: `Move ${title}, position ${position} of ${of}`,
+        exact: true,
+      }),
     ).toBeVisible();
   // What was added last comes first until there is an order.
+  await openOrder();
   await at("Paper Boats", 1, 3);
   await next.getByRole("button", { name: /^Move Hollow Keep/ }).focus();
   await page.keyboard.press("Home");
@@ -170,6 +191,7 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   await expect(main.getByRole("radio", { name: "Want to play" })).toBeChecked();
   await settled(page);
   await page.goto("/media?kind=game");
+  await openOrder();
   await at("Hollow Keep", 1, 3);
   await at("Paper Boats", 2, 3);
 });

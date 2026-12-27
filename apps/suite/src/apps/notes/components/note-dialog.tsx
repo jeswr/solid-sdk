@@ -349,6 +349,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   const [other, setOther] = useState<StoredNote | "missing" | "unavailable">();
   const [check, setCheck] = useState(0);
   const [changedAgain, setChangedAgain] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const missing = other === "missing";
   const compared = typeof other === "object" ? other : undefined;
   const checked = connection === "online" && strongVersion(compared?.etag);
@@ -394,21 +395,44 @@ export function NoteDialog({ note }: { note: StoredNote }) {
   };
   const letGo = async (keep: boolean) => {
     if (!lock()) return;
-    try {
-      if (keep)
+    if (keep) {
+      try {
         await create(
           { title: draft.title, body: draft.body, labels: draft.labels },
           prefs.pinned.includes(note.url),
           prefs.colours[note.url] ?? "default",
         );
-      getPendingDrafts(session.webId).discard(note.url);
-      commit(note, undefined);
-      closeNote();
-    } catch {
-      toast.error("Couldn't save a new note. Your words are still here.");
-      unlock();
+      } catch {
+        toast.error("Couldn't save a new note. Your words are still here.");
+        unlock();
+        return;
+      }
     }
+    try {
+      getPendingDrafts(session.webId).discard(note.url, draft);
+    } catch {
+      toast.error(
+        keep
+          ? "New note saved. Check the changes still on this device before discarding them."
+          : "Couldn't discard these changes. Check your draft and try again.",
+      );
+      unlock();
+      return;
+    }
+    if (missing) commit(note, undefined);
+    else if (compared) commit(note, compared);
+    closeNote();
   };
+  const rescue = (
+    <>
+      <Button ref={reviewChoice} disabled={busy} onClick={() => void letGo(true)}>
+        Save as a new note
+      </Button>
+      <Button variant="outline" disabled={busy} onClick={() => setDiscarding(true)}>
+        Discard my changes
+      </Button>
+    </>
+  );
   const retry = async () => {
     if (!lock()) return;
     try {
@@ -689,11 +713,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           </div>
         )}
         {status === "conflict" && !viewOnly && !missing && (
-          <div className="notes-conflict">
+          <div className="notes-conflict max-h-[45dvh] overflow-y-auto">
             <p role="alert">
               {changedAgain
                 ? "This note changed again. Check the latest words before deciding."
-                : "This note changed somewhere else, in the same words as yours."}{" "}
+                : checked || !compared
+                  ? "This note changed somewhere else."
+                  : "Your pod didn't provide a version that can be replaced safely."}{" "}
               {checked
                 ? "Keep mine keeps your words there and all other changes. Load latest drops your unsaved changes."
                 : connection !== "online"
@@ -728,9 +754,10 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             <Button disabled={busy || !checked} onClick={() => void review(true)}>
               Keep mine
             </Button>
+            {connection === "online" && other && !checked && rescue}
             {getPendingDrafts(session.webId).kept(note.url) && (
               <Button
-                ref={checked ? undefined : reviewChoice}
+                ref={checked || other ? undefined : reviewChoice}
                 variant="ghost"
                 disabled={busy}
                 onClick={() => closeNote()}
@@ -743,6 +770,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
         {viewOnly && (
           <div className="notes-conflict">
             <p>View only. Your local changes are kept on this device.</p>
+            {getPendingDrafts(session.webId).get(note.url) && rescue}
             <Button
               variant="outline"
               onClick={async () => {
@@ -952,6 +980,14 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             setSharing(undefined);
             refreshSharing?.(sharing.url);
           }}
+        />
+      )}
+      {discarding && (
+        <ConfirmDialog
+          title="Discard local changes"
+          description="This removes the unsaved words on this device. It cannot be undone. Your note in the pod stays as it is."
+          close={() => setDiscarding(false)}
+          confirm={() => letGo(false)}
         />
       )}
       {deleting && (

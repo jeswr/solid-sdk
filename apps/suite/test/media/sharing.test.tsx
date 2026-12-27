@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
-import { type SharedMediaTitle, serializeSharedMediaList } from "@jeswr/solid-media-log";
+import {
+  type MediaRecord,
+  type SharedMediaTitle,
+  serializeSharedMediaList,
+} from "@jeswr/solid-media-log";
 import {
   act,
   cleanup,
@@ -94,9 +98,11 @@ vi.mock("@/shell/share", () => ({
 }));
 
 import { MediaApp } from "../../src/apps/media/components/media-app";
+import { ReceivedLists } from "../../src/apps/media/components/received-lists";
 import { SharedList } from "../../src/apps/media/components/shared-list";
 import { sharedHref } from "../../src/apps/media/lib/shared/address";
 import { openedKey } from "../../src/apps/media/lib/shared/open";
+import { MediaStore } from "../../src/apps/media/state/media-store";
 import { useSharing } from "../../src/apps/media/state/use-sharing";
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -244,6 +250,121 @@ it("shows a list to somebody without an account, and loads pictures only when as
   press("Load the covers");
   await waitFor(() => expect(screen.queryByRole("button", { name: "Load the covers" })).toBeNull());
 });
+it("asks again before opening pictures added to the list by someone else", async () => {
+  let next = false;
+  const pictures: string[] = [];
+  const other = "https://second.example/unknown.jpg";
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === `${FRIEND}list.ttl`) return page(next ? [{ title: "New", cover: other }] : titles);
+    pictures.push(url);
+    return new Response(null, { status: 404 });
+  });
+  render(<SharedList folder={FRIEND} back={null} signIn={signIn} />);
+  await screen.findByText("For you");
+  press("Load the covers");
+  await waitFor(() => expect(pictures).toContain("https://covers.example/sealed.jpg"));
+  next = true;
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("New");
+  expect(pictures).not.toContain(other);
+  expect(screen.getByText(/Some covers are on second.example/)).toBeTruthy();
+  press("Load the covers");
+  await waitFor(() => expect(pictures).toContain(other));
+});
+
+it("drops a refused list even when a second overlapping refresh only sees a connection failure", async () => {
+  const refused = Promise.withResolvers<Response>();
+  const failed = Promise.withResolvers<Response>();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(await page())
+    .mockReturnValueOnce(refused.promise)
+    .mockReturnValueOnce(failed.promise);
+  vi.stubGlobal("fetch", read);
+  render(<SharedList folder={FRIEND} back={null} signIn={signIn} />);
+  await screen.findByText("For you");
+  fireEvent(window, new Event("focus"));
+  fireEvent(window, new Event("online"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  await act(async () => {
+    refused.resolve(new Response(null, { status: 403 }));
+    await refused.promise;
+    failed.reject(new TypeError("offline"));
+    await failed.promise.catch(() => {});
+  });
+  await waitFor(() => expect(screen.queryByText("For you")).toBeNull());
+  expect(screen.getByText("This list is private")).toBeTruthy();
+});
+
+it("keeps a successful new read when an older refusal arrives last", async () => {
+  const refused = Promise.withResolvers<Response>();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(await page())
+    .mockReturnValueOnce(refused.promise)
+    .mockResolvedValueOnce(await page([{ title: "Seen again" }]));
+  vi.stubGlobal("fetch", read);
+  render(<SharedList folder={FRIEND} back={null} signIn={signIn} />);
+  await screen.findByText("For you");
+  fireEvent(window, new Event("focus"));
+  fireEvent(window, new Event("online"));
+  await screen.findByText("Seen again");
+  await act(async () => {
+    refused.resolve(new Response(null, { status: 403 }));
+    await refused.promise;
+  });
+  expect(screen.getByText("Seen again")).toBeTruthy();
+});
+
+it("keeps opened lists separate when the same reader switches storage", async () => {
+  const { session } = await countedPod();
+  const first = session("solid");
+  const read = async (input: RequestInfo | URL) =>
+    String(input) === `${FRIEND}list.ttl` ? page() : new Response(null, { status: 404 });
+  const reader = { ...first, fetch: read, publicFetch: read };
+  const list = render(<SharedList session={reader} folder={FRIEND} back={null} />);
+  await screen.findByText("For you");
+  list.unmount();
+  const received = render(<ReceivedLists session={reader} />);
+  expect(screen.getByRole("link", { name: "For you" })).toBeTruthy();
+  received.unmount();
+  render(<ReceivedLists session={{ ...reader, storageUrl: "https://different.example/" }} />);
+  expect(screen.queryByRole("link", { name: "For you" })).toBeNull();
+});
+
+it("never puts addresses on the reader's own pod into entries copied from another person", async () => {
+  const { session } = await countedPod();
+  const first = session("solid");
+  const add = vi.fn(async () => {});
+  const addAll = vi.fn(async () => {});
+  const read = async (input: RequestInfo | URL) =>
+    String(input) === `${FRIEND}list.ttl`
+      ? page([{ title: "A book", cover: `${first.storageUrl}private.jpg` }, ...titles])
+      : new Response(null, { status: 404 });
+  const reader = { ...first, fetch: read, publicFetch: read };
+  render(
+    <SharedList
+      session={reader}
+      folder={FRIEND}
+      back={null}
+      shelf={{ records: [], ready: true, add, addAll }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Add all 4" }));
+  expect(addAll).toHaveBeenCalledWith([
+    expect.objectContaining({ title: "A book", cover: undefined }),
+    ...titles.map((title) => expect.objectContaining({ title: title.title })),
+  ]);
+  press("Seen it: A book");
+  await waitFor(() =>
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "A book", cover: undefined }),
+      "finished",
+    ),
+  );
+});
+
 it("says why a list can't be opened", async () => {
   const answers: [Response | Error, RegExp][] = [
     [new Response("", { status: 403 }), /This list is private/],
@@ -291,11 +412,14 @@ it("keeps titles from a friend's list on the reader's own shelf", async () => {
   render(<MediaApp />);
   await screen.findByRole("heading", { name: "For you" }, { timeout: 15_000 });
   await waitFor(() =>
-    expect(JSON.parse(localStorage.getItem(openedKey(before.webId)) ?? "[]")[0]).toMatchObject({
+    expect(
+      JSON.parse(localStorage.getItem(openedKey(before.webId, before)) ?? "[]")[0],
+    ).toMatchObject({
       url: FRIEND,
       name: "For you",
     }),
   );
+  expect(localStorage.getItem(openedKey(before.webId))).toBeNull();
   const want = await screen.findByRole("button", { name: "Want to watch: Night Ferry" });
   await waitFor(() => expect(want).toHaveProperty("disabled", false), { timeout: 15_000 });
   fireEvent.click(want);
@@ -349,6 +473,48 @@ it("adds everything on a list at once, except what is on the shelf", async () =>
   press("Played it: Sealed");
   await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Couldn't add Sealed. Try again."));
 });
+
+it.each([
+  "saved",
+  "failed",
+])("keeps a late %s notice about a private title in the original session", async (outcome) => {
+  const { counted, session } = await countedPod();
+  const first = session("solid");
+  const read: typeof globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url === `${FRIEND}list.ttl`) return page();
+    return url.startsWith(first.storageUrl)
+      ? counted.fetch(input, init)
+      : new Response(null, { status: 404 });
+  };
+  const saved = Promise.withResolvers<MediaRecord>();
+  const save = vi.spyOn(MediaStore.prototype, "save").mockReturnValueOnce(saved.promise);
+  try {
+    mocks.session = { ...first, fetch: read, publicFetch: read };
+    address.current = sharedHref(FRIEND);
+    const view = render(<MediaApp />);
+    const want = await screen.findByRole("button", { name: "Want to watch: Night Ferry" });
+    await waitFor(() => expect(want).toHaveProperty("disabled", false), { timeout: 15_000 });
+    fireEvent.click(want);
+    expect(save).toHaveBeenCalledOnce();
+    view.unmount();
+    await act(async () => {
+      if (outcome === "saved")
+        saved.resolve({
+          id: "new",
+          url: null,
+          etag: null,
+          data: { title: "Night Ferry", kind: "film", status: "want" },
+        });
+      else saved.reject(new Error("offline"));
+      await saved.promise.catch(() => undefined);
+    });
+    expect(mocks.success).not.toHaveBeenCalled();
+    expect(mocks.error).not.toHaveBeenCalled();
+  } finally {
+    save.mockRestore();
+  }
+}, 30000);
 
 it("won't delete a list when the check for a shared copy fails", async () => {
   let blocked = false;

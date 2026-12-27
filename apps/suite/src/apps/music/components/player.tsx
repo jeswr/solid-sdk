@@ -401,7 +401,7 @@ function QueueStatus({ detail = false }: { detail?: boolean }) {
     full: "Your pod is full. Free up some space to save your queue and position.",
     private:
       "Couldn’t confirm that your queue is private. Check sharing in your pod before trying again.",
-    invalid: "Music can’t read the saved queue safely. It hasn’t been replaced.",
+    invalid: "Music can’t confirm the saved queue or its version. Check again before syncing.",
     missing: "The song saved on another device isn’t in this library. Check for new songs.",
     changed: saved
       ? `Another device saved ${title ? `“${title}” at ${time(saved.elapsed)}` : "a different queue"}. Using it here will pause playback.`

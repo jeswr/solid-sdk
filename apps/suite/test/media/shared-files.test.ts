@@ -475,6 +475,127 @@ it("never selects a copy after a failed privacy check or a failure creating any 
   }
 });
 
+it.each([
+  "strong",
+  "weak",
+  "missing",
+])("keeps a replacement when selection fails after a %s PUT version", async (version) => {
+  const { storage, files } = await setUp();
+  const create = storage.create.bind(storage);
+  let url = "";
+  vi.spyOn(storage, "create").mockImplementation(async (base, body, options) => {
+    if (options?.exactUrl?.endsWith(".txt")) {
+      await storage.write(url, await serializeMediaList(url, { ...data, title: "New work" }), {
+        ifMatch: (await storage.head(url)).etag as string,
+        contentType: "text/turtle",
+      });
+      throw new Error("Selection failed");
+    }
+    const created = await create(base, body, options);
+    if (!created.url.endsWith("/list.ttl")) return created;
+    url = created.url;
+    return {
+      ...created,
+      etag: version === "strong" ? created.etag : version === "weak" ? 'W/"1"' : null,
+    };
+  });
+  await expect(files.prepare(LIST, contents)).rejects.toThrow("Selection failed");
+  expect(await (await storage.read(url)).text()).toContain("New work");
+  expect(await binding(storage, await listDigest(LIST)).read()).toBeUndefined();
+});
+
+it("does not claim an unrelated list with the same displayed text during failed creation", async () => {
+  const { storage, files } = await setUp();
+  const create = storage.create.bind(storage);
+  let url = "";
+  vi.spyOn(storage, "create").mockImplementation(async (base, body, options) => {
+    if (!options?.exactUrl?.endsWith("/list.ttl")) return create(base, body, options);
+    url = options.exactUrl;
+    const created = await create(base, await serializeMediaList(url, data), options);
+    return { ...created, etag: null };
+  });
+  await expect(files.prepare(LIST, contentsOf(data, [], root))).rejects.toThrow("updated");
+  expect(await (await storage.read(url)).text()).toContain("one#work");
+  expect(await binding(storage, await listDigest(LIST)).read()).toBeUndefined();
+});
+
+it("does not mistake a private list for a legacy share or clear it after deleting the original", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const url = descriptionOf(folder);
+  await storage.write(url, await serializeMediaList(url, { ...data, title: "New work" }), {
+    ifMatch: (await storage.head(url)).etag as string,
+    contentType: "text/turtle",
+  });
+  await storage.delete(await path());
+  await storage.delete(LIST);
+  const device = new SharingStore({
+    storageUrl: root,
+    files: async () => files,
+    audience: async () => "Shared",
+  });
+  await device.follow([], [], true);
+  expect(await (await storage.read(url)).text()).toContain("New work");
+  await expect(files.end(folder)).rejects.toThrow();
+  expect(await (await storage.read(url)).text()).toContain("New work");
+});
+
+it("does not overwrite a private list found at a selected address on refresh", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const url = descriptionOf(folder);
+  await storage.write(url, await serializeMediaList(url, { ...data, title: "New work" }), {
+    ifMatch: (await storage.head(url)).etag as string,
+    contentType: "text/turtle",
+  });
+  await expect(files.describe(folder, contents, async () => contents)).rejects.toThrow();
+  expect(await (await storage.read(url)).text()).toContain("New work");
+});
+
+it.each([
+  null,
+  'W/"weak"',
+])("leaves a failed share alone when the confirming GET has version %s", async (etag) => {
+  const { storage, files } = await setUp();
+  const create = storage.create.bind(storage);
+  const read = storage.readRdf.bind(storage);
+  let url = "";
+  vi.spyOn(storage, "create").mockImplementation(async (base, body, options) => {
+    if (options?.exactUrl?.endsWith(".txt")) throw new Error("Selection failed");
+    const created = await create(base, body, options);
+    if (created.url.endsWith("/list.ttl")) url = created.url;
+    return { ...created, etag: null };
+  });
+  vi.spyOn(storage, "readRdf").mockImplementation(async (where, options) => ({
+    ...(await read(where, options)),
+    etag,
+  }));
+  const remove = vi.spyOn(storage, "delete");
+  await expect(files.prepare(LIST, contents)).rejects.toThrow("Selection failed");
+  expect(remove).not.toHaveBeenCalled();
+  expect(await (await storage.read(url)).text()).toContain(contents.title);
+});
+
+it("checks for new children when cleaning up a failed selection after an unversioned PUT", async () => {
+  const { storage, files } = await setUp();
+  const create = storage.create.bind(storage);
+  let folder = "";
+  vi.spyOn(storage, "create").mockImplementation(async (base, body, options) => {
+    if (options?.exactUrl?.endsWith(".txt")) {
+      await create(folder, "new work", { name: "letter", contentType: "text/plain" });
+      throw new Error("Selection failed");
+    }
+    const created = await create(base, body, options);
+    if (created.url.endsWith("/list.ttl")) folder = base;
+    return { ...created, etag: null };
+  });
+  const remove = vi.spyOn(storage, "delete");
+  await expect(files.prepare(LIST, contents)).rejects.toThrow("Selection failed");
+  expect(await (await storage.read(`${folder}letter`)).text()).toBe("new work");
+  await expect(storage.head(descriptionOf(folder))).rejects.toMatchObject({ code: "not-found" });
+  expect(remove.mock.calls).toEqual([[descriptionOf(folder), { ifMatch: expect.any(String) }]]);
+});
+
 it("honours the one winner when two devices create the same share", async () => {
   const { storage, files } = await setUp();
   await storage.create(`${root}media/`, null, { kind: "container", name: "shared" });
@@ -763,6 +884,312 @@ it("never clears an unrelated folder that reused the address of an ended share",
   await expect(files.end(old)).rejects.toThrow();
   expect(await (await storage.read(personal.url)).text()).toBe("private");
   await assertSelected(storage, current);
+});
+
+it("keeps the old selection until the empty folder has been closed before sharing again", async () => {
+  const { storage, files, requirePrivate } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  await storage.delete(descriptionOf(folder));
+  requirePrivate.mockImplementation(async (url) => {
+    if (url === folder) throw new Error("Can't close folder");
+  });
+  await expect(files.prepare(LIST, contents)).rejects.toThrow("Can't close folder");
+  expect((await binding(storage, await listDigest(LIST)).read())?.folder).toBe(folder);
+  requirePrivate.mockResolvedValue();
+  const next = await files.prepare(LIST, contents);
+  expect(next).not.toBe(folder);
+  await expect(storage.head(folder)).rejects.toMatchObject({ code: "not-found" });
+  await assertSelected(storage, next);
+});
+
+it("keeps a warning and a retry if an empty folder cannot be closed on refresh", async () => {
+  const { storage, files, requirePrivate } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const device = new SharingStore({
+    storageUrl: root,
+    files: async () => files,
+    audience: async () => "Shared",
+  });
+  const list = { url: LIST, etag: '"now"', data };
+  await device.follow([list], records);
+  expect(device.getSnapshot()[LIST]?.audience).toBe("Shared");
+  await storage.delete(descriptionOf(folder));
+  const remove = storage.delete.bind(storage);
+  vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+    if (url === folder) throw new Error("Can't remove folder");
+    return remove(url, options);
+  });
+  requirePrivate.mockImplementation(async (url) => {
+    if (url === folder) throw new Error("Can't close folder");
+  });
+  await device.follow([list], records);
+  expect(device.getSnapshot()[LIST]).toMatchObject({ folder, state: "stuck" });
+  expect(device.getSnapshot()[LIST]?.closed).not.toBe(true);
+  await expect(storage.head(folder)).resolves.toBeDefined();
+  vi.mocked(storage.delete).mockRestore();
+  requirePrivate.mockResolvedValue();
+  await device.end(LIST);
+  await expect(storage.head(folder)).rejects.toMatchObject({ code: "not-found" });
+  expect(device.getSnapshot()).toEqual({});
+});
+
+it("releases the selection when a later refresh tidies an empty folder", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  await storage.delete(descriptionOf(folder));
+  await files.tidy(folder);
+  await storage.create(parent, null, { kind: "container", exactUrl: folder });
+  const personal = await storage.create(folder, "new work", {
+    name: "letter.txt",
+    contentType: "text/plain",
+  });
+  await expect(files.end(folder)).rejects.toThrow();
+  expect(await (await storage.read(personal.url)).text()).toBe("new work");
+  expect(await binding(storage, await listDigest(LIST)).read()).toBeUndefined();
+});
+
+it("does not free a folder address for reuse while the pod refuses to release its pointer", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const pointer = binding(storage, await listDigest(LIST));
+  const remove = storage.delete.bind(storage);
+  const blocked = vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+    if (url === pointer.url) throw new Error("cannot remove pointer");
+    return remove(url, options);
+  });
+  await expect(files.end(folder)).rejects.toMatchObject({ closed: true });
+  await expect(storage.head(descriptionOf(folder))).rejects.toMatchObject({ code: "not-found" });
+  await expect(storage.head(folder)).resolves.toBeDefined();
+  await files.tidy(folder);
+  await expect(storage.head(folder)).resolves.toBeDefined();
+  blocked.mockRestore();
+  await files.end(folder);
+  await expect(storage.head(folder)).rejects.toMatchObject({ code: "not-found" });
+  expect(await pointer.read()).toBeUndefined();
+});
+
+it("when only the final folder removal fails, a retry checks for new contents before removing it", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const remove = storage.delete.bind(storage);
+  const blocked = vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+    if (url === folder) throw new Error("cannot remove folder");
+    return remove(url, options);
+  });
+  await expect(files.end(folder)).rejects.toMatchObject({ closed: true });
+  blocked.mockRestore();
+  const letter = await storage.create(folder, "keep", {
+    name: "letter.txt",
+    contentType: "text/plain",
+  });
+  await expect(files.end(folder)).rejects.toThrow();
+  expect(await (await storage.read(letter.url)).text()).toBe("keep");
+  await storage.delete(letter.url);
+  await files.end(folder);
+  await expect(storage.head(folder)).rejects.toMatchObject({ code: "not-found" });
+});
+
+it("leaves anything added while the selection was being released", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const pointer = binding(storage, await listDigest(LIST));
+  const remove = storage.delete.bind(storage);
+  const letter = `${folder}letter.txt`;
+  vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+    await remove(url, options);
+    if (url === pointer.url)
+      await storage.create(folder, "new work", { exactUrl: letter, contentType: "text/plain" });
+  });
+  await expect(files.end(folder)).rejects.toMatchObject({ closed: true });
+  await expect(files.end(folder)).rejects.toThrow();
+  expect(await (await storage.read(letter)).text()).toBe("new work");
+});
+
+it("cannot use a finished retirement as authority to delete new files at the former address", async () => {
+  const { storage, files } = await setUp();
+  const old = await files.prepare(LIST, contents);
+  await files.end(old);
+  await storage.create(parent, null, { kind: "container", exactUrl: old });
+  const personal = await storage.create(old, "private", {
+    name: "diary",
+    contentType: "text/plain",
+  });
+  const again = sharedFiles(
+    storage,
+    async () => {},
+    (url) =>
+      storage.delete(url).then(
+        () => {},
+        () => {},
+      ),
+    async () => {},
+    async () => {},
+  );
+  await expect(again.end(old)).rejects.toThrow();
+  expect(await (await storage.read(personal.url)).text()).toBe("private");
+  expect((await again.folders()).size).toBe(0);
+});
+
+it.each([
+  "refused",
+  "acknowledged",
+  "changed",
+  "gone",
+])("keeps the cleanup honest when releasing the pointer is %s", async (when) => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const digest = await listDigest(LIST);
+  const pointer = binding(storage, digest);
+  const other = `${parent}${digest}-${"c".repeat(20)}/`;
+  const remove = storage.delete.bind(storage);
+  vi.spyOn(storage, "delete").mockImplementation(async (url, options) => {
+    if (url === pointer.url) {
+      if (when === "refused") throw new Error("no delete");
+      if (when === "acknowledged") return;
+      if (when === "changed") await pointer.select(other, (await pointer.read())?.etag);
+      if (when === "gone") await remove(url);
+    }
+    return remove(url, options);
+  });
+  if (when === "refused" || when === "acknowledged") {
+    await expect(files.end(folder)).rejects.toMatchObject({ closed: true });
+    expect((await pointer.read())?.retired).toBe(true);
+    vi.mocked(storage.delete).mockRestore();
+    await files.end(folder);
+  } else await files.end(folder);
+  expect((await pointer.read())?.folder).toBe(when === "changed" ? other : undefined);
+});
+
+it("won't open a share dialog when the pod did not store its description", async () => {
+  const { storage, files } = await setUp();
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementation(async (url, body, options) => {
+    if (options?.exactUrl?.endsWith("/list.ttl")) return create(url, "", options);
+    return create(url, body, options);
+  });
+  await expect(files.prepare(LIST, contents)).rejects.toThrow("updated");
+  expect(await binding(storage, await listDigest(LIST)).read()).toBeUndefined();
+});
+
+it("a broken pointer for a different list does not stop a known sharing from ending or block its deletion", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const other = await storage.create(parent, "invalid", {
+    name: `${"a".repeat(32)}.txt`,
+    contentType: "text/plain",
+  });
+  const device = new SharingStore({
+    storageUrl: root,
+    files: async () => files,
+    audience: async () => "Shared",
+  });
+  expect(await device.checkBeforeDelete(LIST)).toBe(true);
+  await device.end(LIST);
+  await expect(storage.head(folder)).rejects.toMatchObject({ code: "not-found" });
+  expect(await device.checkBeforeDelete(LIST)).toBe(false);
+  expect(await (await storage.read(other.url)).text()).toBe("invalid");
+});
+
+it("stops consuming an oversized folder listing before starting any extra deletions", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  let rows = 0;
+  let stopped = false;
+  const remove = vi.spyOn(storage, "delete");
+  vi.spyOn(storage, "listAll").mockImplementationOnce(async function* () {
+    try {
+      while (++rows <= 2000) yield { url: `${folder}copy-${rows}` } as never;
+    } finally {
+      stopped = true;
+    }
+  });
+  await expect(files.end(folder)).rejects.toMatchObject({ closed: true });
+  expect(rows).toBeLessThanOrEqual(1025);
+  expect(stopped).toBe(true);
+  expect(remove.mock.calls).toEqual([[descriptionOf(folder)]]);
+});
+
+it("does not report a removed note as unpublished when the shared write was never applied", async () => {
+  const { storage, files, keep, seen } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const revised = { ...data, items: data.items.slice(1) };
+  await keep(revised);
+  const device = new SharingStore({
+    storageUrl: root,
+    files: async () => files,
+    audience: async () => "Shared",
+  });
+  const list = { url: LIST, etag: '"now"', data: revised };
+  vi.spyOn(storage, "write").mockResolvedValueOnce({} as never);
+  await device.follow([list], records);
+  expect((await seen(folder))?.items[0]?.note).toBe("The sea!");
+  expect(device.getSnapshot()[LIST]?.behind).toBe(true);
+  await device.follow([list], records);
+  expect((await seen(folder))?.items[0]?.note).toBeUndefined();
+  expect(device.getSnapshot()[LIST]?.behind).toBeUndefined();
+});
+
+it("finds an existing live link at startup even when neither pointer nor folder is listed", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const listing = storage.listAll.bind(storage);
+  vi.spyOn(storage, "listAll").mockImplementation(async function* (container, options) {
+    if (container !== parent) yield* listing(container, options);
+  });
+  const device = new SharingStore({
+    storageUrl: root,
+    files: async () => files,
+    audience: async () => "Shared",
+  });
+  await device.follow([{ url: LIST, etag: '"old"', data }], records);
+  expect(device.getSnapshot()[LIST]).toMatchObject({ folder, audience: "Shared" });
+});
+
+it("checks a still-readable description even if the folder itself looks gone", async () => {
+  const { storage, files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  const head = storage.head.bind(storage);
+  vi.spyOn(storage, "listAll").mockImplementation(async function* () {});
+  vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
+    if (url === folder) throw new StorageError("not-found", { url, method: "HEAD" });
+    return head(url, options);
+  });
+  const digest = await listDigest(LIST);
+  expect((await files.folders(digest)).get(digest)).toEqual([folder]);
+  await storage.delete(descriptionOf(folder));
+  expect((await files.folders(digest)).size).toBe(0);
+});
+
+it("rechecks an unfinished closure even after the folder vanishes and ignores broken device records", async () => {
+  const { files } = await setUp();
+  const folder = await files.prepare(LIST, contents);
+  await files.end(folder);
+  let saved = "";
+  vi.stubGlobal("localStorage", {
+    getItem: () => saved,
+    setItem: (_: string, value: string) => {
+      saved = value;
+    },
+  });
+  try {
+    const webId = "https://pod.example/profile#me";
+    const closing = closingHere(webId, root);
+    closing.save(new Set(["damaged", folder]));
+    const device = new SharingStore({
+      webId,
+      storageUrl: root,
+      files: async () => files,
+      audience: async () => undefined,
+    });
+    expect(await device.checkBeforeDelete(LIST)).toBe(true);
+    await device.follow([{ url: LIST, etag: '"1"', data }], records);
+    expect(device.getSnapshot()[LIST]).toMatchObject({ folder, state: "stuck" });
+    await device.end(LIST);
+    expect(closing.load().has(folder)).toBe(false);
+    expect(await device.checkBeforeDelete(LIST)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("bounds cleanup of a folder tree without removing the rest", async () => {

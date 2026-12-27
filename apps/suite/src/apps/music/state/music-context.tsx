@@ -264,7 +264,8 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
   const files = useMemo(
     () =>
       deletedFiles(session, (urls, versions) =>
-        deleteUnused(lastingFetch, session.storageUrl, urls, versions),
+        // Older records have no versions. They cannot authorize deleting today's files.
+        deleteUnused(lastingFetch, session.storageUrl, urls, versions ?? {}),
       ),
     [session, lastingFetch],
   );
@@ -821,15 +822,11 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           ...snapshot,
           playlists: snapshot.playlists.filter((p) => p.id !== playlist.id),
         }),
-        async (snapshot) => {
-          await deletePlaylist(
-            session.fetch,
-            session.storageUrl,
-            snapshot.playlists.find((p) => p.id === playlist.id) ?? playlist,
-            async (data) => {
-              saved = (await trash.save({ kind: "playlist", data })).item;
-            },
-          );
+        async () => {
+          // The menu can stay open through a refresh. Delete only the version it showed.
+          await deletePlaylist(session.fetch, session.storageUrl, playlist, async (data) => {
+            saved = (await trash.save({ kind: "playlist", data })).item;
+          });
         },
         `Deleted “${playlist.name}”`,
         playlist.id,
@@ -872,6 +869,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
             : [...current, saving];
       const entry = (snapshot?: MusicSnapshot) =>
         snapshot?.smart?.playlists.find(({ id }) => id === playlist.id);
+      const shown = entry(state.snapshot);
       return mutate(
         {
           id: playlist.id,
@@ -890,7 +888,9 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
           if (!snapshot.smart) throw new Error("Smart playlists are unavailable");
           await provision(session.fetch, session.storageUrl, session);
           const old = entry(snapshot);
-          if (!saving && old) {
+          if (!saving) {
+            if (!old || JSON.stringify(old) !== JSON.stringify(shown))
+              throw new MusicWriteError(412, snapshot.smart.etag);
             const { item } = await trash.save({ kind: "smart", data: old });
             archived?.(item);
           }
@@ -995,7 +995,7 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
               session.fetch,
               session.storageUrl,
               going,
-              snapshot.library,
+              state.snapshot?.library,
               async (data) => {
                 archived = await trash.save({
                   kind: album && going.size > 1 ? "album" : "songs",

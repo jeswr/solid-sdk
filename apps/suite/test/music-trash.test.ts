@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, expect, it, vi } from "vitest";
-import { deleteUnused, removeTracks } from "../src/apps/music/lib/data/catalog";
+import { deleteUnused, editAlbum, removeTracks } from "../src/apps/music/lib/data/catalog";
 import {
   createDocument,
   loadLibrary,
@@ -15,6 +15,7 @@ import {
   listPlaylists,
   restorePlaylist,
 } from "../src/apps/music/lib/data/playlists";
+import { preferencesStore } from "../src/apps/music/lib/data/preferences";
 import { Album, Store, Track } from "../src/apps/music/lib/model";
 import { type SavedSmartPlaylist, smartStore } from "../src/apps/music/lib/smart/saved";
 import { readItem, type TrashItem, unpack } from "../src/apps/music/state/trash/item";
@@ -149,6 +150,159 @@ it("recovers a song on a fresh visit, with its file, cover, lyrics and repeated 
   await whole(pod);
   await expect(trash(pod.fetch).restore(item)).rejects.toThrow();
   await whole(pod);
+});
+
+it.each([
+  "weak copy PUT",
+  "weak restore PUT",
+  "missing HEAD",
+  "weak HEAD",
+])("checks the actual bytes with a strong GET after a %s", async (condition) => {
+  const pod = await library();
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    const url = urlOf(input);
+    if (url.endsWith(".bin") || [audio, art, lyrics].includes(url)) {
+      if (
+        init?.method === "PUT" &&
+        condition === (url.endsWith(".bin") ? "weak copy PUT" : "weak restore PUT")
+      )
+        reply.headers.set("etag", 'W/"weak"');
+      if (init?.method === "HEAD") {
+        if (condition === "missing HEAD") reply.headers.delete("etag");
+        if (condition === "weak HEAD") reply.headers.set("etag", 'W/"weak"');
+      }
+    }
+    return reply;
+  };
+  const { item, removed, versions } = await take(send);
+  expect(await deleteUnused(pod.fetch, root, removed.files, versions)).toEqual([]);
+  expect(await trash(send).restore(item)).toBe(true);
+  expect(inTrash(pod)).toEqual([]);
+  await whole(pod);
+});
+
+it.each([
+  null,
+  'W/"weak"',
+])("refuses both deletions before touching any document if the playlist version is %s", async (etag) => {
+  const pod = await library();
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (urlOf(input) === listUrl) {
+      if (etag) reply.headers.set("etag", etag);
+      else reply.headers.delete("etag");
+    }
+    return reply;
+  };
+  const shown = await loadLibrary(send, root);
+  const [mix] = listPlaylists(shown);
+  if (!mix) throw new Error("Missing playlist");
+  const protect = vi.fn(async () => {});
+  await expect(removeTracks(send, root, new Set([id]), shown, protect)).rejects.toThrow("ETag");
+  expect(pod.has(trackUrl)).toBe(true);
+  expect(pod.has(albumUrl)).toBe(true);
+  await expect(deletePlaylist(send, root, mix, protect)).rejects.toThrow("ETag");
+  expect(protect).not.toHaveBeenCalled();
+  await whole(pod);
+});
+
+it.each([
+  null,
+  'W/"weak"',
+])("can edit a just created, saved or restored playlist after PUT returned %s", async (etag) => {
+  const pod = await library();
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (init?.method === "PUT") {
+      if (etag) reply.headers.set("etag", etag);
+      else reply.headers.delete("etag");
+    }
+    return reply;
+  };
+  const list = await createPlaylist(send, root, "dance", "Dance", "", [id, id]);
+  const edited = await editPlaylist(send, root, list, { kind: "rename", name: "Night" });
+  const gone = await deletePlaylist(send, root, edited);
+  const back = await restorePlaylist(send, root, gone);
+  expect(await editPlaylist(send, root, back, { kind: "remove", position: 1 })).toMatchObject({
+    name: "Night",
+    tracks: [id],
+  });
+});
+
+it.each([
+  "changed",
+  "failed",
+  "weak",
+])("doesn't borrow an ETag from a %s read after saving a playlist", async (condition) => {
+  const pod = await library();
+  const url = `${music}playlists/dance.ttl`;
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (init?.method === "PUT") {
+      reply.headers.delete("etag");
+      if (condition === "changed") await write(pod, url, "", "text/turtle");
+    } else if (condition === "failed") return status(503);
+    else if (condition === "weak") reply.headers.set("etag", 'W/"weak"');
+    return reply;
+  };
+  const list = await createPlaylist(send, root, "dance", "Dance", "", [id]);
+  expect(list.etag).toBeNull();
+  await expect(editPlaylist(pod.fetch, root, list, { kind: "add", tracks: [id] })).rejects.toThrow(
+    "ETag",
+  );
+  if (condition === "changed") expect(await contents(pod, url)).toBe("");
+});
+
+it("does not add songs to a different kind of resource with the former playlist's ID", async () => {
+  const { pod, item } = await afterUndo();
+  const { saveMusic, loadMusic } = await import("../src/apps/music/lib/model");
+  const doc = await loadMusic(pod.fetch, listUrl);
+  const data = new Store();
+  new Album(`${listUrl}#it`, data).stampType().title = "New album";
+  await saveMusic(pod.fetch, root, listUrl, data, { ifMatch: requireEtag(doc.etag) });
+  const before = await contents(pod, listUrl);
+  expect(await trash(pod.fetch).restore(item)).toBe(true);
+  expect(await contents(pod, listUrl)).toBe(before);
+});
+
+it.each([
+  "old",
+  "new",
+  "weak",
+  "refused",
+])("leaves a replacement picture alone during cover cleanup (%s)", async (condition) => {
+  const pod = await library();
+  const current = await loadLibrary(pod.fetch, root);
+  const record = current.albums[0];
+  if (!record) throw new Error("Missing album");
+  let created = "";
+  const which = () => (condition === "new" ? created : art);
+  const send: Http = async (input, init) => {
+    const url = urlOf(input);
+    if (url === art && init?.method === "HEAD") {
+      if (condition === "refused") throw new TypeError("No connection");
+      if (condition === "weak") return new Response(null, { headers: { ETag: 'W/"weak"' } });
+    }
+    if (init?.method === "PUT") {
+      if (url.endsWith(".jpg")) created = url;
+      if (url === albumUrl) {
+        await write(pod, which(), "newer picture", "image/jpeg");
+        if (condition === "new") return status(503);
+      }
+    }
+    return pod.fetch(input, init);
+  };
+  const { title, artist, year } = record;
+  const change = editAlbum(send, root, current, record.id, {
+    title,
+    artist,
+    year,
+    cover: new Blob(["replacement"], { type: "image/jpeg" }),
+  });
+  if (condition === "new") await expect(change).rejects.toMatchObject({ status: 503 });
+  else expect(await change).toBe(record.id);
+  expect(await contents(pod, which())).toBe("newer picture");
 });
 
 it("only deletes an original whose version is in Trash, and never replaces someone else's bytes on restore", async () => {
@@ -503,6 +657,68 @@ it("leaves a playlist and its songs untouched if preparing its copy fails", asyn
   await whole(pod);
 });
 
+it.each([
+  null,
+  'W/"weak"',
+])("saves artwork preferences and saves, deletes and restores a smart playlist with PUT version %s", async (etag) => {
+  const pod = await library();
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (init?.method === "PUT") {
+      if (etag) reply.headers.set("etag", etag);
+      else reply.headers.delete("etag");
+    }
+    return reply;
+  };
+  const lists = smartStore(send, root);
+  const saved = await lists.save(await lists.load(), [smart]);
+  const { item } = await trash(send).save({ kind: "smart", data: smart });
+  await lists.save(saved, []);
+  expect(await trash(send).restore(item)).toBe(true);
+  expect(await lists.load()).toMatchObject({ playlists: [smart] });
+  const prefs = preferencesStore(send, root);
+  const now = await prefs.save(await prefs.load(), { artwork: "none" });
+  const next = await prefs.save(now, { artwork: "hot-link" });
+  expect(await prefs.load()).toEqual(next);
+});
+
+it.each([
+  "replaced",
+  "refused",
+  "unversioned",
+])("does not use the version of a %s smart playlist after an unversioned write", async (condition) => {
+  const pod = await library();
+  const send: Http = async (input, init) => {
+    if (init?.method === "PUT") {
+      const reply = await pod.fetch(input, init);
+      reply.headers.delete("etag");
+      if (condition === "replaced") await write(pod, smartUrl, JSON.stringify({ playlists: [] }));
+      return reply;
+    }
+    if (condition === "refused") return status(403);
+    const reply = await pod.fetch(input, init);
+    if (condition === "unversioned") reply.headers.set("etag", 'W/"weak"');
+    return reply;
+  };
+  const lists = smartStore(send, root);
+  const save = lists.save({ playlists: [], etag: null }, [smart]);
+  if (condition === "unversioned") await expect(save).rejects.toThrow("ETag");
+  else await expect(save).rejects.toMatchObject({ status: condition === "refused" ? 403 : 412 });
+  expect((await smartStore(pod.fetch, root).load()).playlists).toEqual(
+    condition === "replaced" ? [] : [smart],
+  );
+});
+
+it("rejects an oversized smart playlist before overwriting a readable file", async () => {
+  const pod = await library();
+  const store = smartStore(pod.fetch, root);
+  const current = await store.save(await store.load(), [smart]);
+  await expect(store.save(current, [{ ...smart, name: "é".repeat(132_000) }])).rejects.toThrow(
+    "too large",
+  );
+  expect(await store.load()).toEqual(current);
+});
+
 it("can restore a saved rule and never replace one saved meanwhile", async () => {
   const pod = await library();
   const { item } = await trash(pod.fetch).save({ kind: "smart", data: smart });
@@ -734,6 +950,54 @@ it("checks for unapplied deletes at each step of a purge and can retry it", asyn
     expect(await trash(attempt.fetch).list(true)).toEqual({ items: [], incomplete: false });
     expect(inTrash(attempt)).toEqual([]);
   }
+});
+
+it.each([
+  "blank",
+  "named",
+  "changed",
+])("keeps a shared list entry through Trash and a lost restore response (%s)", async (kind) => {
+  const { DataFactory, Playlist, MusicNode, loadMusic, saveMusic } = await import(
+    "../src/apps/music/lib/model"
+  );
+  const { SetFrom, TermAs, TermFrom } = await import("@rdfjs/wrapper");
+  const { S, TYPE } = await import("../src/apps/music/lib/model/vocab");
+  const pod = await library();
+  const url = `${music}playlists/shared.ttl`;
+  const dataset = new Store();
+  const entry = new MusicNode(kind === "blank" ? DataFactory.blankNode() : `${url}#entry`, dataset);
+  entry.writeIri(TYPE, `${S}ListItem`);
+  entry.writeIri(`${S}item`, id);
+  entry.writeString(`${S}position`, "1");
+  for (const name of ["A", "B"]) {
+    const list = new Playlist(`${url}#${name}`, dataset).stampType();
+    list.title = name;
+    SetFrom.subjectPredicate(list, `${S}itemListElement`, TermAs.is, TermFrom.instance).add(entry);
+  }
+  await createDocument(pod.fetch, root, url, dataset);
+  const named = listPlaylists(await loadLibrary(pod.fetch, root)).find((p) => p.name === "A");
+  if (!named) throw new Error("Missing playlist");
+  const deleted = await deletePlaylist(pod.fetch, root, named);
+  const { item } = await trash(pod.fetch).save({ kind: "playlist", data: deleted });
+  const before = await loadMusic(pod.fetch, url);
+  expect(new Playlist(`${url}#B`, before.dataset).tracks).toEqual([id]);
+  if (kind === "changed") {
+    new MusicNode(entry.value, before.dataset).writeIri(`${S}item`, drive);
+    await saveMusic(pod.fetch, root, url, before.dataset, { ifMatch: requireEtag(before.etag) });
+    await expect(trash(pod.fetch).restore(item)).rejects.toMatchObject({ status: 412 });
+    expect(pod.has(copyName(item))).toBe(true);
+    return;
+  }
+  const lost: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (urlOf(input) === url && init?.method === "PUT") throw new TypeError("Reply lost");
+    return reply;
+  };
+  await expect(trash(lost).restore(item)).rejects.toThrow();
+  expect(await trash(pod.fetch).restore(item)).toBe(true);
+  const after = await loadMusic(pod.fetch, url);
+  for (const name of ["A", "B"])
+    expect(new Playlist(`${url}#${name}`, after.dataset).tracks).toEqual([id]);
 });
 
 it("does not merge a playlist entry with another resource at the same address", async () => {

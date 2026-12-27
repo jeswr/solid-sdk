@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
+import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import type {
   MediaEntry,
   MediaKind,
@@ -9,6 +11,16 @@ import type {
 } from "@jeswr/solid-media-log";
 import { isPublicHttpsUrl } from "@jeswr/suite-sdk/shared";
 import { viewList } from "../lists";
+
+/** The reader intentionally ignores unrelated subjects and private fields.
+ * Before claiming, changing or granting access to a copy, check all of it.
+ * The shared-list writer uses stable named nodes. */
+export async function matchesDescription(url: string, body: string, dataset: DatasetCore) {
+  const expected = await parseRdf(body, "text/turtle", { baseIRI: url });
+  return (
+    dataset.size === expected.size && [...expected].every((statement) => dataset.has(statement))
+  );
+}
 
 /**
  * A picture that anyone can load: at a public address outside the owner's own server, and without

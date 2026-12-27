@@ -2,6 +2,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { isomorphic } from "rdf-isomorphic";
+import { isStrongEtag } from "@/lib/strong-etag";
 import {
   DataFactory,
   loadMusic,
@@ -10,6 +11,7 @@ import {
   Playlist,
   Store,
   saveMusic,
+  type WriteCondition,
 } from "../model";
 import { S } from "../model/vocab";
 import { deletionConfirmed, documentUrl, type Library, musicRoot, requireEtag } from "./library";
@@ -20,6 +22,26 @@ export interface MusicPlaylist {
   description: string;
   tracks: string[];
   etag: string | null;
+}
+
+/** A successful PUT may omit a usable version. Accept one from a read only
+ * when the complete saved document, including the other lists, is ours. */
+async function savePlaylist(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  url: string,
+  dataset: Store,
+  condition: WriteCondition,
+): Promise<string | null> {
+  const tag = await saveMusic(fetch, storage, url, dataset, condition);
+  if (isStrongEtag(tag)) return tag;
+  try {
+    const saved = await loadMusic(createPodScopedFetch(storage, { fetch, maxRedirects: 0 }), url);
+    if (isStrongEtag(saved.etag) && isomorphic([...saved.dataset], [...dataset])) return saved.etag;
+  } catch {
+    // The write completed. Leave subsequent changes conditional on a refresh.
+  }
+  return null;
 }
 export function listPlaylists(library: Library): MusicPlaylist[] {
   return library.models.playlists
@@ -46,7 +68,7 @@ export async function createPlaylist(
   p.title = name.trim();
   p.writeString(`${S}description`, description.trim());
   if (tracks.length) p.setTracks(tracks);
-  const etag = await saveMusic(fetch, storage, url, dataset, { ifNoneMatch: "*" });
+  const etag = await savePlaylist(fetch, storage, url, dataset, { ifNoneMatch: "*" });
   return { id: p.value, name: p.title, description: description.trim(), tracks: p.tracks, etag };
 }
 export type PlaylistEdit =
@@ -78,16 +100,16 @@ export async function editPlaylist(
   edit: PlaylistEdit,
 ): Promise<MusicPlaylist> {
   const url = documentUrl(storage, current.id);
-  const doc = await loadMusic(createPodScopedFetch(storage, { fetch }), url);
+  const ifMatch = requireEtag(current.etag);
+  const doc = await loadMusic(createPodScopedFetch(storage, { fetch, maxRedirects: 0 }), url);
+  if (doc.etag !== ifMatch) throw new MusicWriteError(412, doc.etag);
   const p = new Playlist(current.id, doc.dataset);
   if (edit.kind === "rename") {
     if (edit.name !== undefined) p.title = edit.name.trim();
     if (edit.description !== undefined) p.writeString(`${S}description`, edit.description.trim());
   } else if (edit.kind === "move") p.reorder(edit.from, edit.to);
   else p.setTracks(editedTracks(p.tracks, edit));
-  const etag = await saveMusic(fetch, storage, url, doc.dataset, {
-    ifMatch: requireEtag(current.etag),
-  });
+  const etag = await savePlaylist(fetch, storage, url, doc.dataset, { ifMatch });
   return {
     id: current.id,
     name: p.title,
@@ -104,6 +126,7 @@ export interface DeletedPlaylist {
 /** Collect exactly what this playlist owns, including metadata on its entries. */
 function detachPlaylist(id: string, dataset: Store) {
   const statements = new Store([...dataset]);
+  const shared = new Store();
   const entries = new Playlist(id, dataset).objects(`${S}itemListElement`);
   dataset.removeQuads(dataset.getQuads(DataFactory.namedNode(id), null, null, null));
   for (const entry of entries) {
@@ -112,13 +135,16 @@ function detachPlaylist(id: string, dataset: Store) {
       entry.termType === "NamedNode"
         ? DataFactory.namedNode(entry.value)
         : DataFactory.blankNode(entry.value);
-    if (
-      new MusicNode(term, dataset).types.has(`${S}ListItem`) &&
-      dataset.getQuads(null, null, term, null).length === 0
-    )
-      dataset.removeQuads(dataset.getQuads(term, null, null, null));
+    if (!new MusicNode(term, dataset).types.has(`${S}ListItem`)) continue;
+    const details = dataset.getQuads(term, null, null, null);
+    // A shared blank entry loses its identity across documents. Keep its
+    // contents in the copy as well as in the other list. Named entries
+    // need their original contents to check for reassignment on restore.
+    if (dataset.countQuads(null, null, term, null)) shared.addQuads(details);
+    else dataset.removeQuads(details);
   }
   statements.removeQuads([...dataset]);
+  statements.addQuads([...shared]);
   return statements;
 }
 export async function deletePlaylist(
@@ -128,19 +154,20 @@ export async function deletePlaylist(
   protect?: (deleted: DeletedPlaylist) => Promise<void>,
 ): Promise<DeletedPlaylist> {
   const url = documentUrl(storage, current.id);
+  const ifMatch = requireEtag(current.etag);
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
   const doc = await loadMusic(scoped, url);
+  if (doc.etag !== ifMatch) throw new MusicWriteError(412, doc.etag);
   const statements = detachPlaylist(current.id, doc.dataset);
   const deleted = { playlist: current, statements };
-  if (doc.etag !== current.etag) throw new MusicWriteError(412, doc.etag);
   await protect?.(deleted);
   if (doc.dataset.size) {
-    await saveMusic(fetch, storage, url, doc.dataset, { ifMatch: requireEtag(current.etag) });
+    await saveMusic(fetch, storage, url, doc.dataset, { ifMatch });
     return deleted;
   }
   const response = await scoped(url, {
     method: "DELETE",
-    headers: { "If-Match": requireEtag(current.etag) },
+    headers: { "If-Match": ifMatch },
   });
   if (!deletionConfirmed(response.status))
     throw new MusicWriteError(response.status, response.headers.get("etag"));
@@ -169,11 +196,14 @@ export async function restorePlaylist(
   }
   // A named entry may have been reassigned while the playlist was away.
   if (doc)
-    for (const subject of statements.getSubjects(null, null, null))
-      if (subject.termType === "NamedNode" && doc.dataset.countQuads(subject, null, null, null))
+    for (const subject of statements.getSubjects(null, null, null)) {
+      if (subject.termType !== "NamedNode") continue;
+      const there = doc.dataset.getQuads(subject, null, null, null);
+      if (there.length && !isomorphic(there, statements.getQuads(subject, null, null, null)))
         throw new MusicWriteError(412, doc.etag);
+    }
   const dataset = new Store([...(doc?.dataset ?? []), ...statements]);
-  const etag = await saveMusic(
+  const etag = await savePlaylist(
     fetch,
     storage,
     url,

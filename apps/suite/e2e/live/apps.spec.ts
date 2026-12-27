@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
@@ -151,16 +152,46 @@ test("Notes shows the same pins, colours and order in the person's other browser
     await expect(card(page, title)).toHaveAttribute("aria-busy", "false");
   }
   await expect(list(page).getByRole("heading")).toHaveText(["Leek", "Parsnip", "Radish"]);
+  // A touch screen offers the controls in the open note. On a computer
+  // exercise the same actions directly from the card.
+  const controls = async (on: Page, name: string) => {
+    const item = card(on, name);
+    if (PHONE) {
+      await item.locator(".notes-card-body").click();
+      return on.getByRole("dialog", { name: "Edit note", exact: true });
+    }
+    await item.hover();
+    return item;
+  };
+  const close = async (on: Page) => {
+    if (!PHONE) return;
+    const editor = on.getByRole("dialog", { name: "Edit note", exact: true });
+    await editor.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(editor).toBeHidden();
+  };
   const paint = async (on: Page, name: string, colour: string) => {
-    await card(on, name).hover();
-    await card(on, name).getByRole("button", { name: "Note colour", exact: true }).click();
+    const actions = await controls(on, name);
+    await actions.getByRole("button", { name: "Note colour", exact: true }).click();
     await on.getByTitle(colour, { exact: true }).click();
     await on.keyboard.press("Escape");
+    await close(on);
     await expect(card(on, name)).toHaveAttribute("data-note-colour", colour.toLowerCase());
   };
   const pin = async (on: Page, name: string) => {
-    await card(on, name).hover();
-    await card(on, name).getByRole("button", { name: "Pin note", exact: true }).click();
+    const actions = await controls(on, name);
+    await actions.getByRole("button", { name: "Pin note", exact: true }).click();
+    await expect(actions.getByRole("button", { name: "Unpin note", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await close(on);
+  };
+  const pinned = async (on: Page, name: string) => {
+    const actions = await controls(on, name);
+    const unpin = actions.getByRole("button", { name: "Unpin note", exact: true });
+    await expect(unpin).toBeAttached();
+    await expect(unpin).toHaveAttribute("aria-pressed", "true");
+    await close(on);
   };
   await pin(page, "Radish");
   await paint(page, "Parsnip", "Teal");
@@ -176,9 +207,7 @@ test("Notes shows the same pins, colours and order in the person's other browser
   await other.goto("/notes");
   await expect(list(other).getByRole("heading")).toHaveText(["Radish", "Parsnip", "Leek"]);
   await expect(card(other, "Parsnip")).toHaveAttribute("data-note-colour", "teal");
-  await expect(
-    card(other, "Radish").getByRole("button", { name: "Unpin note", exact: true }),
-  ).toBeAttached();
+  await pinned(other, "Radish");
 
   // Both browsers change something before either looks again; neither loses its change.
   await paint(other, "Leek", "Pink");
@@ -188,9 +217,7 @@ test("Notes shows the same pins, colours and order in the person's other browser
   for (const on of [page, other]) {
     await reload(on);
     await expect(card(on, "Leek")).toHaveAttribute("data-note-colour", "pink");
-    await expect(
-      card(on, "Parsnip").getByRole("button", { name: "Unpin note", exact: true }),
-    ).toBeAttached();
+    await pinned(on, "Parsnip");
   }
   await context.close();
 });
@@ -250,7 +277,11 @@ test("Notes sends a note queued offline to the storage it was written for, and n
 
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await page.goto("/notes");
-  await button(page, "More").click();
+  await sidebar(page);
+  await page
+    .getByRole("navigation", { name: "Notes folders" })
+    .getByRole("button", { name: "More", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
   const note = (value: object) =>

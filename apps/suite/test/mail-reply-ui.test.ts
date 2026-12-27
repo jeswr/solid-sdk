@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
@@ -7,7 +8,7 @@ import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import { MailError } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { decodeRef, encodeRef } from "../src/lib/refs";
-import { act, click, h, key, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   params: new URLSearchParams(),
@@ -47,7 +48,6 @@ import {
 } from "../src/apps/mail/components/recipient-field";
 import { ReplyActions, replyHref } from "../src/apps/mail/components/reply-actions";
 
-// AUTHORED-BY Codex GPT-6
 const root = "https://reply-ui.demo.pod/";
 const MBOX = [
   "From sender@example.org Thu Jan 01 00:00:00 2026",
@@ -65,6 +65,7 @@ const MBOX = [
   "",
 ].join("\n");
 let client: MailClient;
+let reconnect: () => MailClient;
 let first: string;
 let thread: string;
 async function settle() {
@@ -74,7 +75,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.params = new URLSearchParams();
   const pod = createDemoPod({ root });
-  client = new MailClient(pod.fetch, root, `${root}profile/card#me`, "demo");
+  reconnect = () => new MailClient(pod.fetch, root, `${root}profile/card#me`, "demo");
+  client = reconnect();
   async function* chunks() {
     yield new TextEncoder().encode(MBOX);
   }
@@ -158,6 +160,34 @@ it("prefills a reply all, saves it in the message's account and joins the conver
   expect(save.mock.calls[0]?.[1]).not.toHaveProperty("inReplyTo");
   expect(await client.draft(iri)).toMatchObject({ inReplyTo: first, text: "Me, Thursday." });
   await edit.unmount();
+});
+
+it("keeps what was typed above a folded quotation across a renewed connection", async () => {
+  mocks.params.set("reply", encodeRef(first));
+  const match = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+  const view = await mount(h(ComposePage));
+  try {
+    await settle();
+    expect(field(view.host, "Message").value).not.toContain("Who waters");
+    await type(field(view.host, "Message"), "I will water them.");
+    await type(field(view.host, "To"), "alex@example.org");
+    client = reconnect();
+    await view.render(h(ComposePage));
+    await settle();
+    expect(field(view.host, "Message").value).toBe("I will water them.");
+    expect(field(view.host, "To").value).toBe("alex@example.org");
+    await click(button(view.host, "Save draft"));
+    await settle();
+    const target = mocks.router.replace.mock.calls[0]?.[0] as string;
+    const iri = decodeRef(decodeURIComponent(target.split("draft=")[1] as string));
+    const saved = await client.draft(iri);
+    expect(saved.text).toContain("I will water them.");
+    expect(saved.text.split("> Who waters on Thursday?")).toHaveLength(2);
+    expect(saved.to).toEqual(["alex@example.org"]);
+  } finally {
+    match.mockRestore();
+    await view.unmount();
+  }
 });
 
 it("forwards without recipients and shows a plain message for a missing or bad reply link", async () => {
@@ -297,6 +327,60 @@ it("carries the original message's files onto a forward when the draft is first 
     "The original message's file is attached when you save this draft.",
   );
   await single.unmount();
+});
+
+it("keeps later typing separate when the first autosave of a forward meets another edit", async () => {
+  const initial = await client.saveDraft("personal", {
+    to: ["bob@example.org"],
+    cc: [],
+    subject: "Plans",
+    text: "See attached.",
+  });
+  const source = await client.attachToDraft(
+    initial,
+    new File(["a"], "plan.txt", { type: "text/plain" }),
+  );
+  const copying = deferred<void>();
+  const resume = deferred<void>();
+  let moved = "";
+  vi.spyOn(client, "carryAttachments").mockImplementationOnce(async (draft) => {
+    moved = draft.iri;
+    await client.saveDraft(
+      "personal",
+      {
+        to: ["bob@example.org"],
+        cc: [],
+        subject: "Other subject",
+        text: "Edited elsewhere",
+      },
+      draft,
+    );
+    copying.resolve();
+    await resume.promise;
+    return { draft, carried: 0, skipped: 1, conflict: true };
+  });
+  mocks.params = new URLSearchParams({ reply: encodeRef(source.iri), mode: "forward" });
+  const view = await mount(h(ComposePage));
+  await settle();
+  try {
+    await type(field(view.host, "Message"), "In progress");
+    await act(async () => copying.promise);
+    await type(field(view.host, "Message"), "My final line");
+    await act(async () => resume.resolve());
+    await settle();
+    expect(field(view.host, "Message").value).toBe("My final line");
+    expect(view.host.textContent).toContain("Save as a new draft");
+    await click(button(view.host, "Save as a new draft"));
+    await settle();
+    const href = mocks.router.replace.mock.calls.at(-1)?.[0] as string;
+    const iri = decodeRef(new URLSearchParams(href.split("?")[1]).get("draft") as string);
+    expect(iri).not.toBe(moved);
+    expect((await client.draft(iri)).text).toBe("My final line");
+    expect((await client.draft(iri)).attachments.map((file) => file.name)).toEqual(["plan.txt"]);
+    expect((await client.draft(moved)).text).toBe("Edited elsewhere");
+  } finally {
+    await view.unmount();
+  }
 });
 
 it("suggests people from recent mail and completes the typed address by keyboard", async () => {

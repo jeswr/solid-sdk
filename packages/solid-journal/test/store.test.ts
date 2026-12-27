@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 
 import type { TypeIndex } from "@jeswr/pod-type-index";
@@ -492,6 +493,43 @@ it("uses a fresh reservation read but discards follow-up validators on save resu
   expect(await store.read(saved.url)).toMatchObject({ text: "Edited" });
 });
 
+it("saves against the fresh strong version of an empty reservation with a weak PUT ETag", async () => {
+  const { storage, store } = fixture();
+  await store.initialize();
+  const { create } = storage;
+  vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => ({
+    ...(await create(...args)),
+    etag: 'W/"weak"',
+  }));
+  const write = vi.spyOn(storage, "write");
+  const saved = await store.save(data);
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    saved.url,
+    expect.any(String),
+    expect.objectContaining({ ifMatch: expect.stringMatching(/^".+"$/) }),
+  );
+  expect(await store.read(saved.url)).toEqual(saved);
+});
+
+it("never uses a weak read for the reservation, an edit or a deletion", async () => {
+  const { storage, store } = fixture();
+  await store.initialize();
+  const original = await store.save(data);
+  const weak = { ...original, etag: 'W/"weak"' };
+  const { read } = storage;
+  vi.spyOn(storage, "read").mockImplementationOnce(async (...args) => ({
+    ...(await read(...args)),
+    etag: weak.etag,
+  }));
+  const write = vi.spyOn(storage, "write");
+  const remove = vi.spyOn(storage, "delete");
+  await expect(store.save(data)).rejects.toMatchObject({ code: "precondition-failed" });
+  await expect(store.save(data, weak)).rejects.toThrow("Reload");
+  await expect(store.remove(weak)).rejects.toThrow("Reload");
+  expect(write).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});
+
 it("preserves a reservation when its fresh read fails with a transport error", async () => {
   const { storage, store } = fixture();
   await store.initialize();
@@ -526,12 +564,13 @@ it("refuses an untyped attachment even if cancelling its unread body fails", asy
   expect(blob).not.toHaveBeenCalled();
 });
 // sst-6ih2 (C-7): a new photo is confirmed private after the write, and removed if it is not.
-async function unconfirmed(tagged: boolean) {
+async function unconfirmed(tagged: boolean | "weak") {
   const { storage, store } = fixture();
   await store.initialize();
   const create = storage.create.bind(storage);
   vi.spyOn(storage, "create").mockImplementationOnce(async (...args) => {
     const made = await create(...args);
+    if (tagged === "weak") return { ...made, etag: 'W/"weak"' };
     return tagged ? made : { ...made, etag: null, etagSource: "follow-up" };
   });
   const failure = new JournalPrivacyError("shared");
@@ -559,6 +598,43 @@ it.each([
   );
   expect(await left()).toHaveLength(0);
 });
+it.each([
+  "different bytes",
+  "different type",
+  "changed since HEAD",
+  "read refused",
+  "weak",
+])("leaves the picture and warns if photo cleanup is unsafe (%s)", async (step) => {
+  const { storage, attach, failure, left } = await unconfirmed(step === "weak" ? "weak" : false);
+  const { head, read } = storage;
+  const remove = vi.spyOn(storage, "delete");
+  vi.spyOn(storage, "head").mockImplementationOnce(async (url, options) => {
+    const original = await head(url, options);
+    if (!original.etag) throw new Error("Missing test version");
+    if (step === "different bytes" || step === "different type")
+      await storage.write(url, step === "different bytes" ? "other" : "photo", {
+        contentType: step === "different type" ? "image/jpeg" : "image/png",
+        ifMatch: original.etag,
+      });
+    const result = await head(url, options);
+    if (step === "changed since HEAD")
+      await storage.write(url, "photo", { contentType: "image/png", ifMatch: original.etag });
+    return result;
+  });
+  if (step === "read refused")
+    vi.spyOn(storage, "read").mockRejectedValueOnce(new Error("refused"));
+  await expect(attach()).rejects.toMatchObject({
+    cause: failure,
+    url: expect.stringMatching(/\.png$/),
+  });
+  expect(remove).not.toHaveBeenCalled();
+  const [photo] = await left();
+  if (!photo) throw new Error("Missing photo");
+  const existing = await read(photo.url);
+  expect(existing.contentType).toBe(step === "different type" ? "image/jpeg" : "image/png");
+  expect(await existing.text()).toBe(step === "different bytes" ? "other" : "photo");
+});
+
 it("keeps the privacy failure when the photo is gone already", async () => {
   const { storage, attach, failure } = await unconfirmed(true);
   vi.spyOn(storage, "delete").mockRejectedValueOnce(

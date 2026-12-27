@@ -39,6 +39,7 @@ const RETRY_AFTER = 2000;
 export function useNotesOfflineChanges(options: {
   webId: string;
   storageUrl: string;
+  active: () => boolean;
   held: () => Promise<ReadonlySet<string>>;
   /** Whether a note is in the storage that is open. Changes to others wait for theirs. */
   here: (url: string) => boolean;
@@ -53,6 +54,13 @@ export function useNotesOfflineChanges(options: {
   const storage = useMemo(changeStorage, []);
   const latest = useRef(options);
   latest.current = options;
+  const active = useCallback(
+    () =>
+      latest.current.webId === webId &&
+      latest.current.storageUrl === storageUrl &&
+      latest.current.active(),
+    [webId, storageUrl],
+  );
   const [all, setAll] = useState<QueuedNoteChange[]>(() =>
     storage ? listNoteChanges(storage, webId) : [],
   );
@@ -76,17 +84,12 @@ export function useNotesOfflineChanges(options: {
   const [sending, setSending] = useState(false);
   const drain = useCallback(
     async (retryFailed = false) => {
-      if (!storage || draining.current) return;
+      if (!storage || draining.current || !active()) return;
       draining.current = true;
       setSending(true);
       // A drain outliving its account stops before its next write.
       const sameAccount = () => {
-        if (
-          latest.current.webId !== webId ||
-          latest.current.storageUrl !== storageUrl ||
-          !latest.current.ready
-        )
-          throw new AccountChangedError();
+        if (!active() || !latest.current.ready) throw new AccountChangedError();
       };
       try {
         const run = async () => {
@@ -96,13 +99,21 @@ export function useNotesOfflineChanges(options: {
           )
             return;
           const held = await latest.current.held();
+          if (!active()) return;
           const result = await drainNoteChanges({
             storage,
             webId,
             here: (url) => !held.has(url) && latest.current.here(url),
-            read: (url) => {
+            read: async (url) => {
               sameAccount();
-              return latest.current.read(url);
+              // Parsing can finish after sign-out, including a missing or
+              // changed note that would otherwise drop the pending action.
+              const note = await latest.current.read(url).catch((error: unknown) => {
+                sameAccount();
+                throw error;
+              });
+              sameAccount();
+              return note;
             },
             apply: (note, change) => {
               sameAccount();
@@ -113,6 +124,7 @@ export function useNotesOfflineChanges(options: {
               return latest.current.apply(note, change, progress);
             },
             unreachable: (error) =>
+              !active() ||
               error instanceof AccountChangedError ||
               isNetworkFailure(error) ||
               (error instanceof NoteMoveUncertainError &&
@@ -120,6 +132,7 @@ export function useNotesOfflineChanges(options: {
                 error.cause.errors.some(isNetworkFailure)),
             retryFailed,
           });
+          if (!active()) return;
           if (result.applied)
             toast.success(
               result.applied === 1
@@ -140,13 +153,16 @@ export function useNotesOfflineChanges(options: {
             lock ? run() : undefined,
           );
         else await run();
+      } catch {
+        if (active())
+          toast.error("Couldn't send your changes. Check what's waiting and try again.");
       } finally {
         draining.current = false;
         setSending(false);
         reload();
       }
     },
-    [storage, webId, storageUrl, reload],
+    [storage, webId, active, reload],
   );
   useEffect(() => {
     if (ready) void drain();
@@ -154,7 +170,8 @@ export function useNotesOfflineChanges(options: {
 
   // The first request after a lost connection can still fail, and nothing else starts a drain
   // until the connection is lost again. Changes that failed for good wait for the person.
-  const waiting = ready && !sending && changes.some((entry) => entry.error === undefined);
+  const waiting =
+    ready && active() && !sending && changes.some((entry) => entry.error === undefined);
   const tries = useRef(0);
   useEffect(() => {
     if (!waiting) return;
@@ -189,14 +206,41 @@ export function useNotesOfflineChanges(options: {
     }
   };
 
-  const discard = (entry: QueuedNoteChange) => {
-    if (!storage || draining.current) return;
-    removeNoteChange(storage, entry);
+  const discard = async (entry: QueuedNoteChange) => {
+    if (!storage || draining.current || !active()) return;
+    const remove = () => {
+      const current = listNoteChanges(storage, webId).find(({ id }) => id === entry.id);
+      return (
+        active() &&
+        JSON.stringify(current) === JSON.stringify(entry) &&
+        removeNoteChange(storage, entry)
+      );
+    };
+    // A second tab can send this change, or add to it while the sheet is open.
+    let removed = false;
+    try {
+      const locks = globalThis.navigator?.locks;
+      removed = locks
+        ? await locks.request(
+            `${CHANGE_LOCK}\u0000${webId}`,
+            { ifAvailable: true },
+            (lock) => !!lock && remove(),
+          )
+        : remove();
+    } catch {
+      // A refused lock leaves the change in place.
+    }
+    if (!active()) return;
     reload();
+    if (!removed) {
+      toast.error("Couldn't discard this change. Check what is still waiting and try again.");
+      return;
+    }
     toast.success("Change discarded", {
       action: {
         label: "Undo",
         onClick: () => {
+          if (!active()) return;
           try {
             restoreNoteChange(storage, entry);
           } catch {

@@ -475,6 +475,140 @@ it("keeps an existing rating and review when a completion CSV omits them", async
     finished: "2026-11-09",
   });
 });
+it("does not overwrite a review, private note or rating changed since the import preview", async () => {
+  const { repo, store } = await ready();
+  const newest = {
+    ...original,
+    etag: '"other"',
+    data: { ...entry, rating: 4, review: "My new review", privateNote: "Keep this" },
+  };
+  vi.mocked(repo.load).mockResolvedValueOnce({ records: [newest], incomplete: false });
+  const job = await store.importEntries([
+    {
+      ...entry,
+      status: "finished",
+      finished: "2026-01-01",
+      rating: 2,
+      review: "From the CSV",
+      privateNote: "Old",
+    },
+  ]);
+  expect(vi.mocked(repo.save).mock.lastCall?.[0]).toMatchObject({
+    ...newest.data,
+    status: "finished",
+    finished: "2026-01-01",
+  });
+  expect(job).toMatchObject({ imported: 1, keptDetails: 1 });
+});
+
+it.each([
+  "edit",
+  "delete",
+  "unrelated",
+])("does not lend another writer's version to a queued %s during the import scan", async (action) => {
+  const { repo, store } = await ready();
+  const read = deferred<MediaListing>();
+  vi.mocked(repo.load).mockReturnValueOnce(read.promise);
+  const importing = store.importEntries([{ ...entry, status: "finished", finished: "2026-01-01" }]);
+  await tick();
+  const change =
+    action === "delete"
+      ? store.remove(original)
+      : store.change(
+          original.id,
+          action === "edit" ? { review: "Typing here" } : { creator: "A writer" },
+        );
+  const settled = Promise.allSettled([change]);
+  const fresh = {
+    ...original,
+    etag: '"other"',
+    data: { ...entry, review: "From another device" },
+  };
+  vi.mocked(repo.load).mockResolvedValue({ records: [fresh], incomplete: false });
+  read.resolve({ records: [fresh], incomplete: false });
+  expect(await importing).toMatchObject({ imported: 1, failed: 0 });
+  const [result] = await settled;
+  expect(repo.remove).not.toHaveBeenCalled();
+  expect(repo.save).toHaveBeenCalledTimes(action === "unrelated" ? 2 : 1);
+  expect(result.status).toBe(action === "unrelated" ? "fulfilled" : "rejected");
+  expect(store.getSnapshot().records[0]?.data).toMatchObject({
+    review: "From another device",
+    ...(action === "unrelated" ? { creator: "A writer" } : {}),
+  });
+});
+
+it("protects an imported item with no address of its own during a scan and on Undo", async () => {
+  const { repo, store } = await ready();
+  const projected = { ...original, id: "https://pod.example/history#1", url: null };
+  vi.mocked(repo.load).mockResolvedValueOnce({ records: [projected], incomplete: false });
+  await store.load();
+  const newer = { ...projected, data: { ...entry, review: "A newer review" } };
+  vi.mocked(repo.load).mockResolvedValue({ records: [newer], incomplete: false });
+  const importing = store.importEntries([{ ...entry, status: "finished", finished: "2026-01-01" }]);
+  const write = store.change(projected.id, { review: "My review" });
+  const rejected = expect(write).rejects.toMatchObject({ code: "precondition-failed" });
+  expect(await importing).toMatchObject({ imported: 1 });
+  await rejected;
+  await expect(
+    store.change(projected.id, { review: undefined }, { review: "My review" }),
+  ).rejects.toMatchObject({ code: "precondition-failed" });
+  expect(repo.save).toHaveBeenCalledOnce();
+});
+
+it("queues typing and deletion of a new item until the batch has given it a version", async () => {
+  const { repo, store } = await ready();
+  const write = deferred<MediaRecord>();
+  vi.mocked(repo.save).mockReturnValueOnce(write.promise);
+  const newData = { ...entry, title: "Other" };
+  const job = store.importEntries([newData]);
+  await tick();
+  const added = store.getSnapshot().records.find(({ data }) => data.title === "Other");
+  if (!added) throw new Error("Expected pending import");
+  const edit = store.change(added.id, { review: "What I typed" });
+  const removed = store.remove(added);
+  const settled = Promise.allSettled([edit, removed]);
+  await tick();
+  const before = vi.mocked(repo.remove).mock.calls.length;
+  const url = "https://pod.example/media/imported";
+  write.resolve({ url, id: url, etag: '"import"', data: newData });
+  expect(await job).toMatchObject({ imported: 1 });
+  expect((await settled).map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+  expect(before).toBe(0);
+  expect(vi.mocked(repo.save).mock.lastCall?.[1]).toMatchObject({ url, etag: '"import"' });
+  expect(repo.remove).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      url,
+      etag: '"next"',
+      data: expect.objectContaining({ review: "What I typed" }),
+    }),
+  );
+  expect(store.getSnapshot().records).toEqual([original]);
+});
+
+it("counts only confirmed work in a complete scan, excluding a deleted copy and a failing optimistic save", async () => {
+  const { repo, store } = await ready();
+  const read = deferred<MediaListing>();
+  vi.mocked(repo.load).mockReturnValueOnce(read.promise);
+  const added = { ...entry, title: "Brand new" };
+  const importing = store.importEntries([entry, added]);
+  await tick();
+  const write = deferred<MediaRecord>();
+  const saved = vi
+    .mocked(repo.save)
+    .mockImplementation(async (data, _existing, options) =>
+      options?.importEntry
+        ? { ...original, data, url: `${original.url}-${data.title}` }
+        : write.promise,
+    );
+  const optimistic = store.save(added);
+  const failed = optimistic.catch(() => {});
+  read.resolve({ records: [], incomplete: false });
+  const job = await importing;
+  write.reject(new Error("not saved"));
+  await failed;
+  expect(job).toMatchObject({ imported: 2, skipped: 0 });
+  expect(saved.mock.calls.filter(([, , opts]) => opts?.importEntry)).toHaveLength(2);
+});
 // Netflix doesn't say whether a series was seen to its end.
 it.each([
   "want",
@@ -623,6 +757,14 @@ it("reports an invalid row while importing the rest of the batch", async () => {
     failed: 1,
   });
   expect(repo.save).toHaveBeenCalledExactlyOnceWith(valid, undefined, { importEntry: valid });
+});
+it("retains the projected identifier of an existing log without a local URL", async () => {
+  const { repo, store } = await ready();
+  const data = { ...entry, title: "Already there" };
+  const projected = { id: "connector#item", data, url: null, etag: null, alreadyImported: true };
+  vi.mocked(repo.save).mockResolvedValueOnce(projected);
+  expect(await store.importEntries([data])).toMatchObject({ skipped: 1, imported: 0 });
+  expect(store.getSnapshot().records).toContainEqual(projected);
 });
 
 it("does not count a rejected, cancelled duplicate scan as an import failure", async () => {
@@ -892,6 +1034,22 @@ describe("one import of the shelf and its lists", () => {
     expect(lists.getSnapshot().lists.map(({ data }) => data.title)).toEqual(["SATURDAY", "Monday"]);
     expect(lists.getSnapshot().lists[1]?.data.items[0]?.item).toBe(`${original.url}#work`);
     expect(create).toHaveBeenCalledTimes(2);
+  });
+  it("links lists to the actual work in the complete scan when its old shelf entry has changed title", async () => {
+    const { repo, store, lists, run } = importing();
+    await store.load();
+    const actual = {
+      ...original,
+      id: "https://pod.example/media/actual",
+      url: "https://pod.example/media/actual",
+    };
+    vi.mocked(repo.load).mockResolvedValueOnce({
+      records: [{ ...original, data: { ...entry, title: "Private diary" } }, actual],
+      lists: [first],
+      incomplete: false,
+    });
+    expect(await run()).toMatchObject({ lists: { added: 2, skipped: 1 } });
+    expect(lists.getSnapshot().lists[1]?.data.items[0]?.item).toBe(`${actual.url}#work`);
   });
   it.each([
     {},

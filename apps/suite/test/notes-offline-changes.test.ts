@@ -161,6 +161,11 @@ it("removes and restores entries, and never throws when removal fails", () => {
     throw new Error("blocked");
   });
   expect(() => removeNoteChange(localStorage, entry)).not.toThrow();
+  removeItem.mockImplementationOnce(() => {
+    throw new Error("blocked");
+  });
+  expect(() => queue({ type: "unarchive" })).toThrow("Couldn't cancel");
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([entry]);
   removeItem.mockRestore();
 });
 
@@ -1133,6 +1138,8 @@ it.each([
   "gone",
   "quota",
   "unversioned",
+  "weak",
+  "discard while confirming",
 ])("never authorizes deleting the original if the copy cannot be confirmed (%s)", async (failure) => {
   const entry = queue({ type: "archive" });
   const target = note({
@@ -1142,9 +1149,15 @@ it.each([
   });
   const remove = vi.fn();
   const put = vi.fn();
-  const read = vi.fn(async (url: string) =>
-    url === URL1 ? note() : failure === "gone" ? undefined : { ...target, etag: null },
-  );
+  const read = vi.fn(async (url: string) => {
+    if (url === URL1) return note();
+    if (failure === "gone") return undefined;
+    if (failure === "discard while confirming") {
+      removeNoteChange(localStorage, entry);
+      return target;
+    }
+    return { ...target, etag: failure === "weak" ? 'W/"weak"' : null };
+  });
   const result = await drainNoteChanges({
     storage: localStorage,
     webId: WEBID,
@@ -1169,6 +1182,50 @@ it.each([
   expect(result.applied).toBe(0);
   if (failure === "discard" || failure === "quota") expect(put).not.toHaveBeenCalled();
   if (failure === "outside") expect(read).not.toHaveBeenCalledWith(target.url);
-  if (failure === "discard") expect(listNoteChanges(localStorage, WEBID)).toHaveLength(0);
+  if (failure === "discard" || failure === "discard while confirming")
+    expect(listNoteChanges(localStorage, WEBID)).toHaveLength(0);
   else expect(listNoteChanges(localStorage, WEBID)[0]?.error).toBeDefined();
+});
+
+it("never deletes a new edit using yesterday's interrupted copy as proof", async () => {
+  queue({ type: "archive" });
+  const copy = note({
+    url: "https://pod.example/notes/archive/one.ttl",
+    location: "archived",
+    etag: '"archived"',
+  });
+  const options = {
+    storage: localStorage,
+    webId: WEBID,
+    here: () => true,
+    apply: vi.fn(),
+    unreachable,
+  };
+  // The copy landed, but its reply never reached us.
+  await drainNoteChanges({
+    ...options,
+    read: async () => note(),
+    move: async (_source, _change, progress) => {
+      progress.prepare(copy);
+      return lost();
+    },
+  });
+  const remove = vi.fn();
+  const result = await drainNoteChanges({
+    ...options,
+    read: async (url) => {
+      if (url !== URL1) return copy;
+      // The provider flushes the text draft before returning this read.
+      rebaseNoteChanges(localStorage, WEBID, URL1, '"v1"', '"v2"');
+      return note({ body: "New words", etag: '"v2"' });
+    },
+    move: async (source, _change, progress) => {
+      const target = await progress.verify();
+      remove(source.url, source.etag);
+      return target;
+    },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(result.applied).toBe(0);
+  expect(listNoteChanges(localStorage, WEBID)[0]?.error).toBeDefined();
 });

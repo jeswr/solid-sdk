@@ -26,6 +26,13 @@ async function same(entry: JournalEntry, next: EntryData) {
   return (await serializeEntry(entry.url, entry)) === (await serializeEntry(entry.url, next));
 }
 
+async function samePhoto(saved: Blob, expected: Blob) {
+  if (saved.size !== expected.size || saved.type !== expected.type) return false;
+  const bytes = new Uint8Array(await saved.arrayBuffer());
+  const original = new Uint8Array(await expected.arrayBuffer());
+  return bytes.every((byte, i) => byte === original[i]);
+}
+
 // A prefix declaration leaves the model's empty reservation an empty graph.
 // The independent nonce contains no entry data. If the pod rewrites the
 // document and loses the marker, a retry cannot claim it.
@@ -99,7 +106,7 @@ function writer(
     readRdf: (target, opts) => client.readRdf(target, { ...opts, signal }),
     head: (target, opts) => client.head(target, { ...opts, signal }),
     // Only the Journal store's conditional cleanup of a just-uploaded photo.
-    delete: (target, opts) => {
+    async delete(target, opts) {
       if (target !== url || !strongVersion(opts?.ifMatch) || target.endsWith(".ttl"))
         throw conflict(target);
       return client.delete(target, { ...opts, signal });
@@ -135,14 +142,17 @@ export async function reviewJournal(
   owner: Owner,
   url: string,
   body: Uint8Array | null,
-  client: StorageClient,
+  client: StorageClient | null,
   fetch: typeof globalThis.fetch,
   demo: boolean,
   signal: AbortSignal,
 ): Promise<EditVersions> {
   const { entry } = decodeEntry(owner, url, body);
-  const store = writer(client, url, owner.webId, fetch, demo, signal);
-  const current = await store.read(url).catch(() => undefined);
+  const current = client
+    ? await writer(client, url, owner.webId, fetch, demo, signal)
+        .read(url)
+        .catch(() => undefined)
+    : undefined;
   return {
     mine: describe(entry),
     theirs: current && describe(current),
@@ -237,10 +247,7 @@ export function journalReplay(
           return true;
         } catch (error) {
           if (!collision(error)) throw error;
-          const saved = await upload.photo(target);
-          if (saved.size !== photo.bytes.length || saved.type !== photo.blob.type) return false;
-          const bytes = new Uint8Array(await saved.arrayBuffer());
-          return bytes.every((byte, i) => byte === photo.bytes[i]);
+          return samePhoto(await upload.photo(target), photo.blob);
         }
       };
       if (await keep(photo.url)) continue;

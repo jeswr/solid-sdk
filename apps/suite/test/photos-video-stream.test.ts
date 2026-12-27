@@ -388,6 +388,19 @@ it("tries a part again after the connection or the server failed for a moment", 
   vi.restoreAllMocks();
 });
 
+it.each([
+  undefined,
+  'W/"1"',
+])("accepts a complete file in one answer even with validator %s", async (etag) => {
+  const headers = new Headers({ "content-type": "video/mp4", "content-range": "bytes 0-3/4" });
+  if (etag) headers.set("etag", etag);
+  const read = vi.fn(async () => new Response("four", { status: 206, headers }));
+  const result = await openVideo(read, CLIP, new AbortController().signal);
+  expect(result).toBeInstanceOf(Blob);
+  expect(await (result as Blob).text()).toBe("four");
+  expect(read).toHaveBeenCalledOnce();
+});
+
 it("gives a short video whole, from one request where the server allows that", async () => {
   const headers = { "content-type": "video/mp4", "content-range": "bytes 0-3/4", etag: '"1"' };
   const read = vi.fn(async () => new Response("four", { status: 206, headers }));

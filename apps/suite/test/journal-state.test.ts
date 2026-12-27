@@ -138,6 +138,63 @@ it("re-resolves a missing validator on each non-conflict Retry and permits Disca
 it.each([
   "save",
   "delete",
+])("does not use a newer writer's version for a queued %s after a PUT without an ETag", async (action) => {
+  const { controller, store, server } = fixture();
+  const first = { ...original, text: "First edit", etag: null };
+  vi.mocked(store.save).mockResolvedValueOnce(first);
+  const remote = { ...first, text: "Written on the laptop", etag: '"laptop"' };
+  server.set(original.url, remote);
+  controller.save(first, original);
+  if (action === "save") controller.save({ ...data, text: "Second edit" }, original);
+  else controller.remove(original);
+  await controller.settled();
+  expect(server.get(original.url)).toEqual(remote);
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(store.save).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().failed).toMatchObject([
+    { conflict: true, data: action === "save" ? { text: "Second edit" } : null },
+  ]);
+});
+
+it("resolves a weak PUT version only against the same journal entry", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"a"' };
+  controller.save({ ...data, text: "Mine" }, weak);
+  await controller.settled();
+  expect(store.save).toHaveBeenCalledWith(expect.objectContaining({ text: "Mine" }), original);
+  const current = { ...weak, text: "Changed elsewhere" };
+  server.set(original.url, current);
+  controller.remove(weak);
+  await controller.settled();
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().failed).toMatchObject([{ conflict: true }]);
+});
+
+it("will not send a weak version with a journal edit or an explicit overwrite", async () => {
+  const { controller, store, server } = fixture();
+  const weak = { ...original, etag: 'W/"only"' };
+  server.set(original.url, weak);
+  controller.save({ ...data, text: "More words" }, weak);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  const failed = controller.getSnapshot().failed[0];
+  expect(failed?.data?.text).toBe("More words");
+  controller.retryFailed();
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+  server.set(original.url, { ...weak, text: "Other words" });
+  controller.retryFailed();
+  await controller.settled();
+  const conflict = controller.getSnapshot().failed[0];
+  expect(conflict?.conflict).toBe(true);
+  controller.overwriteFailed(conflict?.id ?? -1);
+  await controller.settled();
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it.each([
+  "save",
+  "delete",
 ] as const)("handles a queued %s when the initial draft save fails", async (action) => {
   const { store, controller } = fixture();
   vi.mocked(store.save).mockRejectedValueOnce(new Error("offline"));

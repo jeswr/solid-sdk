@@ -65,6 +65,7 @@ import {
   mailAttachments,
   privateMailIndex,
 } from "../model/client-support";
+import { cappedBlob } from "../model/draft-files";
 import { type QuotedText, QuoteError, splitQuotedText } from "../quotes";
 import { asksForPutAway, evaluateQuery, excerpt, parseQuery, wantedWords } from "../search";
 import { isMissing } from "./errors";
@@ -84,30 +85,6 @@ import type {
   ThreadView,
 } from "./types";
 
-/**
- * A response body of at most `limit` bytes, or undefined when it is larger. A declared length
- * over the limit is refused before any of the body is read; otherwise reading stops at the limit.
- */
-async function cappedBlob(response: Response, limit: number): Promise<Blob | undefined> {
-  const body = response.body;
-  if (!body) return new Blob([]);
-  if (Number(response.headers.get("content-length")) > limit) {
-    await body.cancel();
-    return undefined;
-  }
-  const reader = body.getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-    size += chunk.value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(chunk.value);
-  }
-  return new Blob(chunks);
-}
 function address(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, ""));
 }
@@ -550,12 +527,12 @@ export class MailClient {
         response.status,
       );
   };
-  async discardDraft(draft: SavedDraft): Promise<void> {
-    await discardDraft(this.store, this.rootOf(draft.iri), draft, this.remove);
+  async discardDraft(draft: SavedDraft) {
+    return discardDraft(this.store, this.rootOf(draft.iri), draft, this.remove);
   }
   /** Discards a draft whose first save failed part of the way. */
-  async discardCreation(account: string, creation: DraftCreation): Promise<void> {
-    await discardCreation(this.store, this.root(account), creation, this.remove);
+  async discardCreation(account: string, creation: DraftCreation) {
+    return discardCreation(this.store, this.root(account), creation, this.remove);
   }
   /** Attaches a file to a saved draft; returns the draft's new validator. */
   async attachToDraft(draft: SavedDraft, file: File): Promise<SavedDraft> {

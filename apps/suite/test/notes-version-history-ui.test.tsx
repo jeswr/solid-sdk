@@ -311,6 +311,85 @@ it("keeps a conflict for later when the pod cannot supply the other version", as
   expect(registry.kept(stored.url)).toBe(true);
 });
 
+it.each([
+  "copy",
+  "failed copy",
+  "discard",
+  "read-only",
+])("offers a way out when the other version can't be replaced (%s)", async (action) => {
+  const registry = getPendingDrafts(webId);
+  const draft = { title: "My version", body: "<p>My text</p>", labels: ["home"] };
+  const locked = action === "read-only";
+  const source = { ...stored, etag: null, readOnly: locked };
+  registry.restore({ note: source, draft, status: locked ? "read-only" : "conflict" });
+  const create = vi.fn();
+  mock.context.create = create;
+  if (action === "failed copy") create.mockRejectedValue(new Error("Storage full"));
+  vi.spyOn(store, "read").mockResolvedValue(source);
+  render(<NoteDialog note={source} />);
+  if (action === "discard") {
+    fireEvent.click(await screen.findByRole("button", { name: "Discard my changes" }));
+    fireEvent.click(button("Cancel"));
+    expect(registry.get(stored.url)?.draft).toEqual(draft);
+    fireEvent.click(button("Discard my changes"));
+    fireEvent.click(button("Discard local changes"));
+    expect(create).not.toHaveBeenCalled();
+  } else {
+    fireEvent.click(await screen.findByRole("button", { name: "Save as a new note" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(draft, false, "default"));
+  }
+  expect(save).not.toHaveBeenCalled();
+  if (action === "failed copy") {
+    expect(registry.get(stored.url)?.draft).toEqual(draft);
+    expect(mock.context.closeNote).not.toHaveBeenCalled();
+  } else {
+    await waitFor(() => expect(mock.context.closeNote).toHaveBeenCalledOnce());
+    expect(registry.get(stored.url)).toBeUndefined();
+    expect(mock.context.commit).not.toHaveBeenCalledWith(source, undefined);
+  }
+});
+
+it.each([
+  "copy",
+  "discard",
+  "load",
+])("does not close or lose local words during a failed cleanup or a newer edit (%s)", async (action) => {
+  const registry = getPendingDrafts(webId);
+  const draft = { title: "My version", body: "<p>My text</p>", labels: ["home"] };
+  const source = action === "discard" ? { ...stored, readOnly: true } : stored;
+  const entry = { note: source, draft, status: "conflict" as const };
+  registry.restore(entry);
+  const later = { ...draft, title: "My next line" };
+  const create = vi.fn(async () => {
+    registry.restore({ ...entry, draft: later });
+  });
+  mock.context.create = create;
+  if (action === "copy") vi.spyOn(store, "read").mockResolvedValue({ ...stored, etag: null });
+  render(<NoteDialog note={source} />);
+  if (action === "discard") {
+    fireEvent.click(await screen.findByRole("button", { name: "Discard my changes" }));
+    const spy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("Device refused the removal");
+    });
+    await act(async () => fireEvent.click(button("Discard local changes")));
+    spy.mockRestore();
+  } else if (action === "load") {
+    await screen.findByText("Current title");
+    vi.spyOn(store, "read").mockImplementationOnce(async () => {
+      registry.restore({ ...entry, draft: later });
+      return stored;
+    });
+    await act(async () => fireEvent.click(button("Load latest")));
+  } else {
+    const copy = await screen.findByRole("button", { name: "Save as a new note" });
+    await act(async () => fireEvent.click(copy));
+    expect(create).toHaveBeenCalledWith(draft, false, "default");
+  }
+  expect(registry.get(stored.url)?.draft).toEqual(action === "discard" ? draft : later);
+  expect(mock.context.closeNote).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("aborts before restore when flushing the pending draft conflicts", async () => {
   render(<NoteDialog note={stored} />);
   fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "Local edits" } });

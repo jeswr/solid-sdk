@@ -60,7 +60,14 @@ import {
   rebaseDraft,
   visibleBookmarks,
 } from "../lib/library";
-import { dropUnsent, holdUnsent, unsentKey } from "../lib/unsent-links";
+import {
+  cancelUnsent,
+  dropUnsent,
+  holdUnsent,
+  releaseUnsent,
+  stillSending,
+  unsentKey,
+} from "../lib/unsent-links";
 import {
   type BookmarkLayout,
   type LibraryFilters,
@@ -120,6 +127,7 @@ export function Library() {
   const announcementTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(announcementTimer.current), []);
   const linkInput = useRef<HTMLInputElement>(null);
+  const recoverLink = useRef<((item: BookmarkItem) => void) | null>(null);
   const list = useRef<HTMLUListElement>(null);
   /** Where j and k carry on from once the row that had focus has left the list. */
   const cursor = useRef(-1);
@@ -214,17 +222,37 @@ export function Library() {
     const toastId = crypto.randomUUID();
     // One still being saved must not be saved again by the next page.
     const key = session.status === "ready" ? unsentKey(session.session) : "";
-    const unsent = ids.flatMap((id) => dropUnsent(key, id) ?? []);
-    const restore = store.remove(ids, () => toast.dismiss(toastId), undoHovered);
+    const unsent = cancelUnsent(key, ids);
+    if (!unsent) {
+      toast.error("Couldn't delete the pending links on this device. Try again.");
+      return;
+    }
+    let available = true;
+    const restore = store.remove(
+      ids,
+      () => {
+        available = false;
+        toast.dismiss(toastId);
+      },
+      undoHovered,
+    );
     const undo = () => {
+      // A toast can still receive a click while it is disappearing.
+      if (!available) return;
+      available = false;
       for (const item of unsent) holdUnsent(key, item);
       restore();
-      // Its save may have ended before Undo. One that failed is not in the list, and stays held.
+      // A deleted link's save may have ended before Undo. Its words then need
+      // to go back to the quick box, unless it was deleted a second time.
       if (unsent.length)
         void store.settled().then(() => {
           const listed = store.getSnapshot().items;
-          for (const { id } of unsent)
-            if (listed.some((item) => item.id === id)) dropUnsent(key, id);
+          for (const item of unsent) {
+            if (!stillSending(item.id)) continue;
+            if (listed.some(({ id }) => item.id === id)) dropUnsent(key, item.id);
+            else if (recoverLink.current) recoverLink.current(item);
+            else releaseUnsent(item.id);
+          }
         });
     };
     stopSelecting();
@@ -532,6 +560,7 @@ export function Library() {
         </header>
         <QuickAdd
           input={linkInput}
+          recover={recoverLink}
           onEdit={edit}
           onShow={(item) =>
             filter({

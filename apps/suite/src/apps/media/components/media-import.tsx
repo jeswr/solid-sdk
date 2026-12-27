@@ -111,6 +111,8 @@ export function MediaImportDialog({
   records,
   lists,
   offline,
+  busy = false,
+  partial = false,
   onClose,
   onImport,
 }: {
@@ -118,6 +120,8 @@ export function MediaImportDialog({
   /** The person's own, or undefined when they aren't known, and so can't be added to. */
   lists: readonly MediaList[] | undefined;
   offline: boolean;
+  busy?: boolean;
+  partial?: boolean;
   onClose: () => void;
   /** `own` names the entries that come from Media's own export. */
   onImport: (
@@ -163,13 +167,12 @@ export function MediaImportDialog({
   );
   const entries = skipping ? fresh.filter((entry) => !earlier.has(entry)) : fresh;
   /** Series from Netflix whose end is a guess, as they were last watched a while ago. */
-  const ended = entries.filter(isGuessedEnding).length;
+  const guessed = (entry: MediaEntry) => !result?.own?.has(entry) && isGuessedEnding(entry);
+  const ended = entries.filter(guessed).length;
   const importing = finishing
     ? entries
     : entries.map((entry) =>
-        isGuessedEnding(entry)
-          ? { ...entry, status: "in-progress" as const, finished: undefined }
-          : entry,
+        guessed(entry) ? { ...entry, status: "in-progress" as const, finished: undefined } : entry,
       );
   const adding = useMemo(
     () => (lists && result ? newLists(result.lists, lists) : []),
@@ -206,9 +209,12 @@ export function MediaImportDialog({
             accept=".csv,text/csv,.zip,application/zip"
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
+              // Choosing the same file after a failed read should try again.
+              event.target.value = "";
               const token = ++sequence.current;
               setResult(null);
               setSkipping(true);
+              setFinishing(true);
               setError("");
               setReading(files.length > 0);
               if (!files.length) return;
@@ -353,12 +359,18 @@ export function MediaImportDialog({
             )}
           </div>
         )}
-        {offline && (
-          <p role="status">You're offline. Reconnect to import; the preview stays open.</p>
+        {busy ? (
+          <p role="status">
+            Another import is running. You can import these files when it finishes.
+          </p>
+        ) : (
+          offline && (
+            <p role="status">You're offline. Reconnect to import. The preview stays open.</p>
+          )
         )}
         <div className="media-dialog-actions">
           <Button
-            disabled={reading || !(entries.length || adding.length) || offline}
+            disabled={reading || !(entries.length || adding.length) || offline || busy}
             onClick={() => onImport(importing, already, result?.own, adding)}
           >
             Import{" "}
@@ -377,7 +389,9 @@ export function MediaImportDialog({
           <p>
             <strong>Export</strong>
             <span className="media-small">
-              Everything on your shelf in one CSV file, which this page can also read back.
+              {partial
+                ? "Some items couldn’t be read. This export includes only the items shown on your shelf."
+                : "Export the items on your shelf as a CSV file."}
               {own.length > 0 &&
                 " Your lists have a separate file that keeps their order and notes. Choose both files together to bring them back."}
               {records.some(({ data }) => data.privateNote) &&

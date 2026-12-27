@@ -3,6 +3,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DEFAULT_FORMAT } from "@jeswr/solid-docs/vocab";
 import { z } from "zod";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { NoteConflictError, NoteMoveBlockedError } from "../model/errors";
 import { NOTE_REVISION_BYTES, NOTE_REVISION_LIMIT, type Note } from "../model/note";
 import { digest, noteDigest } from "../model/note-digest";
@@ -185,7 +186,8 @@ export function queueNoteChange(
     : coalesceNoteChanges([...(existing?.changes ?? []), ...added]);
   if (changes.length > MAX_QUEUED_CHANGES) throw new TooManyQueuedChangesError();
   if (!changes.length) {
-    if (existing) removeNoteChange(storage, existing);
+    if (existing && !removeNoteChange(storage, existing))
+      throw new Error("Couldn't cancel the earlier change.");
     return undefined;
   }
   const entry: QueuedNoteChange = existing
@@ -224,11 +226,13 @@ export function restoreNoteChange(storage: QueueStorage, entry: QueuedNoteChange
   write(storage, entry);
 }
 
-export function removeNoteChange(storage: QueueStorage, entry: QueuedNoteChange): void {
+export function removeNoteChange(storage: QueueStorage, entry: QueuedNoteChange): boolean {
   try {
     storage.removeItem(keyOf(entry.webId, entry.id));
+    return true;
   } catch {
     /* The version check skips it on the next try. */
+    return false;
   }
 }
 
@@ -486,7 +490,7 @@ export async function drainNoteChanges(options: {
   const readCopy = async (destination: { url: string; digest: string }) => {
     if (!options.here(destination.url)) throw new Error("The destination is unavailable");
     const copy = await read(destination.url);
-    if (copy && (copy.etag === null || noteDigest(copy) !== destination.digest))
+    if (copy && (!isStrongEtag(copy.etag) || noteDigest(copy) !== destination.digest))
       throw new Error("The copy changed. Check both notes before continuing.");
     return copy;
   };
@@ -502,8 +506,12 @@ export async function drainNoteChanges(options: {
     if (note?.etag !== current.entry.etag) {
       // An edit saved from this device meanwhile may have moved the entry onto this version.
       const rebased = stored(current.entry.id);
-      if (note && rebased?.etag === note.etag) current.entry = { ...rebased, error: undefined };
-      else {
+      if (note && rebased?.etag === note.etag) {
+        current.entry = { ...rebased, error: undefined };
+        // A draft saved during read() rebased the queue, but the older
+        // destination still lacks those words. It can't replace this source.
+        if (copy) throw new Error("The source changed after the copy was made.");
+      } else {
         if (note) {
           if (
             sent?.expected === undefined ||
@@ -566,6 +574,10 @@ export async function drainNoteChanges(options: {
             const target = current.entry.sent?.destination;
             const verified = target && (await readCopy(target));
             if (!verified) throw new Error("Could not confirm the copy");
+            // A second tab can discard or rebase the change during that read.
+            const waiting = readEntry(storage, current.entry);
+            if (waiting?.etag !== current.entry.etag || !same(waiting.sent?.destination, target))
+              throw new Error("The move is no longer waiting on this version.");
             return verified;
           },
         });

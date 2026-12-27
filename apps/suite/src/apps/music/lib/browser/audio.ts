@@ -5,8 +5,14 @@
 
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { BlobTypeError, mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
-import { canStream, openVideo, type VideoStream } from "@/apps/photos/lib/browser/video-stream";
-import { alive, readBlob } from "../whole-file";
+import {
+  canStream,
+  isWebKitPlayer,
+  openVideo,
+  VIDEO_START_MS,
+  type VideoStream,
+} from "@/apps/photos/lib/browser/video-stream";
+import { alive, RecordingTooLarge, readBlob } from "../whole-file";
 
 export interface AudioStatus {
   elapsed: number;
@@ -35,6 +41,7 @@ export type AudioEngine = ReturnType<typeof createAudioEngine>;
 const RETRY_MS = [1_000, 3_000, 8_000, 20_000];
 const UNREACHABLE = "Couldn't load this file from your pod. Check your connection and retry.";
 const DENIED = "You don’t have access to this recording.";
+const SIGN_IN = "Sign in again to play this recording.";
 const BUSY = new Set([408, 425, 429, 502, 503, 504]);
 class AnswerError extends Error {
   constructor(readonly status: number) {
@@ -123,6 +130,7 @@ export function createAudioEngine(
   let resumedAt = 0;
   let lead = LEAD_MS;
   let starting: ReturnType<typeof setTimeout> | undefined;
+  let cancelStart: (() => void) | undefined;
   /** The file that is expected next, fetched while this one plays. */
   let ahead: Ahead | undefined;
   /** A next file that could not be fetched. It is asked for again when its turn comes. */
@@ -190,12 +198,37 @@ export function createAudioEngine(
     spare.currentTime = 0;
   };
   const play = async () => {
+    cancelStart?.();
     wanted = true;
     publish();
     if (!objectUrl) return;
     const request = generation;
     try {
-      await audio.play();
+      const pending = audio.play();
+      if (!stream || !current || audio.readyState >= HAVE_CURRENT_DATA) {
+        await pending;
+        return;
+      }
+      // WebKit can stop after its initial two-byte probe without firing an
+      // error or settling play(). A paused or replaced song must stay stopped.
+      const opening = stream;
+      const url = current;
+      const stalled = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(true), isWebKitPlayer() ? VIDEO_START_MS : 45_000);
+        cancelStart = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+      });
+      const cancel = cancelStart;
+      try {
+        if ((await Promise.race([pending, stalled])) && request === generation && wanted) {
+          await takeUp(url, opening, true);
+        }
+      } finally {
+        cancel?.();
+        if (cancelStart === cancel) cancelStart = undefined;
+      }
     } catch {
       if (request !== generation || !wanted) return;
       error = "Playback couldn't start. Press Play to try again.";
@@ -204,6 +237,7 @@ export function createAudioEngine(
     }
   };
   const pause = () => {
+    cancelStart?.();
     wanted = false;
     holdBack();
     sample(true);
@@ -278,6 +312,7 @@ export function createAudioEngine(
     [
       "playing",
       () => {
+        cancelStart?.();
         if (!stream) return;
         loading = false;
         publish();
@@ -319,14 +354,29 @@ export function createAudioEngine(
         const opened = await alive(openVideo(read, url, until, "audio"), until);
         if (opened instanceof Blob) return opened;
         if (opened instanceof Response) response = opened;
-        else if (opened && opened.size >= LONG_BYTES) return opened;
-        else probe.abort();
+        else if (opened && opened.size >= LONG_BYTES) {
+          opened.onRefusal(() => {
+            if (stream === opened && current) void takeUp(current, opened);
+            else if (ahead?.file === opened) uncue(ahead);
+          });
+          return opened;
+        } else probe.abort();
       } catch (cause) {
         probe.abort();
         throw cause;
       }
     }
-    response ??= await alive(read(url, { signal }), signal);
+    if (!response) {
+      signal.throwIfAborted();
+      const attempt = new AbortController();
+      const until = AbortSignal.any([signal, attempt.signal]);
+      try {
+        response = await alive(read(url, { signal: until }), until);
+      } catch (cause) {
+        attempt.abort();
+        throw cause;
+      }
+    }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       throw new AnswerError(response.status);
@@ -404,6 +454,7 @@ export function createAudioEngine(
     return true;
   };
   const release = () => {
+    cancelStart?.();
     controller?.abort();
     forget(objectUrl);
     objectUrl = undefined;
@@ -411,13 +462,25 @@ export function createAudioEngine(
     empty(audio);
   };
   /** Goes on with a long recording that broke off: part by part again, or else with the whole file. */
-  async function takeUp(url: string, broken: VideoStream): Promise<void> {
+  async function takeUp(url: string, broken: VideoStream, stalled = false): Promise<void> {
     holdBack();
     const request = ++generation;
     const at = audio.currentTime || startAt;
+    const refusal = broken.refusal();
+    if (refusal) {
+      release();
+      startAt = at;
+      arrived = undefined;
+      loading = false;
+      reconnecting = false;
+      wanted = false;
+      error = refusal === "reauth" ? SIGN_IN : DENIED;
+      publish();
+      return;
+    }
     const wait = RETRY_MS[breaks];
     // Without its length the player never understood it, so asking for parts again won't help.
-    const lost = broken.broken() && audio.duration > 0;
+    const lost = !stalled && broken.broken() && audio.duration > 0;
     breaks += 1;
     release();
     controller = new AbortController();
@@ -460,6 +523,9 @@ export function createAudioEngine(
         const sound =
           ready ?? (await (mine && !attempt ? mine.arriving : download(url, signal, part, long)));
         if (request !== generation) return;
+        // This can be a recording fetched ahead whose next part was refused.
+        const refusal = isStream(sound) && sound.refusal();
+        if (refusal) throw new AnswerError(refusal === "reauth" ? 401 : 403);
         if (!(mine && takeOver(mine, sound))) {
           if (mine) uncue(mine);
           show(sound);
@@ -492,9 +558,13 @@ export function createAudioEngine(
         error =
           cause instanceof BlobTypeError
             ? "This isn't an audio file. Try another file."
-            : cause instanceof AnswerError && [401, 403].includes(cause.status)
-              ? DENIED
-              : UNREACHABLE;
+            : cause instanceof AnswerError && cause.status === 401
+              ? SIGN_IN
+              : cause instanceof AnswerError && cause.status === 403
+                ? DENIED
+                : cause instanceof RecordingTooLarge
+                  ? cause.message
+                  : UNREACHABLE;
         publish();
         return;
       }
@@ -515,6 +585,7 @@ export function createAudioEngine(
         .finally(() => URL.revokeObjectURL(silence));
     },
     async load(url: string, { at = 0, paused = false, long = false }: LoadOptions = {}) {
+      cancelStart?.();
       const request = ++generation;
       listened = 0;
       previous = 0;

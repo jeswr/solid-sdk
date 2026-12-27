@@ -1,9 +1,12 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import {
+  cancelUnsent,
   dropUnsent,
   holdUnsent,
+  releaseUnsent,
   unsentKey,
   unsentLinks,
 } from "../src/apps/bookmarks/lib/unsent-links";
@@ -43,6 +46,15 @@ it("gives back what an earlier page left, of this storage only", () => {
   expect(unsentLinks(other)).toEqual([]);
 });
 
+it("confirms a held copy and releases it for the next page after a refusal", () => {
+  const item = link("refused");
+  expect(holdUnsent(key, item)).toBe(true);
+  releaseUnsent(item.id);
+  expect(unsentLinks(key)).toEqual([item]);
+  expect(unsentLinks(other)).toEqual([]);
+  expect(dropUnsent(key, item.id)).toEqual(item);
+});
+
 it.each([
   "not json",
   "{}",
@@ -57,6 +69,48 @@ it("goes on saving when the browser refuses to store", () => {
     throw new DOMException("full", "QuotaExceededError");
   });
   expect(() => holdUnsent(key, link("full"))).not.toThrow();
+  expect(holdUnsent(key, link("full"))).toBe(false);
   refuse.mockRestore();
   expect(unsentLinks(key)).toEqual([]);
+});
+
+it("doesn't replace or empty other unsent links on a failed read", () => {
+  const previous = link("earlier");
+  holdUnsent(key, previous);
+  releaseUnsent(previous.id);
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("Unavailable");
+  });
+  let kept: boolean;
+  try {
+    kept = holdUnsent(key, link("later"));
+    dropUnsent(key, "later");
+  } finally {
+    read.mockRestore();
+  }
+  expect(unsentLinks(key)).toEqual([previous]);
+  expect(kept).toBe(false);
+});
+
+it("leaves a pending group together if removing only those links fails", () => {
+  const items = ["first", "second", "third"].map(link);
+  for (const item of items) holdUnsent(key, item);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
+  expect(cancelUnsent(key, ["first", "third"])).toBeUndefined();
+  write.mockRestore();
+  expect(unsentLinks(key)).toEqual([]);
+  expect(cancelUnsent(key, ["first", "third"])).toEqual([items[0], items[2]]);
+  releaseUnsent("second");
+  expect(unsentLinks(key)).toEqual([items[1]]);
+});
+
+it("doesn't block deletion of a saved row with no pending link when storage is unavailable", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("Unable to read");
+  });
+  try {
+    expect(cancelUnsent(key, ["saved"])).toEqual([]);
+  } finally {
+    read.mockRestore();
+  }
 });

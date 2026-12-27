@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Lists that other people shared: those the reader was told about, and those opened here. */
@@ -14,7 +15,7 @@ import { openedKey } from "../lib/shared/open";
 const device = () => localStorage;
 export function ReceivedLists({ session }: { session: PodSession }) {
   const { items, remove } = useSharedItems(session);
-  const key = openedKey(session.webId);
+  const key = openedKey(session.webId, session);
   const [opened, setOpened] = useState(() => readOpenedItems(device, key));
   const lists = new Map<string, { name: string; owner?: string }>();
   for (const { url, name } of items)

@@ -6,8 +6,11 @@ import {
   type JournalEntry,
   JournalPrivacyError,
   type JournalStore,
+  serializeEntry,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
+import { strongVersion } from "@/lib/session/edit-scope";
+import { isWaitingEntry } from "../offline/entry";
 import type { EditableJournal } from "../offline/session";
 
 type Edit = {
@@ -279,8 +282,22 @@ export class JournalController {
             throw Object.assign(new Error("Resolve the conflicting entry before saving."), {
               code: "precondition-failed",
             });
-          if (current && !current.etag) current = await this.store.read(current.url);
+          if (current && !isWaitingEntry(current) && !strongVersion(current.etag)) {
+            // CSS can omit the PUT validator. A later read may already be
+            // somebody else's edit, even while our next save is queued.
+            const fresh = await this.store.read(current.url);
+            if (
+              (await serializeEntry(current.url, current)) !==
+              (await serializeEntry(current.url, fresh))
+            )
+              throw Object.assign(new Error("This entry changed after it was saved."), {
+                code: "precondition-failed",
+              });
+            current = fresh;
+          }
         }
+        if (current?.etag && !isWaitingEntry(current) && !strongVersion(current.etag))
+          throw new Error("Your pod didn't give a version for this entry. Try again later.");
         if (edit.data) {
           const uploaded: string[] = [];
           edit.photos ??= [];

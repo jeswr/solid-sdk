@@ -885,6 +885,76 @@ it("doesn't overwrite a changed base with an offline edit when the version chang
   expect(again.device.load()?.elapsed).toBe(42);
 });
 
+it.each([
+  "cold start",
+  "failed refresh",
+  "open choice",
+])("keeps the last confirmed queue version through %s", async (when) => {
+  const pod = bank(edit("same-id"));
+  let here = start(pod);
+  await here.has("saved");
+  const cleared = edit("same-id", null);
+  const later = { change: cleared, etag: '"new-version"' };
+  if (when === "failed refresh") {
+    pod.read.mockRejectedValueOnce(new Error("offline"));
+    here.device.refresh();
+    await here.has("unavailable");
+  }
+  pod.read.mockResolvedValue(later);
+  pod.write.mockImplementation(async (change, etag) => {
+    if (etag !== later.etag) throw new QueueChanged();
+    return { change, etag: '"overwritten"' };
+  });
+  if (when === "cold start") {
+    here.device.dispose();
+    here = start(pod);
+  }
+  if (when === "open choice") {
+    here.install.mockReturnValueOnce("busy");
+    here.device.refresh();
+    await here.has("changed");
+  }
+  here.device.save({ ...queue, elapsed: 81 });
+  here.device.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(pod.write).not.toHaveBeenCalled();
+  expect(here.device.getSnapshot()).toEqual({ status: "changed", other: cleared });
+  expect(here.device.load()?.elapsed).toBe(81);
+  here.device.takeSaved(here.device.getSnapshot());
+  expect(here.device.load()).toBeUndefined();
+});
+
+it.each([
+  "read",
+  "write",
+  "conflict",
+])("lets the person sync again after a %s ignores the playback timeout", async (where) => {
+  const pod = bank(edit("start"));
+  const { device, has } = start(pod);
+  await has("saved");
+  const delayed = Promise.withResolvers<QueueVersion>();
+  const limit = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+  if (where === "write") pod.write.mockReturnValueOnce(delayed.promise);
+  else pod.read.mockReturnValueOnce(delayed.promise);
+  if (where === "conflict") pod.write.mockRejectedValueOnce(new QueueChanged());
+  if (where === "read") device.refresh();
+  else device.save({ ...queue, elapsed: 42 });
+  await new Promise((resolve) => setImmediate(resolve));
+  limit.abort();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(device.getSnapshot().status).toBe("unavailable");
+  expect(device.load()?.elapsed).toBe(where === "read" ? 77 : 42);
+  vi.restoreAllMocks();
+  device.refresh();
+  await has("saved");
+  delayed.resolve({ change: edit("late", null), etag: '"late"' });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(device.getSnapshot().status).toBe("saved");
+  expect(device.load()?.elapsed).toBe(where === "read" ? 77 : 42);
+  expect(pod.version()?.change.queue).toEqual(device.load());
+});
+
 it("waits to say saved until the last playback tick has reached the pod", async () => {
   const pod = bank(edit("start"));
   const { device, has } = start(pod);

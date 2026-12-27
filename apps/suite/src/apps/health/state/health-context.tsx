@@ -17,9 +17,8 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureSample } from "../demo/sample";
 import { deleteForGood } from "../lib/data/doses";
-import { PartialImportError, writeSamples } from "../lib/data/import";
+import { PartialImportError } from "../lib/data/import";
 import {
-  addMeasurement,
   canonicalValue,
   type HealthStore,
   loadMetric,
@@ -27,6 +26,7 @@ import {
   summarizeMetric,
   withinDays,
 } from "../lib/data/metrics";
+import { addReadings } from "../lib/data/readings";
 import {
   type ClinicalKind,
   type ClinicalRecord,
@@ -202,7 +202,7 @@ export function HealthProvider({
                 ? "This item changed elsewhere. We refreshed your data. Review it before saving again."
                 : error instanceof PartialImportError
                   ? error.message
-                  : "Couldn't save to your private Health storage. Your change was rolled back.",
+                  : "Couldn't confirm the change in your private Health storage. Check your data before trying again.",
         );
         throw error;
       } finally {
@@ -245,10 +245,7 @@ export function HealthProvider({
       }));
       setPending((current) => [...current, ...items]);
       try {
-        await mutate(async () => {
-          if (kind === "blood-pressure") await writeSamples(store, items, session.webId, () => {});
-          else await addMeasurement(store, `${id}-${kind}`, kind, value, unit, at, note);
-        }, "Measurement saved");
+        await mutate(() => addReadings(store, items, session.webId), "Measurement saved");
       } catch (error) {
         const failed = new Set(items.map((entry) => entry.iri));
         setPending((current) => current.filter((entry) => !failed.has(entry.iri)));

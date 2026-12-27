@@ -5,6 +5,7 @@
  */
 import { StorageError } from "@jeswr/storage-client";
 import { PrivateContainerError } from "@/lib/private-container";
+import { boundedRead } from "@/lib/session/bounded-read";
 import type { PodSession } from "@/lib/session/pod-session";
 import { boundedQueue, onDevice, queueKey, queueMemory, type SavedQueue } from "./memory";
 import {
@@ -91,6 +92,9 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
   const local = onDevice(readLocal);
   let cached = local?.change;
   let current = local?.change;
+  // This belongs to the queue we installed. A failed refresh can leave us
+  // without an observed version, and an open choice can show a different one.
+  let confirmedEtag = local?.baseEtag;
   let pending: Pending | undefined = local?.pending ? local : undefined;
   let observed: QueueVersion | null | undefined;
   let install: Install | undefined;
@@ -133,7 +137,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
                   // Keep proof of an earlier, ambiguous send across a reload.
                   sent: pending.sending !== current ? pending.sending : undefined,
                 }
-              : {}),
+              : { baseEtag: confirmedEtag }),
           }),
         );
       cached = current;
@@ -148,6 +152,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
   const acknowledge = (change: QueueChange, latest: Pending) => {
     conflict = false;
     received = true;
+    confirmedEtag = observed?.etag;
     if (latest.change.id === change.id) pending = undefined;
     else {
       // Another edit arrived during the write. It follows this version.
@@ -168,7 +173,10 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       }
       if (
         (pending.base ?? null) === (change?.id ?? null) &&
-        (pending.baseEtag === undefined || pending.baseEtag === remote?.etag)
+        (pending.baseEtag === remote?.etag ||
+          // Older device copies stored no version. Compare the entire base if
+          // it is still here, otherwise keep the two versions for a decision.
+          (!pending.baseEtag && !local?.pending && sameChange(local?.change, change)))
       ) {
         conflict = false;
         return;
@@ -193,6 +201,10 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       }
       current = change;
       pending = undefined;
+      confirmedEtag = remote?.etag;
+      cache();
+    } else if (confirmedEtag !== remote?.etag) {
+      confirmedEtag = remote?.etag;
       cache();
     }
     received = true;
@@ -200,6 +212,9 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
     report(change ? "saved" : "empty");
   };
 
+  // Some transports ignore cancellation. Release the queue even then. After a
+  // timeout the next attempt reads the pod before deciding whether to write.
+  const read = (signal: AbortSignal) => boundedRead(() => pod.read(signal), TIMEOUT, signal);
   const run = async () => {
     if (busy || !live()) return;
     busy = true;
@@ -210,7 +225,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
         const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(TIMEOUT)]);
         if (recheck || observed === undefined) {
           recheck = false;
-          const remote = await pod.read(signal);
+          const remote = await read(signal);
           if (!live()) return;
           // A pause on another device can arrive before this older answer.
           // Show just the new position, and don't write against the old one.
@@ -222,7 +237,11 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
         pending.sending = sending;
         cache();
         report("saving");
-        const result = await pod.write(sending, observed?.etag ?? null, signal);
+        const result = await boundedRead(
+          () => pod.write(sending, observed?.etag ?? null, signal),
+          TIMEOUT,
+          signal,
+        );
         if (!live()) return;
         observed = result;
         acknowledge(sending, pending);
@@ -235,7 +254,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       if (error instanceof QueueChanged) {
         try {
           recheck = false;
-          const remote = await pod.read(
+          const remote = await read(
             AbortSignal.any([lifetime.signal, AbortSignal.timeout(TIMEOUT)]),
           );
           if (!live() || recheck) return;
@@ -286,7 +305,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       pending = {
         change: current,
         base,
-        baseEtag: pending ? pending.baseEtag : conflict ? undefined : observed?.etag,
+        baseEtag: pending ? pending.baseEtag : confirmedEtag,
         sending: pending?.sending,
       };
       cache();

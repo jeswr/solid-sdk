@@ -348,6 +348,44 @@ it("rejects positional edits captured while a failed move is still reconciling",
   expect(music.snapshot?.playlists[0]?.tracks).toEqual(tracks);
 });
 
+it("does not delete a changed playlist when the menu holds the version before refresh", async () => {
+  const { pod, tracks } = await fixture();
+  await ready();
+  const shown = music.snapshot?.playlists[0] as MusicPlaylist;
+  const changed = await editPlaylist(pod.fetch, root, shown, { kind: "add", tracks });
+  await act(async () => music.refresh());
+  expect(music.snapshot?.playlists[0]).toEqual(changed);
+  await act(async () => {
+    expect(await music.remove(shown)).toBeUndefined();
+  });
+  expect(listPlaylists(await loadLibrary(pod.fetch, root))).toContainEqual(changed);
+  expect((await music.readTrash()).items).toEqual([]);
+});
+
+it("keeps the song and smart playlist when an open menu predates a refresh", async () => {
+  const { smartStore } = await import("../src/apps/music/lib/smart/saved");
+  const { pod, tracks } = await fixture(undefined, h(Probe), ["First"], false);
+  await ready();
+  const lists = smartStore(pod.fetch, root);
+  const list = { id: "smart", name: "Mine", match: "all", conditions: [], order: "title" } as const;
+  const saved = await lists.save(await lists.load(), [list]);
+  await act(async () => music.refresh());
+  const shown = music;
+  await lists.save(saved, [{ ...list, name: "Newer" }]);
+  const doc = await loadMusic(pod.fetch, tracks[0]?.split("#")[0] as string);
+  new Track(tracks[0] as string, doc.dataset).title = "New song";
+  const { saveMusic } = await import("../src/apps/music/lib/model");
+  await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
+  await act(async () => music.refresh());
+  await act(async () => {
+    expect(await shown.saveSmart({ id: list.id })).toBe(false);
+    expect(await shown.removeTracks(tracks)).toBeUndefined();
+  });
+  expect((await lists.load()).playlists[0]?.name).toBe("Newer");
+  expect((await loadLibrary(pod.fetch, root)).tracks[0]?.title).toBe("New song");
+  expect((await music.readTrash()).items).toEqual([]);
+});
+
 it("returns a committed playlist and retains it when subsequent GETs fail, then reconciles separately", async () => {
   let blockReads = false;
   const { pod } = await fixture((fetch) => async (input, init) => {

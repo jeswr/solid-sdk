@@ -11,7 +11,7 @@ import {
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Check, Image as ImageIcon, LayoutList, Plus } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useForeignOwner } from "@/apps/drive/state/foreign-owner";
 import { mayOpen, sharedFetch } from "@/apps/recipes/lib/shared-recipe";
 import { OtherPodFailure, WrongItem } from "@/components/other-pod-failure";
@@ -22,7 +22,7 @@ import { AppHeading } from "@/shell/app-frame";
 import { itemHref } from "../lib/links";
 import { LISTS_HREF } from "../lib/lists";
 import { descriptionOf } from "../lib/shared/address";
-import { entryOf, kindOf } from "../lib/shared/contents";
+import { entryOf, kindOf, publicCover } from "../lib/shared/contents";
 import { openedKey, readSharedList } from "../lib/shared/open";
 import { KIND_LABELS, onePerWork, statusLabel } from "../lib/view";
 import { useLocalImage, useNear, webCover } from "./cover";
@@ -68,6 +68,17 @@ export function NoSharedList({
   );
 }
 
+function unavailable(error: unknown): boolean {
+  return (
+    error instanceof WrongItem ||
+    (error instanceof Error &&
+      "status" in error &&
+      (error.status === 401 ||
+        error.status === 403 ||
+        error.status === 404 ||
+        error.status === 410))
+  );
+}
 /** Reads the list, and again when the reader comes back to the page. */
 function useList(session: PodSession | undefined, folder: string, allowed: boolean) {
   const fetch = useMemo(() => sharedFetch(session), [session]);
@@ -77,19 +88,24 @@ function useList(session: PodSession | undefined, folder: string, allowed: boole
   useEffect(() => {
     if (!allowed) return;
     let latest = 0;
+    let confirmed = 0;
+    let live = true;
     const look = async (first: boolean) => {
       const request = ++latest;
       const next = await readSharedList(fetch, folder).then(
         (list) => (list ? { list } : { error: new WrongItem() }),
         (error: unknown) => ({ error }),
       );
-      // A connection that comes and goes doesn't take the list off the page.
-      const passing =
-        "error" in next &&
-        !(next.error instanceof WrongItem) &&
-        !(next.error instanceof Error && "status" in next.error);
-      if (request === latest)
-        setRead((current) => (!first && passing && current.list ? current : next));
+      // A connection failure says nothing about access. Only a successful
+      // newer read can supersede a refusal from an overlapping refresh.
+      const refused = "error" in next && unavailable(next.error);
+      if (!live || request < confirmed || (request !== latest && !refused)) return;
+      if (refused || "list" in next) confirmed = request;
+      setRead((current) =>
+        !first && "error" in next && !refused && (current.list || unavailable(current.error))
+          ? current
+          : next,
+      );
     };
     setRead((now) => (now.list ? now : {}));
     void look(true);
@@ -99,7 +115,7 @@ function useList(session: PodSession | undefined, folder: string, allowed: boole
     window.addEventListener("focus", again);
     window.addEventListener("online", again);
     return () => {
-      latest++;
+      live = false;
       window.removeEventListener("focus", again);
       window.removeEventListener("online", again);
     };
@@ -128,17 +144,16 @@ export function SharedList({
   const own = !!session && folder.startsWith(session.storageUrl);
   const owner = useForeignOwner(session, folder, allowed && !!list && !own);
   const { host } = new URL(folder);
-  const { webId } = session ?? {};
   const name = list?.title;
   useEffect(() => {
-    if (!webId || own || name === undefined) return;
-    rememberOpenedItem(() => localStorage, openedKey(webId), {
+    if (!session || session.active?.() === false || own || name === undefined) return;
+    rememberOpenedItem(() => localStorage, openedKey(session.webId, session), {
       url: folder,
       name,
       ...(owner ? { owner } : {}),
       opened: Date.now(),
     });
-  }, [webId, own, folder, name, owner]);
+  }, [session, own, folder, name, owner]);
 
   if (isDemoAddress(folder) && session?.mode !== "demo")
     return (
@@ -161,6 +176,7 @@ export function SharedList({
       <List
         folder={folder}
         list={list}
+        storageUrl={session?.storageUrl ?? folder}
         shelf={own ? undefined : shelf}
         from={own ? undefined : owner ? `Shared by ${owner} (${host})` : `Shared from ${host}`}
         signIn={signIn}
@@ -227,19 +243,30 @@ function Cover({ item, load }: { item: SharedMediaTitle; load: boolean }) {
 function List({
   folder,
   list,
+  storageUrl,
   shelf,
   from,
   signIn,
 }: {
   folder: string;
   list: SharedMediaList;
+  storageUrl: string;
   shelf: OwnShelf | undefined;
   /** Undefined for the reader's own. */
   from: string | undefined;
   signIn?: ((label: string) => ReactNode) | undefined;
 }) {
-  const { items } = list;
-  const [pictures, setPictures] = useState(false);
+  // The sender may have edited the file directly. Never turn a cover
+  // address they supplied into a private read on the reader's own pod.
+  const items = useMemo(
+    () =>
+      list.items.map((item) => ({
+        ...item,
+        cover: publicCover(item.cover, storageUrl),
+      })),
+    [list, storageUrl],
+  );
+  const [pictures, setPictures] = useState<ReadonlySet<string>>(new Set());
   const [addingAll, setAddingAll] = useState(false);
   const mine = useMemo(
     () =>
@@ -250,7 +277,8 @@ function List({
   );
   const recordOf = (item: SharedMediaTitle) => mine.get(mediaImportKey(entryOf(item)));
   const missing = items.filter((item) => !recordOf(item));
-  const sites = [...new Set(items.flatMap(({ cover }) => (cover ? [new URL(cover).host] : [])))];
+  const pending = items.flatMap(({ cover }) => (cover && !pictures.has(cover) ? [cover] : []));
+  const sites = [...new Set(pending.map((url) => new URL(url).host))];
   return (
     <div className="media-list-page" data-shared={folder}>
       <div className="media-year-head">
@@ -284,7 +312,7 @@ function List({
         </p>
       )}
       {list.description && <p className="media-list-intro">{list.description}</p>}
-      {sites.length > 0 && !pictures && (
+      {sites.length > 0 && (
         <p className="media-notice">
           <ImageIcon size={16} aria-hidden="true" />
           <span>
@@ -292,7 +320,13 @@ function List({
               ? `Some covers are on ${sites[0]}. Loading them lets that site see that you looked.`
               : `Some covers are on ${sites.length} other sites. Loading them lets those sites see that you looked.`}
           </span>
-          <Button size="sm" variant="ghost" onClick={() => setPictures(true)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              setPictures(new Set(items.flatMap(({ cover }) => (cover ? [cover] : []))))
+            }
+          >
             Load the covers
           </Button>
         </p>
@@ -306,7 +340,7 @@ function List({
                 <span className="media-list-number" aria-hidden="true">
                   {index + 1}
                 </span>
-                <Cover item={item} load={pictures} />
+                <Cover item={item} load={!!item.cover && pictures.has(item.cover)} />
                 <span className="media-row-main">
                   <span className="media-row-title">{item.title}</span>
                   <span className="media-small">
@@ -342,6 +376,13 @@ function Take({
   record: MediaRecord | undefined;
 }) {
   const [busy, setBusy] = useState(false);
+  const live = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const kind = kindOf(item);
   if (record)
     return (
@@ -357,7 +398,9 @@ function Take({
     setBusy(true);
     shelf
       .add(item, status)
-      .catch(() => toast.error(`Couldn't add ${item.title}. Try again.`))
+      .catch(() => {
+        if (live.current) toast.error(`Couldn't add ${item.title}. Try again.`);
+      })
       .finally(() => setBusy(false));
   };
   return (

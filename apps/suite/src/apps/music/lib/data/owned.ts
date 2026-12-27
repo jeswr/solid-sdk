@@ -10,6 +10,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { listContainer } from "@/apps/drive/lib/model/drive";
+import { isStrongEtag } from "@/lib/strong-etag";
 import {
   type SongDetails,
   songDetails,
@@ -147,6 +148,7 @@ export async function createMusicBinary(
   bytes: ArrayBuffer | Blob,
   type: string,
   needed: (urls: readonly string[]) => Promise<void> = async () => {},
+  created?: (etag: string) => void,
 ): Promise<boolean> {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
   // This includes repairs and artwork. Another tab may still be finishing a deletion.
@@ -156,7 +158,13 @@ export async function createMusicBinary(
     headers: { "Content-Type": type, "If-None-Match": "*" },
     body: bytes,
   });
-  if (putConfirmed(response.status)) return true;
+  if (putConfirmed(response.status)) {
+    const version = response.headers.get("etag");
+    // A later HEAD could name someone else's upload. Keep an unversioned
+    // file for a retry rather than scheduling an unconditional cleanup.
+    if (isStrongEtag(version)) created?.(version);
+    return true;
+  }
   if (response.status === 412) {
     const existing = await scoped(url);
     if (existing.status === 200 && (await matchesMusicBinary(existing.body, bytes))) return false;

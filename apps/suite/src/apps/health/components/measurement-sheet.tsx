@@ -26,7 +26,7 @@ import {
   startsAsleep,
   valueIn,
 } from "../lib/data/metrics";
-import { changesTo } from "../lib/data/readings";
+import { changesTo, ReadingChangedError, type ReadingCopies } from "../lib/data/readings";
 import { isToCome } from "../lib/diary-time";
 import { splitOf, type Units, unitOf, units } from "../lib/display-units";
 import { measuredNumber, wholeNumber } from "../lib/format";
@@ -242,7 +242,7 @@ export function MeasurementSheet({
   // The amount that Health last filled in, which is converted when another unit is picked.
   const filled = useRef<Amount>(undefined);
   // What an unfinished move to another month saved there, so a retry leaves nothing twice.
-  const copies = useRef(new Set<string>());
+  const copies = useRef<ReadingCopies>(new Map());
   const parts = editing?.length ?? 2;
   const kept = editing?.[0]?.at.getTime();
   const resolver = useMemo(() => zodResolver(schema(parts, kept)), [parts, kept]);
@@ -252,6 +252,7 @@ export function MeasurementSheet({
   });
   const selected = form.watch("metric");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const fields = form.watch();
   const { close, question } = useUnsavedForm(
     metric !== null && holdsMore(fields, editing, shownIn.current),
@@ -265,9 +266,10 @@ export function MeasurementSheet({
   const { reset, setValue } = form;
   useEffect(() => {
     generation.current++;
+    setSaving(false);
     if (metric) {
       operationId.current = crypto.randomUUID();
-      copies.current = new Set();
+      copies.current = new Map();
       shownIn.current = units();
       filled.current = editing?.[0];
       reset(initial(metric, editing, shownIn.current));
@@ -306,7 +308,7 @@ export function MeasurementSheet({
     <Sheet
       open={metric !== null}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !saving) close();
       }}
     >
       <SheetContent
@@ -341,6 +343,7 @@ export function MeasurementSheet({
               return;
             }
             const request = generation.current;
+            setSaving(true);
             setError("");
             try {
               if (editing) await change(values, editing);
@@ -367,22 +370,26 @@ export function MeasurementSheet({
                 );
               }
               if (request === generation.current) onClose();
-            } catch {
+            } catch (reason) {
               if (request !== generation.current) return;
               setError(
-                copies.current.size
-                  ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
-                  : editing
-                    ? "Couldn't save this change. If the reading changed elsewhere, close this form and open it again. Otherwise check your connection and try again."
-                    : "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
+                reason instanceof ReadingChangedError
+                  ? "This reading changed elsewhere. Check the saved readings before making more changes."
+                  : copies.current.size
+                    ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
+                    : editing
+                      ? "Couldn't save this change. If the reading changed elsewhere, close this form and open it again. Otherwise check your connection and try again."
+                      : "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
               );
+            } finally {
+              if (request === generation.current) setSaving(false);
             }
           })}
         >
           {!editing && (
             <>
               <label htmlFor="hlt-metric">Metric</label>
-              <select id="hlt-metric" {...form.register("metric")}>
+              <select id="hlt-metric" {...form.register("metric")} disabled={saving}>
                 {CATALOGUE.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
@@ -404,6 +411,7 @@ export function MeasurementSheet({
             id="hlt-value"
             inputMode="decimal"
             {...form.register("value")}
+            disabled={saving}
             aria-invalid={!!form.formState.errors.value}
             aria-describedby={editing ? "hlt-value-error" : "hlt-metric hlt-value-error"}
           />
@@ -417,6 +425,7 @@ export function MeasurementSheet({
                 id="hlt-second"
                 inputMode="decimal"
                 {...form.register("second")}
+                disabled={saving}
                 aria-invalid={!!form.formState.errors.second}
                 aria-describedby="hlt-second-error"
               />
@@ -429,6 +438,7 @@ export function MeasurementSheet({
           <select
             id="hlt-unit"
             {...form.register("unit", { onChange: (event) => changeUnit(event.target.value) })}
+            disabled={saving}
           >
             {UNITS[selected].map((unit) => (
               <option key={unit.code} value={unit.code}>
@@ -441,6 +451,7 @@ export function MeasurementSheet({
             name="at"
             render={({ field }) => (
               <DateTimeField
+                disabled={saving}
                 label={
                   selected !== "sleep"
                     ? "Date and time"
@@ -465,7 +476,12 @@ export function MeasurementSheet({
           </p>
           <p role="alert">{form.formState.errors.at?.message}</p>
           <label htmlFor="hlt-note">Note (optional)</label>
-          <Textarea id="hlt-note" {...form.register("note")} aria-describedby="hlt-note-error" />
+          <Textarea
+            id="hlt-note"
+            {...form.register("note")}
+            disabled={saving}
+            aria-describedby="hlt-note-error"
+          />
           <p id="hlt-note-error" role="alert">
             {form.formState.errors.note?.message}
           </p>
@@ -483,10 +499,10 @@ export function MeasurementSheet({
           )}
           {error && <p role="alert">{error}</p>}
           <div className="hlt-form-actions">
-            <Button type="button" variant="outline" onClick={close}>
+            <Button type="button" variant="outline" disabled={saving} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button type="submit" disabled={form.formState.isSubmitting} aria-live="polite">
               {form.formState.isSubmitting
                 ? "Saving…"
                 : asking

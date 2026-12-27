@@ -335,6 +335,61 @@ async function part(audio: HTMLAudioElement, start: number) {
 }
 const long = { long: true };
 
+it("recovers on WebKit when the range probe never starts playback or raises an error", async () => {
+  worker.controller = {};
+  ready = 0;
+  vi.spyOn(navigator, "vendor", "get").mockReturnValue("Apple Computer, Inc.");
+  vi.spyOn(window.HTMLMediaElement.prototype, "duration", "get").mockReturnValue(Number.NaN);
+  vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementationOnce(
+    () => new Promise(() => {}),
+  );
+  const { asked, fetch } = pod(LONG_BYTES);
+  const { engine, audio, status } = engineOf(fetch);
+  const loading = engine.load(song("silent"), { ...long, at: 34 });
+  await settled();
+  expect(audio().src).toContain("/media-part/");
+  await vi.advanceTimersByTimeAsync(5_000);
+  await settled();
+  expect(asked).toEqual(["bytes=0-1048575", "whole"]);
+  expect(audio().src).toMatch(/^blob:/u);
+  await loading;
+  say(audio(), "loadedmetadata");
+  expect(status()).toMatchObject({ elapsed: 34, playing: true, error: "" });
+});
+
+it.each(["pause", "stop"] as const)("does not restart a silent stream after %s", async (action) => {
+  worker.controller = {};
+  ready = 0;
+  vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementationOnce(
+    () => new Promise(() => {}),
+  );
+  const { asked, fetch } = pod(LONG_BYTES);
+  const { engine, status } = engineOf(fetch);
+  void engine.load(song("silent"), long);
+  await settled();
+  engine[action]();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(asked).toEqual(["bytes=0-1048575"]);
+  expect(status()).toMatchObject({ playing: false, wantsPlay: false, error: "" });
+});
+
+it("aborts a silent whole request before trying again", async () => {
+  const requests: (AbortSignal | null | undefined)[] = [];
+  const { engine, status } = engineOf(async (_input, init) => {
+    requests.push(init?.signal);
+    if (requests.length === 1) return new Promise<Response>(() => {});
+    return new Response("RIFF whole", wav);
+  });
+  const loading = engine.load(song("slow"));
+  await vi.advanceTimersByTimeAsync(31_000);
+  await settled();
+  await loading;
+  expect(requests).toHaveLength(2);
+  expect(requests[0]?.aborted).toBe(true);
+  expect(requests[1]?.aborted).toBe(false);
+  expect(status()).toMatchObject({ playing: true, error: "" });
+});
+
 it("discards a failed first range and starts the retry with a fresh signal", async () => {
   worker.controller = {};
   const hour = pod(LONG_BYTES);
@@ -379,6 +434,57 @@ it("stops at a refusal, even when the first request was for part of a recording"
   expect(read).toHaveBeenCalledOnce();
   expect(status()).toMatchObject({ loading: false, playing: false, reconnecting: false });
   expect(status().error).toContain("access");
+});
+
+it.each([
+  [401, true],
+  [403, false],
+] as const)("stops at a %i during playback even if the element stays silent", async (code, mediaError) => {
+  worker.controller = {};
+  const hour = pod(LONG_BYTES);
+  const fetch = vi.fn(hour.fetch);
+  const { engine, status, audio } = engineOf(fetch);
+  await engine.load(song("private"), long);
+  at(audio(), 25);
+  fetch.mockResolvedValueOnce(new Response(null, { status: code }));
+  expect(await part(audio(), 2 ** 20)).toBeNull();
+  if (mediaError) say(audio(), "error");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(status()).toMatchObject({
+    loading: false,
+    playing: false,
+    wantsPlay: false,
+    reconnecting: false,
+    elapsed: 25,
+  });
+  expect(status().error).toContain(code === 401 ? "Sign in" : "access");
+  await engine.load(song("private"), { ...long, at: 25 });
+  say(audio(), "loadedmetadata");
+  expect(status()).toMatchObject({ playing: true, elapsed: 25, error: "" });
+});
+
+it("does not start a refused recording from the spare element", async () => {
+  worker.controller = {};
+  const hour = pod(LONG_BYTES);
+  const fetch = vi.fn(hour.fetch);
+  const { engine, status, audio } = engineOf(fetch);
+  await engine.load(song("first"));
+  const create = vi.spyOn(document, "createElement");
+  engine.prepare(song("private"), true);
+  await settled();
+  const spare = create.mock.results.find(({ value }) => value?.tagName === "AUDIO")?.value;
+  expect(spare?.src).toContain("/media-part/");
+  fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect(await part(spare, 2 ** 20)).toBeNull();
+  expect(status().playing).toBe(true);
+  expect(status().error).toBe("");
+  at(audio(), 119.999);
+  await engine.load(song("private"), long);
+  expect(played).not.toContain(spare);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(status().error).toContain("access");
+  expect(status().playing).toBe(false);
 });
 
 it("holds the next song back when the current song is paused or seeking", async () => {

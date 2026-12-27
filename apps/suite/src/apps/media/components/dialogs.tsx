@@ -26,6 +26,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type Ref,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -47,6 +48,7 @@ import {
   workFinder,
 } from "../lib/view";
 import { useMediaApp } from "../state/media-context";
+import { MediaItemChanged } from "../state/media-store";
 import { BookLookup, useFoundCover } from "./book-lookup";
 import {
   Choices,
@@ -83,7 +85,7 @@ export function FormDialog({
   save: string;
   onClose: () => void;
   onSubmit: (form: HTMLFormElement, submitter: string) => Promise<void>;
-  extra?: ReactNode;
+  extra?: (disabled: boolean) => ReactNode;
   /** Something was entered that is not a field of the form, such as a rating. */
   changed?: boolean;
   formRef?: Ref<HTMLFormElement>;
@@ -132,7 +134,9 @@ export function FormDialog({
             }
           }}
         >
-          {children(saving)}
+          <fieldset disabled={saving} style={{ display: "contents" }}>
+            {children(saving)}
+          </fieldset>
           {error && (
             <p role="alert" className="media-form-error">
               {error}
@@ -152,7 +156,7 @@ export function FormDialog({
             >
               {saving ? "Saving…" : save}
             </Button>
-            {extra}
+            {extra?.(offline || saving || asking)}
             <Button variant="ghost" onClick={leave} disabled={saving}>
               Cancel
             </Button>
@@ -162,6 +166,41 @@ export function FormDialog({
     </Dialog>
   );
 }
+
+/** A refresh can arrive while the form is open, including between a warning and a retry. */
+function useItemForm(record: MediaRecord) {
+  const [original] = useState(record.data);
+  const acknowledged = useRef<Partial<MediaEntry>>({});
+  const submit = async (
+    patch: Partial<MediaEntry>,
+    save: (fields: Partial<MediaEntry>) => Promise<void>,
+  ) => {
+    const fields = { ...patch };
+    const before = acknowledged.current;
+    const touched: (keyof MediaEntry)[] = [];
+    let conflict = false;
+    for (const key of Object.keys(patch) as (keyof MediaEntry)[]) {
+      const retried = Object.hasOwn(before, key);
+      if (!retried && patch[key] === original[key]) {
+        if (record.data[key] !== original[key]) delete fields[key];
+        continue;
+      }
+      touched.push(key);
+      const seen = retried ? before[key] : original[key];
+      if (record.data[key] !== seen && record.data[key] !== patch[key]) conflict = true;
+    }
+    try {
+      if (conflict) throw new MediaItemChanged(record);
+      await save(fields);
+    } catch (error) {
+      if (error instanceof MediaItemChanged)
+        for (const key of touched) Object.assign(before, { [key]: error.current.data[key] });
+      throw error;
+    }
+  };
+  return { original, submit };
+}
+
 /** A text about the item, which starts from the one that is there when a title is found. */
 function useWritten(
   field: "review" | "privateNote",
@@ -169,11 +208,17 @@ function useWritten(
 ): {
   /** What saving it changes; nothing where it was left alone. */
   given: Pick<Partial<MediaEntry>, "review" | "privateNote">;
+  conflict: boolean;
+  acknowledge: (record: MediaRecord) => void;
   clear: () => void;
   props: Pick<ComponentProps<typeof ReviewField>, "value" | "onChange" | "hint" | "note">;
 } {
   /** What was typed, and the item whose own text that started from. */
-  const [written, setWritten] = useState<{ text: string; from: string | undefined }>();
+  const [written, setWritten] = useState<{
+    text: string;
+    from: string | undefined;
+    base: string | undefined;
+  }>();
   const there = updating?.data[field];
   const text = written?.text.trim() || undefined;
   /** Written before the item was found, so its own text was never shown here. */
@@ -182,13 +227,22 @@ function useWritten(
   const counts = written && (text || (updating && written.from === updating.id));
   return {
     given: counts ? { [field]: beside ? `${there}\n\n${text}` : text } : {},
+    conflict:
+      !!written && written.from === updating?.id && written.base !== there && text !== there,
+    acknowledge: (record) => {
+      if (written?.from === record.id) setWritten({ ...written, base: record.data[field] });
+    },
     clear: () => setWritten(undefined),
     props: {
       note: field === "privateNote",
       value: written?.text ?? there ?? "",
       onChange: (event) => {
         const { value } = event.target;
-        setWritten((before) => ({ text: value, from: before ? before.from : updating?.id }));
+        setWritten((before) => ({
+          text: value,
+          from: before ? before.from : updating?.id,
+          base: before ? before.base : there,
+        }));
       },
       hint: beside
         ? `Added after the ${field === "review" ? "review" : "note"} that is there.`
@@ -280,6 +334,9 @@ export function AddDialog({
   const formElement = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (round) titleField.current?.focus();
+  }, [round]);
   const find = useMemo(() => workFinder(records), [records]);
   const already = find(title, shelfKind(kind), facts);
   const updating = already && isOpen(already.data) ? already : undefined;
@@ -306,11 +363,11 @@ export function AddDialog({
       changed={rating !== undefined || (!!title.trim() && title !== initialTitle)}
       formRef={formElement}
       onClose={onClose}
-      extra={
-        <Button type="submit" variant="outline" value="another">
+      extra={(disabled) => (
+        <Button type="submit" variant="outline" value="another" disabled={disabled}>
           Add another
         </Button>
-      }
+      )}
       onSubmit={async (form, submitter) => {
         const { text, number } = formReader(form);
         const counts = {
@@ -361,8 +418,18 @@ export function AddDialog({
           };
           const entry = validateEntry({ ...data, ...patch }, data);
           how = Object.keys(entryPatch(data, entry)).length ? "updated" : "unchanged";
-          if (how === "updated")
-            await cover.saveWith(() => changeWithUndo(updating, patch, `Updated ${data.title}`));
+          if (how === "updated") {
+            try {
+              if (review.conflict || note.conflict) throw new MediaItemChanged(updating);
+              await cover.saveWith(() => changeWithUndo(updating, patch, `Updated ${data.title}`));
+            } catch (error) {
+              if (error instanceof MediaItemChanged) {
+                review.acknowledge(error.current);
+                note.acknowledge(error.current);
+              }
+              throw error;
+            }
+          }
           saved = updating;
         } else {
           const entry = validateEntry(
@@ -401,7 +468,6 @@ export function AddDialog({
         setTotal("");
         setRound((value) => value + 1);
         form.reset();
-        titleField.current?.focus();
       }}
     >
       {(saving) => (
@@ -582,7 +648,8 @@ export function FinishDialog({
   onAgain?: ((entry: MediaEntry, attempt: object) => Promise<void>) | undefined;
 }) {
   const { changeWithUndo } = useMediaApp();
-  const data = onAgain ? againEntry(record) : record.data;
+  const { original, submit } = useItemForm(record);
+  const data = onAgain ? againEntry(record) : original;
   const attempt = useRef({});
   const [rating, setRating] = useState(data.rating);
   const today = localMediaDate();
@@ -601,7 +668,8 @@ export function FinishDialog({
         const next = { ...patch, finished: text("finished"), rating, review: text("review") };
         const entry = validateEntry({ ...data, ...next });
         if (onAgain) await onAgain(entry, attempt.current);
-        else await changeWithUndo(record, next, `Finished ${data.title}`);
+        else
+          await submit(next, (fields) => changeWithUndo(record, fields, `Finished ${data.title}`));
         onClose();
       }}
     >
@@ -632,7 +700,7 @@ export function FinishDialog({
 /** The facts of the work itself. What the person thinks of it is changed in place on its page. */
 export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClose: () => void }) {
   const { change } = useMediaApp();
-  const { data } = record;
+  const { original: data, submit } = useItemForm(record);
   const [kind, setKind] = useState(data.kind);
   const [origin, setOrigin] = useState<string>();
   const cover = useFoundCover();
@@ -682,7 +750,7 @@ export function DetailsDialog({ record, onClose }: { record: MediaRecord; onClos
         }
         // Where it was imported from stays; a book typed in here gets the page it was found on.
         if (kind === "book" && origin && record.url && !data.origin) next.origin = origin;
-        await cover.saveWith(() => change(record, next));
+        await submit(next, (fields) => cover.saveWith(() => change(record, fields)));
         onClose();
       }}
     >

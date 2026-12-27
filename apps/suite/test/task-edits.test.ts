@@ -2,7 +2,9 @@
 import { createRequire } from "node:module";
 import { StorageError } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RdfIO } from "../src/apps/tasks/lib/model/io";
 import { TaskStore } from "../src/apps/tasks/lib/model/store";
+import { createTask } from "../src/apps/tasks/lib/model/task";
 import * as access from "../src/apps/tasks/state/access";
 import {
   DELETE_ONLINE,
@@ -10,6 +12,7 @@ import {
   OfflineTaskStore,
   TasksOffline,
 } from "../src/apps/tasks/state/offline";
+import { cacheKey, purgeCacheKey } from "../src/apps/tasks/state/offline-cache-key";
 import { SavedDocuments } from "../src/apps/tasks/state/saved-documents";
 import { TasksCache } from "../src/apps/tasks/state/tasks-cache";
 import type { SuiteAccount } from "../src/shell/session/types";
@@ -225,6 +228,136 @@ it("recovers the latest typed version and the task listing when the read cache m
   await again.adapter.reconnected();
   expect(again.outbox.pending()).toEqual([]);
   expect((await f.remote.readTask(created.url)).task.title).toBe("Buy a bag of rolled oats");
+});
+
+it.each([
+  ["task", 401, "success"],
+  ["folder", 403, "success"],
+  ["tracker", 403, "network"],
+] as const)("a late %s read refused with %s wins over an older %s", async (scope, status, outcome) => {
+  const f = await fixture();
+  const url = f.task.url;
+  const denied = scope === "task" ? url : scope === "folder" ? new URL(".", url).href : f.inbox.url;
+  f.reconnect();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let first = true;
+  f.pod.intercept = async (request) => {
+    if (request.url === url && first) {
+      first = false;
+      entered.resolve();
+      await release.promise;
+      if (outcome === "network") throw new TypeError("Offline");
+    } else if (request.url === denied) return new Response(null, { status });
+  };
+  const earlier = f.offline.fetch(url);
+  await entered.promise;
+  expect((await f.offline.fetch(denied)).status).toBe(status);
+  release.resolve();
+  expect((await earlier).status).toBe(status);
+  f.offline.flushReads();
+  f.goOffline();
+  await expect(f.offline.fetch(url)).rejects.toThrow();
+  f.pod.intercept = undefined;
+  f.reconnect();
+  expect(await (await f.offline.fetch(url)).text()).toContain("Yesterday");
+});
+
+it("drops a pending folder member and an outstanding task body on sign-out", async () => {
+  const f = await fixture();
+  f.reconnect();
+  const url = f.task.url;
+  const release = Promise.withResolvers<void>();
+  const opened = Promise.withResolvers<void>();
+  f.pod.intercept = async () => {
+    opened.resolve();
+    await release.promise;
+    return undefined;
+  };
+  const reading = f.offline.fetch(url);
+  await opened.promise;
+  expect(f.offline.keepMember(url, 1)).toBe(true);
+  const cached = f.offline.savedMember(url, 1);
+  f.offline.clear();
+  release.resolve();
+  expect(await cached).toBeUndefined();
+  expect((await reading).status).toBe(401);
+});
+
+it("keeps both tasks in a cached folder when two writes finish together", async () => {
+  const f = await fixture();
+  const folder = new URL(".", f.task.url).href;
+  const first = await f.remote.createTask(f.inbox, { title: "First", state: "open" });
+  const second = await f.remote.createTask(f.inbox, { title: "Second", state: "open" });
+  await Promise.all([f.offline.settled(first.url, first), f.offline.settled(second.url, second)]);
+  const tasks = await f.store.listTasks(folder);
+  expect(tasks.map(({ task }) => task.title).sort()).toEqual(["First", "Second", "Yesterday"]);
+});
+
+it("doesn't repopulate a cleared cache when a background send finishes", async () => {
+  const f = await fixture();
+  const key = cacheKey(webId, storage);
+  const device = f.offlineOptions.storage;
+  vi.stubGlobal("localStorage", device);
+  await f.store.updateTask(f.task, (task) => {
+    task.title = "Private revision";
+  });
+  f.stop();
+  expect(device.getItem(key)).toContain("Yesterday");
+  f.pod.intercept = ({ url, method }) => {
+    if (url === f.task.url && method === "PUT") purgeCacheKey(device, key);
+    return undefined;
+  };
+  f.check();
+  await f.edits.outbox.replay(f.raw);
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Private revision");
+  expect(JSON.parse(device.getItem(key) ?? "{}").documents).toEqual({});
+});
+
+it("includes waiting tasks in the cached folder after a failed connection", async () => {
+  const f = await fixture();
+  const folder = new URL(".", f.task.url).href;
+  await f.store.createTask(f.inbox, { title: "On my phone", state: "open" });
+  f.reconnect();
+  f.connect(false);
+  const items = await f.store.listTasks(folder);
+  expect(items.map(({ task }) => task.title).sort()).toEqual(["On my phone", "Yesterday"]);
+});
+
+it.each(["create", "edit"])("doesn't show a discarded %s on an offline reopen", async (op) => {
+  const f = await fixture();
+  const title = "On my phone";
+  const entry =
+    op === "create"
+      ? await f.store.createTask(f.inbox, { title, state: "open" })
+      : await f.store.updateTask(f.task, (task) => {
+          task.title = title;
+        });
+  f.privacy.mockResolvedValue(false);
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  const [failed] = f.edits.outbox.pending();
+  if (failed?.status !== "failed") throw new Error("Expected a failed edit");
+  f.send.mockClear();
+  expect((await f.edits.review(failed.id)).mine).toContain(title);
+  expect(f.send).not.toHaveBeenCalled();
+  const folder = new URL(".", entry.url).href;
+  expect((await f.store.listTasks(folder)).map(({ task }) => task.title)).toContain(title);
+  await f.edits.outbox.discard(failed.id);
+  for (const client of [
+    f.offline,
+    new TasksOffline({
+      ...f.offlineOptions,
+      edits: true,
+      online: () => false,
+      outbox: () => f.edits.outbox,
+    }),
+  ]) {
+    const store = new TaskStore({ ...f.storeOptions, fetch: client.fetch });
+    expect((await store.listTasks(folder)).map(({ task }) => task.title)).toEqual(["Yesterday"]);
+  }
 });
 
 it("refuses a permanent deletion before sending and after a lost connection, including during Undo", async () => {
@@ -496,6 +629,152 @@ it("can keep just the version reviewed in the pod without a new write", async ()
   expect((await f.remote.readTask(f.task.url)).task.priority).toBe("high");
 });
 
+it.each([
+  ["mine", null],
+  ["theirs", 'W/"weak"'],
+] as const)("can keep %s when HEAD lacks a strong version but the reviewed GET has one", async (choice, headTag) => {
+  const f = await fixture();
+  await f.store.updateTask(f.task, (item) => {
+    item.title = "Mine";
+  });
+  await f.remote.updateTask(f.task, (item) => {
+    item.title = "Theirs";
+  });
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  const conflict = f.edits.outbox.conflicts()[0];
+  if (!conflict) throw new Error("Missing task conflict");
+  const review = await f.edits.review(conflict.id);
+  const head = vi.mocked(f.raw.head);
+  const details = await head(f.task.url);
+  head.mockResolvedValue({ ...details, etag: headTag });
+  const cancel = vi.fn();
+  const read = vi.spyOn(f.raw, "read").mockImplementation(async (url, options) => {
+    expect(options?.revalidate).toBe(true);
+    const response = await f.pod.fetch(url);
+    return {
+      ...details,
+      status: 200,
+      etag: response.headers.get("ETag"),
+      body: new ReadableStream({ cancel }),
+    };
+  });
+  read.mockRejectedValueOnce(new StorageError("forbidden", { url: f.task.url, method: "GET" }));
+  await expect(f.edits.choose(conflict.id, choice, review)).rejects.toThrow();
+  for (const invalid of [
+    { url: f.inbox.url, status: 200, etag: review.etag ?? null },
+    { status: 206, etag: review.etag ?? null },
+    { status: 200, etag: 'W/"weak"' },
+    { status: 200, etag: null },
+  ] as const) {
+    read.mockResolvedValueOnce({ ...details, ...invalid, body: null });
+    await expect(f.edits.choose(conflict.id, choice, review)).rejects.toThrow();
+  }
+  read.mockResolvedValueOnce({ ...details, status: 200, etag: '"another"', body: null });
+  await expect(f.edits.choose(conflict.id, choice, review)).rejects.toThrow("changed again");
+  expect(f.edits.outbox.conflicts()).toHaveLength(1);
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Theirs");
+  await f.edits.choose(conflict.id, choice, review);
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe(
+    choice === "mine" ? "Mine" : "Theirs",
+  );
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "compare",
+  "keep theirs",
+])("releases %s if the server never finishes the read", async (step) => {
+  const f = await fixture();
+  await f.store.updateTask(f.task, (item) => {
+    item.title = "The words on this device";
+  });
+  await f.remote.updateTask(f.task, (item) => {
+    item.title = "The words elsewhere";
+  });
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  const conflict = f.edits.outbox.conflicts()[0];
+  if (!conflict) throw new Error("Missing task conflict");
+  const reviewed = await f.edits.review(conflict.id);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let requestSignal: AbortSignal | null | undefined;
+  if (step === "compare") {
+    f.send.mockImplementationOnce(async (input, init) => {
+      requestSignal = init?.signal;
+      entered.resolve();
+      await release.promise;
+      return f.pod.fetch(input, init);
+    });
+  } else {
+    const head = await f.raw.head(f.task.url);
+    vi.mocked(f.raw.head).mockImplementationOnce(async (_, options) => {
+      requestSignal = options?.signal;
+      entered.resolve();
+      await release.promise;
+      return head;
+    });
+  }
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const decision = (
+    step === "compare"
+      ? f.edits.review(conflict.id)
+      : f.edits.choose(conflict.id, "theirs", reviewed)
+  ).catch(() => "failed");
+  try {
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const outcome = await Promise.race([decision, Promise.resolve("still pending")]);
+    if (step === "compare") {
+      expect(outcome).toMatchObject({
+        mine: expect.stringContaining("The words on this device"),
+        theirs: undefined,
+      });
+    } else expect(outcome).toBe("failed");
+    expect(requestSignal?.aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    release.resolve();
+    await decision;
+  }
+  expect(f.edits.outbox.conflicts()).toHaveLength(1);
+  const fresh = await f.edits.review(conflict.id);
+  expect(fresh.theirs).toContain("The words elsewhere");
+  await f.edits.choose(conflict.id, "theirs", fresh);
+  expect(f.edits.outbox.pending()).toEqual([]);
+});
+
+it("does not turn a pending Keep theirs choice into permission to overwrite", async () => {
+  const f = await fixture();
+  await f.store.updateTask(f.task, (item) => {
+    item.title = "Mine";
+  });
+  await f.remote.updateTask(f.task, (item) => {
+    item.title = "Theirs";
+  });
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  const conflict = f.edits.outbox.conflicts()[0];
+  if (!conflict) throw new Error("Missing task conflict");
+  const review = await f.edits.review(conflict.id);
+  const current = await f.raw.head(f.task.url);
+  const hold = Promise.withResolvers<typeof current>();
+  vi.mocked(f.raw.head).mockReturnValueOnce(hold.promise);
+  const keep = f.edits.choose(conflict.id, "theirs", review);
+  try {
+    await expect(f.edits.outbox.resolve(conflict.id, "mine")).rejects.toThrow();
+  } finally {
+    hold.resolve(current);
+    await keep;
+  }
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Theirs");
+});
+
 it("checks the version once more between the conflict check and the write", async () => {
   const f = await fixture();
   await f.store.updateTask(f.task, (item) => {
@@ -525,6 +804,103 @@ it("checks the version once more between the conflict check and the write", asyn
   expect(changed).toBe(true);
   expect((await f.remote.readTask(f.task.url)).task.title).toBe("Latest");
   expect(f.edits.outbox.conflicts()).toHaveLength(1);
+});
+
+it.each([
+  null,
+  'W/"old"',
+])("offers to copy a task if replay reads %s instead of a safe version", async (etag) => {
+  const f = await fixture();
+  await f.store.updateTask(f.task, (item) => {
+    item.title = "Saved on the train";
+  });
+  const file = f.pod.files.get(f.task.url);
+  if (!file) throw new Error("Missing task");
+  file.etag = etag;
+  const before = f.pod.mutations().length;
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect(f.pod.mutations()).toHaveLength(before);
+  expect(f.edits.outbox.conflicts()).toHaveLength(1);
+  const conflict = f.edits.outbox.conflicts()[0];
+  if (!conflict) throw new Error("No task conflict");
+  const review = await f.edits.review(conflict.id);
+  expect(review.mine).toContain("Saved on the train");
+  await expect(f.edits.choose(conflict.id, "mine", review)).rejects.toThrow();
+  await f.edits.choose(conflict.id, "both", review);
+  expect(f.edits.outbox.pending()).toEqual([]);
+  const [copy] = f.pod.mutations().slice(before);
+  expect(copy?.headers.get("If-None-Match")).toBe("*");
+  expect(copy?.body).toContain("Saved on the train");
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Yesterday");
+});
+
+it.each([
+  "weak",
+  "absent",
+])("uses the matching read-back for a second task edit after a %s PUT version", async (version) => {
+  const f = await fixture();
+  f.reconnect();
+  const store = new TaskStore({
+    ...f.storeOptions,
+    fetch: async (input, init) => {
+      const result = await f.offline.fetch(input, init);
+      if (init?.method === "PUT") {
+        if (version === "weak") result.headers.set("ETag", 'W/"weak"');
+        else result.headers.delete("ETag");
+      }
+      return result;
+    },
+  });
+  const first = await store.updateTask(f.task, (item) => {
+    item.title = "Saved";
+  });
+  await store.updateTask(first, (item) => {
+    item.title = "Saved again";
+  });
+  expect((await f.remote.readTask(f.task.url)).task.title).toBe("Saved again");
+});
+
+it("doesn't send an uncached source DELETE ahead of a queued move", async () => {
+  const f = await fixture();
+  const source = await f.remote.createTask(f.inbox, { title: "Only copy", state: "open" });
+  const target = new URL("destination.ttl", source.url).href;
+  const ordered = f.offline.ordered();
+  ordered.start();
+  const io = new RdfIO(ordered.fetch);
+  await io.write(target, createTask(target, { title: "Only copy", state: "open" }), {
+    create: true,
+  });
+  expect(f.edits.outbox.pending()).toMatchObject([{ op: "create" }]);
+  f.reconnect();
+  await expect(io.remove(source.url, source.etag)).rejects.toThrow();
+  expect(f.pod.files.has(source.url)).toBe(true);
+  expect(f.pod.files.has(target)).toBe(false);
+});
+
+it("keeps a replayed move in the offline listings after a PUT without a version", async () => {
+  const f = await fixture();
+  const target = await f.remote.createProject("House");
+  const store = new OfflineTaskStore(
+    { ...f.storeOptions, fetch: f.offline.fetch },
+    f.offline.online,
+    f.offline.ordered,
+  );
+  f.reconnect();
+  await store.listProjects();
+  const folder = target.tracker.stateStore as string;
+  await store.listTasks(folder);
+  f.goOffline();
+  const moved = await store.moveTaskToProject(f.task, f.inbox, target);
+  f.pod.omitPutEtags = true;
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect(f.pod.files.has(f.task.url)).toBe(false);
+  expect((await store.listTasks(folder)).map((row) => row.url)).toEqual([moved.url]);
+  expect(await store.listTasks(new URL(".", f.task.url).href)).toEqual([]);
 });
 
 it("doesn't lend a merged task's validator to the older device document", async () => {

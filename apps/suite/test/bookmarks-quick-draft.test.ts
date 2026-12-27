@@ -20,6 +20,19 @@ it("remembers unfinished text with its own storage and account only", () => {
   expect(sessionStorage.length).toBe(0);
 });
 
+it("checks the preceding copy and confirms both saving and clearing it", () => {
+  expect(keepDrafts(key, drafts, [])).toBe(true);
+  expect(keepDrafts(key, [], [])).toBe(false);
+  expect(readDrafts(key)).toEqual(drafts);
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementationOnce(() => {});
+  expect(keepDrafts(key, [], drafts)).toBe(false);
+  expect(readDrafts(key)).toEqual(drafts);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {});
+  expect(keepDrafts(key, [{ text: "Next" }], drafts)).toBe(false);
+  expect(readDrafts(key)).toEqual(drafts);
+  expect(keepDrafts(key, [], drafts)).toBe(true);
+});
+
 it("rejects unreadable drafts and reports when they could not be kept", () => {
   for (const text of ["not JSON", '[{"text":3}]', '[{"text":"x","details":42}]']) {
     sessionStorage.setItem(key, text);

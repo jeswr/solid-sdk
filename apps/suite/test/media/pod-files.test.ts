@@ -61,6 +61,125 @@ it("deletes only covers that it stored itself", async () => {
   await files.removeCover(url);
   await expect(files.readImage(url)).rejects.toMatchObject({ code: "not-found" });
 });
+it("checks the exact private destination before uploading a picture", async () => {
+  const { storage, files, requireMember } = setUp();
+  const create = vi.spyOn(storage, "create");
+  requireMember.mockRejectedValueOnce(new Error("shared"));
+  await expect(files.saveCover(jpeg())).rejects.toThrow("shared");
+  expect(create.mock.calls.every(([, picture]) => picture === null)).toBe(true);
+  const url = await files.saveCover(jpeg());
+  expect(requireMember).toHaveBeenLastCalledWith(url);
+  expect(create.mock.calls.at(-1)?.[2]?.exactUrl).toBe(url);
+});
+it("does not delete a replacement or another file kept beside the covers", async () => {
+  const { storage, files } = setUp();
+  const url = await files.saveCover(jpeg());
+  await storage.write(url, jpeg(7), {
+    contentType: "image/jpeg",
+    ifMatch: (await storage.head(url)).etag as string,
+  });
+  const { url: other } = await storage.create(`${root}media/covers/`, jpeg(8), {
+    contentType: "image/jpeg",
+    name: "other.jpg",
+  });
+  await files.readImage(other);
+  const remove = vi.spyOn(storage, "delete");
+  await files.removeCover(url);
+  await files.removeCover(other);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await (await storage.read(url)).blob()).size).toBe(7);
+  expect((await (await storage.read(other)).blob()).size).toBe(8);
+});
+it("keeps the selected cover version through failed HEAD, failed DELETE and a racing replacement", async () => {
+  const { storage, files } = setUp();
+  const url = await files.saveCover(jpeg());
+  const version = (await storage.head(url)).etag as string;
+  vi.spyOn(storage, "head").mockRejectedValueOnce(new Error("offline"));
+  await expect(files.removeCover(url)).rejects.toThrow("offline");
+  const drop = storage.delete.bind(storage);
+  vi.spyOn(storage, "delete")
+    .mockRejectedValueOnce(new Error("denied"))
+    .mockImplementationOnce(async (...args) => {
+      await storage.write(url, jpeg(9), { contentType: "image/jpeg", ifMatch: version });
+      return drop(...args);
+    });
+  await expect(files.removeCover(url)).rejects.toThrow("denied");
+  await expect(files.removeCover(url)).rejects.toMatchObject({ code: "precondition-failed" });
+  await files.removeCover(url);
+  expect((await (await storage.read(url)).blob()).size).toBe(9);
+});
+it("evicts older uploads just like older downloads and leaves unseen files alone", async () => {
+  const { storage, files } = setUp();
+  const url = await files.saveCover(jpeg());
+  for (let i = 0; i < 60; i++) await files.saveCover(jpeg());
+  const remove = vi.spyOn(storage, "delete");
+  await files.removeCover(url);
+  expect(remove).not.toHaveBeenCalled();
+  const read = vi.spyOn(storage, "read");
+  expect((await files.readImage(url)).size).toBe(3);
+  expect(read).toHaveBeenCalledOnce();
+});
+it("limits uploads and keeps a newer image read even when a previous read fails after eviction", async () => {
+  const { storage, files } = setUp();
+  await expect(files.saveCover(jpeg(12 * 1024 * 1024 + 1))).rejects.toThrow("too large");
+  const url = await files.saveCover(jpeg());
+  const hold = Promise.withResolvers<never>();
+  const opened = mediaFiles(
+    storage,
+    async () => {},
+    async () => {},
+  );
+  const read = vi.spyOn(storage, "read").mockReturnValueOnce(hold.promise);
+  const first = opened.readImage(url);
+  for (let i = 0; i < 60; i++) await opened.saveCover(jpeg());
+  expect((await opened.readImage(url)).size).toBe(3);
+  hold.reject(new Error("connection"));
+  await expect(first).rejects.toThrow("connection");
+  await opened.readImage(url);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+it.each([
+  null,
+  'W/"weak"',
+  '"follow-up"',
+])("uses the saved bytes for an upload with version %s", async (etag) => {
+  const { storage, files } = setUp();
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementation(async (...args) => {
+    const reply = await create(...args);
+    return args[1]
+      ? { ...reply, etag, etagSource: etag === '"follow-up"' ? "follow-up" : "response" }
+      : reply;
+  });
+  const read = vi.spyOn(storage, "read");
+  const url = await files.saveCover(jpeg());
+  expect(read).toHaveBeenCalledOnce();
+  await files.removeCover(url);
+  await expect(storage.read(url)).rejects.toMatchObject({ code: "not-found" });
+});
+it("refuses changed uploads and never deletes an image without a trusted version", async () => {
+  const { storage, files } = setUp();
+  const create = storage.create.bind(storage);
+  const read = storage.read.bind(storage);
+  let changed: Blob | undefined = new Blob(["abc"]);
+  vi.spyOn(storage, "create").mockImplementation(async (...args) => {
+    const reply = await create(...args);
+    return { ...reply, etag: null };
+  });
+  vi.spyOn(storage, "read").mockImplementation(async (...args) => {
+    const file = await read(...args);
+    return { ...file, etag: null, blob: async () => changed ?? jpeg() };
+  });
+  await expect(files.saveCover(jpeg())).rejects.toThrow();
+  changed = jpeg(6);
+  await expect(files.saveCover(jpeg())).rejects.toThrow();
+  changed = undefined;
+  const url = await files.saveCover(jpeg());
+  const remove = vi.spyOn(storage, "delete");
+  await files.removeCover(url);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await files.readImage(url)).size).toBe(3);
+});
 it("reads a picture once and never treats another kind of file as one", async () => {
   const { storage, files } = setUp();
   const photo = await storage.create(root, jpeg(), {
@@ -107,6 +226,64 @@ it("keeps a goal for each year, changes them against the version it read, and cl
   expect(write.mock.calls[0]?.[2]?.ifMatch).toBeTruthy();
   expect(await files.saveGoal("2025", undefined)).toEqual({ 2026: 24 });
   expect(await files.goals()).toEqual({ 2026: 24 });
+});
+it("does not let an ignored late read accept a goal that was never shown", async () => {
+  const { storage, files, requirePrivate, requireMember } = setUp();
+  const other = mediaFiles(storage, requirePrivate, requireMember);
+  await files.saveGoal("2026", 12);
+  const read = storage.read.bind(storage);
+  const hold = Promise.withResolvers<void>();
+  vi.spyOn(storage, "read").mockImplementationOnce(async (...args) => {
+    await hold.promise;
+    return read(...args);
+  });
+  const ignored = files.goals();
+  expect(await files.goals()).toEqual({ 2026: 12 });
+  await other.saveGoal("2026", 30);
+  hold.resolve();
+  await ignored;
+  await expect(files.saveGoal("2026", 40)).rejects.toMatchObject({ goals: { 2026: 30 } });
+  expect(await other.goals()).toEqual({ 2026: 30 });
+});
+it.each([
+  20, 30,
+])("a delayed save for %i cannot acknowledge a different goal behind the current editor", async (next) => {
+  const { storage, files, requirePrivate, requireMember } = setUp();
+  const other = mediaFiles(storage, requirePrivate, requireMember);
+  await files.saveGoal("2026", 12);
+  await files.goals();
+  await other.saveGoal("2026", 20);
+  const read = storage.read.bind(storage);
+  const hold = Promise.withResolvers<void>();
+  vi.spyOn(storage, "read").mockImplementationOnce(async (...args) => {
+    const file = await read(...args);
+    await hold.promise;
+    return file;
+  });
+  const saving = files.saveGoal("2026", next);
+  await other.saveGoal("2026", 35);
+  expect(await files.goals()).toEqual({ 2026: 35 });
+  hold.resolve();
+  if (next === 20) expect(await saving).toEqual({ 2026: 20 });
+  else await expect(saving).rejects.toBeInstanceOf(GoalChanged);
+  expect(await files.saveGoal("2026", 40)).toEqual({ 2026: 40 });
+});
+it("never confirms a goal that wasn't created, changed or removed and can retry each one", async () => {
+  const { storage, files } = setUp();
+  const url = `${root}media/settings/goals.json`;
+  const create = storage.create.bind(storage);
+  vi.spyOn(storage, "create").mockImplementation(async (...args) =>
+    args[1] ? { url, created: true, etag: null } : create(...args),
+  );
+  await expect(files.saveGoal("2026", 12)).rejects.toThrow();
+  vi.mocked(storage.create).mockRestore();
+  expect(await files.saveGoal("2026", 12)).toEqual({ 2026: 12 });
+  const write = vi.spyOn(storage, "write");
+  for (const goal of [15, undefined]) {
+    write.mockResolvedValueOnce({ url, created: false, etag: null });
+    await expect(files.saveGoal("2026", goal)).rejects.toThrow();
+    expect(await files.saveGoal("2026", goal)).toEqual(goal ? { 2026: goal } : {});
+  }
 });
 it("ignores goals that make no sense and passes on failures", async () => {
   const { storage, files } = setUp();

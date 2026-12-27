@@ -106,6 +106,26 @@ it("loads an authenticated video and poster, retries network failure and pauses 
   expect(revoke).not.toHaveBeenCalledWith("blob:image/webp");
 });
 
+it("pauses and hides a video before a new session can read the same address", async () => {
+  const { library, pause, revoke } = await setup();
+  const view = await mount(h(VideoPlayer, { photo }));
+  const playing = view.host.querySelector("video") as HTMLVideoElement;
+  await act(() => playing.dispatchEvent(new window.Event("loadedmetadata")));
+  const pending = Promise.withResolvers<Response>();
+  const session = {
+    storageUrl: ROOT,
+    fetch: async (input: RequestInfo | URL) =>
+      String(input) === photo.contentUrl ? pending.promise : new Response(null, { status: 403 }),
+  };
+  state.usePhotos.mockReturnValue({ ...library, session });
+  await view.render(h(VideoPlayer, { photo }));
+  expect(revoke).toHaveBeenCalledWith("blob:video/mp4");
+  expect(view.host.querySelector("video")).toBeNull();
+  expect(pause.mock.contexts).toContain(playing);
+  await act(async () => pending.resolve(new Response(null, { status: 403 })));
+  expect(view.host.textContent).toContain("You don't have access");
+});
+
 it.each([
   3, 4,
 ])("offers a download without re-fetching after media decode/format error %s", async (code) => {
@@ -261,6 +281,49 @@ it.each([
 });
 
 describe("the playback limit for large videos (sst-cs81 F5)", () => {
+  it.each([
+    "headers",
+    "body",
+    "cancellation",
+  ])("offers a way out of a whole video that stalls during %s", async (where) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { fetch } = await setup();
+      const real = fetch.getMockImplementation() as typeof globalThis.fetch;
+      let request: AbortSignal | undefined;
+      const cancel = vi.fn(() =>
+        where === "cancellation" ? new Promise<void>(() => {}) : Promise.resolve(),
+      );
+      fetch.mockImplementation(async (input, init) => {
+        if (String(input) !== photo.contentUrl || init?.method) return real(input, init);
+        request = init?.signal ?? undefined;
+        if (where === "headers") return new Promise<Response>(() => {});
+        const response = new Response(new ReadableStream({ cancel }), {
+          headers: { "content-type": "video/mp4" },
+        });
+        if (where === "cancellation")
+          Object.defineProperty(response.body, "getReader", {
+            value: () => ({
+              read: async () => ({ done: false, value: { byteLength: VIDEO_PLAYBACK_LIMIT + 1 } }),
+              cancel,
+            }),
+          });
+        return response;
+      });
+      const view = await mount(h(VideoPlayer, { photo }));
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      const over = where === "cancellation";
+      if (!over) expect(view.host.textContent).toContain("Can't reach your storage");
+      if (where !== "headers") expect(cancel).toHaveBeenCalledOnce();
+      expect(request?.aborted).toBe(true);
+      fetch.mockImplementation(real);
+      await click(getByRole(view.host, "button", { name: over ? "Load it anyway" : "Retry" }));
+      expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   /** A response whose body reports `sizes` chunks without allocating them. */
   function large(sizes: number[], headers: Record<string, string>) {
     const cancel = vi.fn(async () => {});
@@ -419,6 +482,22 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
     await click(getByRole(view.host, "button", { name: "Load it anyway" }));
     expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
   });
+  it("asks separately before loading a replacement file under the same photo", async () => {
+    const { response } = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) });
+    const { fetch, real } = await override(response);
+    const view = await mount(h(VideoPlayer, { photo }));
+    fetch.mockImplementation(real);
+    await click(getByRole(view.host, "button", { name: "Load it anyway" }));
+    expect(view.host.querySelector("video")).not.toBeNull();
+    const other = { ...photo, contentUrl: `${ROOT}photos/originals/changed.mp4` };
+    const replacement = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT * 3) });
+    fetch.mockImplementation(async (input, init) =>
+      String(input) === other.contentUrl ? replacement.response : real(input, init),
+    );
+    await view.render(h(VideoPlayer, { photo: other }));
+    expect(view.host.querySelector("video")).toBeNull();
+    expect(view.host.textContent).toContain("Load it anyway");
+  });
   it("warns about the app on a phone before reading a large file", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
     const { response } = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) });
@@ -522,9 +601,13 @@ describe("a video that plays while it loads", () => {
   });
   it("never retries the whole file automatically on a refused part", async () => {
     const { player, reads, view, fetch } = await streaming(apple);
+    const starting = player();
     fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    expect(await ask(player(), 2 ** 20)).toBeNull();
-    await fail(player(), 2);
+    await act(async () => {
+      expect(await ask(starting, 2 ** 20)).toBeNull();
+    });
+    expect(view.host.textContent).toContain("You don't have access");
+    await fail(starting, 2);
     expect(view.host.textContent).toContain("You don't have access");
     expect(view.host.textContent).not.toContain("Can't reach your storage");
     expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
@@ -539,7 +622,9 @@ describe("a video that plays while it loads", () => {
       const { player, reads, view, fetch } = await streaming(apple);
       expect(await ask(player(), 0, 1)).toMatchObject({ body: new ArrayBuffer(2) });
       fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
-      expect(await ask(player(), 2 ** 20)).toBeNull();
+      await act(async () => {
+        expect(await ask(player(), 2 ** 20)).toBeNull();
+      });
       await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS));
       expect(view.host.textContent).toContain("You don't have access");
       expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
@@ -547,6 +632,21 @@ describe("a video that plays while it loads", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("stops a loaded video if a later part is refused without an element error", async () => {
+    const { player, reads, view, fetch } = await streaming(apple);
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    player().currentTime = 1.5;
+    fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await act(async () => {
+      expect(await ask(player(), 2 ** 20)).toBeNull();
+    });
+    expect(view.host.textContent).toContain("You don't have access");
+    expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+    expect(player().currentTime).toBe(1.5);
+    await view.unmount();
   });
   it("keeps the controls available if the browser blocks slideshow autoplay", async () => {
     await setup();

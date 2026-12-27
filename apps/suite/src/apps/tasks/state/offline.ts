@@ -9,6 +9,7 @@ import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
 import { z } from "zod";
+import { isStrongEtag } from "@/lib/strong-etag";
 import type { EditVersions } from "@/shell/sync/edit-context";
 import { formatDue } from "../lib/format/due";
 import { IssuesTaskStore } from "../lib/issues/store";
@@ -160,6 +161,8 @@ export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Couldn't save your changes";
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameBytes = (a: Uint8Array, b: Uint8Array | null) =>
+  b !== null && a.length === b.length && a.every((byte, index) => b[index] === byte);
 const networkError = (error: unknown) => error instanceof TypeError;
 const membershipOnline = "Reconnect to change who can use this project";
 /** Setup and deletion change the project and its permissions as one operation. In
@@ -233,6 +236,7 @@ export class TasksOffline {
     };
   };
   readonly confirm = (url: string, local: string, remote: string | null) => {
+    if (!isStrongEtag(remote)) return;
     this.validators.set(`${url}\u0000${local}`, remote);
     this.save();
     for (const listener of this.receipts) listener(url, local, remote);
@@ -246,9 +250,19 @@ export class TasksOffline {
   };
   readonly wasApplied = (id: string) => this.applied.has(id);
   /** A replay settled this resource: fence listing reads that began before it. */
-  readonly settled = (url: string) => {
+  readonly settled = async (url: string, saved: Resource | null) => {
     for (const key of [url, new URL(".", url).href])
       this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
+    if (!this.options.edits || this.cleared) return;
+    try {
+      // Retain the result including any merged fields. The outbox drops
+      // the pending overlay as soon as this callback returns.
+      const body = saved && (await serialize(saved.dataset));
+      await this.remember(url, body, saved?.etag ?? null, false);
+    } catch {
+      // Losing a cached read must not retry a committed mutation.
+      this.drop(url);
+    }
   };
   // Writes inside one scope (a project move) replay in order across resources: a source
   // delete never replays before the destination create it depends on has succeeded.
@@ -276,6 +290,9 @@ export class TasksOffline {
    */
   direct: (url: string) => boolean = () => false;
   private readonly changes = new Map<string, number>();
+  // An access refusal also invalidates earlier responses still being read.
+  private readonly reads = new Set<{ url: string; refused: number }>();
+  private readonly relisting = new Map<string, Promise<void>>();
   private readonly versions = new Map<string, Saved>();
   private readonly documents = new Map<string, Saved>();
   /** Documents whose saved copy (in `options.archive`) is out of date. */
@@ -296,6 +313,8 @@ export class TasksOffline {
       /** The shell's per-pod edit queue never accepts a permanent delete or an access change. */
       edits?: boolean;
       demo?: boolean;
+      /** No open page to tell background replay when the user cleared saved copies. */
+      background?: boolean;
       /** Where documents that the pod has too are saved; in `storage` when absent. */
       archive?: SavedDocuments<Saved> | undefined;
       onConfirm?: (url: string, local: string, remote: string | null) => void;
@@ -303,10 +322,11 @@ export class TasksOffline {
       onApplied?: (id: string) => void;
       wasApplied?: (id: string) => boolean;
       onEnqueue?: () => void;
-      onSettled?: (url: string) => void;
+      onSettled?: (url: string, saved: Resource | null) => Promise<void>;
     },
   ) {
     this.key = cacheKey(options.webId, options.storageUrl);
+    this.left = !!options.background;
     this.io = new RdfIO(options.fetch);
     try {
       const stored = z
@@ -319,7 +339,8 @@ export class TasksOffline {
         .parse(JSON.parse(options.storage?.getItem(this.key) ?? "null"));
       if (stored.webId === options.webId) {
         for (const [url, saved] of Object.entries(stored.documents)) this.documents.set(url, saved);
-        for (const [key, etag] of Object.entries(stored.validators)) this.validators.set(key, etag);
+        for (const [key, etag] of Object.entries(stored.validators))
+          if (isStrongEtag(etag)) this.validators.set(key, etag);
         for (const id of stored.applied) this.applied.add(id);
       }
     } catch {
@@ -370,7 +391,9 @@ export class TasksOffline {
     const saved = this.documents.get(url);
     if (this.cleared || !saved || saved.local || saved.deleted || saved.modified !== modified)
       return undefined;
-    return { url, etag: saved.etag, dataset: await parse(url, saved.body) };
+    const dataset = await parse(url, saved.body);
+    if (this.documents.get(url) !== saved) return undefined;
+    return { url, etag: saved.etag, dataset };
   };
   /** Documents last answered from their saved copy, because the pod gave no answer. */
   private readonly unreached = new Set<string>();
@@ -515,6 +538,7 @@ export class TasksOffline {
    */
   clear() {
     this.cleared = true;
+    for (const read of this.reads) read.refused = 401;
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     this.documents.clear();
@@ -541,9 +565,12 @@ export class TasksOffline {
     );
   }
   /** Lost access to a container or tracker also loses the cached documents inside it. */
-  private evict(url: string) {
+  private evict(url: string, status: number) {
     this.drop(url);
     const prefix = url.endsWith("/") ? url : url.replace(/\.ttl$/, "/");
+    for (const read of this.reads)
+      if (read.url === url || (prefix.endsWith("/") && read.url.startsWith(prefix)))
+        read.refused = status;
     if (prefix === url && !url.endsWith("/")) return;
     for (const [child, saved] of [...this.documents])
       if (child.startsWith(prefix) && child !== url && !(saved.local && this.waiting(child, false)))
@@ -570,6 +597,13 @@ export class TasksOffline {
     const parent = new URL(".", url).href;
     for (const key of [url, parent]) this.changes.set(key, (this.changes.get(key) ?? 0) + 1);
     const wacAllow = this.documents.get(url)?.wacAllow;
+    // The per-pod queue owns provisional versions. Keep the confirmed
+    // document and listing underneath until the change actually lands.
+    if (local && this.options.edits) {
+      this.keepVersion(url, { body: body ?? "", etag, local, deleted: body === null, wacAllow });
+      this.save();
+      return;
+    }
     this.keepVersion(url, this.documents.get(url));
     if (body === null) this.keep(url, { body: "", etag, local, deleted: true });
     else this.keep(url, { body, etag, local, ...(wacAllow ? { wacAllow } : {}) });
@@ -582,17 +616,25 @@ export class TasksOffline {
    * rather than reported as the write's failure.
    */
   private async relist(parent: string, url: string, present: boolean) {
-    const listing = this.documents.get(parent);
-    if (!listing) return;
-    try {
-      const dataset = await parse(parent, listing.body);
-      const members = node(parent, dataset).iris(`${NS.LDP}contains`);
-      if (present) members.add(url);
-      else members.delete(url);
-      this.keep(parent, { ...listing, body: await serialize(dataset) });
-    } catch {
-      this.drop(parent);
-    }
+    // If two writes finish together, each change starts with the listing
+    // left by the previous one. A refusal or a newer read takes precedence.
+    const update = (this.relisting.get(parent) ?? Promise.resolve()).then(async () => {
+      const listing = this.documents.get(parent);
+      if (!listing) return;
+      try {
+        const dataset = await parse(parent, listing.body);
+        const members = node(parent, dataset).iris(`${NS.LDP}contains`);
+        if (present) members.add(url);
+        else members.delete(url);
+        const body = await serialize(dataset);
+        if (listing === this.documents.get(parent)) this.keep(parent, { ...listing, body });
+      } catch {
+        if (listing === this.documents.get(parent)) this.drop(parent);
+      }
+    });
+    this.relisting.set(parent, update);
+    await update;
+    if (this.relisting.get(parent) === update) this.relisting.delete(parent);
   }
   /**
    * A write that goes straight to the pod (Issues, other pods, non-task documents). On success
@@ -669,7 +711,7 @@ export class TasksOffline {
    * The durable queue may outlive the read cache (quota, sign-out or clearing saved copies).
    * Recover the last version we accepted, including its validator for the next offline edit.
    */
-  private async restoreWaiting(outbox: Outbox, url: string) {
+  private async restoreWaiting(outbox: Outbox, url: string): Promise<Saved | undefined> {
     if (!localDocument(this.options.storageUrl, url)) return;
     await outbox.ready.catch(() => {});
     if (this.cleared || outbox !== this.options.outbox()) return;
@@ -678,13 +720,16 @@ export class TasksOffline {
       if (!cached || this.online()) return;
       const body = await this.overlay(url, cached.body);
       if (!this.cleared && cached === this.documents.get(url) && body !== cached.body)
-        this.keep(url, { ...cached, body });
+        return { ...cached, body };
       return;
     }
     const item = outbox
       .pending()
       .findLast(
-        (item) => item.url === url && item.guard?.tag === TASKS_REPLAY && item.status !== "failed",
+        (item) =>
+          item.url === url &&
+          item.guard?.tag === TASKS_REPLAY &&
+          (item.status !== "failed" || !this.online()),
       );
     if (!item || !url.endsWith(".ttl")) return;
     try {
@@ -700,14 +745,15 @@ export class TasksOffline {
       const intent = intentSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
       if (intent.url !== url || (intent.after === null && !intent.requires.length)) return;
       const etag = `"tasks-offline-${intent.revision}"`;
-      if (cached?.etag === etag) return;
-      this.keep(url, {
+      const saved = {
         body: intent.after ?? "",
         etag,
         local: true,
         deleted: intent.after === null,
         wacAllow: cached?.wacAllow,
-      });
+      };
+      this.keepVersion(url, saved);
+      return saved;
     } catch {
       // Leave unreadable work in Sync status. It must not hide a readable copy.
     }
@@ -726,17 +772,22 @@ export class TasksOffline {
       if (this.cleared) throw new Error("The Tasks account is no longer active");
     }
     const outbox = this.options.outbox();
-    if (method === "GET" && this.options.edits && outbox) {
-      await this.restoreWaiting(outbox, url);
+    let provisional: Saved | undefined;
+    if ((method === "GET" || method === "DELETE") && this.options.edits && outbox) {
+      provisional = await this.restoreWaiting(outbox, url);
       if (this.cleared) throw new Error("The Tasks account is no longer active");
     }
-    const cached = this.documents.get(url);
+    const cached = provisional ?? this.documents.get(url);
     if (method === "GET") {
       const generation = this.changes.get(url);
+      const read = { url, refused: 0 };
       const newer = () => {
+        if (read.refused) return new Response(null, { status: read.refused });
         if (generation === this.changes.get(url)) return null;
         const saved = this.documents.get(url);
-        return saved ? this.response(url, saved) : this.fetch(input, init);
+        return saved && !(this.options.edits && this.waiting(url))
+          ? this.response(url, saved)
+          : this.fetch(input, init);
       };
       if (cached && (!this.options.online() || (cached.local && this.waiting(url, false)))) {
         this.unreached.add(url);
@@ -759,9 +810,16 @@ export class TasksOffline {
           return new Response(null, { status: 404 });
         throw new TypeError("Not available offline");
       }
+      this.reads.add(read);
       try {
         const response = await this.options.fetch(input, init);
         this.unreached.delete(url);
+        // An intervening edit doesn't restore authority to read this file.
+        if (response.status === 401 || response.status === 403) {
+          this.evict(url, response.status);
+          this.save();
+          return response;
+        }
         const latest = newer();
         if (latest) return latest;
         if (
@@ -771,6 +829,8 @@ export class TasksOffline {
         ) {
           const text = await readCapped(response.clone(), CACHE_DOCUMENT_LIMIT);
           if (text === null) {
+            const latest = newer();
+            if (latest) return latest;
             // Too large for the localStorage cache: pass it through and drop any older copy.
             this.drop(url);
             this.save();
@@ -782,20 +842,21 @@ export class TasksOffline {
             local: false,
             wacAllow: response.headers.get("WAC-Allow"),
           };
+          const listing = url.endsWith("/") ? await parse(url, text) : undefined;
           const latest = newer();
           if (latest) return latest;
           this.keepVersion(url, cached);
-          this.keep(url, saved);
+          this.keep(url, this.options.edits ? { ...saved, body: text } : saved);
           if (
             this.deviceInbox &&
             url === new URL("tasks/projects/inbox.ttl", this.options.storageUrl).href
           )
             this.deviceInbox = false;
-          if (url.endsWith("/")) this.prune(url, await parse(url, text));
+          if (listing) this.prune(url, listing);
           this.saveRead();
           return this.response(url, saved);
-        } else if ([401, 403, 404, 410].includes(response.status)) {
-          this.evict(url);
+        } else if ([404, 410].includes(response.status)) {
+          this.evict(url, response.status);
           this.save();
         }
         return response;
@@ -804,7 +865,13 @@ export class TasksOffline {
         if (latest) return latest;
         if (!cached || !networkError(error)) throw error;
         this.unreached.add(url);
+        if (this.options.edits && url.endsWith("/")) {
+          const body = await this.overlay(url, cached.body);
+          return newer() ?? this.response(url, { ...cached, body });
+        }
         return this.response(url, cached);
+      } finally {
+        this.reads.delete(read);
       }
     }
     if (this.options.edits && !this.online() && method !== "HEAD" && method !== "OPTIONS") {
@@ -817,6 +884,10 @@ export class TasksOffline {
       if (this.direct(url) || /\.(?:acl|acr|meta)$/.test(url))
         throw new OfflineRefusal("Reconnect to make this change");
     }
+    // A queued move must not send a later step directly, even if we came
+    // back online between requests or the source was too large to cache.
+    if (scope?.pending.length && (!outbox || this.direct(url)))
+      throw new OfflineRefusal(DEPENDENCY_MESSAGE);
     if (!outbox || !["PUT", "DELETE"].includes(method) || this.direct(url))
       return this.passThrough(input, init, url, method);
     // The outbox confines every delivery to this account's storage, so a shared project in another
@@ -834,6 +905,7 @@ export class TasksOffline {
     const task = dataset ? new TaskItem(`${url}#it`, dataset, DataFactory) : null;
     const tracker = dataset ? new TaskTracker(`${url}#this`, dataset, DataFactory) : null;
     if (!task?.isTask && !tracker?.isTracker) {
+      if (scope?.pending.length) throw new OfflineRefusal(DEPENDENCY_MESSAGE);
       if (this.options.edits && !this.online())
         throw new OfflineRefusal("Reconnect to make this change");
       return this.passThrough(input, init, url, method);
@@ -877,7 +949,11 @@ export class TasksOffline {
       throw new OfflineRefusal(DELETE_ONLINE);
     if (this.options.edits && !url.endsWith(".ttl"))
       throw new OfflineRefusal("Reconnect to make this change");
-    const base = cached?.etag === local ? cached : this.versions.get(`${url}\u0000${local}`);
+    let base = cached?.etag === local ? cached : this.versions.get(`${url}\u0000${local}`);
+    if (!base && this.options.edits && local?.startsWith('"tasks-offline-')) {
+      const queued = await this.restoreWaiting(outbox, url);
+      if (queued?.etag === local) base = queued;
+    }
     if (!creating && !base) throw new Error("Not available offline");
     if (tracker?.isTracker && dataset && after !== null) {
       // Replay merges only the fields it knows; never queue a change it would silently drop.
@@ -988,21 +1064,20 @@ export class TasksOffline {
     for (const item of outbox?.pending() ?? []) {
       if (item.url !== delivery.url || item.guard?.tag !== TASKS_REPLAY) continue;
       const body = await outbox?.localBody(item.id);
-      if (body && equal([...body], [...(delivery.body ?? [])])) return item.id;
+      if (body && sameBytes(body, delivery.body)) return item.id;
     }
     return undefined;
   }
-  readonly replay: ReplayDelegate = async (delivery, ctx) => {
+  readonly replay: ReplayDelegate = async (delivery) => {
     try {
       // "Keep both" copies the change elsewhere, so the queued intent itself never applies.
       const id = delivery.purpose === "resolve-both" ? undefined : await this.entryId(delivery);
-      const result = await this.deliver(delivery, ctx);
+      const result = await this.deliver(delivery);
       if (id) {
         (this.options.onApplied ?? this.markApplied)(id);
       }
-      (this.options.onSettled ?? this.settled)(delivery.url);
+      await (this.options.onSettled ?? this.settled)(result?.url ?? delivery.url, result);
       this.resumeFollowers();
-      return result;
     } catch (error) {
       if (error instanceof ModelError && error.status === 0)
         throw new StorageError("network", { url: delivery.url, method: "PUT", cause: error });
@@ -1011,7 +1086,7 @@ export class TasksOffline {
       throw error;
     }
   };
-  private readonly deliver: ReplayDelegate = async (delivery) => {
+  private async deliver(delivery: Parameters<ReplayDelegate>[0]): Promise<Resource | null> {
     const intent = intentSchema.parse(
       JSON.parse(new TextDecoder().decode(delivery.body ?? new Uint8Array())),
     );
@@ -1090,7 +1165,7 @@ export class TasksOffline {
         )
           continue;
         const body = await outbox?.localBody(item.id);
-        if (body && equal([...body], [...(delivery.body ?? [])])) {
+        if (body && sameBytes(body, delivery.body)) {
           entry = item;
           break;
         }
@@ -1103,8 +1178,7 @@ export class TasksOffline {
         title: `${data.title} (copy)`,
         created: data.created ?? new Date(entry.createdAt),
       });
-      await this.createOnce(url, dataset);
-      return;
+      return this.createOnce(url, dataset);
     }
     if (!before && delivery.purpose !== "resolve-mine") {
       if (!after) throw new Error("Missing task contents");
@@ -1112,13 +1186,13 @@ export class TasksOffline {
       const local = `"tasks-offline-${intent.revision}"`;
       this.confirm(intent.url, local, result.etag);
       this.options.onConfirm?.(intent.url, local, result.etag);
-      return;
+      return result;
     }
     let current: Resource;
     try {
       current = await this.io.read(intent.url);
     } catch (error) {
-      if (!after && error instanceof ModelError && [404, 410].includes(error.status)) return;
+      if (!after && error instanceof ModelError && [404, 410].includes(error.status)) return null;
       if (this.options.edits && error instanceof ModelError && [404, 410].includes(error.status))
         throw conflictError(intent.url);
       throw error;
@@ -1155,7 +1229,7 @@ export class TasksOffline {
       } catch (error) {
         if (!(error instanceof ModelError && [404, 410].includes(error.status))) throw error;
       }
-      return;
+      return null;
     }
     const snapshot = [...current.dataset];
     const original = taskDetails(intent.url, before);
@@ -1273,7 +1347,10 @@ export class TasksOffline {
       // An interrupted send may already have committed. Don't write a fresh
       // generation for it. A merged generation cannot authorize replacing or
       // deleting the whole document from the unmerged device copy.
-      if (changedDocument) await this.checkInboxWrite(intent.url);
+      if (changedDocument) {
+        if (!isStrongEtag(current.etag)) throw conflictError(intent.url, current.etag);
+        await this.checkInboxWrite(intent.url);
+      }
       const result = changedDocument
         ? await this.io.write(intent.url, current.dataset, { etag: current.etag })
         : current;
@@ -1282,12 +1359,13 @@ export class TasksOffline {
         this.confirm(intent.url, local, result.etag);
         this.options.onConfirm?.(intent.url, local, result.etag);
       }
+      return result;
     } catch (error) {
       if (error instanceof Error && "status" in error && error.status === 412)
         throw conflictError(intent.url, null);
       throw error;
     }
-  };
+  }
 
   /** A cached Inbox may no longer be private by the time a change is delivered.
    * Check the actual write target too, including a new copy with its own policy. */
@@ -1364,7 +1442,7 @@ export async function reviewTask(
   storageUrl: string,
   url: string,
   body: Uint8Array | null,
-  fetch: typeof globalThis.fetch,
+  fetch: typeof globalThis.fetch | undefined,
 ): Promise<EditVersions> {
   const intent = intentSchema.parse(JSON.parse(new TextDecoder().decode(body ?? new Uint8Array())));
   if (!localDocument(storageUrl, url) || url !== intent.url || !url.endsWith(".ttl"))
@@ -1401,7 +1479,7 @@ export async function reviewTask(
       .join("\n");
   };
   const local = intent.after && (await parse(url, intent.after));
-  const current = await new RdfIO(fetch).read(url).catch(() => undefined);
+  const current = fetch ? await new RdfIO(fetch).read(url).catch(() => undefined) : undefined;
   return {
     ...(local ? {} : { move: true }),
     mine: local
@@ -1448,7 +1526,7 @@ export function tasksReplay({
             onApplied: mounted.markApplied,
             wasApplied: mounted.wasApplied,
           }
-        : { storage: safeStorage() }),
+        : { storage: safeStorage(), background: true }),
     });
     return replay.replay(delivery, ctx);
   };

@@ -271,15 +271,15 @@ export function installServiceWorker(
       signal.aborted
     )
       return none(404);
-    const page = await sw.clients.get(clientId).catch(() => undefined);
-    if (!page || signal.aborted || gen !== generation) return none(404);
-    const { port1, port2 } = new MessageChannel();
+    // A suspended page can stall the lookup itself. Sign-out, cancellation
+    // and the same 30 second deadline cover both lookup and playback.
+    let askedPage = false;
     const given = await new Promise<unknown>((resolve) => {
-      const pending = mediaRequests.get(clientId) ?? new Set<() => void>();
-      mediaRequests.set(clientId, pending);
+      let reply: MessagePort | undefined;
+      let pending = new Set<() => void>();
       // Tell the page too, so that it stops reading a part nobody is waiting for.
       const stop = () => {
-        port1.postMessage(null);
+        reply?.postMessage(null);
         finish(null);
       };
       const late = setTimeout(stop, 30_000);
@@ -288,28 +288,40 @@ export function installServiceWorker(
         signal.removeEventListener("abort", stop);
         pendingMedia.delete(stop);
         pending.delete(stop);
-        if (!pending.size) mediaRequests.delete(clientId);
-        port1.close();
+        if (!pending.size && mediaRequests.get(clientId) === pending)
+          mediaRequests.delete(clientId);
+        reply?.close();
         resolve(data);
       };
       pendingMedia.add(stop);
-      pending.add(stop);
       signal.addEventListener("abort", stop, { once: true });
-      port1.onmessage = ({ data }) => finish(data);
-      port1.onmessageerror = stop;
-      if (pending.size > 8) {
-        const [oldest] = pending;
-        (oldest as () => void)();
-      }
-      try {
-        page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
-          port2,
-        ]);
-      } catch {
-        port2.close();
-        stop();
-      }
+      void sw.clients.get(clientId).then((page) => {
+        if (!pendingMedia.has(stop)) return;
+        if (!page) return stop();
+        const { port1, port2 } = new MessageChannel();
+        reply = port1;
+        port1.onmessage = ({ data }) => finish(data);
+        port1.onmessageerror = stop;
+        pending = mediaRequests.get(clientId) ?? pending;
+        pending.add(stop);
+        mediaRequests.set(clientId, pending);
+        if (pending.size > 8) {
+          const [oldest] = pending;
+          (oldest as () => void)();
+        }
+        askedPage = true;
+        try {
+          page.postMessage(
+            { type: "media-part", id, start, ...(end === undefined ? {} : { end }) },
+            [port2],
+          );
+        } catch {
+          port2.close();
+          stop();
+        }
+      }, stop);
     });
+    if (!askedPage) return none(404);
     const { body: part, size, type, start: offset } = (given ?? {}) as Record<string, unknown>;
     if (
       signal.aborted ||

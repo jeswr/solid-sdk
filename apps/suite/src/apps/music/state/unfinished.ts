@@ -121,10 +121,13 @@ export function deletedFiles(
     });
   return {
     /** A replaced picture can also belong to a deleted song whose Undo is still open. */
-    async discard(files: readonly string[]): Promise<void> {
+    async discard(
+      files: readonly string[],
+      versions?: Readonly<Record<string, string>>,
+    ): Promise<void> {
       if (!files.length) return;
       const id = crypto.randomUUID();
-      store.change((now) => [...now, { id, at: 0, files }]);
+      store.change((now) => [...now, { id, at: 0, files, ...(versions && { versions }) }]);
       await finish((entry) => entry.id === id);
     },
     /** Remembers them; without `whileOffered` they are deleted when Music next looks. */

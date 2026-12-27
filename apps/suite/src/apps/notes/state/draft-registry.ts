@@ -218,6 +218,23 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   };
   const pending = createPendingDrafts({
     initial: [...initial.values()],
+    beforeDiscard(url) {
+      // An explicit choice must fail visibly if it would reappear after reload. Remove
+      // the adopted sources first, leaving this tab's copy for a retry if any step fails.
+      const versions = new Map(claimed.get(url));
+      const own = persisted.get(url);
+      if (own) versions.set(noteKey(url), own.revision);
+      for (const [key, revision] of versions) {
+        const text = storage.getItem(key);
+        if (text === null) continue;
+        const record = envelope.parse(JSON.parse(text));
+        if (record.revision !== revision || record.snapshot.note.url !== url) continue;
+        storage.removeItem(key);
+        if (storage.getItem(key) === text) throw new Error("The draft is still on this device");
+      }
+      claimed.delete(url);
+      persisted.delete(url);
+    },
     saved(url) {
       for (const [storageKey, revision] of claimed.get(url) ?? []) {
         try {

@@ -243,6 +243,7 @@ export function Modal({
   description,
   initialFocus,
   unsaved = false,
+  saving,
   discard = "Discard your changes?",
   returnFocus,
   children,
@@ -255,6 +256,8 @@ export function Modal({
   initialFocus?: string | undefined;
   /** Something has been typed that closing would lose, so closing asks first. */
   unsaved?: boolean;
+  /** Freeze the submitted values until the pod accepts or refuses them. */
+  saving?: boolean;
   /** The question it asks. */
   discard?: string;
   /** Where to go on closing when what opened it is gone. */
@@ -271,7 +274,9 @@ export function Modal({
       // A page opened from Home has its own history entry. As soon as there
       // is work to lose, Back must go through this form's discard question.
       backLayer={losing || undefined}
-      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
+      onOpenChange={(next) => {
+        if (!saving) next ? onOpenChange(true) : close();
+      }}
     >
       <DialogContent
         className="mon-dialog"
@@ -304,7 +309,18 @@ export function Modal({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {children}
+        {saving === undefined ? (
+          children
+        ) : (
+          <fieldset disabled={saving} style={{ display: "contents" }}>
+            {children}
+          </fieldset>
+        )}
+        {saving && (
+          <p className="sr-only" role="status">
+            Saving transaction…
+          </p>
+        )}
         {question}
       </DialogContent>
     </Dialog>

@@ -9,9 +9,11 @@ import {
   type ComponentType,
   type ReactNode,
   useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
 } from "react";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import { announceSignOut, queueMemory } from "./memory";
 import { createPlaybackStore, PlaybackContext, type PlaybackStore } from "./store";
@@ -19,7 +21,23 @@ import { createPlaybackStore, PlaybackContext, type PlaybackStore } from "./stor
 type Host = ComponentType<{ store: PlaybackStore }>;
 
 export function MusicPlayback({ children }: { children: ReactNode }) {
-  const [store] = useState(createPlaybackStore);
+  const accounts = useOptionalAccounts();
+  const ready = !accounts || accounts.status === "ready";
+  const owner = accounts?.active;
+  // Work can be queued before the first player mounts. Detaching that player
+  // alone cannot keep a pending Play or a folder's file names with its owner.
+  const scope = ready
+    ? JSON.stringify([owner?.id, owner?.webId, owner?.storageUrl, accounts?.sessionVersion])
+    : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each session owns its player and pending work.
+  const store = useMemo(createPlaybackStore, [scope]);
+  useEffect(
+    () => () => {
+      if (store.adding.busy) store.adding.stop();
+      store.sharing.end();
+    },
+    [store],
+  );
   const [Host, setHost] = useState<Host>();
   const wanted = useSyncExternalStore(
     store.subscribe,
@@ -32,7 +50,7 @@ export function MusicPlayback({ children }: { children: ReactNode }) {
     () => false,
   );
   useEffect(() => {
-    if (!wanted || failed || Host) return;
+    if (!ready || !wanted || failed || Host) return;
     let live = true;
     import("./playback-host").then(
       (module) => {
@@ -46,7 +64,7 @@ export function MusicPlayback({ children }: { children: ReactNode }) {
     return () => {
       live = false;
     };
-  }, [wanted, failed, Host, store]);
+  }, [ready, wanted, failed, Host, store]);
   useEffect(
     () =>
       onBeforeSignOut(async (account) => {
@@ -60,7 +78,7 @@ export function MusicPlayback({ children }: { children: ReactNode }) {
   return (
     <PlaybackContext value={store}>
       {children}
-      {wanted && Host ? <Host store={store} /> : null}
+      {ready && wanted && Host ? <Host store={store} /> : null}
     </PlaybackContext>
   );
 }

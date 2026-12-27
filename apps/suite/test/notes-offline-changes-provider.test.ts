@@ -206,6 +206,53 @@ it("leaves a note changed in the pod since alone and tells the person", async ()
   expect(s.value.active.data?.map((note) => note.title)).toEqual(["Plan v2"]);
 });
 
+it("does not drop a queued change or show a private title after leaving its account", async () => {
+  const s = fixture();
+  let active = true;
+  s.session.active = () => active;
+  const store = createNotesStore({ fetch: s.session.fetch, podRoot: POD, webId: WEBID });
+  const note = await store.create({ title: "Personal plans" });
+  const ui = await s.mount();
+  await goOffline();
+  await act(async () => s.value.offlineChanges.queue([note], { type: "trash" }));
+  const latest = await store.save(note, { title: "From my phone" }, note.etag);
+  const read = vi.spyOn(s.value.store, "read").mockImplementationOnce(async () => {
+    // A response was read as the right person, but the account ended as it was parsed.
+    active = false;
+    return latest;
+  });
+  await goOnline();
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  await vi.waitFor(() => expect(s.value.offlineChanges.sending).toBe(false));
+  expect(toasts.error.mock.calls.flat().join(" ")).not.toContain("Personal plans");
+  expect(listNoteChanges(localStorage, WEBID)).toMatchObject([{ title: "Personal plans" }]);
+  await ui.unmount();
+});
+
+it("an old Undo cannot return a discarded change to a signed-out account", async () => {
+  const s = fixture();
+  let active = true;
+  s.session.active = () => active;
+  const note = await createNotesStore({
+    fetch: s.session.fetch,
+    podRoot: POD,
+    webId: WEBID,
+  }).create({
+    title: "Left behind",
+  });
+  const ui = await s.mount();
+  await goOffline();
+  await act(async () => s.value.offlineChanges.queue([note], { type: "archive" }));
+  const [waiting] = s.value.offlineChanges.changes;
+  if (!waiting) throw new Error("No queued change");
+  await act(async () => s.value.offlineChanges.discard(waiting));
+  const undo = toasts.success.mock.calls.at(-1)?.[1]?.action?.onClick as () => void;
+  active = false;
+  await ui.unmount();
+  await act(async () => undo());
+  expect(listNoteChanges(localStorage, WEBID)).toEqual([]);
+});
+
 it("keeps a failed change until it is discarded, with Undo", async () => {
   const s = fixture();
   await s.mount();
@@ -243,6 +290,63 @@ it("keeps a failed change until it is discarded, with Undo", async () => {
     await s.value.offlineChanges.retry();
   });
   expect(s.value.offlineChanges.changes[0]?.error).toBeDefined();
+});
+
+it.each([
+  "full",
+  "changed",
+  "sending",
+  "lock refused",
+])("never announces discard or removes a different change (%s)", async (reason) => {
+  const s = fixture();
+  await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Morning" }, false, "default");
+  });
+  await goOffline();
+  const original = titled(s, "Morning");
+  if (!original) throw new Error("Missing original");
+  await act(async () => {
+    s.value.offlineChanges.queue([original], { type: "archive" });
+  });
+  const [entry] = s.value.offlineChanges.changes;
+  if (!entry) throw new Error("Missing change");
+  if (reason === "changed") {
+    await act(async () => {
+      s.value.offlineChanges.queue([original], { type: "addLabel", label: "Keep" });
+    });
+  }
+  const before = listNoteChanges(localStorage, WEBID);
+  const remove = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, "removeItem");
+  const existing = Object.getOwnPropertyDescriptor(navigator, "locks");
+  if (reason === "full")
+    remove.mockImplementationOnce(() => {
+      throw new Error("No access");
+    });
+  if (reason === "sending" || reason === "lock refused") {
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: async (_key: string, _options: unknown, callback: (lock: null) => unknown) => {
+          if (reason === "lock refused") throw new Error("Locks unavailable");
+          return callback(null);
+        },
+      },
+    });
+  }
+  toasts.success.mockClear();
+  try {
+    await act(async () => {
+      await s.value.offlineChanges.discard(entry);
+    });
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("discard"));
+    expect(listNoteChanges(localStorage, WEBID)).toEqual(before);
+  } finally {
+    remove.mockRestore();
+    if (existing) Object.defineProperty(navigator, "locks", existing);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
 });
 
 it("shows one card, not two, while a note saved on this device is being added", async () => {

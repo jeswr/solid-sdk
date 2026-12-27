@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -191,6 +192,9 @@ test("a task and an event asked for are added by the owner, with a button", asyn
   page,
 }, info) => {
   // The agent used to search the pod for these words and answer that it found nothing.
+  // On Sunday it correctly says "tomorrow, Monday". From Wednesday this
+  // request always names a Monday several days away.
+  await page.clock.install({ time: new Date("2026-12-23T12:00:00Z") });
   await page.goto("/agent/chat?new=1");
   await say(page, "Add a task to buy milk tomorrow");
   const task = answer(page).getByRole("article");
@@ -215,10 +219,8 @@ test("a task and an event asked for are added by the owner, with a button", asyn
 
   // The agent finds what the owner added.
   await say(page, "When is my lunch with Bob?");
-  // On a Sunday the agent says "is tomorrow, Monday".
-  await expect(answer(page)).toContainText(/“Lunch with Bob” is (on|tomorrow,) Monday/, {
-    timeout: 15_000,
-  });
+  await expect(answer(page)).toContainText("“Lunch with Bob” is on Monday", { timeout: 15_000 });
+  await expect(answer(page)).toContainText("December 28, from 1:00 PM to 2:00 PM");
   // After a reload the cards know what was added, and don't offer to add it again.
   await page.reload();
   const again = page.getByRole("article").filter({ hasText: "Buy milk" });

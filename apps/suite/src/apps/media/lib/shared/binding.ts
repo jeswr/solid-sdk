@@ -86,6 +86,24 @@ export function binding(storage: StorageClient, digest: string) {
         if (after?.folder === folder && !after.retired) throw invalid();
       }
     },
+    /** Release authority over the emptied tree before removing its folder,
+     * without touching a newer selection. */
+    async forget(folder: string) {
+      const current = await read();
+      if (current?.folder !== folder) return;
+      try {
+        await storage.delete(url, { ifMatch: current.etag });
+      } catch (error) {
+        if (
+          !(
+            error instanceof StorageError &&
+            ["not-found", "precondition-failed"].includes(error.code)
+          )
+        )
+          throw error;
+      }
+      if ((await read())?.folder === folder) throw invalid();
+    },
   };
 }
 

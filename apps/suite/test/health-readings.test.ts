@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Writer } from "n3";
@@ -6,11 +7,13 @@ import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import { saveImported, writeSamples } from "../src/apps/health/lib/data/import";
 import { isImported, loadMetric } from "../src/apps/health/lib/data/metrics";
 import {
+  addReadings,
   canChange,
   changesTo,
   deleteReadings,
   editReadings,
   ReadingChangedError,
+  type ReadingCopies,
   restoreReadings,
 } from "../src/apps/health/lib/data/readings";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
@@ -86,6 +89,37 @@ const next = { value: 72.9, at: new Date("2026-11-03T09:30:00Z"), note: "" };
 const moved = { value: 72.9, at: new Date("2026-10-30T09:30:00Z"), note: "Late" };
 const isPut = (url: string, init: RequestInit | undefined, path: string) =>
   init?.method === "PUT" && url === path;
+
+describe("retrying a manual entry", () => {
+  it("confirms a lost reply only while the saved file is still private", async () => {
+    let puts = 0;
+    let refuse = false;
+    const { store, all } = setup(async (url, init, go) => {
+      if (isPut(url, init, NOVEMBER)) puts++;
+      if (refuse && url === NOVEMBER && init?.method === "HEAD")
+        return new Response(null, { status: 403 });
+      return go();
+    });
+    await addReadings(store, [reading()], OWNER);
+    const only = await one(all);
+    refuse = true;
+    await expect(addReadings(store, [only], OWNER)).rejects.toThrow("private");
+    refuse = false;
+    await addReadings(store, [only], OWNER);
+    expect(puts).toBe(1);
+    expect(await one(all)).toEqual(only);
+  });
+  it("won't recreate a removed half of a blood pressure pair on retry", async () => {
+    const { store, all } = setup();
+    const first = reading({ iri: `${NOVEMBER}#one-systolic`, kind: "systolic", value: 120 });
+    const second = reading({ iri: `${NOVEMBER}#one-diastolic`, kind: "diastolic", value: 80 });
+    await addReadings(store, [first, second], OWNER);
+    await deleteReadings(store, [second]);
+    await expect(addReadings(store, [first, second], OWNER)).rejects.toThrow(ReadingChangedError);
+    expect(await all("systolic")).toEqual([first]);
+    expect(await all("diastolic")).toEqual([]);
+  });
+});
 
 describe("changing a saved reading", () => {
   it("keeps an imported blood pressure pair together when one half is corrected", async () => {
@@ -290,7 +324,7 @@ _:when a time:Instant ; time:inXSDDateTimeStamp "2026-11-03T08:00:00Z"^^<${NS.XS
     await writeSamples(store, [reading()], OWNER, () => {});
     fail = true;
     const from = await one(all);
-    const copies = new Set<string>();
+    const copies: ReadingCopies = new Map();
     const attempt = (to: typeof next) => editReadings(store, [changeTo(store, from, to)], copies);
     await expect(attempt(moved)).rejects.toThrow("Offline");
     // Never lost: both are there until it is finished.
@@ -348,7 +382,7 @@ _:when a time:Instant ; time:inXSDDateTimeStamp "2026-11-03T08:00:00Z"^^<${NS.XS
     expect(await one(all)).toMatchObject({ iri: from.iri, value: 61 });
 
     const second = await one(all);
-    const copies = new Set<string>();
+    const copies: ReadingCopies = new Map();
     fail = true;
     await expect(editReadings(store, [changeTo(store, second, moved)], copies)).rejects.toThrow(
       "Offline",
@@ -369,6 +403,152 @@ _:when a time:Instant ; time:inXSDDateTimeStamp "2026-11-03T08:00:00Z"^^<${NS.XS
       ReadingChangedError,
     );
     expect((await all()).map(({ value }) => value).sort()).toEqual([50, 73.2]);
+  });
+  it("does not claim another device's reading after losing a conditional create", async () => {
+    let race: (() => Promise<unknown>) | undefined;
+    const { store, all } = setup(async (url, init, go) => {
+      if (isPut(url, init, OCTOBER)) {
+        const run = race;
+        race = undefined;
+        await run?.();
+      }
+      return go();
+    });
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const change = changeTo(store, await one(all), moved);
+    race = () => writeSamples(store, [{ ...change.to, value: 68 }], OWNER, () => {});
+    await expect(editReadings(store, [change])).rejects.toThrow(ReadingChangedError);
+    expect((await all()).map(({ value }) => value).sort()).toEqual([68, 73.2]);
+  });
+  it.each([
+    "same",
+    "own month",
+    "source changed",
+  ])("leaves another device's correction of a partial copy alone when retrying (%s)", async (retry) => {
+    let fail = false;
+    const { store, all } = setup((url, init, go) =>
+      fail && isPut(url, init, NOVEMBER) ? Promise.reject(new TypeError("Offline")) : go(),
+    );
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const from = await one(all);
+    const change = changeTo(store, from, moved);
+    const copies: ReadingCopies = new Map();
+    fail = true;
+    await expect(editReadings(store, [change], copies)).rejects.toThrow("Offline");
+    fail = false;
+    await writeSamples(store, [{ ...change.to, value: 68 }], OWNER, () => {});
+    const changed = retry === "source changed";
+    if (changed) await writeSamples(store, [{ ...from, value: 65 }], OWNER, () => {});
+    const attempt = retry === "own month" ? changeTo(store, from, next) : change;
+    await expect(editReadings(store, [attempt], copies)).rejects.toThrow(ReadingChangedError);
+    expect((await all()).map(({ value }) => value).sort()).toEqual(changed ? [65, 68] : [68, 73.2]);
+  });
+  it.each([
+    "changed",
+    "gone",
+    "offline",
+  ])("checks the new month before taking out the original when the copy is %s", async (why) => {
+    let offline = false;
+    const { store, all } = setup(async (url, _init, go) => {
+      if (offline && url === OCTOBER) throw new TypeError("Offline");
+      return go();
+    });
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const from = await one(all);
+    const change = changeTo(store, from, moved);
+    const moving = {
+      ...store,
+      async write(...args: Parameters<typeof store.write>) {
+        const answer = await store.write(...args);
+        if (args[0] === OCTOBER) {
+          if (why === "changed")
+            await writeSamples(store, [{ ...change.to, value: 68 }], OWNER, () => {});
+          if (why === "gone") await deleteReadings(store, [change.to]);
+          if (why === "offline") offline = true;
+        }
+        return answer;
+      },
+    };
+    await expect(editReadings(moving, [change])).rejects.toThrow(
+      why === "offline" ? "Offline" : ReadingChangedError,
+    );
+    offline = false;
+    expect(await all()).toContainEqual(from);
+    if (why === "changed") expect(await all()).toContainEqual({ ...change.to, value: 68 });
+  });
+  it.each([
+    "lost reply",
+    "failed write",
+    "failed update",
+    "lost update reply",
+  ])("keeps track of a possible partial copy when changing the month after a %s", async (failure) => {
+    let stopCopy = false;
+    let stopSource = false;
+    const { store, all } = setup(async (url, init, go) => {
+      if (stopCopy && isPut(url, init, OCTOBER)) {
+        if (failure.startsWith("lost")) await go();
+        throw new TypeError("Copy failed");
+      }
+      if (stopSource && isPut(url, init, NOVEMBER)) throw new TypeError("Source failed");
+      return go();
+    });
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const from = await one(all);
+    const copies: ReadingCopies = new Map();
+    const attempt = (to: typeof next) => editReadings(store, [changeTo(store, from, to)], copies);
+    if (failure.includes("update")) {
+      stopSource = true;
+      await expect(attempt(moved)).rejects.toThrow("Source failed");
+      stopSource = false;
+    }
+    stopCopy = true;
+    await expect(attempt({ ...moved, value: 60 })).rejects.toThrow("Copy failed");
+    stopCopy = false;
+    await attempt(next);
+    expect(await one(all)).toMatchObject({ iri: from.iri, value: next.value, at: next.at });
+    expect(copies.size).toBe(0);
+  });
+  it("does not withdraw a partial copy after a correction races its cleanup", async () => {
+    let race: (() => Promise<unknown>) | undefined;
+    let fail = false;
+    const { store, all } = setup(async (url, init, go) => {
+      if (fail && isPut(url, init, NOVEMBER)) throw new TypeError("Offline");
+      if (isPut(url, init, OCTOBER)) {
+        const run = race;
+        race = undefined;
+        await run?.();
+      }
+      return go();
+    });
+    await writeSamples(store, [reading()], OWNER, () => {});
+    const from = await one(all);
+    const copies: ReadingCopies = new Map();
+    const change = changeTo(store, from, moved);
+    fail = true;
+    await expect(editReadings(store, [change], copies)).rejects.toThrow("Offline");
+    fail = false;
+    race = () => writeSamples(store, [{ ...change.to, note: "Other device" }], OWNER, () => {});
+    await expect(editReadings(store, [changeTo(store, from, next)], copies)).rejects.toThrow(
+      ReadingChangedError,
+    );
+    expect(await all()).toContainEqual({ ...change.to, note: "Other device" });
+  });
+  it("finishes after another device has already removed a partial imported copy", async () => {
+    let fail = false;
+    const { store, all } = setup((url, init, go) =>
+      fail && isPut(url, init, NOVEMBER) ? Promise.reject(new TypeError("Offline")) : go(),
+    );
+    await writeSamples(store, [reading({ iri: `${NOVEMBER}#csv-test-weight` })], OWNER, () => {});
+    const from = await one(all);
+    const copies: ReadingCopies = new Map();
+    const change = changeTo(store, from, moved);
+    fail = true;
+    await expect(editReadings(store, [change], copies)).rejects.toThrow("Offline");
+    fail = false;
+    await deleteReadings(store, [change.to]);
+    await editReadings(store, [changeTo(store, from, next)], copies);
+    expect(copies.size).toBe(0);
+    expect(await one(all)).toMatchObject({ iri: from.iri, value: next.value });
   });
 });
 

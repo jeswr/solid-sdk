@@ -19,6 +19,7 @@ const store = vi.hoisted(() => ({
   tag: vi.fn(async () => true),
   retag: vi.fn(async () => true),
   remove: vi.fn(() => () => {}),
+  settled: vi.fn(async () => {}),
   importBookmarks: vi.fn(async () => {}),
 }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
@@ -200,6 +201,37 @@ it("keeps exactly what was typed through Back and never submits a draft", async 
   expect(field("Link to save").value).toBe("");
 });
 
+it("doesn't replace an older draft when the first read of it fails", async () => {
+  history.replaceState(null, "", "/bookmarks#add=example.org&note=Words");
+  await render();
+  await type(field("Notes"), "Only here");
+  const read = Storage.prototype.getItem;
+  const blocked = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+    this: Storage,
+    key,
+  ) {
+    if (key.startsWith("suite.bookmarks.quick.")) throw new Error("Storage busy");
+    return read.call(this, key);
+  });
+  try {
+    await reopen();
+  } finally {
+    blocked.mockRestore();
+  }
+  await type(field("Link to save"), "example.net/next");
+  expect(field("Link to save").value).toBe("example.net/next");
+  const saved = sessionStorage.getItem(
+    "suite.bookmarks.quick.v1:https://me.example/#i\u0000https://me.example/",
+  );
+  expect(saved).toContain("Only here");
+  expect(host.querySelector(".bkm-quick [role=alert]")?.textContent).toContain("draft");
+  await click(button("Save"));
+  await reopen();
+  expect(field("Link to save").value).toBe("example.org");
+  expect(field("Notes").value).toBe("Only here");
+  expect(store.add).toHaveBeenCalledOnce();
+});
+
 it("keeps a draft underneath an incoming shared address and its details", async () => {
   await render();
   await type(field("Link to save"), "example.com/half");
@@ -287,6 +319,65 @@ it("keeps edits to a returned link as a draft instead of sending the old address
   await reopen();
   expect(field("Link to save").value).toBe("example.com/corrected");
   expect(store.add).toHaveBeenCalledOnce();
+});
+
+it("keeps typed details when Show it opens an older bookmark for the same page", async () => {
+  history.replaceState(null, "", "/bookmarks#add=example.org&note=Words");
+  await render();
+  await type(field("Notes"), "My unfinished note");
+  await click(button("Save"));
+  await click(button("Show it"));
+  expect(titles()).toEqual(["First"]);
+  await reopen();
+  expect(field("Notes").value).toBe("My unfinished note");
+  expect(store.add).not.toHaveBeenCalled();
+});
+
+it("retries Save again after a failed save even when an older bookmark has the same URL", async () => {
+  history.replaceState(null, "", "/bookmarks#add=example.org&title=First&note=Words");
+  await render();
+  await type(field("Notes"), "Only on this device");
+  await click(button("Save"));
+  store.add.mockResolvedValueOnce(false);
+  await click(button("Save again"));
+  await reopen();
+  expect(store.add).toHaveBeenCalledTimes(2);
+  expect(store.add).toHaveBeenLastCalledWith([
+    expect.objectContaining({ data: expect.objectContaining({ notes: "Only on this device" }) }),
+  ]);
+});
+
+it("keeps both drafts if there is no room for a pending link and the pod refuses it", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/half");
+  history.replaceState(null, "", "/bookmarks#add=example.org%2Fnew&note=Words");
+  await reopen();
+  await type(field("Notes"), "Can't lose this");
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    store.add.mockResolvedValueOnce(false);
+    await click(button("Save"));
+    expect(store.add).toHaveBeenCalledOnce();
+    expect(field("Notes").value).toBe("Can't lose this");
+    expect(host.querySelector(".bkm-quick [role=alert]")?.textContent).toContain("draft");
+  } finally {
+    blocked.mockRestore();
+  }
+  await click(button("Save"));
+  expect(field("Link to save").value).toBe("example.com/half");
+});
+
+it("doesn't announce a private bookmark after its account has closed", async () => {
+  await render();
+  let answer = (_ok: boolean) => {};
+  store.add.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)));
+  await type(field("Link to save"), "example.com/private-name");
+  await click(button("Save"));
+  await reopen();
+  await act(async () => answer(true));
+  expect(toast).not.toHaveBeenCalled();
 });
 
 it("says when leaving could lose a draft and accepts a later edit", async () => {
@@ -892,12 +983,136 @@ it("keeps a failed link for next time when the box can't take it back", async ()
 
 it("does not bring back a link that was deleted while it was still being saved", async () => {
   sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
-  vi.mocked(store.add).mockImplementationOnce(() => new Promise(() => {}));
+  const writing = Promise.withResolvers<boolean>();
+  vi.mocked(store.add).mockImplementationOnce(() => writing.promise);
   await render();
   expect(sessionStorage.getItem(unsentKey)).not.toBeNull();
   await rowAction("First", "Delete");
   expect(store.remove).toHaveBeenCalledOnce();
   expect(sessionStorage.getItem(unsentKey)).toBeNull();
+  await act(async () => writing.resolve(false));
+  expect(field("Link to save").value).toBe("");
+});
+
+it.each([
+  "read",
+  "remove",
+  "update",
+])("does not claim deletion if this tab can't clear the unsent link (%s)", async (step) => {
+  const items = [leftBehind("one", "https://example.com/x")];
+  if (step === "update") items.push(leftBehind("unrelated", "https://example.com/y"));
+  sessionStorage.setItem(unsentKey, JSON.stringify(items));
+  const writing = Promise.withResolvers<boolean>();
+  store.add.mockImplementation(() => writing.promise);
+  await render();
+  const method = step === "read" ? "getItem" : step === "remove" ? "removeItem" : "setItem";
+  const refusal = vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+    throw new Error("Unavailable");
+  });
+  try {
+    await rowAction("First", "Delete");
+  } finally {
+    refusal.mockRestore();
+    await act(async () => writing.resolve(false));
+    store.add.mockResolvedValue(true);
+  }
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("delete"));
+  expect(JSON.parse(sessionStorage.getItem(unsentKey) ?? "[]")).toEqual(items);
+});
+
+it.each([
+  "available",
+  "full",
+])("Undo recovers a failed deleted link over new typing with storage %s", async (storage) => {
+  const link = leftBehind("one", "https://example.com/x", {
+    title: "My draft",
+    notes: "Important",
+  });
+  sessionStorage.setItem(unsentKey, JSON.stringify([link]));
+  const writing = Promise.withResolvers<boolean>();
+  store.add.mockImplementationOnce(() => writing.promise);
+  await render();
+  await rowAction("First", "Delete");
+  const undo = toast.mock.lastCall?.[1] as { action: { onClick: () => void } };
+  snapshot = { ...snapshot, items: snapshot.items.slice(1) };
+  await act(async () => writing.resolve(false));
+  await type(field("Link to save"), "example.com/half");
+  const blocked =
+    storage === "full"
+      ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("Storage full");
+        })
+      : undefined;
+  try {
+    await act(async () => undo.action.onClick());
+  } finally {
+    blocked?.mockRestore();
+  }
+  expect(field("Link to save").value).toBe("https://example.com/x");
+  expect(field("Notes").value).toBe("Important");
+  expect(field("Title").value).toBe("My draft");
+  if (storage === "full") expect(host.querySelector(".bkm-quick [role=alert]")).not.toBeNull();
+  await click(button("Save"));
+  expect(field("Link to save").value).toBe("example.com/half");
+});
+
+it("doesn't recreate an unsent link from a late Undo after the deletion committed", async () => {
+  sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
+  const writing = Promise.withResolvers<boolean>();
+  store.add.mockImplementationOnce(() => writing.promise);
+  await render();
+  await rowAction("First", "Delete");
+  const undo = toast.mock.lastCall?.[1] as { action: { onClick: () => void } };
+  const [, commit] = store.remove.mock.lastCall as unknown as [string[], () => void];
+  await act(async () => commit());
+  snapshot = { ...snapshot, items: snapshot.items.slice(1) };
+  await act(async () => writing.resolve(false));
+  await act(async () => undo.action.onClick());
+  expect(field("Link to save").value).toBe("");
+  expect(sessionStorage.getItem(unsentKey)).toBeNull();
+  await reopen();
+  expect(store.add).toHaveBeenCalledOnce();
+});
+
+it("doesn't delete the only draft while a quick save has no copy in the pending list", async () => {
+  await render();
+  await type(field("Link to save"), "example.com/pending");
+  const writing = Promise.withResolvers<boolean>();
+  store.add.mockImplementationOnce(() => writing.promise);
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    await click(button("Save"));
+  } finally {
+    blocked.mockRestore();
+  }
+  const [sent] = store.add.mock.lastCall as unknown as [{ id: string }[]];
+  const id = sent[0]?.id;
+  if (!id) throw new Error("Not sending");
+  snapshot = {
+    ...snapshot,
+    items: [{ id, data: { title: "Pending", url: "https://example.com/pending" } }],
+  };
+  await render();
+  await rowAction("Pending", "Delete");
+  await act(async () => writing.resolve(false));
+  expect(field("Link to save").value).toBe("example.com/pending");
+  expect(store.remove).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("delete"));
+  await reopen();
+  expect(field("Link to save").value).toBe("example.com/pending");
+});
+
+it("doesn't offer Add details for a save that finished after the person deleted the link", async () => {
+  sessionStorage.setItem(unsentKey, JSON.stringify([leftBehind("one", "https://example.com/x")]));
+  const writing = Promise.withResolvers<boolean>();
+  store.add.mockImplementationOnce(() => writing.promise);
+  await render();
+  await rowAction("First", "Delete");
+  await act(async () => writing.resolve(true));
+  expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("Saved"), expect.anything());
 });
 
 it("finishes saving the links that an earlier page left, once the list is known", async () => {

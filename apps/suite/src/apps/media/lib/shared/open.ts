@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** Opening a list in someone else's pod. */
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { readBoundedText, refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseSharedMediaList, type SharedMediaList } from "@jeswr/solid-media-log";
+import type { PodSession } from "@/lib/session/pod-session";
 import { descriptionOf, MAX_SHARED_BYTES } from "./address";
 
 const PATIENCE_MS = 30_000;
@@ -34,4 +36,5 @@ export async function readSharedList(
   }
 }
 /** Where this device keeps the lists opened from other people (`lib/other-pods/opened-items.ts`). */
-export const openedKey = (webId: string) => `media:opened:${webId}`;
+export const openedKey = (webId: string, storage?: Pick<PodSession, "mode" | "storageUrl">) =>
+  `media:opened:${webId}${storage ? `\u0000${storage.mode}\u0000${storage.storageUrl}` : ""}`;

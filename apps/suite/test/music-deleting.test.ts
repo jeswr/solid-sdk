@@ -329,6 +329,15 @@ describe("the files of deleted songs", () => {
     expect(await files.take(other)).toBeUndefined();
     expect(localStorage.length).toBe(0);
   });
+  it("keeps the old picture's version through cleanup failure and reopening", async () => {
+    const pinned = { picture: '"original"' };
+    const first = deletedFiles(account, async (urls) => urls);
+    await first.discard(["picture"], pinned);
+    const remove = vi.fn(async () => [] as string[]);
+    await deletedFiles(account, remove).takeUp();
+    expect(remove).toHaveBeenCalledExactlyOnceWith(["picture"], pinned);
+    expect(localStorage.length).toBe(0);
+  });
   it("remembers failed picture cleanups and waits for another tab's Undo before removing a shared picture", async () => {
     const remove = vi
       .fn(async (_files: readonly string[]) => [] as string[])

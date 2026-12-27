@@ -29,6 +29,8 @@ export interface VideoStream {
   readonly broken: () => boolean;
   /** A denied read must not trigger a second request for the whole video. */
   readonly refusal: () => ErrorCategory | undefined;
+  /** A player can stall without ever firing a media error. */
+  onRefusal(listener: (reason: ErrorCategory) => void): () => void;
 }
 interface Part {
   readonly start: number;
@@ -80,7 +82,8 @@ async function exactPart(
   const length = response.headers.get("content-length");
   if (
     !type ||
-    !isStrongEtag(etag) ||
+    // A complete file in this answer never has to be joined to another one.
+    (!(start === 0 && end + 1 === size) && !isStrongEtag(etag)) ||
     (encoding !== null && encoding.toLowerCase() !== "identity") ||
     (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1)) ||
     !response.body ||
@@ -169,6 +172,7 @@ export async function openVideo(
   let answered = false;
   let failed = false;
   let refused: ErrorCategory | undefined;
+  const listeners = new Set<(reason: ErrorCategory) => void>();
   const recent: Part[] = [];
   const asking = new Set<AbortController>();
   const stop = () => {
@@ -208,6 +212,8 @@ export async function openVideo(
           refused = why;
           // A seek may still have other reads and retries pending.
           stop();
+          for (const listener of listeners) listener(why);
+          listeners.clear();
           return undefined;
         }
       }
@@ -301,5 +307,12 @@ export async function openVideo(
     size: first.size,
     broken: () => failed || !answered,
     refusal: () => refused,
+    onRefusal(listener) {
+      if (refused) listener(refused);
+      else listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }

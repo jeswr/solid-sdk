@@ -6,7 +6,7 @@ import type { RemovedTracks } from "../../lib/data/catalog";
 import { documentUrl, musicRoot } from "../../lib/data/library";
 import type { DeletedPlaylist } from "../../lib/data/playlists";
 import { ShownError } from "../../lib/errors";
-import { Playlist, parseMusic, readLibrary, serializeMusic } from "../../lib/model";
+import { parseMusic, readLibrary, serializeMusic } from "../../lib/model";
 import { S } from "../../lib/model/vocab";
 import { parseEntry, type SavedSmartPlaylist } from "../../lib/smart/saved";
 
@@ -185,8 +185,8 @@ export async function unpack(item: SavedItem): Promise<Deletion> {
   if (item.kind === "playlist") {
     const doc = statements[0];
     check(doc && item.playlist);
-    const p = new Playlist(item.playlist, doc.quads);
-    check(p.types.size && p.title === item.name);
+    const p = readLibrary(doc.quads).playlists.find((list) => list.value === item.playlist);
+    check(p && p.title === item.name && p.tracks.length === item.count);
     return {
       kind: item.kind,
       data: {

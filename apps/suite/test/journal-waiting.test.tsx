@@ -169,3 +169,40 @@ it("can save a missing entry as a copy without recreating the original", async (
   await click(button("Save a copy"));
   expect(choose).toHaveBeenCalledExactlyOnceWith("compare", "both", lost);
 });
+
+it.each([
+  null,
+  'W/"only"',
+])("explicitly discards a local change when the pod returns %s", async (etag) => {
+  const { edits, review, choose } = queue(
+    [{ ...waiting, status: "conflict" }],
+    [{ id: "compare", itemId: "first" }],
+  );
+  const resolve = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Unavailable"))
+    .mockResolvedValue(undefined);
+  edits.outbox.resolve = resolve;
+  Object.assign(edits, { signal: new AbortController().signal });
+  edits.adapter.reconnected = vi.fn(async () => {});
+  review.mockResolvedValue({ mine: "Mine", theirs: "Read only", etag, canCopy: false });
+  await mount(screen(edits));
+  await click(button("Review versions"));
+  expect(button("Keep mine").disabled).toBe(true);
+  expect(button("Keep theirs").disabled).toBe(true);
+  await click(button("Discard my change"));
+  await click(button("Keep my change"));
+  expect(resolve).not.toHaveBeenCalled();
+  await click(button("Discard my change"));
+  await click(button("Discard change"));
+  expect(document.body.textContent).toContain("Couldn't discard");
+  await click(button("Check again"));
+  await click(button("Discard my change"));
+  await click(button("Discard change"));
+  expect(resolve.mock.calls).toEqual([
+    ["compare", "theirs"],
+    ["compare", "theirs"],
+  ]);
+  expect(choose).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});

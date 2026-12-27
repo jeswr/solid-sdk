@@ -45,7 +45,8 @@ decode it and begin playing as the first ends. Other browsers reuse one element.
 of ten minutes or longer, Music tries an authenticated range request when the service worker is
 available. It streams files of at least 16 MiB in parts of up to 1 MiB when the server supplies
 consistent ranges and a strong ETag. The worker receives no pod URL or credentials and caches
-no audio. A missing worker or unsupported ranges fall back to loading the whole file. Restarting
+no audio. A missing worker, unsupported ranges or a stalled start fall back to loading the whole
+file. Whole-file playback and downloads are limited to 1 GiB per file. Restarting
 a song reuses the loaded source. Music releases the audio URLs and aborts unused reads when
 the queue changes or the player closes. Pod artwork shares one authenticated fetch and object URL per cover within a session,
 revoked after its last consumer unmounts. Browser codec support varies; decode failures offer a

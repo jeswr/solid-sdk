@@ -730,6 +730,46 @@ describe("importing and exporting", () => {
     expect(already).toBe(1);
     expect(own.has(entries[0])).toBe(true);
   });
+  it("treats a saved Netflix finish in Media's own export as the person's choice", async () => {
+    const onImport = show();
+    const item = record({
+      source: "Netflix",
+      kind: "tv",
+      status: "finished",
+      finished: "2026-01-03",
+    });
+    await chooseCsv(["media.csv", serializeMediaCsv([item.data])]);
+    expect(screen.queryByRole("checkbox", { name: /series as finished/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 item" }));
+    const [entries, , own] = onImport.mock.calls[0] ?? [];
+    expect(entries).toMatchObject([{ status: "finished", finished: "2026-01-03" }]);
+    expect(own.has(entries[0])).toBe(true);
+  });
+  it("tells a running import apart from offline and labels an incomplete export", async () => {
+    const dialog = (busy: boolean, offline: boolean) => (
+      <MediaImportDialog
+        records={[record()]}
+        lists={[]}
+        busy={busy}
+        partial
+        offline={offline}
+        onClose={noop}
+        onImport={noop}
+      />
+    );
+    const { rerender } = render(dialog(true, false));
+    await chooseCsv(["watched.csv", "Name,Year\nRoad North,2012"]);
+    const button = screen.getByRole("button", { name: "Import 1 item" });
+    expect(screen.getByText(/Another import is running/)).toBeTruthy();
+    expect(screen.queryByText(/You're offline/)).toBeNull();
+    expect(screen.getByText(/includes only the items shown/)).toBeTruthy();
+    expect(button).toHaveProperty("disabled", true);
+    rerender(dialog(false, true));
+    expect(screen.getByText(/You're offline/)).toBeTruthy();
+    expect(button).toHaveProperty("disabled", true);
+    rerender(dialog(false, false));
+    expect(button).toHaveProperty("disabled", false);
+  });
   it("reads several services' files together, and says which rows were skipped and why", async () => {
     const onImport = show();
     await chooseCsv(

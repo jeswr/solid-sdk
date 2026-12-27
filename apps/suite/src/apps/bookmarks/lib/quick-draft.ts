@@ -17,19 +17,26 @@ export type QuickDraft = z.infer<typeof draft>;
 export const draftKey = ({ webId, storageUrl }: { webId: string; storageUrl: string }) =>
   `suite.bookmarks.quick.v1:${webId}\u0000${storageUrl}`;
 
+const list = z.array(draft);
+const read = (key: string) => list.parse(JSON.parse(sessionStorage.getItem(key) ?? "[]"));
 export function readDrafts(key: string): QuickDraft[] {
   try {
-    return z.array(draft).parse(JSON.parse(sessionStorage.getItem(key) ?? "[]"));
+    return read(key);
   } catch {
     return [];
   }
 }
 
-export function keepDrafts(key: string, drafts: QuickDraft[]): boolean {
+export function keepDrafts(key: string, drafts: QuickDraft[], expected?: QuickDraft[]): boolean {
   try {
-    if (drafts.length) sessionStorage.setItem(key, JSON.stringify(drafts));
+    // A failed initial read looks like an empty box. Don't replace words
+    // that weren't in the last copy seen by this page.
+    if (expected && JSON.stringify(read(key)) !== JSON.stringify(list.parse(expected)))
+      return false;
+    const stored = drafts.length ? JSON.stringify(drafts) : null;
+    if (stored !== null) sessionStorage.setItem(key, stored);
     else sessionStorage.removeItem(key);
-    return true;
+    return sessionStorage.getItem(key) === stored;
   } catch {
     return false;
   }

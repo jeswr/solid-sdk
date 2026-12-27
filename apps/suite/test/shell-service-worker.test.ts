@@ -1036,4 +1036,35 @@ describe("a part of a video", () => {
     given = { body: four(), size: 100, type: "audio/mp4" };
     expect((await play())?.status).toBe(504);
   });
+
+  it.each([
+    "abort",
+    "sign out",
+    "timeout",
+  ])("settles a stalled player lookup on %s, ignoring a late client", async (cause) => {
+    const { play, get, page, dispatch } = await watching(() => undefined);
+    const lookup = Promise.withResolvers<typeof page>();
+    get.mockReturnValueOnce(lookup.promise);
+    const controller = new AbortController();
+    const request = ask();
+    Object.defineProperty(request, "signal", { value: controller.signal });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = play(request);
+      expect(get).toHaveBeenCalledOnce();
+      if (cause === "abort") controller.abort();
+      if (cause === "sign out") await dispatch("message", { data: { type: "forget-pages" } });
+      await vi.advanceTimersByTimeAsync(cause === "timeout" ? 30_000 : 0);
+      const first = await Promise.race([pending, Promise.resolve(undefined)]);
+      expect(first?.status).toBe(404);
+      expect(vi.getTimerCount()).toBe(0);
+      lookup.resolve(page);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.postMessage).not.toHaveBeenCalled();
+    } finally {
+      lookup.resolve(page);
+      controller.abort();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { strToU8, zipSync } from "fflate";
 import { audit, capture, card, expect, folders, navigate, openNote, test } from "../fixtures/notes";
 
@@ -12,6 +13,34 @@ async function shoppingList(page: Parameters<typeof card>[0]) {
 
 const tick = (page: Parameters<typeof card>[0], name: string) =>
   card(page, "Shopping").getByRole("checkbox", { name, exact: true });
+
+test.describe("with a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("checklist boxes accept a direct tap, a tap on the larger label and Space", async ({
+    page,
+  }) => {
+    await shoppingList(page);
+    const dialog = await openNote(page, "Shopping");
+    const box = (name: string) =>
+      dialog.getByRole("checkbox", { name, exact: true, includeHidden: true });
+    await box("Milk").tap();
+    await expect(box("Milk")).toBeChecked();
+    const tea = await box("Tea").boundingBox();
+    if (!tea) throw new Error("The checkbox is missing");
+    await page.touchscreen.tap(tea.x + tea.width / 2, tea.y - 7);
+    await expect(box("Tea")).toBeChecked();
+    await expect(dialog.getByRole("textbox", { name: "Note body", exact: true })).not.toBeFocused();
+    await box("Rice").press("Space");
+    await expect(box("Rice")).toBeChecked();
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.reload();
+    await openNote(page, "Shopping");
+    await dialog.getByRole("button", { name: "3 ticked", exact: true }).click();
+    for (const item of ["Milk", "Tea", "Rice"]) await expect(box(item)).toBeChecked();
+    for (const item of ["Bread", "Apples"]) await expect(box(item)).not.toBeChecked();
+  });
+});
 
 test("ticks a list quickly with no connection, and the ticks are there after a reload", async ({
   page,

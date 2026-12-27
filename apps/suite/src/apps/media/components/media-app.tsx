@@ -23,6 +23,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,7 @@ import { SHARED_PATH, sharedListIn } from "../lib/shared/address";
 import { entryOf } from "../lib/shared/contents";
 import {
   againEntry,
+  entryPatch,
   isOpen,
   onePerWork,
   oneSitting,
@@ -62,7 +64,7 @@ import {
 import { type ListSnapshot, ListStore } from "../state/list-store";
 import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
-import { reviewDraftsFor } from "../state/review-drafts";
+import { isUnsaved, type ReviewDraft, reviewDraftsFor } from "../state/review-drafts";
 import { useMediaSearchItems } from "../state/use-search-items";
 import { useSharing } from "../state/use-sharing";
 import { AddDialog, type AddOutcome, DetailsDialog, FinishDialog } from "./dialogs";
@@ -228,18 +230,31 @@ function plainError(error: unknown, fallback: string): string {
     ? error.message
     : (storageProblem(error) ?? fallback);
 }
+function previousValues(record: MediaRecord, patch: Partial<MediaEntry>) {
+  return Object.fromEntries(
+    Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
+  ) as Partial<MediaEntry>;
+}
 type OpenDialog =
   | { name: "add"; title?: string; list?: MediaList }
   | { name: "list"; list?: MediaList }
   | { name: "lists"; records: readonly MediaRecord[] }
   | { name: "share"; list: MediaList; records: readonly MediaRecord[]; folder: string }
-  | { name: "finish" | "again" | "details" | "cover"; id: string }
+  | { name: "finish" | "again" | "details" | "cover"; record: MediaRecord }
   | null;
 
 const PAGES = ["item", "year", "diary", "lists", "list", "shared"] as const;
 
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
+  const active = useRef<PodSession | null>(null);
+  useLayoutEffect(() => {
+    active.current = session;
+    return () => {
+      active.current = null;
+    };
+  }, [session]);
+  const here = () => active.current === session && session.active?.() !== false;
   // React may begin this render many times before it keeps one, each time with a session of its
   // own, so nothing is asked of the pod here: the store opens its repository on its first load,
   // which an effect starts.
@@ -373,7 +388,8 @@ function Tracker({ session }: { session: PodSession }) {
   const change = useCallback<MediaContextValue["change"]>(
     async (record, patch) => {
       setSaid("");
-      await store.change(record.id, patch);
+      const changed = entryPatch(record.data, { ...record.data, ...patch });
+      await store.change(record.id, changed, previousValues(record, changed));
       setSaid(savedMessage(record.data, patch) ?? "");
     },
     [store],
@@ -406,17 +422,20 @@ function Tracker({ session }: { session: PodSession }) {
     try {
       const records = store.getSnapshot().records;
       const folder = await sharing.store.prepare(list, records);
-      setDialog({ name: "share", list, records, folder });
+      if (here()) setDialog({ name: "share", list, records, folder });
     } catch (error) {
+      if (!here()) return;
       toast.error(plainError(error, `Couldn't check access to '${list.data.title}'. Try again.`));
     }
   };
   const stopSharing = async (list: MediaList) => {
     try {
       await sharing.store.end(list.url);
+      if (!here()) return false;
       toast.success(`'${list.data.title}' is no longer shared`);
       return true;
     } catch {
+      if (!here()) return false;
       const { closed } = sharing.store.getSnapshot()[list.url] ?? {};
       toast.error(endingProblem(list.data.title, closed));
       return false;
@@ -425,16 +444,16 @@ function Tracker({ session }: { session: PodSession }) {
   /** What the person chose in the share dialog, looked at once it closes. */
   const settleSharing = async ({ url, data: { title } }: MediaList) => {
     try {
-      if ((await sharing.settle(url)) === undefined)
+      if ((await sharing.settle(url)) === undefined && here())
         toast.error(`Couldn't check who can open '${title}'. Its page shows it once that's known.`);
     } catch {
-      toast.error(endingProblem(title, sharing.store.getSnapshot()[url]?.closed));
+      if (here()) toast.error(endingProblem(title, sharing.store.getSnapshot()[url]?.closed));
     }
   };
   const update: MediaContextValue["update"] = (record, patch) => {
-    void change(record, patch).catch((error: unknown) =>
-      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
-    );
+    void change(record, patch).catch((error: unknown) => {
+      if (here()) toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`));
+    });
   };
   /** Returns how to take the offer back, when nothing was changed after all. */
   const offerUndo = (label: string, restore: () => Promise<void>) => {
@@ -467,54 +486,69 @@ function Tracker({ session }: { session: PodSession }) {
       ? onLists.leaveNext(record)
       : undefined;
   const changeWithUndo: MediaContextValue["changeWithUndo"] = async (record, patch, label) => {
-    const before = Object.fromEntries(
-      Object.keys(patch).map((key) => [key, record.data[key as keyof MediaEntry]]),
-    ) as Partial<MediaEntry>;
+    const changed = entryPatch(record.data, { ...record.data, ...patch });
+    const before = previousValues(record, changed);
     await change(record, patch);
+    if (!here()) return;
     const putBack = leaveNext(record, patch);
     offerUndo(label, async () => {
-      await store.change(record.id, before);
+      await store.change(record.id, before, changed);
       await putBack?.();
     });
   };
   const updateWithUndo: MediaContextValue["updateWithUndo"] = (record, patch, label) => {
-    void changeWithUndo(record, patch, label).catch((error: unknown) =>
-      toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
-    );
+    void changeWithUndo(record, patch, label).catch((error: unknown) => {
+      if (here()) toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`));
+    });
   };
   /** Says what was added, with a way to it: it may stand anywhere on the shelf. */
   const added = (record: MediaRecord, how: AddOutcome) => {
+    if (!here()) return;
     const { title } = record.data;
     toast.success(how === "added" ? `Added ${title}` : `${title} is on your shelf already`, {
       id: `media-added-${crypto.randomUUID()}`,
-      action: { label: "Open", onClick: () => router.push(itemHref(latest(record))) },
+      action: {
+        label: "Open",
+        onClick: () => {
+          if (here()) router.push(itemHref(latest(record)));
+        },
+      },
     });
   };
   /** The same entry as it is now: a change can give one from an import an address of its own. */
   const latest = (record: MediaRecord) =>
     store.getSnapshot().records.find(({ id }) => id === record.id) ?? record;
   const addedTo = (list: MediaList, record: MediaRecord, quiet = false) => {
+    if (session.active?.() === false) return;
     const { title } = record.data;
     void onLists.add(list, [latest(record)]).then(
-      (count) =>
-        quiet ||
+      (count) => {
+        if (quiet || !here()) return;
         toast.success(
           count
             ? `Added ${title} to '${list.data.title}'`
             : `${title} is on '${list.data.title}' already`,
-        ),
-      () => toast.error(`${title} is on your shelf, but couldn't be put on '${list.data.title}'.`),
+        );
+      },
+      () => {
+        if (here())
+          toast.error(`${title} is on your shelf, but couldn't be put on '${list.data.title}'.`);
+      },
     );
   };
   const shown = page === "item" ? itemFor(state.records, ref) : undefined;
-  const chosen =
-    dialog && "id" in dialog ? state.records.find(({ id }) => id === dialog.id) : undefined;
+  // Retain the form for copying even if a reload stops showing its item.
+  const chosen = dialog && "record" in dialog ? latest(dialog.record) : undefined;
   const remove = async (record: MediaRecord) => {
     // What is still being written goes with its item, and comes back with it.
-    const taken = [drafts, noteDrafts].map((kept) => ({ kept, draft: kept.take(record) }));
+    const taken = [drafts, noteDrafts].map((kept) => ({
+      kept,
+      draft: kept.take(record),
+      copy: undefined as ReviewDraft | undefined,
+    }));
     const putBack = () => {
-      for (const { kept, draft } of taken)
-        if (draft) void kept.putBack({ ...draft, focused: false });
+      for (const { kept, draft, copy } of taken)
+        if (draft && (!copy || kept.take(copy))) void kept.putBack({ ...draft, focused: false });
     };
     router.replace(shelfAddress.current);
     const removing = store.remove(record);
@@ -524,7 +558,13 @@ function Tracker({ session }: { session: PodSession }) {
       const deleted = await removing.catch(() => undefined);
       // It couldn't be deleted, so it is on the shelf still.
       if (!deleted) return;
-      await store.restore(deleted);
+      try {
+        await store.restore(deleted);
+      } catch (error) {
+        for (const item of taken)
+          if (item.draft && isUnsaved(item.draft)) item.copy ??= item.kept.keepForCopy(item.draft);
+        throw error;
+      }
       putBack();
     });
     try {
@@ -532,7 +572,8 @@ function Tracker({ session }: { session: PodSession }) {
     } catch (error) {
       takeBack();
       putBack();
-      toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
+      if (here())
+        toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
   const runImport = (
@@ -545,6 +586,7 @@ function Tracker({ session }: { session: PodSession }) {
     void store
       .importEntries(entries, already, own, files.length ? { files, store: listStore } : undefined)
       .then((job) => {
+        if (!here()) return;
         if (job.error === "incomplete-library") {
           toast.error(
             "Couldn't check your whole library for duplicates, so nothing was imported. Refresh and try again.",
@@ -557,6 +599,8 @@ function Tracker({ session }: { session: PodSession }) {
           job.error === "owner-only" &&
             "Some items weren't saved because your pod couldn't confirm that only you can see them.",
           entries.length > 0 && `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
+          job.keptDetails > 0 &&
+            `Kept your existing reviews, ratings or notes on ${job.keptDetails} ${job.keptDetails === 1 ? "item" : "items"}.`,
           job.skipped > 0 && `${job.skipped} already on your shelf.`,
           job.failed > 0 && `${job.failed} couldn't be saved.`,
           files.length > 0 && job.failed > 0 && "No lists were added. Try the same files again.",
@@ -573,7 +617,9 @@ function Tracker({ session }: { session: PodSession }) {
         if (job.failed || progress?.failed.length) toast.error(message);
         else toast.success(message);
       })
-      .catch(() => toast.error("Couldn't start this import. Try again."));
+      .catch(() => {
+        if (here()) toast.error("Couldn't start this import. Try again.");
+      });
   };
   const add = () =>
     setDialog({
@@ -583,9 +629,10 @@ function Tracker({ session }: { session: PodSession }) {
   const canAdd = !state.loading && !offline;
   const shelf = {
     records: state.records,
-    ready: canAdd && !state.error && !state.importJob?.running,
+    ready: canAdd && !state.error && !state.incomplete && !state.importJob?.running,
     async add(item: SharedMediaTitle, status: "want" | "finished") {
       const record = await store.save(entryOf(item, status));
+      if (!here()) return;
       toast.success(
         status === "want"
           ? `Added ${item.title} to what you want to try`
@@ -593,7 +640,9 @@ function Tracker({ session }: { session: PodSession }) {
         {
           action: {
             label: status === "want" ? "Open" : "Rate it",
-            onClick: () => router.push(itemHref(latest(record))),
+            onClick: () => {
+              if (here()) router.push(itemHref(latest(record)));
+            },
           },
         },
       );
@@ -604,6 +653,7 @@ function Tracker({ session }: { session: PodSession }) {
         items.map((item) => [mediaImportKey(entryOf(item)), entryOf(item)] as const),
       );
       const job = await store.importEntries([...entries.values()]).catch(() => undefined);
+      if (!here()) return;
       const added = job?.imported ?? 0;
       if (added)
         toast.success(`Added ${added} ${added === 1 ? "title" : "titles"} to what you want to try`);
@@ -629,7 +679,7 @@ function Tracker({ session }: { session: PodSession }) {
     drafts,
     noteDrafts,
     coverNeeded: (cover, exceptId) => store.coverNeeded(cover, exceptId),
-    finish: (record) => setDialog({ name: "finish", id: record.id }),
+    finish: (record) => setDialog({ name: "finish", record }),
     lists,
     listActions: onLists,
     addToLists: (records) => setDialog({ name: "lists", records }),
@@ -650,7 +700,7 @@ function Tracker({ session }: { session: PodSession }) {
     shortcuts.push([
       "e",
       "Edit details",
-      () => setDialog({ name: "details", id: shown.id }),
+      () => setDialog({ name: "details", record: shown }),
       canAdd,
     ]);
   if (shown && !lists.unsupported)
@@ -775,20 +825,23 @@ function Tracker({ session }: { session: PodSession }) {
                   <ItemView
                     key={shown.id}
                     record={shown}
-                    onEdit={() => setDialog({ name: "details", id: shown.id })}
-                    onCover={() => setDialog({ name: "cover", id: shown.id })}
+                    onEdit={() => setDialog({ name: "details", record: shown })}
+                    onCover={() => setDialog({ name: "cover", record: shown })}
                     onRemove={() => void remove(shown)}
                     onAgain={() => {
                       // Seen in one sitting: ask when and how it was, and log that.
                       if (oneSitting(shown.data.kind))
-                        return setDialog({ name: "again", id: shown.id });
+                        return setDialog({ name: "again", record: shown });
                       const entry = againEntry(shown);
                       void store
                         .save(entry)
-                        .then(() => toast.success(`${entry.title} is in progress again`))
-                        .catch((error: unknown) =>
-                          toast.error(plainError(error, "Couldn't add this. Try again.")),
-                        );
+                        .then(() => {
+                          if (here()) toast.success(`${entry.title} is in progress again`);
+                        })
+                        .catch((error: unknown) => {
+                          if (here())
+                            toast.error(plainError(error, "Couldn't add this. Try again."));
+                        });
                       router.push("/media");
                     }}
                   />
@@ -926,7 +979,9 @@ function Tracker({ session }: { session: PodSession }) {
         <ListDetailsDialog
           list={dialog.list}
           onClose={() => setDialog(null)}
-          onCreated={(list) => router.push(listHref(list))}
+          onCreated={(list) => {
+            if (here()) router.push(listHref(list));
+          }}
         />
       )}
       {dialog?.name === "lists" && (
@@ -955,7 +1010,7 @@ function Tracker({ session }: { session: PodSession }) {
           onClose={() => setDialog(null)}
           onAgain={async (entry, token) => {
             await store.save(entry, undefined, token);
-            toast.success(`${entry.title} logged again`);
+            if (here()) toast.success(`${entry.title} logged again`);
           }}
         />
       )}
@@ -971,7 +1026,9 @@ function Tracker({ session }: { session: PodSession }) {
         <MediaImportDialog
           records={state.records}
           lists={lists.loaded && !lists.unavailable && !lists.unsupported ? lists.lists : undefined}
-          offline={offline || !!job?.running}
+          offline={offline}
+          busy={!!job?.running}
+          partial={state.incomplete || state.error || state.skipped.length > 0}
           onClose={() => router.replace(shelfAddress.current)}
           onImport={runImport}
         />

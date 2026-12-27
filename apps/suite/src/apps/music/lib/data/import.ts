@@ -16,6 +16,7 @@ import {
   extractAudioMetadata,
 } from "../metadata/metadata";
 import { MusicWriteError } from "../model";
+import { deleteUnused } from "./catalog";
 import { loadLibrary, type MusicOwner, musicRoot, provision } from "./library";
 import {
   createMusicBinary,
@@ -146,7 +147,7 @@ interface Uploaded {
   readonly file: MusicFile;
   readonly song: OwnedSong;
   /** Files that this import wrote, to take back if the library can't be changed. */
-  readonly written: readonly string[];
+  readonly written: readonly [string, string][];
   /** Files that were there already, and what to store if they have gone meanwhile. */
   readonly found: readonly FoundFile[];
   /** Tells its doubles how it ended: with the song's identity, or the reason that it failed. */
@@ -350,7 +351,7 @@ export async function importMusic(
       flush();
     async function store() {
       await prepare();
-      const written: string[] = [];
+      const written: [string, string][] = [];
       const found: FoundFile[] = [];
       const write = async (
         url: string,
@@ -358,8 +359,10 @@ export async function importMusic(
         type: string,
         read: FoundFile["read"] = async () => body,
       ) => {
-        if (await createMusicBinary(fetch, storage, url, body, type, needed)) written.push(url);
-        else found.push({ url, type, read });
+        const created = await createMusicBinary(fetch, storage, url, body, type, needed, (etag) => {
+          written.push([url, etag]);
+        });
+        if (!created) found.push({ url, type, read });
       };
       const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
       const wanted =
@@ -450,21 +453,9 @@ function albumFolder(path: string): string {
 async function removeUnused(
   fetch: typeof globalThis.fetch,
   storage: string,
-  written: readonly string[],
+  written: readonly [string, string][],
 ): Promise<void> {
   if (!written.length) return;
-  try {
-    // An imported album or another tab may already reference this attempt's files.
-    const live = await loadLibrary(fetch, storage);
-    const used = new Set([
-      ...live.models.tracks.flatMap((track) => [track.contentUrl, track.lyricsUrl]),
-      ...live.models.albums.map((album) => album.imageUrl),
-    ]);
-    const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
-    await Promise.allSettled(
-      written.filter((url) => !used.has(url)).map((url) => scoped(url, { method: "DELETE" })),
-    );
-  } catch {
-    // The library can't be read either.
-  }
+  const versions = Object.fromEntries(written);
+  await deleteUnused(fetch, storage, Object.keys(versions), versions);
 }

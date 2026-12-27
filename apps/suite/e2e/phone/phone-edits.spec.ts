@@ -141,6 +141,13 @@ test("a profile without a saved sign-in cannot change a cached task", async ({ b
     await expect(check).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Task title" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await expect(page.getByText("Buy apples", { exact: true })).toHaveCount(0);
+    await phone.open("/tasks/inbox/?create=task");
+    await expect(check).toBeVisible();
+    await page.keyboard.press("c");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await expect(page.getByRole("textbox", { name: "Task title" })).toHaveCount(0);
+    await expect(page.getByText("Buy apples", { exact: true })).toHaveCount(0);
     expect(writes).toEqual([]);
   } finally {
     await phone.close();

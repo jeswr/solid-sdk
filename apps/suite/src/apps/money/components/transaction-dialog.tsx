@@ -124,6 +124,9 @@ export function TransactionDialog({
   const generation = useRef(0);
   const chosenCategory = useRef(false);
   const another = useRef(false);
+  const focusNext = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [pickedAccount, setPickedAccount] = useState(false);
   const asOpened = useRef<Entry | null>(null);
   const [split, setSplit] = useState<SplitLine[]>();
   const splitAsOpened = useRef<SplitLine[] | undefined>(undefined);
@@ -162,9 +165,18 @@ export function TransactionDialog({
   const alwaysFile = useAlwaysFile();
   const accountId = account?.id;
   useEffect(() => {
+    if (!saving && focusNext.current) {
+      focusNext.current = false;
+      setFocus("amount");
+    }
+  }, [saving, setFocus]);
+  useEffect(() => {
     ++generation.current;
+    setSaving(false);
+    focusNext.current = false;
     if (open) {
       operation.current = null;
+      setPickedAccount(false);
       chosenCategory.current = Boolean(transaction?.category);
       another.current = false;
       const start: Entry = {
@@ -202,8 +214,10 @@ export function TransactionDialog({
             row.currency === transaction.currency &&
             (isOpen(row) || row.id === transaction.account),
         );
-  /** The chosen account was closed elsewhere meanwhile, so the one that is left is on offer. */
-  const stranded = !transaction && accounts.length === 1 && from?.closed;
+  // A refresh can leave a single alternative. Never silently assign it, and keep the
+  // picker mounted after a choice so keyboard focus has somewhere to return to.
+  const stranded = !transaction && (!from || !isOpen(from));
+  const showAccount = accounts.length > 1 || (accounts.length === 1 && (stranded || pickedAccount));
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -277,6 +291,7 @@ export function TransactionDialog({
     if (input.kind === "transfer") {
       const to = others.find((row) => row.id === input.to);
       if (!chosen || !to) return setError("to", { message: "Choose where it went" });
+      setSaving(true);
       saved = await money.mutate(() =>
         createTransfer(money.session, key, chosen, to, input.date, amount, input.note),
       );
@@ -295,6 +310,7 @@ export function TransactionDialog({
       };
       const filed = <T extends Omit<Transaction, "id">>(row: T) =>
         kept ? row : withParts(row as T & { id: string }, parts, input.category || undefined);
+      setSaving(true);
       saved = await money.mutate(
         () => {
           parseMoney(own.currency, amount);
@@ -312,7 +328,9 @@ export function TransactionDialog({
           : undefined,
       );
     }
-    if (!saved || request !== generation.current) return;
+    if (request !== generation.current) return;
+    setSaving(false);
+    if (!saved) return;
     if (transaction) {
       // It may be gone from the list it was opened in.
       if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
@@ -332,7 +350,7 @@ export function TransactionDialog({
     setSplit(undefined);
     setSplitError("");
     reset({ ...input, amount: "", description: "", category: "", note: "" });
-    setFocus("amount");
+    focusNext.current = true;
   };
   const errorId = `${id}-errors`;
   const typed = watch();
@@ -358,6 +376,7 @@ export function TransactionDialog({
       open={open}
       onOpenChange={onOpenChange}
       unsaved={unsaved}
+      saving={saving}
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
@@ -486,11 +505,16 @@ export function TransactionDialog({
           </>
         )}
         <div className="mon-two-fields">
-          {kind !== "transfer" && (accounts.length > 1 || stranded) && (
+          {kind !== "transfer" && showAccount && (
             <MoneySelect
               label="Account"
-              value={watch("account") ?? ""}
-              onChange={(value) => setValue("account", value)}
+              placeholder="Choose an account"
+              value={stranded ? "" : (watch("account") ?? "")}
+              invalid={Boolean(errors.account)}
+              onChange={(value) => {
+                setPickedAccount(true);
+                setValue("account", value, { shouldValidate: Boolean(errors.account) });
+              }}
               options={accounts.map((row) => ({ value: row.id, label: row.label }))}
             />
           )}
@@ -518,7 +542,13 @@ export function TransactionDialog({
               another.current = false;
             }}
           >
-            {transaction ? "Save changes" : kind === "transfer" ? "Move money" : "Add transaction"}
+            {saving
+              ? "Saving…"
+              : transaction
+                ? "Save changes"
+                : kind === "transfer"
+                  ? "Move money"
+                  : "Add transaction"}
           </Button>
           {!transaction && kind !== "transfer" && (
             <Button

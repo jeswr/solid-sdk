@@ -11,6 +11,8 @@ import { createPlaybackStore, PlaybackContext } from "../src/apps/music/playback
 import { MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { sampleWav } from "./music-wav";
 
 const push = vi.hoisted(() => vi.fn());
@@ -41,7 +43,10 @@ function wav(seed: number): ArrayBuffer {
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.useRealTimers());
 
-async function open(wrap = (fetch: typeof globalThis.fetch) => fetch) {
+async function open(
+  wrap = (fetch: typeof globalThis.fetch) => fetch,
+  accounts: AccountsContextValue | null = null,
+) {
   const pod = createDemoPod({ root });
   const session = {
     ...owner,
@@ -52,10 +57,14 @@ async function open(wrap = (fetch: typeof globalThis.fetch) => fetch) {
     subscribe: () => () => {},
   } as unknown as PodSession;
   const ui = await mount(
-    h(MusicProvider, {
-      session,
-      children: h(AddMusicProvider, { children: h("div", null, h(Probe), h(AddMusicFiles)) }),
-    }),
+    h(
+      AccountsContext,
+      { value: accounts },
+      h(MusicProvider, {
+        session,
+        children: h(AddMusicProvider, { children: h("div", null, h(Probe), h(AddMusicFiles)) }),
+      }),
+    ),
   );
   await vi.waitFor(async () => {
     await act(async () => {});
@@ -148,6 +157,52 @@ it("goes on with its window closed, and then says how it went", async () => {
     await act(async () => {});
     expect(toasts.success).toHaveBeenCalledWith("Added 1 song.");
   });
+});
+
+it.each([
+  "finish",
+  "details",
+])("ignores an upload's late %s after an account switch", async (when) => {
+  let live = true;
+  const accounts = {
+    active: { id: "owner" },
+    sessionVersion: 7,
+    isActiveAccount: (id: string, version: number) => live && id === "owner" && version === 7,
+  } as AccountsContextValue;
+  const pending = Promise.withResolvers<void>();
+  const { ui } = await open(
+    (fetch) => async (input, init) => {
+      if (init?.method === "PUT") await pending.promise;
+      return fetch(input, init);
+    },
+    accounts,
+  );
+  await click(ui.host.querySelector("button") as HTMLButtonElement);
+  await choose([
+    new File([wav(1)], "One.wav", { type: "audio/wav" }),
+    new File(["not music"], "Private.mp3", { type: "audio/mpeg" }),
+  ]);
+  await click(
+    dialog().querySelector(
+      'button[aria-label="Close"], [data-slot="dialog-close"]',
+    ) as HTMLButtonElement,
+  );
+  expect(music.adding).toBeDefined();
+  live = when === "details";
+  pending.resolve();
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(music.added).toBeDefined();
+  });
+  if (when === "finish") expect(toasts.error).not.toHaveBeenCalled();
+  else {
+    expect(toasts.error).toHaveBeenCalledOnce();
+    live = false;
+    const options = toasts.error.mock.calls[0]?.[1] as { action: { onClick(): void } };
+    await act(() => options.action.onClick());
+    expect(dialog()).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  }
 });
 
 it("goes on after Music has closed, shows how far it is, and says there how it went", async () => {

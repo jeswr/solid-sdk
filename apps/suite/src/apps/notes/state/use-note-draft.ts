@@ -207,11 +207,13 @@ export function useNoteDraft(
   const resolve = async (keepMine: boolean, stillCurrent?: (latest: StoredNote) => boolean) => {
     choosing.current = true;
     try {
+      const reviewed = pending.get(note.url);
       const latest = await store.read(baseline.current.url);
       if (!latest) throw new Error("Missing note");
+      if (pending.get(note.url) !== reviewed) throw new Error("The draft changed");
       if (stillCurrent && !stillCurrent(latest)) return;
-      adopt(latest);
       pending.resolve(latest, keepMine);
+      adopt(latest);
       if (keepMine) await flush();
     } catch (error) {
       setStatus(
