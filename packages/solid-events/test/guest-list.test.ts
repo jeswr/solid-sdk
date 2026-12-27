@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // The guest list that people with an event's link can see, on the memory pod through the real
 // pod-access code.
 import { createRequire } from "node:module";
@@ -103,6 +104,15 @@ function signal() {
 }
 
 describe("what the list says", () => {
+  it("uses only undated answers after the host stops repeating", () => {
+    const all = reply({ guestKey: "all" });
+    const later = { ...all, response: no, onDate: dayDate("2027-03-15"), repliedAt: NOW };
+    const one = reply({ displayName: "Kai", onDate: dayDate("2027-03-13") });
+    const once = { url, startDate: new Date("2027-03-13T10:00Z") };
+    expect(listedGuests([all, later, one], once, SINCE, NOW)).toEqual([
+      { name: "Cleo", response: yes },
+    ]);
+  });
   it("has names and answers, by answer and then by name", () => {
     expect(
       listedGuests(

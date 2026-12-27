@@ -257,14 +257,10 @@ function ReadyInvitation({
           {listed && (
             <RepliesPanel
               event={date ? onlyOn(event, date) : event}
-              replies={
-                day
-                  ? {
-                      ...replies,
-                      state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
-                    }
-                  : replies
-              }
+              replies={{
+                ...replies,
+                state: { ...replies.state, replies: repliesOn(replies.state.replies, day) },
+              }}
               date={date && dayText(date.start)}
             />
           )}

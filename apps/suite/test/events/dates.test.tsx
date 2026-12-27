@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   dayDate,
   EVENT_STATUS,
@@ -335,6 +336,31 @@ const opened = async (about?: Invitation) => {
   return view;
 };
 const going = (host: ParentNode) => host.querySelector(".ev-tally dd")?.textContent;
+
+it("counts only undated answers on the card, detail and copied list after stopping a series", async () => {
+  organise();
+  const { repeats: _rule, timeZone: _zone, ...once } = event;
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const { host } = await opened(once);
+  expect.soft(going(host)).toBe("2");
+  await press(host, "Copy guest list");
+  const copied = writeText.mock.lastCall?.[0];
+  expect.soft(copied).toContain("Going (2)\n- Bo\n- Cleo");
+  expect.soft(copied).not.toContain("Tavi");
+  const card = await mount(
+    h(EventCard, {
+      event: once,
+      href: "/",
+      fetch: vi.fn(),
+      now: new Date(),
+      controller: { repository: {} } as never,
+    }),
+  );
+  await vi.waitFor(() => expect(card.host.textContent).toContain("going"));
+  expect(card.host.textContent).toContain("2 going");
+  expect(card.host.textContent).not.toContain("can't go");
+});
 
 it("offers the host the picked date for their own reply", async () => {
   organise();

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The guest list that people who open an event by its link can see. It is one public document that
  * the organiser writes beside the invitation: each guest's name and answer, as schema:RsvpAction,
@@ -86,7 +87,7 @@ export function listedGuests(
     ).slice(0, most);
   };
   const timing = event as Parameters<typeof eventDates>[0];
-  if (!repeatOf(timing)) return listed(replies, MAX_LISTED);
+  if (!repeatOf(timing)) return listed(repliesOn(replies, undefined), MAX_LISTED);
   const dates = eventDates(timing, { from: now, most: LISTED_DATES });
   if (!dates.length) {
     const last = lastDate(timing);

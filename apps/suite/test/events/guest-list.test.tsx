@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   createEventsRepository,
   dayDate,
@@ -18,6 +19,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { GuestListSwitch, SeenGuests } from "../../src/apps/events/components/guest-list";
 import {
   bringUpToDate,
+  guestsOn,
   type HostedList,
   useHostedList,
   useSeenList,
@@ -102,6 +104,12 @@ function store(list: GuestList | undefined = { since: SINCE, guests: [] }) {
   return { state, controller: { repository: { updateGuestList } } as never, updateGuestList };
 }
 
+it("hides old dated rows while a one-off invitation waits for its public list to refresh", () => {
+  const every = { name: "Kai", response: RSVP_RESPONSE.yes };
+  const one = { name: "Tavi", day: "2027-03-15", response: RSVP_RESPONSE.no };
+  expect(guestsOn([every, one], undefined)).toEqual([every]);
+  expect(guestsOn([every, one], one.day)).toEqual([every, one]);
+});
 it("writes every page of answers, and counts the ones from before the list", async () => {
   vi.mocked(readReplies)
     .mockResolvedValueOnce({ ...loaded(), replies: [reply("Bo")], nextOffset: 400 })

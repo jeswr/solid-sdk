@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * The guest list that people with an event's link can see (`showsGuestList`). Only the host can
  * write it, so the host's own copy of this app keeps it up to date whenever it has read the
@@ -13,6 +14,8 @@ import {
   type Reply,
   readGuestList,
   readReplies,
+  repeatOf,
+  repliesOn,
   showsGuestList,
   summariseRsvps,
 } from "@jeswr/solid-events";
@@ -95,7 +98,10 @@ export async function bringUpToDate(
         kept = replies.filter((reply) => !state.deleted?.has(reply.url));
         ensureCurrent();
         // One person may appear on several dates, or only on a date beyond the public list.
-        const { latest, unverified } = summariseRsvps(kept, event);
+        const { latest, unverified } = summariseRsvps(
+          repeatOf(event) ? kept : repliesOn(kept, undefined),
+          event,
+        );
         earlier = [...latest, ...unverified].filter(
           (reply) => (reply.receivedAt ?? reply.repliedAt) <= since,
         ).length;
@@ -153,7 +159,7 @@ export function useHostedList(
 /** The part of the list that is about one date. A guest without a day answered an event that
  * didn't repeat when the list was written, so they count for each. */
 export const guestsOn = (guests: readonly ListedGuest[], day: string | undefined) =>
-  day ? guests.filter((guest) => !guest.day || guest.day === day) : guests;
+  guests.filter((guest) => !guest.day || guest.day === day);
 
 /** What a guest sees of it. */
 export interface SeenList {

@@ -317,10 +317,10 @@ export function currentDate<Event extends Timing>(event: Event, now = new Date()
 
 /** The replies that count for one date: those about every date, and those about this one. The
  * newest of a person's then says whether they come, so answering for all dates later replaces
- * what they said about one. */
+ * what they said about one. With no day (a one-off invitation), only undated answers count. */
 export function repliesOn<Reply extends Pick<RsvpData, "onDate">>(
   replies: readonly Reply[],
-  day: string,
+  day: string | undefined,
 ): Reply[] {
   return replies.filter((reply) => !reply.onDate || dayKey(reply.onDate) === day);
 }

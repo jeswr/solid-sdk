@@ -183,7 +183,6 @@ export function OrganiserDetail({
   const [access, setAccess] = useState<"private" | "shared" | "unknown">("private");
   const settled = saving === 0;
   const hosted = useHostedList(controller, fetch, event, replies, settled);
-  const current = summariseRsvps(replies.state.replies, event);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after every change
   useEffect(() => {
     if (!stored || !draft || !settled) return;
@@ -219,9 +218,8 @@ export function OrganiserDetail({
   const chosen = useMemo(() => (day ? dateOn(event, day) : undefined), [event, day]);
   const picked = dates && (chosen ?? dates.first);
   const shownEvent = picked ? onDate(event, picked) : event;
-  const shownReplies = picked
-    ? repliesOn(replies.state.replies, picked.day)
-    : replies.state.replies;
+  const shownReplies = repliesOn(replies.state.replies, picked?.day);
+  const current = summariseRsvps(picked ? replies.state.replies : shownReplies, event);
   const counts = useMemo(
     () =>
       dates && !draft && replies.state.status === "ready"
@@ -741,11 +739,7 @@ export function OrganiserDetail({
           ) : (
             <RepliesPanel
               event={shownEvent}
-              replies={
-                picked
-                  ? { ...replies, state: { ...replies.state, replies: shownReplies } }
-                  : replies
-              }
+              replies={{ ...replies, state: { ...replies.state, replies: shownReplies } }}
               invitees={guests}
               organiser
               date={picked && longDay(picked.start)}

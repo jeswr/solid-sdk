@@ -64,8 +64,9 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
 - No event is followed for more than 20,000 dates, or past the year 9998.
 - `hasClockGap` checks that schedule for missing local starts. Calendar leaves these out and can add a later date
   to reach the count, so Events blocks copying or exporting such a series.
-- A reply with `onDate` is about that date, and one without is about every date. `repliesOn(replies, day)` gives those that count for a
-  date; the newest of a person's then decides.
+- A reply with `onDate` is about that date, and one without is about every date. Pass `repliesOn(replies, day)` to
+  `summariseRsvps` to count a date. Pass `undefined` for a one-off invitation, even if it used to repeat.
+  Only undated answers count then. The replies themselves stay on the pod.
 
 `validateEvent` refuses a new rule that `repeatOf` can't read, a date that ends after the next actual start
 (including dates that can be restored), and a time zone or skipped dates on an event that doesn't repeat.
