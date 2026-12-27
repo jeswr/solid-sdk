@@ -10,7 +10,8 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
 - In [Forms](src/apps/forms/README.md), add a picture to a question or to the top of a form.
   Shuffle choices or grid columns for each answer. Share offers a link, QR code and email.
   New answers appear in Notifications for forms the account has visited on this device.
-  Opening a notice takes you to Answers. Open in Sheets makes an independent copy.
+  Opening a notice takes you to Answers. Open in Sheets copies the current page of answers.
+  Choose Data, then Refresh form answers in Sheets to bring later answers into a new tab.
 - In Publish, select a site and open Settings to change its theme, accent colour, header
   picture and footer links. Save settings updates an open site. A site made private in
   Permissions stays closed until you choose to make it public again.

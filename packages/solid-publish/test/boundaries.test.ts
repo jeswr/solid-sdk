@@ -468,6 +468,24 @@ describe("only generated copies belong to a page", () => {
       expect((await checkOwnerOnly({ storage, ownerWebId: owner, url })).private).toBe(true);
   });
 
+  it("takes down the published pages and leaves the address of a draft alone", async () => {
+    const { repo, live, draft, page, folder, storage } = await ready();
+    const dir = await storage.create(folder, null, { kind: "container", name: draft.data.slug });
+    const independent = await storage.create(dir.url, "Independent", {
+      name: "index.html",
+      contentType: "text/html",
+    });
+    const original = await storage.head(independent.url);
+    const gone = await repo.trashSite(live);
+    await expect(storage.head(`${folder}${page.data.slug}/index.html`)).rejects.toMatchObject({
+      code: "not-found",
+    });
+    expect((await storage.head(independent.url)).etag).toBe(original.etag);
+    const back = await repo.restoreSite(gone.site);
+    expect((await repo.listPages(back)).items).toContainEqual(draft);
+    expect(back.data.publicUrl).toBeUndefined();
+  });
+
   it("keeps an unrelated page that happens to have the same address as a draft", async () => {
     const { repo, live, draft, folder, storage } = await ready();
     const directory = await storage.create(folder, null, {
