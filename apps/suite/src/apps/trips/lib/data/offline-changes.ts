@@ -286,7 +286,6 @@ const targetOf = (op: Operation) =>
         : op,
   );
 const order = (op: Operation) => {
-  if (op.sending) return -2;
   if (restoring(op)) return -1;
   switch (op.kind) {
     case "new trip":
@@ -318,11 +317,12 @@ function original(
     else if ("text" in earlier) {
       const reverse = line(earlier, afterLine(earlier), beforeLine(earlier))[0] as PackingEdit;
       trip = change(trip, reverse);
-    } else if ("item" in earlier) {
-      if (earlier.kind === "put") bookings.delete(earlier.item.id);
-      const old = earlier.kind === "put" ? (earlier.replaces ?? []) : [earlier.item];
-      for (const item of old) bookings.set(item.id, item);
-      trip = onto(withoutBookings(trip, new Set([earlier.item.id])), old);
+    } else if (earlier.kind === "put") {
+      bookings.delete(earlier.item.id);
+      trip = withoutBookings(trip, new Set([earlier.item.id]));
+    } else if (earlier.kind === "take off") {
+      bookings.set(earlier.item.id, earlier.item);
+      trip = onto(trip, [earlier.item]);
     }
   }
   return { ...op, trip, bookings: [...bookings.values()] };
@@ -342,13 +342,13 @@ function append(waiting: Operation[], next: Operation, sent: Operation[]): Opera
   const fresh = same.find((op) => op.kind === "new trip");
   if (next.kind === "delete trip") {
     if (same.some((op) => op.kind === "delete trip" && !op.restore)) return waiting;
-    // Keep both halves of a move until its destination is confirmed. If it is
-    // declined, the source still has a link that wasn't shown at Delete.
+    // Only a brand new booking can be cancelled with its trip. Moves and
+    // replacements still depend on the original links and must finish first.
     if (
       same.some(
         (op) =>
-          (op.kind === "put" && !op.create) ||
-          [...sent, ...waiting].some((other) => moves(other, op)),
+          (op.kind === "put" && (!op.create || op.replaces)) ||
+          (op.kind === "take off" && [...sent, ...waiting].some((other) => moves(other, op))),
       )
     )
       return [...waiting, next];
@@ -829,9 +829,10 @@ export async function replay(
       latest.outdated ||
       latest.notice?.skipped ||
       earlier.some(
-        (other) => (other.sending || op.kind === "delete trip") && overlaps(other, op),
-      ) ||
-      result.failed.some((failed) => failed.kind === "new trip" && failed.id === op.id)
+        (other) =>
+          (other.sending || other.kind === "new trip" || op.kind === "delete trip") &&
+          overlaps(other, op),
+      )
     ) {
       pass(result.failed, op);
       continue;
@@ -842,22 +843,17 @@ export async function replay(
       op.sending &&
       !restoring(op) &&
       ops.some((other) => restoring(other) && keyOf(other) === keyOf(op));
-    if (cancelled) {
-      if (!kept.settle(op)) pass(result.failed, op);
-      continue;
-    }
     const elsewhere = savedElsewhere(op, latest);
     if (elsewhere) {
       if (!kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere))
         pass(result.failed, op);
       continue;
     }
-    const stands = standing(op, latest, state.owns);
+    const stands = cancelled ? "done" : standing(op, latest, state.owns);
     // An unresolved destination holds the source link. If the source was
     // already unlinked elsewhere, that read confirms the unlink itself.
     if (stands !== "done" && earlier.some((other) => moves(other, op))) {
-      if (result.failed.some((other) => moves(other, op))) pass(result.failed, op);
-      else passed.add(keyOf(op));
+      passed.add(keyOf(op));
       continue;
     }
     const wider = (id: string) => {

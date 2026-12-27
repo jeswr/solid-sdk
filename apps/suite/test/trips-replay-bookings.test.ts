@@ -305,3 +305,16 @@ it("keeps the mail link when accepting a suggestion just as the connection drops
   expect((await device.send()).failed).toEqual([]);
   expect(t.state.getSnapshot().trips[0]?.reservations).toEqual([MAIL]);
 });
+
+it("waits for an offline replacement to be confirmed before deleting its trip", async () => {
+  const t = await copy("inline");
+  await t.offline.removeTrip(t.tripId).saved;
+  vi.spyOn(t.store, "addReservation").mockRejectedValueOnce(new Error("Copy refused"));
+  const result = await t.send();
+  expect(result.failed).toMatchObject([{ kind: "put" }, { kind: "delete trip" }]);
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.tripId)}`);
+  expect((await t.store.load()).trips[0]?.inline).toMatchObject([{ id: t.item.id }]);
+  expect(await t.send()).toEqual({ failed: [], gone: [], both: [] });
+  expect((await t.store.load()).trips).toHaveLength(0);
+  expect(t.edits.read()).toBeUndefined();
+});

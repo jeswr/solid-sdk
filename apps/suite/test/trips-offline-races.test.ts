@@ -438,3 +438,22 @@ it("keeps a file rewritten elsewhere with identical details during refresh", asy
   expect((await t.store.load()).reservations).toMatchObject([{ id: t.room.id }]);
   expect(t.state.getSnapshot().retained).toMatchObject([{ count: 1, unused: [{ id: t.room.id }] }]);
 });
+
+it("keeps a missing destination and its deletion together even without reader checks", async () => {
+  const t = await twoTabs();
+  t.offline.move(t.room.id, t.a, t.b);
+  await t.offline.finished();
+  await t.offline.removeTrip(t.b).saved;
+  await t.state.removeTrip(t.b).saved;
+  t.calls.length = 0;
+  const next = await t.reopen();
+  const result = await replay(next.edits, next.state, next.stop.signal);
+  expect(result.gone).toMatchObject([{ kind: "put", id: t.b }]);
+  expect(next.edits.read()?.waiting).toMatchObject([
+    { kind: "put", id: t.b },
+    { kind: "take off", id: t.a },
+    { kind: "delete trip", id: t.b },
+  ]);
+  expect((await t.store.load()).trips).toMatchObject([{ id: t.a, reservations: [t.room.id] }]);
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+});
