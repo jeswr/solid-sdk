@@ -72,6 +72,7 @@ class CalendarPartAccess extends VerifiedWacSharingAdapter {
 
 /** Shares a calendar as a whole: its document, and the folder with every event in it. */
 export class CalendarSharingAdapter implements SharingAdapter {
+  readonly listsAllGroups = true;
   readonly supportsCommenter = false;
   readonly supportsGeneralCommenter = false;
   private readonly parts: VerifiedWacSharingAdapter;

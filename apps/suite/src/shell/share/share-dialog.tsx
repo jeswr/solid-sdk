@@ -1439,6 +1439,13 @@ function SharingContent({
               session={groupSession}
               url={url}
               targets={groupTargets}
+              noGroupGrants={
+                !!adapter.listsAllGroups &&
+                !state.readOnly &&
+                !state.groups?.length &&
+                (!groupTargets ||
+                  groupTargets.every((target) => target === url || target === adapter.contents))
+              }
               removeOnly={groupsRemoveOnly}
               disabled={disabled}
               ref={groupSharing}

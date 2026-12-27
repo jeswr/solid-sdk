@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -73,6 +74,7 @@ export function GroupSharing({
   onUnsupported,
   hold,
   removeOnly = false,
+  noGroupGrants = false,
   targets = [url],
   onChoices,
   ref,
@@ -100,6 +102,8 @@ export function GroupSharing({
    * without offering to add one (for items that aren't shared with groups from their own app).
    */
   removeOnly?: boolean;
+  /** The opening read already checked every target and found no groups on any of them. */
+  noGroupGrants?: boolean;
   targets?: string[] | undefined;
   /**
    * Told which groups can be added, including those that an unfinished save left with access to
@@ -149,7 +153,9 @@ export function GroupSharing({
       // Adding a group writes `targets`, so those are what it takes to have access.
       const wanted = new Set(targets);
       const counts = new Map<string, number>();
-      for (const target of new Set([url, ...targets])) {
+      // Always reload after a group change, including one that only partly succeeded.
+      const checked = noGroupGrants && revision === 0;
+      for (const target of checked ? [] : new Set([url, ...targets])) {
         const snapshot = await readGrants(target, {
           fetch: session.fetch,
           root: session.storageUrl,
@@ -196,7 +202,7 @@ export function GroupSharing({
     return () => {
       live = false;
     };
-  }, [session, url, targetKey, revision]);
+  }, [session, url, targetKey, revision, noGroupGrants]);
   const [choices, holders] = useMemo(() => {
     if (!ready) return [[], []];
     const named = groups.map((group) => ({
