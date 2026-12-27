@@ -73,7 +73,7 @@ export function SlidesWorkspace({ opening }: { opening?: SlidesOpening | undefin
           {opening ? <LibraryOpening {...opening} /> : <DeckLibrary onOpen={open} />}
         </AppFrame>
       )}
-      {!opening && <ConflictDialog />}
+      {!opening && <ConflictDialog linked={linked} />}
     </>
   );
 }
@@ -97,22 +97,42 @@ function LibraryOpening({ error, retry }: SlidesOpening) {
     </div>
   );
 }
-function ConflictDialog() {
+function ConflictDialog({ linked }: { linked: string | null }) {
   const slides = useSlides();
   const { store, conflict, conflicts, deviceError } = slides;
+  const missing = conflict?.missing;
+  const closing =
+    missing &&
+    linked &&
+    store.resolveUrl(linked) === conflict.url &&
+    slides.decks.some((item) => item.url === conflict.url && item.deck === conflict.local);
+  const decide = (keep: boolean) => {
+    if (!conflict || (closing && !mayLeave())) return;
+    const kept = store.resolveConflict(keep);
+    if (kept) {
+      if (closing || mayLeave()) open(kept);
+      void copyDeckPictures(slides, conflict.url, kept, conflict.local);
+    } else if (closing) close();
+  };
   return (
     <Dialog open={Boolean(conflict)} onOpenChange={() => {}}>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>
-            {`“${conflict?.local.name.trim() || UNTITLED}” was changed somewhere else`}
+            {`“${conflict?.local.name.trim() || UNTITLED}” ${missing ? "can’t be found" : "was changed somewhere else"}`}
           </DialogTitle>
           <DialogDescription>
-            These changes can’t be combined. Keep yours as a copy to save both.
-            {conflict &&
-              conflict.local.name !== conflict.remote.deck.name &&
-              ` The other version is called “${conflict.remote.deck.name.trim() || UNTITLED}”.`}{" "}
-            Using the saved version discards your changes.
+            {missing ? (
+              "It may have been moved to Trash. Keep a copy to save your latest changes."
+            ) : (
+              <>
+                These changes can’t be combined. Keep yours as a copy to save both.
+                {conflict &&
+                  conflict.local.name !== conflict.remote.deck.name &&
+                  ` The other version is called “${conflict.remote.deck.name.trim() || UNTITLED}”.`}{" "}
+                Using the saved version discards your changes.
+              </>
+            )}
             {conflicts.length > 1 && ` There are ${conflicts.length - 1} more to decide on next.`}
           </DialogDescription>
         </DialogHeader>
@@ -132,18 +152,9 @@ function ConflictDialog() {
           </div>
         )}
         <DialogFooter>
-          <Button
-            onClick={() => {
-              const kept = store.resolveConflict(true);
-              if (!kept || !conflict) return;
-              if (mayLeave()) open(kept);
-              void copyDeckPictures(slides, conflict.url, kept, conflict.local);
-            }}
-          >
-            Keep mine as a copy
-          </Button>
-          <Button variant="outline" onClick={() => store.resolveConflict(false)}>
-            Use saved version
+          <Button onClick={() => decide(true)}>Keep mine as a copy</Button>
+          <Button variant={missing ? "destructive" : "outline"} onClick={() => decide(false)}>
+            {missing ? "Discard my changes" : "Use saved version"}
           </Button>
         </DialogFooter>
       </DialogContent>

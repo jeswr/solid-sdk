@@ -113,9 +113,12 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
   on phones) also offers a movable table and **Chart from Sheets**. Paste or
   choose a chart picture, preview it and describe it for readers. This inserts
   a snapshot. It gives readers no access to the spreadsheet.
-- Closing **Comments** keeps unfinished words on the page. Reopen it to carry on.
-  If a conversation disappears or someone edits the same comment, you can still
-  copy your words. Finish or cancel the draft before starting another reply.
+- Close **Comments** and reopen it to carry on writing. Finish or cancel the
+  draft before starting another reply. If a conversation disappears or someone
+  edits the same comment, you can still copy your words. When device storage
+  is available, reopen the presentation and look under **Drafts on this device**
+  in **Comments** to recover unsent text. Each tab keeps its own drafts.
+  Check what was posted before sending again. Mentions stay in the open tab.
 
 Open windows refresh after a save and on return to a presentation. Slides combines
 independent edits using the last common version. When the same part changes twice,
@@ -126,8 +129,8 @@ read or save pauses automatic retries for that file. Restore access and choose
 no longer opens, **Download my earlier changes** recovers the draft from this
 device as Markdown. Import that file in Slides to keep working. It contains
 picture addresses, so pictures still depend on access to their files.
-Readers get new pictures
-once the presentation containing them has saved. If this fails, use **Share pictures**
+Readers get new pictures once the presentation containing them has saved.
+If this fails, use **Share pictures**
 in **Share** after saving.
 
 ## Browser tests

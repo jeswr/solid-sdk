@@ -31,6 +31,31 @@ const order = (...ids: string[]): Deck => ({
 const ids = (merged: Deck | undefined) => merged?.slides.map(({ id }) => id).join("");
 
 describe("two people changing one presentation", () => {
+  it("keeps edits separate when the address now belongs to a different presentation", () => {
+    const local = change(base, "a", { title: "A new beginning" });
+    const replacement = { ...base, created: new Date(10), name: "A different talk" };
+    expect(mergeDecks(base, local, replacement)).toBeUndefined();
+    expect(mergeDecks(base, replacement, local)).toBeUndefined();
+    expect(mergeDecks(base, local, { ...base, created: new Date(0) })).toEqual(local);
+  });
+  it("ungroups the last object when two editors each remove a different member", () => {
+    const group = (...ids: string[]) => deck({ objects: ids.map((id) => box(id, { group: "g" })) });
+    const original = group("a", "b", "c");
+    const local = group("b", "c");
+    const remote = group("a", "b");
+    expect(mergeDecks(original, local, remote)?.slides[0]?.objects).toEqual([box("b")]);
+    expect(mergeDecks(original, remote, local)?.slides[0]?.objects).toEqual([box("b")]);
+  });
+  it("keeps several consecutive additions beside the slide they followed", () => {
+    const added = order("a", "x", "y", "b", "c");
+    const moved = order("c", "a", "b");
+    expect(ids(mergeDecks(base, moved, added))).toBe("caxyb");
+    expect(ids(mergeDecks(base, added, moved))).toBe("caxyb");
+  });
+  it("requires one unique position for each shared slide", () => {
+    const repeated = order("a", "b", "b");
+    expect(mergeDecks(repeated, repeated, repeated)).toBeUndefined();
+  });
   it("keeps independent moves in both lists and asks about overlapping moves", () => {
     const original = order("a", "b", "c", "d");
     const mine = order("b", "a", "c", "d");

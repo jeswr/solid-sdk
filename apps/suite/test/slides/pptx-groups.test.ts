@@ -98,6 +98,61 @@ it("keeps a movable table editable without a description", () => {
   const table = { text: "| Year | Count |\n| --- | --- |\n| 2030 | 9 |", width: 480, height: 170 };
   expect(back([table])).toMatchObject([table]);
 });
+it("keeps descriptions with shapes, lines and groups in PowerPoint", () => {
+  const objects = [
+    { alt: "A before and after comparison", group: "g" },
+    { alt: "Flows into the tank", shape: "arrow", group: "g" },
+    { alt: "Full charge", shape: "ellipse", text: "100%" },
+  ];
+  expect(back(objects).map(({ alt }) => alt)).toEqual(objects.map(({ alt }) => alt));
+});
+it("keeps named movable objects and their entrances when another editor removes extensions", () => {
+  const table = {
+    text: "| Year | Count |\n| --- | --- |\n| 2030 | 9 |",
+    x: 240,
+    y: 150,
+    width: 480,
+    height: 170,
+    textSize: 24,
+    entrance: "fade",
+    entranceClick: 2,
+  };
+  const deck = deckOf([
+    { shape: "rounded", text: "Start", entrance: "grow", entranceClick: 0 },
+    { shape: "line" },
+    { image: A, alt: "Petals" },
+    { text: "Finish", behindText: true, entranceClick: 1 },
+    table,
+    { shape: "ellipse" },
+  ]);
+  const body = "First\n\n| Day | Cost |\n| --- | --- |\n| Wed | 8 |";
+  Object.assign(deck.slides[0] as Deck["slides"][number], {
+    layout: "title-and-body",
+    body,
+    pointByPoint: true,
+  });
+  const files = unzipSync(file(deck));
+  const part = "ppt/slides/slide1.xml";
+  const xml = strFromU8(files[part] as Uint8Array)
+    .replaceAll(/<a:extLst>.*?<\/a:extLst>/g, "")
+    .replaceAll(' userDrawn="1"', "")
+    .replace('<p:ph type="body" idx="1"/>', "");
+  const { deck: read, skipped } = readPptx(zip({ ...files, [part]: xml }), "Steps.pptx");
+  expect(read.slides[0]).toMatchObject({
+    title: "Title",
+    body,
+    pointByPoint: true,
+    objects: [
+      { text: "Finish", behindText: true, entranceClick: 1 },
+      { shape: "rounded", text: "Start", entrance: "grow", entranceClick: 0 },
+      { shape: "line" },
+      { alt: "Petals" },
+      table,
+      { shape: "ellipse" },
+    ],
+  });
+  expect(skipped.size).toBe(0);
+});
 it("keeps a rotated or grouped table with the shape it belongs to", () => {
   const table = { text: "| Day | Cost |\n| --- | --- |\n| Wed | 8 |", width: 440, height: 170 };
   const objects = [{ ...table, group: "g" }, { group: "g" }, { ...table, rotation: 30 }];

@@ -335,7 +335,7 @@ function objectXml(
     w: place.w * emu,
     h: place.h * emu,
   }).replace("<a:xfrm", `<a:xfrm${attributes}`);
-  // `objectName` holds words of the slide's own; import doesn't read it.
+  // A numbered kind also identifies movable objects if a later save strips the extension.
   const identify = (name: string) =>
     `<p:cNvPr id="${number}" name="${xmlText(name)} ${number}" descr="${xmlText(alt)}"><a:extLst><a:ext uri="${placedNote(textSizeOf(object))}"/>${own ? `<a:ext uri="${OWN_PICTURE_NOTE}"/>` : ""}</a:extLst></p:cNvPr>`;
   const identity = identify(objectName({ ...object, alt: "", text: "" }));

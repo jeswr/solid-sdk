@@ -3,6 +3,7 @@
 import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { leavingNeedsWarning } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { ChartDialog } from "../../src/apps/slides/components/chart-dialog";
 import { act, click, h, mount } from "../drive-ui-dom";
@@ -60,6 +61,25 @@ async function dialog() {
 afterEach(() => {
   Reflect.deleteProperty(navigator, "clipboard");
   vi.restoreAllMocks();
+});
+it("checks before closing over a chart or an unfinished description", async () => {
+  const { paste, find, input, onClose, unmount } = await dialog();
+  expect(leavingNeedsWarning()).toBe(false);
+  const describe = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await describe("More visits this month");
+  expect(leavingNeedsWarning()).toBe(true);
+  await describe("");
+  expect(leavingNeedsWarning()).toBe(false);
+  await paste(picture());
+  expect(leavingNeedsWarning()).toBe(true);
+  await click(find("Cancel"));
+  expect(onClose).not.toHaveBeenCalled();
+  await unmount();
+  expect(leavingNeedsWarning()).toBe(false);
 });
 it("opens the clipboard only on request and offers another way when access is refused", async () => {
   const { read, find, host } = await dialog();

@@ -248,6 +248,24 @@ test("each press reaches an occupied click in both windows of a sparse presentat
   await expect(audience).toBeVisible();
   await expect(preview).toBeVisible();
 });
+test("keyboard selection reaches objects on both sides of the slide text", async ({ page }) => {
+  const seed = button(page, "seed");
+  const water = button(page, "water");
+  await seed.press("ControlOrMeta+Shift+ArrowDown");
+  await tool(page, "Choose several objects").press("Enter");
+  await expect(seed).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(water).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(chosen(page)).toHaveCount(2);
+  await page.keyboard.press("Shift+Tab");
+  await expect(seed).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+g");
+  await expect(frame(page)).toHaveCount(1);
+  await expect(water).toHaveAccessibleName(/Group 1, item 2/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(frame(page)).toHaveCount(2);
+});
 test("Tab and Space choose several objects and a group shares one entrance", async ({ page }) => {
   await button(page, "seed").focus();
   await tool(page, "Choose several objects").press("Enter");

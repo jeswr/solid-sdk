@@ -15,6 +15,8 @@ import {
 import { imageBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ChartColumn, ClipboardPaste, FolderOpen } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDiscardQuestion } from "@/components/discard-question";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { chooseFiles } from "@/shell/pickers/pick";
 import { turnedAway } from "../lib/access-error";
 import { PICTURE_LIMIT, PICTURE_TYPES, pictureFiles, pictureProblem } from "../lib/picture-files";
@@ -37,6 +39,9 @@ export function ChartDialog({
   const [description, setDescription] = useState("");
   const [reading, setReading] = useState(false);
   const [adding, setAdding] = useState(false);
+  const unsaved = !!file || !!description.trim();
+  const discard = useDiscardQuestion(unsaved, "Discard this chart?", onClose);
+  useEffect(() => warnBeforeLeaving(() => unsaved), [unsaved]);
 
   useEffect(() => {
     if (!file) return;
@@ -114,7 +119,7 @@ export function ChartDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !adding) onClose();
+        if (!open && !adding) discard.close();
       }}
     >
       <DialogContent
@@ -202,7 +207,7 @@ export function ChartDialog({
           </p>
           {problem && <p role="alert">{problem}</p>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={adding}>
+            <Button type="button" variant="outline" onClick={discard.close} disabled={adding}>
               Cancel
             </Button>
             <Button type="submit" disabled={busy || !ready}>
@@ -210,6 +215,7 @@ export function ChartDialog({
             </Button>
           </DialogFooter>
         </form>
+        {discard.question}
       </DialogContent>
     </Dialog>
   );

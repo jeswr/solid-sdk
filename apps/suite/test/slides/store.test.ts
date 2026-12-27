@@ -34,6 +34,53 @@ function setup(decks = [item()]) {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 describe("serial optimistic deck saves", () => {
+  it("recovers the writing once when two windows kept the same draft", async () => {
+    const { store, repo, report } = setup();
+    const draft = { ...item("My words"), etag: '"earlier"' };
+    store.restore([JSON.stringify([{ ...draft, base: {} }]), JSON.stringify([draft])]);
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("could not be opened"));
+    expect(store.getSnapshot()).toMatchObject({ conflict: null, pending: 1, decks: [draft] });
+    await store.flush();
+    expect(repo.save).toHaveBeenCalledExactlyOnceWith(draft, draft.deck, false);
+  });
+  it("keeps the current edit when a previous read is refused", async () => {
+    const { store, repo } = setup();
+    const read = Promise.withResolvers<StoredDeck>();
+    Object.assign(repo, { read: () => read.promise });
+    const { url } = item();
+    const checking = store.refresh(url);
+    store.edit(url, newDeck("Latest"));
+    read.reject({ status: 403 });
+    await checking;
+    expect(store.getSnapshot()).toMatchObject({ unreadable: [], pending: 1 });
+    await store.flush();
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("Latest");
+  });
+  it("waits for the first retry before deciding whether another is needed", async () => {
+    const { store, repo } = setup();
+    const { url } = item();
+    vi.mocked(repo.save).mockRejectedValueOnce({ status: 403 });
+    store.edit(url, newDeck("My work"));
+    await store.flush();
+    const retry = () => store.flush(false, false, url);
+    await Promise.all([retry(), retry()]);
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot()).toMatchObject({ pending: 0, refused: [] });
+  });
+  it("keeps edits on screen and warns to stay when both storage locations are unavailable", async () => {
+    const { store, repo, persist, report } = setup();
+    persist.mockImplementation(() => {
+      throw new Error("quota");
+    });
+    vi.mocked(repo.save).mockRejectedValueOnce(new Error("offline"));
+    store.edit(item().url, newDeck("My work"));
+    await store.flush();
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Keep this page open"));
+    expect(store.getSnapshot()).toMatchObject({ pending: 1, error: true, deviceError: true });
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("My work");
+    await store.flush();
+    expect(store.getSnapshot()).toMatchObject({ pending: 0, error: false, deviceError: false });
+  });
   it("checks a clean presentation while another one is saving", async () => {
     const first = item();
     const second = { ...item("Other"), url: `${container}other.ttl` };
@@ -362,6 +409,38 @@ describe("serial optimistic deck saves", () => {
   });
 });
 describe("delete with undo", () => {
+  it("dismisses a refused creation once the person removes the unsaved presentation", async () => {
+    const { repo, store } = setup([]);
+    vi.mocked(repo.create).mockRejectedValueOnce({ status: 403 });
+    const url = store.add(newDeck("My words"));
+    await store.flush();
+    expect(store.getSnapshot().refused).toEqual([url]);
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toMatchObject({ refused: [], pending: 0, error: false });
+    await store.dispose();
+  });
+  it.each([
+    true,
+    false,
+  ])("clears a previous refusal once the last edits save before Trash, moved %s", async (moved) => {
+    const { repo, store } = setup();
+    const { url } = item();
+    vi.mocked(repo.save).mockRejectedValueOnce({ status: 403 });
+    if (!moved) vi.mocked(repo.remove).mockRejectedValueOnce({ status: 403 });
+    store.edit(url, newDeck("Last words"));
+    await store.flush();
+    expect(store.getSnapshot().refused).toEqual([url]);
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(repo.remove).toHaveBeenCalledOnce();
+    expect(store.getSnapshot()).toMatchObject({ refused: [], pending: 0, error: false });
+    expect(store.getSnapshot().decks.map((entry) => entry.deck.name)).toEqual(
+      moved ? [] : ["Last words"],
+    );
+    await store.dispose();
+  });
   it("updates the library at once and can undo before the delayed delete", async () => {
     const { store, repo } = setup();
     store.remove(item().url);
@@ -439,6 +518,70 @@ describe("delete with undo", () => {
     expect(store.getSnapshot().decks[0]?.url).toBe(url);
     expect(report).toHaveBeenCalledWith(expect.stringContaining("version"));
     expect(store.getSnapshot().pending).toBe(0);
+  });
+  it("keeps the last edits to a missing file available across a move to Trash and a reload", async () => {
+    const { store, repo, persist } = setup();
+    const { url } = item();
+    const local = newDeck("Last words");
+    vi.mocked(repo.save).mockRejectedValueOnce(
+      Object.assign(new Error("gone"), { code: "not-found" }),
+    );
+    store.edit(url, local);
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(repo.remove).toHaveBeenCalledOnce();
+    expect(store.getSnapshot()).toMatchObject({
+      decks: [],
+      pending: 0,
+      conflict: { url, local: { name: "Last words" }, missing: true },
+    });
+    const next = setup([]);
+    next.store.restore(persist.mock.lastCall?.[0] as string);
+    expect(next.store.getSnapshot().conflict).toMatchObject({ url, missing: true });
+    const copy = next.store.resolveConflict(true);
+    expect(next.store.getSnapshot()).toMatchObject({
+      conflict: null,
+      pending: 1,
+      decks: [{ url: copy, deck: { name: "Last words (your copy)" } }],
+    });
+    await next.store.flush();
+    expect(next.repo.create).toHaveBeenCalledOnce();
+    expect(next.repo.save).not.toHaveBeenCalled();
+  });
+  it("keeps editing the local file while a missing file's move to Trash is unconfirmed", async () => {
+    const { store, repo } = setup();
+    const { url } = item();
+    vi.mocked(repo.save).mockRejectedValueOnce(
+      Object.assign(new Error("gone"), { code: "not-found" }),
+    );
+    vi.mocked(repo.remove).mockRejectedValueOnce(new DeckVersionError());
+    store.edit(url, newDeck("Last words"));
+    store.remove(url);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(store.getSnapshot()).toMatchObject({
+      decks: [{ url, deck: { name: "Last words" } }],
+      pending: 1,
+      conflict: null,
+    });
+  });
+  it("offers the newest words as a separate copy when a file goes away during a save", async () => {
+    const { store, repo } = setup();
+    const { url } = item();
+    const saving = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockImplementationOnce(() => saving.promise);
+    store.edit(url, newDeck("Early words"));
+    const first = store.flush();
+    store.edit(url, newDeck("Later words"));
+    saving.reject(Object.assign(new Error("gone"), { code: "not-found" }));
+    await first;
+    await store.flush();
+    expect(repo.save).toHaveBeenCalledOnce();
+    expect(store.getSnapshot()).toMatchObject({
+      pending: 0,
+      conflict: { url, local: { name: "Later words" }, missing: true },
+    });
+    store.resolveConflict(false);
+    expect(store.getSnapshot()).toMatchObject({ decks: [], conflict: null });
   });
   it("saves the last edits before the file goes to Trash, also after a reload", async () => {
     const { store, repo, persist } = setup();
@@ -699,6 +842,43 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 describe("overlapping saves", () => {
+  it("saves the remaining files just once when the closing page has already saved them", async () => {
+    const original = item();
+    const other = { ...item("Other"), url: `${container}other.ttl` };
+    const { store, repo } = setup([original, other]);
+    store.edit(original.url, newDeck("One"));
+    store.edit(other.url, newDeck("Two"));
+    const saving = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(saving.promise);
+    const both = store.flush();
+    await store.flush(true);
+    saving.resolve(original);
+    await both;
+    expect(repo.save).toHaveBeenCalledTimes(3);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+  it("treats both edits as saved when the older receipt arrives first", async () => {
+    const { store, repo } = setup();
+    const first = Promise.withResolvers<StoredDeck>();
+    const last = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save).mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise);
+    const { url } = item();
+    store.edit(url, newDeck("One"));
+    const start = store.flush();
+    store.edit(url, newDeck("Two"));
+    const exit = store.flush(true);
+    first.resolve({ ...item("One"), etag: '"2"' });
+    await start;
+    expect(store.getSnapshot().pending).toBe(1);
+    last.resolve({ ...item("Two"), etag: '"3"' });
+    await exit;
+    expect(store.getSnapshot()).toMatchObject({
+      pending: 0,
+      decks: [{ etag: '"3"', deck: { name: "Two" } }],
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(repo.save).toHaveBeenCalledTimes(2);
+  });
   it("queues a hidden-tab keepalive save behind the save in flight instead of racing it", async () => {
     const { store, repo } = setup();
     const first = deferred<StoredDeck>();
@@ -939,6 +1119,22 @@ describe("overlapping saves", () => {
     expect(store.canUndoEdit(from.url)).toBe(false);
     store.dispose();
   });
+  it("starts a new undo history when the address is reused for a different presentation", async () => {
+    const { store, from, titled, read } = shared();
+    const local = titled(from.deck, "one", "Mine");
+    store.edit(from.url, local);
+    await store.flush();
+    expect(store.canUndoEdit(from.url)).toBe(true);
+    read.mockResolvedValue({
+      ...from,
+      etag: '"different"',
+      deck: { ...local, created: new Date(10), name: "Another talk" },
+    });
+    await store.refresh(from.url);
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("Another talk");
+    expect(store.canUndoEdit(from.url)).toBe(false);
+    await store.dispose();
+  });
   it("explains when the pod gives no strong version to save with", async () => {
     const { store, repo, report } = setup();
     vi.mocked(repo.save).mockRejectedValueOnce(new DeckVersionError());
@@ -1042,6 +1238,43 @@ describe("several conflicts", () => {
   });
 });
 describe("draft recovery", () => {
+  it("keeps both versions when two windows moved different edits of one file to Trash", async () => {
+    const { store, report, repo, persist } = setup();
+    const { url } = item();
+    const remove = (name: string) =>
+      JSON.stringify({ trash: [{ url, item: item(name), edited: true, deadline: 0 }] });
+    store.restore([remove("First draft"), remove("Second draft")]);
+    expect(report).toHaveBeenCalledWith(expect.stringContaining("Trash"));
+    const record = JSON.parse(persist.mock.lastCall?.[0]);
+    expect(record.trash).toEqual([]);
+    expect(record.drafts[0].deck.name).toBe("First draft");
+    expect(record.conflicts[0].local.name).toBe("Second draft");
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(repo.remove).not.toHaveBeenCalled();
+    expect(store.getSnapshot().conflict?.local.name).toBe("Second draft");
+    expect(store.getSnapshot().decks[0]?.deck.name).toBe("First draft");
+  });
+  it("moves one file with its last edits when two windows agree on Trash", async () => {
+    const { url } = item();
+    const earlier = JSON.stringify({ trash: [{ url, item: item(), deadline: 0 }] });
+    const edited = JSON.stringify({
+      trash: [{ url, item: item("Final"), edited: true, deadline: 0 }],
+    });
+    for (const records of [
+      [earlier, edited],
+      [edited, earlier],
+      [edited, edited],
+    ]) {
+      const { store, repo } = setup();
+      store.restore(records);
+      await vi.advanceTimersByTimeAsync(6500);
+      expect(repo.save).toHaveBeenCalledOnce();
+      expect(repo.remove).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ deck: expect.objectContaining({ name: "Final" }) }),
+      );
+      expect(store.getSnapshot()).toMatchObject({ decks: [], pending: 0, conflict: null });
+    }
+  });
   it("writes and removes only direct collection members when recovering this device's drafts", async () => {
     const original = item();
     const { store, repo } = setup([original]);
@@ -1481,6 +1714,38 @@ describe("presentations outside the collection", () => {
     JSON.stringify({ drafts: [{ url, etag: '"6"', deck: newDeck(name) }] });
   const refusal = (code: string) => Object.assign(new Error("no"), { code });
 
+  it.each([
+    "refused",
+    "saved",
+    "conflict",
+  ])("keeps a new copy independent of a late retry result, %s", async (result) => {
+    const { store, repo } = setup([]);
+    store.adopt(theirs(true));
+    store.edit(url, newDeck("My words"));
+    const retry = Promise.withResolvers<StoredDeck>();
+    vi.mocked(repo.save)
+      .mockRejectedValueOnce(refusal("forbidden"))
+      .mockReturnValueOnce(retry.promise);
+    await store.flush();
+    const waiting = store.flush(false, false, url);
+    const copy = store.keepRefused(url) as string;
+    const fresh = { ...theirs(false, "New version"), etag: '"9"' };
+    store.adopt(fresh);
+    if (result === "saved") retry.resolve({ ...theirs(true, "My words"), etag: '"8"' });
+    else if (result === "conflict")
+      retry.reject(new DeckConflictError(newDeck("My words"), theirs(true, "Earlier")));
+    else retry.reject(refusal("forbidden"));
+    await waiting;
+    expect(store.getSnapshot()).toMatchObject({ error: false, refused: [], conflict: null });
+    expect(store.getSnapshot().decks).toContainEqual(fresh);
+    expect(store.getSnapshot().decks.find((d) => d.url === copy)?.deck.name).toBe(
+      "My words (your copy)",
+    );
+    await store.flush();
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    expect(repo.create).toHaveBeenCalledOnce();
+    await store.dispose();
+  });
   it("resumes a refused shared edit only on request, even after another visit", async () => {
     const first = setup([]);
     first.store.adopt(theirs());

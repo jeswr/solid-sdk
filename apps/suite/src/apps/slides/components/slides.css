@@ -742,13 +742,26 @@
 }
 .sld-editor {
   display: grid;
-  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
+  grid-template: auto auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
   grid-template-areas:
+    "menus menus"
     "notice notice"
     "toolbar toolbar"
     "film work";
   height: 100%;
   background: var(--surface-2);
+}
+.sld-menus {
+  grid-area: menus;
+  display: flex;
+  align-items: center;
+  padding-inline: 3.5rem;
+  background: var(--background);
+}
+.sld-menus > button {
+  min-height: 2rem;
+  padding-inline: 0.625rem;
+  font-weight: 400;
 }
 .sld-toolbar {
   grid-area: toolbar;
@@ -760,6 +773,22 @@
   scrollbar-width: none;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+@media (min-width: 768px) {
+  .sld-editor {
+    background: var(--background);
+  }
+  .sld-toolbar {
+    min-width: 0;
+    min-height: 2.75rem;
+    margin: 0 0.75rem 0.5rem;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--surface-3);
+  }
+  .sld-work {
+    background: var(--surface-2);
+  }
 }
 .sld-toolbar > * {
   flex: none;
@@ -1084,8 +1113,9 @@
 
 /* ---- Comments ---- */
 .sld-editor[data-comments] {
-  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
+  grid-template: auto auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
   grid-template-areas:
+    "menus menus menus"
     "notice notice notice"
     "toolbar toolbar toolbar"
     "film work comments";
@@ -1203,11 +1233,20 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
+.sld-comments .docs-comment-local label {
+  display: grid;
+  gap: 0.375rem;
+}
+.sld-comments .docs-comment-local > p {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sld-comments .docs-comment-local,
 .sld-comments .docs-comment-unanchored {
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
-.sld-comments .docs-comment-unanchored h3 {
+.sld-comments :is(.docs-comment-local, .docs-comment-unanchored) h3 {
   font-weight: 600;
 }
 .sld-comment-add {

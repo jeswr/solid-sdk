@@ -237,6 +237,18 @@ it("pastes tab-separated cells as an editable table on the slide or within anoth
   pasteCells("What\tAmount\nLamp\t12");
   expect(markdown()).toBe("| What | Amount |\n| --- | --- |\n| Lamp | 12 |");
 });
+it("uses ordinary text paste for words that do not form a range", () => {
+  const markdown = open("");
+  const text = "No columns here";
+  editor.view.pasteText(
+    text,
+    Object.assign(new Event("paste"), {
+      clipboardData: { getData: (type: string) => (type === "text/plain" ? text : "") },
+    }) as unknown as ClipboardEvent,
+  );
+  expect(markdown()).toBe(text);
+  expect(looks()).toEqual([]);
+});
 it("keeps tabs in a code block as text", () => {
   open("```\nwords\n```");
   const data = { getData: () => "1\t2\n3\t4" };

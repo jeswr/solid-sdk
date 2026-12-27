@@ -153,6 +153,46 @@ test("a reply waits while comments are closed and the editor checks before leavi
   await expect(page.getByRole("heading", { name: "Presentations", exact: true })).toBeVisible();
 });
 
+test("a saved reply can be reviewed without posting or discarding newer words", async ({
+  page,
+  context,
+}) => {
+  await choose(page, "Comment on this slide");
+  await comment(page, "When should we open?");
+  const thread = panel(page).getByRole("article");
+  await thread.getByRole("button", { name: "Reply to thread" }).click();
+  const reply = thread.getByRole("textbox", { name: "Reply" });
+  await reply.fill("At nine");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await choose(other, /^Show comments/);
+  const review = panel(other).getByRole("textbox", { name: "Saved reply" });
+  await expect(review).toHaveValue("At nine");
+  await expect(review).toHaveAttribute("readonly", "");
+  await expect(panel(other).getByRole("article").getByText("At nine")).toHaveCount(0);
+  await capture(other, "saved-reply");
+  const result = await new AxeBuilder({ page: other })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(result.violations).toEqual([]);
+  await page.bringToFront();
+  await reply.fill("At ten");
+  await panel(page).getByRole("button", { name: "Close comments" }).click();
+  await other.bringToFront();
+  await panel(other).getByRole("button", { name: "Discard draft" }).click();
+  await capture(other, "discard-reply");
+  await panel(other).getByRole("button", { name: "Discard permanently" }).click();
+  await expect(review).toHaveValue("At ten");
+  await expect(panel(other).getByRole("status")).toContainText("changed in another tab");
+  await page.close();
+  await other.reload();
+  await choose(other, /^Show comments/);
+  await expect(review).toHaveValue("At ten");
+  await panel(other).getByRole("button", { name: "Discard draft" }).click();
+  await panel(other).getByRole("button", { name: "Discard permanently" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(panel(other).getByRole("heading", { name: "Comments" })).toBeFocused();
+});
 test("comments keep the original reply and the latest saved words during simultaneous edits", async ({
   page,
   context,

@@ -192,8 +192,10 @@ export function createDraftStorage(
     save(value) {
       let windows = remaining(destination);
       if (!windows) {
-        // Leave a record written in a newer format untouched.
-        destination = prefix + id;
+        // A newer window may have upgraded either the shared record or our own slot.
+        // Keep the same owner and lock but write only in an unused slot.
+        const own = prefix + id;
+        destination = storage().getItem(own) === null ? own : prefix + crypto.randomUUID();
         windows = {};
       }
       if (hasEntries(value)) windows[id] = { at: now(), value };

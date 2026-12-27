@@ -47,6 +47,38 @@ test("two tabs see each other's independent edits and undo only their own", asyn
   await expect(title(page)).toHaveValue("Late spring");
   await expect(notes(page)).toHaveValue("");
 });
+test("words written after another tab moves the file to Trash can be saved separately", async ({
+  page,
+}) => {
+  const other = await open(page);
+  const original = other.url();
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete presentation" }).click();
+  await expect(page.getByText("Deleted “Seasons”")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          Object.values(localStorage).some((value) => /trash\\?":\[\{/.test(String(value))),
+        ),
+      { timeout: 20_000 },
+    )
+    .toBe(false);
+  await notes(other).fill("Pick up the seedlings");
+  const dialog = other.getByRole("dialog", { name: /can’t be found/ });
+  await expect(dialog).toBeVisible();
+  await capture(other, "missing-presentation");
+  await dialog.getByRole("button", { name: "Keep mine as a copy" }).click();
+  await expect(other.getByLabel("Presentation name", { exact: true })).toHaveValue(
+    "Seasons (your copy)",
+  );
+  await saved(other);
+  await expect(other).not.toHaveURL(original);
+  await other.reload();
+  await expect(notes(other)).toHaveValue("Pick up the seedlings");
+  await expect(title(other)).toHaveValue("Spring");
+});
 test("edits from a closed offline tab join changes saved on another device", async ({ page }) => {
   const other = await open(page);
   await other.evaluate(() =>
