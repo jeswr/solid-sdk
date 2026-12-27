@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /**
  * What this device keeps of other people's spreadsheets: the list of those opened, and for each
@@ -6,7 +7,8 @@
 import type { Doc } from "yjs";
 import type { SuiteAccount } from "@/shell/session/types";
 import { forgetWorkbook, openedWorkbooks } from "../opened-shared";
-import { workbookMirrorName } from "./mirror-name";
+import { holdCopy, whenCopyClosed } from "./copy-guard";
+import { knownWorkbookStores, workbookInstances, workbookMirrorName } from "./mirror-name";
 
 const NAME = /^suite\.sheets\.workbook:(\[.*\])(?::retired)?$/;
 
@@ -30,18 +32,20 @@ async function copied(webId: string): Promise<string[] | undefined> {
 }
 
 /**
- * Put the edits this device still holds for a workbook that is now view only into `doc`, so the
- * person sees them and can keep them. `confirmed` is the edit log, when all of it could be read.
- * Answers whether there were any.
+ * Read the edits this device still holds and, when supplied, replay them into `doc`.
+ * `confirmed` is the edit log, when all of it could be read.
+ * Return the device's own state as well. A concurrent write to the same cell
+ * can win the merge even though the merged state covers both updates.
  */
 export async function showUnsentEdits(
   webId: string,
   workbook: string,
   instanceId: string,
-  doc: Doc,
+  doc: Doc | undefined,
   origin: unknown,
   confirmed?: Uint8Array,
-): Promise<boolean> {
+  missingTabs?: (copy: Doc) => Set<string>,
+) {
   const name = workbookMirrorName(webId, workbook, instanceId);
   if ((await databases())?.includes(name) === false) return false;
   const [{ applyUpdate, Doc, encodeStateAsUpdate }, local] = await Promise.all([
@@ -49,12 +53,19 @@ export async function showUnsentEdits(
     import("@jeswr/y-solid/local"),
   ]);
   const copy = new Doc();
+  let unlock: (() => void) | undefined;
   try {
+    unlock = await holdCopy(workbookMirrorName(webId, workbook));
     const mirror = await local.openLocalMirror(name, copy);
     try {
-      if (!(await local.hasUnconfirmedLocalState(mirror, async () => confirmed))) return false;
-      applyUpdate(doc, encodeStateAsUpdate(copy), origin);
-      return true;
+      // A log update can reach the pod before the layout that exposes its tab.
+      // Don't let a read of that log confirm the only copy of an unplaced sheet.
+      const missing = missingTabs?.(copy);
+      if (!missing?.size && !(await local.hasUnconfirmedLocalState(mirror, async () => confirmed)))
+        return false;
+      const state = encodeStateAsUpdate(copy);
+      if (doc) applyUpdate(doc, state, origin);
+      return { state, missing };
     } finally {
       await mirror.destroy();
     }
@@ -63,39 +74,160 @@ export async function showUnsentEdits(
     return false;
   } finally {
     copy.destroy();
+    unlock?.();
   }
+}
+
+const inspect = async <T>(
+  name: string,
+  look: (mirror: import("@jeswr/y-solid/local").IndexeddbPersistence) => Promise<T>,
+) => {
+  const { openLocalMirror } = await import("@jeswr/y-solid/local");
+  const { Doc } = await import("yjs");
+  const doc = new Doc();
+  try {
+    const mirror = await openLocalMirror(name, doc);
+    return await look(mirror).finally(() => mirror.destroy());
+  } finally {
+    doc.destroy();
+  }
+};
+
+/** Read each superseded workbook on its own. Its rows have no identity in the current one. */
+export async function earlierCopy(webId: string, workbook: string, instanceId: string) {
+  const namespace = workbookMirrorName(webId, workbook);
+  const active = workbookMirrorName(webId, workbook, instanceId);
+  const owns = workbookInstances(webId, workbook);
+  const suffix = ":retired";
+  const earlier = (name: unknown): name is string =>
+    typeof name === "string" &&
+    (name === namespace + suffix ||
+      (name.endsWith(suffix)
+        ? owns(name.slice(0, -suffix.length))
+        : name !== active && owns(name)));
+  const names = await databases();
+  if (names && !names.some(earlier)) return;
+  const unlock = await holdCopy(namespace);
+  try {
+    // Browsers without database enumeration can use the account's registry.
+    const listed =
+      names ??
+      (await inspect(namespace, async (registry) => {
+        const archives: unknown = JSON.parse(
+          String((await registry.get("retiredMirrors")) ?? "[]"),
+        );
+        const sources: unknown = await registry.get("retainedMirrors");
+        return [
+          ...(Array.isArray(archives) ? archives : []),
+          ...(Array.isArray(sources) ? sources : []),
+          await registry.get("activeMirror"),
+        ];
+      }));
+    const { deviceRows } = await import("./recovery");
+    const copies: string[] = [];
+    for (const name of new Set(listed.filter(earlier))) {
+      // An unreadable copy must not hide the other ones.
+      const rows = await inspect(name, async (mirror) => {
+        if (!name.endsWith(suffix)) {
+          // A viewer never prepares a new mirror. The old tab may have
+          // stopped before archiving, leaving only its deltas and their base.
+          const { coversUpdates, hasUnconfirmedLocalState } = await import("@jeswr/y-solid/local");
+          const base = await mirror.get("retiredBase");
+          if (base) {
+            const { applyUpdate, encodeStateAsUpdate } = await import("yjs");
+            const state = new Uint8Array(base);
+            if (coversUpdates(state, [encodeStateAsUpdate(mirror.doc)])) return [];
+            applyUpdate(mirror.doc, state, mirror);
+          } else if (!(await hasUnconfirmedLocalState(mirror))) return [];
+        }
+        return deviceRows(mirror.doc);
+      }).catch(() => []);
+      if (rows.length)
+        copies.push(
+          rows.map(([sheet, cell, value]) => `${sheet} · ${cell}\n${value}`).join("\n\n"),
+        );
+    }
+    if (copies.length) {
+      const text = copies
+        .map((copy, index) => (copies.length === 1 ? copy : `Copy ${index + 1}\n\n${copy}`))
+        .join("\n\n");
+      return { webId, workbook, text };
+    }
+  } finally {
+    unlock();
+  }
+}
+
+/**
+ * A successful copy includes only the instance and edits visible when it was started.
+ * A later edit in another tab, and pending edits in retired instances, still belong here.
+ */
+export async function clearCopiedEdits(
+  webId: string,
+  workbook: string,
+  id: string,
+  state: Uint8Array,
+) {
+  const namespace = workbookMirrorName(webId, workbook);
+  const name = workbookMirrorName(webId, workbook, id);
+  return whenCopyClosed(namespace, () =>
+    inspect(name, async (mirror) => {
+      const { coversUpdates } = await import("@jeswr/y-solid/local");
+      const db: IDBDatabase = await mirror._db;
+      return new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(["updates", "custom"], "readwrite");
+        const updates = tx.objectStore("updates");
+        const notes = tx.objectStore("custom");
+        const metadata = notes.getAllKeys();
+        const all = updates.getAll();
+        const keys = updates.getAllKeys();
+        let cleared = false;
+        keys.onsuccess = () => {
+          // A replacement or a newer editor may now own a recovery state here.
+          if (metadata.result.some((key) => key !== "confirmed" && key !== "pending")) return;
+          if (keys.result.some((key) => !Number.isSafeInteger(key) || Number(key) <= 0)) return;
+          if (!coversUpdates(state, all.result)) return;
+          updates.clear();
+          notes.delete("confirmed");
+          notes.delete("pending");
+          cleared = true;
+        };
+        tx.oncomplete = () => resolve(cleared);
+        tx.onabort = () => reject(tx.error);
+      });
+    }),
+  );
 }
 
 /** Remove this device's copy of a workbook, unless it holds edits that were never sent. */
 export async function clearSentCopy(webId: string, workbook: string): Promise<boolean> {
-  const { clearLocalMirrors, hasUnconfirmedLocalState, openLocalMirror } = await import(
-    "@jeswr/y-solid/local"
-  );
-  const { Doc } = await import("yjs");
-  const inspect = async <T>(
-    name: string,
-    look: (mirror: Awaited<ReturnType<typeof openLocalMirror>>) => Promise<T>,
-  ) => {
-    const doc = new Doc();
-    try {
-      const mirror = await openLocalMirror(name, doc);
-      return await look(mirror).finally(() => mirror.destroy());
-    } finally {
-      doc.destroy();
-    }
-  };
   const namespace = workbookMirrorName(webId, workbook);
-  const { active, retired, unsent } = await inspect(namespace, async (registry) => ({
-    active: await registry.get("activeMirror"),
-    // Copies of earlier incarnations are kept only for the unsent edits in them.
-    retired: String((await registry.get("retiredMirrors")) ?? "[]") !== "[]",
-    unsent: await hasUnconfirmedLocalState(registry),
-  }));
-  if (retired || unsent) return false;
-  if (typeof active === "string" && (await inspect(active, (it) => hasUnconfirmedLocalState(it))))
-    return false;
-  await clearLocalMirrors(namespace);
-  return true;
+  return whenCopyClosed(namespace, async () => {
+    const { clearLocalMirrors, hasUnconfirmedLocalState } = await import("@jeswr/y-solid/local");
+    const owns = workbookInstances(webId, workbook);
+    const keep = async (mirror: import("@jeswr/y-solid/local").IndexeddbPersistence) =>
+      !(await knownWorkbookStores(await mirror._db)) ||
+      !!(await mirror.get("pending")) ||
+      (await hasUnconfirmedLocalState(mirror));
+    const { active, retired, unsent } = await inspect(namespace, async (registry) => ({
+      active: await registry.get("activeMirror"),
+      // Copies of earlier incarnations are kept only for the unsent edits in them.
+      retired: String((await registry.get("retiredMirrors")) ?? "[]") !== "[]",
+      unsent: await keep(registry),
+    }));
+    if (retired || unsent) return false;
+    if (
+      active !== undefined &&
+      (typeof active !== "string" || !owns(active) || (await inspect(active, keep)))
+    )
+      return false;
+    // An older tab may have left edits in a previous instance before it could
+    // register an archive. Leave the workbook listed if cleanup cannot prove it safe.
+    return clearLocalMirrors(namespace, owns).then(
+      () => true,
+      () => false,
+    );
+  });
 }
 
 /**

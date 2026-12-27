@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { expect, it } from "vitest";
 import {
@@ -26,6 +27,7 @@ import {
   line,
   moveElements,
   movePoint,
+  type Point,
   parseScene,
   rectangle,
   reorderElements,
@@ -38,6 +40,7 @@ import {
   serializeScene,
   setLabel,
   shapeArrow,
+  shiftElements,
   snapBox,
   snapGuides,
   text,
@@ -729,4 +732,149 @@ it("keeps an arrow that Excalidraw attached to a web page or a section on it", (
   );
   s = moveElements(s, ["page"], 200, 0);
   expect(absolutePoints(get(s, "arrow")).at(-1)?.[0]).toBeCloseTo(395);
+});
+
+it.each([false, true])("moves each end between overlapping sections, reversed %s", (reverse) => {
+  const f = createElement("frame", 0, 0, 1000, 600, { id: "f" });
+  const g = createElement("frame", 300, 100, 600, 300, { id: "g" });
+  const joined = scene(
+    f,
+    g,
+    arrow(reverse ? 5 : 295, 250, [[0, 0] as const, [reverse ? 290 : -290, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: reverse ? "f" : "g", focus: 0, gap: 5 },
+      endBinding: { elementId: reverse ? "g" : "f", focus: 0, gap: 5 },
+    }),
+  );
+  const ends = (s: Scene) => {
+    const points = absolutePoints(get(s, "arrow"));
+    return reverse ? points.reverse() : points;
+  };
+  const inner = moveElements(joined, ["g"], 50, 0);
+  expect(ends(inner)[0]?.[0]).toBeCloseTo(345);
+  expect(ends(inner)[1]).toEqual([5, 250]);
+  const outer = moveElements(inner, ["f"], 20, 10);
+  expect(ends(outer)[1]).toEqual([25, 260]);
+  const both = moveElements(joined, ["f", "g"], -2000, 700);
+  expect(ends(both)[0]?.[0]).toBeCloseTo(-1705);
+  expect(ends(both)[1]).toEqual([-1995, 950]);
+  const redrawn = followArrows(updateElements(joined, ["g"], { x: 350 }), ["g"]);
+  expect(ends(redrawn)[0]?.[0]).toBeCloseTo(345);
+  expect(ends(redrawn)[1]).toEqual([5, 250]);
+});
+
+it.each([false, true])("carries a section end beyond its old position, elbow %s", (elbow) => {
+  const section = createElement("frame", 0, 0, 1000, 600, { id: "f" });
+  const member = rectangle(100, 0, 100, 100, { id: "a", frameId: "f" });
+  const drawing = scene(
+    section,
+    member,
+    arrow(205, 50, [[0, 0] as const, [785, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "a", focus: 0, gap: 5 },
+      endBinding: { elementId: "f", focus: 0, gap: 10 },
+    }),
+  );
+  const start = elbow ? shapeArrow(drawing, ["arrow"], "elbow") : drawing;
+  const moved = moveElements(start, ["f"], 2000, -700);
+  const points = absolutePoints(get(moved, "arrow"));
+  expect(points[0]?.[0]).toBeCloseTo(2205);
+  expect(points.at(-1)).toEqual([2990, -650]);
+  expect(absolutePoints(get(moveElements(moved, ["f"], -2000, 700), "arrow")).at(-1)).toEqual([
+    990, 50,
+  ]);
+  // If selected as well, the arrow itself already moved.
+  expect(absolutePoints(get(moveElements(start, ["f", "arrow"], 2000, 0), "arrow")).at(-1)).toEqual(
+    [2990, 50],
+  );
+});
+
+it("preserves the two facing edges even when both lie in the overlap", () => {
+  const joined = scene(
+    createElement("frame", 0, 0, 600, 300, { id: "f" }),
+    createElement("frame", 200, 0, 600, 300, { id: "g" }),
+    arrow(595, 120, [[0, 0] as const, [-390, 0] as const], {
+      id: "arrow",
+      startBinding: { elementId: "f", focus: 0, gap: 5 },
+      endBinding: { elementId: "g", focus: 0, gap: 5 },
+    }),
+  );
+  const inner = moveElements(joined, ["g"], 50, 5);
+  expect(absolutePoints(get(inner, "arrow"))).toEqual([
+    [595, 120],
+    [255, 125],
+  ]);
+  const outer = moveElements(inner, ["f"], -20, -10);
+  expect(absolutePoints(get(outer, "arrow"))).toEqual([
+    [575, 110],
+    [255, 125],
+  ]);
+});
+
+it("keeps each endpoint with its section across a narrow overlap", () => {
+  const drawing = scene(
+    createElement("frame", 0, 0, 600, 300, { id: "f" }),
+    createElement("frame", 400, 0, 600, 300, { id: "g" }),
+    arrow(595, 120, [[0, 0] as const, [-190, 0] as const], {
+      id: "arrow",
+      frameId: "g",
+      startBinding: { elementId: "f", focus: 0, gap: 5 },
+      endBinding: { elementId: "g", focus: 0, gap: 5 },
+    }),
+  );
+  const moved = shiftElements(
+    drawing,
+    new Map<string, Point>([
+      ["f", [-10, 30]],
+      ["g", [15, -30]],
+    ]),
+  );
+  expect(absolutePoints(get(moved, "arrow"))).toEqual([
+    [585, 150],
+    [420, 90],
+  ]);
+  // Once clear of one another, use the same clipped edges as an ordinary redraw.
+  // The intersection search returns sub-pixel coordinates, so compare the full result.
+  const apart = moveElements(drawing, ["g"], 400, 0);
+  const right = followArrows(updateElements(drawing, ["g"], { x: 800 }), ["g"]);
+  expect(absolutePoints(get(apart, "arrow"))).toEqual(absolutePoints(get(right, "arrow")));
+  const below = moveElements(drawing, ["g"], -400, 400);
+  const down = followArrows(updateElements(drawing, ["g"], { x: 0, y: 400 }), ["g"]);
+  expect(absolutePoints(get(below, "arrow"))).toEqual(absolutePoints(get(down, "arrow")));
+});
+
+it.each([
+  null,
+  "f",
+  "g",
+])("carries an arrow with a selection of overlapping sections and membership %s", (frameId) => {
+  const drawing = scene(
+    createElement("frame", 0, 0, 600, 300, { id: "f" }),
+    createElement("frame", 200, 0, 600, 300, { id: "g" }),
+    arrow(595, 120, [[0, 0] as const, [-390, 0] as const], {
+      id: "arrow",
+      frameId,
+      startBinding: { elementId: "f", focus: 0, gap: 5 },
+      endBinding: { elementId: "g", focus: 0, gap: 5 },
+    }),
+  );
+  for (const moving of [
+    ["f"],
+    ["g"],
+    ["f", "g"],
+    ["f", "arrow"],
+    ["g", "arrow"],
+    ["f", "g", "arrow"],
+  ]) {
+    const moved = moveElements(drawing, moving, 30, 20);
+    expect(absolutePoints(get(moved, "arrow"))).toEqual([
+      moving.includes("f") ? [625, 140] : [595, 120],
+      moving.includes("g") ? [235, 140] : [205, 120],
+    ]);
+    const back = moveElements(moved, moving, -30, -20);
+    expect(absolutePoints(get(back, "arrow"))).toEqual([
+      [595, 120],
+      [205, 120],
+    ]);
+  }
 });

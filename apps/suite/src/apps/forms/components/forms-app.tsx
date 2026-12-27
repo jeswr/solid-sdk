@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, Toaster } from "@jeswr/suite-ui";
 import { ClipboardList, FileText, Plus, Trash2 } from "lucide-react";
@@ -55,14 +56,28 @@ function Sidebar() {
   );
 }
 
+function OpeningForms() {
+  return (
+    <AppFrame app="forms" sidebar={null}>
+      <LoadingSkeleton label="Opening your forms…" />
+    </AppFrame>
+  );
+}
 function OwnForms({ children }: { children: ReactNode }) {
   const state = usePodSessionState();
   const connection = useConnectionState();
-  if (state.status === "loading") return <LoadingSkeleton label="Opening your forms…" />;
-  if (state.status === "error") return <ErrorState error="unknown" />;
+  if (state.status === "loading") return <OpeningForms />;
+  if (state.status === "error")
+    return (
+      <AppFrame app="forms" sidebar={null}>
+        <ErrorState error="unknown" actions={{ retry: () => location.reload() }} />
+      </AppFrame>
+    );
   if (state.status === "signed-out")
     return (
-      <EmptyState title="Sign in to open Forms" body="Your forms are kept in your own storage." />
+      <AppFrame app="forms" sidebar={null}>
+        <EmptyState title="Sign in to open Forms" body="Your forms are kept in your own storage." />
+      </AppFrame>
     );
   const { session } = state;
   return (
@@ -99,7 +114,7 @@ export function FormsApp({ children }: { children: ReactNode }) {
   return (
     <AppSessionGuard>
       <PodSessionProvider>
-        <Suspense fallback={<LoadingSkeleton label="Opening your forms…" />}>
+        <Suspense fallback={<OpeningForms />}>
           <OwnForms>{children}</OwnForms>
         </Suspense>
       </PodSessionProvider>

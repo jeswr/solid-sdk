@@ -146,6 +146,30 @@ it("classifies strong and weak versions", () => {
   expect(isStrongEtag(null)).toBe(false);
   expect(isStrongEtag(undefined)).toBe(false);
 });
+it("uses exactly one quoted version to save or remove a presentation", async () => {
+  const { repo, storage } = setup();
+  await repo.initialise();
+  const original = await repo.create(newDeck("Current"));
+  const writing = vi.spyOn(storage, "write");
+  const removing = vi.spyOn(storage, "delete");
+  for (const etag of [
+    "*",
+    " * ",
+    `"other", ${original.etag}`,
+    `xy${original.etag}`,
+    "unquoted",
+    '"a b"',
+  ]) {
+    expect(isStrongEtag(etag)).toBe(false);
+    await expect(repo.save({ ...original, etag }, newDeck("Change"))).rejects.toBeInstanceOf(
+      DeckVersionError,
+    );
+    await expect(repo.remove({ ...original, etag })).rejects.toBeInstanceOf(DeckVersionError);
+  }
+  expect(isStrongEtag('"part,one"')).toBe(true);
+  expect(writing).not.toHaveBeenCalled();
+  expect(removing).not.toHaveBeenCalled();
+});
 it("shows decks with weak or missing versions, but writes only with a strong one", async () => {
   const { repo, storage } = setup();
   await repo.initialise();

@@ -61,6 +61,7 @@ export interface SlideData {
   "hidden"?: boolean;
   "imageAlt"?: string;
   "layout": "title" | "title-and-body" | "two-column" | "section" | "image" | "blank";
+  "pointByPoint"?: boolean;
   "secondBody"?: string;
   "notes"?: string;
 }
@@ -75,6 +76,7 @@ export interface SlideWrapper extends EntityWrapper {
   "hidden"?: boolean;
   "imageAlt"?: string;
   "layout"?: "title" | "title-and-body" | "two-column" | "section" | "image" | "blank";
+  "pointByPoint"?: boolean;
   "secondBody"?: string;
   "notes"?: string;
 }
@@ -105,8 +107,11 @@ export interface SlideObjectData {
   "position": number;
   "text"?: string;
   "behindText"?: boolean;
+  "entrance"?: string;
+  "entranceClick"?: number;
   "fill"?: string;
   "flip"?: string;
+  "group"?: string;
   "height": number;
   "rotation"?: number;
   "shape"?: string;
@@ -126,8 +131,11 @@ export interface SlideObjectWrapper extends EntityWrapper {
   "position"?: number;
   "text"?: string;
   "behindText"?: boolean;
+  "entrance"?: string;
+  "entranceClick"?: number;
   "fill"?: string;
   "flip"?: string;
+  "group"?: string;
   "height"?: number;
   "rotation"?: number;
   "shape"?: string;

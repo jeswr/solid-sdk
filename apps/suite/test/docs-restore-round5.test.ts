@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 import { SolidUpdateStore } from "@jeswr/y-solid";
@@ -38,7 +39,7 @@ class Annotation extends TermWrapper {
     OptionalAs.object(this, `${OA}hasSource`, value, NamedNodeFrom.string);
   }
 }
-async function fixture(extra = "", link = false) {
+async function fixture(extra = "", link = false, ordinary = false) {
   const image = `${TREE}assets/chart.png`;
   const body = `<p>Plan</p><img src="${image}"><img src="https://external.test/chart.png">${extra}`;
   const first = parseDocument(
@@ -87,7 +88,11 @@ async function fixture(extra = "", link = false) {
   const pod = createDemoPod({
     root: ROOT,
     seed: [
-      { path: "docs/plan.ttl", body: await serializeTurtle(snapshot), contentType: "text/turtle" },
+      {
+        path: "docs/plan.ttl",
+        body: await serializeTurtle(ordinary ? new Store() : snapshot),
+        contentType: "text/turtle",
+      },
       { path: "docs/plan/assets/chart.png", body: "image", contentType: "image/png" },
       {
         path: "docs/plan/comments/root.ttl",
@@ -137,6 +142,59 @@ it.each([
   expect(await (await pod.fetch(`${MOVED}assets/chart.png`)).text()).toBe("image");
   expect(await (await pod.fetch(URL)).text()).toBe("replacement");
   expect(await listTrash(client, DRIVE)).toEqual([]);
+});
+it("restores both captured versions from a saved selection when the name is in use", async () => {
+  const { pod, client, trash } = await fixture();
+  await pod.fetch(URL, { method: "PUT", body: "replacement" });
+  // A stored selection retains version strings. Endpoint checks come from reading the snapshot.
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  expect(selected.every((entry) => entry.etag)).toBe(true);
+  expect((await restoreItems(client, DRIVE, selected)).failed).toEqual([]);
+  expect((await readSnapshot(client))?.updateLog).toBe(`${MOVED}updates/`);
+  expect(await (await pod.fetch(`${MOVED}assets/chart.png`)).text()).toBe("image");
+  expect(await (await pod.fetch(URL)).text()).toBe("replacement");
+  expect(await listTrash(client, DRIVE)).toEqual([]);
+});
+it("keeps a saved pair in Trash when either selected version has changed", async () => {
+  const { pod, client, trash } = await fixture();
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  const snapshot = selected.find((entry) => entry.original === URL);
+  if (!snapshot) throw new Error("Expected a document snapshot");
+  await pod.fetch(snapshot.url, {
+    method: "PUT",
+    body: await serializeTurtle(buildDocument(URL, { title: "Other" })),
+    headers: { "content-type": "text/turtle" },
+  });
+  const result = await restoreItems(client, DRIVE, selected);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(2);
+  expect(pod.has(TREE)).toBe(false);
+  expect(pod.has(URL)).toBe(false);
+  for (const entry of selected) expect(pod.has(entry.url)).toBe(true);
+});
+it("keeps the selected version of a single saved snapshot when the original name is taken", async () => {
+  const pod = createDemoPod({
+    root: ROOT,
+    seed: [
+      {
+        path: "docs/plan.ttl",
+        body: await serializeTurtle(buildDocument(URL, { title: "Plan" })),
+        contentType: "text/turtle",
+      },
+    ],
+  });
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch });
+  const trash = await deleteDocument(URL, {
+    storageUrl: ROOT,
+    webId: `${ROOT}profile#me`,
+    fetch: pod.fetch,
+  } as PodSession);
+  expect(trash.done).toHaveLength(1);
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  await pod.fetch(URL, { method: "PUT", body: "replacement" });
+  expect((await restoreItems(client, DRIVE, selected)).failed).toEqual([]);
+  expect((await readSnapshot(client))?.title).toBe("Plan");
+  expect(await (await pod.fetch(URL)).text()).toBe("replacement");
 });
 it("relocates XmlText link marks without changing their labels or other marks", async () => {
   const { pod, client, trash } = await fixture("", true);
@@ -248,12 +306,9 @@ it("rejects a lone selected snapshot whose trash index is missing", async () => 
   for (const entry of trash.done) expect((await pod.fetch(entry.url)).ok).toBe(true);
 });
 it("restores Turtle without a Docs document as an ordinary Drive resource", async () => {
-  const { pod, client, trash } = await fixture();
-  await pod.fetch(trash.done[0]?.url as string, {
-    method: "PUT",
-    headers: { "content-type": "text/turtle" },
-    body: await serializeTurtle(new Store()),
-  });
+  // The empty Turtle is the original, so the same version is selected and restored.
+  const { pod, client, trash } = await fixture("", false, true);
+  expect(await (await pod.fetch(trash.done[0]?.url as string)).text()).toBe("");
   await pod.fetch(URL, { method: "PUT", body: "replacement" });
   expect((await restoreItems(client, DRIVE, trash.done)).failed).toEqual([]);
   expect(await (await pod.fetch(TARGET)).text()).toBe("");

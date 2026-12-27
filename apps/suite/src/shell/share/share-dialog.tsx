@@ -67,7 +67,7 @@ import { canTell, MESSAGE_LIMIT, tellShared } from "@/lib/shared/tell";
 import { useDateFormat } from "@/lib/use-date-format";
 import { refusalMessage } from "@/lib/wac-view";
 import type { GroupsSession } from "../groups/client";
-import { GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
+import { type GroupPart, GroupSharing, type GroupSharingHandle } from "../groups/group-sharing";
 import {
   generalAccessNote,
   generalAccessOptions,
@@ -124,6 +124,7 @@ export interface ShareDialogProps {
   contacts?: SharingPerson[];
   groupSession?: GroupsSession | undefined;
   groupTargets?: string[] | undefined;
+  groupPart?: GroupPart | undefined;
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
@@ -313,6 +314,7 @@ function SharingContent({
   contacts: suppliedContacts,
   groupSession,
   groupTargets,
+  groupPart,
   groupsRemoveOnly = false,
   useProfile,
   mobile,
@@ -1484,6 +1486,7 @@ function SharingContent({
               session={groupSession}
               url={url}
               targets={groupTargets}
+              part={groupPart}
               noGroupGrants={
                 !!adapter.listsAllGroups &&
                 !state.readOnly &&

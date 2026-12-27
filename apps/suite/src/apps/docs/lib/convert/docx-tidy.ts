@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { normaliseDestination } from "../editor/destination";
+import { takeFootnotes } from "../editor/footnotes";
 import { normaliseTableSpan } from "../editor/table-spans";
 import { CONTENTS_MARK, WIDTH_MARK } from "./docx-inspect";
 import { reportSkipped, type SkippedItem } from "./skipped";
@@ -28,32 +29,6 @@ export function reportMessage(
   const label =
     type === "error" ? PICTURES : MESSAGES.find(([pattern]) => pattern.test(message))?.[1];
   if (label) reportSkipped(skipped, label);
-}
-
-/** Footnotes become numbered references and a list of notes at the end of the document. */
-function notes(content: DocumentFragment) {
-  for (const reference of content.querySelectorAll('sup > a[id*="note-ref-"]'))
-    reference.replaceWith(reference.textContent as string);
-  const list = [...content.children].findLast(
-    (element) =>
-      element.tagName === "OL" &&
-      element.querySelector(':scope > li[id^="footnote-"], :scope > li[id^="endnote-"]'),
-  );
-  if (!list) return;
-  for (const back of list.querySelectorAll('a[href*="note-ref-"]')) {
-    // mammoth ends each note with a space and an arrow back to the text, in a paragraph.
-    const space = back.previousSibling as Text;
-    const paragraph = back.parentElement as Element;
-    space.data = space.data.trimEnd();
-    back.remove();
-    if (!paragraph.innerHTML) paragraph.remove();
-  }
-  for (const item of list.children) item.removeAttribute("id");
-  const document = content.ownerDocument;
-  const heading = document.createElement("p");
-  heading.append(document.createElement("strong"));
-  (heading.firstElementChild as Element).textContent = "Notes";
-  list.before(document.createElement("hr"), heading);
 }
 
 export const PAGE_BREAK_CLASS = "suite-page-break";
@@ -101,12 +76,44 @@ function tableWidths(table: HTMLTableElement) {
   });
 }
 
+/** Mammoth puts a bookmark just before the first reference and links the
+ * saved number of a cross-reference to it. Point those links at the same
+ * note before looking for the reciprocal links. Keep ordinary links as text. */
+function wordNotes(content: DocumentFragment) {
+  const targets = new Map<string, string>();
+  for (const bookmark of content.querySelectorAll("a[id]:empty:not([href])")) {
+    const sign = bookmark.nextElementSibling;
+    if (sign?.tagName !== "SUP" || sign !== bookmark.nextSibling) continue;
+    const ref = sign.querySelector('a[id^="footnote-ref-"], a[id^="endnote-ref-"]');
+    const target = ref?.getAttribute("href");
+    if (target) targets.set(`#${bookmark.id}`, target);
+  }
+  for (const link of content.querySelectorAll('a[href^="#"]')) {
+    const target = targets.get(link.getAttribute("href") as string);
+    if (target && link.querySelector("sup")) link.setAttribute("href", target);
+  }
+
+  // A repeated native reference makes Mammoth emit the same list item
+  // twice. Only fold exact copies with the same note identifier.
+  const items = new Map<string, Element>();
+  for (const item of content.querySelectorAll('li[id^="footnote-"], li[id^="endnote-"]')) {
+    if (items.get(item.id)?.isEqualNode(item)) item.remove();
+    else items.set(item.id, item);
+  }
+  return takeFootnotes(content);
+}
+
 /** Turn mammoth's own HTML into what the editor keeps, before anything is sanitised away. */
-export function tidyDocx(html: string, skipped: SkippedItem[]): string {
+export function tidyDocx(
+  html: string,
+  skipped: SkippedItem[],
+  room = PAGE_WIDTH,
+  notes?: Map<string, string>,
+): string {
   const template = document.createElement("template");
   template.innerHTML = html;
   const { content } = template;
-  notes(content);
+  if (notes) for (const [id, note] of wordNotes(content)) notes.set(id, note);
   pageBreaks(content);
   for (const paragraph of content.querySelectorAll("p")) {
     if (paragraph.textContent !== CONTENTS_MARK) continue;
@@ -138,7 +145,7 @@ export function tidyDocx(html: string, skipped: SkippedItem[]): string {
     const text = alt.replace(WIDTH_MARK, "");
     if (text) image.setAttribute("alt", text);
     else image.removeAttribute("alt");
-    if (width > 0 && width < PAGE_WIDTH) image.setAttribute("width", String(width));
+    if (width > 0 && width < room) image.setAttribute("width", String(width));
   }
   return template.innerHTML;
 }

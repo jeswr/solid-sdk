@@ -4,10 +4,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fadedIn } from "./axe-results";
-import { seedDemoSession } from "./demo-session";
+import { editSavedPod, savedSnapshot } from "./demo-storage";
+import { capture, demo, localOnly } from "./forms-publish";
 import { historySettled } from "./history";
 
-test.beforeEach(({ page }) => seedDemoSession(page));
+test.beforeEach(demo);
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const accessible = async (page: Page) => {
   await fadedIn(page);
@@ -229,7 +230,8 @@ test("the list copies and deletes forms, and the samples have answers", async ({
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   }
   await page.goto("/forms?view=trash");
-  await expect(help).toContainText("3 answers · Deleted for good on");
+  await expect(help).toContainText("3 answers · Deleted for good on or after");
+  await capture(page, "forms-trash-dates");
   await accessible(page);
   await button(page, "Delete forever: Copy of Can you help at the open day?").click();
   await expect(page.getByRole("alertdialog")).toContainText("This can't be undone");
@@ -263,6 +265,7 @@ test("someone with no account can open the answer page, and other links are expl
   browser,
 }) => {
   const context = await browser.newContext();
+  await localOnly(context);
   const page = await context.newPage();
   const asked: string[] = [];
   await context.route("https://forms.example/**", (route) => {
@@ -589,4 +592,400 @@ test("a quiz adds up the marks for its author, and for people when they may see 
   await page.getByRole("tab", { name: "Table", exact: true }).click();
   await expect(page.getByRole("cell", { name: "3 of 6", exact: true })).toBeVisible();
   await fits(page);
+});
+
+/** A photo as a phone takes it: 3000 pixels wide, with a note of where it was taken. */
+const phonePhoto = async (page: Page, colour = "teal") => {
+  const drawn = await page.evaluate(async (fill) => {
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [3000, 2000];
+    const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+    context.fillStyle = fill;
+    context.fillRect(0, 0, 3000, 2000);
+    const url = canvas.toDataURL("image/jpeg", 0.8);
+    return url.slice(url.indexOf(",") + 1);
+  }, colour);
+  const jpeg = Buffer.from(drawn, "base64");
+  const words = Buffer.from("Exif\0\0GPS 51.5007 N 0.1246 W");
+  const head = Buffer.from([0xff, 0xe1, 0, words.length + 2]);
+  const buffer = Buffer.concat([jpeg.subarray(0, 2), head, words, jpeg.subarray(2)]);
+  return { name: "IMG_0001.jpg", mimeType: "image/jpeg", buffer };
+};
+
+test("a form shows pictures at the top and beside a question", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Name that bird");
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  const words = page.getByLabel("What the picture shows", { exact: true });
+  await expect(words).toBeFocused();
+  await words.fill("A teal banner");
+  await expect(page.getByRole("img", { name: "A teal banner" })).toBeVisible();
+  await button(page, "Edit question 1: Untitled question").click();
+  await page.getByLabel("Question", { exact: true }).fill("What is this?");
+  await page.getByTestId("picture-question 1").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("no"),
+  });
+  await expect(page.getByText(/^“notes.txt” can't be used here/)).toBeVisible();
+  await page.getByTestId("picture-question 1").setInputFiles(await phonePhoto(page, "red"));
+  await expect(words.last()).toBeFocused();
+  await words.last().fill("A robin on a spade");
+  await capture(page, "pictures-edit");
+  await accessible(page);
+  await fits(page);
+
+  // Taking a picture out can be undone, also once that was saved.
+  await saved(page);
+  await button(page, "Remove picture: question 1").click();
+  await expect(button(page, "Add picture: question 1")).toBeFocused();
+  await expect(page.getByText("Saving…", { exact: true })).toBeVisible();
+  await saved(page);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(page.getByRole("img", { name: "A robin on a spade" })).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await page.getByRole("img", { name: "A robin on a spade" }).scrollIntoViewIfNeeded();
+  await expect(page.getByAltText("A robin on a spade")).toBeVisible();
+  const link = await openToAll(page);
+
+  await page.goto(link);
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+  const robin = page.getByAltText("A robin on a spade");
+  await page.getByRole("img", { name: "A robin on a spade" }).scrollIntoViewIfNeeded();
+  await expect(robin).toBeVisible();
+  // Smaller than it was taken, and without where that was.
+  const kept = await robin.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.getContext("2d")?.drawImage(image, 0, 0);
+    return [image.naturalWidth, image.naturalHeight];
+  });
+  expect(kept).toEqual([2000, 1333]);
+  await capture(page, "pictures-answer");
+  await accessible(page);
+  await fits(page);
+  await page.getByRole("textbox", { name: "What is this?" }).fill("A robin");
+  await button(page, "Send answers").click();
+  await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeFocused();
+
+  // A copy has pictures of its own, which stay when the first form is gone.
+  await list(page);
+  await button(page, "More for Name that bird").click();
+  await page.getByRole("menuitem", { name: "Duplicate", exact: true }).click();
+  await expect(page.getByText("Made “Copy of Name that bird”")).toBeVisible();
+  await button(page, "More for Name that bird").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText(/^(Moved|Deleted) “Name that bird”/)).toBeVisible();
+  await page.goto("/forms?view=trash");
+  await button(page, "Delete forever: Name that bird").click();
+  await page.getByRole("button", { name: "Delete forever", exact: true }).click();
+  await expect(page.getByText("Deleted “Name that bird” for good")).toBeVisible();
+  await page.goto("/forms");
+  await page.getByRole("link", { name: "Copy of Name that bird", exact: true }).last().click();
+  await page.getByRole("img", { name: "A robin on a spade" }).scrollIntoViewIfNeeded();
+  await expect(page.getByAltText("A robin on a spade")).toBeVisible();
+});
+
+test("a stranger's form can't make the page ask for a picture anywhere else", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  await localOnly(context);
+  const page = await context.newPage();
+  const asked: string[] = [];
+  const name = (digit: number) => `00000000-0000-4000-8000-00000000000${digit}.png`;
+  const base = "https://forms.example/forms/a.ttl";
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC";
+  const question = (id: string) => `<${base}#form> sh:property <${base}#${id}>.
+    <${base}#${id}> sh:path <https://jeswr.org/ns/forms/answer/${id}>; sh:name "${id}"; sh:datatype xsd:string; sh:maxCount 1.`;
+  const picture = (of: string, file: string, words: string) =>
+    `<${base}#${of}picture> a s:ImageObject; s:identifier "${file}"; s:contentUrl <https://tracker.example/${of}.png>;
+      s:url <https://tracker.example/${of}.png>; s:width 10; s:height 10; s:description "${words}".`;
+  await context.route(/^https:\/\/(forms|tracker)\.example\//, (route) => {
+    const request = route.request();
+    asked.push(request.url());
+    expect(request.headers().authorization).toBeUndefined();
+    expect(request.headers().cookie).toBeUndefined();
+    const headers = { "access-control-allow-origin": "*" };
+    if (request.url() === base)
+      return route.fulfill({
+        headers,
+        contentType: "text/turtle",
+        body: `@prefix sh: <http://www.w3.org/ns/shacl#>. @prefix s: <https://schema.org/>.
+          @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+          <${base}#form> a sh:NodeShape; sh:targetClass s:Answer; <http://www.w3.org/2000/01/rdf-schema#label> "Birds".
+          ${question("one")} ${question("two")} ${question("three")}
+          ${picture("", "https://tracker.example/top.png", "Top")}
+          ${picture("one-", name(1), "One")}
+          ${picture("two-", name(2), "Two")}
+          ${picture("three-", `../../${name(3)}`, "Three")}`,
+      });
+    if (request.url().endsWith(name(1)))
+      return route.fulfill({ headers, contentType: "text/html", body: Buffer.from(png, "base64") });
+    // A redirect would tell somebody else who is reading.
+    return route.fulfill({
+      status: 302,
+      headers: { ...headers, location: "https://tracker.example/moved.png" },
+    });
+  });
+  await page.goto(`/forms/f?form=${encodeURIComponent(`${base}#form`)}`);
+  await expect(page.getByAltText("One")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("This picture couldn't be shown. It shows: Two")).toBeVisible();
+  await expect(page.getByRole("img")).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "three" })).toBeVisible();
+  const folder = "https://forms.example/forms/a-pictures/";
+  expect(new Set(asked)).toEqual(new Set([base, `${folder}${name(1)}`, `${folder}${name(2)}`]));
+  await accessible(page);
+  await context.close();
+});
+
+test("shuffles choices once per response and keeps the same choices on Back and reload", async ({
+  page,
+}) => {
+  await start(page, /^Event RSVP/);
+  await page.getByLabel("Form title", { exact: true }).fill("Lunch");
+  for (const which of [/^Edit question 1: Can you come/, /^Edit question 4: Anything you/]) {
+    await page.getByRole("button", { name: which }).click();
+    const shuffle = page.getByRole("switch", { name: "Shuffle choices" });
+    await expect(shuffle).not.toBeChecked();
+    await shuffle.press("Space");
+    await expect(shuffle).toBeChecked();
+    await page.keyboard.press("Escape");
+  }
+  await saved(page);
+  await page.reload();
+  await page.getByRole("button", { name: /^Edit question 1: Can you come/ }).click();
+  await expect(page.getByRole("switch", { name: "Shuffle choices" })).toBeChecked();
+  await expect(page.getByLabel("Choice 1", { exact: true })).toHaveValue("Yes");
+  await page.getByRole("switch", { name: "Shuffle choices" }).scrollIntoViewIfNeeded();
+  await capture(page, "shuffle");
+  await fits(page);
+  await accessible(page);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Open for answers", exact: true }).click();
+  await page.goto(await dialog.getByLabel("Link to send people", { exact: true }).inputValue());
+  const labels = page.locator(".fm-choice");
+  await expect(labels).toHaveCount(3);
+  const startOrder = await labels.allTextContents();
+  const yes = page.getByRole("radio", { name: "Yes", exact: true });
+  await yes.click();
+  await button(page, "Next").click();
+  await expect(labels).toHaveText(startOrder);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await button(page, "Next").click();
+  await expect(labels).toHaveCount(6);
+  await expect(labels.last()).toHaveText("Other");
+  await capture(page, "shuffle-answer");
+  const secondOrder = await labels.allTextContents();
+  await page.getByRole("checkbox", { name: "Fish", exact: true }).click();
+  await button(page, "Back").click();
+  await expect(labels).toHaveText(startOrder);
+  await page.reload();
+  await expect(yes).toBeChecked();
+  await expect(labels).toHaveText(startOrder);
+  await button(page, "Next").click();
+  await expect(labels).toHaveText(secondOrder);
+  await expect(page.getByRole("checkbox", { name: "Fish", exact: true })).toBeChecked();
+  await accessible(page);
+  await button(page, "Send answers").click();
+  await expect(button(page, "Send another answer")).toBeVisible();
+});
+
+test("an email carries the answer link and new answers open from notifications", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Reading rota & dates");
+  const link = await openToAll(page);
+  const dialog = page.getByRole("dialog");
+  const mail = new URL(
+    (await dialog.getByRole("link", { name: "Email", exact: true }).getAttribute("href")) as string,
+  );
+  expect(mail.protocol).toBe("mailto:");
+  expect(mail.searchParams.get("subject")).toBe("Reading rota & dates");
+  expect(mail.searchParams.get("body")).toContain(link);
+  await capture(page, "email");
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await page.getByRole("checkbox", { name: "Morning", exact: true }).click();
+  await button(page, "Send answers").click();
+  await expect(page.getByRole("heading", { name: "Your answers were sent" })).toBeFocused();
+  await page.goto("/notifications");
+  const notice = page.getByRole("link", { name: /Open 1 new answer to “Reading rota & dates”/ });
+  await expect(notice).toBeVisible();
+  await fits(page);
+  await accessible(page);
+  await capture(page, "notifications");
+  await notice.click();
+  await expect(page).toHaveURL(/\/forms\?form=.+&view=answers/);
+  await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeVisible();
+  await page.goto("/notifications");
+  await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("sending the same saved response twice gives one notice and one answer", async ({ page }) => {
+  await start(page, /^Sign-up sheet/);
+  await page.getByLabel("Form title", { exact: true }).fill("Garden shifts");
+  const link = await openToAll(page);
+  await page.goto(link);
+  await page.getByRole("textbox", { name: /^Your name/ }).fill("Ash");
+  await page.getByRole("checkbox", { name: "Morning", exact: true }).click();
+
+  // Both tabs hold the same answer id, as when the first reply was lost.
+  const retry = await page.context().newPage();
+  await retry.goto(link);
+  await expect(retry.getByRole("textbox", { name: /^Your name/ })).toHaveValue("Ash");
+  await expect(retry.getByRole("checkbox", { name: "Morning", exact: true })).toBeChecked();
+  for (const tab of [page, retry]) {
+    await button(tab, "Send answers").click();
+    await expect(tab.getByRole("heading", { name: "Your answers were sent" })).toBeVisible();
+  }
+  await retry.close();
+  const shape = new URL(link).searchParams.get("form") as string;
+  const folder = shape.replace(/\.ttl#form$/, "-answers/");
+  const { resources } = await savedSnapshot(page);
+  expect(
+    resources.filter(
+      ([url]) => url.startsWith(folder) && url.includes(".ttl") && !url.endsWith(".acl"),
+    ),
+  ).toHaveLength(2);
+  await page.goto("/notifications");
+  const notice = page.getByRole("link", { name: /Open 1 new answer to “Garden shifts”/ });
+  await expect(notice).toBeVisible();
+  await capture(page, "retry-notice");
+  await notice.click();
+  await expect(page.getByRole("heading", { name: "1 answer", exact: true })).toBeVisible();
+  await page.goto("/forms");
+  await expect(
+    page.getByRole("link", { name: "1 answer to Garden shifts", exact: true }),
+  ).toBeVisible();
+});
+
+test("Enter chooses a single matching contact and the author still decides whether to share", async ({
+  page,
+}) => {
+  await start(page, /^Sign-up sheet/);
+  await button(page, "Share").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /^Only people I name/ }).click();
+  const input = dialog.getByRole("combobox");
+  await input.fill("bob");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await input.press("Enter");
+  await expect(dialog.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
+  await expect(input).toHaveValue("");
+  await expect(dialog.getByText("Nobody else can see this form.")).toBeVisible();
+  await expect(button(page, "Open for answers")).toBeEnabled();
+  await accessible(page);
+  await fits(page);
+  await capture(page, "people");
+});
+
+test("keeps the picture available for Undo while the picture cannot be read", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("A teal banner");
+  await saved(page);
+
+  // The demo pod runs in this tab. Fail only its picture GET, leaving HEAD
+  // and DELETE as well as the form and its permission checks available.
+  await page.addInitScript(() => {
+    window.Response = class extends Response {
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        const headers = new Headers(init?.headers);
+        if (
+          body &&
+          headers.has("x-solid-demo-access-control") &&
+          headers.get("content-type")?.startsWith("image/") &&
+          sessionStorage.getItem("picture-read") !== "ready"
+        ) {
+          super(null, { status: 503 });
+        } else super(body, init);
+      }
+    };
+  });
+  await page.reload();
+  await expect(button(page, "Try the picture again")).toBeVisible();
+  await button(page, "Remove picture: top of the form").click();
+  const notice = page.getByText("The picture is still in storage.", { exact: false });
+  await expect(notice).toBeVisible();
+  await capture(page, "picture-undo");
+  await fits(page);
+  await accessible(page);
+  await page.evaluate(() => sessionStorage.setItem("picture-read", "ready"));
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await saved(page);
+  await expect(notice).toBeHidden();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+  await page.reload();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+});
+
+test("shows where a newer picture stayed after permanent deletion", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByLabel("Form title", { exact: true }).fill("Bird count");
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("Teal");
+  await saved(page);
+  await list(page);
+  await button(page, "More for Bird count").click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await expect(page.getByText(/^(Moved|Deleted) “Bird count”/)).toBeVisible();
+  const found = (await savedSnapshot(page)).resources.find(
+    ([url]) => url.includes("-pictures/") && !url.endsWith(".acl"),
+  );
+  if (!found) throw new Error("Expected a stored picture");
+  const address = found[0];
+  const etag = '"new-picture"';
+  const body = new Uint8Array((await phonePhoto(page, "red")).buffer);
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => [
+      url,
+      url === address ? { ...file, body, etag, modified: Date.now() } : file,
+    ]),
+  }));
+  await page.goto("/forms?view=trash");
+  await button(page, "Delete forever: Bird count").click();
+  await button(page, "Delete forever").click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(new URL(address).pathname, { exact: true })).toBeInViewport();
+  expect((await savedSnapshot(page)).resources.find(([url]) => url === address)?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-picture");
+});
+
+test("keeps the corrected answer when another tab saves during confirmation", async ({ page }) => {
+  await list(page);
+  await page.goto("/forms?form=open-day-helpers.ttl&view=answers&show=table");
+  const row = page.getByRole("row").filter({ hasText: "Priya" });
+  await row.getByRole("button", { name: /^Delete answer/ }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toBeVisible();
+  const path = "/forms/open-day-helpers-answers/answer-2.ttl";
+  const etag = '"corrected-answer"';
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: snapshot.resources.map(([url, file]) => {
+      if (!url.endsWith(path)) return [url, file];
+      const text = new TextDecoder().decode(file.body);
+      const body = new TextEncoder().encode(text.replace("Priya", "Priti"));
+      return [url, { ...file, body, etag }];
+    }),
+  }));
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Forms kept items it could not verify")).toBeVisible();
+  await expect(page.getByText(/open-day-helpers-answers\/answer-2\.ttl$/)).toBeInViewport();
+  await expect(page.getByRole("table")).toContainText("Priti");
+  expect((await savedSnapshot(page)).resources.find(([url]) => url.endsWith(path))?.[1].etag).toBe(
+    etag,
+  );
+  await fits(page);
+  await capture(page, "forms-kept-answer");
 });

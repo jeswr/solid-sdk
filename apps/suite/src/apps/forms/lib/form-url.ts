@@ -41,11 +41,23 @@ export class NoAnswersFolderError extends Error {
  * inside a form (which may come from anyone) can send answers anywhere else. It is always in the
  * form document's own folder, so always on the form owner's storage.
  */
-export function answersFolder(shape: string): string {
+export const answersFolder = (shape: string): string => folderBeside(shape, "answers");
+/**
+ * Where a form's pictures are: `<name>-pictures/`, worked out in the same way and for the same
+ * reason. An address inside a form could tell somebody else who opens it.
+ */
+export const picturesFolder = (shape: string): string => folderBeside(shape, "pictures");
+function folderBeside(shape: string, what: "answers" | "pictures"): string {
   const document = new URL(formDocument(shape));
   const name = /\/([A-Za-z0-9][\w-]*)\.ttl$/.exec(document.pathname)?.[1];
   if (!name || document.search) throw new NoAnswersFolderError();
-  return new URL(`${name}-answers/`, document).href;
+  return new URL(`${name}-${what}/`, document).href;
+}
+/** The names pictures are kept under. A form that names anything else shows no picture. */
+export const PICTURE_NAME = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.(?:png|jpg|gif|webp)$/;
+export function pictureUrl(shape: string, name: string): string {
+  if (!PICTURE_NAME.test(name)) throw new Error("Not a picture of this form");
+  return `${picturesFolder(shape)}${name}`;
 }
 
 /** A name for a file that comes with the answer `id`, never the same twice. */

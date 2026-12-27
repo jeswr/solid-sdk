@@ -9,6 +9,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -24,6 +26,7 @@ import type { EditorAction } from "../editor/actions";
 import { clipboardAction } from "../editor/clipboard";
 import type { DownloadFormat } from "../editor/export-document";
 import { indentDocument, paragraphSpacing } from "../editor/formatting";
+import type { PageView } from "../hooks/use-page-view";
 import { keyboardLabel } from "../lib/editor/logic";
 import { suggestionAt } from "../lib/editor/suggestions";
 import { DownloadMenu } from "./download-menu";
@@ -78,6 +81,8 @@ export function SpacingItems({
 
 export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   editor: Editor;
+  /** The footnote that is being written: what is chosen here is for it. */
+  note?: Editor | null;
   actions: EditorAction[];
   mac: boolean;
   online: boolean;
@@ -90,6 +95,9 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   lightPage?: boolean;
   /** Present while the suite is dark, when the page can be light or dark. */
   setLightPage?: ((value: boolean) => void) | undefined;
+  /** The choice of page layout on this device. */
+  pageView?: { view: PageView; supported: boolean } | undefined;
+  setPageView?: (value: PageView) => void;
   rename: () => void;
   copy: () => void;
   saveTemplate?: () => void;
@@ -122,9 +130,10 @@ export function openMenuAfter(current: string | null, label: string, expanded: b
 /** Radix owns menu/submenu navigation and typeahead; this adds menubar traversal. */
 export function EditorMenubar(props: EditorMenubarProps) {
   const horizontal = useHorizontalStep();
-  const { editor, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const { note, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const editor = note ?? props.editor;
   const canReview = useEditorState({
-    editor,
+    editor: props.editor,
     selector: ({ editor: current }) => !!suggestionAt(current.state),
   });
   const shareReasonId = useId();
@@ -162,7 +171,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
   );
   const command = (label: string) => {
     const action = actions.find((action) => action.label === label);
-    if (!action) return null;
+    // What a footnote can't have stays in its place, and can't be chosen.
+    if (!action)
+      return props.note ? (
+        <DropdownMenuItem key={label} textValue={label} disabled>
+          {label}
+        </DropdownMenuItem>
+      ) : null;
     return item(
       label,
       action.run,
@@ -173,7 +188,9 @@ export function EditorMenubar(props: EditorMenubarProps) {
   const commands = (labels: string[]) => labels.map(command);
   const sub = (label: string, children: ReactNode) => (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger disabled={readOnly}>{label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger disabled={readOnly || (!!note && label !== "Text")}>
+        {label}
+      </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="docs-editor-menu">{children}</DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -276,6 +293,25 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuCheckboxItem checked={props.outline} onCheckedChange={props.setOutline}>
           Show outline
         </DropdownMenuCheckboxItem>
+        {props.pageView && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup
+              aria-label="Page view"
+              value={props.pageView.view}
+              onValueChange={(value) => props.setPageView?.(value as PageView)}
+            >
+              <DropdownMenuRadioItem value="pages" disabled={!props.pageView.supported}>
+                Pages
+              </DropdownMenuRadioItem>
+              {!props.pageView.supported && (
+                <p className="docs-menu-help">This browser can’t show separate pages yet.</p>
+              )}
+              <DropdownMenuRadioItem value="pageless">Pageless</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {props.setLightPage && (
           <DropdownMenuCheckboxItem
             checked={props.lightPage ?? false}
@@ -322,12 +358,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
           "Horizontal rule",
           "Page break",
           "Table of contents",
+          "Footnote",
           "Checklist",
         ])}
         {props.addComment && (
           <>
             <DropdownMenuItem
-              disabled={!!props.commentReason}
+              disabled={!!props.commentReason || !!note}
               title={props.commentReason}
               aria-describedby={props.commentReason ? commentReasonId : undefined}
               onSelect={choose(props.addComment)}
@@ -393,7 +430,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
             <DropdownMenuSeparator />
             {item(
               "Review current suggestion",
-              () => editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
+              () => props.editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
               "Mod+Alt+Shift+A",
               !canReview,
             )}
@@ -488,9 +525,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
                 return;
               }
               const run = pending.current;
-              // Without a command, Radix restores the trigger after a keyboard close and
-              // leaves focus where the person clicked or tabbed after an outside interaction.
-              if (!run) return;
+              // Escape normally returns to the trigger. The close animation can finish
+              // after typing has already resumed in the page, a footnote or the title.
+              if (!run) {
+                if (document.activeElement?.closest(".tiptap, input, textarea"))
+                  event.preventDefault();
+                return;
+              }
               event.preventDefault();
               pending.current = null;
               // Land on the durable trigger first: a dialog the command opens then

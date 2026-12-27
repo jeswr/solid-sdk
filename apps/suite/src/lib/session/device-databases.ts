@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -13,6 +14,11 @@ import {
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
+import { whenCopyClosed } from "@/apps/sheets/lib/collaboration/copy-guard";
+import {
+  knownWorkbookStores,
+  workbookMirrorName,
+} from "@/apps/sheets/lib/collaboration/mirror-name";
 import {
   TICKET_COPIES_PREFIX,
   TICKET_UPLOADS_PREFIX,
@@ -84,6 +90,8 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
   { prefix: "suite.photos.library:", holds: "document", as: "copy", read: photosPod },
   // Songs kept to play without a connection, with a copy of Music's documents.
   { prefix: "suite.music.downloads:", holds: "document", as: "copy", read: webIdFirst },
+  { prefix: "suite.docs.comments:", holds: "queue", as: "edits", read: webIdFirst },
+  { prefix: "suite.docs.pictures:", holds: "queue", as: "edits", read: webIdFirst },
   { prefix: WALLET_FILES_PREFIX, holds: "document", as: "copy", read: webIdFirst },
   // Pending tickets are part of the unsaved booking already counted in Trips.
   {
@@ -197,6 +205,14 @@ async function opened<T>(
   }
 }
 
+/** Inspect a mirror without replaying a document's entire edit history. */
+export async function mirrorFields(name: string, fields: string[]): Promise<unknown[]> {
+  return opened(indexedDB, name, async (db) => {
+    const custom = db.transaction("custom", "readonly").objectStore("custom");
+    return Promise.all(fields.map((field) => settled(custom.get(field))));
+  });
+}
+
 const bytes = (value: unknown): Uint8Array | undefined =>
   Object.prototype.toString.call(value) === "[object ArrayBuffer]"
     ? new Uint8Array(value as ArrayBuffer)
@@ -212,19 +228,23 @@ async function inspect(
 ): Promise<{ unsaved: boolean; promoted?: string }> {
   try {
     const { updates, pending, confirmed, promoted } = await opened(factory, name, async (db) => {
+      if (name.startsWith("suite.sheets.workbook:") && !(await knownWorkbookStores(db)))
+        return { updates: [], pending: true };
       const stores = ["updates", "custom"].filter((store) => db.objectStoreNames.contains(store));
       if (!stores.length) return { updates: [] };
       const transaction = db.transaction(stores, "readonly");
       const custom = stores.includes("custom") ? transaction.objectStore("custom") : undefined;
-      const [updates, pending, confirmed, promoted] = await Promise.all([
+      const [updates, pending, confirmed, promoted, folder] = await Promise.all([
         stores.includes("updates")
           ? settled(transaction.objectStore("updates").getAll() as IDBRequest<Uint8Array[]>)
           : [],
         custom && settled(custom.get("pending")),
         custom && settled(custom.get("confirmed")),
         custom && settled(custom.get("promoted")),
+        name.startsWith("suite.docs.draft:") && custom && settled(custom.get("startFolder")),
       ]);
-      return { updates, pending, confirmed, promoted };
+      // A saved document may still need its shortcut in the chosen Drive folder.
+      return { updates, pending: pending || (promoted && folder), confirmed, promoted };
     });
     const as = typeof promoted === "string" ? { promoted } : {};
     if (pending) return { unsaved: true, ...as };
@@ -407,7 +427,7 @@ export async function settleCopies(
     if (accounts && !accounts.some((owner) => isOf(found.of, owner))) continue;
     // A document's databases link to one another, so they are judged as one.
     const key =
-      found.entry.as === "copy"
+      found.entry.as === "copy" || found.entry.holds === "queue"
         ? name
         : JSON.stringify([found.entry.holds, found.of.webId ?? "", found.of.item]);
     const group = groups.get(key) ?? { ...found, names: [] };
@@ -446,9 +466,41 @@ export async function settleCopies(
   result.spreadsheets = unsaved.spreadsheet.size;
   counted?.({ ...result });
   if (!remove) return result;
+  /** Every copy of one workbook, under the lock its editors hold. */
+  const removeWorkbook = async ({ entry, of }: Group) => {
+    const closed = await whenCopyClosed(
+      workbookMirrorName(of.webId as string, of.item),
+      async () => {
+        // A replacement or an archive can have appeared after the count.
+        // Keep its registry with it even when all the older copies look clean.
+        const current = (await factory.databases()).flatMap(({ name, version }) => {
+          const copy = name ? named(name) : undefined;
+          return name &&
+            copy?.entry === entry &&
+            copy.of.webId === of.webId &&
+            copy.of.item === of.item
+            ? [{ name, version }]
+            : [];
+        });
+        const writers = await mirrors(current, ({ name, version }) =>
+          closeWriters(factory, name, version),
+        );
+        if (writers.includes(false)) return false;
+        // The first count may precede a change or a whole visit in another tab.
+        if (await hasEdits({ entry, of, names: current.map(({ name }) => name) })) return true;
+        if (wanted()) return true;
+        const deleted = await mirrors(current, ({ name }) => deleteDatabase(name, factory));
+        return !deleted.includes(false);
+      },
+      true,
+    ).catch(() => false);
+    if (!closed) result.failed = true;
+  };
   await mapConcurrent(saved, async (group) => {
     const { entry, names } = group;
     if (wanted() || ((entry.holds === "queue" || entry.holds === "uploads") && !queues)) return;
+    if (entry.holds === "spreadsheet" && entry.as === "edits" && group.of.webId)
+      return removeWorkbook(group);
     if (entry.as === "edits" && entry.holds !== "queue") {
       const closed = await mirrors(names, (name) =>
         closeWriters(factory, name, versions.get(name)),

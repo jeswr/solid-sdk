@@ -530,8 +530,8 @@ describe("what a form says beside its shape", () => {
   const read = (store: Store) => readExtras(store, SHAPE, branching());
   it("reads back as it was written", () => {
     const model = { ...branching(), thanks: "See you\nthere", closes: "2027-05-01" };
-    const { when, grids, files, marks, right, ...rest } = read(said(model));
-    expect([grids, files, marks, right].map(({ size }) => size)).toEqual([0, 0, 0, 0]);
+    const { when, grids, files, marks, right, pictures, ...rest } = read(said(model));
+    expect([grids, files, marks, right, pictures].map(({ size }) => size)).toEqual([0, 0, 0, 0, 0]);
     expect(rest).toEqual({ thanks: "See you\nthere", closes: "2027-05-01" });
     expect([...when.values()]).toEqual(model.groups.map((group) => group.when));
     expect(said(form())).toHaveProperty("size", 0);

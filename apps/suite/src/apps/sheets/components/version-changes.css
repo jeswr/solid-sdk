@@ -1,0 +1,87 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+.sht-changes {
+  margin-block-end: var(--space-2);
+}
+.sht-changes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-changes-bar > p {
+  flex: 1 1 14rem;
+  margin: 0;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.sht-changes-list {
+  max-height: 25vh;
+  margin-block-start: var(--space-2);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.sht-changes-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sht-changes-list > p {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sht-changes-list button {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sht-changes-list button:hover {
+  background: var(--surface-2);
+}
+.sht-changes-list button[aria-current="true"] {
+  background: var(--app-sheets-soft);
+}
+.sht-changes-list button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+/* Dashes and a folded corner, so that it isn't only a colour. The grid has the same two themes. */
+.sht-changed {
+  position: absolute;
+  z-index: -1;
+  box-sizing: border-box;
+  border: 2px dashed var(--app-sheets);
+  background: linear-gradient(225deg, var(--app-sheets) 6px, transparent 6px);
+  pointer-events: none;
+}
+.sht-changed[data-current] {
+  z-index: 0;
+  border: 3px solid var(--app-sheets);
+}
+.sht-changed > span {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: -3px;
+  max-width: 200px;
+  overflow: hidden;
+  padding: 1px var(--space-1);
+  border: 1px solid var(--app-sheets);
+  background: var(--surface);
+  color: var(--foreground);
+  font: 600 11px / 14px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-changed[data-below] > span {
+  inset-block: 100% auto;
+}

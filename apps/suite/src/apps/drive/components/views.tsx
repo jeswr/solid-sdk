@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -98,6 +99,22 @@ export function FolderView({ url }: { url?: string }) {
   // "private" for the very items that were shared with you, so that listing has no column.
   const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
+  const online = useOnline();
+  const refresh = listing.reload;
+  useEffect(() => {
+    if (!folder || !ownFolder || !online || typeof indexedDB === "undefined") return;
+    let mounted = true;
+    void import("../../docs/editor/drafts")
+      .then(async ({ resumeFolderDocuments }) => {
+        if (!mounted) return;
+        const changed = await resumeFolderDocuments(session, folder);
+        if (changed && mounted && session.active?.() !== false) refresh();
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [session, folder, ownFolder, online, refresh]);
   const consent = useForeignConsent();
   const isRoot = folder === driveRoot;
   // The top of the pod, which My Drive is one folder of.
@@ -879,6 +896,18 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
   return <PreviewPage item={item} parent={parentOf(url)} />;
 }
 
+const canRestore = (entry: TrashEntry) => entry.status !== "deleting" && !entry.boardIssue;
+
+function trashNote(entry: TrashEntry): string | undefined {
+  if (entry.boardIssue === "unchecked")
+    return "Couldn't check the drawing. Refresh Trash to try again.";
+  if (entry.boardIssue === "missing")
+    return "The drawing is missing. You can only delete this entry.";
+  if (entry.boardIssue === "changed")
+    return "The drawing has changed. You can only delete this entry.";
+  if (entry.status === "deleting") return "Deletion incomplete. Choose Delete for ever to finish.";
+}
+
 export function TrashView() {
   const { client, driveRoot, changes, session } = useDrive();
   const ui = useDriveUi();
@@ -993,9 +1022,11 @@ export function TrashView() {
             {chosen.length > 0 ? (
               <>
                 <span className="drv-selection-count">{chosen.length} selected</span>
-                <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
-                  Restore
-                </Button>
+                {chosen.every(canRestore) ? (
+                  <Button size="sm" variant="outline" onClick={() => void restoreEntries(chosen)}>
+                    Restore
+                  </Button>
+                ) : null}
                 <OnlineGate online={online}>
                   <Button size="sm" variant="outline" onClick={() => confirmDelete(chosen)}>
                     Delete for ever
@@ -1096,6 +1127,7 @@ export function TrashView() {
             </thead>
             <tbody>
               {entries.map((entry) => {
+                const note = trashNote(entry);
                 const menu = trashMenu(
                   () => void restoreEntries([entry]),
                   () => confirmDelete([entry]),
@@ -1133,11 +1165,20 @@ export function TrashView() {
                           }}
                           size={24}
                         />
-                        <span className="drv-name">{entry.name}</span>
+                        {note ? (
+                          <span className="drv-name-text">
+                            <span className="drv-name">{entry.name}</span>
+                            <span role="note" className="drv-deleting">
+                              {note}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="drv-name">{entry.name}</span>
+                        )}
                         {entry.app ? (
                           <span className="sr-only">, {documentNoun(entry.app)}</span>
                         ) : null}
-                        {entry.status === "partial" ? (
+                        {entry.status === "partial" && !note ? (
                           <span role="note">
                             Partly moved to Trash. Restore to recover missing items; existing files
                             will be kept.
@@ -1162,6 +1203,7 @@ export function TrashView() {
                     </td>
                     <td className="drv-cell-menu">
                       {menu.map((action) => {
+                        if (action.id === "restore" && !canRestore(entry)) return null;
                         const button = (
                           <IconButton
                             key={action.id}

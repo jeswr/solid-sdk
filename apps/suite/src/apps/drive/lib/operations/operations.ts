@@ -12,7 +12,7 @@
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { type PodDocument, parseDocument } from "@jeswr/solid-docs/document";
-import { docContainerUrls } from "@jeswr/solid-docs/layout";
+import { docContainerUrls, isDirectChild } from "@jeswr/solid-docs/layout";
 import type { QueueingStorageClient } from "@jeswr/suite-sdk/offline";
 import { Store } from "n3";
 import { mapConcurrent } from "../../../../lib/parallel";
@@ -26,6 +26,7 @@ import {
   DriveError,
   type DriveItem,
   DrivePartialFailureError,
+  isBoardOriginal,
   isMissingItem,
   type MoveResult,
   nameOf,
@@ -100,10 +101,12 @@ function transferIdentity(record: TrashRecord, status = record.status, lease?: D
   ]);
 }
 
-// A recovery operation owns no heartbeat. Even a renewal by the original
-// transfer invalidates the version we are about to restore, purge or retire.
+// Even a renewal by the original transfer invalidates the version we are about to
+// restore, purge or retire. Only a board's restore has a heartbeat of its own in this
+// tab, and its renewals change nothing.
 function recoveryIdentity(record: TrashRecord, status = record.status): string {
-  return transferIdentity(record, status, record.leaseUntil);
+  const own = !!record.leaseOwner && liveTransfers.has(record.leaseOwner);
+  return transferIdentity(record, status, own ? undefined : record.leaseUntil);
 }
 
 function requireRecoveryIdentity(record: TrashRecord, expected: string | undefined): void {
@@ -158,6 +161,15 @@ export class TrashTraversalChangedError extends Error {
       cause,
     });
     this.name = "TrashTraversalChangedError";
+  }
+}
+
+export class BoardFilesKeptError extends DriveError {
+  constructor(url: string, undatedBoard?: string) {
+    super("conflict", 412, url);
+    this.message = undatedBoard
+      ? `Couldn't confirm when “${undatedBoard}” went to Trash. The board stays in Trash.`
+      : `Couldn't confirm “${nameOf(url)}”. The board stays in Trash.`;
   }
 }
 
@@ -730,6 +742,16 @@ async function markRecovery(
   return recoveryIdentity(record);
 }
 
+/** Whether the index can be read, and no longer holds the record as it was captured. */
+async function takenOver(client: DriveClient, driveRoot: string, record: TrashRecord) {
+  const current = await client.readRdf(indexUrlOf(driveRoot)).catch(() => undefined);
+  return (
+    !!current &&
+    recoveryIdentity(trashIndexFrom(current.dataset).record(record.value)) !==
+      recoveryIdentity(record)
+  );
+}
+
 async function reconcilePending(
   client: DriveClient,
   driveRoot: string,
@@ -761,6 +783,9 @@ async function reconcilePending(
   } catch (error) {
     if (error instanceof DriveError && error.kind === "invalid-trash-record") return undefined;
     console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
+    // Another tab may have taken the record over meanwhile. A receipt written now would name its
+    // earlier owner, and stop that tab's work from ever being finished.
+    if (await takenOver(client, driveRoot, record)) return undefined;
     try {
       await markRecovery(client, driveRoot, entry, status, undefined, record.leaseOwner);
     } catch (error) {
@@ -842,7 +867,7 @@ async function removeCompletedRecords<T>(
 export async function listTrash(
   client: DriveClient,
   driveRoot: string,
-  options: { onInvalid?: (error: DriveError) => void } = {},
+  options: { onInvalid?: (error: DriveError) => void; forPurge?: boolean } = {},
 ): Promise<TrashEntry[]> {
   const current = await client.readRdf(indexUrlOf(driveRoot));
   if (!current) return [];
@@ -858,9 +883,10 @@ export async function listTrash(
       else console.warn(error);
       continue;
     }
-    let status = transferRecord(index, entry.url).status;
+    const record = transferRecord(index, entry.url);
+    let status = record.status;
     if (status === "pending") {
-      status = await reconcilePending(client, driveRoot, entry, index.record(entry.url));
+      status = await reconcilePending(client, driveRoot, entry, record);
       if (!status) continue;
     } else if (!(await exists(client, entry.url))) {
       // Restore/delete may have succeeded while their final index PUT failed.
@@ -869,15 +895,29 @@ export async function listTrash(
     }
     try {
       const identity = await client.stat(entry.url);
+      const board = !options.forPurge && isBoardOriginal(client, entry.original);
       const displayed = {
         ...entry,
         ...(identity.etag ? { etag: identity.etag } : {}),
+        ...(board && record.restoredLocation === entry.original && !ownerIsLive(record)
+          ? { boardRestore: record.leaseOwner ?? entry.original }
+          : {}),
         ...discoveryOptions(identity),
       };
+      // Only a person viewing Trash can choose to remove the entry alone.
+      // Automatic cleanup checks drawings at deletion, after the age check.
+      const boardIssue = board
+        ? await boardDrawing(client, displayed, record).then(
+            ({ issue }) => issue,
+            () => "unchecked" as const,
+          )
+        : undefined;
       entries.push(
-        status === "partial"
-          ? { ...displayed, status, remaining: await recoveryItems(client, entry.url) }
-          : displayed,
+        boardIssue
+          ? { ...displayed, boardIssue }
+          : status === "partial"
+            ? { ...displayed, status, remaining: await recoveryItems(client, entry.url) }
+            : displayed,
       );
     } catch (error) {
       if (!isMissingItem(error)) throw error;
@@ -895,17 +935,27 @@ export async function listTrash(
   return entries;
 }
 
+interface TrashSource extends DriveItem {
+  /** A board's drawing stays in place. Remember exactly which file went with the board. */
+  readonly drawing?: { url: string; etag: string | null; parts: readonly string[] };
+  /** A board can receive new folder versions from its own access changes. */
+  readonly beforeDelete?: () => Promise<void> | Promise<undefined | ReadonlyMap<string, string>>;
+}
+
 export async function trashItems(
   client: DriveClient,
   driveRoot: string,
-  items: readonly DriveItem[],
+  items: readonly TrashSource[],
   /** Once the signal says stop, the items that were not begun are left as they are. */
   options: { webId?: string; now?: Date; signal?: AbortSignal | undefined } = {},
 ): Promise<BatchResult<TrashEntry>> {
   return exclusiveBatch(
     client,
     items.map(({ url }) => url),
-    (scoped) => trashItemsUnlocked(scoped, driveRoot, items, options),
+    (scoped) =>
+      withTransferLease(scoped, driveRoot, (lease) =>
+        runTrash(scoped, driveRoot, items, options, lease),
+      ),
   );
 }
 
@@ -969,12 +1019,18 @@ interface IntentReads {
   used(): void;
 }
 
-async function trashItemsUnlocked(
+interface TransferLease {
+  owner: string;
+  /** What the heartbeat keeps alive, and the only record it may find there. */
+  pending: PendingTransfers;
+  intents: IntentReads;
+}
+
+async function withTransferLease<T>(
   client: DriveClient,
   driveRoot: string,
-  items: readonly DriveItem[],
-  options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
-): Promise<BatchResult<TrashEntry>> {
+  work: (lease: TransferLease) => Promise<T>,
+): Promise<T> {
   const owner = `urn:uuid:${crypto.randomUUID()}`;
   liveTransfers.add(owner);
   const pending: PendingTransfers = new Map();
@@ -1014,7 +1070,7 @@ async function trashItemsUnlocked(
     },
   };
   try {
-    return await runTrash(client, driveRoot, items, options, owner, pending, intents);
+    return await work({ owner, pending, intents });
   } finally {
     clearInterval(heartbeat);
     await renewing;
@@ -1029,18 +1085,17 @@ async function trashItemsUnlocked(
 async function runTrash(
   client: DriveClient,
   driveRoot: string,
-  items: readonly DriveItem[],
+  items: readonly TrashSource[],
   options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
-  owner: string,
-  pending: PendingTransfers,
-  intents: IntentReads,
+  { owner, pending, intents }: TransferLease,
 ): Promise<BatchResult<TrashEntry>> {
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
   const trash = trashFolderOf(driveRoot);
   const entries = items.map((item) => {
     const slot = `${trash}${crypto.randomUUID()}/`;
     // What another app made is listed by its title, but keeps its own file name in the slot.
-    const file = item.workbook || item.app ? nameOf(item.url) : item.name;
+    const file =
+      item.workbook || item.app || isBoardOriginal(client, item.url) ? nameOf(item.url) : item.name;
     const to = childUrl(slot, file, item.kind === "folder");
     return {
       url: to,
@@ -1067,6 +1122,10 @@ async function runTrash(
       "versions",
       options.signal,
     );
+    for (const [index, [, versions]] of intents.entries()) {
+      const drawing = items[index]?.drawing;
+      if (drawing) versions.push(JSON.stringify([drawing.url, drawing.etag]), ...drawing.parts);
+    }
     await updateIndex(client, driveRoot, (index) => {
       for (const [entry, versions] of intents) {
         addTrashRecord(index, entry);
@@ -1101,6 +1160,12 @@ async function runTrash(
   // Preserve Drive's transfer order: shared access bindings must never observe
   // another entry between its placeholder creation and ACL installation.
   for (const [index, entry] of entries.entries()) {
+    const complete = (identity: Pick<DriveItem, "etag" | "verifyHeaders">) =>
+      result.done.push({
+        ...entry,
+        ...(identity.etag ? { etag: identity.etag } : {}),
+        ...discoveryOptions(identity),
+      });
     try {
       options.signal?.throwIfAborted();
       const identity = await client.move(
@@ -1118,8 +1183,25 @@ async function runTrash(
               record.containerAcls = archive;
               expected.identity = transferIdentity(record);
             }),
-          beforeDelete: () =>
-            intents.read(async () => {
+          beforeDelete: async () => {
+            const prepare = items[index]?.beforeDelete;
+            if (prepare) {
+              // Nothing beside the source may change before this copy is known to be ours.
+              await requireTrashEntry(client, driveRoot, entry, true, owner, (record) => {
+                requirePending(pending, record);
+              });
+              await client.stat(entry.url);
+              const receipts = await prepare();
+              if (receipts?.size)
+                await updateIndex(client, driveRoot, (index) => {
+                  const record = transferRecord(index, entry.url);
+                  const expected = requirePending(pending, record);
+                  for (const [previous, next] of receipts)
+                    if (record.sourceVersions.delete(previous)) record.sourceVersions.add(next);
+                  expected.identity = transferIdentity(record);
+                });
+            }
+            return intents.read(async () => {
               let intent!: DeleteIntent;
               await settleTogether(
                 [
@@ -1150,15 +1232,30 @@ async function runTrash(
                 (check): Promise<unknown> => check(),
               );
               return intent;
-            }),
+            });
+          },
         },
       );
-      result.done.push({
-        ...entry,
-        ...(identity.etag ? { etag: identity.etag } : {}),
-        ...discoveryOptions(identity),
-      });
+      complete(identity);
     } catch (error) {
+      // A board has one source file. Settle a lost DELETE response only when
+      // Drive's guard, the missing original and this exact recovery slot agree.
+      if (
+        items[index]?.drawing &&
+        error instanceof DrivePartialFailureError &&
+        error.cause instanceof DriveDeletePendingError &&
+        error.cause.url === entry.original &&
+        error.retainedDestinations.includes(entry.url)
+      )
+        try {
+          await recheckDeletionFailure(client, error);
+          if (!(await exists(client, entry.original))) {
+            complete(await client.stat(entry.url));
+            continue;
+          }
+        } catch {
+          // Retain the partial transfer until its state can be established.
+        }
       result.failed.push({ url: entry.original, error });
       if (error instanceof DrivePartialFailureError && error.retainedDestinations.length > 0)
         partial.push(entry);
@@ -1171,6 +1268,10 @@ async function runTrash(
           const record = transferRecord(index, entry.url);
           requirePending(pending, record);
           record.status = partial.includes(entry) ? "partial" : "complete";
+          // Discovery by the other half must retain the versions returned by
+          // the move, even when the selected rows came from a later listing.
+          if ((record.pairedWith || isBoardOriginal(client, entry.original)) && entry.etag)
+            record.sourceVersions.add(JSON.stringify([entry.url, entry.etag]));
           record.leaseOwner = undefined;
           record.leaseUntil = undefined;
         }
@@ -1205,7 +1306,7 @@ async function runTrash(
 }
 
 /** The uuid slot folder that holds a trashed item. */
-function slotOf(driveRoot: string, entry: Pick<TrashEntry, "url">): string {
+export function slotOf(driveRoot: string, entry: Pick<TrashEntry, "url">): string {
   const trash = trashFolderOf(driveRoot);
   try {
     const url = new URL(entry.url);
@@ -1229,7 +1330,7 @@ function slotOf(driveRoot: string, entry: Pick<TrashEntry, "url">): string {
 function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEntry): void {
   try {
     const original = new URL(entry.original);
-    // Docs, Sheets and Slides keep their resources beside Drive, in the same pod.
+    // Docs, Sheets, Slides and Whiteboard keep their resources beside Drive, in the same pod.
     const docs = new URL("docs/", client.storageUrl).href;
     const documentPath = entry.original.slice(docs.length);
     const docsItem = entry.original.startsWith(docs) && /^[^/]+(?:\.ttl|\/)$/.test(documentPath);
@@ -1247,7 +1348,8 @@ function validateOriginal(client: DriveClient, driveRoot: string, entry: TrashEn
         !mayChange(entry.original, { storageUrl: client.storageUrl, driveRoot }) &&
         !docsItem &&
         !sheetsItem &&
-        !slidesItem) ||
+        !slidesItem &&
+        !isBoardOriginal(client, entry.original)) ||
       entry.original === driveRoot ||
       entry.original.startsWith(trashFolderOf(driveRoot)) ||
       /%2f|%5c/i.test(original.pathname) ||
@@ -1349,6 +1451,27 @@ async function removeRecoveryMarker(
   expected.record(entry.url).restoredLocation = record.restoredLocation;
   if (record.leaseOwner) expected.record(entry.url).leaseOwner = owner;
   await discardRecoveryRdf(client, url, current, (data) => sameGraph(expected, data));
+}
+
+/** Restore and Delete forever give a board's record a new owner, or none. A receipt left by the
+ * move that put it here still names the earlier one, and would refuse every later attempt. Record
+ * what it says in the index, then remove it, while it can still be told that both belong together. */
+async function settleBoardMarker(
+  client: DriveClient,
+  driveRoot: string,
+  entry: TrashEntry,
+  owner: string | undefined,
+  marker: NonNullable<Awaited<ReturnType<typeof recoveryRecord>>>,
+  versions: Map<string, string>,
+): Promise<void> {
+  await updateIndex(client, driveRoot, (index) => {
+    const record = transferRecord(index, entry.url);
+    requireRecoveryIdentity(record, versions.get(entry.url));
+    if (record.status !== "pending") return false;
+    record.status = marker.status;
+    versions.set(entry.url, recoveryIdentity(record));
+  });
+  await removeRecoveryMarker(client, driveRoot, entry, owner, recoveryIdentity(marker.record));
 }
 
 /** Foreign slot members belong to another writer; leave their container intact. */
@@ -1558,6 +1681,14 @@ async function restoreMissing(
   }
 }
 
+/** Earlier records identify only the source. Compare a copy only with a version recorded for its slot. */
+function checkRecoveryVersion(record: TrashRecord, etag: string) {
+  const prefix = `[${JSON.stringify(record.value)},`;
+  for (const version of record.sourceVersions)
+    if (version.startsWith(prefix) && version !== JSON.stringify([record.value, etag]))
+      throw new DriveError("conflict", 412, record.value);
+}
+
 export async function restoreItems(
   client: DriveClient,
   driveRoot: string,
@@ -1615,7 +1746,7 @@ async function restoreItemsUnlocked(
             throw new DriveError("invalid-trash-record", 409, entry.url);
           pairings.set(entry.url, partner.url);
           pairings.set(partner.url, entry.url);
-          selected.set(partner.url, partner);
+          if (!selected.has(partner.url)) selected.set(partner.url, partner);
         }
       }
       entries = [...selected.values()];
@@ -1627,7 +1758,13 @@ async function restoreItemsUnlocked(
   return exclusiveBatch(
     client,
     entries.flatMap((entry) => [entry.url, entry.original]),
-    (scoped) => restoreEntriesUnlocked(scoped, driveRoot, entries, pairings),
+    (scoped) => {
+      const restore = (lease?: TransferLease) =>
+        restoreEntriesUnlocked(scoped, driveRoot, entries, pairings, lease);
+      return entries.some(({ original }) => isBoardOriginal(scoped, original))
+        ? withTransferLease(scoped, driveRoot, restore)
+        : restore();
+    },
     entries.map((entry) => entry.url),
   );
 }
@@ -1637,6 +1774,8 @@ async function restoreEntriesUnlocked(
   driveRoot: string,
   entries: readonly TrashEntry[],
   pairings: ReadonlyMap<string, string>,
+  /** Held while a board is restored: its drawing stays in place, for others to delete. */
+  lease?: TransferLease,
 ): Promise<BatchResult<{ entry: TrashEntry; url: string; renamed: boolean }>> {
   const result: BatchResult<{ entry: TrashEntry; url: string; renamed: boolean }> = {
     done: [],
@@ -1689,21 +1828,36 @@ async function restoreEntriesUnlocked(
     try {
       const slot = slotOf(driveRoot, entry);
       validateOriginal(client, driveRoot, entry);
-      let restoredLocation: string | undefined;
-      let leaseOwner: string | undefined;
+      let record!: TrashRecord;
       const status = await requireTrashEntry(
         client,
         driveRoot,
         entry,
         false,
         undefined,
-        (record) => {
-          restoredLocation = record.restoredLocation;
-          leaseOwner = record.leaseOwner;
-          versions.set(entry.url, recoveryIdentity(record));
+        (found) => {
+          record = found;
+          versions.set(entry.url, recoveryIdentity(found));
         },
       );
-      const receipt = await checkedRecoveryRecord(client, driveRoot, entry, leaseOwner);
+      const { leaseOwner } = record;
+      let restoredLocation = record.restoredLocation;
+      // Check both halves before writing either destination. A discovery read
+      // can supply a missing partner, never replace the selection's validator.
+      let source = entry;
+      if (record.pairedWith) {
+        const current = await client.stat(entry.url, confirmationOptions(entry));
+        if (!current.etag || current.etag.startsWith("W/"))
+          throw new DriveError("missing-validator", 409, entry.url);
+        if (entry.etag !== undefined && entry.etag !== current.etag)
+          throw new DriveError("conflict", 412, entry.url);
+        // A resumed folder merge can already have moved some children.
+        if (!restoredLocation || !entry.original.endsWith("/"))
+          checkRecoveryVersion(record, current.etag);
+        if (entry.etag === undefined || !entry.verifyHeaders)
+          source = { ...discoveryOptions(current), ...entry, etag: current.etag };
+      }
+      let receipt = await checkedRecoveryRecord(client, driveRoot, entry, leaseOwner);
       const fallback = receipt?.record.restoredLocation;
       if (restoredLocation && fallback && restoredLocation !== fallback)
         throw new DriveError("conflict", 409, recoveryMarker(driveRoot, entry));
@@ -1711,6 +1865,22 @@ async function restoreEntriesUnlocked(
       if (restoredLocation)
         validateOriginal(client, driveRoot, { ...entry, original: restoredLocation });
       const occupied = status !== "partial" && (await exists(client, entry.original));
+      // A board's drawing, versions and comments belong to this exact name.
+      const guards: ResourceIdentity[] = [];
+      if (isBoardOriginal(client, entry.original)) {
+        if (
+          status === "deleting" ||
+          (restoredLocation ? restoredLocation !== entry.original : occupied)
+        )
+          throw new DriveError("conflict", 409, entry.original);
+        const { drawing, canvas } = await boardDrawing(client, entry, record);
+        if (!canvas) throw new BoardFilesKeptError(drawing);
+        guards.push(canvas);
+        if (receipt) {
+          await settleBoardMarker(client, driveRoot, entry, leaseOwner, receipt, versions);
+          receipt = undefined;
+        }
+      }
       // Workbook and presentation RDF contains absolute internal links. Restoring to a different slug
       // would leave them pointing at the file now there, so retain the trash copy.
       // Recorded restores instead resume through the identity/content checks below.
@@ -1745,6 +1915,8 @@ async function restoreEntriesUnlocked(
           : entry.original);
       return {
         entry,
+        source,
+        guards,
         slot,
         status,
         leaseOwner,
@@ -1771,6 +1943,14 @@ async function restoreEntriesUnlocked(
     const companion = plans.find(
       (other) => !("error" in other) && other.entry.url === pairings.get(plan.entry.url),
     );
+    // The snapshot must still be the same one while its assets are moving,
+    // through the last conditional removal in the companion tree.
+    if (companion && !("error" in companion))
+      companion.guards.push({
+        url: plan.source.url,
+        etag: plan.source.etag as string,
+        ...discoveryOptions(plan.source),
+      });
     if (
       plan.target === plan.entry.original &&
       (!companion || "error" in companion || companion.target === tree)
@@ -1798,11 +1978,24 @@ async function restoreEntriesUnlocked(
       // must reconcile a completed copy there rather than rename it as a collision.
       const planned = new Map<string, string>();
       await updateIndex(client, driveRoot, (index) => {
-        for (const plan of ready) {
-          const record = transferRecord(index, plan.entry.url);
-          requireRecoveryIdentity(record, versions.get(plan.entry.url));
-          record.restoredLocation = plan.target;
-          planned.set(plan.entry.url, recoveryIdentity(record));
+        for (const { entry, target } of ready) {
+          const record = transferRecord(index, entry.url);
+          requireRecoveryIdentity(record, versions.get(entry.url));
+          record.restoredLocation = target;
+          // A concurrent Delete forever must win or lose before either touches the drawing.
+          if (lease && isBoardOriginal(client, entry.original)) {
+            if (
+              record.status === "deleting" ||
+              record.originalLocation !== entry.original ||
+              ownerIsLive(record)
+            )
+              throw new DriveError("conflict", 409, entry.url);
+            const until = Date.now() + LEASE_MS;
+            record.leaseOwner = lease.owner;
+            record.leaseUntil = new Date(until);
+            lease.pending.set(entry.url, { identity: transferIdentity(record), until });
+          }
+          planned.set(entry.url, recoveryIdentity(record));
         }
       });
       versions = planned;
@@ -1814,6 +2007,7 @@ async function restoreEntriesUnlocked(
           if (
             pairings.has(plan.entry.url) ||
             plan.snapshot ||
+            isBoardOriginal(client, plan.entry.original) ||
             (error instanceof DriveError && error.kind === "invalid-trash-record")
           )
             throw error;
@@ -1837,14 +2031,14 @@ async function restoreEntriesUnlocked(
     const outcome: typeof result = { done: [], failed: [] };
     try {
       if ("error" in plan) throw plan.error;
-      const { slot, status, target } = plan;
+      const { slot, status, target, source } = plan;
       const renamed = target !== entry.original;
-      if (entry.etag !== undefined) {
+      if (source.etag !== undefined) {
         const current = await client.stat(
           entry.url,
-          confirmationOptions(entry) as { ifMatch: string },
+          confirmationOptions(source) as { ifMatch: string },
         );
-        if (current.etag !== entry.etag) throw new DriveError("conflict", 412, entry.url);
+        if (current.etag !== source.etag) throw new DriveError("conflict", 412, entry.url);
       }
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
@@ -1858,11 +2052,14 @@ async function restoreEntriesUnlocked(
             requireRecoveryIdentity(record, versions.get(entry.url));
             record.status = "partial";
             versions.set(entry.url, recoveryIdentity(record));
+            const held = lease?.pending.get(entry.url);
+            if (held) held.identity = transferIdentity(record);
           });
         await recheck();
         const owner = plan.leaseOwner;
         const settled =
           !owner ||
+          (lease && isBoardOriginal(client, entry.original)) ||
           stoppedTransfers.has(owner) ||
           !!(await checkedRecoveryRecord(client, driveRoot, entry, owner));
         const remaining = await restoreMissing(
@@ -1871,9 +2068,9 @@ async function restoreEntriesUnlocked(
           target,
           settled,
           recheck,
-          entry.etag,
-          [],
-          entry.verifyHeaders,
+          source.etag,
+          plan.guards,
+          source.verifyHeaders,
         );
         if (remaining.length) throw new TrashRestorePartialError(remaining);
         await removeRecoveryMarker(client, driveRoot, entry, plan.leaseOwner, plan.receipt);
@@ -1904,7 +2101,7 @@ async function restoreEntriesUnlocked(
         try {
           await client.remove(entry.url, {
             ifMatch: etag,
-            ...discoveryOptions({ verifyHeaders: entry.verifyHeaders ?? verifyHeaders }),
+            ...discoveryOptions({ verifyHeaders: source.verifyHeaders ?? verifyHeaders }),
             commit: {
               survivors: [{ url: target, etag: written.etag, ...discoveryOptions(current) }],
               identityChecks: [
@@ -1928,7 +2125,11 @@ async function restoreEntriesUnlocked(
           entry.url,
           target,
           { kind: "preserve-source" },
-          { ...confirmationOptions(entry), beforeDelete: recheck },
+          {
+            ...confirmationOptions(source),
+            ...(plan.guards.length ? { sourceGuards: plan.guards } : {}),
+            beforeDelete: recheck,
+          },
         );
       // The client verifies original or owner-only ACLs on missing ancestors first.
       await removeRecoveryMarker(client, driveRoot, entry, plan.leaseOwner, plan.receipt);
@@ -1967,8 +2168,11 @@ export async function deleteForever(
 ): Promise<BatchResult<TrashEntry>> {
   const result = await exclusiveBatch(
     client,
-    entries.map((entry) => entry.url),
+    entries.flatMap(({ url, original }) =>
+      isBoardOriginal(client, original) ? [url, original] : [url],
+    ),
     (scoped) => deleteForeverUnlocked(scoped, driveRoot, entries),
+    entries.map((entry) => entry.url),
   );
   result.failed.push(
     ...(await removePresentationParts(
@@ -2056,6 +2260,163 @@ async function shownPictures(
   }
 }
 
+/** Both Restore and Delete for ever refer to the same captured pair. A name
+ * alone is never enough to adopt a different drawing at its old address. */
+async function boardDrawing(client: DriveClient, entry: TrashEntry, record: TrashRecord) {
+  const { url, original } = entry;
+  const { parseScene } = await import("@jeswr/solid-drawing");
+  const file = await client.readRdf(url);
+  if (!file?.etag || file.etag !== entry.etag || file.etag.startsWith("W/"))
+    throw new DriveError("conflict", 412, url);
+  const stem = original.slice(0, -".ttl".length);
+  const drawing = parseScene(original, file.dataset)?.sceneDocument;
+  if (
+    nameOf(url) !== nameOf(original) ||
+    (drawing !== `${stem}.excalidraw` && drawing !== `${stem}.excalidraw.json`)
+  )
+    throw new DriveError("invalid-trash-record", 409, url);
+  checkRecoveryVersion(record, file.etag);
+  const versions = record.sourceVersions;
+  const prefix = `[${JSON.stringify(drawing)},`;
+  if (![...versions].some((version) => version.startsWith(prefix)))
+    throw new BoardFilesKeptError(drawing);
+  const current = await client.stat(drawing).catch((error: unknown) => {
+    if (!isMissingItem(error)) throw error;
+    return undefined;
+  });
+  // An interrupted permanent deletion can already have removed the drawing.
+  if (!current)
+    return { drawing, issue: record.status === "deleting" ? undefined : ("missing" as const) };
+  const { etag } = current;
+  if (!etag || !/^"[^"]*"$/.test(etag)) throw new BoardFilesKeptError(drawing);
+  if (!versions.has(JSON.stringify([drawing, etag]))) return { drawing, issue: "changed" as const };
+  return { drawing, canvas: { url: drawing, etag, ...discoveryOptions(current) } };
+}
+
+/** Check every part before retiring Restore, then check the exact tree Drive
+ * will delete. Only derive addresses from the board and direct listings, never
+ * from a saved record. A folder ETag need not reflect edits to its children. */
+export async function prepareBoardFolders(
+  client: DriveClient,
+  descriptor: string,
+  captured: ReadonlySet<string>,
+  advance?: (previous: string, next: string) => Promise<void>,
+) {
+  const check = (url: string, etag: string | undefined) => {
+    if (!etag || !/^"[^"]*"$/.test(etag) || !captured.has(JSON.stringify([url, etag])))
+      throw new BoardFilesKeptError(url);
+  };
+  const folders: DriveItem[] = [];
+  for (const ending of [".versions/", ".comments/"]) {
+    const url = descriptor.slice(0, -".ttl".length) + ending;
+    const folder = await client.stat(url).catch((error: unknown) => {
+      if (!isMissingItem(error)) throw new BoardFilesKeptError(url);
+    });
+    if (!folder) continue;
+    const children = await client.list(url).catch(() => {
+      throw new BoardFilesKeptError(url);
+    });
+    await mapConcurrent(children, async (item) => {
+      if (!isDirectChild(item.url, url)) throw new BoardFilesKeptError(item.url);
+      const child = await client.stat(item.url).catch(() => {
+        throw new BoardFilesKeptError(item.url);
+      });
+      check(item.url, child.etag);
+      // Earlier records included every JSON file in this folder, even private notes.
+      if (ending === ".comments/") {
+        const { MAX_REMARK_BYTES, readRemark } = await import("../../../whiteboard/lib/comments");
+        const file = await client.readLimited(item.url, MAX_REMARK_BYTES).catch(() => undefined);
+        if (!file || !readRemark(item.url.slice(url.length), await file.text()))
+          throw new BoardFilesKeptError(item.url);
+      }
+    });
+    check(url, folder.etag);
+    folders.push(folder);
+  }
+  return async () => {
+    for (const { url, etag, verifyHeaders } of folders)
+      await removeTrashItem(client, url, etag, verifyHeaders, {
+        tree: {
+          check,
+          interrupted: async (next) => {
+            await advance?.(JSON.stringify([url, etag]), JSON.stringify([url, next]));
+          },
+        },
+      });
+  };
+}
+
+/** Remove the remaining parts before the board so an interruption keeps a row to retry. */
+async function removeBoardParts(
+  client: DriveClient,
+  driveRoot: string,
+  entry: TrashEntry,
+  captured: TrashRecord,
+  /** The record as this deletion last wrote it. */
+  changed: (record: TrashRecord) => void,
+): Promise<void> {
+  const { url, original } = entry;
+  if (!isBoardOriginal(client, original)) return;
+  validateOriginal(client, driveRoot, entry);
+  if (!entry.etag) throw new BoardFilesKeptError(url);
+  if (await exists(client, original)) {
+    checkRecoveryVersion(captured, entry.etag);
+    return;
+  }
+  const { drawing, canvas, issue } = await boardDrawing(client, entry, captured);
+  // Only a fresh choice from the labelled row can discard the recovery
+  // copy alone. Never extend that confirmation to any files beside the board.
+  if (issue !== entry.boardIssue) throw new BoardFilesKeptError(drawing);
+  if (issue) return;
+  const approved = new Set(captured.sourceVersions);
+  const clear = await prepareBoardFolders(client, original, approved, async (previous, next) => {
+    await updateIndex(client, driveRoot, (index) => {
+      const record = index.record(url);
+      if (record.status !== "deleting" || !record.sourceVersions.delete(previous))
+        throw new BoardFilesKeptError(url);
+      record.sourceVersions.add(next);
+      changed(record);
+    });
+  });
+  const others: TrashEntry[] = [];
+  // Persist the choice before removing any part. A retry can finish it, and Restore
+  // can never bring back a descriptor that has already lost one of its parts.
+  await updateIndex(client, driveRoot, (index) => {
+    const record = index.record(url);
+    // Only the selection made after this particular restore stopped can
+    // supersede it. A purge never has that confirmation.
+    if (
+      record.restoredLocation &&
+      (record.restoredLocation !== original ||
+        (record.leaseOwner ?? original) !== entry.boardRestore ||
+        ownerIsLive(record))
+    )
+      throw new BoardFilesKeptError(url);
+    if (
+      record.originalLocation !== original ||
+      record.trashedAt?.getTime() !== entry.trashedAt.getTime() ||
+      [...approved].some((version) => !record.sourceVersions.has(version))
+    )
+      throw new DriveError("conflict", 409, url);
+    record.restoredLocation = undefined;
+    record.leaseOwner = undefined;
+    record.leaseUntil = undefined;
+    record.status = "deleting";
+    changed(record);
+    for (const other of trashEntries(index))
+      if (other.original === original && index.record(other.url).status !== "deleting")
+        others.push(other);
+  });
+  // An earlier interrupted move may have left a separate recovery copy.
+  for (const other of others) {
+    slotOf(driveRoot, other);
+    if (await exists(client, other.url)) return;
+  }
+  if (await exists(client, original)) return;
+  if (canvas) await removeTrashItem(client, drawing, canvas.etag, canvas.verifyHeaders);
+  await clear();
+}
+
 async function deleteForeverUnlocked(
   client: DriveClient,
   driveRoot: string,
@@ -2066,18 +2427,26 @@ async function deleteForeverUnlocked(
   for (const entry of entries) {
     try {
       slotOf(driveRoot, entry);
-      let owner: string | undefined;
+      let captured!: TrashRecord;
       await requireTrashEntry(client, driveRoot, entry, false, undefined, (record) => {
-        owner = record.leaseOwner;
+        captured = record;
         versions.set(entry.url, recoveryIdentity(record));
       });
-      const marker = await checkedRecoveryRecord(client, driveRoot, entry, owner);
-      const receipt = marker && recoveryIdentity(marker.record);
+      const owner = captured.leaseOwner;
+      let marker = await checkedRecoveryRecord(client, driveRoot, entry, owner);
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
-      await removeTrashItem(client, entry.url, entry.etag, entry.verifyHeaders, () =>
-        recheckRecovery(client, driveRoot, entry, versions.get(entry.url), receipt),
+      if (marker && isBoardOriginal(client, entry.original)) {
+        await settleBoardMarker(client, driveRoot, entry, owner, marker, versions);
+        marker = undefined;
+      }
+      const receipt = marker && recoveryIdentity(marker.record);
+      await removeBoardParts(client, driveRoot, entry, captured, (record) =>
+        versions.set(entry.url, recoveryIdentity(record)),
       );
+      await removeTrashItem(client, entry.url, entry.etag, entry.verifyHeaders, {
+        recheck: () => recheckRecovery(client, driveRoot, entry, versions.get(entry.url), receipt),
+      });
       await removeRecoveryMarker(client, driveRoot, entry, owner, receipt);
       await removePolicyArchive(client, entry.url, archive);
       await removeEmptySlot(client, slotOf(driveRoot, entry));
@@ -2101,7 +2470,10 @@ async function removeTrashItem(
   url: string,
   etag?: string,
   verifyHeaders?: ResourceAssertion["verifyHeaders"],
-  recheck?: () => Promise<void>,
+  options: {
+    tree?: NonNullable<Parameters<DriveClient["remove"]>[1]>["tree"];
+    recheck?: () => Promise<void>;
+  } = {},
 ): Promise<void> {
   try {
     const current = await client.stat(url);
@@ -2117,7 +2489,8 @@ async function removeTrashItem(
   try {
     await client.remove(url, {
       recursive: true,
-      ...(recheck && { commit: { rechecks: [recheck] } }),
+      ...(options.tree ? { tree: options.tree } : {}),
+      ...(options.recheck && { commit: { rechecks: [options.recheck] } }),
       ...(etag !== undefined ? { ifMatch: etag } : {}),
       ...discoveryOptions({ verifyHeaders }),
     });
@@ -2137,6 +2510,34 @@ async function removeTrashItem(
 }
 
 const DAY = 86_400_000;
+
+/** Only an unambiguous HTTP date can establish a retention interval. */
+export function podTime(headers: Headers, field: "date" | "last-modified" = "date"): number {
+  const value = headers.get(field);
+  const time = Date.parse(value ?? "");
+  return new Date(time).toUTCString() === value ? time : Number.NaN;
+}
+
+/** The device can prompt a check. The pod must independently confirm both
+ * ends of the interval on the very recovery file selected for deletion. */
+async function boardExpired(
+  client: DriveClient,
+  entry: TrashEntry,
+  days: number,
+): Promise<boolean> {
+  let age = Number.NaN;
+  if (entry.etag)
+    await client.stat(entry.url, {
+      ifMatch: entry.etag,
+      verifyHeaders: (headers) => {
+        entry.verifyHeaders?.(headers);
+        const start = Math.max(entry.trashedAt.getTime(), podTime(headers, "last-modified"));
+        age = podTime(headers) - start;
+      },
+    });
+  if (!Number.isFinite(age)) throw new BoardFilesKeptError(entry.url, entry.name);
+  return age > Math.max(30, days) * DAY;
+}
 
 /** Missing members are stale traversal entries; other read failures remain retryable. */
 async function aggregateListing(
@@ -2167,19 +2568,43 @@ export async function purgeExpired(
   options: { now?: Date; days?: number; limit?: number } = {},
 ): Promise<BatchResult<TrashEntry>> {
   const now = (options.now ?? new Date()).getTime();
-  const cutoff = now - (options.days ?? 30) * DAY;
-  const invalid: BatchResult<TrashEntry>["failed"] = [];
-  const expired = (
-    await listTrash(client, driveRoot, {
-      onInvalid: (error) => invalid.push({ url: error.url, error }),
-    })
-  )
-    .filter((entry) => entry.status !== "partial" && entry.trashedAt.getTime() < cutoff)
-    .slice(0, options.limit ?? 50);
-  if (expired.length === 0) return { done: [], failed: invalid };
-  const result = await deleteForever(client, driveRoot, expired);
-  result.failed.push(...invalid);
-  return result;
+  const days = options.days ?? 30;
+  const cutoff = now - days * DAY;
+  const done: TrashEntry[] = [];
+  const failed: BatchResult<TrashEntry>["failed"] = [];
+  const warnings: TrashIndexWarning[] = [];
+  const entries = await listTrash(client, driveRoot, {
+    forPurge: true,
+    onInvalid: (error) => failed.push({ url: error.url, error }),
+  });
+  let remaining = options.limit ?? 50;
+  const expired: TrashEntry[] = [];
+  const flush = async () => {
+    const batch = await deleteForever(client, driveRoot, expired);
+    done.push(...batch.done);
+    failed.push(...batch.failed);
+    if (batch.warnings) warnings.push(...batch.warnings);
+    // A board can lack recorded versions indefinitely. Leave it in Trash
+    // without using a place needed for another eligible item.
+    remaining -=
+      expired.length -
+      batch.failed.filter(({ error }) => error instanceof BoardFilesKeptError).length;
+    expired.length = 0;
+  };
+  for (const entry of entries.filter(
+    (entry) => entry.status !== "partial" && entry.trashedAt.getTime() < cutoff,
+  )) {
+    if (remaining <= 0) break;
+    try {
+      if (!isBoardOriginal(client, entry.original) || (await boardExpired(client, entry, days)))
+        expired.push(entry);
+    } catch (error) {
+      failed.push({ url: entry.url, error });
+    }
+    if (expired.length >= remaining) await flush();
+  }
+  if (expired.length) await flush();
+  return { done, failed, ...(warnings.length ? { warnings } : {}) };
 }
 
 // ---------------------------------------------------------------- recent

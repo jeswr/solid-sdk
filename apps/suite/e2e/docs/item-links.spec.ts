@@ -117,4 +117,14 @@ test("offers items from the Insert menu too", async ({ page }) => {
   await expect(picker).toBeHidden();
   await expect(body).toBeFocused();
   await expect(body).toHaveText("");
+  await page.getByRole("menuitem", { name: "Insert", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Link to an item/ }).click();
+  await expect(picker).toBeFocused();
+  await picker.fill("Launch plan");
+  await page
+    .getByRole("option", { name: /Launch plan/ })
+    .first()
+    .click();
+  await expect(body.locator("a[data-chip]")).toHaveCount(1);
+  await expect(body).toBeFocused();
 });

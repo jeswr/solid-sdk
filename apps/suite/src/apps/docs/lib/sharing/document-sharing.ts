@@ -34,6 +34,7 @@ import { sharedSnapshotLabel } from "../../../drive/lib/view/sharing-summary";
 import { parseDocument } from "../model/document";
 import { docContainerUrls } from "../model/layout";
 import { DOCUMENT_BUDGET, writeRdf } from "../model/rdf-io";
+import { commentGroupPart } from "./comment-role";
 
 export const DOCUMENT_PARTS_DIFFER =
   "Some parts of this document are shared differently. Saving will make them match.";
@@ -359,6 +360,7 @@ export async function loadDocumentSharing(
   ].join(" ");
   return {
     ...main,
+    ...(posters.size > 0 && { groupPart: commentGroupPart(listing, layout.comments) }),
     state,
     companions,
     annotationAuthors,

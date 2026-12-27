@@ -67,6 +67,7 @@ import { foreignHrefFor, hrefFor, shareLink } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import {
   type BatchResult,
+  BoardFilesKeptError,
   childUrl,
   copyItem,
   createFolder,
@@ -483,6 +484,7 @@ function failureMessage(error: unknown, fallback: string): string {
     error instanceof DriveOperationInProgressError ||
     error instanceof DriveDescriptionError ||
     error instanceof DriveAccessError ||
+    error instanceof BoardFilesKeptError ||
     error instanceof TrashMovingError ||
     error instanceof TrashRestorePartialError ||
     error instanceof TrashTraversalChangedError

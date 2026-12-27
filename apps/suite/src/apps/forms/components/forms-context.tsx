@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
   type ReactNode,
@@ -70,6 +72,27 @@ async function readAccess({ access, store }: FormsLibrary, { url, model }: Store
   }
 }
 
+/** Keep the storage locations available after the form itself has gone. */
+export function reportKept(urls: string[]) {
+  const paths = urls.filter(
+    (url) => !url.endsWith("/") || !urls.some((other) => other !== url && other.startsWith(url)),
+  );
+  toast.warning("Forms kept items it could not verify", {
+    description: (
+      <span style={{ overflowWrap: "anywhere" }}>
+        {paths.slice(0, 2).map((url) => (
+          <span key={url} style={{ display: "block" }}>
+            {new URL(url).pathname}
+          </span>
+        ))}
+        {paths.length > 2 && `And ${paths.length - 2} more in the same form’s folders.`}
+      </span>
+    ),
+    closeButton: true,
+    duration: Number.POSITIVE_INFINITY,
+  });
+}
+
 export function FormsProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const [library, setLibrary] = useState<FormsLibrary>();
   const [state, setState] = useState<FormsState>({ status: "loading", entries: [], skipped: 0 });
@@ -92,7 +115,7 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
       const opened = await openForms(session);
       if (!live) return;
       setLibrary(opened);
-      const { forms, skipped } = await opened.store.list();
+      const { forms, skipped, pictured } = await opened.store.list();
       if (!live) return;
       const newest = forms.sort(
         (a, b) => (b.modified?.getTime() ?? 0) - (a.modified?.getTime() ?? 0),
@@ -132,6 +155,11 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
           ),
         }));
       }
+      for (const form of newest) {
+        if (!live) return;
+        // Tried again the next time Forms opens.
+        if (pictured.has(form.url)) await opened.store.tidyPictures(form).catch(() => {});
+      }
       // One that can't be deleted now stays in the trash, and is tried again another time.
       for (const form of newest) {
         if (!live) return;
@@ -145,9 +173,9 @@ export function FormsProvider({ session, children }: { session: PodSession; chil
             entries: current.entries.filter(({ url }) => url !== form.url),
           }));
         };
-        const kept = await eraseExpired(opened, form, hide).catch(() =>
-          // Some of it may be gone: it stays out of sight, and is tried again another time.
-          hidden ? undefined : form,
+        const kept = await eraseExpired(opened, form, hide, reportKept).catch(() =>
+          // A partial deletion can only be finished. Recheck before offering Restore.
+          hidden ? opened.store.read(form.url).catch(() => undefined) : form,
         );
         // What the person did here in the meantime is newer than a form that was only looked at.
         if (kept && (hidden || !kept.model.deleted)) put(kept);

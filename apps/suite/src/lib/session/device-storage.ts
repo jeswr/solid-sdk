@@ -1,6 +1,6 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
@@ -133,7 +133,7 @@ const byDriveAccount: Owns = (rest, { webId, storageUrl }) =>
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
-/** Publish: `[webId, "<kind>:<storage>", …]` */
+/** Publish and Slides: `[webId, "<kind>:<storage>", …]` */
 const byJsonStorage: Owns = (rest, account) =>
   byJson(rest, account, () => null) &&
   (parsed(rest) as unknown[])[1] === `${account.kind}:${account.storageUrl}`;
@@ -171,10 +171,18 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "solid-suite:chat:v1:mended:", owns: byJson, shared: true, atSignOut: "delete" },
   // The emoji used last, and the skin tone chosen for them.
   { prefix: "solid-suite:chat:v1:emoji:", owns: byJson, shared: true, atSignOut: "delete" },
+  // A named filter can contain text from a private cell. Each key is [webId, workbook, instance, sheet, id].
+  { prefix: "suite.sheets.view.v1:", owns: byJson, shared: true, atSignOut: "delete" },
   { prefix: "suite.recent.v1.", owns: byId, atSignOut: "delete", copy: true },
   { prefix: "suite.recentSearches.v1.", owns: byId, atSignOut: "delete" },
   // The addresses of other people's files this person asked to open.
   { prefix: "suite.access-asked:", owns: byJson, shared: true, atSignOut: "delete" },
+  {
+    prefix: "suite.docs.start:",
+    owns: (rest, account, value) =>
+      byJson(rest, account, value) && (parsed(rest) as unknown[])[1] === account.storageUrl,
+    atSignOut: "delete",
+  },
   { prefix: "suite.docs.starred.v1.", owns: byId, atSignOut: "delete" },
   { prefix: DOCS_LIST_PREFIX, owns: byJsonAccount, atSignOut: "delete", copy: true },
   { prefix: "suite.mail.account.v1.", owns: byId, atSignOut: "delete" },
@@ -275,7 +283,6 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
-  { prefix: "suite.drive.new-document.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
   // Only announces a sign-out to other tabs, and is removed at once.
@@ -350,6 +357,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Other people's trips and presentations opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "trips:shared:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "solid-slides:shared:", owns: byKindAndWebId, shared: true, atSignOut: "delete" },
+  // One star per saved presentation so tabs can update different choices independently.
+  { prefix: "solid-slides:starred:", owns: byJsonStorage, atSignOut: "delete" },
   // Other people's boards opened here (`whiteboard/lib/opened-boards.ts`).
   { prefix: "whiteboard.opened.v1:", owns: byEncodedWebId, shared: true, atSignOut: "delete" },
   // Text being typed in this tab, in its session storage.

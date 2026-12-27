@@ -8,16 +8,19 @@ export function BoardLink({
   id,
   current = false,
   onOpen,
+  className,
   children,
 }: {
   id: string | null;
   current?: boolean;
   onOpen: (id: string | null) => void;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <a
       href={id === null ? "/whiteboard" : boardHref(id)}
+      className={className}
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)

@@ -102,6 +102,12 @@ it.each([
     "Readers can't open this site",
     "Make it public again",
   ],
+  [
+    "to open a site that came out of Trash",
+    { publicUrl: false, closed: true },
+    "Nobody else can read this site now",
+    "Make it public again",
+  ],
   ["to make it private", { publicUrl: false }, "didn't finish", "Make it private"],
 ])("offers %s", async (_name, state, notice, action) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -24,6 +24,7 @@ import {
   setScopedGrants,
 } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import type { GroupPart } from "../../../../shell/groups/group-sharing";
 import { holdsProfile } from "../../../home/lib/permissions/profile-place";
 import { SharingError } from "./rdf";
 import type { AccessOrigin, SharingRole, SharingSelection, SharingState } from "./types";
@@ -57,6 +58,7 @@ export interface SharingSnapshot {
   /** An application may coordinate this item with companion resources. */
   readonly notice?: string;
   readonly needsSave?: boolean;
+  readonly groupPart?: GroupPart;
 }
 
 const CONFLICT_RELOADED =

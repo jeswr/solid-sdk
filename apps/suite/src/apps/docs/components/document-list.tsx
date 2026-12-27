@@ -39,6 +39,7 @@ import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
+import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
 import { useListPlace } from "../hooks/use-list-place";
@@ -93,6 +94,10 @@ function SharedWith({
     </span>
   );
 }
+// Keep a checkbox and an open menu with the selected file across refreshes.
+const choiceKey = ({ url, instanceId, etag }: DocumentEntry) =>
+  JSON.stringify([url, instanceId, instanceId ? null : etag]);
+
 export function DocumentList({ session }: { session: PodSession }) {
   // Reset the list, dialogs and selection before the first render for another pod.
   // A reset effect would already have offered the previous titles to search.
@@ -154,6 +159,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
       if (session.active?.() === false || generation !== loadGeneration.current) return;
       keepListed(session, next);
       setEntries(next);
+      void resumeListedPictures(session, store, next);
       setSettled(true);
     } catch {
       if (generation !== loadGeneration.current) return;
@@ -170,9 +176,14 @@ function AccountDocuments({ session }: { session: PodSession }) {
   useEffect(() => {
     let active = true;
     let incomplete = false;
-    void listLocalDrafts(session.webId, session.storageUrl, () => {
-      incomplete = true;
-    }).then(
+    void listLocalDrafts(
+      session.webId,
+      session.storageUrl,
+      () => {
+        incomplete = true;
+      },
+      { session, store },
+    ).then(
       (local) => {
         if (active) setLocalDrafts({ session, entries: local, incomplete });
       },
@@ -188,7 +199,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
     return () => {
       active = false;
     };
-  }, [session, draftAttempt]);
+  }, [session, store, draftAttempt]);
   useEffect(() => {
     void reload();
     const online = () => void reload();
@@ -222,9 +233,9 @@ function AccountDocuments({ session }: { session: PodSession }) {
     true,
   );
   // A document that has left the view is no longer part of the selection.
-  const selected = (rows ?? []).filter((entry) => chosen.includes(entry.url));
-  const choose = (url: string, on: boolean) =>
-    setChosen((current) => (on ? [...current, url] : current.filter((item) => item !== url)));
+  const selected = (rows ?? []).filter((entry) => chosen.includes(choiceKey(entry)));
+  const choose = (key: string, on: boolean) =>
+    setChosen((current) => (on ? [...current, key] : current.filter((item) => item !== key)));
   const act = async (task: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -241,9 +252,11 @@ function AccountDocuments({ session }: { session: PodSession }) {
       const stars = urls.filter((url) => starred.includes(url));
       removing.current = true;
       setLeaving((current) => [...current, ...urls]);
-      setChosen((current) => current.filter((url) => !urls.includes(url)));
+      const keys = new Set(gone.map(choiceKey));
+      setChosen((current) => current.filter((key) => !keys.has(key)));
       try {
-        const moved = await trashDocumentsWithUndo(gone, session, async (restored) => {
+        const documents = gone.map((entry) => ({ ...entry, etag: entry.etag ?? null }));
+        const moved = await trashDocumentsWithUndo(documents, session, async (restored) => {
           for (const url of stars) {
             const back = restored.get(url);
             if (back) toggle(back);
@@ -264,7 +277,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
     if (!leaving.length) removing.current = false;
   }, [leaving]);
   const rowActions = (entry: DocumentEntry) => (
-    <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
+    <ActionsMenu key={choiceKey(entry)} label={`Actions for ${entry.title || "Untitled document"}`}>
       {(choose) => (
         <>
           <DropdownMenuItem asChild>
@@ -532,7 +545,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
                     checked={
                       selected.length === rows.length || (selected.length ? "indeterminate" : false)
                     }
-                    onCheckedChange={(on) => setChosen(on ? rows.map((entry) => entry.url) : [])}
+                    onCheckedChange={(on) => setChosen(on ? rows.map(choiceKey) : [])}
                   />
                 </th>
                 <th scope="col">Name</th>
@@ -552,12 +565,15 @@ function AccountDocuments({ session }: { session: PodSession }) {
             </thead>
             <tbody>
               {rows.map((entry) => (
-                <tr key={entry.url} data-selected={chosen.includes(entry.url) || undefined}>
+                <tr
+                  key={choiceKey(entry)}
+                  data-selected={chosen.includes(choiceKey(entry)) || undefined}
+                >
                   <td className="docs-pick">
                     <Checkbox
                       aria-label={`Select ${entry.title || "Untitled document"}`}
-                      checked={chosen.includes(entry.url)}
-                      onCheckedChange={(on) => choose(entry.url, on === true)}
+                      checked={chosen.includes(choiceKey(entry))}
+                      onCheckedChange={(on) => choose(choiceKey(entry), on === true)}
                     />
                   </td>
                   <td className="docs-name">

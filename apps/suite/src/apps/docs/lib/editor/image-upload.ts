@@ -2,7 +2,9 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
+
 import { displayImageBlob } from "../../editor/image-blob";
+import { ResourceWriteError } from "../model/errors";
 import { ByteLimitError, readCappedBlob } from "./capped-read";
 import { validateImage } from "./logic";
 
@@ -36,7 +38,8 @@ export async function uploadPodImage(
     body: file,
   });
   if (!response.ok) {
-    if (!uploadId || response.status !== 412) throw new Error("Upload failed");
+    if (!uploadId || response.status !== 412)
+      throw new Error("Upload failed", { cause: new ResourceWriteError(src, response.status) });
     // An interrupted conversion may have written these bytes before losing its acknowledgement.
     const existing = await fetchImpl(src, { redirect: "error" });
     if (!existing.ok) throw new Error("Upload failed");

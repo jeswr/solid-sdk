@@ -522,3 +522,30 @@ it("aborts a repair's requests through the dialog's signal (L5)", async () => {
   expect(requests).toHaveLength(1);
   expect(requests[0]?.aborted).toBe(true);
 });
+
+it("offers commenting only where the document's own sharing says that it can", async () => {
+  const ready = snapshot();
+  const load = async () => ready;
+  expect(new DriveSharingAdapter(session, { load, apply }).supportsCommenter).toBe(false);
+  expect(new DriveSharingAdapter(session, { supportsCommenter: true }).supportsCommenter).toBe(
+    false,
+  );
+  const adapter = new DriveSharingAdapter(session, { load, apply, supportsCommenter: true });
+  await adapter.load(FILE, signal());
+  expect(adapter.supportsCommenter).toBe(true);
+  await expect(
+    adapter.setPerson(FILE, BOB, "commenter", { narrowOnly: true }),
+  ).rejects.toMatchObject({ code: "would-grant" });
+  await expect(adapter.setGeneral(FILE, { mode: "link", role: "commenter" })).rejects.toMatchObject(
+    { code: "unsupported" },
+  );
+  await adapter.setPerson(FILE, BOB, "commenter");
+  expect(apply).toHaveBeenCalledWith(
+    session,
+    ready,
+    expect.objectContaining({
+      people: expect.arrayContaining([{ webId: BOB, role: "commenter" }]),
+    }),
+    undefined, // Nobody asked to hear about progress.
+  );
+});

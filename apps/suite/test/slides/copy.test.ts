@@ -40,7 +40,9 @@ beforeEach(() => {
   read.mockReset().mockResolvedValue(picture());
   uploadImage.mockClear();
   store.whenSaved.mockReset().mockResolvedValue(copy);
-  store.replacePictures.mockReset();
+  store.replacePictures
+    .mockReset()
+    .mockImplementation((_url, copies: Map<string, string>) => [...copies.values()]);
 });
 
 it("copies pictures kept with the original, and leaves every other one where it is", () => {
@@ -71,10 +73,30 @@ it("uploads them to the copy, and counts the ones that couldn't be read", async 
     new Map([[beside(2), "https://bob.example/slides/1.png"]]),
   );
 });
+it("shares only the pictures still in the presentation when copying finishes", async () => {
+  const copied = vi.fn();
+  store.replacePictures
+    .mockReturnValueOnce([])
+    .mockReturnValueOnce([`${session.storageUrl}slides/2.png`]);
+  await run([beside(1)], copied);
+  expect(copied).not.toHaveBeenCalled();
+  await run([beside(2), beside(3)], copied);
+  expect(copied).toHaveBeenCalledExactlyOnceWith([`${session.storageUrl}slides/2.png`]);
+});
 it("keeps the original pictures when the copy can't be saved yet", async () => {
   store.whenSaved.mockResolvedValue(undefined);
   await expect(run([beside(1)])).resolves.toBe(1);
   expect(read).not.toHaveBeenCalled();
+});
+it("allows a copy to collect replacements before saving them without sharing any", async () => {
+  const copied = vi.fn();
+  store.replacePictures.mockReturnValueOnce(undefined);
+  await expect(run([beside(1)], copied)).resolves.toBe(0);
+  expect(store.replacePictures).toHaveBeenCalledWith(
+    copy,
+    new Map([[beside(1), "https://bob.example/slides/1.png"]]),
+  );
+  expect(copied).not.toHaveBeenCalled();
 });
 it("never copies more than a limit of pictures or data", async () => {
   const many = Array.from({ length: COPY_PICTURES + 5 }, (_, at) => beside(at));

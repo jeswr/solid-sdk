@@ -146,7 +146,7 @@ it("claims Mod+Alt+N and Mod+Alt+P for comment navigation and leaves the header 
     expect((await press(view.body, { code: "KeyN", key: "n" })).defaultPrevented).toBe(false);
     expect(view.host.querySelector(".docs-collab")).toBeNull();
     expect(view.host.querySelector(".docs-save")?.getAttribute("title")).toContain(
-      "Other people's changes appear within a few seconds",
+      "Other people's changes appear after they save",
     );
   } finally {
     await view.close();

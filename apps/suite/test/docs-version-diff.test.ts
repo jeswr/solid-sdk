@@ -5,6 +5,7 @@ import { Editor, type JSONContent } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentNode } from "../src/apps/docs/lib/diff";
+import { footnoteHref, SIGN } from "../src/apps/docs/lib/editor/footnotes";
 import {
   DIFF_ADDED,
   DIFF_REMOVED,
@@ -13,6 +14,7 @@ import {
   versionDiffMarks,
 } from "../src/apps/docs/lib/editor/version-diff";
 import { groupVersions } from "../src/apps/docs/lib/editor/version-groups";
+import { findMatches } from "../src/apps/docs/lib/find/find";
 import { formatDay } from "../src/lib/dates";
 
 const editors: Editor[] = [];
@@ -46,6 +48,23 @@ it("marks inline deletions, insertions and formatting at document positions", ()
   expect(versionDiffMarks(before, before.toJSON() as DocumentNode)).toEqual([]);
 });
 
+it("names an inserted footnote in a comparison and keeps its sign outside search results", () => {
+  const after = doc(`<p>Start<a href="${footnoteHref("one")}">${SIGN}</a> end ${SIGN}</p>`);
+  const marks = versionDiffMarks(doc("<p>Start</p>"), after.toJSON() as DocumentNode);
+  expect(marks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ text: expect.stringContaining("[footnote]") }),
+    ]),
+  );
+  expect(findMatches(after, SIGN)).toEqual([{ from: 12, to: 13 }]);
+  expect(findMatches(after, "Start end")).toEqual([]);
+  expect(findMatches(after, "end")).toEqual([{ from: 8, to: 11 }]);
+});
+it("keeps all adjoining references out of find and replace", () => {
+  const body = doc(`<p>A<a href="${footnoteHref("one")}">${SIGN}${SIGN}</a>B${SIGN}</p>`);
+  expect(findMatches(body, SIGN)).toEqual([{ from: 5, to: 6 }]);
+  expect(findMatches(body, "B")).toEqual([{ from: 4, to: 5 }]);
+});
 it("places whole-block insertions after the blocks they follow or replace", () => {
   const before = doc("<p>One</p><p>Two</p><p>Three</p>");
   expect(versionDiffMarks(before, json("<p>Zero</p><p>One</p><p>Two</p><p>Three</p>"))).toEqual([

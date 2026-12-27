@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 /** Stepping through previews, deleting the focused row, files on their way, and an empty Trash. */
 import { Fragment } from "react";
@@ -507,6 +508,33 @@ describe("Trash", () => {
   const page = () => mount(h(DriveUiProvider, null, h(TrashView)));
   const empty = () =>
     [...document.querySelectorAll("button")].find((node) => node.textContent === "Empty trash");
+
+  it("offers only the remaining deletion for a board being deleted for ever", async () => {
+    const plan = {
+      trashedAt: new Date(),
+      url: `${ROOT}.trash/1/plan.ttl`,
+      original: "https://pod.example/whiteboards/plan.ttl",
+      name: "Archive",
+    };
+    list.mockResolvedValueOnce([
+      { ...plan, status: "deleting" },
+      { ...plan, url: `${ROOT}.trash/2/notes`, original: `${ROOT}notes`, name: "Notes" },
+    ]);
+    const { host } = await page();
+    const control = (name: string) => host.querySelector(`[aria-label="${name}"]`) as HTMLElement;
+    const toolbar = control("Trash actions");
+    expect(host.querySelector('[role="note"]')?.textContent).toContain("Deletion incomplete");
+    expect(control("Restore: Archive")).toBeNull();
+    expect(control("Delete for ever: Archive")).toBeTruthy();
+    expect(control("Restore: Notes")).toBeTruthy();
+    await click(control("Select Archive"));
+    expect(toolbar.textContent).not.toContain("Restore");
+    expect(toolbar.textContent).toContain("Delete for ever");
+    await click(control("Select Notes"));
+    expect(toolbar.textContent).not.toContain("Restore");
+    await click(control("Select Archive"));
+    expect(toolbar.textContent).toContain("Restore");
+  });
 
   it("shows the suite's empty card, without a red button that can do nothing", async () => {
     const loaded = deferred<[]>();

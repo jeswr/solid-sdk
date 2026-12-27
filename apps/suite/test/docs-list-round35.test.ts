@@ -529,3 +529,24 @@ it("puts a document back in the list, with its star, when Delete fails or is und
     localStorage.clear();
   }
 });
+
+it.each([
+  [{ instanceId: "one" }, { instanceId: "two" }],
+  [{ etag: '"one"' }, { etag: '"two"' }],
+])("keeps a list selection with the chosen document on refresh (%j)", async (first, next) => {
+  const plan = entry("Plan");
+  state.store.list.mockResolvedValue([{ ...plan, ...first }]);
+  const { root } = await mount();
+  try {
+    await act(async () => button("Select Plan").click());
+    expect(button("Select Plan").getAttribute("aria-checked")).toBe("true");
+    await act(async () => button("Refresh documents").click());
+    expect(button("Select Plan").getAttribute("aria-checked")).toBe("true");
+    state.store.list.mockResolvedValue([{ ...plan, ...next }]);
+    await act(async () => button("Refresh documents").click());
+    expect(button("Select Plan").getAttribute("aria-checked")).toBe("false");
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.clear();
+  }
+});

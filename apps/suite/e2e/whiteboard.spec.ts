@@ -1,11 +1,29 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { DEFAULT_STYLE, emptyScene, rectangle, text } from "@jeswr/excalidraw-scene";
+import {
+  absolutePoints,
+  arrow,
+  createElement,
+  DEFAULT_STYLE,
+  emptyScene,
+  rectangle,
+  text,
+} from "@jeswr/excalidraw-scene";
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  serializeTrashIndex,
+  trashEntries,
+  trashIndexFrom,
+} from "../src/apps/drive/lib/operations/trash-index";
+import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
+import { editSavedPod, savedPod, savedText } from "./demo-storage";
 
 test.beforeEach(async ({ page }) => {
   await seedDemoSession(page);
@@ -81,22 +99,202 @@ test("demo boards, drawing, undo, exports and persistence are accessible", async
   await page.reload();
   await expect(page.getByRole("button", { name: /A bright idea at/ })).toHaveCount(1);
 });
-test("board duplicate, rename, delete with undo and mobile canvas", async ({ page }) => {
+test("board copy, rename, delete with undo and mobile canvas", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 900 });
   await page.goto("/whiteboard");
-  await boardAction(page, "Garden beds", "Duplicate");
+  await boardAction(page, "Garden beds", "Make a copy");
   // A copy can be renamed once it has its address in the pod.
-  await expect(page.getByRole("article", { name: "Garden beds — copy" })).not.toContainText(
+  await expect(page.getByRole("article", { name: "Copy of Garden beds" })).not.toContainText(
     "Saving new board",
   );
-  await boardAction(page, "Garden beds — copy", "Rename");
+  await boardAction(page, "Copy of Garden beds", "Rename");
   await page.getByLabel("Board name", { exact: true }).fill("Garden copy");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
   await boardAction(page, "Garden copy", "Delete");
-  await expect(page.getByText("Deleted “Garden copy”")).toBeVisible();
+  await expect(page.getByText("“Garden copy” moved to Trash")).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("article", { name: "Garden copy", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open Garden copy", exact: true })).toBeFocused();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("the list lists its own shortcuts, and C makes a new board there", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("article", { name: "Garden beds", exact: true })).toBeVisible();
+  await page.keyboard.press("?");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(help.getByRole("table", { name: "Whiteboard" })).toContainText("New board");
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await page.keyboard.press("c");
+  const name = page.getByLabel("Board name", { exact: true });
+  await expect(name).toBeVisible();
+  // Typed in a box, C is only a letter.
+  await name.fill("");
+  await name.press("c");
+  await expect(name).toHaveValue("c");
+});
+
+test("Delete and Undo keep keyboard focus in the board list", async ({ page }) => {
+  await page.goto("/whiteboard");
+  const garden = page.getByRole("button", { name: "Open Garden beds", exact: true });
+  await page.getByRole("button", { name: "Actions for Garden beds" }).press("Enter");
+  const remove = page.getByRole("menuitem", { name: "Delete", exact: true });
+  await expect(remove).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(garden).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open Harbour Map sketch", exact: true }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: "Undo", exact: true }).press("Enter");
+  await expect(garden).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(canvasOf(page)).toBeVisible();
+});
+
+test("downloads and copies include a label saved after the list opened", async ({ page }) => {
+  await boardWithBox(page, "Footpath");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const list = await page.context().newPage();
+  await list.goto("/whiteboard");
+  const menu = list.getByRole("button", { name: "Actions for Footpath", exact: true });
+  await expect(menu).toBeVisible();
+
+  await canvasOf(page).press("Enter");
+  await page.getByLabel("Label", { exact: true }).fill("Meeting point");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Meeting point”/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+
+  await menu.click();
+  await list.getByRole("menuitem", { name: "Download", exact: true }).press("ArrowRight");
+  const saved = list.waitForEvent("download");
+  await list.getByRole("menuitem", { name: "Excalidraw file" }).click();
+  expect(await readFile(await (await saved).path(), "utf8")).toContain("Meeting point");
+  await boardAction(list, "Footpath", "Make a copy");
+  await list.getByRole("button", { name: "Open Copy of Footpath", exact: true }).click();
+  await expect(shape(list, /rectangle “Meeting point”/)).toHaveCount(1);
+  await list.close();
+});
+
+test("a board's menu shares it, copies its link and downloads it", async ({ page }) => {
+  await page.goto("/whiteboard");
+  await page.getByRole("button", { name: "Actions for Garden beds", exact: true }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Open",
+    "Share",
+    "Copy link",
+    "Download",
+    "Rename",
+    "Make a copy",
+    "Delete",
+  ]);
+  await page.getByRole("menuitem", { name: "Download", exact: true }).press("ArrowRight");
+  const saved = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Drawing (SVG)", exact: true }).click();
+  expect((await saved).suggestedFilename()).toBe("Garden beds.svg");
+  await boardAction(page, "Garden beds", "Share");
+  await expect(page.getByRole("dialog", { name: /Garden beds/ })).toBeVisible();
+});
+
+test("a link to a board that isn't there says so and leads back", async ({ page }) => {
+  // It used to be a passing message over the list.
+  await page.goto("/whiteboard?board=https%3A%2F%2Fnobody.example%2Fgone");
+  await expect(page.getByRole("heading", { name: "Board not found" })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("link", { name: "See all boards", exact: true }).click();
+  await expect(page.getByRole("article", { name: "Garden beds", exact: true })).toBeVisible();
+});
+
+test("a search reaches boards beyond the first hundred and focuses the next match", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("article", { name: "Garden beds" })).toBeVisible();
+  const pod = await savedPod(page);
+  for (let i = 1; i <= 102; i++) {
+    const stem = `${DEMO_ROOT}whiteboards/workshop-${i}`;
+    const sceneDocument = `${stem}.excalidraw`;
+    const descriptor = `${stem}.ttl`;
+    const drawing = await pod.fetch(sceneDocument, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(emptyScene()),
+    });
+    expect(drawing.ok).toBe(true);
+    const saved = await pod.fetch(descriptor, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await describeScene(descriptor, { sceneDocument, title: `Workshop ${i}` }),
+    });
+    expect(saved.ok).toBe(true);
+  }
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/whiteboard?q=Workshop");
+  const more = page.getByRole("button", { name: "Search more boards" });
+  await expect(more).toBeVisible();
+  await expect(page.getByText("100 boards loaded")).toBeVisible();
+  const matches = page.getByRole("button", { name: /^Open Workshop / });
+  const first = await matches.evaluateAll((buttons) =>
+    buttons.map((b) => b.getAttribute("aria-label")),
+  );
+  expect(first.length).toBeLessThanOrEqual(100);
+  await more.press("Enter");
+  await expect(matches).toHaveCount(102);
+  await expect(more).toHaveCount(0);
+  const next = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  expect(next).toMatch(/^Open Workshop /);
+  expect(first).not.toContain(next);
+  await page.keyboard.press("Enter");
+  await expect(canvasOf(page)).toBeVisible();
+});
+
+test("an unconfirmed comment can be copied and removed from this browser by keyboard", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("article", { name: "Garden beds" })).toBeVisible();
+  const comment = "Can we keep the entrance clear?";
+  const key = `whiteboard.drafts.v1:${encodeURIComponent(DEMO_WEBID)}:${encodeURIComponent(DEMO_ROOT)}:reply:1`;
+  await page.evaluate(([key, raw]) => localStorage.setItem(key, raw), [
+    key,
+    JSON.stringify({
+      owner: DEMO_WEBID,
+      root: DEMO_ROOT,
+      boards: [
+        {
+          id: "https://other.example/whiteboards/path.ttl",
+          title: "Floor plan",
+          messageId: "1",
+          text: comment,
+        },
+      ],
+    }),
+  ] as const);
+  await page.reload();
+  await page.getByText("1 comment to check").press("Enter");
+  const field = page.getByRole("textbox", { name: "Comment on Floor plan" });
+  await expect(field).toHaveValue(comment);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  });
+  await page.getByRole("button", { name: "Copy text", exact: true }).press("Enter");
+  await expect(field).toBeFocused();
+  expect(
+    await field.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart),
+  ).toBe(comment.length);
+  await page.getByRole("button", { name: "Remove copy", exact: true }).press("Enter");
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(field).toHaveValue(comment);
+  await expect(page.getByRole("button", { name: "Remove copy", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Remove copy", exact: true }).press("Enter");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("button", { name: "Remove", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Whiteboards", exact: true })).toBeFocused();
+  expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBeNull();
 });
 
 for (const width of [375, 768, 1280]) {
@@ -109,6 +307,7 @@ for (const width of [375, 768, 1280]) {
     await page.keyboard.press("r");
     await page.keyboard.press("Enter");
     if (width < 768) await page.getByRole("button", { name: "Style", exact: true }).click();
+    await page.getByRole("tab", { name: "Arrange" }).click();
     await page.getByLabel("Shape width", { exact: true }).fill("180");
     await expect(page.getByLabel("Shape width", { exact: true })).toHaveValue("180");
     if (width < 768) {
@@ -169,6 +368,7 @@ test("editing imported large text preserves its font size and drawing in dark mo
   await page.keyboard.press("Escape");
   const phone = (page.viewportSize()?.width ?? 0) < 768;
   if (phone) await page.getByRole("button", { name: "Style", exact: true }).click();
+  await page.getByRole("tab", { name: "Arrange" }).click();
   await expect(page.getByLabel("Shape height", { exact: true })).toHaveValue("120");
   if (phone) await page.keyboard.press("Escape");
   expect((await canvas.boundingBox())?.y).toBe(top);
@@ -326,6 +526,51 @@ test("an Excalidraw file keeps what Whiteboard doesn't draw", async ({ page }) =
   expect(out.elements[0]).toMatchObject({ id: "a", novel: "kept", y: 1 });
 });
 
+test("an imported arrow moves with both overlapping sections and keeps its ends after a reload", async ({
+  page,
+}) => {
+  await page.goto("/whiteboard");
+  await expect(page.getByRole("button", { name: "Import .excalidraw", exact: true })).toBeEnabled();
+  const file = {
+    ...emptyScene(),
+    elements: [
+      createElement("frame", 0, 0, 600, 300, { id: "west" }),
+      createElement("frame", 200, 0, 600, 300, { id: "east" }),
+      arrow(595, 120, [[0, 0] as const, [-390, 0] as const], {
+        id: "crossing",
+        frameId: "east",
+        startBinding: { elementId: "west", focus: 0, gap: 5 },
+        endBinding: { elementId: "east", focus: 0, gap: 5 },
+      }),
+    ],
+  };
+  await page.getByLabel("Import Excalidraw file").setInputFiles({
+    name: "Crossing.excalidraw",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await page.getByRole("button", { name: "Open Crossing", exact: true }).click();
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await canvasOf(page).focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await page.reload();
+  await expect(canvasOf(page)).toBeVisible();
+  const download = page.waitForEvent("download");
+  await exportAs(page, "Excalidraw file");
+  const { elements } = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  expect(elements.slice(0, 2)).toMatchObject([
+    { id: "west", y: 1 },
+    { id: "east", y: 1 },
+  ]);
+  expect(elements[2]).toMatchObject({ id: "crossing", frameId: "east" });
+  expect(absolutePoints(elements[2])).toEqual([
+    [595, 121],
+    [205, 121],
+  ]);
+});
+
 test("the canvas fills the page, with tools in reach on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openBoard(page, "Harbour Map sketch");
@@ -336,6 +581,26 @@ test("the canvas fills the page, with tools in reach on a phone", async ({ page 
   expect((await tools.boundingBox())?.y).toBeGreaterThan(650);
   const tool = await tools.getByRole("button", { name: "Rectangle (R)" }).boundingBox();
   expect(Math.min(tool?.width ?? 0, tool?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  expect(await tools.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+  const buttons = tools.getByRole("button");
+  await expect(buttons).toHaveCount(14);
+  for (const button of await buttons.all()) {
+    const b = await button.boundingBox();
+    expect(b?.x).toBeGreaterThanOrEqual(0);
+    expect((b?.x ?? 0) + (b?.width ?? 0)).toBeLessThanOrEqual(375);
+    expect(Math.min(b?.width ?? 0, b?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  }
+  await buttons.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(tools.getByRole("button", { name: "Rectangle (R)" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Ellipse (O)" }).click();
+  await expect(canvasOf(page)).toBeFocused();
+  await expect(tools.getByRole("button", { name: "More shapes (G)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -415,7 +680,7 @@ test("what two people draw at once on one board all stays", async ({ page, conte
   await expect(canvasOf(other)).toBeVisible();
   for (const [tab, key] of [
     [page, "n"],
-    [other, "e"],
+    [other, "o"],
   ] as const) {
     await tab.bringToFront();
     await canvasOf(tab).focus();
@@ -423,13 +688,16 @@ test("what two people draw at once on one board all stays", async ({ page, conte
     await tab.keyboard.press("Enter");
     await tab.keyboard.press("Escape");
   }
+  // Only count a shape on the canvas. The wide toolbar has an Ellipse button too.
+  const ellipse = /^\d+\. ellipse at/;
+  await expect(shape(other, ellipse)).toHaveCount(1);
   for (const tab of [page, other]) {
     await tab.bringToFront();
     await expect(tab.locator(".wb-save")).toHaveText("Saved");
   }
   await other.reload();
   await expect(shape(other, /sticky note/)).toHaveCount(1);
-  await expect(shape(other, /ellipse/i)).toHaveCount(1);
+  await expect(shape(other, ellipse)).toHaveCount(1);
 });
 
 test("a file from today's Excalidraw opens whole and goes back as it was", async ({ page }) => {
@@ -667,6 +935,35 @@ test("a comment on a shape is answered, moves with it, is resolved and found aga
   );
 });
 
+test("a comment draft survives leaving the page and stays off the shared drawing", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Walkway");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  await canvasOf(page).focus();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  const text = "Keep the path clear";
+  await page.getByRole("textbox", { name: "Write a comment" }).fill(text);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "All boards", exact: true }).click();
+  await page.getByText("1 comment to check").click();
+  await expect(page.getByRole("textbox", { name: "Draft on Walkway" })).toHaveValue(text);
+  await page.getByRole("button", { name: "Open Walkway", exact: true }).click();
+  await canvasOf(page).focus();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Write a comment" })).toHaveValue(text);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.goto("/whiteboard");
+  await page.getByText("1 comment to check").click();
+  await expect(page.getByRole("textbox", { name: "Draft on Walkway" })).toHaveValue(text);
+  await expect(page.getByText(/hasn't been posted/)).toBeVisible();
+  await page.getByRole("button", { name: "Open Walkway", exact: true }).click();
+  await expect(canvasOf(page)).toBeVisible();
+  await expect(pin(page, /Keep the path clear/)).toHaveCount(0);
+});
+
 test("a deleted comment comes back with Undo, and files leave comments out", async ({ page }) => {
   await boardWithBox(page, "Private talk");
   await page.keyboard.press("c");
@@ -688,8 +985,8 @@ test("a deleted comment comes back with Undo, and files leave comments out", asy
   expect(file).toContain("rectangle");
   expect(file).not.toContain("Not for the client");
   await page.goto("/whiteboard");
-  await boardAction(page, "Private talk", "Duplicate");
-  await page.getByRole("button", { name: "Open Private talk — copy", exact: true }).click();
+  await boardAction(page, "Private talk", "Make a copy");
+  await page.getByRole("button", { name: "Open Copy of Private talk", exact: true }).click();
   await expect(shape(page, /rectangle at/)).toHaveCount(1);
   await expect(pin(page, /^Comment by/)).toHaveCount(0);
 });
@@ -846,7 +1143,39 @@ test("the map shows the whole board and goes where it is pressed", async ({ page
   await expect(map).toBeVisible();
 });
 
-test("a deleted board comes back as the same board, and goes for good if it is not asked for", async ({
+test("Undo keeps the same board while the pointer rests on the notification", async ({
+  page,
+}, info) => {
+  await page.clock.install();
+  await boardWithBox(page, "Crossing");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const address = page.url();
+  await page.goto("/whiteboard");
+  await boardAction(page, "Crossing", "Delete");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await undo.hover();
+  // Another page sees the pending deletion. It must respect the open notification too.
+  const other = await page.context().newPage();
+  await other.goto("/whiteboard");
+  await expect(other.getByRole("article").first()).toBeVisible();
+  const restored = other.getByRole("article", { name: "Crossing", exact: true });
+  await expect(restored).toHaveCount(0);
+  await page.bringToFront();
+  await undo.hover();
+  await page.clock.fastForward(9000);
+  await expect(undo).toBeVisible();
+  await page.screenshot({ path: info.outputPath("undo.png") });
+  await undo.click();
+  const card = page.getByRole("button", { name: "Open Crossing", exact: true });
+  await expect(card).toBeFocused();
+  await expect(restored).toBeVisible();
+  await other.close();
+  await card.click();
+  await expect(page).toHaveURL(address);
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
+test("a deleted board comes back as the same board, and goes to Trash if it is not asked for", async ({
   page,
 }) => {
   await boardWithBox(page, "Second thoughts");
@@ -877,6 +1206,197 @@ test("a deleted board comes back as the same board, and goes for good if it is n
   await page.reload();
   await expect(page.getByRole("article").first()).toBeVisible();
   await expect(card).toHaveCount(0);
+  await page.goto(address);
+  await expect(page.getByRole("heading", { name: "Board not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This board is in Trash" })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole("link", { name: "Open Trash" }).click();
+  const restore = page.getByRole("button", { name: "Restore: Second thoughts", exact: true });
+  await restore.click();
+  await expect(restore).toHaveCount(0);
+  // The row leaves while Drive is still copying the board back to its original address.
+  await expect(page.getByText("Restored Second thoughts", { exact: true })).toBeVisible();
+  const descriptor = new URL(address).searchParams.get("board") as string;
+  await expect.poll(() => savedText(page, descriptor)).not.toBeNull();
+  await page.goto(address);
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
+test("deleting a board for ever removes its drawing and retires the Trash link", async ({
+  page,
+}) => {
+  await boardWithBox(page, "Packing list");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const address = page.url();
+  const descriptor = new URL(address).searchParams.get("board") as string;
+  expect(descriptor).toMatch(/\.ttl$/);
+  const drawing = descriptor.replace(/\.ttl$/, ".excalidraw");
+  await expect.poll(() => savedText(page, drawing)).not.toBeNull();
+  await page.goto("/whiteboard");
+  await boardAction(page, "Packing list", "Delete");
+  await expect(page.getByText("“Packing list” moved to Trash")).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor), { timeout: 20_000 }).toBeNull();
+  expect(await savedText(page, drawing)).not.toBeNull();
+  await page.goto(address);
+  await page.getByRole("link", { name: "Open Trash", exact: true }).click();
+  const remove = page.getByRole("button", { name: "Delete for ever: Packing list", exact: true });
+  await remove.click();
+  const confirm = page.getByRole("alertdialog", {
+    name: "Delete Packing list for ever?",
+    exact: true,
+  });
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await confirm.getByRole("button", { name: "Delete for ever", exact: true }).click();
+  await expect(remove).toHaveCount(0);
+  await expect.poll(() => savedText(page, drawing)).toBeNull();
+  await page.goto(address);
+  await expect(page.getByRole("heading", { name: "This board isn't here" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Trash" })).toHaveCount(0);
+});
+
+async function trashedBoard(page: Page, name: string) {
+  await boardWithBox(page, name);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const descriptor = new URL(page.url()).searchParams.get("board") as string;
+  await page.goto("/whiteboard");
+  await boardAction(page, name, "Delete");
+  await expect(page.getByText(`“${name}” moved to Trash`)).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor), { timeout: 20_000 }).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some((key) => key.startsWith("whiteboard.deleting")),
+      ),
+    )
+    .toBe(false);
+  return {
+    pod: await savedPod(page),
+    descriptor,
+    drawing: descriptor.replace(/\.ttl$/, ".excalidraw"),
+  };
+}
+
+test("Trash names a later file and keeps the board available to restore", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Sketchbook");
+  const note = descriptor.replace(/\.ttl$/, ".versions/notes.txt");
+  const words = "Keep these notes";
+  expect((await pod.fetch(note, { method: "PUT", body: words })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  await page.getByRole("button", { name: "Delete for ever: Sketchbook" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
+  await expect(
+    page.getByText("Couldn't confirm “notes.txt”. The board stays in Trash."),
+  ).toBeVisible();
+  const restore = page.getByRole("button", { name: "Restore: Sketchbook" });
+  await expect(restore).toBeVisible();
+  await page.screenshot({ path: info.outputPath("kept.png") });
+  expect(await savedText(page, drawing)).not.toBeNull();
+  await restore.click();
+  await expect(page.getByText("Restored Sketchbook", { exact: true })).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor)).not.toBeNull();
+  expect(await savedText(page, note)).toBe(words);
+});
+
+test("Trash keeps a replacement drawing separate when restoring a board", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Floor plan");
+  await page.goto("/drive/trash");
+  const restore = page.getByRole("button", { name: "Restore: Floor plan" });
+  await expect(restore).toBeVisible();
+  // Another tab changes the drawing after this tab has offered Restore.
+  const body = JSON.stringify(emptyScene());
+  const put = await pod.fetch(drawing, {
+    method: "PUT",
+    body,
+    headers: { "content-type": "application/json" },
+  });
+  expect(put.ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.evaluate((url) => {
+    const changes = new BroadcastChannel("solid-suite-demo-changes");
+    changes.postMessage(url);
+    changes.close();
+  }, drawing);
+  await restore.click();
+  await expect(
+    page.getByText(/Couldn't confirm “.+\.excalidraw”. The board stays in Trash\./),
+  ).toBeVisible();
+  const note = page.getByRole("note").filter({ hasText: "The drawing has changed" });
+  await expect(note).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  expect(await savedText(page, drawing)).toBe(body);
+  expect(await savedText(page, descriptor)).toBeNull();
+  await page.reload();
+  await expect(note).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Select Floor plan" }).check();
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("drawing.png") });
+  await page.getByRole("button", { name: "Delete for ever: Floor plan" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Any drawing, versions and comments stay in your pod.");
+  await confirm.getByRole("button", { name: "Delete for ever" }).click();
+  await expect(note).toHaveCount(0);
+  expect(await savedText(page, drawing)).toBe(body);
+  expect(await savedText(page, descriptor)).toBeNull();
+});
+
+test("Trash explains when a board's original drawing is missing", async ({ page }, info) => {
+  const { pod, drawing } = await trashedBoard(page, "Outline");
+  expect((await pod.fetch(drawing, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  await expect(page.getByRole("note").filter({ hasText: "The drawing is missing" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore: Outline" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Empty trash", exact: true }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Any drawing, versions and comments stay in your pod.");
+  await expect(confirm).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: info.outputPath("missing.png") });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Delete for ever: Outline" })).toBeVisible();
+});
+
+test("an interrupted permanent deletion can be finished from Trash", async ({ page }, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Checklist");
+  // Resume at the point where the drawing is gone and the row still owns the deletion.
+  const url = `${DEMO_ROOT}drive/.trash/index.ttl`;
+  const index = trashIndexFrom(
+    await parseRdf(await (await pod.fetch(url)).text(), "text/turtle", { baseIRI: url }),
+  );
+  const entry = trashEntries(index).find((item) => item.original === descriptor);
+  if (!entry) throw new Error("Expected the board in Trash");
+  index.record(entry.url).status = "deleting";
+  expect(
+    (
+      await pod.fetch(url, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await serializeTrashIndex(index),
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await pod.fetch(drawing, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  const note = page.getByRole("note").filter({ hasText: "Deletion incomplete" });
+  await expect(note).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore: Checklist" })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Select Checklist" }).check();
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("deleting.png") });
+  await page.getByRole("button", { name: "Delete for ever: Checklist" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
+  await expect(note).toHaveCount(0);
+  await expect.poll(() => savedText(page, entry.url)).toBeNull();
 });
 
 test("a sticker goes with the note it is on, and is deleted and restored with it", async ({
@@ -1065,7 +1585,14 @@ test("shapes behind More shapes hold words, take arrows and grow a diagram", asy
   const canvas = canvasOf(page);
   await page.getByRole("button", { name: "More shapes (G)" }).click();
   const picker = page.getByRole("dialog", { name: "Shapes" });
-  await expect(picker.getByRole("button")).toHaveCount(12);
+  await expect(picker.getByRole("button").filter({ has: page.locator(".wb-outline") })).toHaveCount(
+    12,
+  );
+  const compact = (page.viewportSize()?.width ?? 0) < 880;
+  await expect(picker.getByRole("button")).toHaveCount(compact ? 16 : 12);
+  if (compact)
+    for (const name of ["Ellipse (O)", "Diamond (D)", "Line (L)", "Section (F)"])
+      await expect(picker.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(picker).toHaveCSS("opacity", "1");
   expect((await new AxeBuilder({ page }).include(".wb-stickers").analyze()).violations).toEqual([]);
   await picker.getByRole("button", { name: "Triangle" }).click();

@@ -1,12 +1,18 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Unsaved } from "@/shell/lib/unsaved";
-import { FormChangedError, type FormsStore, type StoredForm } from "../lib/data/store";
+import {
+  FormChangedError,
+  type FormsStore,
+  PictureKeptError,
+  type StoredForm,
+} from "../lib/data/store";
 import type { FormModel } from "../lib/questions";
 
 export interface DraftState {
   model: FormModel;
   /** "changed": someone else saved this form, and the person has to choose which to keep. */
   status: "saved" | "saving" | "failed" | "changed";
+  keptPicture?: boolean;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -26,7 +32,7 @@ function placeOf(before: FormModel, after: FormModel): string | undefined {
     ...after.groups.flatMap((group, at) =>
       group === before.groups[at] || follows(group.when?.question) ? [] : [`section ${group.iri}`],
     ),
-    ...(["label", "description", "thanks", "closes"] as const).filter(
+    ...(["label", "description", "picture", "thanks", "closes"] as const).filter(
       (name) => before[name] !== after[name],
     ),
   ];
@@ -166,10 +172,10 @@ export class FormDraft {
         if (error instanceof FormChangedError) {
           this.latest = error.latest;
           this.set({ status: "changed" });
-        } else this.set({ status: "failed" });
+        } else this.set({ status: "failed", keptPicture: error instanceof PictureKeptError });
         return;
       }
-      if (!this.dirty) this.set({ status: "saved" });
+      if (!this.dirty) this.set({ status: "saved", keptPicture: !!this.stored.keptPicture });
     }
   }
   /** Settle a clash with what was saved elsewhere, keeping one of the two. */
@@ -177,7 +183,7 @@ export class FormDraft {
     if (!this.latest) return;
     this.stored = this.latest;
     this.latest = undefined;
-    this.set({ status: "saved" });
+    this.set({ status: "saved", keptPicture: false });
     if (keep === "theirs") {
       this.dirty = false;
       this.past = [];

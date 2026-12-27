@@ -8,7 +8,13 @@ const run = (...args) => {
   // The same room as `pnpm run build` has: the whole suite no longer fits in Node's usual heap.
   const { status } = spawnSync(process.execPath, ["--max-old-space-size=6144", ...args], {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
-    env: { ...process.env, ...PUBLIC_ENV, SUITE_LIVE_BUILD: "1" },
+    env: {
+      ...process.env,
+      ...PUBLIC_ENV,
+      SUITE_LIVE_BUILD: "1",
+      // As in the package's own build: the default heap is too small for the whole suite.
+      NODE_OPTIONS: `--max-old-space-size=6144 ${process.env.NODE_OPTIONS ?? ""}`.trim(),
+    },
     stdio: "inherit",
   });
   if (status !== 0) process.exit(status ?? 1);

@@ -4,10 +4,14 @@ import type { Editor } from "@tiptap/react";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { podImageAddress, uploadPodImage } from "../lib/editor/image-upload";
 import { insertionAnchor } from "../lib/editor/insertion-anchor";
+import { validateImage } from "../lib/editor/logic";
+import type { StoredDocument } from "../lib/model";
 import { docContainerUrls } from "../lib/model/layout";
 import type { RichImageTransfer } from "./image-transfer";
+import { sendPicture } from "./pending-pictures";
 import type { DocumentPersistence } from "./persistence";
-import { savePicture } from "./picture-uploads";
+import { pictureOwner } from "./picture-queue";
+import { letGoOfPictures, savePicture } from "./picture-uploads";
 
 /** A picture that is in the document and has no description yet. */
 export interface UndescribedPicture {
@@ -29,6 +33,20 @@ export function picturePosition(editor: Editor, src: string): number | undefined
 /** What is done next is its own step to undo. */
 export function newUndoStep(editor: Editor): void {
   yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
+}
+
+/** A new picture and a replacement both get an address of their own. This
+ * starts the device copy before the document points at the new address. */
+export function queuePicture(runtime: DocumentPersistence, stored: StoredDocument, file: File) {
+  const error = validateImage(file);
+  if (error) throw new Error(error);
+  const owner = pictureOwner(runtime.session, stored);
+  const { assets } = docContainerUrls(stored.url);
+  const id = crypto.randomUUID();
+  const src = podImageAddress(file, assets, id);
+  if (owner) sendPicture(runtime.session, runtime.store, owner, src, file, id);
+  else savePicture(src, file, () => uploadPodImage(file, assets, runtime.session.fetch, id));
+  return src;
 }
 
 /** Writing goes on after the picture, and never replaces it. */
@@ -67,24 +85,22 @@ export async function insertPictures(
   try {
     if (!runtime.stored) {
       runtime.change(editor.getHTML(), editor.getJSON());
-      await runtime.flush();
-      // A letter typed while that began puts it off until the next pause.
-      if (!runtime.stored && !editor.isDestroyed) await runtime.flush();
+      await runtime.flush("picture");
+      // If a save that was already in flight waited for the title, start one
+      // explicitly for this picture when the first finishes.
+      if (!runtime.stored && !editor.isDestroyed) await runtime.flush("picture");
     }
-    if (editor.isDestroyed) return [];
+    if (editor.isDestroyed || runtime.readOnly || runtime.session.active?.() === false) return [];
     if (!runtime.stored) {
       for (const { elements } of pictures) for (const element of elements) element.remove();
       if (rich) put(paste);
       return undefined;
     }
-    const { assets } = docContainerUrls(runtime.stored.url);
+    const stored = runtime.stored;
+    const owner = pictureOwner(runtime.session, stored);
     const undescribed: UndescribedPicture[] = [];
     const placed = pictures.map((picture) => {
-      const id = crypto.randomUUID();
-      const src = podImageAddress(picture.file, assets, id);
-      savePicture(src, picture.file, () =>
-        uploadPodImage(picture.file, assets, runtime.session.fetch, id),
-      );
+      const src = queuePicture(runtime, stored, picture.file);
       for (const element of picture.elements) {
         element.setAttribute("src", src);
         if (!picture.alt.trim()) element.removeAttribute("alt");
@@ -95,6 +111,10 @@ export async function insertPictures(
     const [src] = placed as [string];
     const moved = put(
       rich ? paste : () => editor.commands.insertContent({ type: "image", attrs: { src } }),
+    );
+    void letGoOfPictures(
+      placed.filter((address) => picturePosition(editor, address) === undefined),
+      owner,
     );
     if (!rich && !moved) writeAfter(editor, src);
     return undescribed.filter((picture) => picturePosition(editor, picture.src) !== undefined);

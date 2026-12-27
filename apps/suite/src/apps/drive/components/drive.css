@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Claude Opus 5.5 */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
 /* Drive screens (04-drive). Tokens only; no raw colours. */
@@ -362,6 +363,12 @@
 .drv-name-text {
   display: grid;
   min-width: 0;
+}
+.drv-deleting {
+  white-space: normal;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  padding-block: var(--space-1);
 }
 .drv-name {
   overflow: hidden;

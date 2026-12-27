@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -182,7 +183,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       creator: options.webId,
       sheets: [],
     };
-    const stem = slug(input.title);
+    if (input.copy) await options.checkCopy?.();
+    const stem = input.copy ? crypto.randomUUID() : slug(input.title);
     for (let attempt = 1; attempt <= 50; attempt++) {
       const container = new URL(`${stem}${attempt === 1 ? "" : `-${attempt}`}/`, root).href;
       const layout = workbookLayout(container);
@@ -425,6 +427,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     let indexEtag = previousIndexEtag;
     try {
       snapshotEtag = await io.snapshotEtag(container, snapshot, publishedSnapshot);
+      collaboration?.savedLayout(snapshot);
       pendingVerification = undefined;
       await writeSheets(container, sheets, derived, undefined, { storage, io });
       for (let attempt = 0; ; attempt++) {
@@ -720,6 +723,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     },
     open,
     openShared,
+    resumeWriting(container) {
+      collaborations.get(container)?.resumeWriting();
+    },
     ...(grantResource && {
       grantShared: async (container: string) => {
         // Sharing covers the whole folder: the workbook, its edit log and its comments.
@@ -736,7 +742,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     rename,
     async copy(container, title) {
       const { snapshot } = await open(container);
-      return create({ title, snapshot: { ...snapshot, name: title } });
+      return create({ title, snapshot: { ...snapshot, name: title }, copy: true });
     },
     remove,
     async trash(container, title) {
@@ -761,11 +767,22 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       }
       return trashed;
     },
-    async dropUnsent(container) {
-      container = sharedLink(container);
-      await collaborations.get(container)?.destroy();
-      const { clearWorkbookMirrors } = await import("../collaboration/persistence");
-      await clearWorkbookMirrors(options.webId, container);
+    async dropUnsent(container, copied) {
+      container = isOwn(container) ? checked(container) : sharedLink(container);
+      const active = collaborations.get(container);
+      if (!active?.readOnly) return;
+      const { id, state, included } = active.copiedEdits();
+      const copy = await copied;
+      if (
+        !id ||
+        active !== collaborations.get(container) ||
+        !active.readOnly ||
+        !included(copy?.container === container ? undefined : copy?.snapshot)
+      )
+        return false;
+      await active.destroy();
+      const { clearCopiedEdits } = await import("../collaboration/device-copies");
+      return clearCopiedEdits(options.webId, container, id, state);
     },
   };
   return service;

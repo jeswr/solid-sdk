@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
@@ -282,6 +283,8 @@ describe("whiteboard pod orchestration", () => {
     const repo = await openWhiteboards(session);
     expect(repo.registration).toEqual({ state: "unavailable" });
     expect((await repo.create("Outside", scene())).title).toBe("Outside");
+    const short = await openWhiteboards({ ...session, storageUrl: DEMO_ROOT.slice(0, -1) });
+    expect(short.toTrash).toBeUndefined();
     typeIndexFactory.failure = new StorageError("forbidden", { method: "GET", url: DEMO_ROOT });
     await expect(openWhiteboards(session)).rejects.toBeInstanceOf(StorageError);
     typeIndexFactory.failure = new TypeError("broken");
@@ -378,6 +381,72 @@ describe("whiteboard pod orchestration", () => {
     vi.spyOn(repository, "read").mockResolvedValue({ title: "Board" } as Board);
     expect(await repository.list()).toHaveLength(100);
     expect(repository.truncated).toBe(true);
+  });
+  it("loads the next hundred drawings on request and resumes an interrupted listing", async () => {
+    const { storage, repository } = await fixture();
+    const seen: string[] = [];
+    let stopped = false;
+    const list = vi.spyOn(storage, "listAll").mockImplementation(async function* () {
+      for (let i = 0; i < 203; i++) {
+        const url = `${root}whiteboards/${i}.ttl`;
+        if (i === 120 && !stopped) {
+          stopped = true;
+          throw new Error("offline");
+        }
+        seen.push(url);
+        yield {
+          url,
+          kind: "resource" as const,
+          types: [],
+          contentType: null,
+          size: null,
+          modified: null,
+        };
+      }
+    });
+    const read = vi.spyOn(repository, "read").mockImplementation(async (url) => {
+      if (url.endsWith("/140.ttl")) throw new Error("unreadable");
+      return { id: url, title: url } as Board;
+    });
+    expect(await repository.more()).toEqual([]);
+    const first = await repository.list();
+    expect(seen).toHaveLength(101);
+    expect(read).toHaveBeenCalledTimes(100);
+    await expect(repository.more()).rejects.toThrow("offline");
+    expect(repository.truncated).toBe(true);
+    const [second, same] = await Promise.all([repository.more(), repository.more()]);
+    expect(same).toEqual(second);
+    expect(second).toHaveLength(99);
+    expect(read).toHaveBeenCalledTimes(200);
+    expect(repository.unreadable).toEqual([`${root}whiteboards/140.ttl`]);
+    const last = await repository.more();
+    expect(last).toHaveLength(3);
+    expect(new Set([...first, ...second, ...last].map((board) => board.id)).size).toBe(202);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(repository.truncated).toBe(false);
+    expect(await repository.more()).toEqual([]);
+    expect(await repository.list()).toEqual(first);
+    expect(repository.unreadable).toEqual([]);
+  });
+  it("keeps a newer listing's status when an older read is still under way", async () => {
+    const { repository } = await fixture();
+    const b = await repository.create("Notes", scene(), "notes");
+    const old = Promise.withResolvers<Board>();
+    const read = vi.spyOn(repository, "read").mockReturnValueOnce(old.promise);
+    const pending = repository.list();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect((await repository.list()).map((item) => item.id)).toEqual([b.id]);
+    old.reject(new Error("offline"));
+    expect(await pending).toEqual([]);
+    expect(repository.unreadable).toEqual([]);
+  });
+  it("saves to an active board only after the pod can confirm its address", async () => {
+    const { repository, storage } = await fixture();
+    const b = await repository.create("Notes", scene(), "notes");
+    repository.toTrash = vi.fn();
+    vi.spyOn(storage, "head").mockRejectedValueOnce(new Error("offline"));
+    await expect(repository.save(b, emptyScene())).rejects.toThrow("offline");
+    expect((await repository.read(b.id)).etag).toBe(b.etag);
   });
   it("opens the real SDK client on the demo pod", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
@@ -517,6 +586,13 @@ describe("history, viewport, drafts and export", () => {
     expect(readDrafts(storage, "other", root)).toEqual([]);
     const k = [...map.keys()].find((k) => k.startsWith("whiteboard.drafts.v1:")) as string;
     const raw = JSON.parse(map.get(k) as string);
+    delete raw.revision;
+    map.set(k, JSON.stringify(raw));
+    const legacy = new BoardDrafts(storage, "me", root);
+    expect(legacy.read()).toEqual([b]);
+    expect(legacy.revision(b.id)).toBeNull();
+    const { getItem, setItem, removeItem } = storage;
+    expect(new BoardDrafts({ getItem, setItem, removeItem }, "me", root).replies()).toEqual([]);
     raw.owner = "other";
     map.set(k, JSON.stringify(raw));
     expect(readDrafts(storage, "me", root)).toEqual([]);
@@ -723,6 +799,8 @@ describe("review regressions", () => {
     expect(await repository.list()).toHaveLength(100);
     expect(repository.truncated).toBe(true);
     expect(repository.unreadable).toEqual([]);
+    expect(await repository.more()).toHaveLength(1);
+    expect(repository.truncated).toBe(false);
   });
   it("recovers missing write validators from matching GET bodies for create, save and rename", async () => {
     const { repository, storage } = await fixture();

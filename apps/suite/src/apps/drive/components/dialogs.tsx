@@ -876,6 +876,13 @@ function TrashConfirmDialog({
             {empty
               ? `${entries.length} ${entries.length === 1 ? "item" : "items"} (${formatFileSize(total)}) will be deleted for ever.`
               : "This can't be undone."}
+            {entries.some(
+              (entry) =>
+                "boardIssue" in entry &&
+                (entry.boardIssue === "changed" || entry.boardIssue === "missing"),
+            )
+              ? " For boards with a missing or changed drawing, only the Trash entry will be deleted. Any drawing, versions and comments stay in your pod."
+              : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

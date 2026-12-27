@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 import { CSV_IMPORT_LIMITS, CsvLimitError, parseCsv as parseTolerant } from "../univer-spike/csv";
@@ -170,12 +171,10 @@ function areVersions(values: readonly string[]): boolean {
  * What a column's cells become. Most of them decide, and the others, such as N/A, stay as they
  * are; but nothing becomes a number while another amount, such as 007 or 1,5, has to stay text.
  */
-function columnType(values: readonly string[], separator: string): CsvColumnType {
+function columnType(values: readonly string[], commas: boolean): CsvColumnType {
   const filled = values.filter((value) => value !== "");
   if (!filled.length) return "text";
   if (filled.every(isBoolean)) return "boolean";
-  // Between semicolons or tabs 1,200 can be a little over 1, unless another value settles it.
-  const commas = separator === "," || filled.some((value) => /,.*[,.]/.test(value));
   let numbers = 0;
   let dates = 0;
   let unread = 0;
@@ -188,12 +187,13 @@ function columnType(values: readonly string[], separator: string): CsvColumnType
 }
 
 /** The types of a column's first cell, which may be a heading, and of the cells below it. */
-function columnTypes(
-  [first = "", ...rest]: readonly string[],
-  separator: string,
-): { first: CsvColumnType; body: CsvColumnType } {
-  const own = columnType([first], separator);
-  const below = columnType(rest, separator);
+function columnTypes(values: readonly string[]): { first: CsvColumnType; body: CsvColumnType } {
+  const [first = "", ...rest] = values;
+  // Even in a quoted CSV field, 1,250 might be one and a quarter. Only another
+  // group or a decimal point in a grouped number settles it, anywhere in the column.
+  const commas = values.some((value) => GROUPED.test(value) && /,.*[,.]/.test(value));
+  const own = columnType([first], commas);
+  const below = columnType(rest, commas);
   const odd = below === "number" && own !== "number" && DIGITS.test(first);
   const body = odd ? "text" : below;
   return { first: own === body || rest.every((value) => value === "") ? own : "text", body };
@@ -208,8 +208,8 @@ function cellOf(value: string, type: CsvColumnType | undefined): ImportedCell {
 }
 
 /** Cells for texts of one column that were split off others: numbers where they all can be. */
-export function numberCells(values: readonly string[], separator: string): ImportedCell[] {
-  const { first, body } = columnTypes(values, separator);
+export function numberCells(values: readonly string[], _separator: string): ImportedCell[] {
+  const { first, body } = columnTypes(values);
   return values.map((value, at) => {
     const type = at ? body : first;
     return cellOf(value, type === "number" ? type : "text");
@@ -219,10 +219,7 @@ export function numberCells(values: readonly string[], separator: string): Impor
 function typed(rows: string[][], delimiter: CsvDelimiter): DelimitedTable {
   validateTable(rows, DELIMITED_IMPORT_LIMITS);
   const types = (rows[0] ?? []).map((_, column) =>
-    columnTypes(
-      rows.map((row) => row[column] as string),
-      delimiter,
-    ),
+    columnTypes(rows.map((row) => row[column] as string)),
   );
   return {
     rows,

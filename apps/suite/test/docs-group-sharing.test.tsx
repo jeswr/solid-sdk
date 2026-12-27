@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
-import { readGrants } from "@jeswr/pod-access/roles";
+import { readGrants, readScopedGrants } from "@jeswr/pod-access/roles";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -14,6 +14,10 @@ import {
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { useDocumentSharing } from "../src/apps/docs/hooks/use-document-sharing";
 import { docContainerUrls } from "../src/apps/docs/lib/model/layout";
+import {
+  applyDocumentSharing,
+  loadDocumentSharing,
+} from "../src/apps/docs/lib/sharing/document-sharing";
 import type { SharingSession } from "../src/apps/drive/lib/sharing/adapter";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -54,6 +58,7 @@ afterEach(() => {
 it.each([
   "inherited",
   "explicit",
+  "commenter",
 ])("shares and removes a group in Docs with %s child policies", async (policies) => {
   const pod = createDemoPod({
     root: DEMO_ROOT,
@@ -74,8 +79,34 @@ it.each([
       });
     }
   }
+  const person = "https://example.org/reader#me";
+  if (policies === "commenter") {
+    const start = await loadDocumentSharing(session, layout.resource);
+    await applyDocumentSharing(session, start, {
+      ...start.state,
+      people: [...start.state.people, { webId: person, role: "commenter" }],
+    });
+  }
   async function checkGrants(shared: boolean) {
+    if (policies === "commenter") {
+      const current = await loadDocumentSharing(session, layout.resource);
+      expect(current.state.people.find(({ webId }) => webId === person)?.role).toBe("commenter");
+      expect(current.notice).toBeUndefined();
+    }
     for (const url of [layout.resource, layout.container, ...children, version]) {
+      if (policies === "commenter" && url === layout.comments) {
+        const pair = await readScopedGrants(url, {
+          fetch: pod.fetch,
+          root: DEMO_ROOT,
+          kind: "folder",
+        });
+        for (const scope of [pair.folder, pair.contents]) {
+          expect(
+            scope.filter((grant) => grant.agent.type === "group" && grant.agent.id === group.id),
+          ).toMatchObject(shared ? [{ role: "viewer", inherited: false }] : []);
+        }
+        continue;
+      }
       const { grants } = await readGrants(url, {
         fetch: pod.fetch,
         root: DEMO_ROOT,
@@ -84,7 +115,7 @@ it.each([
       const held = grants.filter(
         (grant) => grant.agent.type === "group" && grant.agent.id === group.id,
       );
-      const inherited = url === version || (policies === "inherited" && children.includes(url));
+      const inherited = url === version || (policies !== "explicit" && children.includes(url));
       expect(held, url).toMatchObject(shared ? [{ role: "viewer", inherited }] : []);
     }
   }
@@ -101,6 +132,7 @@ it.each([
   const remove = await screen.findByRole("button", { name: "Remove group access" });
   await checkGrants(true);
   expect(remove.matches(":disabled")).toBe(false);
+  expect(remove.isConnected).toBe(true);
   fireEvent.click(remove);
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Remove group access" })).toBeNull(),

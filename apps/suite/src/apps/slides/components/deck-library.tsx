@@ -29,7 +29,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@jeswr/suite-ui";
-import { FileDown, MoreHorizontal, Plus, Presentation, Trash2 } from "lucide-react";
+import { FileDown, MoreHorizontal, Plus, Presentation, Star, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
@@ -55,6 +55,7 @@ import { SaveState } from "./save-state";
 import { ShareDeck } from "./share-deck";
 import { SlideCanvas } from "./slide-canvas";
 import { useCopyDeck } from "./use-copy-deck";
+import { useDeckStars } from "./use-deck-stars";
 
 const nameOf = (deck: Pick<Deck, "name">) => deck.name.trim() || UNTITLED;
 const deckText = (deck: Deck) =>
@@ -123,6 +124,8 @@ function RenameDialog({ item, onClose }: { item: StoredDeck; onClose: () => void
 function DeckCard({
   item,
   now,
+  starred,
+  onStar,
   onOpen,
   onRename,
   onShare,
@@ -130,6 +133,8 @@ function DeckCard({
 }: {
   item: StoredDeck;
   now: number;
+  starred: boolean;
+  onStar: () => void;
   onOpen: (url: string) => void;
   onRename: () => void;
   onShare: () => void;
@@ -154,6 +159,15 @@ function DeckCard({
       </div>
       <div className="sld-card-text">
         <h3>
+          {starred && (
+            <Star
+              className="sld-star"
+              fill="currentColor"
+              size={16}
+              aria-label="Starred"
+              role="img"
+            />
+          )}
           <button type="button" onClick={() => onOpen(url)}>
             {name}
           </button>
@@ -183,6 +197,9 @@ function DeckCard({
           }}
         >
           <DropdownMenuItem onSelect={() => onOpen(url)}>Open</DropdownMenuItem>
+          <DropdownMenuItem disabled={!store.isSaved(url)} onSelect={onStar}>
+            {starred ? "Unstar presentation" : "Star presentation"}
+          </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!store.isSaved(url)}
             onSelect={() => {
@@ -267,16 +284,21 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<"recent" | "name">("recent");
+  const stars = useDeckStars();
+  const [onlyStars, setOnlyStars] = useState(false);
+  const starsButton = useRef<HTMLButtonElement>(null);
   const [importing, setImporting] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "rename" | "share"; url: string }>();
   const [shared, setShared] = useState<OpenedItem[]>([]);
   useEffect(() => setShared(readOpenedItems(device, sharedKey)), [device, sharedKey]);
   const own = decks.filter((entry) => repository.isOwn(entry.url));
-  const shown = [...own].sort((a, b) =>
-    sort === "name"
-      ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
-      : b.deck.modified.getTime() - a.deck.modified.getTime(),
-  );
+  const shown = own
+    .filter((item) => !onlyStars || stars.starred.has(item.url))
+    .sort((a, b) =>
+      sort === "name"
+        ? nameOf(a.deck).localeCompare(nameOf(b.deck), undefined, { numeric: true })
+        : b.deck.modified.getTime() - a.deck.modified.getTime(),
+    );
   // The header's search looks in this account's storage. It doesn't have other people's, nor a
   // presentation that is large or not saved yet.
   useAppSearchItems(
@@ -320,6 +342,16 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
       )}
       {own.length > 0 && (
         <div className="sld-find">
+          <Button
+            ref={starsButton}
+            variant={onlyStars ? "secondary" : "outline"}
+            size="sm"
+            aria-pressed={onlyStars}
+            onClick={() => setOnlyStars(!onlyStars)}
+          >
+            <Star size={16} aria-hidden="true" fill={onlyStars ? "currentColor" : "none"} />
+            Starred
+          </Button>
           <Select value={sort} onValueChange={(value) => setSort(value as typeof sort)}>
             <SelectTrigger aria-label="Sort by">
               <SelectValue />
@@ -338,6 +370,11 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
               key={item.url}
               item={item}
               now={now}
+              starred={stars.starred.has(item.url)}
+              onStar={() => {
+                stars.toggle(item.url);
+                if (onlyStars) requestAnimationFrame(() => starsButton.current?.focus());
+              }}
               onOpen={onOpen}
               onRename={() => setDialog({ kind: "rename", url: item.url })}
               onShare={() => setDialog({ kind: "share", url: item.url })}
@@ -357,6 +394,12 @@ export function DeckLibrary({ onOpen }: { onOpen: (url: string) => void }) {
             />
           ))}
         </div>
+      ) : onlyStars && own.length ? (
+        <EmptyState
+          variant="first-use"
+          title="No starred presentations"
+          body="Star a presentation from its menu to find it here."
+        />
       ) : (
         <EmptyState
           variant="first-use"

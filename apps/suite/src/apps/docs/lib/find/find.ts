@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Node } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
+import { SIGN_RUN, signOf } from "../editor/footnote-signs";
 
 /** Absolute document positions; `to` is exclusive. */
 export interface FindMatch {
@@ -29,7 +30,14 @@ export function findMatches(doc: Node, query: string, matchCase = false): readon
   const matches: FindMatch[] = [];
   doc.descendants((node, position) => {
     if (!node.isTextblock) return true;
-    const text = node.textBetween(0, node.content.size, undefined, LEAF);
+    let text = node.textBetween(0, node.content.size, undefined, LEAF);
+    // The sign of a footnote is no word: a match ends there, and never replaces it.
+    node.forEach((child, offset) => {
+      const run = child.isText && signOf(child.marks) && SIGN_RUN.exec(child.text as string);
+      if (!run) return;
+      const at = offset + run.index;
+      text = text.slice(0, at) + LEAF.repeat(run[0].length) + text.slice(at + run[0].length);
+    });
     for (const match of text.matchAll(pattern)) {
       const from = position + 1 + match.index;
       matches.push({ from, to: from + match[0].length });

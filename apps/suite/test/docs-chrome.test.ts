@@ -404,6 +404,23 @@ it("leaves focus where the person clicked after dismissing a menu outside", asyn
   outside.remove();
 });
 
+it("keeps the caret in the document when typing resumes as a menu closes", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor)));
+  document.body.append(editor.view.dom);
+  try {
+    await openMenu("Edit");
+    key(document.activeElement as Element, "Escape");
+    // A writer can start typing before the menu has restored focus.
+    await act(() => editor.view.focus());
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    editor.view.dom.remove();
+  }
+});
+
 it("ignores a stale close from a menu the bar already switched away from", () => {
   expect(openMenuAfter(null, "File", true)).toBe("File");
   expect(openMenuAfter("File", "Edit", true)).toBe("Edit");
@@ -808,6 +825,11 @@ it("takes every colour the page uses from the theme on a dark screen", () => {
   const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
   const rule = css.slice(css.indexOf('html.dark .docs-page:not([data-paper="light"]) {'));
   const dark = rule.slice(0, rule.indexOf("}"));
+  // The text and the sheets use the same paper colour, even over a dark surround.
+  const separate = css.slice(css.indexOf(".docs-page-scale[data-pages] > .docs-page {"));
+  expect(separate.slice(0, separate.indexOf("}"))).toContain("background: var(--surface)");
+  const sheets = separate.slice(separate.indexOf(".docs-page-scale[data-pages] .docs-sheets {"));
+  expect(sheets.slice(0, sheets.indexOf("}"))).toContain("background: var(--docs-page-surround)");
   // Colours of the apps, projects and people are the same marks on any ground.
   const own = /^--(app|presence|project|rail|glyph)\b/;
   for (const { name, category } of tokens)
@@ -828,6 +850,32 @@ it("marks chosen colours for the screen and leaves them out of the document's HT
   expect({ ...big?.dataset }).toEqual({});
   expect(editor.getHTML()).toContain(`color: ${red}`);
   expect(editor.getHTML()).not.toContain("docs-");
+});
+
+it("offers separate sheets in supporting browsers and explains pageless view elsewhere", async () => {
+  const editor = create();
+  const setPageView = vi.fn();
+  const menu = (supported: boolean) =>
+    h(EditorMenubar, props(editor, { pageView: { view: "pageless", supported }, setPageView }));
+  const view = render(menu(false));
+  await openMenu("View");
+  const pages = () => screen.getByRole("menuitemradio", { name: "Pages" });
+  expect(pages().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("This browser can’t show separate pages yet.")).toBeTruthy();
+  view.rerender(menu(true));
+  expect(pages().hasAttribute("data-disabled")).toBe(false);
+  fireEvent.click(pages());
+  expect(setPageView).toHaveBeenCalledWith("pages");
+});
+
+it("keeps unavailable commands disabled while editing a footnote", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor, { note: create(), actions: [] })));
+  await openMenu("Format");
+  expect(menuitem("Paragraph styles").hasAttribute("data-disabled")).toBe(true);
+  expect(menuitem("Text").hasAttribute("data-disabled")).toBe(false);
+  await openSub("Text");
+  expect(menuitem("Bold").hasAttribute("data-disabled")).toBe(true);
 });
 
 it("offers a light page in the View menu only while the suite is dark", async () => {
@@ -1011,4 +1059,16 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   key(field, "Enter");
   expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
   view.unmount();
+});
+
+it("gives a selected page break its own line on screen while print adds no ink", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const printed = css.match(/\.docs-page-break\s*\{[^{}]*break-after:\s*page;[^{}]*\}/u)?.[0];
+  expect(printed).toContain("visibility: hidden");
+  const shown = css.match(/\.docs-page-scale\[data-pages\] \.docs-page-break\s*\{[^{}]+\}/u)?.[0];
+  expect(shown).toContain("break-after: column");
+  expect(shown).not.toMatch(/height:\s*0/);
+  expect(css).not.toMatch(
+    /\.docs-page-scale\[data-pages\] \.docs-page-break::before\s*\{[^{}]*position:\s*absolute/u,
+  );
 });

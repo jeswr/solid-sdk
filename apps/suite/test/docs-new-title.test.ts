@@ -16,7 +16,9 @@ import {
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
 import { useDocument } from "../src/apps/docs/hooks/use-document";
-import { startInFolder } from "../src/apps/drive/state/document-destination";
+import { newPaper } from "../src/apps/docs/lib/editor/paper";
+import * as placement from "../src/apps/drive/state/place-new";
+import { startInFolder } from "../src/apps/drive/state/start-document";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { encodeRef } from "../src/lib/refs";
@@ -83,40 +85,15 @@ async function client(
     subscribe: pod.subscribe,
     reset: async () => {},
   };
-  return () => {
-    const runtime = new DocumentPersistence(session);
+  return (folder?: string) => {
+    const runtime = new DocumentPersistence(session, undefined, undefined, {
+      paper: newPaper(),
+      ...(folder && { folder }),
+    });
     runtimes.push(runtime);
     return runtime;
   };
 }
-
-it("finishes the Drive placement once after Back during the first save, without navigating", async () => {
-  let release = () => {};
-  const asked = vi.fn();
-  const create = await client({
-    asked,
-    wait: new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  });
-  const writer = create();
-  await writer.open();
-  const place = vi.fn();
-  const navigate = vi.fn();
-  writer.onFirstSave = place;
-  writer.onCreated = navigate;
-  writer.stageTitle("A trip together");
-  append(writer, "Keep this");
-  const saving = writer.flush();
-  await vi.waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 5000 });
-  writer.release();
-  release();
-  await saving;
-  await vi.waitFor(() => expect(place).toHaveBeenCalledOnce());
-  expect(place).toHaveBeenCalledWith(writer.stored?.url, "A trip together");
-  expect(navigate).not.toHaveBeenCalled();
-  expect(writer.stored?.data.body).toContain("Keep this");
-});
 
 it("files a draft in its original Drive folder when Back comes before the first write finishes", async () => {
   const hold = Promise.withResolvers<void>();
@@ -131,8 +108,9 @@ it("files a draft in its original Drive folder when Back comes before the first 
   });
   const { session } = create();
   const folder = `${DEMO_ROOT}drive/`;
-  startInFolder(session, "back-early", folder);
-  window.history.replaceState(null, "", "/docs/new?draft=back-early");
+  const draft = crypto.randomUUID();
+  startInFolder(session, draft, folder);
+  window.history.replaceState(null, "", `/docs/new?draft=${draft}`);
   const hook = renderHook(() => useDocument(session, undefined));
   await waitFor(() => expect(hook.result.current.runtime).not.toBeNull());
   const writer = hook.result.current.runtime as DocumentPersistence;
@@ -186,10 +164,9 @@ it("remembers the folder when reopening an offline draft from the Docs list", as
       if (url.endsWith(".shortcut.ttl")) filed.push(url);
     },
   });
-  const writer = create();
-  writer.online = false;
   const folder = `${DEMO_ROOT}drive/`;
-  startInFolder(writer.session, writer.draftId, folder);
+  const writer = create(encodeRef(folder));
+  writer.online = false;
   await writer.open();
   append(writer, "Next month");
   await vi.waitFor(() => expect(writer.localState).toBe("saved"));

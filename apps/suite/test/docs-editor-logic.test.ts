@@ -88,6 +88,7 @@ describe("Docs editor decisions", () => {
       "https://user:pass@example.org",
       "mailto:bad",
       "https://example.org/a b",
+      "https://[",
     ])
       expect(validLink(url)).toBeNull();
     expect(validLink(" https://example.org ")).toBe("https://example.org/");

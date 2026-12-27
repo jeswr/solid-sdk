@@ -5,10 +5,29 @@ import { Button, IconButton, Input } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type Ref, useEffect, useId, useState } from "react";
+import { findInNotes, type NoteMatch, replaceInNotes, showInNotes } from "../editor/find-notes";
 import { findKey } from "../editor/find-plugin";
 import { focusDocument } from "../editor/focus";
+import { footnoteStorage } from "../editor/footnotes";
 import { useDocumentChanges } from "../hooks/use-editor-changes";
-import { findMatches, nextMatch, replaceMatches } from "../lib/find";
+import { footnoteMap } from "../lib/editor/footnotes";
+import { type FindMatch, findMatches, nextMatch, replaceMatches } from "../lib/find";
+
+type Match = FindMatch & { note?: string };
+const inNote = (match: Match): match is NoteMatch => !!match.note;
+/** The next match that can be replaced after a place in the text or in a footnote. */
+function nextPlace(matches: readonly Match[], { note }: Match, position: number): number {
+  // Positions start again in each note.
+  const start = note ? matches.findIndex((match) => match.note === note) : 0;
+  const same = matches.findIndex(
+    (match) => match.note === note && !match.linked && match.from >= position,
+  );
+  if (same >= 0) return same;
+  const rest = matches.findIndex(
+    (match, index) => index >= Math.max(0, start) && inNote(match) && match.note !== note,
+  );
+  return rest >= 0 ? rest : nextMatch(matches, 0);
+}
 export function FindBar({
   editor,
   close,
@@ -20,6 +39,14 @@ export function FindBar({
 }) {
   const noteId = useId();
   const revision = useDocumentChanges(editor);
+  const [written, setWritten] = useState(0);
+  useEffect(() => {
+    const { document } = footnoteStorage(editor);
+    if (!document) return;
+    const changed = () => setWritten((count) => count + 1);
+    footnoteMap(document).observeDeep(changed);
+    return () => footnoteMap(document).unobserveDeep(changed);
+  }, [editor]);
   // Finding starts from the selected words, as people expect of Ctrl+F.
   const [query, setQuery] = useState(() => {
     const { from, to, $from, $to } = editor.state.selection;
@@ -30,7 +57,11 @@ export function FindBar({
   // A fresh object also reveals the current result when navigation wraps to itself.
   const [active, setActive] = useState({ index: 0 });
   const [replaced, setReplaced] = useState<number>();
-  const matches = findMatches(editor.state.doc, query, matchCase);
+  const search = (): Match[] => [
+    ...findMatches(editor.state.doc, query, matchCase),
+    ...findInNotes(editor, query, matchCase),
+  ];
+  const matches = search();
   const selected = Math.min(active.index, Math.max(0, matches.length - 1));
   const replaceable = matches.filter(({ linked }) => !linked).length;
   const match = matches[selected];
@@ -43,11 +74,22 @@ export function FindBar({
       editor.state.tr.setMeta(findKey, { query, caseSensitive: matchCase, active: selected }),
     );
   }, [editor, query, matchCase, selected, revision]);
+  const note = match?.note;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what is on the page has changed
+  useEffect(
+    () => showInNotes(editor, matches.filter(inNote), match && inNote(match) ? match : undefined),
+    [editor, query, matchCase, selected, revision, written],
+  );
   // Only an explicit search or navigation may move the caret. Document edits
   // refresh matches/decorations above without redirecting subsequent typing.
   // biome-ignore lint/correctness/useExhaustiveDependencies: match positions alone must never select text
   useEffect(() => {
-    if (from !== undefined && to !== undefined)
+    if (note)
+      editor.view.dom
+        .closest(".docs-page")
+        ?.querySelector(`[data-note="${note}"]`)
+        ?.scrollIntoView?.({ block: "center" });
+    else if (from !== undefined && to !== undefined)
       editor.chain().setTextSelection({ from, to }).scrollIntoView().run();
   }, [editor, query, matchCase, active]);
   useEffect(
@@ -69,21 +111,18 @@ export function FindBar({
     setReplaced(undefined);
     if (!all && match.linked) {
       // A linked item stays as it is: go on to the next words that can be replaced.
-      setActive({ index: nextMatch(matches, match.to) });
+      setActive({ index: nextPlace(matches, match, match.to) });
       return;
     }
-    editor.view.dispatch(
-      replaceMatches(editor.state.tr, all ? matches : [match], replacement).scrollIntoView(),
-    );
+    const chosen = all ? matches : [match];
+    const text = chosen.filter((match) => !inNote(match));
+    if (text.length)
+      editor.view.dispatch(replaceMatches(editor.state.tr, text, replacement).scrollIntoView());
+    const notes = chosen.filter(inNote);
+    if (notes.length) replaceInNotes(editor, notes, replacement);
     if (all) setReplaced(replaceable);
     // Carry on after the new text, which may itself contain the search text.
-    else
-      setActive({
-        index: nextMatch(
-          findMatches(editor.state.doc, query, matchCase),
-          match.from + replacement.length,
-        ),
-      });
+    else setActive({ index: nextPlace(search(), match, match.from + replacement.length) });
   };
   return (
     <section

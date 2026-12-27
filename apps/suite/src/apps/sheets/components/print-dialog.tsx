@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
@@ -22,10 +23,13 @@ import {
 import {
   MARGINS,
   MAX_SCALE,
+  type MarginSide,
   MIN_SCALE,
   PAPERS,
   type PrintOptions,
+  readMargin,
   readPercent,
+  SIDES,
 } from "../lib/print/options";
 import { type PageWords, PrintedPage } from "./print-page";
 import { PrintPages } from "./print-pages";
@@ -198,6 +202,8 @@ export function PrintDialog({
   }, [read, options]);
   const typed = readPercent(percent);
   const total = job?.plan.pages.length ?? 0;
+  const marginError = job?.plan.marginError;
+  const invalidScale = options.scale === "custom" && typed === undefined;
   const tooMany = total > MOST_PAGES;
   const busy = printing !== undefined && !ready;
   const change = (next: Partial<PrintOptions>) => {
@@ -206,7 +212,7 @@ export function PrintDialog({
     onOptions({ ...options, ...next });
   };
   const print = () => {
-    if (!job || busy) return;
+    if (!job || busy || invalidScale || marginError) return;
     if (printing === job && ready) {
       window.print();
       return;
@@ -231,11 +237,13 @@ export function PrintDialog({
       ? "Preparing the preview…"
       : busy
         ? `Preparing page ${made} of ${total}…`
-        : total === 0
-          ? "Nothing to print"
-          : total === 1
-            ? "1 page"
-            : `${total.toLocaleString()} pages`;
+        : marginError
+          ? "Check margins"
+          : total === 0
+            ? "Nothing to print"
+            : total === 1
+              ? "1 page"
+              : `${total.toLocaleString()} pages`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -267,7 +275,7 @@ export function PrintDialog({
             )}
             <Button
               // The keyboard stays on it while the pages are made ready.
-              disabled={!CAN_PRINT || failed || tooMany || (job && total === 0)}
+              disabled={!CAN_PRINT || failed || invalidScale || tooMany || (job && total === 0)}
               aria-disabled={!job || busy || undefined}
               ref={button}
               aria-describedby={hint}
@@ -287,6 +295,8 @@ export function PrintDialog({
                 <p role="alert">
                   Couldn't prepare this spreadsheet for printing. Close this and try again.
                 </p>
+              ) : marginError ? (
+                <p>Change the margins to see the preview.</p>
               ) : tooMany ? (
                 <p>
                   {total.toLocaleString()} pages is more than can be printed at once. Select fewer
@@ -359,6 +369,7 @@ export function PrintDialog({
                     setPercent(event.target.value);
                     const next = readPercent(event.target.value);
                     if (next !== undefined) change({ percent: next });
+                    else setPrinting(undefined);
                   }}
                 />
                 {typed === undefined && (
@@ -371,9 +382,49 @@ export function PrintDialog({
             <Choice
               label="Margins"
               value={options.margins}
-              choices={margins}
+              choices={[...margins, ["custom", "Custom"]]}
               onChange={(value) => change({ margins: value })}
             />
+            {options.margins === "custom" && (
+              <fieldset className="sht-print-margins">
+                <legend>Custom margins</legend>
+                {(Object.keys(SIDES) as MarginSide[]).map((side) => {
+                  const value = options.customMargins[side];
+                  const horizontal = side === "left" || side === "right";
+                  const invalid =
+                    !Number.isFinite(readMargin(value)) ||
+                    (horizontal ? job?.plan.tooNarrow : job?.plan.tooShort);
+                  const id = `${hint}-${side}`;
+                  return (
+                    <div className="sht-print-field" key={side}>
+                      <label htmlFor={id}>{SIDES[side]} (mm)</label>
+                      <input
+                        id={id}
+                        inputMode="decimal"
+                        value={value}
+                        aria-invalid={invalid}
+                        aria-describedby={`${hint}-margins`}
+                        onChange={(event) =>
+                          change({
+                            customMargins: { ...options.customMargins, [side]: event.target.value },
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                })}
+                {marginError ? (
+                  <p role="alert" id={`${hint}-margins`}>
+                    {marginError}
+                  </p>
+                ) : (
+                  <p id={`${hint}-margins`}>
+                    Names, dates and page numbers need at least 11 mm at the top or bottom. Sheets
+                    leaves this space for you.
+                  </p>
+                )}
+              </fieldset>
+            )}
             <Group legend="Cells">
               {CHECKS.map(([name, label]) => (
                 <label key={name}>

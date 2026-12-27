@@ -45,8 +45,7 @@ const DROPPED: Record<string, [label: string, kept: boolean] | null> = {
 const COUNTED: Record<string, string> = {
   ins: "Tracked changes accepted",
   moveTo: "Tracked changes accepted",
-  footnoteReference: "Footnotes moved to the end",
-  endnoteReference: "Endnotes moved to the end",
+  endnoteReference: "Endnotes turned into footnotes",
 };
 /** Wrappers mammoth doesn't know and would drop together with the text inside them. */
 const UNWRAPPED: Record<string, readonly string[]> = {

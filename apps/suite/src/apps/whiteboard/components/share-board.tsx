@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, wacShareCapabilities } from "../../../shell/share";
-import { boardHref } from "../lib/address";
+import { boardLink } from "../lib/address";
 import type { Board } from "../lib/repository";
 import { BoardSharingAdapter } from "../lib/sharing";
 
@@ -31,7 +31,7 @@ export function ShareBoard({
       caps={wacShareCapabilities}
       groupSession={session}
       groupsRemoveOnly
-      suiteHref={new URL(boardHref(descriptor), window.location.href).href}
+      suiteHref={boardLink(descriptor)}
       notice={
         <p>
           Viewers can look at the board and its pictures. Commenters can also leave comments on it,

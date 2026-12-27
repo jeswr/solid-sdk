@@ -1,8 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@univerjs/preset-sheets-core", () => ({
   IRenderManagerService: "renders",
+  DeviceType: { Touch: 3 },
   IShortcutService: "shortcuts",
   SHEET_VIEWPORT_KEY: { VIEW_MAIN: "main" },
   SheetSkeletonManagerService: "skeletons",
@@ -70,10 +72,24 @@ function grid() {
   };
   const held = { dispose: vi.fn() };
   const shortcuts = { forceDisable: vi.fn(() => held) };
+  const clicks = {
+    subscribeEvent: vi.fn(
+      (_observer: {
+        priority: number;
+        next(
+          pair: [{ deviceType: number }, { skipNextObservers: boolean; stopPropagation(): void }],
+        ): void;
+      }) => ({ unsubscribe: vi.fn() }),
+    ),
+  };
   const renders = {
     getRenderUnitById: () =>
       state.drawn
         ? {
+            mainComponent: {
+              // biome-ignore lint/style/useNamingConvention: Univer observable
+              onDblclick$: clicks,
+            },
             with: () => ({ getCurrentSkeleton: () => skeleton }),
             scene: {
               getViewport: () => state.main,
@@ -106,6 +122,7 @@ function grid() {
     container,
     area,
     canvas,
+    clicks,
     opened,
     view,
     state,
@@ -330,6 +347,46 @@ describe("a finger on the cells", () => {
     }
   });
 
+  it.each([
+    200, 141,
+  ])("starts editing within the second tap after the grid receives it at %s", (x) => {
+    const g = grid();
+    const engine = heard(g.canvas);
+    const whenOpened: number[] = [];
+    g.opened.mockImplementation(() => {
+      whenOpened.push(engine.length);
+    });
+    for (const time of [0, 140]) {
+      finger(g.canvas, "down", x, 80, time);
+      finger(g.canvas, "up", x, 80, time + 40);
+    }
+    expect(whenOpened).toEqual([4]);
+    g.view.dispose();
+  });
+
+  it("stops as soon as the finger lifts with reduced motion", () => {
+    const before = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({ matches: query.includes("reduced-motion") }),
+    });
+    const frame = vi.spyOn(globalThis, "requestAnimationFrame");
+    try {
+      const g = grid();
+      frame.mockClear();
+      finger(g.canvas, "down", 300, 400);
+      finger(g.canvas, "move", 300, 360, 16);
+      finger(g.canvas, "up", 300, 360, 20);
+      expect(g.wheels).toHaveLength(1);
+      expect(frame).not.toHaveBeenCalled();
+      g.view.dispose();
+    } finally {
+      frame.mockRestore();
+      if (before) Object.defineProperty(window, "matchMedia", before);
+      else Reflect.deleteProperty(window, "matchMedia");
+    }
+  });
+
   it("glides on when it leaves the sheet moving, until the next touch", async () => {
     const g = grid();
     finger(g.canvas, "down", 300, 400);
@@ -349,7 +406,7 @@ describe("a finger on the cells", () => {
     const canvas = document.createElement("canvas");
     canvas.id = "univer-sheet-main-canvas_book";
     document.body.append(canvas);
-    const stop = scrollByTouch(document.body, { wheel, open: vi.fn() }, () => false);
+    const stop = scrollByTouch(document.body, { wheel, tap: vi.fn() }, () => false);
     finger(canvas, "down", 0, 0);
     finger(canvas, "move", 0, 10, 200);
     finger(canvas, "up", 0, 10, 210);
@@ -407,4 +464,98 @@ describe("a finger on the cells", () => {
     finger(g.canvas, "down", 300, 400);
     expect(engine).toHaveLength(6);
   });
+});
+
+it("allows the engine to place a mouse caret and leaves touch editing to cell hit testing", () => {
+  const g = grid();
+  g.view.layout();
+  const handle = g.clicks.subscribeEvent.mock.calls[0]?.[0];
+  expect(handle?.priority).toBeLessThan(-1);
+  const stop = { skipNextObservers: false, stopPropagation: vi.fn() };
+  handle?.next([{ deviceType: 2 }, stop]);
+  expect(stop.skipNextObservers).toBe(false);
+  expect(stop.stopPropagation).not.toHaveBeenCalled();
+  handle?.next([{ deviceType: 3 }, stop]);
+  expect(stop.skipNextObservers).toBe(true);
+  expect(stop.stopPropagation).toHaveBeenCalledOnce();
+  g.state.main = g.viewport();
+  g.view.layout();
+  expect(g.clicks.subscribeEvent.mock.results[0]?.value.unsubscribe).toHaveBeenCalledOnce();
+  g.view.dispose();
+  expect(g.clicks.subscribeEvent.mock.results[1]?.value.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("keeps a drag back to the same spot and a cancelled press out of a tap sequence", () => {
+  vi.useFakeTimers();
+  try {
+    const g = grid();
+    g.state.range = { startRow: 0, endRow: 99, startColumn: 0, endColumn: 99 };
+    const tap = (at: number) => {
+      finger(g.canvas, "down", 300, 400, at);
+      finger(g.canvas, "up", 300, 400, at + 20);
+    };
+    tap(0);
+    finger(g.canvas, "down", 300, 400, 100);
+    finger(g.canvas, "move", 300, 330, 110);
+    finger(g.canvas, "move", 300, 400, 145);
+    finger(g.canvas, "up", 300, 400, 170);
+    vi.runAllTimers();
+    expect(g.opened).not.toHaveBeenCalled();
+    tap(1000);
+    finger(g.canvas, "down", 300, 400, 1100);
+    finger(g.canvas, "cancel", 300, 400, 1110);
+    finger(g.canvas, "up", 300, 400, 1120);
+    tap(1200);
+    vi.runAllTimers();
+    expect(g.opened).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("uses the pressed cell even when a finger lifts just over a row line", () => {
+  const g = grid();
+  g.state.range = { startRow: 4, endRow: 4, startColumn: 1, endColumn: 1 };
+  finger(g.canvas, "down", 175, 78, 0);
+  finger(g.canvas, "up", 175, 81, 40);
+  g.state.range = { startRow: 5, endRow: 5, startColumn: 1, endColumn: 1 };
+  finger(g.canvas, "down", 175, 82, 110);
+  finger(g.canvas, "up", 175, 82, 140);
+  expect(g.opened).not.toHaveBeenCalled();
+  g.view.dispose();
+});
+
+it("requires both taps to select the same address when rows scroll between taps", () => {
+  const g = grid();
+  g.state.range = { startRow: 4, endRow: 4, startColumn: 1, endColumn: 1 };
+  finger(g.canvas, "down", 175, 70, 0);
+  finger(g.canvas, "up", 175, 70, 40);
+  g.state.main.viewportScrollY = 60;
+  g.state.range = { startRow: 5, endRow: 5, startColumn: 1, endColumn: 1 };
+  finger(g.canvas, "down", 175, 70, 110);
+  finger(g.canvas, "up", 175, 70, 140);
+  expect(g.opened).not.toHaveBeenCalled();
+  g.view.dispose();
+});
+
+it("drops an intercepted release when the grid closes or another press starts", () => {
+  const g = grid();
+  const tap = vi.fn();
+  g.view.dispose();
+  const stop = scrollByTouch(g.container, { wheel: vi.fn(), tap }, () => true);
+  const interrupted = (at: number) => {
+    g.canvas.addEventListener("pointerup", (event) => event.stopImmediatePropagation(), {
+      once: true,
+    });
+    finger(g.canvas, "down", 175, 78, at);
+    finger(g.canvas, "up", 175, 81, at + 40);
+  };
+  interrupted(0);
+  finger(g.canvas, "down", 175, 78, 100);
+  finger(g.canvas, "up", 175, 81, 140);
+  expect(tap).toHaveBeenCalledExactlyOnceWith({ x: 175, y: 78 }, undefined);
+  interrupted(300);
+  stop();
+  finger(g.canvas, "up", 175, 81, 400);
+  expect(tap).toHaveBeenCalledOnce();
 });

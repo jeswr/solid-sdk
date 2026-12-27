@@ -8,7 +8,7 @@ import { decodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { createSolidDriveClient } from "../lib/client/client";
 import { mayAddTo } from "../lib/documents/rules";
-import { placeDocument } from "../lib/documents/shortcuts";
+import { isAnswer, placeDocument } from "../lib/documents/shortcuts";
 import { offerPlacement } from "./placement-offers";
 
 export async function placeNewDocument(
@@ -16,7 +16,10 @@ export async function placeNewDocument(
   folderRef: string,
   url: string,
   title?: string,
-): Promise<void> {
+): Promise<"added" | "retry" | "unavailable"> {
+  const mayFinish = () => (session.canFinishSave ?? session.active)?.() !== false;
+  if (!mayFinish()) return "retry";
+  let valid = false;
   try {
     const folder = decodeRef(folderRef);
     const { storageUrl, webId } = session;
@@ -29,22 +32,22 @@ export async function placeNewDocument(
       new URL(folder).pathname.split("/").some((part) => decodeURIComponent(part).startsWith("."))
     )
       throw new TypeError("Not a folder of this Drive");
+    valid = true;
     const client = createSolidDriveClient({
       storageUrl,
       webId,
       fetch: createPodScopedFetch(storageUrl, { fetch: session.fetch }),
     });
     const made = await placeDocument(client, folder, { url, title });
+    // A link and its target have separate access rules. Offering to share the document
+    // must never delay or repeat a successful placement.
     if (!made.already)
-      await offerPlacement(session, folder, [
-        {
-          url,
-          shortcut: made.url,
-          name: title || "Untitled document",
-          app: "docs",
-        },
+      void offerPlacement(session, folder, [
+        { url, shortcut: made.url, name: title || "Untitled document", app: "docs" },
       ]);
-  } catch {
+    return "added";
+  } catch (error) {
+    if (!mayFinish()) return "retry";
     toast.error("Your document is saved, but couldn't be added to the folder you started it in.", {
       action: {
         label: "Try again",
@@ -57,5 +60,6 @@ export async function placeNewDocument(
         },
       },
     });
+    return valid && !isAnswer(error) ? "retry" : "unavailable";
   }
 }

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -83,6 +84,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type MouseEvent as ReactMouseEvent,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -90,7 +92,9 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { arrivedShapes } from "../lib/arrivals";
 import { PASTED_TEXT, pickShapes, shapesFromText, shapesToText } from "../lib/clipboard";
 import {
   type BoardThread,
@@ -106,7 +110,7 @@ import {
   withoutComments,
 } from "../lib/comments";
 import { type DrawnArea, drawnArea } from "../lib/cull";
-import { fillPictures } from "../lib/drafts";
+import { fillPictures, type KeepReply, type ResumeReplies } from "../lib/drafts";
 import { BoardCanvasError } from "../lib/drawing-io";
 import { copyPicture, downloadBoard, scenePng } from "../lib/export";
 import { centreOn } from "../lib/find";
@@ -176,9 +180,11 @@ import {
   styleOf,
   stylesFor,
 } from "../state/style";
+import { ArrivalMarks } from "./arrival-marks";
 import { BoardMap } from "./board-map";
 import { BoardMarks } from "./board-marks";
 import { BoardMenu } from "./board-menu";
+import { BoardPresence } from "./board-presence";
 import { BoardComments, type OpenComment } from "./comments";
 import { EditorHeader, type ExportFormat } from "./editor-header";
 import { FindBar } from "./find-bar";
@@ -234,6 +240,22 @@ const isBoxKind = (kind: string): kind is BoxKind =>
 /** What the style panel covers at the left, and how wide a canvas has room to leave it clear. */
 const PANEL = 256;
 const WIDE = 900;
+/** Includes the phone's bottom inset and the extra row that appears with a selection. */
+function drawingMargins(canvas: HTMLElement) {
+  if (canvas.clientWidth >= 768)
+    return { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > WIDE ? PANEL : 40 };
+  const stage = canvas.parentElement;
+  const zoom = stage?.querySelector<HTMLElement>(".wb-view");
+  const tools =
+    stage?.querySelector<HTMLElement>(".wb-quick") ??
+    stage?.querySelector<HTMLElement>(".wb-toolbar");
+  return {
+    top: zoom ? zoom.offsetTop + zoom.offsetHeight + 8 : 16,
+    right: 16,
+    bottom: tools ? canvas.clientHeight - tools.offsetTop + 8 : 16,
+    left: 16,
+  };
+}
 /** Others' changes are mentioned once, not each time while they draw. */
 const MENTION_AGAIN = 60_000;
 const COMMENT_NOTICE = "whiteboard-comment";
@@ -325,12 +347,15 @@ export function BoardEditor({
   readOnly = false,
   onShare,
   watch,
+  liveSession,
   joined,
   made,
   me,
   owner = true,
   versions,
   remarks,
+  keepReply,
+  resumeReplies,
 }: {
   /** The editor stays open when a new board's address in the pod replaces its first id. */
   board: Board;
@@ -362,12 +387,16 @@ export function BoardEditor({
   made?: Scene | undefined;
   /** Calls back when the board may have changed in the pod. */
   watch?: ((check: () => void) => () => void) | undefined;
+  /** Only after reading this drawing with the active account. */
+  liveSession?: PodSession | undefined;
   /** The WebID that comments are written as. Without one they can only be read. */
   me?: string | undefined;
   /** Whether the board is this person's own. */
   owner?: boolean;
   /** Where people who may not draw on the board leave their comments. */
   remarks?: BoardRemarks | undefined;
+  keepReply?: KeepReply | undefined;
+  resumeReplies?: ResumeReplies | undefined;
 }) {
   const [state, setState] = useState(() => history(board.scene)),
     [preview, setPreview] = useState<Scene | null>(null),
@@ -458,16 +487,12 @@ export function BoardEditor({
   const fitTo = (to: Scene) => {
     const canvas = root.current;
     if (!canvas?.clientWidth) return setView(INITIAL_VIEW);
-    const phone = canvas.clientWidth < 600;
     setView(
       to.elements.some(isRenderable)
         ? fitView(
             sceneBounds(to),
             { width: canvas.clientWidth, height: canvas.clientHeight },
-            phone
-              ? { top: 24, right: 16, bottom: 116, left: 16 }
-              : // The style panel opens on the left; a wide canvas has room to leave clear of it.
-                { top: 84, right: 40, bottom: 72, left: canvas.clientWidth > WIDE ? PANEL : 40 },
+            drawingMargins(canvas),
           )
         : INITIAL_VIEW,
     );
@@ -504,8 +529,21 @@ export function BoardEditor({
     return () => clearTimeout(timer);
   }, []);
 
-  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed });
-  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed };
+  const [saves, setSaves] = useState(0);
+  const [accessLost, setAccessLost] = useState(false);
+  const failed = (error: unknown) => {
+    if (
+      (error instanceof StorageError &&
+        ["forbidden", "unauthenticated", "not-found"].includes(error.code)) ||
+      (error instanceof Error &&
+        "status" in error &&
+        (error.status === 401 || error.status === 403))
+    )
+      setAccessLost(true);
+    onFailed?.(error);
+  };
+  const callbacks = useRef({ onChange, retain, onCopy, onDeleted, onFailed: failed });
+  callbacks.current = { onChange, retain, onCopy, onDeleted, onFailed: failed };
   // The pod may open while the board is already being drawn on.
   const pod = useRef(repository);
   pod.current = repository;
@@ -513,7 +551,12 @@ export function BoardEditor({
     const access: BoardAccess = {
       read: (url) => pod.current.read(url),
       version: async (board) => (await pod.current.version?.(board)) ?? board.etag,
-      save: (...args) => pod.current.save(...args),
+      save: async (...args) => {
+        const saved = await pod.current.save(...args);
+        // A refresh can also report "saved". Only an actual write should ask others to look.
+        setSaves((count) => count + 1);
+        return saved;
+      },
       replaced: (...args) => pod.current.replaced?.(...args),
     };
     return new BoardAutosave(
@@ -603,8 +646,13 @@ export function BoardEditor({
   }, [lasting]);
   // Another person's or tab's version of the board, when nothing here is waiting to be saved.
   useEffect(
-    () => watch?.(() => void writer.refresh().catch((e) => callbacks.current.onFailed?.(e))),
+    () => watch?.(() => writer.refresh().catch((e) => callbacks.current.onFailed(e))),
     [watch, writer],
+  );
+  // A check already on its way back may predate the save that prompted this one.
+  const checkAfterSave = useCallback(
+    () => writer.confirm().catch((e) => callbacks.current.onFailed(e)),
+    [writer],
   );
   useLayoutEffect(() => {
     if (!joined) return;
@@ -718,13 +766,10 @@ export function BoardEditor({
     current.current = comment(current.current, next);
     latest.current = next;
     setState(current.current);
-    toast.error("You can't comment on this board any more, so your comment wasn't added.", {
+    toast.error("Your comment wasn't sent. You can copy it from All boards.", {
       id: REFUSED_NOTICE,
       duration: Number.POSITIVE_INFINITY,
-      action: {
-        label: "Copy your comment",
-        onClick: () => void navigator.clipboard?.writeText(message.text).catch(() => {}),
-      },
+      action: { label: "All boards", onClick: onBack },
     });
   };
   const listen = useRef<(waiting: Waiting) => void>(() => {});
@@ -749,16 +794,23 @@ export function BoardEditor({
   refused.current = forget;
   useEffect(() => {
     if (!remarks) return;
+    /** Whether the look under way found a comment that the board doesn't have. */
+    let news = false;
     const sender = new RemarkPost(
       remarks,
       {
-        found: (found) => listen.current(found),
+        found: (found) => {
+          news = true;
+          listen.current(found);
+        },
         late: () =>
           toast.warning(
             "Your comment isn't sent yet. Keep the board open and it will be tried again.",
             { id: LATE_NOTICE },
           ),
-        refused: (remark) => refused.current(remark),
+        refused: (remark) => {
+          if (post.current === sender) refused.current(remark);
+        },
       },
       {
         now: () => current.current.present,
@@ -767,13 +819,19 @@ export function BoardEditor({
       },
     );
     post.current = sender;
-    const look = () => void sender.look().catch(() => {});
-    look();
+    const look = async () => {
+      news = false;
+      await sender.look().catch(() => {});
+      return news;
+    };
+    void look();
     const stop = lookOften(look);
     const stopWarning = warnBeforeLeaving(() => sender.unsent, { save: () => sender.settle() });
     return () => {
       stop();
       stopWarning();
+      toast.dismiss(LATE_NOTICE);
+      toast.dismiss(REFUSED_NOTICE);
       post.current = null;
     };
   }, [remarks, owner, writer]);
@@ -786,7 +844,15 @@ export function BoardEditor({
       if (readOnly) {
         // The board isn't this person's to change: what they say goes beside it.
         if (!post.current) return false;
-        for (const remark of saidSince(before, next.present)) void post.current.send(remark);
+        for (const remark of saidSince(before, next.present)) {
+          const received = keepReply?.({
+            id: board.id,
+            title: board.title,
+            messageId: remark.message.id,
+            text: remark.message.text,
+          });
+          void post.current.send(remark, received);
+        }
       }
       current.current = next;
       latest.current = next.present;
@@ -805,6 +871,7 @@ export function BoardEditor({
     if (gesture.current) held.current.push(run);
     else run();
   };
+  const [arrived, setArrived] = useState<readonly string[]>([]);
   arrive.current = () =>
     whenStill(() => {
       const waiting = arrivals.current.splice(0);
@@ -824,6 +891,8 @@ export function BoardEditor({
       setState(next);
       const live = new Set(next.present.elements.map((e) => e.id));
       setSelection((chosen) => chosen.filter((id) => live.has(id)));
+      const marks = arrivedShapes(waiting);
+      if (marks.length) setArrived(marks);
       // An answer shows in the open conversation, whose box the message would cover on a phone.
       const drawn = waiting.some(
         ({ base, theirs }) => !isSameScene(withoutComments(base), withoutComments(theirs)),
@@ -923,6 +992,26 @@ export function BoardEditor({
     const { width, height } = size;
     const [left, top] = [e.x * view.zoom + view.x, e.y * view.zoom + view.y];
     const [w, h] = [e.width * view.zoom, e.height * view.zoom];
+    if (phone && width && root.current) {
+      // The branching handles extend 22 px beyond the shape, with a 14 px touch target radius.
+      const margin = drawingMargins(root.current);
+      const gap = 36;
+      const room = {
+        width: width - margin.left - margin.right,
+        height: height - margin.top - margin.bottom,
+      };
+      if (
+        left < margin.left + gap ||
+        top < margin.top + gap ||
+        left + w + gap > width - margin.right ||
+        top + h + gap > height - margin.bottom
+      )
+        setView((v) => {
+          const next = centreOn(v, e, room);
+          return { ...next, x: next.x + margin.left, y: next.y + margin.top };
+        });
+      return;
+    }
     if (width && (left < covered || top < 0 || left + w > width || top + h > height))
       setView((v) => centreOn(v, e, size, covered));
   };
@@ -2314,6 +2403,12 @@ export function BoardEditor({
                     area={area}
                   />
                   <BoardMarks elements={scene.elements} area={area} zoom={view.zoom} />
+                  <ArrivalMarks
+                    arrived={arrived}
+                    elements={scene.elements}
+                    area={area}
+                    zoom={view.zoom}
+                  />
                   <SelectionFrame
                     scene={scene}
                     selected={selected}
@@ -2325,6 +2420,22 @@ export function BoardEditor({
                   />
                 </g>
               </svg>
+              {liveSession &&
+                liveSession.mode !== "demo" &&
+                board.blob &&
+                !accessLost &&
+                !foreign && (
+                  <BoardPresence
+                    session={liveSession}
+                    drawing={board.blob}
+                    canvas={root}
+                    view={view}
+                    size={size}
+                    selection={marquee ?? (selected.length ? sceneBounds(scene, selection) : null)}
+                    saved={saves}
+                    check={checkAfterSave}
+                  />
+                )}
               {!readOnly && !scene.elements.some(isRenderable) && !textEntry && (
                 <p className="wb-canvas-hint" aria-hidden="true">
                   Choose a tool and drag to draw, or {touch ? "tap twice" : "double-click"} to
@@ -2464,6 +2575,38 @@ export function BoardEditor({
           onOpen={stable.onTalk}
           onListing={stable.onListing}
           onChange={discuss}
+          resumeReplies={resumeReplies}
+          keepDraft={
+            keepReply &&
+            ((text, field) =>
+              keepReply(
+                {
+                  id: board.id,
+                  title: board.title,
+                  messageId: newId(),
+                  text,
+                  draft: true,
+                },
+                field,
+              ))
+          }
+          onStranded={
+            keepReply &&
+            ((text) => {
+              keepReply({
+                id: board.id,
+                title: board.title,
+                text,
+                messageId: newId(),
+                draft: true,
+              });
+              toast.warning("The comment was removed. You can copy your text from All boards.", {
+                id: REFUSED_NOTICE,
+                duration: Number.POSITIVE_INFINITY,
+                action: { label: "All boards", onClick: onBack },
+              });
+            })
+          }
           onRemoved={(before) =>
             toast("Deleted the comment", {
               id: COMMENT_NOTICE,

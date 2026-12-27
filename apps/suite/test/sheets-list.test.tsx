@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -250,6 +251,11 @@ it("copies and downloads from the list without leaving it", async () => {
   await vi.waitFor(() =>
     expect(notes.error).toHaveBeenCalledWith("Couldn't copy “Budget”. Try again."),
   );
+  const { PrivateContainerError } = await import("../src/lib/private-container-error");
+  const access = new PrivateContainerError("Sheets");
+  state.copy.mockRejectedValueOnce(access);
+  await choose("Make a copy");
+  await vi.waitFor(() => expect(notes.error).toHaveBeenCalledWith(access.message));
 });
 
 it("shows the list at once when coming back to it, without what was deleted meanwhile", async () => {
@@ -306,4 +312,29 @@ it("starts from a template, once, and says so when it can't", async () => {
     session,
     expect.objectContaining({ id: "sheets-budget" }),
   );
+});
+
+it("retires a cached list and its titles when reading is refused", async () => {
+  const screenA = render(<SheetsList />);
+  await screen.findByRole("table");
+  screenA.unmount();
+  const account = `${state.webId} undefined`;
+  expect(shownList.title(row.container, account)).toBe(row.title);
+  expect(shownList.title(row.container, "other")).toBeUndefined();
+  state.list.mockRejectedValueOnce(new SheetStorageError(403, null));
+  render(<SheetsList />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("You don't have access");
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(shownList.get(account)).toBeUndefined();
+  expect(state.list).toHaveBeenCalledTimes(2);
+});
+
+it("leaves the previous account's rows behind during a switch", async () => {
+  const ui = render(<SheetsList />);
+  await screen.findByRole("table");
+  state.webId = "https://other.example/profile#me";
+  state.list.mockImplementationOnce(() => new Promise(() => {}));
+  ui.rerender(<SheetsList />);
+  expect(screen.queryByRole("table")).toBeNull();
 });

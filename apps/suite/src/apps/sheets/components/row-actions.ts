@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { toast } from "@jeswr/suite-ui";
+import { PrivateContainerError } from "@/lib/private-container-error";
 import type { OpenedWorkbook, WorkbookService } from "../lib/contract";
 import { lacksFilled } from "../lib/data/spills";
 import { downloadAsExcel } from "../lib/download";
@@ -62,8 +64,12 @@ export async function copyRow(
     const copy = await service.copy(container, name);
     toast.success(`Made “${name}”`, { action: { label: "Open", onClick: () => show(copy) } });
     return copy;
-  } catch {
-    toast.error(`Couldn't copy “${title}”. Try again.`);
+  } catch (error) {
+    toast.error(
+      error instanceof PrivateContainerError
+        ? error.message
+        : `Couldn't copy “${title}”. Try again.`,
+    );
     return undefined;
   } finally {
     toast.dismiss(note);

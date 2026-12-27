@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { Button } from "@jeswr/suite-ui";
@@ -44,8 +45,13 @@ export function OpenedBoardList({
             </div>
             {/* The changes are only in this browser, and the list is how they are found again. */}
             {!unsent.has(url) && (
-              <Button variant="ghost" size="sm" onClick={() => onForget(url)}>
-                Remove<span className="sr-only"> {title} from this list</span>
+              <Button
+                aria-label={`Remove ${title} from this list`}
+                variant="ghost"
+                size="sm"
+                onClick={() => onForget(url)}
+              >
+                Remove
               </Button>
             )}
           </li>

@@ -40,10 +40,10 @@ import { usePodSessionState } from "../../../lib/session/pod-session";
 import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { hrefFor } from "../lib/files/urls";
-import { startInFolder } from "../state/document-destination";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
+import { startInFolder } from "../state/start-document";
 import { useDriveActions, useDriveUi } from "../state/ui";
 import { SmallAppIcon } from "./item-icon";
 
@@ -71,12 +71,14 @@ const NEW_DOCUMENTS = [
   { app: "slides", label: "Presentation" },
 ] as const;
 
-/** Mounted afresh each time the menu opens. Reloading Docs keeps the chosen draft. */
-function NewDocument({ folder }: { folder: string | undefined }) {
+/** The menu content mounts anew each time it opens, so a second document
+ * starts a separate draft. Only its opaque identity appears in the address. */
+function NewDocumentItem() {
+  const { currentFolder } = useDriveUi();
   const { session } = useDrive();
-  const [id] = useState(() => crypto.randomUUID());
-  const start = (sameTab: boolean) => {
-    if (folder && !startInFolder(session, id, folder, sameTab))
+  const [draft] = useState(() => crypto.randomUUID());
+  const choose = (sameTab: boolean) => {
+    if (currentFolder && !startInFolder(session, draft, currentFolder, sameTab))
       toast.error(
         "Couldn't remember this folder. After saving in Docs, add the document from Drive.",
       );
@@ -84,11 +86,12 @@ function NewDocument({ folder }: { folder: string | undefined }) {
   return (
     <DropdownMenuItem asChild>
       <Link
-        href={folder ? `/docs/new?draft=${id}` : "/docs/new"}
-        onClick={(event) => start(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
+        href={currentFolder ? `/docs/new?draft=${draft}` : "/docs/new"}
+        onClick={(event) => choose(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
         onAuxClick={(event) => {
-          if (event.button === 1) start(false);
+          if (event.button === 1) choose(false);
         }}
+        onContextMenu={() => choose(false)}
       >
         <SmallAppIcon app="docs" size={20} /> Document
       </Link>
@@ -143,7 +146,7 @@ export function NewMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Docs saves a document once something is written, and puts it in this folder then. */}
-        <NewDocument folder={ui.currentFolder} />
+        <NewDocumentItem />
         {NEW_DOCUMENTS.map(({ app, label }) => (
           <DropdownMenuItem
             key={app}

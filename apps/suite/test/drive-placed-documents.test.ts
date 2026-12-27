@@ -132,6 +132,68 @@ describe("a document in a folder", () => {
     expect(shortcutName(third.url)).toBe("Spreadsheet");
   });
 
+  it("recognises another tab's completed shortcut when two saves arrive together", async () => {
+    const { client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const [a, b] = await Promise.all([
+      placeDocument(client, location, { url: BRIEF }),
+      placeDocument(client, location, { url: BRIEF }),
+    ]);
+    expect(a.url).toBe(b.url);
+    expect([a.already, b.already].sort()).toEqual([false, true]);
+    expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+  });
+
+  it("accepts an entry that another device made in the same folder", async () => {
+    const { client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const write = client.write.bind(client);
+    vi.spyOn(client, "write").mockImplementationOnce(async (url, ...args) => {
+      await write(url, ...args);
+      throw new DriveError("conflict", 412, url);
+    });
+    const result = await placeDocument(client, location, { url: BRIEF });
+    expect(result.already).toBe(true);
+    expect(await readShortcut(client, result.url)).toBe(BRIEF);
+    expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+  });
+
+  it("checks an earlier shortcut before retrying a folder entry after a lost reply", async () => {
+    const { session, client } = await story();
+    const location = await createFolder(client, DRIVE, "Plans");
+    const made = await placeDocument(client, location, { url: BRIEF });
+    const send: typeof fetch = async (input, init) => {
+      if (
+        (input instanceof Request ? input.url : String(input)) === made.url &&
+        (init?.method ?? "GET") === "GET"
+      )
+        return new Response(null, { status: 503 });
+      return session.fetch(input, init);
+    };
+    try {
+      expect(await placeNewDocument({ ...session, fetch: send }, encodeRef(location), BRIEF)).toBe(
+        "retry",
+      );
+      expect(await placeNewDocument(session, encodeRef(location), BRIEF)).toBe("added");
+      expect((await client.list(location)).filter(({ url }) => isShortcut(url))).toHaveLength(1);
+    } finally {
+      toast.error.mockClear();
+    }
+  });
+
+  it("leaves an interrupted folder entry for the same account to finish", async () => {
+    const { session } = await story();
+    const send = vi.fn(session.fetch);
+    expect(
+      await placeNewDocument(
+        { ...session, fetch: send, active: () => false },
+        encodeRef(DRIVE),
+        BRIEF,
+      ),
+    ).toBe("retry");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("is only ever one of the person's own documents", async () => {
     const { client, pod } = await story();
     for (const url of [at("settings/prefs.ttl"), "https://other.example/docs/a.ttl", at("docs/")])
@@ -356,12 +418,23 @@ describe("what Drive's menu does to a document", () => {
   it("offers the two people with folder access the new document, once, sharing nothing itself", async () => {
     const { session } = await story();
     const folder = at("drive/Harbour%20Map/");
-    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    const send = vi.fn(session.fetch);
+    const account = { ...session, fetch: send };
+    expect(await placeNewDocument(account, encodeRef(folder), BRIEF, "Harbour map brief")).toBe(
+      "added",
+    );
+    // The offer is read afterwards, so it never holds up the placement.
+    await vi.waitFor(() => expect(currentPlacement(session)).toBeDefined());
     const offer = currentPlacement(session);
     expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour map brief" }] });
     expect(offer?.audience?.people).toHaveLength(2);
     expect(offer?.retry).toBeUndefined();
     if (offer) closePlacement(offer);
+    const writes = send.mock.calls.filter(
+      ([, init]) => !["HEAD", "GET", "OPTIONS"].includes(init?.method ?? "GET"),
+    );
+    expect(writes).toHaveLength(1);
+    expect(String(writes[0]?.[0])).toMatch(/drive\/Harbour%20Map\/[^/]+\.shortcut\.ttl$/);
     // Reopening or retrying the same link does not ask twice.
     await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
     expect(currentPlacement(session)).toBeUndefined();

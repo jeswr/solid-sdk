@@ -140,6 +140,32 @@ it("goes on asking before the only copy of a picture is lost, until it is taken 
   await vi.waitFor(() => expect(holdsThePage()).toBe(false));
 });
 
+it("keeps a refused picture here until the writer chooses to try again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const [picture] = (await insertPictures(editor, runtime, png())) as [UndescribedPicture];
+    await vi.advanceTimersByTimeAsync(0);
+    expect(holdsThePage()).toBe(true);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("You don't have access");
+    expect(alert.textContent).toContain("Keep this page open");
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(400000);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(pictureUpload(picture.src)?.failed).toBe(true);
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(holdsThePage()).toBe(false);
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("sends a picture again by itself, without announcing each try", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -238,6 +264,47 @@ async function question(count = 1) {
   });
 }
 const asked = () => screen.queryByRole("dialog", { name: "Describe the picture" });
+
+it("offers a direct Tab from writing to the description and returns there after saving", async () => {
+  await question(2);
+  await act(async () => editor.view.focus());
+  const { from } = editor.state.selection;
+  expect(screen.getByRole("status").textContent).toContain("Tab");
+  expect(fireEvent.keyDown(editor.view.dom, { key: "Tab", keyCode: 9 })).toBe(false);
+  const describe = () => screen.getByLabelText(/Describe this picture/);
+  expect(document.activeElement).toBe(describe());
+  expect(screen.getByRole("status").textContent).toContain("Press Enter to save");
+  expect(screen.getByRole("status").textContent).not.toContain("keep typing to skip");
+  fireEvent.change(describe(), { target: { value: "A bright day" } });
+  fireEvent.submit(describe().closest("form") as HTMLFormElement);
+  expect(asked()?.textContent).toContain("Picture 2 of 2");
+  expect(document.activeElement).toBe(describe());
+  fireEvent.change(describe(), { target: { value: "Dark clouds" } });
+  fireEvent.submit(describe().closest("form") as HTMLFormElement);
+  expect(asked()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  expect(editor.state.selection.from).toBe(from);
+  expect(
+    editor
+      .getJSON()
+      .content?.filter((node) => node.type === "image")
+      .map((node) => node.attrs?.alt),
+  ).toEqual(["A bright day", "Dark clouds"]);
+});
+
+it("returns from a description on Escape and leaves Shift Tab alone", async () => {
+  await question();
+  await act(async () => editor.view.focus());
+  fireEvent.keyDown(editor.view.dom, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(editor.view.dom);
+  fireEvent.keyDown(editor.view.dom, { key: "Tab" });
+  const input = screen.getByLabelText(/Describe this picture/);
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(asked()).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  expect(altOf()).toBeNull();
+});
 
 it("takes a description without moving the cursor", async () => {
   await question();

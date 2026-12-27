@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, Checkbox, EmptyState, ErrorState, Label, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -16,15 +17,17 @@ import {
   isOwnForm,
   type OpenedForm,
   openForm,
+  openPicture,
   sendAnswer,
   sendFiles,
 } from "../lib/data/fill";
 import { openForms } from "../lib/data/open-store";
 import { dropDraft, keepDraft, loadDraft } from "../lib/device-draft";
 import type { ChosenFiles } from "../lib/files";
-import { answersFolder, formDocument, formParam } from "../lib/form-url";
+import { answersFolder, formDocument, formParam, picturesFolder } from "../lib/form-url";
 import { type FormModel, type FormValues, hasClosed } from "../lib/questions";
 import { type Score, score } from "../lib/quiz";
+import { signalAnswers } from "../lib/seen";
 import { AnswerForm } from "./answer-form";
 import { Marks } from "./marks";
 
@@ -148,7 +151,7 @@ function Refused({
               </p>
               <OpenSharedLink
                 grant={grant}
-                addresses={[document, answersFolder(shape)]}
+                addresses={[document, answersFolder(shape), picturesFolder(shape)]}
                 kind="form"
                 onGranted={granted}
               />
@@ -249,6 +252,16 @@ function Answering({
   const [marks, setMarks] = useState<Score>();
   /** Files wait here until they are sent. `arrived` says where each one went. */
   const [chosen] = useState<ChosenFiles>(() => new Map());
+  /** Going back a page shows the pictures again without asking for them again. */
+  const [pictures] = useState(() => new Map<string, Promise<Blob>>());
+  const picture = (name: string) => {
+    const known = pictures.get(name);
+    if (known) return known;
+    const asked = openPicture(model, name, { route, session });
+    pictures.set(name, asked);
+    asked.catch(() => pictures.delete(name));
+    return asked;
+  };
   const [arrived] = useState(() => new Map<string, string>());
   const [copyFailed, setCopyFailed] = useState<{ values: FormValues; form: FormModel }>();
   /** State arrives a render later than a second press; this does not. */
@@ -310,6 +323,7 @@ function Answering({
       arrived.clear();
       if (model.quiz?.shown) setMarks(score(model, stored));
       setStatus("sent");
+      if (route === "own") signalAnswers();
       if (copying) await keepCopy(stored, form);
     } catch (error) {
       setStatus("writing");
@@ -396,9 +410,11 @@ function Answering({
         <AnswerForm
           // A new answer starts with nothing marked as wrong.
           key={draft.id}
+          answerId={draft.id}
           form={model}
           inputs={draft.inputs}
           chosen={chosen}
+          picture={picture}
           change={(inputs) => {
             const next = { ...draft, inputs };
             setDraft(next);
