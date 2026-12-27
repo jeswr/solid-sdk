@@ -237,6 +237,29 @@ describe("an import into a busy pod", () => {
     expect(stored).toHaveLength(0);
   });
 
+  it("preserves a lost PUT reply without a private destination verifier", async () => {
+    const pod = createMemoryPod();
+    const disconnected = new Error("disconnected after saving");
+    const { options, stored } = session(pod, async (request, send) => {
+      if (!request.startsWith("PUT ")) return;
+      await send();
+      throw disconnected;
+    });
+    const confirmPrivateWrite = vi.fn(async () => false);
+    const writer = createFetchPodWriter({
+      ...options,
+      verifyPrivateDestination: undefined,
+      confirmPrivateWrite,
+    });
+    const body = Uint8Array.of(1, 2, 3);
+    await expect(
+      writer.writeBinary?.({ slug: "a.bin", contentType: "application/octet-stream", body }),
+    ).rejects.toBe(disconnected);
+    expect(confirmPrivateWrite).not.toHaveBeenCalled();
+    expect(stored).toEqual([writer.resolve("a.bin")]);
+    expect(pod.bytes(writer.resolve("a.bin"))).toEqual(body);
+  });
+
   it.each([
     "gateway",
     "disconnect",

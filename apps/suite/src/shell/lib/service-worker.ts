@@ -283,7 +283,7 @@ export function installServiceWorker(
         finish(null);
       };
       const late = setTimeout(stop, 30_000);
-      function finish(data: unknown) {
+      const finish = (data: unknown) => {
         clearTimeout(late);
         signal.removeEventListener("abort", stop);
         pendingMedia.delete(stop);
@@ -291,7 +291,7 @@ export function installServiceWorker(
         if (!pending.size) mediaRequests.delete(clientId);
         port1.close();
         resolve(data);
-      }
+      };
       pendingMedia.add(stop);
       pending.add(stop);
       signal.addEventListener("abort", stop, { once: true });
