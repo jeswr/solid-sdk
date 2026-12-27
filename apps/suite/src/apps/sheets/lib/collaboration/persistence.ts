@@ -23,7 +23,7 @@ import { THERE_FOR_MS, watchAttention } from "../attention";
 import type { Snapshot } from "../contract";
 import { SheetStorageError } from "../model/storage";
 import { holdCopy, whenCopyClosed } from "./copy-guard";
-import { showUnsentEdits } from "./device-copies";
+import { earlierCopy, showUnsentEdits } from "./device-copies";
 import { decodeCell } from "./formulas";
 import { type MergedSnapshot, mergeSnapshots } from "./merge";
 import { workbookInstances, workbookMirrorName } from "./mirror-name";
@@ -39,6 +39,7 @@ import {
   sheetStates,
   snapshotAxes,
 } from "./model";
+import { differingRows, recoverySheet } from "./recovery";
 
 export { workbookMirrorName };
 
@@ -136,16 +137,44 @@ export class WorkbookCollaboration {
   private mirror: IndexeddbPersistence | undefined;
   private instanceId: string | undefined;
   private openedSheets = new Set<string>();
+  private recordedSheets = new Set<string>();
+
+  /** A checkpoint also records tabs deliberately removed from the sheet order. */
+  savedLayout(snapshot: Snapshot) {
+    if (snapshot.id !== this.instanceId) return;
+    const checkpoint = snapshot.collaboration as { sheets?: object } | undefined;
+    this.recordedSheets = new Set([
+      ...(snapshot as unknown as IWorkbookData).sheetOrder,
+      ...Object.keys(checkpoint?.sheets ?? {}),
+    ]);
+  }
+
+  private missingTabs(doc: Y.Doc) {
+    return new Set([...sheetStates(doc).keys()].filter((id) => !this.recordedSheets.has(id)));
+  }
   /** A view-only layout for sheets found only on this device. Never published to the owner. */
   recoveredSnapshot?: Snapshot;
+  earlierCopy?: Awaited<ReturnType<typeof earlierCopy>>;
+  private device?: { id: string; state: Uint8Array; layout: Snapshot };
+
+  private differences() {
+    return this.device && differingRows(this.device.state, this.doc, this.device.layout);
+  }
+
+  snapshotForCopy(snapshot: Snapshot) {
+    const rows = this.differences();
+    return this.device && rows?.length ? recoverySheet(this.device.id, rows, snapshot) : snapshot;
+  }
 
   /** The part of this instance that a copy can acknowledge, before its upload starts. */
   copiedEdits() {
     const changes = this.changes;
+    const rowsOnDevice = this.differences();
+    const recoveryId = this.device?.id;
     const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
     return {
       id: this.instanceId,
-      state: Y.encodeStateAsUpdate(this.doc),
+      state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
       included: (snapshot?: Snapshot) => {
         if (
           this.changes !== changes ||
@@ -155,6 +184,16 @@ export class WorkbookCollaboration {
         )
           return false;
         const copy = snapshot as unknown as IWorkbookData | undefined;
+        if (recoveryId && rowsOnDevice?.length) {
+          if (!copy?.sheetOrder.includes(recoveryId)) return false;
+          const saved = copy.sheets[recoveryId]?.cellData;
+          if (
+            !rowsOnDevice.every((row, i) =>
+              row.every((v, j) => sameCell(saved?.[i + 1]?.[j], { v, t: 1 })),
+            )
+          )
+            return false;
+        }
         for (const [id, state] of sheetStates(this.doc)) {
           // A direct acknowledgement without a separate workbook can only
           // refer to the layout that was actually opened.
@@ -539,10 +578,18 @@ export class WorkbookCollaboration {
     this.requireOpen();
     if (typeof snapshot.id === "string") this.instanceId = snapshot.id;
     this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
+    this.savedLayout(snapshot);
     // Sign-out can happen before the initial read or Web Lock resolves. Register
     // now so it can stop the open and wait for any local transactions to settle.
     if (this.webId) this.closed = registerOpenCopy(this.webId, () => this.destroy());
-    this.opening = this.load(snapshot);
+    this.opening = this.load(snapshot).then(async () => {
+      if (this.webId && this.instance && this.instanceId)
+        this.earlierCopy = await earlierCopy(
+          this.webId,
+          this.instance.workbook,
+          this.instanceId,
+        ).catch(() => undefined);
+    });
     try {
       await this.opening;
       this.requireOpen();
@@ -699,27 +746,31 @@ export class WorkbookCollaboration {
 
   /** Someone who could edit this workbook before may have edits here that it now refuses. */
   private async showUnsent(snapshot: Snapshot, confirmed?: Uint8Array) {
-    if (!this.webId || !this.instance?.foreign || typeof snapshot.id !== "string") return;
-    const logged = new Set(sheetStates(this.doc).keys());
-    this.unsent = await showUnsentEdits(
+    if (!this.webId || !this.instance || typeof snapshot.id !== "string") return;
+    const local = await showUnsentEdits(
       this.webId,
       this.instance.workbook,
       snapshot.id,
-      this.doc,
+      // An owner's view-only read must show the pod log. Keep their pending
+      // cells separate for the explicit copy, even when access has changed.
+      this.instance.foreign ? this.doc : undefined,
       // As if read from the log, so nothing tries to send them.
       this.provider,
       this.skippedUpdates ? undefined : confirmed,
+      (copy) => this.missingTabs(copy),
     );
-    if (!this.unsent || !confirmed || this.skippedUpdates) return;
-    // Only a local addition can supply a missing tab. A sheet already in the
-    // owner's log may have been deliberately removed from the workbook.
+    if (!local) return;
+    this.unsent = true;
+    this.device = { id: crypto.randomUUID(), state: local.state, layout: snapshot };
+    if (!local.missing?.size) return;
+    // Only offer tabs present on this device and absent from the saved layout.
     const book = snapshot as unknown as IWorkbookData;
     const sheets = { ...book.sheets };
     const sheetOrder = [...book.sheetOrder];
     const names = new Set(Object.values(sheets).map((sheet) => sheet.name?.toLowerCase()));
     let number = 1;
     for (const [id, state] of sheetStates(this.doc)) {
-      if (logged.has(id) || id in sheets) continue;
+      if (!local.missing.has(id) || id in sheets) continue;
       const { rowIds, colIds } = axes(state);
       let name = `Recovered sheet ${number++}`;
       while (names.has(name.toLowerCase())) name = `Recovered sheet ${number++}`;
@@ -732,9 +783,9 @@ export class WorkbookCollaboration {
 
   private async openMirror(snapshot: Snapshot) {
     this.requireOpen();
-    const changes = this.changes;
+    let changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
-    // Public/shared viewers never consume the owner's pending local updates.
+    // A viewer can only see this account's local edits.
     if (this.readOnly) return this.showUnsent(snapshot, Y.encodeStateAsUpdate(this.doc));
     if (!this.webId) return;
     if (typeof indexedDB === "undefined") {
@@ -765,6 +816,24 @@ export class WorkbookCollaboration {
       this.requireOpen();
       await prepareLocalMirror(namespace, name, workbookInstances(this.webId, workbook));
       this.requireOpen();
+      // A shared pod may only reveal the loss of Write on the first append.
+      // Attaching the owner's log would already write its winning cells into
+      // the local mirror. Keep that mirror separate until the retry succeeds.
+      if (this.instance?.foreign) {
+        const pending = await showUnsentEdits(
+          this.webId,
+          workbook,
+          instanceId,
+          this.doc,
+          this.provider,
+        );
+        if (pending && this.changes !== changes) {
+          changes = this.changes;
+          await this.persistFullState();
+          await this.assertCurrent();
+        }
+        this.requireOpen();
+      }
       const opened = await openLocalMirrorWithState(name, this.doc);
       confirmed = opened.state;
       this.mirror = opened.mirror;
@@ -780,7 +849,8 @@ export class WorkbookCollaboration {
     // but not necessarily part of the log we read.
     const pending =
       this.changes !== changes ||
-      (await hasUnconfirmedLocalState(this.mirror, async () => confirmed, confirmed));
+      (!this.missingTabs(this.doc).size &&
+        (await hasUnconfirmedLocalState(this.mirror, async () => confirmed, confirmed)));
     this.requireOpen();
     if (pending) {
       // The mirror may include edits whose earlier append failed before teardown.
@@ -791,6 +861,8 @@ export class WorkbookCollaboration {
 
   /** Note on this device what the pod is known to have. */
   private async mark(mirror: IndexeddbPersistence, state: Uint8Array, changes: number) {
+    // Sign-out must retain the cells until the layout has a place for them.
+    if (this.missingTabs(this.doc).size) return;
     await mirror.set("confirmed", Uint8Array.from(state).buffer);
     this.mirrored = changes;
   }

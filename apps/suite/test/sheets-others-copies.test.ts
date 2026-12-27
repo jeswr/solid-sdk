@@ -4,10 +4,11 @@ import { createRequire } from "node:module";
 import { openLocalMirror, prepareLocalMirror } from "@jeswr/y-solid/local";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { Doc, encodeStateAsUpdate } from "yjs";
+import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import {
   clearCopiedEdits,
   clearSentCopy,
+  earlierCopy,
   forgetOthersWorkbooks,
   showUnsentEdits,
 } from "../src/apps/sheets/lib/collaboration/device-copies";
@@ -15,6 +16,7 @@ import {
   axes,
   cells,
   LOCAL_ORIGIN,
+  SEED_ORIGIN,
   seedSheets,
   sheetStates,
 } from "../src/apps/sheets/lib/collaboration/model";
@@ -22,6 +24,7 @@ import {
   type WorkbookCollaboration,
   workbookMirrorName,
 } from "../src/apps/sheets/lib/collaboration/persistence";
+import { deviceRows, recoverySheet } from "../src/apps/sheets/lib/collaboration/recovery";
 import type {
   MountEngine,
   SheetEngine,
@@ -186,6 +189,22 @@ it("says nothing about edits that all arrived, or that another account made", as
       undefined,
     ),
   ).toBe(false);
+});
+
+it("sends a pending cell once when shared editing resumes on the same workbook", async () => {
+  const here = await shared();
+  await strand(here);
+  here.access.writes = true;
+  here.writes.length = 0;
+  const { service, opened } = await here.visit();
+  const editor = await here.collaborate(service, opened.snapshot);
+  expect(shown(editor)).toContain("Bob's last words");
+  await editor.destroy();
+  expect(here.writes.filter((write) => write.startsWith("PUT collab/"))).toHaveLength(1);
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  expect(viewer.unsent).toBe(false);
+  expect(shown(viewer)).toContain("Bob's last words");
+  await viewer.destroy();
 });
 
 it("treats a copy it can't read as having no edits to show", async () => {
@@ -427,6 +446,266 @@ it("shows the local sheet beside the saved sheets after write access ends", asyn
   }
 });
 
+it.each([
+  true,
+  false,
+])("opens late cell text separately after a restore and sign-out with write access %s", async (writeAccess) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const old = await here.collaborate(service, opened.snapshot);
+  await old.flush();
+  await here.alice.pod.fetch(here.layout, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...opened.snapshot, id: crypto.randomUUID() }),
+  });
+  write(old, "The words from my old tab");
+  await old.destroy().catch(() => {});
+  expect(old.isRetired).toBe(true);
+  expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
+  here.access.writes = writeAccess;
+  const editor = await openEditor(here);
+  try {
+    const current = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    expect(JSON.stringify((await grid(0)).snapshot())).not.toContain("The words from my old tab");
+    expect(current.unsent).toBe(false);
+    const writes = here.writes.slice();
+    const earlier = labelled("View earlier copy");
+    expect(earlier).toBeTruthy();
+    await click(earlier as HTMLButtonElement);
+    const text = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Earlier cells"]',
+    );
+    expect(text?.value).toContain("Sheet 1");
+    expect(text?.value).toContain("A2");
+    expect(text?.value).toContain("The words from my old tab");
+    expect(text?.readOnly).toBe(true);
+    expect(here.writes).toEqual(writes);
+    expect(JSON.stringify(sheetStates(current.doc).toJSON())).not.toContain(
+      "The words from my old tab",
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+  } finally {
+    await editor.unmount();
+  }
+  expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
+});
+
+it("shows a previous instance's pending edits when the next visit is view only", async () => {
+  const here = await shared();
+  await strand(here);
+  await here.alice.pod.fetch(here.layout, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...here.book.snapshot, id: crypto.randomUUID() }),
+  });
+  const { service, opened } = await here.visit();
+  const current = await here.collaborate(service, opened.snapshot, true);
+  try {
+    expect(current.earlierCopy?.text).toContain("Bob's last words");
+    expect(current.unsent).toBe(false);
+  } finally {
+    await current.destroy();
+  }
+});
+
+it("reads only this account's earlier copies of this workbook without database enumeration", async () => {
+  const here = await shared();
+  const folder = here.book.container;
+  const namespace = workbookMirrorName(BOB.webId, folder);
+  const name = (webId: string, book: string) => `${workbookMirrorName(webId, book, "old")}:retired`;
+  const copies = [
+    [name(BOB.webId, folder), "Earlier values"],
+    [name("someone else", folder), "Another account"],
+    [name(BOB.webId, `${folder}other/`), "Another book"],
+    [`${namespace}:retired`, "Another copy"],
+  ] as const;
+  for (const [key, value] of copies) {
+    const doc = new Doc();
+    const mirror = await openLocalMirror(key, doc);
+    seedSheets(doc, snapshot(value));
+    await mirror.destroy();
+    doc.destroy();
+  }
+  const factory = indexedDB;
+  vi.stubGlobal("indexedDB", { open: factory.open.bind(factory) });
+  const doc = new Doc();
+  const registry = await openLocalMirror(namespace, doc);
+  try {
+    expect(await earlierCopy(BOB.webId, folder, "now")).toBeUndefined();
+    await registry.set("retiredMirrors", "{}");
+    // The registry stores arrays directly in IndexedDB.
+    (await registry._db)
+      .transaction("custom", "readwrite")
+      .objectStore("custom")
+      .put([], "retainedMirrors");
+    expect(await earlierCopy(BOB.webId, folder, "now")).toBeUndefined();
+    await registry.set(
+      "retiredMirrors",
+      JSON.stringify([...copies.map(([key]) => key), 5, "elsewhere"]),
+    );
+    const found = await earlierCopy(BOB.webId, folder, "now");
+    expect(found?.text).toContain("Earlier values");
+    expect(found?.text).toContain("Another copy");
+    expect(found?.text).not.toContain("Another account");
+    expect(found?.text).not.toContain("Another book");
+  } finally {
+    await registry.destroy();
+    doc.destroy();
+  }
+});
+
+it("reads a late delta with its earlier base even if the old tab confirmed its upload", async () => {
+  const folder = "https://pod.example/sheets/example/";
+  const registry = workbookMirrorName(BOB.webId, folder);
+  const name = (id: string) => workbookMirrorName(BOB.webId, folder, id);
+  await prepareLocalMirror(registry, name("earlier"));
+  const doc = new Doc();
+  const mirror = await openLocalMirror(name("earlier"), doc);
+  try {
+    seedSheets(doc, snapshot());
+    await mirror.set("confirmed", Uint8Array.from(encodeStateAsUpdate(doc)).buffer);
+    expect(await earlierCopy(BOB.webId, folder, "current")).toBeUndefined();
+    await prepareLocalMirror(registry, name("current"));
+    expect(await earlierCopy(BOB.webId, folder, "current")).toBeUndefined();
+    write({ doc } as WorkbookCollaboration, "A late change");
+    await mirror.set("confirmed", Uint8Array.from(encodeStateAsUpdate(doc)).buffer);
+    const copy = await earlierCopy(BOB.webId, folder, "current");
+    expect(copy?.text).toContain("A2\nA late change");
+  } finally {
+    await mirror.destroy();
+    doc.destroy();
+  }
+});
+
+it("opens the current workbook even when its earlier copy list is unreadable", async () => {
+  const here = await shared();
+  const folder = here.book.container;
+  const doc = new Doc();
+  const registry = await openLocalMirror(workbookMirrorName(BOB.webId, folder), doc);
+  await registry.set("retiredMirrors", "[");
+  await registry.destroy();
+  doc.destroy();
+  vi.stubGlobal("indexedDB", { open: indexedDB.open.bind(indexedDB) });
+  const { service, opened } = await here.visit();
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  expect(viewer.earlierCopy).toBeUndefined();
+  await viewer.destroy();
+});
+
+it("keeps an owner's private import separate from the log until a personal copy is saved", async () => {
+  const h = await harness();
+  const book = await h.service.create({ title: "Data", snapshot: snapshot() });
+  const open = async (viewer: boolean) =>
+    (await h.service.collaborate?.(book.container, book.snapshot, viewer)) as WorkbookCollaboration;
+  const writer = await open(false);
+  h.setHook(({ url, method }) =>
+    method === "PUT" && url.includes("/collab/") ? new Response(null, { status: 403 }) : undefined,
+  );
+  writer.doc.transact(() => seedSheets(writer.doc, snapshot(undefined, true)), SEED_ORIGIN);
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  await writer.destroy().catch(() => {});
+  const viewer = await open(true);
+  expect(viewer.unsent).toBe(true);
+  expect(viewer.recoveredSnapshot).toBeUndefined();
+  expect(sheetStates(viewer.doc).has("other")).toBe(false);
+  const copying = h.service.create({
+    title: "Kept",
+    snapshot: viewer.snapshotForCopy(book.snapshot),
+    copy: true,
+  });
+  expect(await h.service.dropUnsent?.(book.container, copying)).toBe(true);
+  const kept = await h.service.open((await copying).container);
+  expect(JSON.stringify(kept.snapshot)).toContain("value");
+  const after = await open(true);
+  expect(after.unsent).toBe(false);
+  await after.destroy();
+});
+
+it("shows the readable copies when an earlier store has an unfamiliar format", async () => {
+  const folder = "https://pod.example/sheets/records/";
+  const earlier = (id: string) => `${workbookMirrorName(BOB.webId, folder, id)}:retired`;
+  await new Promise<void>((resolve) => {
+    const request = indexedDB.open(earlier("first"));
+    request.onsuccess = () => {
+      request.result.close();
+      resolve();
+    };
+  });
+  const local = new Doc();
+  const mirror = await openLocalMirror(earlier("second"), local);
+  seedSheets(local, snapshot("Readable"));
+  await mirror.destroy();
+  local.destroy();
+  expect((await earlierCopy(BOB.webId, folder, "now"))?.text).toContain("Readable");
+  expect(await names()).toContain(earlier("first"));
+});
+
+it.each([
+  false,
+  true,
+])("offers an imported tab until its layout is saved, including across sign-out (%s)", async (signOut) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const imported = snapshot(undefined, true);
+  writer.doc.transact(() => seedSheets(writer.doc, imported), SEED_ORIGIN);
+  await writer.flush();
+  here.access.writes = false;
+  await expect(service.save(opened.container, imported, opened.version)).rejects.toThrow();
+  await writer.destroy();
+  const sent = here.writes.slice();
+  if (signOut) expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
+  const editor = await openEditor(here);
+  try {
+    const options = mocks.mount.mock.calls[0]?.[1];
+    if (!options?.collaboration) throw new Error("Expected an open workbook");
+    expect(sheetStates(options.collaboration.doc).has("other")).toBe(true);
+    expect(options.snapshot.sheetOrder).toEqual(["data", "other"]);
+    expect(options.snapshot.sheets).toMatchObject({ other: { name: "Recovered sheet 1" } });
+    expect(labelled("Keep my changes as a copy")).toBeTruthy();
+    expect((await here.visit()).opened.snapshot.sheetOrder).toEqual(["data"]);
+    expect(here.writes).toEqual(sent);
+    const copy = service.create({ title: "Saved", snapshot: imported, copy: true });
+    expect(await mocks.service?.dropUnsent?.(opened.container, copy)).toBe(true);
+    expect((await service.open((await copy).container)).snapshot.sheetOrder).toEqual([
+      "data",
+      "other",
+    ]);
+  } finally {
+    await editor.unmount();
+  }
+  const next = await here.visit();
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  expect(viewer.unsent).toBe(false);
+  await viewer.destroy();
+});
+
+it.each([
+  false,
+  true,
+])("respects a saved layout including an intentional tab removal (%s)", async (removed) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const imported = snapshot(undefined, true);
+  writer.doc.transact(() => seedSheets(writer.doc, imported), SEED_ORIGIN);
+  const saved = {
+    ...(removed ? opened.snapshot : imported),
+    id: opened.snapshot.id as string,
+    collaboration: writer.checkpoint(),
+  };
+  await service.save(opened.container, saved, opened.version);
+  await writer.destroy();
+  expect((await settleCopies([BOB], { remove: false })).spreadsheets).toBe(0);
+  here.access.writes = false;
+  const next = await here.visit();
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  expect(viewer.unsent).toBe(false);
+  expect(viewer.recoveredSnapshot).toBeUndefined();
+  await viewer.destroy();
+});
+
 it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {
   const { here, imported } = await strandedSheet((book) => {
     const data = (book.sheets as Record<string, Snapshot>).data as Snapshot;
@@ -513,6 +792,123 @@ it("offers edits that were never sent as a copy when the spreadsheet reopens vie
   const viewer = await here.collaborate(again.service, again.opened.snapshot, true);
   expect(viewer.unsent).toBe(false);
   await viewer.destroy();
+});
+
+it.each([
+  "before opening",
+  "while viewing",
+  "before the first write is refused",
+])("keeps both cell values in a private copy when a concurrent edit wins %s", async (when) => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  await writer.flush();
+  here.access.writes = false;
+  // Concurrent Y.Map writes to the same key are ordered by client id.
+  writer.doc.clientID = 10;
+  write(writer, "My local words");
+  await writer.destroy().catch(() => {});
+  const update = async () => {
+    const owner = await here.collaborate(here.alice.service, here.book.snapshot);
+    owner.doc.clientID = 20;
+    write(owner, "The other version");
+    await owner.destroy();
+  };
+  if (when !== "while viewing") await update();
+  if (when === "before the first write is refused") here.access.says = false;
+  const writes = here.writes.slice();
+  const editor = await openEditor(here);
+  try {
+    const viewer = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    if (when === "while viewing") {
+      await update();
+      await viewer.sync();
+    }
+    expect(shown(viewer)).toContain("The other version");
+    const keep = labelled("Keep my changes as a copy") as HTMLButtonElement;
+    await act(() => vi.waitFor(() => expect(keep.disabled).toBe(false)));
+    const merged = (await grid(0)).snapshot();
+    const proof = viewer.copiedEdits();
+    if (when === "before opening") {
+      const download = await import("../src/apps/sheets/lib/download");
+      const excel = vi.spyOn(download, "downloadAsExcel").mockResolvedValue(undefined);
+      try {
+        await click(labelled("Download") as HTMLButtonElement);
+        expect(JSON.stringify(excel.mock.calls[0]?.[1])).toContain("My local words");
+      } finally {
+        excel.mockRestore();
+      }
+    }
+    await click(keep);
+    await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1)));
+    const copy = decodeURIComponent(String(mocks.push.mock.calls[0]?.[0]).slice("/sheets/".length));
+    const kept = await service.open(copy);
+    expect(JSON.stringify(kept.snapshot)).toContain("My local words");
+    expect(JSON.stringify(kept.snapshot)).toContain("The other version");
+    const [recovered] = kept.snapshot.sheetOrder as string[];
+    expect(kept.snapshot.sheets).toMatchObject({
+      [recovered as string]: {
+        name: "On this device",
+        cellData: { 1: { 0: { v: "Data" }, 1: { v: "A2" }, 2: { v: "My local words", t: 1 } } },
+      },
+    });
+    expect(proof.included(merged)).toBe(false);
+    expect(proof.included()).toBe(false);
+    const partial = structuredClone(kept.snapshot);
+    ((partial.sheets as Record<string, Snapshot>)[recovered as string] as Snapshot).cellData = {};
+    expect(proof.included(partial)).toBe(false);
+    expect(here.writes).toEqual(writes);
+  } finally {
+    await editor.unmount();
+  }
+  const after = await here.collaborate(service, opened.snapshot, true);
+  expect(after.unsent).toBe(false);
+  await after.destroy();
+});
+
+it("leaves space for the recovered words beside their address on a phone", () => {
+  const book = recoverySheet("local", [["Data", "A1", "Words kept here"]], snapshot());
+  const { local } = book.sheets as unknown as {
+    local: { columnData: { 0: { w: number }; 1: { w: number } } };
+  };
+  // Keep at least 150 px for the text after the row numbers and scrollbar.
+  expect(375 - 56 - local.columnData[0].w - local.columnData[1].w).toBeGreaterThanOrEqual(150);
+});
+
+it("keeps the original references and literal words when a row or column is removed", () => {
+  const local = new Doc();
+  const merged = new Doc();
+  try {
+    const book = snapshot("A,B,C\r\nD,E,F\r\n");
+    seedSheets(local, book);
+    const sheet = sheetStates(local).get("data");
+    if (!sheet) throw new Error("Missing device sheet");
+    const { rowIds, colIds } = axes(sheet);
+    const data = cells(sheet);
+    data.set(`${rowIds[0]}|${colIds[0]}`, { f: "=B2" });
+    data.set(`${rowIds[1]}|${colIds[1]}`, { p: { body: { dataStream: "My words\r\n" } } } as never);
+    data.set(`${rowIds[1]}|${colIds[2]}`, { s: "format only" });
+    data.set("gone|gone", { v: "Deleted before saving" });
+    data.set(`${rowIds[0]}|gone`, { v: "No longer here" });
+    applyUpdate(merged, encodeStateAsUpdate(local));
+    const current = sheetStates(merged).get("data");
+    if (!current) throw new Error("Missing merged sheet");
+    (current.get("rowIds") as import("yjs").Array<string>).delete(1);
+    (current.get("colIds") as import("yjs").Array<string>).delete(0);
+    const rows = deviceRows(local, merged, book);
+    expect(rows).toEqual([
+      ["Data", "A1", "=B2"],
+      ["Data", "A2", "D"],
+      ["Data", "B2", "My words"],
+    ]);
+    const result = recoverySheet("notes", rows, recoverySheet("earlier", rows, book));
+    expect(result.sheets).toMatchObject({
+      notes: { name: "On this device 2", cellData: { 1: { 2: { v: "=B2", t: 1 } } } },
+    });
+  } finally {
+    local.destroy();
+    merged.destroy();
+  }
 });
 
 it("turns view only, with nothing to keep, when the first write is refused", async () => {

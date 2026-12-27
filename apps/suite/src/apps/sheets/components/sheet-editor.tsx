@@ -20,8 +20,10 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
   EditableText,
   IconButton,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -224,7 +226,7 @@ function Grid({
   onFollow: (read: () => Snapshot) => void;
   onSaved: (listener: SnapshotSaved) => (() => void) | undefined;
   engineRef: { current: SheetEngine | null };
-  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => void;
+  onReady: (engine: SheetEngine | null, log?: WorkbookCollaboration) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
   /** False when the edit log can't be used: unsaved edits kept after losing access. */
@@ -421,7 +423,7 @@ function Grid({
         return;
       }
       engineRef.current = engine;
-      onReady(engine, collaboration?.presenceLog);
+      onReady(engine, collaboration);
       engine.setDark(dark.current);
       applyLock(engine, access.current, viewOnly.current && !access.current);
       const active = engine;
@@ -539,14 +541,12 @@ export function SheetEditor({ container }: { container: string }) {
   const [cellHistory, setCellHistory] =
     useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
-  const [presence, setPresence] = useState<WorkbookCollaboration["presenceLog"]>();
-  const onReady = useCallback(
-    (ready: SheetEngine | null, log?: WorkbookCollaboration["presenceLog"]) => {
-      setChartEngine(ready);
-      setPresence(log);
-    },
-    [],
-  );
+  const [collaboration, setCollaboration] = useState<WorkbookCollaboration>();
+  const presence = collaboration?.presenceLog;
+  const onReady = useCallback((ready: SheetEngine | null, log?: WorkbookCollaboration) => {
+    setChartEngine(ready);
+    setCollaboration(log);
+  }, []);
   const [answers, setAnswers] =
     useState<
       Pick<ComponentProps<typeof FormAnswersDialog>, "session" | "engine" | "initialFile">
@@ -626,6 +626,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (loadedTitle) setDocumentTitle(`${loadedTitle} · Sheets · Solid Suite`);
   }, [loadedTitle]);
   const account = service.webId;
+  const earlier = collaboration?.earlierCopy;
   const [prefs, updatePrefs] = useDrivePreferences(account ?? "");
   const canStar = !!account && !state.shared && state.workbook?.container === container;
   const starred = prefs.starred.includes(container);
@@ -784,10 +785,12 @@ export function SheetEditor({ container }: { container: string }) {
       );
       await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
+  const forCopy = (grid: Snapshot) => collaboration?.snapshotForCopy?.(grid) ?? grid;
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
-      await downloadAsExcel(title, engine.current.exportSnapshot?.() ?? engine.current.snapshot());
+      const grid = engine.current.exportSnapshot?.() ?? engine.current.snapshot();
+      await downloadAsExcel(title, forCopy(grid));
     });
   const importExcel = async (file: File) => {
     setBusy(true);
@@ -895,12 +898,12 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
-      const snapshot = current.snapshot();
+      const snapshot = forCopy(current.snapshot());
       const finish = leaving ? state.discardAfterCopy() : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =
-        leaving && state.shared && state.readOnly
+        leaving && (state.shared || unsent) && state.readOnly
           ? service.dropUnsent?.(container, copying).catch(() => false)
           : undefined;
       const copy = await copying;
@@ -1305,6 +1308,35 @@ export function SheetEditor({ container }: { container: string }) {
             </div>
           )}
         </SheetsAccessNotice>
+        {earlier &&
+          earlier.webId === account &&
+          earlier.webId === templateSession?.webId &&
+          earlier.workbook === container && (
+            <div className="sht-access-notice">
+              <p role="status">This device has edits from an earlier version.</p>
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline">
+                    View earlier copy
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Earlier copy on this device</DialogTitle>
+                    <DialogDescription>
+                      Select and copy any words you need. The current spreadsheet stays unchanged.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <Textarea
+                    aria-label="Earlier cells"
+                    className="max-h-[50dvh] min-h-40"
+                    readOnly
+                    value={earlier.text}
+                  />
+                </DialogContent>
+              </Dialog>
+            </div>
+          )}
         {state.workbook && (
           <SheetToolbar
             engine={chartEngine}

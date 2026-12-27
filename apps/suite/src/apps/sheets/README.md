@@ -239,8 +239,13 @@ When Write is withdrawn while editing, the grid locks and the unsaved edits stay
 download. The same is offered when the workbook is opened again later and this device still holds
 edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
 they are shown in the view-only grid, and this device drops them once they are in a copy.
-If an offline import added cells on a sheet missing from both the saved layout and the
-owner's log, it opens as “Recovered sheet 1”. The cell log lacks the original tab name.
+If another edit wins the same cell, the copy or Excel download starts with “On this device”. It lists the
+different local words, including formulae as text, by sheet and original cell address.
+The copy must contain those words as well as the current grid before cleanup can proceed.
+An import missing from the saved layout opens as “Recovered sheet 1”, even if its
+cells already reached the log. The log lacks the original tab name. Sign-out keeps
+those cells until a layout accounts for them. A saved checkpoint also records tabs
+that were deliberately removed, so those stay out of the grid.
 The saved copy must include the sheets and their cells before the local edits can be cleared.
 A workbook the account can no longer read at all shows an error,
 and its edits stay on the device until it can.
@@ -292,6 +297,7 @@ use the remembered demo session and persistent demo pod, and import `e2e/fixture
 Delete, in the list and in the File menu, moves the workbook's folder to Drive's Trash at once and
 offers Undo (`components/trash-actions.ts`). It waits for every edit to be saved first, because
 Undo brings back what is on the pod.
+Trash is Drive's private folder. Its contents go with it when emptied.
 
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
 on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
@@ -301,8 +307,10 @@ other snapshot-only features retain best-effort teardown saves; the contract has
 
 When another tab opens a replacement, the old mirror keeps the confirmed state needed
 to recover late cell edits. Those edits stay with the original workbook instance.
-Its recovery copy can open on its own, even if the old tab finished a save to the
-superseded log. Sign-out keeps the copy if an edit arrived before it could be archived.
+After reopening, “View earlier copy” lists the earlier cells by sheet number and
+address. Select and copy words from there, even with view-only access. This reads
+only this account's copies of this workbook. It leaves them on the device and never
+merges them into the restored workbook. Sign-out keeps edits made before archival too.
 
 `window.__sheetsEngine` exists only in builds with `NEXT_PUBLIC_DEV_FIXTURES=1` for browser
 round-trip tests. The list route never imports the Univer preset or its facade at runtime.
