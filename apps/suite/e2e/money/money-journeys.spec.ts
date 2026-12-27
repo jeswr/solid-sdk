@@ -403,9 +403,7 @@ test("how much of a budget is spent still shows in high contrast mode", async ({
   // Both used to be painted in the page's own colour.
   expect(colours[0]).not.toBe(colours[1]);
 });
-test("a dated target takes only what is ready, survives a reload and carries forward after Undo", async ({
-  page,
-}) => {
+async function holidayBudget(page: Page, pay: string) {
   await emptyMoney(page);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Add an account").click();
@@ -417,7 +415,7 @@ test("a dated target takes only what is ready, survives a reload and carries for
   await page.goto("/money/transactions");
   const add = await startAdding(page);
   await add.getByRole("radio", { name: "Received" }).check();
-  await add.getByLabel("Amount (GBP)", { exact: true }).fill("35");
+  await add.getByLabel("Amount (GBP)", { exact: true }).fill(pay);
   await add.getByRole("combobox", { name: "Received from" }).fill("Pay");
   await add.getByRole("button", { name: "Add transaction", exact: true }).click();
   await expect(add).toBeHidden();
@@ -431,6 +429,13 @@ test("a dated target takes only what is ready, survives a reload and carries for
   await saved(page);
   await page.goto("/money/budget");
   const amount = page.getByRole("textbox", { name: "Assigned to Holiday (GBP)" });
+  return { button, amount };
+}
+
+test("a dated target takes only what is ready, survives a reload and carries forward after Undo", async ({
+  page,
+}) => {
+  const { button, amount } = await holidayBudget(page, "35");
   await amount.fill("5");
   await amount.press("Enter");
   await expect(amount).toHaveValue("5.00");
@@ -460,6 +465,38 @@ test("a dated target takes only what is ready, survives a reload and carries for
   await saved(page);
   await button("Next month").click();
   await expect(page.getByText("£87.50 needed this month")).toBeVisible();
+  await noSidewaysScroll(page);
+});
+
+test("a deadline target only asks for the gap after moving money out of a surplus", async ({
+  page,
+}) => {
+  const { button, amount } = await holidayBudget(page, "250");
+  await amount.fill("200");
+  await amount.press("Enter");
+  await expect(amount).toHaveValue("200.00");
+  await saved(page);
+  await button("Next month").press("Enter");
+  await expect(amount).toHaveValue("0.00");
+  await amount.fill("-80");
+  await amount.press("Enter");
+  await expect(amount).toHaveValue("-80.00");
+  await saved(page);
+  await button("Set target for Holiday (GBP)").press("Enter");
+  const editor = page.getByRole("dialog", { name: "Target for Holiday", exact: true });
+  await editor.getByLabel("Target amount (GBP)", { exact: true }).fill("100");
+  await editor.getByRole("radio", { name: "By a date", exact: true }).press("Space");
+  await editor.getByLabel("Target date", { exact: true }).fill("2027-01-31");
+  await button("Save target").press("Enter");
+  await expect(editor).toBeHidden();
+  await expect(button("Edit target for Holiday (GBP)")).toHaveAccessibleDescription(
+    /Funded this month/,
+  );
+  await expect(page.getByRole("button", { name: /^Set aside / })).toHaveCount(0);
+  await amount.fill("-120");
+  await amount.press("Enter");
+  await saved(page);
+  await expect(button("Set aside £20.00 for Holiday")).toBeEnabled();
   await noSidewaysScroll(page);
 });
 

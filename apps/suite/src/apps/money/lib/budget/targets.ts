@@ -49,8 +49,9 @@ export function targetProgress(
       : 1;
   const carried = repeat === "P1M" ? 0 : integer(envelope?.rollover ?? 0);
   const remaining = BigInt(target.amount.minor) - BigInt(carried);
-  // BigInt division truncates towards zero, which is already the ceiling if ahead.
-  const share = (remaining + BigInt(remaining > 0 ? monthsLeft - 1 : 0)) / BigInt(monthsLeft);
+  // Spread a shortfall over the months left. Any surplus offsets money moved out in full.
+  const share =
+    remaining > 0n ? (remaining + BigInt(monthsLeft - 1)) / BigInt(monthsLeft) : remaining;
   const shortfall = share - BigInt(integer(envelope?.assigned ?? 0));
   const needed = checked(Math.max(0, Number(shortfall)));
   const setAside = Math.max(0, Math.min(needed, integer(ready)));
