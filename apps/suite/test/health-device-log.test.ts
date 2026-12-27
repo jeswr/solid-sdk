@@ -113,6 +113,7 @@ it("retains the reading when the privacy check removed it before sign-out", asyn
 
 it.each([
   "accepted",
+  "updated",
   "checking",
   "replacement",
   "refused",
@@ -130,6 +131,14 @@ it.each([
     storageUrl: root,
   } as const;
   const path = "observations/2026-11.ttl";
+  if (result === "updated") {
+    const before = createHealthDataStore(pod.fetch, root, owner);
+    await writeManual(
+      before,
+      owner,
+      manualReadings(before, { ...reading, id: crypto.randomUUID() }),
+    );
+  }
   let active = true;
   let accepted = false;
   let session!: PodSession;
@@ -156,6 +165,7 @@ it.each([
         }
         const reply = await pod.fetch(input, init);
         expect(reply.ok).toBe(true);
+        if (result === "updated") expect(reply.status).toBe(205);
         if (result === "lost") {
           active = false;
           throw new TypeError("Failed to fetch");
@@ -193,7 +203,7 @@ it.each([
   expect(waiting(account).entries).toEqual(
     result === "replacement" ? [changed] : accepted ? [] : [reading],
   );
-  if (result === "accepted") {
+  if (result === "accepted" || result === "updated") {
     const next = createHealthDataStore(pod.fetch, root, owner);
     const saved = await next.read(path);
     await next.remove(path, saved.etag as string);

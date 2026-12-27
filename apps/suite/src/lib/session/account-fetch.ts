@@ -6,8 +6,8 @@ import type { AccountsContextValue } from "@/shell/session/accounts-provider";
  * copy without receiving any response data from a session that has ended. */
 export class PutCompletedAfterSignOut extends Error {}
 
-export const completedPut = (response: Response) =>
-  response.status === 200 || response.status === 201 || response.status === 204;
+// The demo pod returns 205 for a completed update. A 202 is still pending.
+export const completedPut = (response: Response) => [200, 201, 204, 205].includes(response.status);
 
 export function accountReply(
   response: Response,
