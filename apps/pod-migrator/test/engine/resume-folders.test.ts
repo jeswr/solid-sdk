@@ -648,6 +648,52 @@ it("checks previously copied files on a sharing-only resume even if the only new
   await check();
 });
 
+it.each([
+  "share again",
+  "keep private",
+  "no changes",
+])("saves the matching bytes and type with their own versions on resume (%s)", async (choice) => {
+  const { source, target, sides, previous, run, stop } = await example();
+  const from = `${source.root}public/file`,
+    to = `${target.root}public/file`;
+  await stop();
+  const before = previous.get(from);
+  if (choice !== "no changes") {
+    source.store(from, "v2", "application/pdf");
+    target.store(to, "v2", "application/pdf");
+  }
+  const current = target.data.get(to);
+  if (!current) throw new Error("Expected the earlier copy");
+  const records: MoveRow[] = [];
+  const save = sides.journal.put;
+  sides.journal.put = async (row) => {
+    if (row.sourceUrl === from) records.push(structuredClone(row));
+    await save(row);
+  };
+  const plan = await planMigration(sides);
+  const decisions: Record<string, string> =
+    choice === "share again" ? { "not-shared": "per-resource" } : {};
+  const result = await executeMigration(finalizePlan(plan, resolve(plan, decisions)), sides);
+  expect(result).toMatchObject({ verified: true, copied: [], failed: [] });
+  if (choice === "keep private") {
+    expect(result.stillPrivate).toContain(to);
+    expect(previous.get(from)).toEqual(before);
+    expect(records).toHaveLength(0);
+  } else {
+    expect(await target.permissions(to)).toEqual(new Set(["read"]));
+    expect(records.map((r) => r.stage)).toEqual(["sharing", "shared", "verified"]);
+    for (const row of records)
+      expect(row).toMatchObject({
+        hash: await contentHash(current.bytes),
+        contentType: current.type,
+        etag: current.etag,
+        sourceVersion: source.data.get(from)?.etag,
+      });
+  }
+  for (let i = 0; i < 2; i++)
+    expect(await run()).toMatchObject({ verified: true, copied: [], failed: [] });
+});
+
 it("preserves identical-looking rules with new versions and reports only private items", async () => {
   const { target, stop, run } = await example();
   await stop();

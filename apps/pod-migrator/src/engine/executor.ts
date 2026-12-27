@@ -201,6 +201,9 @@ export async function executeMigration(
     const previous = receipts.get(sourceUrl) ?? state.journal?.previous.get(sourceUrl);
     const row: MoveRow = {
       ...(stage !== "creating" && previous?.targetUrl === targetUrl ? previous : {}),
+      // Sharing-only runs may have just compared two newer versions. Keep
+      // their digest, type and validators together even in the intent row.
+      ...(entry.state.match ? { ...entry.state.match, etag: entry.state.targetEtag } : {}),
       sourceUrl,
       targetUrl,
       stage,
