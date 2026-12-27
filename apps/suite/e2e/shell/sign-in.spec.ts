@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { mkdir } from "node:fs/promises";
@@ -129,6 +130,21 @@ test("session guard keeps a safe return route", async ({ page }) => {
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await expect(page).toHaveURL(/\/search$/);
   await accessible(page);
+});
+
+test("a chat link keeps the person's full address through sign-in", async ({ page, baseURL }) => {
+  const withPerson = new URLSearchParams({ with: "https://bob.example.org/profile/card#me" });
+  const path = `/chat/new?${withPerson}`;
+  await page.goto(path);
+  await expect(page).toHaveURL(
+    (url) => url.pathname === "/signin" && url.searchParams.get("next") === path,
+  );
+  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
+  await expect(page).toHaveURL(new URL(path, baseURL).href);
+  const dialog = page.getByRole("dialog", { name: "New conversation", exact: true });
+  await expect(dialog.getByRole("list", { name: "Selected people", exact: true })).toContainText(
+    "bob.example.org",
+  );
 });
 
 test("unsafe next cannot redirect the demo outside the suite", async ({ page }) => {

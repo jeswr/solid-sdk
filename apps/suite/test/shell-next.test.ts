@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
@@ -54,6 +55,9 @@ describe("safeNext", () => {
     "data:text/html,x",
     "blob:https://evil.example/a",
     "//user:pass@evil.example/home",
+    "//user@suite.invalid/home",
+    "//:pass@suite.invalid/home",
+    "//suite.invalid/..//chat",
     "https://suite.invalid/home",
     "//suite.invalid/home",
     "@evil.example",
@@ -79,6 +83,7 @@ describe("safeNext", () => {
     "/signin?next=%2Fchat%2Fnew%3Fwith%3Dhttps%253A%252F%252Fpod.example%252Falice",
     "/search?q=100%25+%5Cn%0Atext",
     "/drive#https://pod.example/a//b",
+    "/search?text=100%25&where=https://example.org/a//b#section",
   ])("keeps a local path: %s", (value) => expect(safeNext(value)).toBe(value));
 
   it("keeps every accepted destination on the site it is opened from", () => {
