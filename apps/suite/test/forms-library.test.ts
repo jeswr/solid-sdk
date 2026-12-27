@@ -1235,7 +1235,10 @@ describe("reading answers from anyone", () => {
     ).rejects.toThrow("Not an answer");
     expect(unreadable.every((url) => url.startsWith(folder))).toBe(true);
   });
-  it("keeps a readable answer when an earlier request could not read it", async () => {
+  it.each([
+    "reports",
+    "omits",
+  ])("keeps a readable replacement when storage %s its size", async (size) => {
     const { alice, model, folder, pod } = await received({ "one.ttl": "Not ready" });
     const url = `${folder}one.ttl`;
     const { body } = await writeAnswer(model, `${url}#response`, values(model, "Ready"));
@@ -1243,6 +1246,8 @@ describe("reading answers from anyone", () => {
       ...alice,
       fetch: (async (input, init) => {
         const response = await alice.fetch(input, init);
+        if (String(input) === url && init?.method === "HEAD" && size === "omits")
+          response.headers.delete("content-length");
         if (String(input) === url && (init?.method ?? "GET") === "GET")
           await pod.fetch(url, { method: "PUT", headers: TTL, body });
         return response;
