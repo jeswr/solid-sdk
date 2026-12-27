@@ -95,6 +95,13 @@ test("Back during the first save still puts the document in the folder it came f
   await expect(row(page, "The Lisbon diary")).toBeVisible();
 });
 
+async function onlyOwner(share: Locator) {
+  await expect(share.getByText("Only you", { exact: true })).toBeVisible();
+  const access = share.getByRole("region", { name: "People with access" });
+  await expect(access.getByRole("listitem")).toHaveCount(1);
+  await expect(access.getByRole("listitem", { name: "Alice Wilder (you)" })).toContainText("Owner");
+}
+
 test("a new document in a shared folder offers a choice and does not grant access", async ({
   page,
 }) => {
@@ -110,6 +117,7 @@ test("a new document in a shared folder offers a choice and does not grant acces
   await notice.getByRole("button", { name: "Share…" }).click({ timeout: 5000 });
   const review = page.getByRole("dialog", { name: /Share The secret route/ });
   await expect(review).toBeVisible();
+  await onlyOwner(review);
   await expect(review.getByText("Bob Meadow")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
@@ -120,6 +128,7 @@ test("a new document in a shared folder offers a choice and does not grant acces
   await choose(page, "The secret route", /^Share/);
   const share = page.getByRole("dialog", { name: /Share The secret route/ });
   await expect(share).toBeVisible();
+  await onlyOwner(share);
   await expect(share.getByText("Bob Meadow")).toHaveCount(0);
   const picker = share.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill("bob");
@@ -127,6 +136,7 @@ test("a new document in a shared folder offers a choice and does not grant acces
   await picker.press("Enter");
   await expect(share.getByRole("list", { name: "Selected people" })).toContainText("Bob Meadow");
   await expect(share.getByRole("alert")).toHaveCount(0);
+  await onlyOwner(share);
 });
 
 test("a document is filed in a folder, renamed there, and taken out again", async ({ page }) => {
