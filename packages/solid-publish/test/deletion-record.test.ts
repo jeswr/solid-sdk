@@ -193,3 +193,113 @@ it("keeps new pictures and changed private edits across an interrupted site dele
   }
   expect(await storage.head(picture)).toBeDefined();
 });
+
+describe("storage time on an unchanged deletion", () => {
+  const day = 86_400_000;
+  it.each([
+    "page",
+    "site",
+  ])("keeps a full month for a %s when only HEAD dates the save", async (item) => {
+    const { repo, site, page, storage, wrap, fetch } = await setup();
+    const savedAt = new Date("2026-12-22T00:00:00Z");
+    let now = +savedAt;
+    vi.useFakeTimers({ now: now - 31 * day, toFake: ["Date"] });
+    const record = await (async () => {
+      try {
+        return item === "page"
+          ? (await repo.trashPage(site, page)).page
+          : (await repo.trashSite(site)).site;
+      } finally {
+        vi.useRealTimers();
+      }
+    })();
+    const write = vi.fn(storage.write);
+    const later = publishRepository(
+      wrap({
+        write,
+        async head(url, options) {
+          return { ...(await storage.head(url, options)), lastModified: savedAt };
+        },
+      }),
+      async (url, options) => {
+        const res = await fetch(url, options);
+        res.headers.set("date", new Date(now).toUTCString());
+        return res;
+      },
+      owner,
+    );
+    expect((await later.expired(record)).over).toBe(false);
+    now += 30 * day - 1000;
+    expect((await later.expired(record)).over).toBe(false);
+    now += 1000;
+    expect(await later.expired(record)).toEqual({ record, over: true });
+    expect(write).not.toHaveBeenCalled();
+    expect((await storage.head(record.url)).etag).toBe(record.etag);
+  });
+
+  it("waits for both a storage save date and the current storage time", async () => {
+    const { repo, site, storage, wrap, open } = await setup();
+    const { site: gone } = await repo.trashSite(site);
+    const later = new Date(Number(gone.data.deleted) + 31 * day);
+    const noClock = open(
+      wrap({
+        async head(url, options) {
+          return { ...(await storage.head(url, options)), lastModified: later };
+        },
+      }),
+    );
+    expect(await noClock.expired(gone)).toEqual({ record: gone, over: false });
+    expect(await repo.expired(gone)).toEqual({ record: gone, over: false });
+    expect((await storage.head(site.url)).etag).toBe(gone.etag);
+  });
+
+  it("checks the version of the storage save date before starting the clock", async () => {
+    const { repo, site, storage, wrap, open } = await setup();
+    const { site: gone } = await repo.trashSite(site);
+    const changed = open(
+      wrap({
+        async head(url, options) {
+          return { ...(await storage.head(url, options)), lastModified: at, etag: '"other"' };
+        },
+      }),
+    );
+    await expect(changed.expired(gone)).rejects.toThrow(/another tab/);
+    expect((await storage.head(site.url)).etag).toBe(gone.etag);
+  });
+});
+
+it("stops before moving a page to Trash when a picture version cannot be checked", async () => {
+  const { site, page, picture, storage, open, wrap } = await setup();
+  const offline = open(
+    wrap({
+      async head(url, options) {
+        if (url === picture) throw new Error("Offline");
+        return storage.head(url, options);
+      },
+    }),
+  );
+  await expect(offline.trashPage(site, page)).rejects.toThrow("Offline");
+  expect((await storage.head(page.url)).etag).toBe(page.etag);
+  expect(await storage.head(picture)).toBeDefined();
+});
+
+it("continues when another tab already removed the empty public page folder", async () => {
+  const { site, page, repo, storage, open, wrap } = await setup();
+  const live = await repo.publish(site, page, page.data, true);
+  const directory = `${repo.publicUrl(live.site)}${page.data.slug}/`;
+  let removed = false;
+  const concurrent = open(
+    wrap({
+      async delete(url, options) {
+        if (url === directory) {
+          await storage.delete(url, options);
+          removed = true;
+        }
+        return storage.delete(url, options);
+      },
+    }),
+  );
+  const gone = await concurrent.trashPage(live.site, live.page);
+  expect(removed).toBe(true);
+  expect(gone.page.data.deleted).toBeDefined();
+});

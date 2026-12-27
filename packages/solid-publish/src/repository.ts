@@ -123,8 +123,8 @@ export interface PublishRepository {
   undoTrashSite(site: StoredSite, open: boolean): Promise<StoredSite>;
   /**
    * Whether something's time in the trash is over by the storage's own clock: a device's can be
-   * wrong, and nobody is asked before it is deleted. If no save date was given, the storage
-   * can tell the time on a conditional write of the same bytes. This returns the new version.
+   * wrong, and nobody is asked before it is deleted. Requires both the original save date
+   * and the current storage time. Checking never changes the saved document.
    */
   expired<T extends StoredSite | StoredPage>(record: T): Promise<{ record: T; over: boolean }>;
   /** For good: take the page off the public site, then delete its source, edits and pictures. */
@@ -1808,25 +1808,17 @@ export function publishRepository(
       pageScope({ url: new URL("../site.ttl", url).href } as StoredSite, record as StoredPage);
     else siteKey(record as StoredSite);
     if (!data.deleted) return { record, over: false };
+    // GET and HEAD can expose different headers. Only a save date for this
+    // exact version can start the month. Rewriting it would reset that date.
     const current = await storage.read(url, { accept: "text/turtle" });
-    const body = await current.text();
     if (validator(current.etag) !== record.etag) throw changedElsewhere();
-    if (current.lastModified) {
-      // A slow device could have dated a recent deletion a month ago. Start the month
-      // no earlier than the storage saved it. Don't reset that date by writing again.
-      const response = await fetch(url, { method: "HEAD", redirect: "error", cache: "no-store" });
-      const now = Date.parse(response.headers.get("date") ?? "");
-      const since = new Date(Math.max(+data.deleted, +current.lastModified));
-      return { record, over: response.ok && now >= +erasedAfter(since) };
-    }
-    const saved = await storage.write(url, body, {
-      ifMatch: record.etag,
-      contentType: "text/turtle",
-    });
-    const etag = await writtenVersion(url, body, saved);
-    const { lastModified } = await storage.head(url);
-    const over = lastModified && lastModified >= erasedAfter(data.deleted);
-    return { record: { ...record, etag }, over: Boolean(over) };
+    const saved = current.lastModified ? current : await storage.head(url);
+    if (validator(saved.etag) !== record.etag) throw changedElsewhere();
+    if (!saved.lastModified) return { record, over: false };
+    const response = await fetch(url, { method: "HEAD", redirect: "error", cache: "no-store" });
+    const now = Date.parse(response.headers.get("date") ?? "");
+    const since = new Date(Math.max(+data.deleted, +saved.lastModified));
+    return { record, over: response.ok && now >= +erasedAfter(since) };
   }
   /**
    * Claim the exact version that was in Trash before deleting any of its children.

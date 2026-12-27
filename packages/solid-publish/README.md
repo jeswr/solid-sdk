@@ -163,9 +163,10 @@ words.
   from a publish or delete that stopped and may have left something public.
 - `undoTrashPage` and `undoTrashSite` take what the delete answered with and put everything back as
   it was, public again if it was public. A site its owner had closed stays closed.
-- `expired(record)` checks the 30 days (`TRASH_DAYS`) against the storage clock. A server save
-  date later than the recorded deletion starts the period later. An unavailable clock postpones
-  automatic deletion. The app checks when Publish opens.
+- `expired(record)` checks the 30 days (`TRASH_DAYS`) against the storage clock when Publish
+  opens. It reads the original version's save date from GET or HEAD and starts counting at
+  the later of that date and the recorded deletion. It never rewrites the item. A missing
+  save date or unavailable storage clock postpones automatic deletion.
 - `deletePage` and `deleteSite` conditionally claim the entry in Trash before removing its private
   files. The generated document uses a local `#deleting` subject until deletion finishes. A reader
   sees `erasing: true` and can finish the deletion. A stale Restore fails its version check. An
