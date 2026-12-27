@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
-import { parseRdf } from "@jeswr/fetch-rdf";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { DataFactory, Store } from "n3";
 import { serialize } from "../rdf.js";
@@ -28,6 +29,17 @@ export interface RemoveCopiedGrantsOptions extends GrantMutationOptions {
    * on the way. Pass the same places again with `resumeFrom`.
    */
   places?: readonly string[];
+  /**
+   * Check a successful replacement before counting the item as removed. The caller can
+   * verify the new document and keep the change for Undo. Throw to report an unconfirmed
+   * change in `failed`. The previous graph is an isolated copy.
+   */
+  checkSaved?: (change: {
+    resource: string;
+    source: string;
+    before: DatasetCore;
+    body: string;
+  }) => Promise<void>;
   /**
    * Go on from where an earlier call for the same folder and agent stopped: pass its `next`.
    * The cursor is checked against `folder`, the agent and `root` before any request, and its
@@ -413,13 +425,20 @@ export async function removeCopiedGrants(
             const latest = await load(member.url, placeOptions);
             if (JSON.stringify(validators(latest)) !== JSON.stringify(validators(snapshot)))
               throw roleError("conflict", member.url, "Access changed before it could be removed");
+            const body = await serialize(dataset);
             const response = await request(own.url, options, {
               method: "PUT",
               headers: { "content-type": "text/turtle", "if-match": own.etag },
-              body: await serialize(dataset),
+              body,
               ...(options.signal ? { signal: options.signal } : {}),
             });
             requireOk(response, own.url);
+            await options.checkSaved?.({
+              resource: member.url,
+              source: own.url,
+              before: new Store([...own.dataset]),
+              body,
+            });
             result.removed.push(member.url);
           }
           // What is left there. A conditional rule naming the agent leaves it unknown: the place
