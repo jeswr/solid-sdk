@@ -68,6 +68,44 @@ const importFile = (
 ) => saveHealthFile(store, OWNER, previewHealthFile(json), progress, signal);
 
 describe("restoring Health’s own FHIR file", () => {
+  it.each([
+    { dosageText: "Two pills, Daily at 20:00 (UTC)" },
+    { dosageText: "Two pills, Daily at 08:00 (UTC)" },
+    { dosageText: "One pill, Daily at 20:00 (UTC)" },
+    { dosageText: "One pill, Weekly at 08:00 (UTC)" },
+    { dosageText: "One pill, Daily at 08:00 (Europe/Paris)" },
+    { end: "2026-01-13" },
+  ])("sets aside every prescription with a conflicting regimen before saving (%j)", async (change) => {
+    const first = { ...medicine, dosageText: "One pill, Daily at 08:00 (UTC)" };
+    const second = { ...first, ...change, id: "b", name: "EXAMPLE" };
+    const json = file({ medications: [first, second] });
+    const store = storeFor();
+    const write = vi.spyOn(store, "write");
+    expect(await importFile(store, json)).toEqual({ added: 0, kept: 0, full: 0 });
+    expect(write).not.toHaveBeenCalled();
+    expect(await loadRecords(store, "medications")).toEqual([]);
+    const preview = previewHealthFile(json);
+    expect(preview.records).toEqual([]);
+    expect(preview.conflictingMedicines.map(({ id }) => id).sort()).toEqual(["b", "m"]);
+  });
+  it("keeps unrelated and identical prescriptions, even when the conflicting ones are interleaved", async () => {
+    const later = { ...medicine, id: "later", start: "2026-01-11" };
+    const json = file({
+      medications: [
+        medicine,
+        later,
+        { ...medicine, id: "same" },
+        { ...later, id: "repeat" },
+        { ...medicine, id: "different", dosageText: "As needed" },
+      ],
+      conditions: [{ id: "c", name: medicine.name, onset: medicine.start }],
+    });
+    const store = storeFor();
+    expect(await importFile(store, json)).toEqual({ added: 2, kept: 1, full: 0 });
+    expect(await loadRecords(store, "medications")).toMatchObject([{ date: later.start }]);
+    expect(await loadRecords(store, "conditions")).toHaveLength(1);
+    expect(previewHealthFile(json).conflictingMedicines).toHaveLength(3);
+  });
   it("keeps space for a pair and counts another app’s unconvertible units towards the month", async () => {
     const store = storeFor();
     const document = emptyHealthDocument();

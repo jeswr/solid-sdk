@@ -46,6 +46,7 @@ interface Item {
 export interface HealthFile {
   readings: Reading[];
   records: (Item & { id: string })[];
+  conflictingMedicines: (Item & { id: string })[];
   workouts: number;
   doses: number;
   unsupported: number;
@@ -184,10 +185,48 @@ function record(resource: Clinical, timeZone: string): Item | undefined {
   return medicine(resource, draft) ? { kind: "medications", draft } : undefined;
 }
 
+const recordKey = ({ date, name }: RecordDraft) =>
+  JSON.stringify([date, name.trim().toLowerCase()]);
+
+/** The restore key can hold only one prescription. Resolve the entire file before
+ * offering any of its medicines, so file order can never choose a dose. */
+function separatePrescriptions(plan: HealthFile) {
+  const regimens = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const { kind, draft } of plan.records) {
+    if (kind !== "medications") continue;
+    const key = recordKey(draft);
+    const signature = JSON.stringify([
+      draft.dose,
+      draft.frequency,
+      [...draft.times].sort(),
+      draft.timeZone,
+      draft.endDate,
+    ]);
+    if (regimens.has(key) && regimens.get(key) !== signature) conflicts.add(key);
+    regimens.set(key, signature);
+  }
+  if (!conflicts.size) return;
+  const records = plan.records;
+  plan.records = [];
+  for (const item of records) {
+    if (item.kind === "medications" && conflicts.has(recordKey(item.draft)))
+      plan.conflictingMedicines.push(item);
+    else plan.records.push(item);
+  }
+}
+
 /** Local preview only. No patient links, requests or writes. */
 export function previewHealthFile(json: string): HealthFile {
   const bundle = assertFhirBundle(JSON.parse(json));
-  const plan: HealthFile = { readings: [], records: [], workouts: 0, doses: 0, unsupported: 0 };
+  const plan: HealthFile = {
+    readings: [],
+    records: [],
+    conflictingMedicines: [],
+    workouts: 0,
+    doses: 0,
+    unsupported: 0,
+  };
   const counts = new Map<string, number>();
   const zone = localZone();
   for (const { resource } of bundle.entry ?? []) {
@@ -208,13 +247,12 @@ export function previewHealthFile(json: string): HealthFile {
       else plan.unsupported++;
     }
   }
+  separatePrescriptions(plan);
   return plan;
 }
 
 const EVER = { start: new Date(-8.64e15), end: new Date(8.64e15) };
 const blank = (): RestoreProgress => ({ added: 0, kept: 0, full: 0 });
-const recordKey = ({ date, name }: RecordDraft) =>
-  JSON.stringify([date, name.trim().toLowerCase()]);
 
 /**
  * Export UUIDs and resource numbers change on each download. Instead, match the reading as

@@ -40,6 +40,56 @@ const exported = () =>
     ],
     "health.json",
   );
+it("shows both conflicting prescriptions before import and only offers the unambiguous medicine", async () => {
+  const { show, store } = await healthUi("https://fhir-collision.test/");
+  const { host, unmount } = await show(h(ImportView));
+  await says(host, "Apple Health");
+  const first = {
+    id: "first",
+    name: "Example",
+    start: "2026-01-01",
+    dosageText: "One pill, Daily at 08:00 (UTC)",
+  };
+  const second = {
+    ...first,
+    id: "second",
+    dosageText: "Two pills, Daily at 20:00 (UTC)",
+    end: "2026-03-01",
+  };
+  const makeFile = (other: boolean) =>
+    new File(
+      [
+        serialiseFhirBundle(
+          {
+            observations: [],
+            conditions: [],
+            medications: [
+              first,
+              second,
+              ...(other ? [{ ...first, id: "safe", name: "Other" }] : []),
+            ],
+          },
+          { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+        ),
+      ],
+      "medications.json",
+    );
+  await choose(makeFile(false));
+  await says(host, "Two pills, Daily at 20:00 (UTC)");
+  expect(host.textContent).toContain("2 prescriptions left out for review.");
+  expect(host.textContent).toContain("same name and start date");
+  expect(host.textContent).toContain("One pill, Daily at 08:00 (UTC)");
+  expect(host.textContent).not.toContain("Include these medicines and dose times");
+  expect(await loadRecords(store, "medications")).toEqual([]);
+  await choose(makeFile(true));
+  await says(host, "Other");
+  await click(field("Include these medicines and dose times"));
+  await click(control("Import 1 item"));
+  await says(host, "Added 1 item. 2 prescriptions left out for review.");
+  expect(host.textContent).not.toContain("left unchanged");
+  expect(await loadRecords(store, "medications")).toMatchObject([{ name: "Other" }]);
+  await unmount();
+});
 it("previews Health records locally and leaves medicines out until the person has checked them", async () => {
   const { show, store } = await healthUi("https://fhir-restore.test/");
   const { host, unmount } = await show(h(ImportView));
