@@ -101,7 +101,10 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
-    void next.open(resource, recovering && request.repair, folder).then(
+    const repair = recovering && request.repair;
+    const opening =
+      !resource && folder ? next.open(undefined, repair, folder) : next.open(resource, repair);
+    void opening.then(
       () => {
         if (current.current === next) {
           next.online = next.online && navigator.onLine;

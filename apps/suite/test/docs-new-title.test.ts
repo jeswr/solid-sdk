@@ -161,6 +161,52 @@ it("the folder notice opens Share only on this editor and account, using their l
   }
 });
 
+it("does not take a folder from the address of an existing document", async () => {
+  const create = await client();
+  const saved = create();
+  await saved.open();
+  append(saved, "A private plan");
+  await saved.flush();
+  const url = saved.stored?.url;
+  if (!url) throw new Error("Document wasn't saved");
+  await saved.destroy();
+  window.history.replaceState(
+    null,
+    "",
+    `/docs/d/${encodeRef(url)}?folder=${encodeRef(`${DEMO_ROOT}drive/`)}`,
+  );
+  const opens = vi.spyOn(DocumentPersistence.prototype, "open");
+  const hook = renderHook(() => useDocument(saved.session, url));
+  try {
+    await waitFor(() => expect(hook.result.current.runtime).not.toBeNull());
+    expect(opens).toHaveBeenCalledExactlyOnceWith(url, false);
+  } finally {
+    hook.unmount();
+    opens.mockRestore();
+  }
+});
+
+it("keeps a draft started outside Drive out of a folder added to its address later", async () => {
+  const place = vi.spyOn(placement, "placeNewDocument").mockResolvedValueOnce();
+  try {
+    const create = await client();
+    const writer = create();
+    writer.online = false;
+    await writer.open();
+    append(writer, "Initial ideas");
+    await vi.waitFor(() => expect(writer.localState).toBe("saved"));
+    await writer.destroy();
+    const reader = new DocumentPersistence(writer.session, writer.draftId);
+    runtimes.push(reader);
+    await reader.open(undefined, false, encodeRef(`${DEMO_ROOT}drive/`));
+    await reader.flush();
+    expect(reader.stored?.url).toBeDefined();
+    expect(place).not.toHaveBeenCalled();
+  } finally {
+    place.mockRestore();
+  }
+});
+
 it("remembers the folder when reopening an offline draft from the Docs list", async () => {
   const filed: string[] = [];
   const create = await client({

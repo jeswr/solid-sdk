@@ -922,7 +922,7 @@ export class DocumentPersistence {
   }
   /** Signing out closes this document before it looks at the copies on the device. */
   private closed = () => {};
-  async open(url?: string, recover = false, folder?: string | null): Promise<void> {
+  async open(url?: string, recover = false, folder?: string): Promise<void> {
     this.assertActive();
     this.address = url;
     this.closed();
@@ -986,11 +986,9 @@ export class DocumentPersistence {
       }
       if (!url) {
         const kept: unknown = await this.local.get("driveFolder");
-        if (typeof kept === "string") this.driveFolder = kept;
-        else if (folder) {
-          this.driveFolder = folder;
-          await this.local.set("driveFolder", folder);
-        }
+        // An empty choice is final too. A later link can't put this draft in a shared folder.
+        this.driveFolder = typeof kept === "string" ? kept : (folder ?? "");
+        if (typeof kept !== "string") await this.local.set("driveFolder", this.driveFolder);
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
         if (creating) {
