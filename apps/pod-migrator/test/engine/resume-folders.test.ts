@@ -211,7 +211,10 @@ it.each([
   );
   expect(declined.aclWritten).toEqual([]);
   expect(declined.copied).toEqual([]);
-  expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
+  if (question.kind === "finish") {
+    expect(declined.skipped).toContainEqual({ url: from, reason: reasons.finish });
+    expect(declined.unshared).toEqual([to]);
+  } else expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
   if (kind === "empty file with a normalized media type") expect(question.recommended).toBe("skip");
   const result = await executeMigration(
     finalizePlan(next, resolve(next, { finish: "per-resource" })),
@@ -252,7 +255,8 @@ it("leaves an interrupted folder alone when a new child arrives after review but
   const plan = await planMigration(options);
   expect(plan.report.some((item) => item.kind === "finish")).toBe(true);
   const declined = await executeMigration(finalizePlan(plan, resolve(plan)), options);
-  expect(declined.skipped).toContainEqual({ url: from, reason: reasons.notChosen });
+  expect(declined.skipped).toContainEqual({ url: from, reason: reasons.finish });
+  expect(declined.unshared).toEqual([to]);
   expect(target.data.has(`${to}mine`)).toBe(false);
   const result = await executeMigration(
     finalizePlan(plan, resolve(plan, { finish: "per-resource" })),
@@ -613,6 +617,82 @@ for (const system of ["wac", "acp"] as const)
       expect(target.access.get(target.acl(parent))).toBe(parentLock);
       expect(await target.permissions(parent)).toEqual(new Set());
     } else expect(finished.stillPrivate).toBeUndefined();
+  });
+
+for (const system of ["wac", "acp"] as const)
+  it.each([
+    "file",
+    "folder",
+  ])(`keeps a skipped Finish choice open inside a ${system} folder (%s)`, async (kind) => {
+    const { source, target } = await pods("acp", system);
+    target.writeEtags = false;
+    const dir = `${source.root}d/`,
+      copy = `${target.root}d/`;
+    const item = kind === "file" ? "a" : "a/";
+    const file = kind === "file" ? item : `${item}child`;
+    source.store(dir, "", "text/turtle");
+    source.setAcl(dir, await acl(source, dir, policy(grant(undefined, { appliesTo: "both" }))));
+    if (kind === "folder") source.store(dir + item, "", "text/turtle");
+    source.store(dir + file, "a", "image/png");
+    source.store(`${dir}b`, "b", "image/png");
+    const rows = new Map<string, MoveRow>();
+    const run = async (signal?: AbortSignal, approve = false) => {
+      const sides = {
+        source: source.side(),
+        target: target.side(),
+        leaving: true,
+        journal: {
+          previous: structuredClone(rows),
+          async put(row: MoveRow) {
+            rows.set(row.sourceUrl, structuredClone(row));
+          },
+        },
+      };
+      const plan = await planMigration(sides);
+      if (!signal)
+        expect(plan.report.find((i) => i.kind === "finish")).toMatchObject({
+          resourceUrl: dir + item,
+          recommended: "skip",
+        });
+      return executeMigration(
+        finalizePlan(plan, resolve(plan, approve ? { finish: "per-resource" } : {})),
+        { ...sides, signal },
+      );
+    };
+    const stop = new AbortController();
+    target.afterWrite = (url) => {
+      if (url === target.acl(copy + item)) {
+        stop.abort();
+        stop.signal.throwIfAborted();
+      }
+    };
+    expect((await run(stop.signal)).cancelled).toBe(true);
+    target.afterWrite = undefined;
+    const lock = target.access.get(target.acl(copy + item));
+    const empty = target.data.get(copy + item);
+    const skipped = await run();
+    expect(skipped.skipped).toContainEqual({ url: dir + item, reason: reasons.finish });
+    expect(skipped).toMatchObject({
+      failed: [],
+      unshared: [copy + item],
+      foldersWithKeptItems: [copy],
+      stillPrivate: [copy],
+    });
+    expect(rows.get(dir)).toMatchObject({ stage: "sharing", pending: true });
+    expect(rows.get(dir + item)).toMatchObject({ stage: "locking", pending: true });
+    expect(await target.permissions(copy)).toEqual(new Set());
+    expect(target.data.get(copy + item)).toBe(empty);
+    expect(target.access.get(target.acl(copy + item))).toBe(lock);
+    const sibling = target.data.get(`${copy}b`);
+    expect(sibling?.bytes).toEqual(source.data.get(`${dir}b`)?.bytes);
+    const finished = await run(undefined, true);
+    expect(finished).toMatchObject({ failed: [], verified: true, copied: [copy + file] });
+    expect(finished.unshared).toBeUndefined();
+    expect(finished.stillPrivate).toBeUndefined();
+    expect(target.data.get(`${copy}b`)).toBe(sibling);
+    expect(target.data.get(copy + file)?.bytes).toEqual(source.data.get(dir + file)?.bytes);
+    for (const url of [copy, copy + item, copy + file, `${copy}b`])
+      expect(await target.permissions(url)).toEqual(new Set(["read"]));
   });
 
 it("can close the tab after every delivered request and resume without a broader permission at any write", async () => {

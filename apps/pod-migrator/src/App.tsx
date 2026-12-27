@@ -34,7 +34,7 @@ import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
 import {
   isLeftOut,
   leftUnshared,
-  notCopied,
+  omissions,
   RAN_OUT,
   RUN_RECORD,
   reasons,
@@ -262,6 +262,7 @@ function ProgressView({
 // A file left out of the count can still be in the new pod, for example
 // when a post-upload check failed or the old file changed in the meantime.
 const uncertainCopies = new Set<string>([
+  reasons.finish,
   reasons.unchecked,
   reasons.changed,
   reasons.targetChanged,
@@ -293,6 +294,7 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const there = new Set(result.copied);
   const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
+    deferred: result.skipped.some(({ reason }) => reason === reasons.finish),
     uncertain:
       !!result.foldersWithKeptItems?.length ||
       result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
@@ -332,6 +334,7 @@ function resultTitle(
   if (result.paused) return "The move is paused";
   if (after.failed) return "The move stopped before the end";
   if (result.cleanup) return "Check your new pod";
+  if (after.deferred) return "Some items are unfinished";
   if (result.unshared?.length) return "Sharing is not finished";
   if (!result.verified && (after.uncertain || result.copied.length || after.already.length))
     return "Some copies need checking";
@@ -401,6 +404,13 @@ function ResultView({ report }: { report: RunReport }) {
       )}
       {result && after && (
         <>
+          {after.deferred && (
+            <p>
+              Choose Continue to review the empty items. Choose “Finish the move here” only if
+              you’re sure the earlier move made them. To leave them out of the move, untick them
+              under “Choose what to move”.
+            </p>
+          )}
           {behind > 0 && (
             <section className="notice error" aria-label="What stayed behind">
               <p>
@@ -868,8 +878,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
-  const excluded = useMemo(
-    () => (plan && target ? notCopied(plan, resolutions, leftOut, target.root) : new Set<string>()),
+  const { now: excluded, saved: exclusionsToSave } = useMemo(
+    () =>
+      plan && target
+        ? omissions(plan, resolutions, leftOut, target.root)
+        : { now: new Set<string>(), saved: new Set<string>() },
     [plan, target, resolutions, leftOut],
   );
   const nothingLeft = useMemo(
@@ -1214,7 +1227,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       // A file deliberately skipped in a clash stays excluded even if the
       // clash disappears and there is no longer a question to answer.
       for (const resource of plan.resources)
-        if (resource.targetUrl !== target.root && excluded.has(resource.sourceUrl))
+        if (resource.targetUrl !== target.root && exclusionsToSave.has(resource.sourceUrl))
           omitted.add(resource.sourceUrl);
       const finished = await move.run(
         [...omitted],

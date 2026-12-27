@@ -127,7 +127,7 @@ export interface MigrationResult {
   foldersWithKeptItems?: string[];
   /** Possible empty items we could not safely remove or confirm gone. */
   cleanup?: string[];
-  /** Copies whose planned sharing is not set yet. The next run in this browser may finish it. */
+  /** Items waiting for a Finish choice or a grant that Continue can still complete. */
   unshared?: string[] | undefined;
   /** Copied files that still mention the old pod's addresses, when links were to be updated. */
   oldLinks?: string[];

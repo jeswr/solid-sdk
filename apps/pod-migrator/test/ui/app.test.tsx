@@ -15,6 +15,8 @@ import {
   planMigration,
 } from "../../src/engine/index.js";
 import { InventoryLimitError } from "../../src/engine/inventory-limit.js";
+import { reasons } from "../../src/engine/places.js";
+import { reportItem } from "../../src/engine/translation.js";
 import type { MigrationPlan } from "../../src/engine/types.js";
 import { accountPair, listMoves, openMove } from "../../src/history.js";
 import {
@@ -662,6 +664,63 @@ describe("a move kept after closing the tab", () => {
     const expected = choice === "leave out" ? [omit] : [];
     expect(vi.mocked(finalizePlan).mock.calls.at(-1)?.[2]).toEqual(expected);
     expect((await openMove(pair, settings)).excluded).toEqual(expected);
+  });
+
+  it("offers Finish again after reload without excluding the folder or undoing a separate choice", async () => {
+    const next = structuredClone(samplePlan);
+    const folder = `${sourceRoot}photos/`;
+    const left = `${folder}left.txt`;
+    next.resources.unshift({ sourceUrl: sourceRoot, targetUrl: targetRoot, kind: "container" });
+    for (const path of ["photos/", "photos/file", "photos/left.txt"])
+      next.resources.push({
+        sourceUrl: sourceRoot + path,
+        targetUrl: targetRoot + path,
+        kind: path.endsWith("/") ? "container" : "resource",
+      });
+    const choice = reportItem(
+      "target-exists",
+      folder,
+      "Empty.",
+      ["skip", "per-resource", "abort"],
+      "finish",
+    );
+    next.report = [{ ...choice, kind: "finish" }];
+    vi.mocked(planMigration).mockResolvedValue(next);
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      unshared: [`${targetRoot}photos/`],
+      skipped: [{ url: folder, reason: reasons.finish }],
+    });
+    const first = await openMove(pair, settings);
+    await first.run([left], async () => false);
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Leave it as it is/ }));
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("button", { name: "Continue" });
+    const saved = await openMove(pair, settings);
+    expect(saved.prior?.done).toBe(false);
+    expect(saved.excluded).toEqual([left]);
+    expect(saved.choices.answers.get(folder)).toEqual({ [choice.id]: "skip" });
+    expect(screen.getByRole("heading", { name: "Some items are unfinished" })).toBeVisible();
+    expect(screen.getByText(/Choose Continue.*Finish the move here/)).toBeVisible();
+    cleanup();
+    sessionStorage.clear();
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const finish = await screen.findByRole("radio", { name: /^Finish the move here/ });
+    expect(finish).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Leave it as it is/ })).not.toBeChecked();
+    fireEvent.click(finish);
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    expect(vi.mocked(finalizePlan).mock.calls.at(-1)?.slice(1)).toEqual([
+      { [choice.id]: "per-resource" },
+      [left],
+    ]);
+    expect((await openMove(pair, settings)).excluded).toEqual([left]);
   });
 
   it("does not select everything when a finished move’s exclusions are missing", async () => {

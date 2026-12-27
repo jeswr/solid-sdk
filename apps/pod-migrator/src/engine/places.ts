@@ -9,6 +9,7 @@ export const reasons = {
   already: "It is already in the new pod",
   leftOut: "You left it out",
   notChosen: "You chose not to copy it",
+  finish: "You left this empty item for later",
   links: "The links in this copy still point to the earlier addresses",
   name: "The new pod can't hold this name",
   invalid: "The file is damaged or could not be read in full",
@@ -41,7 +42,6 @@ const SKIPS_CONTENT = new Set<string>([
   "too-complex",
   "protected-target",
   "target-exists",
-  "finish",
   "name-conflict",
 ]);
 
@@ -122,13 +122,14 @@ export function withPlaces(plan: MigrationPlan, resolutions: Resolutions): Migra
   };
 }
 
-/** Old addresses of everything these answers do not copy. */
-export function notCopied(
+/** A skipped Finish question defers this branch for one run. A separate
+ * exclusion, even within that branch, stays in the saved move. */
+export function omissions(
   plan: MigrationPlan,
   resolutions: Resolutions,
   leaveOut: readonly string[],
   targetRoot: string,
-): Set<string> {
+) {
   const skipped = plan.report
     .filter((item) => SKIPS_CONTENT.has(item.kind) && resolutions[item.id] === "skip")
     .map((item) => item.resourceUrl);
@@ -144,9 +145,27 @@ export function notCopied(
   const top = plan.resources.find((resource) => resource.targetUrl === targetRoot)?.sourceUrl;
   const out = new Set([...leaveOut, ...skipped]);
   const folders = new Set([...leaveOut, ...skipped.filter((url) => url !== top)]);
-  return new Set(
+  const saved = new Set(
     plan.resources
       .map((resource) => resource.sourceUrl)
       .filter((url) => out.has(url) || isUnder(url, folders)),
   );
+  const deferred = new Set(
+    plan.report
+      .filter(
+        (item) =>
+          item.kind === "finish" && resolutions[item.id] === "skip" && !saved.has(item.resourceUrl),
+      )
+      .map((item) => item.resourceUrl),
+  );
+  const now = new Set(saved);
+  if (deferred.size)
+    for (const { sourceUrl } of plan.resources)
+      if (isUnder(sourceUrl, deferred)) now.add(sourceUrl);
+  return { now, saved, deferred };
+}
+
+/** Old addresses of everything these answers do not copy in this run. */
+export function notCopied(...args: Parameters<typeof omissions>): Set<string> {
+  return omissions(...args).now;
 }

@@ -123,9 +123,11 @@ export async function executeMigration(
   let current = state.target.root;
   let active = resources.filter((entry) => !entry.skipped);
   const bySource = new Map(active.map((entry) => [entry.state.resource.sourceUrl, entry]));
-  /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
+  /** Items that need another review or still wait for sharing. */
   const waiting = new Set(
-    active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
+    resources
+      .filter((entry) => entry.shareOnly || entry.deferred)
+      .map((entry) => entry.state.resource.targetUrl),
   );
   function log(level: "info" | "warn" | "error", message: string): void {
     result.log.push({ at: new Date().toISOString(), level, message });
@@ -142,11 +144,13 @@ export async function executeMigration(
       url: entry.state.resource.sourceUrl,
       reason: entry.leftOut
         ? reasons.leftOut
-        : entry.kept
-          ? reasons.already
-          : entry.state.resource.links
-            ? reasons.links
-            : reasons.notChosen,
+        : entry.deferred
+          ? reasons.finish
+          : entry.kept
+            ? reasons.already
+            : entry.state.resource.links
+              ? reasons.links
+              : reasons.notChosen,
     });
   }
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });

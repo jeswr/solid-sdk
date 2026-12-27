@@ -286,8 +286,12 @@ no validator. Its unique lock identifier, unchanged lock version and fresh membe
 checks cover that case. A missing folder ETag is represented consistently as `undefined`.
 Equal permissions alone cannot establish authorship. Losing the lock response leaves
 no recorded lock version, so even an identical saved lock requires a choice. The default
-leaves it alone, including the contents of a folder. **Finish the move here** lets the
-person approve completing a recognized item. Pending paths without receipts confer no authority.
+leaves it alone, including the contents of a folder. A skipped `finish` answer defers
+the branch for this run. It cannot count as a checked child when granting access to
+the parent. Keep the answer for review on Continue, without turning it or its descendants
+into saved exclusions. Keep separate exclusions inside the branch. **Finish the move here**
+lets the person approve completing a recognized item. Pending paths without receipts confer
+no authority.
 
 ## 3. Neutral model
 
