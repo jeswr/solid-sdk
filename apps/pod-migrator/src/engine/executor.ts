@@ -1006,6 +1006,11 @@ export async function executeMigration(
           const after = new Map<string, Pick<AccessDocument, "policy"> | undefined>(target);
           after.set(folder, { policy });
           const actual = effectivePolicy(state.targetSystem, child, state.target.root, after);
+          // Every selected child gets its own effective sharing first. A
+          // parent default must not undo a later edit, even when the old pod
+          // would allow that access. ACP adds defaults across explicit locks.
+          const before = effectivePolicy(state.targetSystem, child, state.target.root, target);
+          if (!policiesEqual(before, actual)) return false;
           assertNotWider(
             entry.privateOnly
               ? ownerPolicy(state.target.ownerWebId)
