@@ -450,6 +450,8 @@ export interface SessionState {
    * contexts only.
    */
   readonly signInError?: string;
+  /** Extension contexts only. This account is waiting for a renewal retry. */
+  readonly providerUnavailable?: boolean;
   /** Extension contexts only. */
   readonly signIn?: SignInState;
 }

@@ -177,6 +177,8 @@ export interface SaveDraftResponse {
 export interface SaveCheckResponse {
   readonly ok?: boolean;
   readonly error?: string;
+  /** Try the read again when the account reconnects. */
+  readonly providerUnavailable?: boolean;
   /** The stored copy has the edits that were being sent. */
   readonly matches?: boolean;
   /** Present when this page is already in the pod. */
@@ -203,6 +205,7 @@ export interface SaveCalendar {
 export interface SaveCalendarsResponse {
   readonly ok?: boolean;
   readonly error?: string;
+  readonly providerUnavailable?: boolean;
   readonly signedOut?: boolean;
   readonly calendars?: readonly SaveCalendar[];
   /** Some calendars exist but could not be read. */
@@ -214,7 +217,7 @@ export interface SaveCommitResponse {
   /** The save may have reached the pod although it failed here. */
   readonly unconfirmed?: boolean;
   /** Nothing was sent; the save is kept here until it can be. */
-  readonly waiting?: 'offline' | 'unreachable' | 'reconnecting';
+  readonly waiting?: 'offline' | 'provider' | 'unreachable' | 'reconnecting';
   /** The account has to sign in again before anything can be saved to it. */
   readonly signedOut?: boolean;
   readonly openUrl?: string;

@@ -65,6 +65,8 @@ import { setSignedInIcon, setSignedOutIcon } from './action-icon';
 import {
   type InitiateLoginOptions,
   initiateLogin,
+  MAX_REFRESH_RETRY_MS,
+  REFRESH_RETRY_MS,
   RefreshRefused,
   refreshSession,
 } from './auth-flow';
@@ -127,6 +129,7 @@ import { makeFormFillFetch } from './formfill-fetch';
 import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
 import { profileAuthority, rememberSignOuts } from './profile-authority';
+import { SaveError } from './save/errors';
 import { openSavePod } from './save/pod';
 import { isOffline } from './save/queue';
 import { MAX_AGE_MS, RecentReads } from './save/recent';
@@ -447,6 +450,25 @@ function sessionBlocked(id: string): boolean {
   return refusedSessions.has(id) || checkingRefusals.has(id);
 }
 const offlineRefreshes = new Set<string>();
+// The alarm survives suspension of this worker. Its name identifies only
+// the profile. No tokens or provider messages go into Chrome storage.
+const REFRESH_ALARM = 'solid-session-refresh:';
+const retryAt = new Map<string, number>();
+
+function clearRetry(id: string): void {
+  retryAt.delete(id);
+  void chrome.alarms?.clear(REFRESH_ALARM + id).catch(() => {});
+}
+
+async function deferRefresh(id: string, delay: number): Promise<void> {
+  const first = !retryAt.has(id);
+  const when = Date.now() + delay;
+  retryAt.set(id, when);
+  // Even if an alarm cannot be scheduled, the next request observes the delay.
+  await chrome.alarms?.create(REFRESH_ALARM + id, { when }).catch(() => {});
+  if (first) void broadcastTrustedStateChange(stateChangeVersion).catch(() => {});
+}
+
 function activeProfile(profile?: Profile): profile is Profile & { sessionState: 'active' } {
   return profile?.sessionState === 'active' && !sessionBlocked(profile.id);
 }
@@ -514,6 +536,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
         if (!ctx || sessionBlocked(id) || generation !== credentialChanges.get(id)) return null;
         if (!needsRefresh(ctx.session)) {
           refreshHandoffs.delete(id);
+          if (retryAt.has(id)) clearRetry(id);
           return ctx.session;
         }
         // Keep the identity for offline saves, but never hand out expiring credentials.
@@ -522,6 +545,15 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
           return null;
         }
         offlineRefreshes.delete(id);
+        if (!retryAt.has(id)) {
+          const alarm = await chrome.alarms?.get?.(REFRESH_ALARM + id).catch(() => undefined);
+          refreshSignal.throwIfAborted();
+          if (generation !== credentialChanges.get(id) || sessionBlocked(id)) return null;
+          if (alarm)
+            retryAt.set(id, Math.min(alarm.scheduledTime, Date.now() + MAX_REFRESH_RETRY_MS));
+        }
+        const due = retryAt.get(id);
+        if (due !== undefined && due > Date.now()) return null;
         try {
           const handoff = refreshHandoffs.get(id);
           const rotated =
@@ -534,8 +566,9 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
               : await refreshSession(rotated ?? ctx.session, ctx.keyPair, refreshSignal);
           refreshSignal.throwIfAborted();
           if (generation !== credentialChanges.get(id) || sessionBlocked(id)) return null;
-          if (!updated) {
-            offlineRefreshes.add(id);
+          if (!updated || 'retryAfterMs' in updated) {
+            if (!updated && isOffline()) offlineRefreshes.add(id);
+            else await deferRefresh(id, updated?.retryAfterMs ?? REFRESH_RETRY_MS);
             return null;
           }
           refreshHandoffs.set(id, { previous: ctx.session, updated });
@@ -545,11 +578,19 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
           });
           refreshSignal.throwIfAborted();
           refreshHandoffs.delete(id);
+          if (due !== undefined) {
+            clearRetry(id);
+            void updateDefaultIconAndBroadcast().catch(() => {});
+            void saves.queue.run().catch(() => {});
+          }
           return updated;
         } catch (error) {
-          // Cancelling a waiter is not evidence that its credentials are invalid.
-          if (refreshSignal.aborted && !(error instanceof RefreshRefused))
-            throw refreshSignal.reason;
+          // Only a conclusive refusal can revoke credentials. In particular a
+          // storage failure must leave any rotated handoff available to retry.
+          if (!(error instanceof RefreshRefused)) {
+            refreshSignal.throwIfAborted();
+            throw error;
+          }
           // A refusal has arrived. Losing the last waiter now must not cancel the
           // comparison or teardown. Both run under the same lock as a new login.
           const block = generation === credentialChanges.get(id);
@@ -558,8 +599,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
             const current = await store.session(id).catch((lookupError) => {
               // Do not forget an explicit refusal when IndexedDB fails after the reply.
               // Only this worker can have written replacement credentials in the meantime.
-              if (!(error instanceof RefreshRefused) || credentialChanges.get(id) !== generation)
-                throw lookupError;
+              if (credentialChanges.get(id) !== generation) throw lookupError;
               return ctx;
             });
             if (current && sameCredentials(current.session, ctx.session)) {
@@ -613,6 +653,7 @@ function sessionLive({ session, profileId }: SessionContext): boolean {
   return (
     Number.isFinite(session.expiresAt) &&
     session.expiresAt > Date.now() &&
+    !retryAt.has(profileId) &&
     !sessionBlocked(profileId)
   );
 }
@@ -690,12 +731,12 @@ async function ensureSession(
   return bound && sessionLive(bound) ? bound : null;
 }
 
-/** Only the extension's own surfaces may continue to show the account offline. */
+/** Only extension surfaces retain the identity while renewal is unavailable. */
 async function displayedProfile(): Promise<Profile | null> {
   const ctx = await ensureSession();
-  if (!ctx && !isOffline()) return null;
   const store = await getProfiles();
   const record = ctx ? await store.get(ctx.profileId) : await store.getDefault();
+  if (!ctx && !isOffline() && (!record || !retryAt.has(record.profile.id))) return null;
   return activeProfile(record?.profile) ? record.profile : null;
 }
 
@@ -760,6 +801,7 @@ async function endSession(id: string, revoke: () => Promise<void>, webId?: strin
   // logout finishes and the short-lived refusal marker is removed.
   credentialChanges.set(id, Symbol());
   offlineRefreshes.delete(id);
+  clearRetry(id);
   refreshHandoffs.delete(id);
   if (webId) {
     for (const cancelled of pendingAccounts) cancelled.add(webId);
@@ -1489,6 +1531,7 @@ function commitLogin(
       credentialChanges.set(profile.id, Symbol());
       refreshHandoffs.delete(profile.id);
       offlineRefreshes.delete(profile.id);
+      clearRetry(profile.id);
       if (makeDefault && !byPage) await store.setDefault(profile.id);
       // "Used before" lists the person's own choices, so an account a page added stays out of it.
       if (!profile.addedByPage) await rememberAccount({ webId, name, photoUrl });
@@ -1741,6 +1784,7 @@ async function handleGetState(
       photoUrl: profile?.avatar ?? null,
       recentAccounts,
       signIn,
+      ...(profile && retryAt.has(profile.id) ? { providerUnavailable: true } : {}),
       ...(failure ? { signInError: failure } : {}),
     };
   }
@@ -2861,6 +2905,7 @@ const saves = new SaveWorker({
   withPod: async (profileId, task) => {
     const result = await withProfileOperation(profileId, async (signal) => {
       const ctx = await ensureSession(profileId, signal);
+      if (!ctx && retryAt.has(profileId)) throw new SaveError('provider');
       if (!ctx) return null;
       const session = await buildFetchSession(ctx.session, ctx.keyPair, profileId, signal);
       const { dpopJkt: jkt, webId } = ctx.session;
@@ -2890,8 +2935,10 @@ const saves = new SaveWorker({
           // Renew only before a new request, never by replaying a write. Leave
           // time for signing without rotating short-lived tokens on every read.
           forRequest: async () => {
+            if (retryAt.has(profileId)) throw new SaveError('provider');
             if (active.session.expiresAt <= Date.now() + 1_000) {
               const renewed = await ensureSession(profileId, signal);
+              if (!renewed && retryAt.has(profileId)) throw new SaveError('provider');
               if (!renewed || !sameSignIn(renewed.session, ctx.session))
                 throw new Error('Profile session changed.');
               active = renewed;
@@ -2980,4 +3027,8 @@ void updateDefaultIconAndBroadcast().catch(() => {});
 
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name === 'solid-origin-expiry') void updateDefaultIconAndBroadcast().catch(() => {});
+  if (alarm.name.startsWith(REFRESH_ALARM)) {
+    const id = alarm.name.slice(REFRESH_ALARM.length);
+    void withProfileOperation(id, (signal) => ensureSession(id, signal)).catch(() => {});
+  }
 });

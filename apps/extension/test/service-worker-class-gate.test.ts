@@ -3994,27 +3994,169 @@ describe('worker-owned class discovery', () => {
   });
 
   it.each([
-    429, 503,
-  ])('preserves the grant while refresh is busy (%i), without using the expired token', async (status) => {
+    408,
+    429,
+    500,
+    502,
+    503,
+    504,
+    599,
+    'online transport error',
+    'timeout',
+    'interrupted response',
+  ])('preserves the grant while refresh is unavailable (%s), without using the expired token', async (status) => {
+    vi.stubGlobal('navigator', { onLine: true });
     await seedSession();
     storage.set('solid:granted-origins', [APPX.origin]);
     await loadWorker();
     const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
     profileDb.state.records[0].session = session;
-    fetchImpl = async () =>
-      status === 429
+    const grants = structuredClone(storage.get('solid:origin-grants'));
+    fetchImpl = async () => {
+      if (status === 'online transport error') throw new TypeError('Failed to fetch');
+      if (status === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
+      if (typeof status === 'string')
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              c.error(new TypeError('Connection lost'));
+            },
+          }),
+        );
+      return status === 429
         ? new Response(null, { status })
         : Response.json({ error: 'temporarily_unavailable' }, { status });
+    };
     const state = () => send({ type: 'SOLID_GET_STATE', stampedOrigin: APPX.origin }, APPX);
-    expect(await state()).toMatchObject({ isActive: false, webId: null });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      expect(await state()).toMatchObject({ isActive: false, webId: null });
+      expect(profileDb.state.records[0].session).toEqual(session);
+      expect(profileDb.state.records[0].profile.sessionState).toBe('active');
+      expect(storage.get('solid:origin-grants')).toEqual(grants);
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+        isActive: true,
+        webId: WEBID,
+        providerUnavailable: true,
+      });
+      expect(chrome.alarms.create).toHaveBeenCalledWith('solid-session-refresh:1', {
+        when: now + 30_000,
+      });
+      fetchImpl = async () => Response.json({ access_token: 'fresh', expires_in: 300 });
+      clock.mockReturnValue(now + 29_999);
+      const page = await state();
+      expect(page).toMatchObject({ isActive: false, webId: null });
+      expect(page).not.toHaveProperty('providerUnavailable');
+      expect(
+        await sendFetch(
+          { url: 'https://alice.pod.example/page', stampedOrigin: APPX.origin },
+          APPX,
+        ),
+      ).toMatchObject({ error: 'Not authenticated' });
+      expect(fetchCalls.map(({ url }) => url)).toEqual([session.tokenEndpoint]);
+      clock.mockReturnValue(now + 30_000);
+      expect(await state()).toMatchObject({ isActive: true, webId: WEBID });
+      expect(profileDb.state.records[0].session?.accessToken).toBe('fresh');
+      expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).not.toHaveProperty(
+        'providerUnavailable',
+      );
+      expect(fetchCalls.map(({ url }) => url)).toEqual([
+        session.tokenEndpoint,
+        session.tokenEndpoint,
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('respects Retry-After across a worker restart and retries once on the alarm', async () => {
+    await seedSession();
+    await loadWorker();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const name = 'solid-session-refresh:1';
+    const due = now + 92_000;
+    let scheduledTime: number | undefined;
+    Object.assign(chrome.alarms, {
+      create: async (id: string, { when }: { when: number }) => {
+        if (id === name) scheduledTime = when;
+      },
+      get: async (id: string) =>
+        id === name && scheduledTime ? { name, scheduledTime } : undefined,
+    });
+    try {
+      profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+      fetchImpl = async () => new Response(null, { status: 503, headers: { 'retry-after': '92' } });
+      const state = () => send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+      expect(await state()).toMatchObject({
+        isActive: true,
+        webId: WEBID,
+        providerUnavailable: true,
+      });
+      expect(scheduledTime).toBe(due);
+      clock.mockReturnValue(due - 1);
+      await loadWorker();
+      expect(await state()).toMatchObject({ providerUnavailable: true });
+      expect(fetchCalls).toHaveLength(1);
+      clock.mockReturnValue(due);
+      scheduledTime = undefined;
+      fetchImpl = async () => Response.json({ access_token: 'fresh', refresh_token: 'next' });
+      alarmListener({ name });
+      alarmListener({ name });
+      await vi.waitFor(() => expect(profileDb.state.records[0].session?.refreshToken).toBe('next'));
+      expect(await state()).not.toHaveProperty('providerUnavailable');
+      expect(fetchCalls).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps a rotated reply after a local persistence failure and does not redeem twice', async () => {
+    await seedSession();
+    await loadWorker();
+    const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = session;
+    const state = () => send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+    vi.spyOn(profileDb, 'write').mockRejectedValueOnce(new Error('Storage unavailable'));
+    fetchImpl = async () => Response.json({ access_token: 'fresh', refresh_token: 'next' });
+    expect(await state()).toEqual({ error: 'Profile storage unavailable.' });
     expect(profileDb.state.records[0].session).toEqual(session);
-    fetchImpl = async () => Response.json({ access_token: 'fresh', expires_in: 300 });
     expect(await state()).toMatchObject({ isActive: true, webId: WEBID });
-    expect(profileDb.state.records[0].session?.accessToken).toBe('fresh');
-    expect(fetchCalls.map(({ url }) => url)).toEqual([
-      session.tokenEndpoint,
-      session.tokenEndpoint,
-    ]);
+    expect(profileDb.state.records[0].session?.refreshToken).toBe('next');
+    expect(fetchCalls.map(({ url }) => url)).toEqual([session.tokenEndpoint]);
+  });
+
+  it('waits after a lost token rotation, then honours invalid_grant on the next attempt', async () => {
+    await seedSession();
+    storage.set('solid:granted-origins', [APPX.origin]);
+    await loadWorker();
+    const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = session;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const submitted: (string | null)[] = [];
+    try {
+      fetchImpl = async (_url, init) => {
+        submitted.push(new URLSearchParams(init?.body as URLSearchParams).get('refresh_token'));
+        if (submitted.length === 1) throw new DOMException('Reply lost', 'TimeoutError');
+        return Response.json({ error: 'invalid_grant' }, { status: 400 });
+      };
+      const state = () => send({ type: 'SOLID_GET_STATE' }, EXT_SENDER);
+      expect(await state()).toMatchObject({ isActive: true, providerUnavailable: true });
+      expect(profileDb.state.records[0].session).toEqual(session);
+      expect(await state()).toMatchObject({ isActive: true, providerUnavailable: true });
+      expect(submitted).toEqual([session.refreshToken]);
+      clock.mockReturnValue(now + 30_001);
+      expect(await state()).toMatchObject({ isActive: false, webId: null });
+      expect(profileDb.state.records[0]).toMatchObject({ session: null, keyPair: null });
+      expect(storage.get('solid:origin-grants')).toEqual([]);
+      alarmListener({ name: 'solid-session-refresh:1' });
+      expect(await state()).toMatchObject({ isActive: false });
+      expect(submitted).toEqual([session.refreshToken, session.refreshToken]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('keeps an account signed in when its token runs out without a connection', async () => {
@@ -4041,6 +4183,7 @@ describe('worker-owned class discovery', () => {
     });
     // Back online, the provider is asked again and its refusal counts.
     vi.stubGlobal('navigator', { onLine: true });
+    fetchImpl = async () => new Response(null, { status: 401 });
     expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
     expect(profileDb.state.records[0]).toMatchObject({ profile: { sessionState: 'signed-out' } });
   });
@@ -4090,6 +4233,9 @@ describe('worker-owned class discovery', () => {
 
   it.each([
     ['rejection', () => new Response(null, { status: 401 })],
+    ['bad request', () => new Response(null, { status: 400 })],
+    ['forbidden', () => new Response(null, { status: 403 })],
+    ['invalid client', () => Response.json({ error: 'invalid_client' }, { status: 502 })],
     [
       'busy reply with an explicit refusal',
       () => Response.json({ error: 'invalid_grant' }, { status: 503 }),
@@ -4117,7 +4263,7 @@ describe('worker-owned class discovery', () => {
     });
   });
 
-  it('does not treat a lost second reply after a nonce challenge as no reply', async () => {
+  it('keeps the account after a lost nonce retry until an actual refusal arrives', async () => {
     await seedSession();
     await loadWorker();
     profileDb.state.records[0].session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
@@ -4128,8 +4274,17 @@ describe('worker-owned class discovery', () => {
       vi.stubGlobal('navigator', { onLine: false });
       throw new TypeError('Connection ended');
     };
-    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    const session = profileDb.state.records[0].session;
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({
+      isActive: true,
+      webId: WEBID,
+    });
     expect(attempts).toBe(2);
+    expect(profileDb.state.records[0].session).toEqual(session);
+    vi.stubGlobal('navigator', { onLine: true });
+    fetchImpl = async () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    expect(await send({ type: 'SOLID_GET_STATE' }, EXT_SENDER)).toMatchObject({ isActive: false });
+    expect(fetchCalls).toHaveLength(3);
     expect(profileDb.state.records[0].session).toBeNull();
   });
 

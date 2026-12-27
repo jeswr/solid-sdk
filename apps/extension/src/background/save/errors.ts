@@ -4,9 +4,11 @@ import { BookmarkPrivacyError } from '@jeswr/solid-bookmark/pod';
 import { RecipePrivacyError } from '@jeswr/solid-recipe';
 import { StorageError } from '@jeswr/storage-client';
 import { UNCONFIRMED } from '../../shared/save';
+import { PROVIDER_UNAVAILABLE } from '../../shared/sign-in';
 
 const MESSAGES = {
   'signed-out': 'That account is signed out. Sign in again, then save.',
+  provider: PROVIDER_UNAVAILABLE,
   unreachable: 'Your pod didn’t answer. Check your connection, then try again.',
   // Nothing was sent, so this save can wait on this computer.
   offline: 'Your pod didn’t answer. Check your connection, then try again.',

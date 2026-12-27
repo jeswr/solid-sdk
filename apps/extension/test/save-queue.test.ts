@@ -127,6 +127,42 @@ describe('what is kept', () => {
       { id: expect.any(String), profileId: '1', title: 'A story', account: 'Alex', webId: WEBID },
     ]);
   });
+
+  it.each([
+    'check',
+    'write',
+  ])('leaves kept items waiting through a provider outage at %s', async (stage) => {
+    await offline(item({ note: 'My private note' }));
+    await offline(item({ url: `${PAGE}/two`, note: 'Second note' }));
+    const check = vi.fn(async () => ({ checked: true }));
+    const save = vi.fn(async () => ({}));
+    (stage === 'check' ? check : save).mockRejectedValueOnce(new SaveError('provider'));
+    const queue = new SaveQueue({
+      profiles: async () => ({ profiles: accounts as never }),
+      check,
+      save,
+    });
+    await queue.run();
+    expect(check).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(stage === 'write' ? 1 : 0);
+    const kept = await queue.list();
+    expect(kept).toHaveLength(2);
+    expect(kept[0].reason).toMatch(/couldn’t reach your sign-in provider.*try again/i);
+    expect(kept[0].signedOut).toBeUndefined();
+    // A later refusal requires sign-in. Do not promise to retry while signed out.
+    accounts[0].sessionState = 'signed-out';
+    expect((await queue.list())[0].signedOut).toBe(true);
+    expect((await queue.list())[0].reason).toBeUndefined();
+    accounts[0].sessionState = 'active';
+    await queue.run();
+    expect(await queue.list()).toEqual([]);
+    expect(save).toHaveBeenCalledWith(
+      '1',
+      WEBID,
+      expect.objectContaining({ note: 'My private note' }),
+    );
+    expect(save).toHaveBeenCalledWith('1', WEBID, expect.objectContaining({ note: 'Second note' }));
+  });
   it('keeps a save when the pod gave no answer before any write', async () => {
     down = true;
     expect(await commit()).toEqual({ ok: true, waiting: 'unreachable' });

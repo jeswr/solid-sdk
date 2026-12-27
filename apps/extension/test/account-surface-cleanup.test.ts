@@ -45,6 +45,7 @@ function mountSurfaceDom(): void {
     </section>
     <section id="busy" hidden></section>
     <section id="signed-in" hidden>
+      <p id="account-notice" role="alert" hidden></p>
       <jeswr-account-menu id="account-menu"></jeswr-account-menu>
       <a id="shortcut-profile" href="#"></a>
     </section>
@@ -303,6 +304,29 @@ describe('how a sign-in went', () => {
     await new Promise((resolve) => setTimeout(resolve));
   };
   const visible = (id: string) => !document.getElementById(id)!.closest('[hidden]');
+
+  it.each([
+    true,
+    false,
+  ])('keeps the account visible through a provider outage (popup %s)', async (popup) => {
+    const state = { webId: 'https://pod.example/me', isActive: true, providerUnavailable: true };
+    const steps = states(state);
+    const onAccount = vi.fn();
+    await show({ popup, onAccount });
+    const notice = document.getElementById('account-notice')!;
+    expect(visible('account-notice')).toBe(true);
+    expect(notice.getAttribute('role')).toBe('alert');
+    expect(notice.textContent).toMatch(/couldn’t reach your sign-in provider.*try again/i);
+    expect(visible('signed-out')).toBe(false);
+    expect(onAccount).toHaveBeenLastCalledWith(state.webId);
+    await liveMounts[0].refresh();
+    expect(visible('account-notice')).toBe(true);
+    expect(steps).toEqual([]);
+    state.providerUnavailable = false;
+    await liveMounts[0].refresh();
+    expect(visible('account-notice')).toBe(false);
+    expect(onAccount.mock.calls).toEqual([[state.webId], [state.webId], [state.webId]]);
+  });
 
   it('shows the way to the other window instead of an empty form', async () => {
     const steps = states({ signIn: { underway: { with: 'pods.example', window: true } } });

@@ -119,6 +119,7 @@ describe('the save form', () => {
   });
   it.each([
     ['offline', 'You’re offline. We’ll save this when you’re back.'],
+    ['provider', 'Your save was added to the waiting list.'],
     ['reconnecting', 'You’re back online. We’ll try to save this now.'],
     ['unreachable', 'Your pod didn’t answer. We’ll save this when it does.'],
   ] as const)('says that a save waits when %s', async (waiting, words) => {
@@ -130,6 +131,46 @@ describe('the save form', () => {
     expect(document.activeElement).toBe(heading);
     expect(root.querySelector('img')).toBeNull();
     await expectAccessible(document);
+  });
+  it.each([
+    'bookmark',
+    'event',
+  ])('resumes the blocked %s checks without replacing typed text or submitting', async (kind) => {
+    const listener = vi.fn();
+    Object.assign(chrome.runtime, { onMessage: { addListener: listener } });
+    const paused = {
+      error: 'We couldn’t reach your sign-in provider. We’ll try again automatically.',
+      providerUnavailable: true,
+    };
+    already = paused;
+    if (kind === 'event') {
+      eventDraft();
+      calendars = paused;
+    }
+    await show();
+    const title = field('title');
+    type('title', 'Keep these words');
+    title.focus();
+    expect(root.textContent).toContain('sign-in provider');
+    const submit = () => root.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(submit().disabled).toBe(kind === 'event');
+    already = { checked: true };
+    calendars = { calendars: [calendar('Mine', 'private')] };
+    const changed = () =>
+      listener.mock.calls[0][0]({ type: 'SOLID_STATE_CHANGED', webId: account('1').webId });
+    changed();
+    await settle();
+    expect(root.textContent).not.toContain('sign-in provider');
+    expect(submit().disabled).toBe(false);
+    expect(document.activeElement).toBe(title);
+    expect(title.value).toBe('Keep these words');
+    changed();
+    await settle();
+    expect(sent.filter(({ type }) => type === 'SOLID_SAVE_CHECK')).toHaveLength(2);
+    expect(sent.filter(({ type }) => type === 'SOLID_SAVE_CALENDARS')).toHaveLength(
+      kind === 'event' ? 2 : 0,
+    );
+    expect(commits()).toHaveLength(0);
   });
   it('shows the page’s words as words, and saves only when asked', async () => {
     await show();

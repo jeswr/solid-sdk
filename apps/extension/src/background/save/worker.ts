@@ -209,13 +209,16 @@ export class SaveWorker {
           return await this.waiting(message);
       }
     } catch (error) {
+      const code = saveErrorCode(error);
       return {
         error: saveErrorMessage(error),
-        ...(saveErrorCode(error) === 'unconfirmed' ? { unconfirmed: true } : {}),
-        ...(['changed', 'gone'].includes(saveErrorCode(error)) && 'bookmark' in message
-          ? { changed: true }
+        ...(code === 'provider' &&
+        (message.type === 'SOLID_SAVE_CHECK' || message.type === 'SOLID_SAVE_CALENDARS')
+          ? { providerUnavailable: true }
           : {}),
-        ...(saveErrorCode(error) === 'signed-out' ? { signedOut: true } : {}),
+        ...(code === 'unconfirmed' ? { unconfirmed: true } : {}),
+        ...(['changed', 'gone'].includes(code) && 'bookmark' in message ? { changed: true } : {}),
+        ...(code === 'signed-out' ? { signedOut: true } : {}),
       };
     }
   }
@@ -429,12 +432,16 @@ export class SaveWorker {
   private async commit(profileId: string, item: SaveItem): Promise<SaveCommitResponse> {
     if (!item || typeof item !== 'object') throw new SaveError('invalid');
     const offline = isOffline();
+    let provider: string | undefined;
     try {
       if (!offline) return await this.save(profileId, item);
     } catch (error) {
-      if (saveErrorCode(error) !== 'offline') throw error;
+      const code = saveErrorCode(error);
+      if (code === 'provider') provider = saveErrorMessage(error);
+      else if (code !== 'offline') throw error;
     }
-    await this.queue.add(profileId, item);
+    await this.queue.add(profileId, item, provider);
+    if (provider) return { ok: true, waiting: 'provider' };
     // The online event may have fired before this item reached storage.
     if (offline && !isOffline()) {
       void this.queue.run().catch(() => {});
@@ -512,7 +519,11 @@ export class SaveWorker {
       }));
     } catch (error) {
       const code = saveErrorCode(error);
-      if (code === 'failed' ? writes.sent : writes.unanswered && !DEFINITE.has(code))
+      if (
+        code === 'failed' || code === 'provider'
+          ? writes.sent
+          : writes.unanswered && !DEFINITE.has(code)
+      )
         throw new SaveError('unconfirmed');
       if (
         !writes.sent &&

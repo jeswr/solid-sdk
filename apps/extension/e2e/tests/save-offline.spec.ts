@@ -6,7 +6,14 @@ import { createPodClient } from '@jeswr/storage-client';
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { ownerFetch } from '../setup/owner-fetch';
-import { completeOidcLogin, endSession, openPopup, performLogin, TEST_WEBID } from './helpers';
+import {
+  completeOidcLogin,
+  endSession,
+  expireAccessToken,
+  openPopup,
+  performLogin,
+  TEST_WEBID,
+} from './helpers';
 import { checkPermissionAccessibility, setPermissionViewport } from './permission-a11y';
 
 const SLOW = { timeout: 20_000 };
@@ -48,6 +55,49 @@ async function saved(url: string) {
   const { items } = await createBookmarkRepository({ storage, fetch, profile: TEST_WEBID }).list();
   return items.map(({ data }) => data).filter((bookmark) => bookmark.url === url);
 }
+
+test('keeps the account and sends a bookmark once after a sign-in provider outage', async ({
+  context,
+  extensionId,
+}) => {
+  test.setTimeout(120_000);
+  await performLogin(context, extensionId);
+  const { page, url } = await story(context);
+  await context.serviceWorkers()[0].evaluate(() => {
+    // Fail only the next renewal. The scheduled retry goes to the real local provider.
+    const send = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (
+        init?.body instanceof URLSearchParams &&
+        init.body.get('grant_type') === 'refresh_token'
+      ) {
+        globalThis.fetch = send;
+        return new Response(null, { status: 503, headers: { 'Retry-After': '30' } });
+      }
+      return send(input, init);
+    };
+  });
+  await expireAccessToken(context);
+  const popup = await openPopup(context, page);
+  const notice = popup.locator('#account-notice');
+  await expect(notice).toContainText(/couldn’t reach your sign-in provider.*try again/i);
+  await expect(popup.locator('#signed-in')).toBeVisible();
+  await popup.getByLabel('Title', { exact: true }).fill('After the outage');
+  await popup.getByRole('button', { name: 'Save bookmark' }).press('Enter');
+  await expect(
+    popup.getByRole('heading', { name: 'Your save was added to the waiting list.' }),
+  ).toBeFocused();
+  await expect(popup.locator('#waiting summary')).toBeVisible();
+  await expect(popup.locator('#waiting')).toContainText(
+    /couldn’t reach your sign-in provider.*try again/i,
+  );
+  expect(await saved(url)).toEqual([]);
+  await expect(notice).toBeHidden({ timeout: 65_000 });
+  await expect(popup.locator('#signed-in')).toBeVisible();
+  await expect(popup.locator('#waiting summary')).toBeHidden(SLOW);
+  await expect(popup.getByText(/couldn’t reach your sign-in provider/i)).toHaveCount(0);
+  expect(await saved(url)).toMatchObject([{ title: 'After the outage' }]);
+});
 
 test('a page saved offline waits, is listed everywhere, and is sent once when back', async ({
   context,

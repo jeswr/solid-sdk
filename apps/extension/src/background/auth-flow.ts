@@ -42,8 +42,9 @@ import {
 const SCOPE = CLIENT_ID_SCOPE;
 
 // Bound the amount parsed as well as the time spent reading a provider or profile.
-async function providerText(response: Response): Promise<string> {
-  const bytes = await readBodyBounded(response.body, 1_000_000, 'The provider reply is too large.');
+const REPLY_TOO_LARGE = 'The provider reply is too large.';
+async function providerText(response: Response, timeout?: AbortSignal): Promise<string> {
+  const bytes = await readBodyBounded(response.body, 1_000_000, REPLY_TOO_LARGE, timeout);
   return new TextDecoder().decode(bytes);
 }
 
@@ -442,56 +443,87 @@ async function redeemCode(
 /** A provider reply which still counts if the last caller has gone away. */
 export class RefreshRefused extends Error {}
 
-/** A provider can send the next nonce on any reply, including an explicit denial. */
-async function requestedNonce(response: Response): Promise<string | undefined> {
+/** Read whole challenge parameters. A quoted description can itself mention error=... */
+function challengeErrors(response: Response): string[] {
+  const challenge = response.headers.get('www-authenticate') ?? '';
+  const params = /(?:^|[\s,])([\w-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s"]+))/g;
+  const errors = [];
+  for (const [, name, quoted, token] of challenge.matchAll(params)) {
+    if (name.toLowerCase() === 'error') errors.push(quoted ?? token);
+  }
+  return errors;
+}
+
+function unusableBody(error: unknown): boolean {
+  return (
+    error instanceof SyntaxError || (error instanceof Error && error.message === REPLY_TOO_LARGE)
+  );
+}
+
+/** A provider can send the next nonce on any reply, including an explicit denial.
+ * Null means the challenge was interrupted before we could tell which it was. */
+async function requestedNonce(
+  response: Response,
+  timeout?: AbortSignal,
+): Promise<string | null | undefined> {
   if (response.status !== 400 && response.status !== 401) return;
   const nonce = response.headers.get('dpop-nonce');
   if (!nonce) return;
-  const challenge = response.headers.get('www-authenticate') ?? '';
-  const error = /\berror\s*=\s*"?([^",\s]+)/i.exec(challenge)?.[1];
-  if (error && error !== 'use_dpop_nonce') return;
+  if (challengeErrors(response).some((error) => error !== 'use_dpop_nonce')) return;
   try {
-    const body = (await providerText(response)).trim();
+    const body = (await providerText(response, timeout)).trim();
     // Some providers give the challenge in the headers alone.
     if (!body || JSON.parse(body)?.error === 'use_dpop_nonce') return nonce;
-  } catch {
-    return;
+  } catch (error) {
+    if (!unusableBody(error)) return null;
   }
 }
 
-/** A busy server may have no OAuth response at all. An explicit refusal still wins. */
-async function providerBusy(response: Response): Promise<boolean> {
-  if (response.status !== 429 && response.status !== 503) return false;
-  if (response.headers.has('www-authenticate')) return false;
+/** A gateway or a busy provider may return HTML, a broken body or no reply.
+ * Only the grant's own refusal or a definitive HTTP denial ends the session. */
+async function refused(response: Response, timeout: AbortSignal): Promise<boolean> {
+  const denial = (error: unknown) => error === 'invalid_grant' || error === 'invalid_client';
+  if ([400, 401, 403].includes(response.status) || challengeErrors(response).some(denial)) {
+    void response.body?.cancel().catch(() => {});
+    return true;
+  }
   try {
-    const body = (await providerText(response)).trim();
-    if (!body || (!body.startsWith('{') && !response.headers.get('content-type')?.includes('json')))
-      return true;
-    const reply = JSON.parse(body);
-    return (
-      reply?.error === 'temporarily_unavailable' ||
-      reply?.error === 'server_error' ||
-      (reply?.error === undefined && !reply?.access_token && !reply?.refresh_token)
-    );
+    const reply = JSON.parse(await providerText(response, timeout));
+    return denial(reply?.error);
   } catch {
     return false;
   }
 }
 
-/** Null defers renewal during an outage, without returning any credentials. */
+export const REFRESH_RETRY_MS = 30_000;
+export const MAX_REFRESH_RETRY_MS = 300_000;
+
+/** Retry-After is either a number of seconds or an HTTP date. */
+function retryAfter(response: Response): { retryAfterMs: number } | null {
+  const value = response.headers.get('retry-after')?.trim();
+  if (!value) return null;
+  const delay = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : /^[a-z]{3}, /i.test(value)
+      ? Date.parse(value) - Date.now()
+      : Number.NaN;
+  if (Number.isNaN(delay)) return null;
+  return { retryAfterMs: Math.min(MAX_REFRESH_RETRY_MS, Math.max(REFRESH_RETRY_MS, delay)) };
+}
+
+/** Null defers renewal for the usual interval. Neither deferred result grants access. */
 export async function refreshSession(
   session: StoredSession,
   keyPair: CryptoKeyPair,
   signal?: AbortSignal,
-): Promise<StoredSession | null> {
+): Promise<StoredSession | { retryAfterMs: number } | null> {
   signal?.throwIfAborted();
-  if (!session.refreshToken) throw new Error('No refresh token; re-login required.');
+  if (!session.refreshToken) throw new RefreshRefused('No refresh token; re-login required.');
   if (!session.dpopJkt || session.dpopJkt !== (await dpopThumbprint(keyPair.publicKey))) {
-    throw new Error('Session does not match the profile DPoP key.');
+    throw new RefreshRefused('Session does not match the profile DPoP key.');
   }
 
-  let requestedAt = 0;
-  const grant = async (nonce?: string): Promise<Response | null> => {
+  const grant = async (nonce?: string) => {
     const proof = await createDpopProof({
       keyPair,
       htm: 'POST',
@@ -502,8 +534,8 @@ export async function refreshSession(
     // A toolbar refresh has no page request deadline. Bound the headers and body,
     // preserving cancellation when the last caller leaves.
     const timeout = AbortSignal.timeout(REQUEST_LIMIT_MS);
-    requestedAt = Date.now();
-    return fetch(session.tokenEndpoint, {
+    const requestedAt = Date.now();
+    const response = await fetch(session.tokenEndpoint, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: proof },
@@ -514,28 +546,41 @@ export async function refreshSession(
         scope: SCOPE,
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    }).catch((error: unknown) => {
+    }).catch(() => {
       signal?.throwIfAborted();
-      // A lost first attempt while offline can wait for reconnect.
-      if (!nonce && error instanceof TypeError && globalThis.navigator?.onLine === false)
-        return null;
-      throw error;
+      // The provider may have rotated the token before we lost its reply.
+      // A later attempt can still succeed or conclusively return invalid_grant.
+      return null;
     });
+    return { response, timeout, requestedAt };
   };
 
-  let response = await grant();
+  const first = await grant();
+  if (!first.response) return null;
+  const nonce = await requestedNonce(first.response, first.timeout);
+  if (nonce === null) {
+    signal?.throwIfAborted();
+    return retryAfter(first.response);
+  }
+  const { response, timeout, requestedAt } = nonce ? await grant(nonce) : first;
   if (!response) return null;
-  const nonce = await requestedNonce(response);
-  if (nonce) response = await grant(nonce);
-  if (!response?.ok) {
-    if (response && (await providerBusy(response))) return null;
-    throw new RefreshRefused(`Token refresh failed (${response?.status}).`);
+  if (!response.ok) {
+    if (await refused(response, timeout))
+      throw new RefreshRefused(`Token refresh failed (${response.status}).`);
+    signal?.throwIfAborted();
+    return retryAfter(response);
   }
 
-  const tokens = await providerJson<TokenReply>(response).catch((error) => {
-    if (signal?.aborted && !(error instanceof SyntaxError)) throw error;
-    throw new RefreshRefused(UNUSABLE_TOKEN);
-  });
+  let tokens: TokenReply;
+  try {
+    tokens = JSON.parse(await providerText(response, timeout));
+  } catch (error) {
+    // A complete but invalid success reply is conclusive. A connection
+    // interrupted while reading it tells us nothing about the grant.
+    if (unusableBody(error)) throw new RefreshRefused(UNUSABLE_TOKEN);
+    signal?.throwIfAborted();
+    return retryAfter(response);
+  }
   const expiresAt = tokenExpiry(tokens, requestedAt);
   if (!expiresAt) throw new RefreshRefused(UNUSABLE_TOKEN);
   signal?.throwIfAborted();

@@ -19,6 +19,7 @@ import { seedOriginGrantFixtures } from './profile-fixtures';
 import * as jose from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSignedInIcon } from '../src/background/action-icon';
+import { RefreshRefused } from '../src/background/auth-flow';
 import { generateDpopKeyPair } from '../src/background/core/dpop';
 import type { StoredDpopKeyRecord } from '../src/background/core/dpop-key-db';
 import { ProfileStore } from '../src/background/core/profile-store';
@@ -1578,6 +1579,142 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(reading?.aborted).toBe(true);
   });
 
+  it('keeps both earlier and new saves until the sign-in provider recovers, then sends each once', async () => {
+    const pod = new MemoryPod();
+    profileDb.state.migrated = true;
+    const store = new ProfileStore(profileDb, async () => {});
+    const { session, keyPair, display } = await profileCredentials();
+    await store.login({ ...session, webId: SAVE_WEBID }, keyPair, {
+      ...display,
+      webId: SAVE_WEBID,
+      photoUrl: null,
+    });
+    let alarm!: (event: { name: string }) => void;
+    Object.assign(chrome, {
+      alarms: {
+        create: vi.fn(async () => {}),
+        clear: vi.fn(async () => true),
+        onAlarm: {
+          addListener: (listener: typeof alarm) => {
+            alarm = listener;
+          },
+        },
+      },
+    });
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const surface = { ...PROFILE_OWNER, id: EXTENSION_ID };
+    const commit = (title: string) =>
+      sendMessage(
+        {
+          type: 'SOLID_SAVE_COMMIT',
+          profileId: '1',
+          item: {
+            kind: 'bookmark',
+            url: `https://news.example/${title}`,
+            title,
+            description: '',
+            note: `Private ${title}`,
+            tags: '',
+          },
+        },
+        surface,
+      );
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(await commit('earlier')).toEqual({ ok: true, waiting: 'offline' });
+    const expired = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = expired;
+    vi.stubGlobal('navigator', { onLine: true });
+    let renewals = 0;
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      fetchImpl = async (url, init) => {
+        if (url === session.tokenEndpoint) {
+          if (++renewals === 1)
+            return new Response(null, { status: 503, headers: { 'Retry-After': '60' } });
+          return Response.json({ access_token: 'renewed', refresh_token: 'next', expires_in: 300 });
+        }
+        return pod.fetch(url, init);
+      };
+      expect(await commit('today')).toEqual({ ok: true, waiting: 'provider' });
+      for (const type of ['SOLID_SAVE_CHECK', 'SOLID_SAVE_CALENDARS']) {
+        expect(
+          await sendMessage(
+            { type, kind: 'bookmark', profileId: '1', url: 'https://news.example/today' },
+            surface,
+          ),
+        ).toMatchObject({
+          providerUnavailable: true,
+          error: expect.stringContaining('sign-in provider'),
+        });
+      }
+      const waiting = async () =>
+        (await sendMessage({ type: 'SOLID_SAVE_WAITING', action: 'list' }, surface)).waiting as {
+          id: string;
+          title: string;
+          signedOut?: boolean;
+          reason?: string;
+        }[];
+      const kept = await waiting();
+      expect(kept.map(({ title }) => title)).toEqual(['earlier', 'today']);
+      expect(kept.some(({ signedOut }) => signedOut)).toBe(false);
+      expect(kept[1].reason).toMatch(/sign-in provider/);
+      await sendMessage({ type: 'SOLID_SAVE_WAITING', action: 'send', id: kept[0].id }, surface);
+      expect((await waiting())[0].reason).toMatch(/sign-in provider/);
+      expect(profileDb.state.records[0].session).toEqual(expired);
+      expect(fetchCalls.map(({ url }) => url)).toEqual([session.tokenEndpoint]);
+      expect(pod.requests).toEqual([]);
+      clock.mockReturnValue(now + 60_000);
+      alarm({ name: 'solid-session-refresh:1' });
+      await vi.waitFor(async () => expect(await waiting()).toEqual([]), { timeout: 5_000 });
+      expect(renewals).toBe(2);
+      const filled = [...pod.files.values()].map(({ body }) => body);
+      for (const note of ['Private earlier', 'Private today'])
+        expect(filled.filter((body) => body.includes(note))).toHaveLength(1);
+      expect(pod.requests.filter(({ method }) => method === 'POST')).toHaveLength(2);
+      expect(profileDb.state.records[0].session?.refreshToken).toBe('next');
+      // End the detached Type Index updates before the next worker is loaded.
+      expect(await profileMessage('SOLID_LOGOUT')).toMatchObject({ ok: true });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps refresh waits separate for accounts and clears a wait when its owner signs out', async () => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    profileDb.state.records[0].session = { ...a.session, expiresAt: Date.now() + 10_000 };
+    profileDb.state.records[1].session = { ...b.session, expiresAt: 0 };
+    fetchImpl = async (_url, init) => {
+      const token = new URLSearchParams(init?.body as URLSearchParams).get('refresh_token');
+      if (token === a.session.refreshToken)
+        return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+      return Response.json({ access_token: 'renewed', expires_in: 300 });
+    };
+    expect(await profileMessage('SOLID_GET_STATE')).toMatchObject({
+      isActive: true,
+      webId: a.session.webId,
+      providerUnavailable: true,
+    });
+    expect(await profileFetch()).toMatchObject({ error: 'Not authenticated' });
+    expect(
+      await sendMessage(
+        { type: 'SOLID_GET_STATE', stampedOrigin: PROFILE_APP_B.origin },
+        PROFILE_APP_B,
+      ),
+    ).toMatchObject({ isActive: true, webId: b.session.webId });
+    expect(profileDb.state.records[1].session?.accessToken).toBe('renewed');
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      a.session.tokenEndpoint,
+      b.session.tokenEndpoint,
+    ]);
+    expect(await profileMessage('SOLID_LOGOUT')).toMatchObject({ ok: true });
+    expect(profileDb.state.records[0].session).toBeNull();
+    expect(await profileMessage('SOLID_GET_STATE')).not.toHaveProperty('providerUnavailable');
+    expect(profileDb.state.records[1].session?.accessToken).toBe('renewed');
+  });
+
   it.each([
     'renewed',
     'refused',
@@ -3120,8 +3257,9 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
   ])('discards a refresh-failure toolbar reset superseded by %s', async (next) => {
     const { a } = await twoProfiles();
     vi.doMock('../src/background/auth-flow', () => ({
+      RefreshRefused,
       initiateLogin: vi.fn(async () => ({ ...a, name: 'alice', photoUrl: null })),
-      refreshSession: vi.fn().mockRejectedValue(new Error('fixture refresh denied')),
+      refreshSession: vi.fn().mockRejectedValue(new RefreshRefused('fixture refresh denied')),
     }));
     installIconCanvas();
     await loadWorker();
@@ -3303,6 +3441,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
       rejectRefresh = reject;
     });
     vi.doMock('../src/background/auth-flow', () => ({
+      RefreshRefused,
       initiateLogin: vi.fn(async () => ({ ...replacement, name: 'alice', photoUrl: null })),
       refreshSession: vi.fn(() => {
         refreshEntered();
@@ -3345,7 +3484,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     await committing;
     // The lifecycle queue is held, but its login has not replaced the old tokens yet.
     // A refresh failure must queue its credential read behind this login too.
-    rejectRefresh(new Error('fixture old refresh denied'));
+    rejectRefresh(new RefreshRefused('fixture old refresh denied'));
     await new Promise((resolve) => setTimeout(resolve, 0));
     releaseLogin();
     expect((await relogin).ok).toBe(true);
@@ -3378,6 +3517,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
       rejectRefresh = reject;
     });
     vi.doMock('../src/background/auth-flow', () => ({
+      RefreshRefused,
       initiateLogin: vi.fn(async () => ({ ...replacement, name: 'alice', photoUrl: null })),
       refreshSession: vi.fn(() => {
         entered();
@@ -3390,7 +3530,7 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     await started;
     expect((await profileMessage('SOLID_LOGIN', { webId: a.session.webId })).ok).toBe(true);
     const committed = structuredClone(profileDb.state.records[0]);
-    rejectRefresh(new Error('fixture old refresh denied'));
+    rejectRefresh(new RefreshRefused('fixture old refresh denied'));
     expect((await pending).isActive).toBe(true);
     expect(profileDb.state.records[0]).toEqual(committed);
     expect((await profileFetch()).status).toBe(200);

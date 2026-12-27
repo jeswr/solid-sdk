@@ -26,6 +26,7 @@ const MAX_CHECKS = 10;
 /** Nothing is wrong with the item itself, so it is tried again at the next chance. */
 const TRY_AGAIN: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
   'offline',
+  'provider',
   'unreachable',
   'busy',
   'stopped',
@@ -35,6 +36,7 @@ const TRY_AGAIN: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
 /** The rest of the account's items would meet the same answer now. */
 const STOP: ReadonlySet<SaveErrorCode> = new Set<SaveErrorCode>([
   'offline',
+  'provider',
   'unreachable',
   'busy',
   'signed-out',
@@ -117,7 +119,7 @@ export class SaveQueue {
   }
 
   /** Keep a save that never left this computer. Rejects, saying why, when it can't be kept. */
-  async add(profileId: string, item: SaveItem): Promise<void> {
+  async add(profileId: string, item: SaveItem, note?: string): Promise<void> {
     if (bytes(item) > MAX_ITEM_BYTES)
       throw new SaveError(
         'unreachable',
@@ -151,6 +153,7 @@ export class SaveQueue {
           id: crypto.randomUUID(),
           webId: account.webId,
           item,
+          ...(note ? { note } : {}),
           ...(item.kind === 'event' && !item.allDay
             ? { times: { zone: zone(), start: instant(item.start), end: instant(item.end) } }
             : {}),
@@ -197,7 +200,7 @@ export class SaveQueue {
           account: line(account.label, 60) || webId,
           ...(id === this.current ? { sending: true } : {}),
           ...(account.sessionState === 'active' ? {} : { signedOut: true }),
-          ...((held ?? note) ? { reason: held ?? note } : {}),
+          ...(held || (account.sessionState === 'active' && note) ? { reason: held ?? note } : {}),
         }));
     });
   }

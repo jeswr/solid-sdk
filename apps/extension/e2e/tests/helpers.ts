@@ -212,7 +212,15 @@ export async function openPopup(context: BrowserContext, page: Page): Promise<Pa
 
 /** The session ends by itself: the provider no longer renews it. */
 export async function endSession(context: BrowserContext): Promise<void> {
-  await context.serviceWorkers()[0].evaluate(async () => {
+  await expireAccessToken(context, true);
+}
+
+/** Expire the access token without interrupting a real CSS renewal unless requested. */
+export async function expireAccessToken(
+  context: BrowserContext,
+  refuseRefresh = false,
+): Promise<void> {
+  await context.serviceWorkers()[0].evaluate(async (refused) => {
     const name = (await indexedDB.databases()).map((db) => db.name!);
     for (const each of name) {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -229,7 +237,11 @@ export async function endSession(context: BrowserContext): Promise<void> {
             if (cursor.value?.session?.expiresAt)
               cursor.update({
                 ...cursor.value,
-                session: { ...cursor.value.session, expiresAt: 0, refreshToken: 'ended' },
+                session: {
+                  ...cursor.value.session,
+                  expiresAt: 0,
+                  ...(refused ? { refreshToken: 'ended' } : {}),
+                },
               });
             cursor.continue();
           };
@@ -237,5 +249,5 @@ export async function endSession(context: BrowserContext): Promise<void> {
       }
       db.close();
     }
-  });
+  }, refuseRefresh);
 }

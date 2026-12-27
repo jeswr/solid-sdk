@@ -3,6 +3,9 @@
 /** What the extension's own surfaces and the worker say to each other about a sign-in. */
 import type { BookmarkChanges, PageDraft, SavedBookmark, SaveKind } from './save';
 
+export const PROVIDER_UNAVAILABLE =
+  'We couldn’t reach your sign-in provider. We’ll try again automatically.';
+
 /** What the person had put in the save form, field by field. */
 export interface TypedSave {
   readonly kind: SaveKind;

@@ -11,7 +11,7 @@
  * A generation token guards refresh(), so a slow answer can't paint over a newer one.
  */
 import type { SessionState } from '../shared/messages';
-import type { AfterSignIn } from '../shared/sign-in';
+import { type AfterSignIn, PROVIDER_UNAVAILABLE } from '../shared/sign-in';
 import { OPEN_POD_URL } from '../shared/suite';
 import { mountProfileSwitcher } from './profile-switcher';
 import { mountSignInForm } from './sign-in-form';
@@ -151,8 +151,9 @@ export function mountAccountSurface(
     if (state.photoUrl) accountMenu.setAttribute('avatar-url', state.photoUrl);
     else accountMenu.removeAttribute('avatar-url');
     if (notice) {
-      notice.textContent = state.signInError ?? '';
-      notice.hidden = !state.signInError;
+      const message = state.signInError ?? (state.providerUnavailable ? PROVIDER_UNAVAILABLE : '');
+      notice.textContent = message;
+      notice.hidden = !message;
     }
     show('signed-in');
     // Said once, here; the next surface to open has nothing left to say.

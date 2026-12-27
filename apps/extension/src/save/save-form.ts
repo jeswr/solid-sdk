@@ -113,6 +113,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
   let touched = false;
   let ownerId: string | undefined;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  let resumeChecks: (() => void) | undefined;
 
   function h<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -131,7 +132,10 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
   }
   const heading = (text: string) =>
     h('h2', { id: 'save-heading', className: 'save-heading', tabIndex: -1 }, text);
-  const show = (...children: Node[]) => root.replaceChildren(...children);
+  const show = (...children: Node[]) => {
+    resumeChecks = undefined;
+    root.replaceChildren(...children);
+  };
   const say = (title: string, message: string, ...more: Node[]) =>
     show(heading(title), h('p', { className: 'save-message' }, message), ...more);
 
@@ -141,9 +145,10 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     touched = false;
     clearTimeout(checkTimer);
     root.removeAttribute('aria-busy');
-    root.replaceChildren();
+    show();
   };
-  const signedOut = (message: { type?: string; profileId?: string }) => {
+  const accountChanged = (message: { type?: string; profileId?: string }) => {
+    if (message?.type === 'SOLID_STATE_CHANGED') resumeChecks?.();
     if (message?.type !== 'SOLID_SAVE_CLEARED') return;
     if (message.profileId && ownerId && message.profileId !== ownerId) {
       const select = root.querySelector<HTMLSelectElement>('#save-account');
@@ -159,7 +164,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     root.querySelector('h2')?.focus();
     options.onCleared?.();
   };
-  chrome.runtime.onMessage?.addListener(signedOut);
+  chrome.runtime.onMessage?.addListener(accountChanged);
 
   async function load(source: SaveSource): Promise<void> {
     const current = ++generation;
@@ -203,6 +208,8 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     let profileId = defaultAccount;
     ownerId = profileId;
     let checking = 0;
+    let checkPaused = false;
+    let calendarsPaused = false;
     /** The account's calendars, once known. Saving an event waits for them. */
     let calendars: readonly SaveCalendar[] | undefined;
     let chosenAudience: SaveCalendar | undefined;
@@ -466,6 +473,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
 
     const calendarField = h('div', { id: 'save-calendar-field', className: 'field' });
     async function loadCalendars(): Promise<void> {
+      calendarsPaused = false;
       const id = ++calendarsAsked;
       if (!profileId) {
         calendars = undefined;
@@ -482,6 +490,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         profileId,
       });
       if (id !== calendarsAsked || view !== generation || kind !== 'event') return;
+      calendarsPaused = !!reply.providerUnavailable;
       // Not being able to read a calendar is not the same as having none.
       const failed = !reply.calendars || (reply.incomplete && reply.calendars.length === 0);
       calendars = failed ? undefined : reply.calendars;
@@ -617,6 +626,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     }
 
     function scheduleCheck(delay = CHECK_DELAY_MS, keepEdit = false): void {
+      checkPaused = false;
       clearTimeout(checkTimer);
       const id = ++checking;
       known = undefined;
@@ -648,6 +658,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
         });
         if (id !== checking || view !== generation || !form.isConnected) return undefined;
       } while (reply.more && ++asked < MAX_CHECKS);
+      checkPaused = !verify && !!reply.providerUnavailable;
       myTags = reply.tags ?? [];
       suggestions?.offer(myTags);
       if (reply.error) {
@@ -883,7 +894,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     function backToForm(): HTMLElement {
       const again = h('button', { type: 'button', className: 'secondary' }, 'Back to the form');
       again.addEventListener('click', () => {
-        show(form);
+        showForm();
         setSaving(false);
         if (kind === 'event') {
           calendars = undefined;
@@ -1047,9 +1058,11 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       const text = heading(
         why === 'offline'
           ? 'You’re offline. We’ll save this when you’re back.'
-          : why === 'reconnecting'
-            ? 'You’re back online. We’ll try to save this now.'
-            : 'Your pod didn’t answer. We’ll save this when it does.',
+          : why === 'provider'
+            ? 'Your save was added to the waiting list.'
+            : why === 'reconnecting'
+              ? 'You’re back online. We’ll try to save this now.'
+              : 'Your pod didn’t answer. We’ll save this when it does.',
       );
       const account = accounts.find(({ id }) => id === profileId);
       show(
@@ -1250,7 +1263,16 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       event.preventDefault();
       void commit();
     });
-    show(form);
+    function showForm(): void {
+      show(form);
+      // Retry only the blocked reads. Reopening the form would reset the person's edits.
+      resumeChecks = () => {
+        if (saving || view !== generation || !form.isConnected) return;
+        if (calendarsPaused && kind === 'event') void loadCalendars();
+        if (checkPaused) scheduleCheck(0, true);
+      };
+    }
+    showForm();
     drawFields();
     remember();
     // Ready to type, or to save with Enter, unless the person has already gone somewhere.
@@ -1265,7 +1287,8 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     dispose() {
       generation++;
       clearTimeout(checkTimer);
-      chrome.runtime.onMessage?.removeListener(signedOut);
+      resumeChecks = undefined;
+      chrome.runtime.onMessage?.removeListener(accountChanged);
     },
   };
 }
