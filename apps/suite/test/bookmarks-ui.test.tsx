@@ -203,7 +203,7 @@ it("keeps exactly what was typed through Back and never submits a draft", async 
 it("keeps a draft underneath an incoming shared address and its details", async () => {
   await render();
   await type(field("Link to save"), "example.com/half");
-  history.replaceState(null, "", "/bookmarks#add=example.net%2Fnew&title=Shared&note=Words");
+  history.replaceState(null, "", "/bookmarks#title=Shared&add=example.net%2Fnew&note=Words");
   await reopen();
   await type(field("Title"), "My title");
   await reopen();
@@ -220,7 +220,7 @@ it("keeps a draft underneath an incoming shared address and its details", async 
 });
 
 it("keeps details through a half-typed tag and only the person's typing when changing address", async () => {
-  history.replaceState(null, "", "/bookmarks#add=example.net%2Fnew&title=Shared&note=Words");
+  history.replaceState(null, "", "/bookmarks#title=Shared&add=example.net%2Fnew&note=Words");
   await render();
   await type(field("Link to save"), "example.net/new #");
   await reopen();
@@ -249,7 +249,7 @@ it("keeps details through a half-typed tag and only the person's typing when cha
 it("brings the older draft back when the last edited detail of a shared link is cleared", async () => {
   await render();
   await type(field("Link to save"), "example.com/unfinished");
-  history.replaceState(null, "", "/bookmarks#add=example.net&note=Words");
+  history.replaceState(null, "", "/bookmarks#note=Words&add=example.net");
   await reopen();
   await type(field("Notes"), "Typed here");
   await type(field("Link to save"), "");
@@ -262,7 +262,7 @@ it("brings the older draft back when the last edited detail of a shared link is 
 });
 
 it("never submits the previous title from a duplicate notice after more typing", async () => {
-  history.replaceState(null, "", "/bookmarks#add=https%3A%2F%2Fexample.org%2F%23top&title=Shared");
+  history.replaceState(null, "", "/bookmarks#title=Shared&add=https%3A%2F%2Fexample.org%2F%23top");
   await render();
   await click(button("Save"));
   expect(button("Save again")).toBeDefined();

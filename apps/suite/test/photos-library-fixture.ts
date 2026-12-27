@@ -54,10 +54,10 @@ export async function fillLibrary(page: Page, count: number, distinctPictures = 
       // Give the benchmark distinct JPEGs so reusing one decoded picture can't
       // hide the cost of scrolling. The functional spec only needs distinct URLs.
       async function picture(index: number) {
-        const hue = (index * 73) % 360;
+        const colours = ["tomato", "teal", "gold", "orchid", "steelblue", "olive", "coral"];
         const light = context.createLinearGradient(index % 137, 0, 160, 120);
-        light.addColorStop(0, `hsl(${hue} 60% 76%)`);
-        light.addColorStop(1, `hsl(${hue + 50} 56% 32%)`);
+        light.addColorStop(0, colours[index % 7] as string);
+        light.addColorStop(1, colours[(index * 3 + 1) % 7] as string);
         context.fillStyle = light;
         context.fillRect(0, 0, 160, 120);
         context.fillStyle = "white";
