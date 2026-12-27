@@ -106,6 +106,24 @@ it("downloads only the missing attachment and reuses the rest of the saved list"
   expect(await (await copy.files.read(second))?.text()).toBe("%PDF-1.4");
 });
 
+it("keeps the next ticket offline even when the first attachment is gone on every refresh", async () => {
+  const copy = make();
+  copy.save(bundle(card(first), card(second, "Ticket")));
+  const fetch = copy.wrap(async (url) =>
+    url === first ? new Response(null, { status: 404 }) : new Response(pdf),
+  );
+  const download = vi.fn(async (url: string) => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Missing attachment");
+    return response.blob();
+  });
+  await copy.files.sync(download);
+  await copy.files.sync(download);
+  expect(download.mock.calls).toEqual([[first], [second], [first]]);
+  expect(await make().files.read(first)).toBeUndefined();
+  expect(await (await make().files.read(second))?.text()).toBe("%PDF-1.4");
+});
+
 it("prunes a replaced file only when no saved card still uses it", async () => {
   const copy = make();
   copy.save(bundle(card(first), card(first, "Other")));
@@ -214,6 +232,9 @@ it("leaves the card readable if the file is unreachable or device storage fails"
   });
   expect(await copy.files.save(first, pdf)).toBe(false);
   expect(await copy.files.read(first)).toBeUndefined();
+  const confirmed = vi.fn();
+  expect(await copy.files.preview(first, async () => pdf, confirmed)).toBe(pdf);
+  expect(confirmed).toHaveBeenCalledExactlyOnceWith(false);
   expect(copy.standIn(true)?.items[0]?.file).toBe(first);
   copy.clear();
 });
@@ -238,19 +259,77 @@ it("stores a checked preview and refuses late previews once a file or its folder
   expect(copy.standIn(true)).toBeUndefined();
 });
 
-it("checks the list again after opening IndexedDB and stops the next background read on refusal", async () => {
+it("cannot restore a photo from a preview started before another tab was refused access", async () => {
+  const viewing = make();
+  const other = make();
+  viewing.save(bundle(card(first)));
+  expect(await viewing.files.save(first, picture())).toBe(true);
+  expect(await other.files.read(first)).toBeDefined();
+  const held = Promise.withResolvers<Blob>();
+  const read = vi.fn(() => held.promise);
+  const confirmation = Promise.withResolvers<boolean>();
+  const preview = viewing.files.preview(first, read, confirmation.resolve);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith(first));
+  await other.wrap(async () => new Response(null, { status: 403 }))(first);
+  expect(await other.files.read(first)).toBeUndefined();
+  held.resolve(picture("old preview"));
+  await preview;
+  const saved = await confirmation.promise;
+  expect(await make().files.read(first)).toBeUndefined();
+  expect(saved).toBe(false);
+  expect(other.standIn(true)?.items).toEqual([card(first)]);
+});
+
+it("keeps a different photo being opened while a refusal and a list refresh arrive", async () => {
+  const copy = make();
+  copy.save(bundle(card(first), card(second, "Ticket")));
+  const confirmation = Promise.withResolvers<boolean>();
+  await copy.files.preview(
+    second,
+    async () => {
+      await copy.files.forget(first);
+      await make().files.sync();
+      return pdf;
+    },
+    confirmation.resolve,
+  );
+  expect(await confirmation.promise).toBe(true);
+  expect(await (await make().files.read(second))?.text()).toBe("%PDF-1.4");
+});
+
+it("rejects an old download after a refusal and a new read of the same URL, and keeps going", async () => {
+  const syncing = make();
+  const other = make();
+  syncing.save(bundle(card(first), card(second, "Ticket")));
+  const download = vi.fn(async (url: string) => {
+    if (url === second) return pdf;
+    await other.wrap(async () => new Response(null, { status: 403 }))(first);
+    const saved = Promise.withResolvers<boolean>();
+    await other.files.preview(first, async () => picture("fresh"), saved.resolve);
+    await saved.promise;
+    return picture("old");
+  });
+  await syncing.files.sync(download);
+  expect(download.mock.calls).toEqual([[first], [second]]);
+  expect(await (await other.files.read(first))?.text()).toBe("fresh");
+  expect(await (await other.files.read(second))?.text()).toBe("%PDF-1.4");
+});
+
+it("checks the list again after opening IndexedDB and stops the next background read on folder refusal", async () => {
   const copy = make();
   copy.save(bundle(card(first), card(second, "Other")));
   const saving = copy.files.save(first, pdf);
   storage.removeItem(key);
   expect(await saving).toBe(false);
   copy.save(bundle(card(first), card(second, "Other")));
+  const refuse = copy.wrap(async () => new Response(null, { status: 403 }));
   const download = vi.fn(async () => {
-    await copy.files.forget(first);
+    await refuse(`${folder}files/`);
     throw new TypeError("refused");
   });
   await copy.files.sync(download);
-  expect(download).toHaveBeenCalledOnce();
+  expect(download).toHaveBeenCalledExactlyOnceWith(first);
+  expect(copy.standIn(true)).toBeUndefined();
 });
 
 it("makes room for an opened card, also when a file was already saved at its address", async () => {
@@ -327,7 +406,9 @@ it("stops late previews and refusals from a closed wallet reaching a new sign-in
   const cards = bundle(card(first));
   old.save(cards);
   const delayed = Promise.withResolvers<Blob>();
-  const preview = old.files.preview(first, () => delayed.promise);
+  const read = vi.fn(() => delayed.promise);
+  const preview = old.files.preview(first, read);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
   const waiting = Promise.withResolvers<Response>();
   const refusal = old.wrap(() => waiting.promise)(folder);
   old.close();
@@ -342,6 +423,28 @@ it("stops late previews and refusals from a closed wallet reaching a new sign-in
   expect(await old.files.read(first)).toBeUndefined();
   expect(next.standIn(true)?.items[0]?.name).toBe("Insurance");
   expect(await (await next.files.read(first))?.text()).toBe("new account session");
+});
+
+it("never starts a pod read after Wallet closed while opening the file database", async () => {
+  const copy = make();
+  copy.save(bundle(card(first)));
+  const read = vi.fn(async () => picture());
+  const preview = copy.files.preview(first, read);
+  copy.close();
+  await expect(preview).rejects.toMatchObject({ name: "AbortError" });
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("can view a file online but cannot keep it if the card list disappeared during open", async () => {
+  const copy = make();
+  copy.save(bundle(card(first)));
+  const confirmed = vi.fn();
+  const preview = copy.files.preview(first, async () => pdf, confirmed);
+  storage.removeItem(key);
+  expect(await preview).toBe(pdf);
+  expect(confirmed).toHaveBeenCalledExactlyOnceWith(false);
+  copy.save(bundle(card(first)));
+  expect(await copy.files.read(first)).toBeUndefined();
 });
 
 it("does not strand an accepted card behind blocked browser storage", async () => {
@@ -422,4 +525,18 @@ it("only confirms an opened file after the local write completes", async () => {
   await copy.files.preview(first, async () => pdf, retried);
   await vi.waitFor(() => expect(retried).toHaveBeenCalledExactlyOnceWith(true));
   expect(await (await copy.files.read(first))?.text()).toBe("%PDF-1.4");
+});
+
+it("does not confirm an opened file after the Wallet has closed during its write", async () => {
+  const copy = make();
+  copy.save(bundle(card(first)));
+  const saving = Promise.withResolvers<boolean>();
+  const confirmed = vi.fn();
+  const save = vi.spyOn(copy.files, "save").mockReturnValueOnce(saving.promise);
+  await copy.files.preview(first, async () => pdf, confirmed);
+  expect(save).toHaveBeenCalledOnce();
+  copy.close();
+  saving.resolve(true);
+  await saving.promise;
+  expect(confirmed).not.toHaveBeenCalled();
 });

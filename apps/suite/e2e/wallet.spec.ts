@@ -12,6 +12,7 @@ import { fadedIn } from "./axe-results";
 import { saved as calendarSaved, eventEditor } from "./calendar/fixtures";
 import { seedDemoSession } from "./demo-session";
 import { searchBox, searchFor } from "./header-search";
+import { holdDemoRead } from "./hold-demo-read";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -1390,12 +1391,9 @@ test("archives a membership on this device and returns it to Wallet offline", as
   await expect(summary).toHaveCount(0);
 });
 
-test("distinguishes a saved card from a blocked offline photo and lets the owner retry", async ({
-  page,
-  context,
-}) => {
-  // Block only the attachment database. The demo pod itself also uses IndexedDB.
-  await page.evaluate(() => {
+/** Block only the attachment database until the next reload. The demo pod also uses IndexedDB. */
+const blockPhotoStorage = (page: Page) =>
+  page.evaluate(() => {
     const open = indexedDB.open.bind(indexedDB);
     Object.defineProperty(indexedDB, "open", {
       configurable: true,
@@ -1406,6 +1404,12 @@ test("distinguishes a saved card from a blocked offline photo and lets the owner
       },
     });
   });
+
+test("distinguishes a saved card from a blocked offline photo and lets the owner retry", async ({
+  page,
+  context,
+}) => {
+  await blockPhotoStorage(page);
   await newCard(page).click();
   const form = page.getByRole("dialog");
   await form.getByRole("button", { name: /^Membership/ }).click();
@@ -1508,11 +1512,7 @@ test("after turning copies off an open Wallet never promises a device save", asy
   await context.setOffline(false);
 });
 
-test("a refused photo disappears from the device while its card stays available offline", async ({
-  page,
-  context,
-}) => {
-  const name = "Climbing permit";
+async function addPhotoCard(page: Page, name: string) {
   await newCard(page).click();
   const form = page.getByRole("dialog");
   await form.getByRole("button", { name: /^Membership/ }).click();
@@ -1520,11 +1520,97 @@ test("a refused photo disappears from the device while its card stays available 
   await form.getByLabel("Choose a file").setInputFiles({
     name: "entry.png",
     mimeType: "image/png",
-    buffer: await codePicture("permit", "QRCode"),
+    buffer: await codePicture(name, "QRCode"),
   });
   await form.getByRole("button", { name: "Add to wallet" }).click();
   await expect(form).toBeHidden();
   await saved(page);
+}
+
+/** Refuse access to files, or make just the first attachment requested on a fresh load missing. */
+async function refuseFile(page: Page, status: 403 | 404) {
+  await page.addInitScript((status) => {
+    let first: string | undefined;
+    let pod: typeof window.__suiteDemoPod;
+    Object.defineProperty(window, "__suiteDemoPod", {
+      get: () => pod,
+      set(next: NonNullable<typeof pod>) {
+        const send = next.fetch;
+        const check: typeof fetch = async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (method === "GET" && /\/wallet\/files\/[^/.]+$/.test(url)) {
+            first ??= url;
+            if (status === 403 || url === first) return new Response(null, { status });
+          }
+          return send(input, init);
+        };
+        pod = Object.assign(next, { fetch: check });
+      },
+    });
+  }, status);
+}
+
+test("a missing first photo does not stop the next card opening with its photo offline", async ({
+  page,
+  context,
+}) => {
+  const names = ["Pool pass", "Gym pass"];
+  await blockPhotoStorage(page);
+  for (const name of names) await addPhotoCard(page, name);
+  await refuseFile(page, 404);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Gym pass", exact: true })).toBeVisible();
+  // Wait for the background transaction to commit before disconnecting. Opening a card
+  // while online would download its file on demand and mask a stalled background sync.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const database = (await indexedDB.databases()).find(({ name }) =>
+          name?.startsWith("suite.wallet.files."),
+        )?.name;
+        if (!database) return 0;
+        return new Promise<number>((resolve, reject) => {
+          const open = indexedDB.open(database);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const files = open.result.transaction("files").objectStore("files").getAll();
+            files.onsuccess = () =>
+              resolve(files.result.filter((item) => item.blob instanceof Blob).length);
+            files.onerror = () => reject(files.error);
+            open.result.close();
+          };
+        });
+      }),
+    )
+    .toBe(1);
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  const photos: number[] = [];
+  for (const name of names) {
+    await page.getByRole("button", { name, exact: true }).press("Enter");
+    const file = page.getByRole("region", { name: "Attached file" });
+    const photo = file.getByRole("img", { name });
+    await expect(photo.or(file.getByText(/isn't saved on this device/))).toBeVisible();
+    photos.push(await photo.count());
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+  }
+  expect(photos.sort()).toEqual([0, 1]);
+  await context.setOffline(false);
+});
+
+test("a refused photo disappears from the device while its card stays available offline", async ({
+  page,
+  context,
+}) => {
+  const name = "Climbing permit";
+  await addPhotoCard(page, name);
+  const form = page.getByRole("dialog");
   const card = page.getByRole("button", { name, exact: true });
   const file = page.getByRole("region", { name: "Attached file" });
   await card.click();
@@ -1536,29 +1622,25 @@ test("a refused photo disappears from the device while its card stays available 
   });
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 
+  const other = await context.newPage();
+  await other.goto("/wallet");
+  const otherCard = other.getByRole("button", { name, exact: true });
+  await expect(otherCard).toBeVisible();
+  const held = await holdDemoRead(other, /\/wallet\/files\/[^/.]+$/);
+  await otherCard.click();
+  await held.waiting();
+
   // The card can still be read. Only a request for its private file gets a refusal.
-  await page.addInitScript(() => {
-    let pod: typeof window.__suiteDemoPod;
-    Object.defineProperty(window, "__suiteDemoPod", {
-      get: () => pod,
-      set(next: NonNullable<typeof pod>) {
-        const send = next.fetch;
-        const check: typeof fetch = async (input, init) => {
-          const url = input instanceof Request ? input.url : String(input);
-          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-          if (method === "GET" && /\/wallet\/files\/[^/.]+$/.test(url))
-            return new Response(null, { status: 403 });
-          return send(input, init);
-        };
-        pod = Object.assign(next, { fetch: check });
-      },
-    });
-  });
+  await refuseFile(page, 403);
   await page.reload();
   await card.click();
   await expect(file.getByText(/You don't have access/)).toBeVisible();
   await expect(file.getByRole("img")).toHaveCount(0);
   await expect(file.getByText(/Can't reach your storage/)).toHaveCount(0);
+  // Let the old, successful response finish and wait for the device write to be refused.
+  await held.release();
+  await expect(other.getByRole("button", { name: "Try saving offline again" })).toBeVisible();
+  await other.close();
   await page.keyboard.press("Escape");
   await expect(form).toBeHidden();
   await context.setOffline(true);
