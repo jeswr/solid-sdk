@@ -20,6 +20,11 @@ const scanUrl = /\/contacts\/new\?scan=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{1
 async function openScan(page: Page) {
   await page.goto("/contacts/scan");
   await expect(page.getByRole("heading", { name: "Scan a code", exact: true })).toBeVisible();
+  // "Export all" becomes available once the contacts are read. An accessibility check in that
+  // instant sees it half way.
+  // On a phone it is in the menu, which isn't open.
+  if ((page.viewportSize()?.width ?? 0) >= 1024)
+    await expect(page.getByRole("button", { name: "Export all (.vcf)" })).toBeEnabled();
 }
 
 test("a picture of someone's code fills in a new contact", async ({ page }) => {

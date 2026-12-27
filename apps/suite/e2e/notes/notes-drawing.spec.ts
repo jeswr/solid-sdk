@@ -4,6 +4,7 @@
 import { buffer } from "node:stream/consumers";
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { audit, capture, card, expect, noSidewaysScroll, openNote, test } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 type Point = readonly [number, number];
 const studio = (page: Page, name: "New drawing" | "Change drawing" = "New drawing") =>
@@ -72,6 +73,7 @@ test("a drawing in a new note, changed later in the open note", async ({ page })
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Cabin");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await expect(card(page, "Cabin")).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
   await page.reload();
   const cover = card(page, "Cabin").getByRole("img", { name: "The way to the cabin", exact: true });
   await expect.poll(() => ink(cover)).toBeGreaterThan(200);
