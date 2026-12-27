@@ -1358,6 +1358,7 @@ test("Trash explains when a board's original drawing is missing", async ({ page 
   await page.getByRole("button", { name: "Empty trash", exact: true }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Any drawing, versions and comments stay in your pod.");
+  await expect(confirm).toHaveCSS("opacity", "1");
   await page.screenshot({ path: info.outputPath("missing.png") });
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("button", { name: "Delete for ever: Outline" })).toBeVisible();
