@@ -138,14 +138,15 @@ export class WorkbookCollaboration {
   private instanceId: string | undefined;
   private openedSheets = new Set<string>();
   private recordedSheets = new Set<string>();
+  private readonly addedHere = new Set<string>();
 
-  /** A checkpoint also records tabs deliberately removed from the sheet order. */
+  /** The checkpoint axes cover the entire log, even imports that never got a tab. */
   savedLayout(snapshot: Snapshot) {
     if (snapshot.id !== this.instanceId) return;
-    const checkpoint = snapshot.collaboration as { sheets?: object } | undefined;
+    const tabs = (snapshot.collaboration as { layoutSheets?: unknown } | undefined)?.layoutSheets;
     this.recordedSheets = new Set([
       ...(snapshot as unknown as IWorkbookData).sheetOrder,
-      ...Object.keys(checkpoint?.sheets ?? {}),
+      ...(Array.isArray(tabs) ? tabs : []),
     ]);
   }
 
@@ -380,6 +381,11 @@ export class WorkbookCollaboration {
       }
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });
+    // A tab can be added and removed here before its first save. Receiving
+    // another editor's cells, from the log or a mirror, says nothing about tabs.
+    sheetStates(this.doc).observe(({ keysChanged }, transaction) => {
+      if (transaction.local) for (const id of keysChanged) this.addedHere.add(id);
+    });
     this.doc.on("update", (_update: Uint8Array, origin: unknown) => {
       this.changes++;
       if (this.unwatch && origin === this.provider) this.busyUntil = Date.now() + THERE_FOR_MS;
@@ -883,7 +889,11 @@ export class WorkbookCollaboration {
   }
 
   checkpoint() {
-    return { ...checkpoint(this.doc), stateVector: this.confirmedVector };
+    const { sheets } = checkpoint(this.doc);
+    const layoutSheets = Object.keys(sheets).filter(
+      (id) => this.recordedSheets.has(id) || this.addedHere.has(id),
+    );
+    return { sheets, layoutSheets, stateVector: this.confirmedVector };
   }
 
   /** What a snapshot says of the log, brought up to what has been sent since it was taken. */

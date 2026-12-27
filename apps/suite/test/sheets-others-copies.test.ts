@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
 import { openLocalMirror, prepareLocalMirror } from "@jeswr/y-solid/local";
+import type { IWorkbookData } from "@univerjs/core";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
@@ -641,19 +642,24 @@ it("shows the readable copies when an earlier store has an unfamiliar format", a
   expect(await names()).toContain(earlier("first"));
 });
 
-it.each([
-  false,
-  true,
-])("offers an imported tab until its layout is saved, including across sign-out (%s)", async (signOut) => {
+async function uploadedImport() {
   const here = await shared();
   const { service, opened } = await here.visit();
   const writer = await here.collaborate(service, opened.snapshot);
-  const imported = snapshot(undefined, true);
+  const imported = { ...snapshot(undefined, true), id: opened.snapshot.id as string };
   writer.doc.transact(() => seedSheets(writer.doc, imported), SEED_ORIGIN);
   await writer.flush();
   here.access.writes = false;
   await expect(service.save(opened.container, imported, opened.version)).rejects.toThrow();
   await writer.destroy();
+  return { here, service, opened, imported };
+}
+
+it.each([
+  false,
+  true,
+])("offers an imported tab until its layout is saved, including across sign-out (%s)", async (signOut) => {
+  const { here, service, opened, imported } = await uploadedImport();
   const sent = here.writes.slice();
   if (signOut) expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
   const editor = await openEditor(here);
@@ -679,6 +685,38 @@ it.each([
   const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
   expect(viewer.unsent).toBe(false);
   await viewer.destroy();
+});
+
+it("keeps an imported tab recoverable when the owner saves a different cell", async () => {
+  const { here, opened } = await uploadedImport();
+  const owner = here.alice.service;
+  const latest = await owner.open(opened.container);
+  const editing = await here.collaborate(owner, latest.snapshot);
+  expect(sheetStates(editing.doc).has("other")).toBe(true);
+  write(editing, "Revised");
+  const saved = structuredClone(latest.snapshot);
+  const cell = (saved as unknown as IWorkbookData).sheets.data?.cellData?.[1]?.[0];
+  if (!cell) throw new Error("Expected a value in A2");
+  cell.v = "Revised";
+  saved.collaboration = editing.checkpoint();
+  await owner.save(opened.container, saved, latest.version);
+  await editing.destroy();
+
+  const next = await here.visit();
+  expect(next.opened.snapshot.sheetOrder).toEqual(["data"]);
+  expect(next.opened.snapshot.collaboration).toMatchObject({
+    sheets: { other: expect.anything() },
+  });
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  try {
+    expect(shown(viewer)).toContain("Revised");
+    expect(viewer.unsent).toBe(true);
+    expect(viewer.recoveredSnapshot?.sheetOrder).toEqual(["data", "other"]);
+    expect(JSON.stringify(sheetStates(viewer.doc).get("other")?.toJSON())).toContain("value");
+  } finally {
+    await viewer.destroy();
+  }
+  expect((await settleCopies([BOB], { remove: true })).spreadsheets).toBe(1);
 });
 
 it.each([
