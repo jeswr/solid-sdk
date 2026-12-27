@@ -34,7 +34,7 @@ import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
 import {
   isLeftOut,
   leftUnshared,
-  notCopied,
+  omissions,
   RAN_OUT,
   RUN_RECORD,
   reasons,
@@ -150,6 +150,7 @@ function readPreviousRun(): RunReport | null {
         ![
           result.oldLinks,
           result.stillPrivate,
+          result.foldersWithKeptItems,
           result.sharingLeft,
           result.folders,
           result.cleanup,
@@ -261,6 +262,7 @@ function ProgressView({
 // A file left out of the count can still be in the new pod, for example
 // when a post-upload check failed or the old file changed in the meantime.
 const uncertainCopies = new Set<string>([
+  reasons.finish,
   reasons.unchecked,
   reasons.changed,
   reasons.targetChanged,
@@ -292,7 +294,10 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const there = new Set(result.copied);
   const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
-    uncertain: result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
+    deferred: result.skipped.some(({ reason }) => reason === reasons.finish),
+    uncertain:
+      !!result.foldersWithKeptItems?.length ||
+      result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
     /** One when the run stopped at a file, which then did not arrive. */
     unfinished: Number(halted?.kind === "resource" && !there.has(halted.targetUrl)),
     /** Copies that could not keep their name, so that they can be found. */
@@ -329,9 +334,11 @@ function resultTitle(
   if (result.paused) return "The move is paused";
   if (after.failed) return "The move stopped before the end";
   if (result.cleanup) return "Check your new pod";
+  if (after.deferred) return "Some items are unfinished";
   if (result.unshared?.length) return "Sharing is not finished";
   if (!result.verified && (after.uncertain || result.copied.length || after.already.length))
     return "Some copies need checking";
+  if (result.foldersWithKeptItems?.length) return "Some folders stayed private";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
@@ -340,6 +347,17 @@ function resultTitle(
   if (result.verified && result.folders?.length && !behind)
     return `${result.folders.length.toLocaleString()} ${result.folders.length === 1 ? "folder" : "folders"} checked`;
   return "No files were copied";
+}
+
+function canContinue({ result, status }: RunReport) {
+  return (
+    status === "interrupted" ||
+    !result?.verified ||
+    result.cancelled ||
+    !!result.paused ||
+    !!result.stopped ||
+    !!result.unshared?.length
+  );
 }
 
 function ResultView({ report }: { report: RunReport }) {
@@ -369,8 +387,10 @@ function ResultView({ report }: { report: RunReport }) {
           {after.notTried.length > 0
             ? `${were(after.notTried.length)} not tried.`
             : "Every file was reached."}{" "}
-          Your old pod still has everything. Make a new plan to go on: it finds the files that
-          arrived and copies the rest.
+          Your old pod still has everything.{" "}
+          {result.stopped === "unconfirmed"
+            ? "Choose Continue to review the saved move. If you don’t recognise the empty item below, leave it out. If this keeps happening, ask your new pod’s service for help."
+            : "Make a new plan to go on: it finds the files that arrived and copies the rest."}
         </p>
       ) : (
         <p>
@@ -383,6 +403,13 @@ function ResultView({ report }: { report: RunReport }) {
       )}
       {result && after && (
         <>
+          {after.deferred && (
+            <p>
+              Choose Continue to review the empty items. Choose “Finish the move here” only if
+              you’re sure the earlier move made them. To leave them out of the move, untick them
+              under “Choose what to move”.
+            </p>
+          )}
           {behind > 0 && (
             <section className="notice error" aria-label="What stayed behind">
               <p>
@@ -402,16 +429,20 @@ function ResultView({ report }: { report: RunReport }) {
                 <strong>The move stopped at </strong>
                 <span className="report-path">{after.failed}</span>
               </p>
-              <details>
-                <summary>Details</summary>
-                <ul>
-                  {result.failed.map((failure) => (
-                    <li key={failure.url}>
-                      <span className="resource-url">{failure.url}</span>: {failure.error}
-                    </li>
-                  ))}
-                </ul>
-              </details>
+              {result.stopped === "unconfirmed" ? (
+                <p>{reasons.unconfirmed} We stopped to protect your files.</p>
+              ) : (
+                <details>
+                  <summary>Details</summary>
+                  <ul>
+                    {result.failed.map((failure) => (
+                      <li key={failure.url}>
+                        <span className="resource-url">{failure.url}</span>: {failure.error}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </section>
           )}
           <dl className="stats">
@@ -485,7 +516,11 @@ function ResultView({ report }: { report: RunReport }) {
             </details>
           )}
           {result.stillPrivate && (
-            <StillPrivate urls={result.stillPrivate} root={report.target.root} />
+            <StillPrivate
+              urls={result.stillPrivate}
+              root={report.target.root}
+              foldersWithKeptItems={result.foldersWithKeptItems}
+            />
           )}
           {result.oldLinks && <OldLinks urls={result.oldLinks} />}
           {result.cleanup && (
@@ -842,8 +877,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
-  const excluded = useMemo(
-    () => (plan && target ? notCopied(plan, resolutions, leftOut, target.root) : new Set<string>()),
+  const { now: excluded, saved: exclusionsToSave } = useMemo(
+    () =>
+      plan && target
+        ? omissions(plan, resolutions, leftOut, target.root)
+        : { now: new Set<string>(), saved: new Set<string>() },
     [plan, target, resolutions, leftOut],
   );
   const nothingLeft = useMemo(
@@ -942,6 +980,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         continuing.current = move.prior;
         setLeftOut([...new Set([...move.excluded, ...(resuming && !selected ? leftOut : [])])]);
         if (!retryReview.current) setAccountChoice(move.choices.account);
+      } else if (move.prior?.done && !retryReview.current) {
+        // Repeating a finished move starts with the last selection. Keep
+        // edits to it on a retry, and ask about sharing and replacements anew.
+        setLeftOut(move.excluded);
       }
       let painted: Progress["phase"] | undefined;
       let paint = 0;
@@ -1184,7 +1226,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       // A file deliberately skipped in a clash stays excluded even if the
       // clash disappears and there is no longer a question to answer.
       for (const resource of plan.resources)
-        if (resource.targetUrl !== target.root && excluded.has(resource.sourceUrl))
+        if (resource.targetUrl !== target.root && exclusionsToSave.has(resource.sourceUrl))
           omitted.add(resource.sourceUrl);
       const finished = await move.run(
         [...omitted],
@@ -1724,12 +1766,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             <>
               <ResultView report={report} />
               <div className="actions">
-                {(report.result?.paused ||
-                  report.result?.stopped ||
-                  report.result?.cancelled ||
-                  !report.result?.verified ||
-                  report.result.unshared?.length ||
-                  report.status === "interrupted") && (
+                {canContinue(report) && (
                   <button
                     type="button"
                     className="primary"

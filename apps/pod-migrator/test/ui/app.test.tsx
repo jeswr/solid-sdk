@@ -15,6 +15,8 @@ import {
   planMigration,
 } from "../../src/engine/index.js";
 import { InventoryLimitError } from "../../src/engine/inventory-limit.js";
+import { reasons } from "../../src/engine/places.js";
+import { reportItem } from "../../src/engine/translation.js";
 import type { MigrationPlan } from "../../src/engine/types.js";
 import { accountPair, listMoves, openMove } from "../../src/history.js";
 import {
@@ -610,6 +612,129 @@ describe("a move kept after closing the tab", () => {
     rewriteIris: false,
     rewriteWebId: false,
   };
+  it.each([
+    "leave out",
+    "include",
+    "include after a tab conflict",
+  ])("suggests a finished move’s exclusions and saves the new choice (%s)", async (choice) => {
+    const omit = `${sourceRoot}keep-here.txt`;
+    const next = structuredClone(samplePlan);
+    next.resources.unshift({ kind: "container", sourceUrl: sourceRoot, targetUrl: targetRoot });
+    next.resources.push({
+      kind: "resource",
+      sourceUrl: omit,
+      targetUrl: `${targetRoot}keep-here.txt`,
+    });
+    next.stats.resources++;
+    vi.mocked(planMigration).mockResolvedValue(next);
+    const first = await openMove(pair, settings);
+    await first.run([omit], async () => true, {
+      account: { registrations: false, profile: false },
+      answers: new Map([[`${sourceRoot}friends/`, { friends: "skip" }]]),
+    });
+    await review();
+    expect(screen.getByText(/Staying behind: keep-here.txt/)).toBeVisible();
+    expect(screen.getByRole("radio", { name: /Leave out the group/ })).not.toBeChecked();
+    fireEvent.click(screen.getByText("Choose what to move"));
+    const box = screen.getByRole("checkbox", { name: "keep-here.txt" });
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+    if (choice !== "leave out") {
+      fireEvent.click(box);
+      expect(box).toBeChecked();
+      expect(screen.queryByText(/Staying behind: keep-here/)).toBeNull();
+    }
+    chooseAll();
+    accept();
+    if (choice === "include after a tab conflict") {
+      const other = await openMove(pair, { ...settings, destination: `${targetRoot}elsewhere/` });
+      await other.run([], async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent(/Another tab is moving files/);
+        expect(executeMigration).not.toHaveBeenCalled();
+        return true;
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      await screen.findByRole("button", { name: "Start the move" });
+      expect(screen.queryByText(/Staying behind: keep-here/)).toBeNull();
+      accept();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    const expected = choice === "leave out" ? [omit] : [];
+    expect(vi.mocked(finalizePlan).mock.calls.at(-1)?.[2]).toEqual(expected);
+    expect((await openMove(pair, settings)).excluded).toEqual(expected);
+  });
+
+  it("offers Finish again after reload without excluding the folder or undoing a separate choice", async () => {
+    const next = structuredClone(samplePlan);
+    const folder = `${sourceRoot}photos/`;
+    const left = `${folder}left.txt`;
+    next.resources.unshift({ sourceUrl: sourceRoot, targetUrl: targetRoot, kind: "container" });
+    for (const path of ["photos/", "photos/file", "photos/left.txt"])
+      next.resources.push({
+        sourceUrl: sourceRoot + path,
+        targetUrl: targetRoot + path,
+        kind: path.endsWith("/") ? "container" : "resource",
+      });
+    const choice = reportItem(
+      "target-exists",
+      folder,
+      "Empty.",
+      ["skip", "per-resource", "abort"],
+      "finish",
+    );
+    next.report = [{ ...choice, kind: "finish" }];
+    vi.mocked(planMigration).mockResolvedValue(next);
+    vi.mocked(executeMigration).mockResolvedValueOnce({
+      ...result,
+      unshared: [`${targetRoot}photos/`],
+      skipped: [{ url: folder, reason: reasons.finish }],
+    });
+    const first = await openMove(pair, settings);
+    await first.run([left], async () => false);
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Leave it as it is/ }));
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("button", { name: "Continue" });
+    const saved = await openMove(pair, settings);
+    expect(saved.prior?.done).toBe(false);
+    expect(saved.excluded).toEqual([left]);
+    expect(saved.choices.answers.get(folder)).toEqual({ [choice.id]: "skip" });
+    expect(screen.getByRole("heading", { name: "Some items are unfinished" })).toBeVisible();
+    expect(screen.getByText(/Choose Continue.*Finish the move here/)).toBeVisible();
+    cleanup();
+    sessionStorage.clear();
+    render(<App connections={fakeConnections()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    const finish = await screen.findByRole("radio", { name: /^Finish the move here/ });
+    expect(finish).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Leave it as it is/ })).not.toBeChecked();
+    fireEvent.click(finish);
+    accept();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    await screen.findByRole("heading", { name: "Your move is finished" });
+    expect(vi.mocked(finalizePlan).mock.calls.at(-1)?.slice(1)).toEqual([
+      { [choice.id]: "per-resource" },
+      [left],
+    ]);
+    expect((await openMove(pair, settings)).excluded).toEqual([left]);
+  });
+
+  it("does not select everything when a finished move’s exclusions are missing", async () => {
+    const { stores } = browserHistory();
+    const first = await openMove(pair, settings);
+    await first.run([`${sourceRoot}private`], async () => true);
+    stores.get("items")?.clear();
+    await options();
+    fireEvent.click(screen.getByRole("button", { name: /Make the plan/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t load your saved choices/i);
+    expect(planMigration).not.toHaveBeenCalled();
+    expect(executeMigration).not.toHaveBeenCalled();
+  });
+
   it("keeps the paused move and its exclusions through sign-in on the report screen", async () => {
     const connections = fakeConnections();
     const options = { ...settings, destination: `${targetRoot}here/`, rewriteIris: true };

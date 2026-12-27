@@ -182,11 +182,11 @@ async function readItems(
     after = (batch[limit - 1] as Item).sourceUrl;
   }
   if (
-    !found.done &&
-    (excluded.size !== found.exclusions ||
-      decisionCount(answers) !== found.decisions ||
-      typeof found.account?.registrations !== "boolean" ||
-      typeof found.account.profile !== "boolean")
+    excluded.size !== found.exclusions ||
+    (!found.done &&
+      (decisionCount(answers) !== found.decisions ||
+        typeof found.account?.registrations !== "boolean" ||
+        typeof found.account.profile !== "boolean"))
   )
     throw new MissingChoices();
 }

@@ -171,7 +171,8 @@ and exhausted space pause for a fresh plan. A single file returning 500 is left 
 recorded versions of the content and lock. Folder listings can change as children arrive.
 Check the folder's marked lock, version and actual children before sharing. A rule graph
 alone gives no authority. A CSS PUT without an ETag requires immediate read-back to pin
-the version. Final verification cannot adopt an owner's later save.
+the version. If a new empty file also loses its marker, stop at that item and report
+its address for inspection. Final verification cannot adopt an owner's later save.
 
 Strong validators can avoid comparison downloads for files outside the RDF formats.
 RDF matches depend on the selected addresses and link and WebID options. An address
@@ -183,14 +184,18 @@ If a translation decision loses effective permissions the new copy is owner-only
 checked against inherited permissions too. The executor rechecks the children of a shared
 folder and verifies the bytes of files awaiting a grant, including on a resumed move.
 An ACP parent cannot change a child's current effective permissions. Confirm children
-inside out so a single Continue can finish every level of a known branch.
-These checks detect stale review decisions; they cannot provide a transaction across independent
-pods. Concurrent external permission edits after a check are outside the migration's control.
+inside out so a single Continue can finish every level of a known branch. A listed child
+that the person left out or kept can keep a folder private without another Continue.
+Before every grant attempt, check a folder's old rule after the children. For a file,
+check its destination version and access link again after the source checks. Even on
+one pod the content and rule are separate resources. An outside edit in the gap
+between the final check and the conditional rule write can still receive that sharing.
 Cancellation stops subsequent requests after the current safe unit, finishing an owner-only lock
 when necessary. No rollback broadens or restores old permissions. The app provides a `MoveJournal`
 backed by IndexedDB. It commits choices and exclusions together, retains them in each
 item's receipt, and pauses on storage failure. Continue requires the same move and complete
-choices even after another tab held the lock.
+choices even after another tab held the lock. Repeating a finished move offers its
+saved exclusions as editable defaults.
 A fresh plan reads the receipts under the destination's Web Lock, which is held during
 execution too. Replacements that keep existing access do not create pending grants. Small
 direct engine calls without a journal keep one final compatibility record in tab storage.

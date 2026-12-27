@@ -267,6 +267,89 @@ test("a closed tab resumes the public and one-person folders after a lost connec
   await expect(saved).toHaveCount(0);
 });
 
+test("including a file again after reload restores its folder’s sharing without another upload", async () => {
+  test.setTimeout(240_000);
+  const me = await podSpacesPerson(service, "ivy", []);
+  const mine = await communityPerson(stack.fetch, "ivy");
+  const oldPod = await service.createPod(me.webId);
+  await service.seed(`${oldPod}club/`, "", "text/turtle", {
+    rules: "public-reads",
+    owner: me.webId,
+    members: true,
+  });
+  await service.seed(`${oldPod}club/note.txt`, "For the club", "text/plain");
+  await service.seed(`${oldPod}club/list.txt`, "Another file", "text/plain");
+  const before = service.snapshot(oldPod);
+  const folder = `${mine.pod}club/`;
+  const note = `${folder}note.txt`;
+  const page = await context.newPage();
+  await plan(page, "club", me, mine);
+  // Let the lock and fill arrive, then refuse each attempt to share the file.
+  let refused = 0;
+  await page.route(`${note}.acl`, (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT" || !request.headers()["if-match"]) return route.continue();
+    refused++;
+    return route.fulfill({
+      status: 429,
+      headers: {
+        "access-control-allow-origin": APP_ORIGIN,
+        "access-control-expose-headers": "Retry-After",
+        "retry-after": "0",
+      },
+    });
+  });
+  await start(page, "club");
+  await expect(page.getByRole("heading", { name: "The move is paused" })).toBeVisible();
+  expect(refused).toBe(3);
+  await page.unroute(`${note}.acl`);
+  expect(await (await mine.fetch(note)).text()).toBe("For the club");
+  expect(await status(stranger, note)).toBe(401);
+  expect(await status(stranger, folder)).toBe(401);
+
+  const uploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith(".txt")) uploads.push(request.url());
+  });
+  const resume = page.getByRole("button", { name: "Continue", exact: true });
+  const choice = page.getByRole("checkbox", { name: "note.txt" });
+  const showFiles = async () => {
+    await page.getByText("Choose what to move", { exact: true }).click();
+    await page.getByRole("button", { name: "Open club/" }).click();
+  };
+  await resume.click();
+  await showFiles();
+  await choice.uncheck();
+  await start(page, "club-held");
+  await expect(page.getByRole("heading", { name: "Some folders stayed private" })).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /Sharing this folder could reveal/ }),
+  ).toContainText("club/");
+  await expect(resume).toHaveCount(0);
+  expect(await status(stranger, folder)).toBe(401);
+  expect(await status(stranger, note)).toBe(401);
+  expect(await status(stranger, `${folder}list.txt`)).toBe(200);
+
+  await page.reload();
+  await page.getByRole("button", { name: /Continue to your new pod/ }).click();
+  await page.getByRole("button", { name: /Continue to options/ }).click();
+  await page.getByRole("button", { name: /Make the plan/ }).click();
+  await expect(page.getByText(/Staying behind: club\/note.txt/)).toBeVisible();
+  await showFiles();
+  await expect(choice).not.toBeChecked();
+  await choice.check();
+  await start(page, "club-included");
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Still private in your new pod/)).toHaveCount(0);
+  await expect(resume).toHaveCount(0);
+  expect(await status(stranger, folder)).toBe(200);
+  const arrived = await stranger(note);
+  expect(arrived.status).toBe(200);
+  expect(await arrived.text()).toBe("For the club");
+  expect(uploads).toEqual([]);
+  expect(service.snapshot(oldPod)).toEqual(before);
+});
+
 test("three hundred files and a damaged Turtle file through PodSpaces and CSS", async () => {
   test.setTimeout(1_200_000);
   const me = await podSpacesPerson(service, "gail", []);
