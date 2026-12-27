@@ -283,8 +283,14 @@ export async function executeMigration(
   async function takeBack(): Promise<void> {
     const saved = created;
     created = undefined;
-    if (!saved || !strongTag(saved.etag)) return;
+    if (!saved) return;
     const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
+    const unconfirmed = () => {
+      result.cleanup ??= [];
+      result.cleanup.push(item);
+      log("warn", `Check for an empty item at ${item}`);
+    };
+    if (!strongTag(saved.etag)) return unconfirmed();
     const createdTag = saved.etag;
     const receipt = receipts.get(sourceUrl);
     const ownedAndEmpty = async (head: Response) => {
@@ -310,11 +316,7 @@ export async function executeMigration(
     try {
       const head = await state.target.http.head(item);
       if (head.status !== 404) {
-        if (!(await ownedAndEmpty(requireOk(head)))) {
-          result.cleanup ??= [];
-          result.cleanup.push(item);
-          return;
-        }
+        if (!(await ownedAndEmpty(requireOk(head)))) return unconfirmed();
         const response = await state.target.http.delete(item, {
           ifMatch: createdTag,
           recheck: ownedAndEmpty,
@@ -322,9 +324,7 @@ export async function executeMigration(
         if (response.status !== 404) requireOk(response);
       }
     } catch (error) {
-      result.cleanup ??= [];
-      result.cleanup.push(item);
-      log("warn", `An empty item stays at ${item}`);
+      unconfirmed();
       if (pauseFor(error)) throw error;
       return;
     }
@@ -819,25 +819,24 @@ export async function executeMigration(
         // CSS answers with 201 and no ETag. Zero bytes alone could already
         // belong to another writer. Recover a tag only from our unique marker.
         let acl = aclLink(placeholder, current, state.target.root);
+        let marked = false;
         if (!etag || !acl) {
           const head = await state.target.http.head(current);
-          if (
-            !etag &&
+          marked =
             head.ok &&
             ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
-              .marked
-          )
-            etag = head.headers.get("etag") ?? undefined;
+              .marked;
+          if (!etag && marked) etag = head.headers.get("etag") ?? undefined;
           acl ??= aclLink(head, current, state.target.root);
         }
         if (acl) {
           targetInventory.set(current, acl);
           aclUrls.set(current, acl);
         }
-        created = { entry, etag };
+        if (etag || marked) created = { entry, etag };
       }
       if (!strongTag(etag)) {
-        created = undefined;
+        await takeBack();
         omit(entry, reasons.targetChanged, new TypeError("Safe content writes require an ETag"));
         return;
       }
@@ -932,9 +931,9 @@ export async function executeMigration(
               error instanceof PodResponseError &&
               [400, 403, 404, 409, 410, 412, 415, 422, 500].includes(error.status)
             ) {
-              if (filling) await takeBack();
+              // The server can also reject the lock, before any fill.
+              await takeBack();
               filling = false;
-              created = undefined;
               omit(entry, error.status === 412 ? reasons.targetChanged : reasons.rejected, error);
               continue;
             }

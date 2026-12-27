@@ -435,6 +435,8 @@ it.each([
 
 it.each([
   "normal",
+  "gone before cleanup",
+  "gone before delete",
   "429",
   "lost before",
   "lost after",
@@ -472,7 +474,10 @@ it.each([
       if (attempts && url === target.acl(to) && init?.method === "GET") trace.push("rule");
       if (url === to) {
         const guard = new Headers(init?.headers).get("if-match");
-        if (init?.method === "PUT" && guard) return new Response(null, { status: 415 });
+        if (init?.method === "PUT" && guard) {
+          if (how === "gone before cleanup") target.data.delete(to);
+          return new Response(null, { status: 415 });
+        }
         if (init?.method === "HEAD" && attempts) {
           trace.push("head");
           if (how === "unknown") return new Response(null, { status: 403 });
@@ -483,6 +488,10 @@ it.each([
           attempts++;
           expect(guard).toBeTruthy();
           expect(guard).toBe(previous.get(from)?.etag);
+          if (how === "gone before delete") {
+            target.data.delete(to);
+            return new Response(null, { status: 404 });
+          }
           if (how === "busy") return new Response(null, { status: 429 });
           if (how === "offline") throw new TypeError("connection lost");
           if (how === "refused") return new Response(null, { status: 403 });
@@ -508,7 +517,16 @@ it.each([
   });
   const plan = await planMigration(sides);
   const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
-  if (["normal", "429", "lost before", "lost after"].includes(how)) {
+  if (
+    [
+      "normal",
+      "gone before cleanup",
+      "gone before delete",
+      "429",
+      "lost before",
+      "lost after",
+    ].includes(how)
+  ) {
     expect(target.data.has(to)).toBe(false);
     expect(result).toMatchObject({ verified: true, failed: [], copied: [`${target.root}z`] });
     expect(result.skipped).toContainEqual({ url: from, reason: reasons.rejected });
@@ -519,11 +537,13 @@ it.each([
       pending: false,
     });
     expect(trace).toEqual(
-      how === "normal"
-        ? ["delete"]
-        : how === "lost after"
-          ? ["delete", "head"]
-          : ["delete", "head", "rule", "delete"],
+      how === "gone before cleanup"
+        ? []
+        : how === "normal" || how === "gone before delete"
+          ? ["delete"]
+          : how === "lost after"
+            ? ["delete", "head"]
+            : ["delete", "head", "rule", "delete"],
     );
   } else {
     expect(target.data.has(to)).toBe(true);
@@ -536,6 +556,49 @@ it.each([
     else if (how === "offline" || how === "unknown") expect(result.paused).toBe("network");
     else if (how === "signed out") expect(result.paused).toBe("signin");
     else expect(result.copied).toContain(`${target.root}z`);
+  }
+});
+
+it.each([
+  "403",
+  "owner edit",
+  "no version",
+] as const)("accounts for an empty item that could not be locked (%s)", async (failure) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = fileAt(source),
+    to = fileAt(target);
+  source.store(from, "private");
+  source.store(`${source.root}z`, "healthy");
+  const sides = { source: source.side(), target: target.side() };
+  target.writeEtags = false;
+  let ownerVersion: string | undefined;
+  if (failure === "no version") {
+    target.afterWrite = (url) => {
+      const item = target.data.get(url);
+      if (item && url === to) item.etag = "";
+    };
+  } else {
+    target.responses.set(`PUT ${target.acl(to)}`, () => {
+      if (failure === "owner edit") {
+        target.store(to, "", "application/pdf");
+        ownerVersion = target.data.get(to)?.etag;
+      }
+      return new Response(null, { status: 403 });
+    });
+  }
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+  expect(result.copied).toEqual([`${target.root}z`]);
+  expect(result.skipped.map((s) => s.url)).toContain(from);
+  expect(result.verified).toBe(failure === "403");
+  if (failure === "403") {
+    expect(target.data.has(to)).toBe(false);
+    expect(result.cleanup).toBeUndefined();
+  } else {
+    expect(target.requests.every((r) => r.method !== "DELETE")).toBe(true);
+    expect(result.cleanup).toEqual([to]);
+    if (failure === "owner edit")
+      expect(target.data.get(to)).toMatchObject({ etag: ownerVersion, type: "application/pdf" });
   }
 });
 
