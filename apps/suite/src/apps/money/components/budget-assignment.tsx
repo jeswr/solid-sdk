@@ -56,11 +56,13 @@ export function AssignmentInput({
   currency,
   month,
   assigned,
+  canRestore,
 }: {
   category: Category;
   currency: string;
   month: string;
   assigned: number;
+  canRestore: boolean;
 }) {
   const { budgets, budgetProblem, saving } = useMoney();
   const write = useSaveAssignments(month);
@@ -181,7 +183,7 @@ export function AssignmentInput({
           </Button>
         </div>
       )}
-      {last && last.after.amount.minor === assigned && !unsaved && (
+      {canRestore && last && last.after.amount.minor === assigned && !unsaved && (
         <Button
           variant="ghost"
           size="sm"

@@ -634,6 +634,9 @@ it.each([
   const after = await loadBudgetHistory(f.session);
   expect(after[1]?.assignments[0]?.amount.minor).toBe(0);
   fireEvent.click(undo);
+  expect(state.budgets.find(({ month }) => month === "2026-12")?.assignments[0]?.amount.minor).toBe(
+    0,
+  );
   await settled();
   expect(await loadBudgetHistory(f.session)).toEqual(after);
 });
@@ -1948,6 +1951,16 @@ it("keeps a failed clear until dismissed and returns focus to the saved assignme
   expect(document.activeElement).toBe(amount);
   expect(amount.value).toBe("5.00");
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("does not offer an impossible Undo while editing an old assignment for a removed category", async () => {
+  await open(() => <BudgetScreen />, { budget: { Gone: 1000 } });
+  const amount = assign("Removed category 1", "5");
+  await settled();
+  expect(amount.value).toBe("5.00");
+  expect(
+    screen.queryByRole("button", { name: "Undo assignment for Removed category 1 (GBP)" }),
+  ).toBeNull();
 });
 
 it("doesn't undo a later assignment saved elsewhere", async () => {
