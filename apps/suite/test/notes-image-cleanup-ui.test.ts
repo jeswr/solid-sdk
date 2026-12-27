@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   NoteImageCleanupPlan,
@@ -54,8 +55,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.online = true;
   mocks.outbox = null;
-  mocks.scan.mockResolvedValue(plan);
-  mocks.remove.mockResolvedValue({ deleted: 1, kept: 0, failed: 0 });
+  mocks.scan.mockReset().mockResolvedValue(plan);
+  mocks.remove.mockReset().mockResolvedValue({ deleted: 1, kept: 0, failed: 0 });
   mocks.context = {
     session: { webId: "https://pod.example/profile/card#me", mode: "demo" },
     labels: [],
@@ -75,6 +76,7 @@ it("opens from maintenance actions, previews count and total size, then requires
   expect(title?.textContent).toBe("Clean up unused images");
   expect(dialog?.getAttribute("aria-describedby")).toBeTruthy();
   expect(text()).toContain("1 unused image · 2 KB. Nothing has been deleted.");
+  expect(text()).toContain("Deleting unused images can't be undone.");
   await vi.waitFor(() => expect(dialog?.contains(document.activeElement)).toBe(true));
   await click(button("Delete unused images"));
   expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(
@@ -152,6 +154,52 @@ it("handles offline opening and reconnecting, and disables confirmation while of
   await ui.render(h(NotesSidebar));
   expect(button("Delete unused images").disabled).toBe(true);
   await click(button("Delete unused images"));
+  expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("names the recordings before an irreversible clean-up and keeps refusals visible", async () => {
+  const voice = { url: "https://pod.example/notes/media/song.ogg", bytes: 1024, etag: '"v2"' };
+  mocks.scan.mockResolvedValueOnce({ images: [...plan.images, voice], totalBytes: 3072 });
+  mocks.remove.mockResolvedValueOnce({
+    deleted: 1,
+    kept: 0,
+    failed: 1,
+    stopped: "failed",
+    denied: true,
+  });
+  await mount(h(NotesSidebar));
+  await open();
+  expect(text()).toContain("2 unused files · 3.1 KB.");
+  expect(text()).toContain("This includes 1 recording.");
+  const remove = button("Delete unused files");
+  expect(document.getElementById(remove.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Deleting unused files can't be undone.",
+  );
+  expect(mocks.remove).not.toHaveBeenCalled();
+  await click(remove);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
+  expect(text()).toContain("Deleted 1 file. Kept 0 files. Failed 1 file.");
+  mocks.scan.mockResolvedValueOnce({ images: [voice], totalBytes: 1024 });
+  await click(button("Scan again"));
+  expect(text()).toContain("1 unused recording · 1 KB.");
+  expect(text()).toContain("Deleting unused recordings can't be undone.");
+  await click(button("Delete unused recordings"));
+  expect(text()).toContain("Deleted 1 recording. Kept 0 recordings. Failed 0 recordings.");
+  mocks.scan.mockResolvedValueOnce({ images: [], totalBytes: 0, recent: 1, hasRecordings: true });
+  await click(button("Scan again"));
+  expect(text()).toContain(
+    "No unused files found. 1 file added or changed in the last 30 days was kept.",
+  );
+  expect(text()).not.toContain("can't be undone");
+});
+
+it("reports a refused scan without offering deletion", async () => {
+  mocks.scan.mockRejectedValueOnce(Object.assign(new Error("Forbidden"), { status: 403 }));
+  await mount(h(NotesSidebar));
+  await open();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
+  expect(text()).toContain("Nothing was deleted.");
+  expect(text()).not.toContain("Delete unused");
   expect(mocks.remove).not.toHaveBeenCalled();
 });
 

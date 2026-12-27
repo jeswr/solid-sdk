@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { type Editor, EditorContent, useEditor } from "@tiptap/react";
 import Link from "next/link";
@@ -10,7 +11,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { AskForAccess } from "@/shell/share/ask-for-access";
 import { plainFileHref } from "../../drive/lib/files/urls";
-import { notesExtensions } from "../editor/extensions";
+import { noteViewExtensions } from "../editor/recordings";
 import { syncBody } from "../editor/sync-body";
 import { notesMediaContainer, patientImageFetch, sharedImageFetch } from "../lib/images";
 import { noteVersion, noticesFetch, sameVersion } from "../lib/live-note";
@@ -64,7 +65,7 @@ function SharedBody({
 }) {
   const editor = useEditor({
     immediatelyRender: false,
-    extensions: notesExtensions(images, ownerRoot),
+    extensions: noteViewExtensions(images, ownerRoot),
     content: note.body,
     editable: false,
     editorProps: { attributes: { "aria-label": "Note body", "aria-readonly": "true" } },
@@ -195,7 +196,13 @@ function SharedNoteView({ reference, podRoot, account }: SharedNoteProps) {
     return (
       <>
         <div role="alert">
-          <p>{error.message}</p>
+          <p>
+            {error instanceof PrivateNoteError
+              ? error.reason === "private"
+                ? "This note is private. You don't have access as a visitor."
+                : "You don't have access to this note. Ask its owner to share it with you."
+              : error.message}
+          </p>
           {error instanceof PrivateNoteError && error.reason === "private" && consent}
           {error instanceof PrivateNoteError && error.reason === "denied" && (
             <AskForAccess session={session} url={noteLink(reference, podRoot).url} />

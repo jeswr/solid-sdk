@@ -104,12 +104,18 @@ export function NotesGrid({
       location: view === "reminders" ? "reminders" : location,
       ...(label === undefined ? {} : { labels: [label] }),
       query: searching ? search.q : "",
+      podRoot: searchContext.podRoot,
       close,
       now,
     });
     if (searching)
       result.others.push(
-        ...selectNotes(candidates, prefs, { location: "archived", query: search.q, close }).others,
+        ...selectNotes(candidates, prefs, {
+          location: "archived",
+          query: search.q,
+          podRoot: searchContext.podRoot,
+          close,
+        }).others,
       );
     return result;
   };
@@ -372,7 +378,7 @@ export function NotesGrid({
           ))}
         </div>
       ) : error ? (
-        <NotesLoadError retry={() => void refresh()} />
+        <NotesLoadError error={error} retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
         checkingShares ? null : (
           <NotesEmptyState view={view} onCreate={focusCapture} />

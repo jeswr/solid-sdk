@@ -4,7 +4,7 @@
 "use client";
 import { LoadingSkeleton } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
@@ -29,12 +29,18 @@ import { WaitingElsewhere } from "./waiting-elsewhere";
 
 const purged = new Set<string>();
 function NotesRoutes() {
-  const pathname = useRoutePathname();
-  const filters = parseNoteSearch(useSearchParams());
+  const route = useRoutePathname();
+  const search = useSearchParams().toString();
   const { notes, active, archived, trashed, refresh } = useNotesContext();
-  const reference = pathname.startsWith("/notes/n/")
-    ? pathname.slice("/notes/n/".length)
-    : undefined;
+  const reference = route.startsWith("/notes/n/") ? route.slice("/notes/n/".length) : undefined;
+  // The note covers its list. Switching that list to the inbox drops search filters, the
+  // loaded pages and the original card that should get focus when the dialog closes.
+  const list = useRef({ path: "/notes", search: "" });
+  useLayoutEffect(() => {
+    if (!reference) list.current = { path: route, search };
+  }, [reference, route, search]);
+  const pathname = reference ? list.current.path : route;
+  const filters = parseNoteSearch(reference ? list.current.search : search);
   let url: string | undefined;
   let invalid = false;
   if (reference) {
@@ -70,13 +76,16 @@ function NotesRoutes() {
       <div className="notes-workspace">
         <h1>Note</h1>
         {active.error || archived.error || trashed.error ? (
-          <NotesLoadError retry={() => void refresh()} />
+          <NotesLoadError
+            error={active.error || archived.error || trashed.error}
+            retry={() => void refresh()}
+          />
         ) : (
           <LoadingSkeleton preset="list" />
         )}
       </div>
     );
-  if (pathname === "/notes/shared") return <SharedNotes />;
+  if (route === "/notes/shared") return <SharedNotes />;
   let label: string | undefined;
   if (pathname.startsWith("/notes/label/")) {
     try {
@@ -238,7 +247,7 @@ function SessionGate({ children }: { children: ReactNode }) {
     return (
       <div className="notes-boot">
         <h1>Can't open your Notes</h1>
-        <NotesLoadError retry={() => location.reload()} />
+        <NotesLoadError error={state.error} retry={() => location.reload()} />
       </div>
     );
   // Native builds start signed out until native sign-in lands.

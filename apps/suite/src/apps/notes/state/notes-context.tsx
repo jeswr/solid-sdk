@@ -2,10 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   createContext,
   type ReactNode,
@@ -13,18 +14,22 @@ import {
   useContext,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
+import { useRoutePathname } from "@/lib/route-params";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
 import {
+  accessDenied,
+  NO_ACCESS,
   NoteMoveBlockedError,
   NoteMoveCleanupError,
   NoteMoveUncertainError,
@@ -279,10 +284,23 @@ function useNotesValue(session: PodSession) {
     notes.filter((note) => note.etag !== null).map((note) => note.url),
   );
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = useRoutePathname();
   const query = useSearchParams().toString();
   const opener = useRef<HTMLElement | null>(null);
   const pendingFrom = useRef<string | undefined>(undefined);
+  const listHref = `${pathname}${query ? `?${query}` : ""}`;
+  const place = useRef<{ href: string; top: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const saved = place.current;
+    if (!saved || pathname.startsWith("/notes/n/")) return;
+    place.current = undefined;
+    if (saved.href !== listHref) return;
+    const main = document.getElementById("main-content");
+    if (!main) return;
+    // This scroller belongs to the shell, outside the dialog portal. The list has kept
+    // its loaded cards, so it can return to the same offset before the next paint.
+    main.scrollTop = saved.top;
+  }, [listHref, pathname]);
   const [extraLabels, setExtraLabels] = useState<string[]>([]);
   const labelsKey = `suite.notes.labels.${session.webId}`;
   useEffect(() => {
@@ -317,14 +335,20 @@ function useNotesValue(session: PodSession) {
     }
   }, [pathname]);
   const openNote = (note: StoredNote, element: HTMLElement) => {
-    opener.current = element;
-    pendingFrom.current = `${pathname}${query ? `?${query}` : ""}`;
+    if (!pathname.startsWith("/notes/n/")) {
+      opener.current = element;
+      place.current = {
+        href: listHref,
+        top: document.getElementById("main-content")?.scrollTop ?? 0,
+      };
+    }
+    pendingFrom.current = place.current?.href ?? "/notes";
     router.push(`/notes/n/${encodeRef(note.url)}`, { scroll: false });
   };
   /** The list an open note was opened from. */
   const cameFrom = (): unknown => pendingFrom.current ?? history.state?.from;
   const closeNote = () => {
-    const from: unknown = history.state?.from;
+    const from: unknown = cameFrom() ?? place.current?.href;
     router.push(
       typeof from === "string" &&
         /^\/notes(?:\/(?:archive|trash|search|reminders|shared|label\/[^/?#]+))?(?:\?[^#]*)?$/.test(
@@ -426,7 +450,8 @@ function useNotesValue(session: PodSession) {
         if (note) setSharing(note);
         else toast.error("This note isn't here any more");
       },
-      () => toast.error("Couldn't open sharing for this note"),
+      (error) =>
+        toast.error(accessDenied(error) ? NO_ACCESS : "Couldn't open sharing for this note"),
     );
   };
   const reportError = (error: NoteMoveBlockedError) => {
@@ -440,7 +465,9 @@ function useNotesValue(session: PodSession) {
       // Trying again can't help until the waiting changes are saved.
       else if (error instanceof TooManyQueuedChangesError) toast.error(error.message);
       else
-        toast.error(message, { action: { label: "Retry", onClick: () => attempt(work, message) } });
+        toast.error(accessDenied(error) ? NO_ACCESS : message, {
+          action: { label: "Retry", onClick: () => attempt(work, message) },
+        });
     });
   };
   const moveMany = async (selected: readonly StoredNote[], action: "archive" | "trash") => {
@@ -489,7 +516,7 @@ function useNotesValue(session: PodSession) {
     /** What this device has not been able to save, by note. */
     unsaved: (url: string) => {
       const status = pending.get(url)?.status;
-      return status === "failed" || status === "conflict" ? status : undefined;
+      return status === "saving" ? undefined : status;
     },
     sharing,
     batchFailures,

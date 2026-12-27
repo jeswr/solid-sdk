@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { Editor } from "@tiptap/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
@@ -310,6 +311,8 @@ it("discards unsent words only when asked to, and then says why the note is gone
   );
   expect(onGone).not.toHaveBeenCalled();
   expect(getPendingDrafts(ALICE).get(note.url)?.draft.body).toContain("One more");
+  expect(alertText()).toContain("You don't have access");
+  expect(alertText()).toContain("can't be undone");
   await click(buttonNamed("Discard"));
   expect(getPendingDrafts(ALICE).all()).toEqual([]);
   expect(onGone).toHaveBeenCalledExactlyOnceWith("denied");

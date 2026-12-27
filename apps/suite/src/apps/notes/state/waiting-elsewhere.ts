@@ -13,6 +13,7 @@ import {
 } from "../lib/offline/capture-drafts";
 import { splitImages } from "../lib/offline/pictures";
 import { openedNotes } from "../lib/opened-notes";
+import { isRecording } from "../lib/recordings";
 import { recoveredNote } from "../lib/ui/capture";
 import { getPendingDrafts, heartbeatLive } from "./draft-registry";
 import type { useNotesOffline } from "./offline";
@@ -28,6 +29,8 @@ export interface WaitingItem {
   storage: string | undefined;
   /** It shows pictures that are in the other storage and stay there. */
   pictures: boolean;
+  /** Some of them are recordings. */
+  recordings?: true;
   /** The note doesn't take this person's words any more, so only they can decide. */
   refused?: boolean;
   /** Put it in the storage open now. Absent for changes to notes that are not there. */
@@ -37,7 +40,13 @@ export interface WaitingItem {
 
 /** The storage of a note's address, which ends before its `notes/` folder. */
 const storageOf = (url: string) => url.slice(0, url.lastIndexOf("/notes/") + 1) || url;
-const hasPictures = (html: string) => /<img\b/i.test(html);
+const filesIn = (html: string) => {
+  const sources = [...html.matchAll(/<img\b[^>]*?\ssrc="([^"]*)"/gi)].map(([, src = ""]) => src);
+  return {
+    pictures: /<img\b/i.test(html),
+    ...(sources.some(isRecording) ? { recordings: true as const } : {}),
+  };
+};
 
 /** A capture as it was being written, with its pictures apart. */
 export function draftNote({ title, body, items, images }: CaptureDraft) {
@@ -120,7 +129,7 @@ export function useWaitingElsewhere({
         title: entry.input.title,
         kind: "note",
         storage: entry.podRoot,
-        pictures: hasPictures(entry.input.body),
+        ...filesIn(entry.input.body),
         saveHere: () => saveHere(entry),
         discard: () => discardQueued(entry),
       }),
@@ -135,7 +144,7 @@ export function useWaitingElsewhere({
           title: input.title,
           kind: "note",
           storage: podRoot,
-          pictures: hasPictures(input.body),
+          ...filesIn(input.body),
           saveHere: settle(async () => {
             if (!waits(draft)) return;
             submittingDrafts.add(draft.key);
@@ -162,7 +171,7 @@ export function useWaitingElsewhere({
         title: draft.title,
         kind: "words",
         storage: storageOf(note.url),
-        pictures: hasPictures(draft.body),
+        ...filesIn(draft.body),
         ...(refused ? { refused } : {}),
         saveHere: settle(async () => {
           // Different words from several tabs become a note each, as they do in their own storage.

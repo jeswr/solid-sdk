@@ -1,11 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { StickyNote } from "lucide-react";
 import Link from "next/link";
 import { dateLocale } from "@/lib/dates";
 import { useConnectionState } from "@/shell/sync/connection-state";
+import { NO_ACCESS } from "../lib/model/errors";
 
 export type NotesView = "active" | "archived" | "trashed" | "label" | "search" | "reminders";
 
@@ -50,8 +53,55 @@ export function NotesEmptyState({ view, onCreate }: { view: NotesView; onCreate:
   );
 }
 
-export function NotesLoadError({ retry }: { retry: () => void }) {
+/** What the storage answered, where it did. */
+const answerOf = (error: unknown) => (error as { status?: number } | null | undefined)?.status ?? 0;
+
+/**
+ * Why the notes didn't load. Only a storage that gave no answer "can't be reached": one that
+ * refused, or that has a problem of its own, says so, because each needs something else done.
+ */
+export function NotesLoadError({ error, retry }: { error?: unknown; retry: () => void }) {
   const connection = useConnectionState();
+  const answer = answerOf(error);
+  const again = <Button onClick={retry}>Retry</Button>;
+  // A sign-in that ran out is asked for again by the shell, so a 401 that stays is a refusal too.
+  if (answer === 401 || answer === 403)
+    return (
+      <ErrorState
+        error="forbidden"
+        body={
+          <p>
+            Your storage doesn't let this account open your notes. See who can open the notes folder
+            in Permissions, or switch to the account that owns it.
+          </p>
+        }
+      >
+        {again}
+        <Button asChild variant="outline">
+          <Link href="/permissions">Open Permissions</Link>
+        </Button>
+      </ErrorState>
+    );
+  if (answer === 429 || answer >= 500)
+    return (
+      <ErrorState
+        error="unknown"
+        body={
+          <p>
+            Your storage has a problem and couldn't send your notes. Try again in a few minutes.
+          </p>
+        }
+      >
+        {again}
+      </ErrorState>
+    );
+  const category = error === undefined ? "unreachable" : classifyError(error);
+  if (connection === "online" && category !== "unreachable" && category !== "offline")
+    return (
+      <ErrorState error={category} body={<p>Your notes couldn't be loaded.</p>}>
+        {again}
+      </ErrorState>
+    );
   return (
     <ErrorState error={connection === "online" ? "unreachable" : "offline"} actions={{ retry }}>
       <p>Your notes couldn't be loaded. Try again when your storage is available.</p>
@@ -175,6 +225,7 @@ export function NotesDeviceStatus({
             {failed.map((capture) => (
               <li key={capture.id}>
                 <span>{capture.input.title || "Untitled note"}</span>{" "}
+                {capture.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -205,6 +256,7 @@ export function NotesDeviceStatus({
             {unchanged.map((change) => (
               <li key={change.id}>
                 <span>{change.title || "Untitled note"}</span>{" "}
+                {change.error === NO_ACCESS && <span>{NO_ACCESS}</span>}
                 <Button
                   size="sm"
                   variant="ghost"

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import type { Editor } from "@tiptap/react";
 import { useEffect, useRef } from "react";
@@ -36,8 +37,25 @@ export function useFoundWord(
   latest.current = { from, announce };
   useEffect(() => {
     if (!editor) return;
-    const word = foundWord(editor.state.doc, searchedFrom(latest.current.from()));
-    if (!word) return;
+    const query = searchedFrom(latest.current.from());
+    if (!query) return;
+    const word = foundWord(editor.state.doc, query);
+    if (!word) {
+      // A recording's name belongs to the player, outside the editor's text.
+      const timer = setTimeout(() => {
+        if (editor.isDestroyed) return;
+        const names = [
+          ...editor.view.dom.querySelectorAll<HTMLElement>(".notes-recording .notes-voice-title"),
+        ];
+        const matching = (close: boolean) =>
+          names.find((name) => matchSpans(name.textContent, { query, close }).length);
+        const player = matching(false) ?? matching(true);
+        if (!player) return;
+        player.scrollIntoView({ block: "center" });
+        latest.current.announce(`Showing the recording "${player.textContent}"`);
+      }, 50);
+      return () => clearTimeout(timer);
+    }
     const mark = (query: string) =>
       editor.view.dispatch(
         editor.state.tr.setMeta(findKey, { query, caseSensitive: false, active: 0 }),

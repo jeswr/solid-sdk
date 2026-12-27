@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
@@ -15,6 +16,7 @@ import { NS } from "../../docs/lib/model/vocab";
 import { ByteLimitError, noteImageSource, notesMediaContainer, readCappedBlob } from "./images";
 import type { Note } from "./model/note";
 import { CAPTURE_QUEUE_PREFIX } from "./offline/capture-queue";
+import { isRecording } from "./recordings";
 
 export interface UnusedNoteImage {
   readonly url: string;
@@ -24,6 +26,8 @@ export interface UnusedNoteImage {
 export interface NoteImageCleanupPlan {
   readonly images: readonly UnusedNoteImage[];
   readonly totalBytes: number;
+  /** Some files kept out of the deletion list may be recordings. */
+  readonly hasRecordings?: true;
   /** Unreferenced images kept only because they are too new (or their age is unknown). */
   readonly recent?: number;
   /** Unreferenced images kept because the storage gives them no strong ETag to delete against. */
@@ -52,8 +56,12 @@ const LISTED_TYPE = /^http:\/\/www\.w3\.org\/ns\/iana\/media-types\/([^#]+)#Reso
 
 /** A safe stop with a cause the user can act on. Messages never carry content or credentials. */
 export class ImageCleanupBlockedError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, cause?: unknown) {
+    super(
+      (cause as { status?: number } | undefined)?.status === 403
+        ? `You don't have access. ${message}`
+        : message,
+    );
     this.name = "ImageCleanupBlockedError";
   }
 }
@@ -104,6 +112,8 @@ export interface NoteImageCleanupResult {
   readonly kept: number;
   readonly failed: number;
   readonly stopped?: "offline" | "failed";
+  /** Checking or removing at least one of the files was refused. */
+  readonly denied?: true;
 }
 
 function mediaFile(url: string, podRoot: string): boolean {
@@ -345,7 +355,7 @@ export class NoteImageCleanup {
         const response = await this.http(url);
         // Deleted since its folder was listed: it shows nothing any more.
         if (response.status === 404 || response.status === 410) return;
-        if (!response.ok) throw new Error("unreadable");
+        if (!response.ok) throw Object.assign(new Error("unreadable"), { status: response.status });
         const type = (response.headers.get("content-type") ?? "").trim();
         if (MEDIA_TYPE.test(type)) {
           void response.body?.cancel().catch(() => {});
@@ -369,6 +379,7 @@ export class NoteImageCleanup {
           error instanceof ByteLimitError
             ? `${relative(url, this.podRoot)} is too large to check for images, so no images were offered for deletion.`
             : `${relative(url, this.podRoot)} couldn't be read, so no images were offered for deletion.`,
+          error,
         );
       }
     };
@@ -389,6 +400,7 @@ export class NoteImageCleanup {
         if (error instanceof ImageCleanupBlockedError) throw error;
         throw new ImageCleanupBlockedError(
           `${relative(container, this.podRoot) || "Your pod"} couldn't be checked for images, so no images were offered for deletion.`,
+          error,
         );
       }
       for (const member of members) {
@@ -478,7 +490,13 @@ export class NoteImageCleanup {
     let recent = 0;
     for (const url of unused) {
       const head = await this.http(url, { method: "HEAD" });
-      if (!head.ok) throw new Error("An image could not be checked. Try scanning again.");
+      if (!head.ok)
+        throw new ImageCleanupBlockedError(
+          isRecording(url)
+            ? "A recording could not be checked. Try scanning again."
+            : "An image could not be checked. Try scanning again.",
+          head,
+        );
       const age = this.age(head);
       // Fail closed: just-uploaded images may belong to a note that is not saved yet.
       if (age === undefined || age < IMAGE_GRACE_MS) {
@@ -508,6 +526,7 @@ export class NoteImageCleanup {
     return {
       images,
       totalBytes: images.reduce((total, image) => total + image.bytes, 0),
+      ...(files.some(isRecording) && { hasRecordings: true }),
       recent,
       ...(unversioned && { unversioned }),
     };
@@ -522,7 +541,11 @@ export class NoteImageCleanup {
     // Check the whole supplied plan before any I/O, including forged/stale UI state.
     if (plan.images.some((image) => !mediaFile(image.url, this.podRoot)))
       throw new Error("Image cleanup can only delete files inside Notes media");
-    const result = { deleted: 0, kept: 0, failed: 0 };
+    const result: { deleted: number; kept: number; failed: number; denied?: true } = {
+      deleted: 0,
+      kept: 0,
+      failed: 0,
+    };
     if (!plan.images.length) return result;
     if (!isOnline()) return { ...result, stopped: "offline" };
     if (await this.waiting(waiting)) throw new ImageCleanupBlockedError(OUTBOX_WAITING);
@@ -564,6 +587,7 @@ export class NoteImageCleanup {
           continue;
         }
         const head = await this.http(image.url, { method: "HEAD" });
+        if (head.status === 403) result.denied = true;
         const age = head.ok ? this.age(head) : undefined;
         if (age === undefined || age < IMAGE_GRACE_MS) {
           result.kept++;
@@ -576,6 +600,7 @@ export class NoteImageCleanup {
           result.kept++;
           continue;
         }
+        if (error instanceof ResourceDeleteError && error.status === 403) result.denied = true;
         result.failed++;
         return { ...result, stopped: isOnline() ? "failed" : "offline" };
       }

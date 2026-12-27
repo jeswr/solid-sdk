@@ -41,7 +41,8 @@ export function WaitingElsewhere({ waiting = [] }: { waiting?: readonly WaitingI
               <small>
                 {what[item.kind]}
                 {item.storage && `, for ${item.storage}`}
-                {item.pictures && ". Its pictures stay in the other storage"}
+                {item.pictures &&
+                  `. Its ${item.recordings ? "files" : "pictures"} stay in the other storage`}
               </small>
             </span>
             {item.saveHere && (

@@ -3,6 +3,7 @@
 import { toast } from "@jeswr/suite-ui";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { NotesStore, StoredNote } from "../lib/model/store";
+import { isRecording } from "../lib/recordings";
 import {
   closeDroppedPicture,
   droppedPictures,
@@ -91,9 +92,11 @@ export const picturesToClose = (webId: string, url: string): string[] =>
     .filter((task) => task.note === url && task.want === "close")
     .map((task) => task.picture);
 
-const failures = {
-  share: "The people who have this note can't see the new picture yet.",
-  close: "People who have the note can still open a picture you took out of it.",
+const failure = (want: "share" | "close", file: string) => {
+  const noun = isRecording(file) ? "recording" : "picture";
+  return want === "share"
+    ? `The people who have this note can't ${noun === "picture" ? "see" : "play"} the new ${noun} yet.`
+    : `People who have the note can still open a ${noun} you took out of it.`;
 };
 
 /** How long a picture waits for the other notes to be read before its owner is told. */
@@ -109,7 +112,7 @@ function tellIfStillOpen(work: PictureWork, at: Pick<PictureTask, "note" | "pict
     waiting.delete(key);
     if (session.active?.() === false || notes()) return;
     if (taskOf(session.webId, at)?.want !== "close") return;
-    toast.error(failures.close, {
+    toast.error(failure("close", at.picture), {
       action: { label: "Try again", onClick: () => start(work, at) },
     });
   }, TELL_AFTER);
@@ -165,7 +168,7 @@ function start(work: PictureWork, at: Pick<PictureTask, "note" | "picture">, sav
     } catch {
       if (session.active?.() === false) return;
       // Reading the note can start the same work again: its message takes the place of this one.
-      toast.error(failures[want], {
+      toast.error(failure(want, at.picture), {
         id: `notes-picture-${want}-${at.picture}`,
         action: { label: "Try again", onClick: () => start(work, at, saved) },
       });

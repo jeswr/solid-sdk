@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
+import { accessDenied, NO_ACCESS } from "../model/errors";
 import { NoteColour } from "../model/prefs";
 import type { StoredNote } from "../model/store";
+import { escapeHtml } from "../ui/capture";
 import { CAPTURE_QUEUE_PREFIX } from "./keys";
 import { noteDraftSchema } from "./stored-note";
 
@@ -26,9 +29,19 @@ const entrySchema = z.object({
   colour: NoteColour,
   queuedAt: z.string(),
   error: z.string().optional(),
-  /** Pictures this device keeps for the note (`pictures.ts`); `src` once the pod has one. */
+  /**
+   * Pictures and recordings (`voice`) this device keeps for the note (`pictures.ts`); `src` once
+   * the pod has one.
+   */
   pictures: z
-    .array(z.object({ id: z.string(), alt: z.string(), src: z.string().optional() }))
+    .array(
+      z.object({
+        id: z.string(),
+        alt: z.string(),
+        src: z.string().optional(),
+        voice: z.literal(true).optional(),
+      }),
+    )
     .optional(),
   /** How often its pictures got no answer although the pod gave one to something else. */
   tries: z.number().optional(),
@@ -173,7 +186,10 @@ export async function drainCaptureQueue(options: {
         }
         entry.tries = tries;
       }
-      updateQueuedCapture(options.storage, { ...entry, error: FAILED });
+      updateQueuedCapture(options.storage, {
+        ...entry,
+        error: accessDenied(error) ? NO_ACCESS : FAILED,
+      });
       result.failed++;
     }
   }
@@ -182,13 +198,15 @@ export async function drainCaptureQueue(options: {
 
 /** A disabled card for the grid while the capture waits on this device. */
 export function queuedCaptureNote(entry: QueuedCapture, activeContainer: string): StoredNote {
-  const pictures = entry.pictures?.length ?? 0;
+  const files = entry.pictures ?? [];
+  const pictures = files.filter(({ voice }) => !voice).length;
   return {
     url: `${activeContainer}${QUEUED_NOTE_PREFIX}${entry.id}.ttl`,
     title: entry.input.title,
     body:
       entry.input.body +
-      (pictures ? `<p>${pictures === 1 ? "1 picture" : `${pictures} pictures`}</p>` : ""),
+      (pictures ? `<p>${pictures === 1 ? "1 picture" : `${pictures} pictures`}</p>` : "") +
+      files.map(({ voice, alt }) => (voice ? `<p>${escapeHtml(alt)}</p>` : "")).join(""),
     labels: [...entry.input.labels],
     created: entry.queuedAt,
     modified: entry.queuedAt,

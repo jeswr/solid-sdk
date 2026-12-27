@@ -7,6 +7,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { ShareDialog, type SharingAdapter, wacShareCapabilities } from "../../../shell/share";
 import { noteImages } from "../lib/images";
 import type { StoredNote } from "../lib/model/store";
+import { isRecording } from "../lib/recordings";
 import { noteHref } from "../lib/shared-note";
 import { NoteSharingAdapter } from "../lib/sharing";
 import { useNotesContext } from "../state/notes-context";
@@ -66,6 +67,8 @@ export function ShareNote({
   const pictures = adapter.images.length;
   const shown = new Set(noteImages(body, session.storageUrl).map(({ src }) => src));
   const unshared = shown.size - pictures;
+  const recordings = adapter.images.filter(isRecording).length;
+  const noun = !recordings ? "picture" : recordings === pictures ? "recording" : "file";
   return (
     <ShareDialog
       open
@@ -82,26 +85,26 @@ export function ShareNote({
         <>
           {pictures > 0 && (
             <p>
-              {pictures === 1 ? "The picture" : `The ${pictures} pictures`} in this note{" "}
-              {pictures === 1 ? "is" : "are"} shared along with it, to look at only. Someone removed
-              here can't open {pictures === 1 ? "it" : "them"} any more, unless another note shared
-              with them shows the same picture.
+              {pictures === 1 ? `The ${noun}` : `The ${pictures} ${noun}s`} in this note{" "}
+              {pictures === 1 ? "is" : "are"} shared along with it, for viewing or listening only.
+              Someone removed here can't open {pictures === 1 ? "it" : "them"} any more, unless
+              another note shared with them shows the same {noun}.
             </p>
           )}
           {looked?.kept && (
             <p role="status">
               {looked.kept.webId ? nameOf(looked.kept.webId) : "Anyone with a link"} can still open
-              a picture of this note, because{" "}
+              a {noun} of this note, because{" "}
               {looked.kept.notes.map(({ title }) => `“${title || "Untitled note"}”`).join(", ")}{" "}
               {looked.kept.notes.length === 1 ? "shows" : "show"} it too. Take that access away
-              there as well, or take the picture out of{" "}
+              there as well, or take the {noun} out of{" "}
               {looked.kept.notes.length === 1 ? "that note" : "those notes"}.
             </p>
           )}
           {!!looked?.unseen && (
             <p>
-              {looked.unseen === 1 ? "1 picture" : `${looked.unseen} pictures`} can't be seen by
-              everyone here yet. Choose Share pictures to change that.
+              {looked.unseen === 1 ? `1 ${noun}` : `${looked.unseen} ${noun}s`} can't be seen by
+              everyone here yet. Choose Share {noun}s to change that.
             </p>
           )}
           {unshared > 0 && (
@@ -114,7 +117,7 @@ export function ShareNote({
             A picture you add to this note later is shared with the same people, and with nobody
             else. While people have this note, any other picture put in it waits until you choose
             Share pictures here. One you take out stays open to them only while an earlier version,
-            or another note they have, shows it.
+            or another note they have, shows it. The same goes for recordings.
           </p>
           <p>
             Everyone with access sees the labels, reminder and earlier versions, including words
@@ -126,7 +129,7 @@ export function ShareNote({
       {...(pictures > 0 && looked && looked.unseen !== 0
         ? {
             additionalAction: {
-              label: "Share pictures",
+              label: `Share ${noun}s`,
               run: () => adapter.shareImages(new AbortController().signal),
             },
           }
