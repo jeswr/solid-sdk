@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** A guest and an event that repeats: picking a date, answering for it, and hearing of changes. */
 import {
   dayDate,
@@ -768,6 +769,23 @@ it("shows the guests who may see all replies those that count for the picked dat
   expect(text(view)).not.toContain("Dee");
   await click(radio(view.host, "2027-01-21"));
   expect(text(view)).toContain("Dee");
+});
+it("explains why the series cannot be copied while the guest is still on the first date", async () => {
+  vi.mocked(readInvitation).mockResolvedValue({
+    ...event,
+    startDate: new Date("2027-03-13T07:30Z"),
+    endDate: new Date("2027-03-13T08:30Z"),
+    timeZone: "America/New_York",
+    repeats: "FREQ=DAILY;COUNT=3",
+  });
+  const view = await mount(h(GuestInvitation, { url: event.url, session: undefined }));
+  await vi.waitFor(() => expect(text(view)).toContain("Choir"));
+  expect(text(view)).toContain("A clock change would give Calendar different dates.");
+  expect(text(view)).not.toContain("Add to calendar");
+  await click(radio(view.host, "2027-03-14"));
+  expect(text(view)).toContain("Calendar skips this date");
+  expect(text(view)).not.toContain("Add to calendar");
+  expect(saveFile).not.toHaveBeenCalled();
 });
 it("reports a clock change a calendar file cannot express instead of downloading a different time", async () => {
   vi.mocked(readInvitation).mockResolvedValue({

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createEventsRepository, dayDate, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -102,6 +103,25 @@ const save = async (...args: Parameters<EventsController["submit"]>) => {
 };
 const press = (spy: typeof success | typeof warning | typeof info) =>
   (spy.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action.onClick();
+
+it("declines both automatic and manual adds if a clock jump would change a later date", async () => {
+  const live = await save(
+    data({
+      startDate: new Date("2027-03-13T07:30Z"),
+      timeZone: "America/New_York",
+      repeats: "FREQ=DAILY;COUNT=3",
+    }),
+    nobody,
+  );
+  expect(await entries()).toEqual([]);
+  expect(warning.mock.lastCall?.[0]).toMatch(/clock/i);
+  expect(await addEntries(session, calendars, calendars[0], [calendarEntry(live)])).toEqual({
+    entries: [],
+    failed: [live.name],
+  });
+  expect(await entries()).toEqual([]);
+  expect(success).not.toHaveBeenCalled();
+});
 
 it("puts an event in the host's calendar on publish, then follows edits and cancelling", async () => {
   const usual = calendars[1] as CalendarInfo;

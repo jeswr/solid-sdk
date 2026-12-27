@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import {
   dayDate,
   EVENT_STATUS,
@@ -51,6 +52,32 @@ const yes = {
 const read = () => readReceipt(me, event.url);
 const key = receiptKey(me, event.url);
 beforeEach(() => localStorage.clear());
+
+it("blocks export when even a later meeting would change or add a date during a clock jump", () => {
+  const gap = {
+    ...once,
+    startDate: new Date("2027-03-13T07:30Z"),
+    endDate: new Date("2027-03-13T08:30Z"),
+    timeZone: "America/New_York",
+    repeats: "FREQ=DAILY;COUNT=3",
+  };
+  expect(eventDates(gap).map(({ day }) => day)).toEqual(["2027-03-13", "2027-03-14", "2027-03-15"]);
+  for (const series of [
+    gap,
+    { ...gap, skippedDates: [dayDate("2027-03-14")] },
+    { ...gap, repeats: "FREQ=DAILY;UNTIL=20270315T073000Z" },
+    {
+      ...gap,
+      startDate: new Date("2026-11-01T07:30Z"),
+      endDate: new Date("2026-11-01T08:30Z"),
+      repeats: "FREQ=DAILY",
+    },
+  ])
+    expect(() => entriesICal([calendarEntry(series)])).toThrow(/clock/i);
+  expect(() =>
+    entriesICal([calendarEntry({ ...gap, repeats: "FREQ=DAILY;COUNT=1" })]),
+  ).not.toThrow();
+});
 
 it("opens the series when Calendar has no occurrence at a time the clocks skip", () => {
   const early = {

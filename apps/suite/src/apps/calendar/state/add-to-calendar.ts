@@ -24,6 +24,8 @@ export interface CalendarEntry {
   repeats?: string | undefined;
   timeZone?: string | undefined;
   exceptDate?: Date[] | undefined;
+  /** Why this source's dates cannot be represented by a calendar rule. */
+  unavailable?: string | undefined;
   /** What it said when the calendar last got it: what the person changed there since is kept. */
   was?: CalendarEntry | undefined;
 }
@@ -273,6 +275,7 @@ export async function addEntries(
     const result: AddResult = { entries: [], failed: [] };
     for (const entry of entries)
       try {
+        if (entry.unavailable) throw new TypeError(entry.unavailable);
         const name = entryDocumentName(entry.source);
         const offered = entryEvent(entry);
         const added = await add(entry, name, offered);
@@ -363,5 +366,6 @@ export function addedHref(entries: readonly AddedEntry[], openAt?: Date): string
 }
 
 export function entriesICal(entries: readonly CalendarEntry[], now = new Date()): string {
+  for (const entry of entries) if (entry.unavailable) throw new TypeError(entry.unavailable);
   return exportICal({ events: entries.map(entryEvent), now });
 }
