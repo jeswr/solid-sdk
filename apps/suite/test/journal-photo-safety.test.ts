@@ -6,10 +6,10 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { Container, Resource } from "@solid/object";
 import { DataFactory } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BinStore, type DeletedEntry } from "../src/apps/journal/state/bin-store";
+import { BinStore, type DeletedEntry, photosLeft } from "../src/apps/journal/state/bin-store";
 import { JournalController } from "../src/apps/journal/state/journal-controller";
 import { createBin } from "../src/lib/bin";
-import { folder, photo, photoLocks, root } from "./journal-photo-fixture";
+import { folder, photo, photoCleanup, photoLocks, root } from "./journal-photo-fixture";
 
 const binFolder = `${folder}.trash/`;
 const bookmarks = `${root}bookmarks/`;
@@ -25,14 +25,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function setup(images = [photo]) {
+async function setup(images = [photo], transactional = true) {
   photoLocks();
   let time = created.getTime();
   const storage: StorageClient = createMemoryStorage({ root, clock: () => time });
   const write = (url: string, data: string, contentType = "text/turtle") =>
     storage.write(url, data, { ifMatch: "*", contentType });
-  const attach = (url = photo) =>
-    write(url, "picture", url.endsWith(".jpg") ? "image/jpeg" : "image/png");
+  const originals = new Map<string, string | null>();
+  const attach = async (url = photo) => {
+    const upload = await write(url, "picture", url.endsWith(".jpg") ? "image/jpeg" : "image/png");
+    if (!originals.has(url)) originals.set(url, upload.etag);
+    return upload;
+  };
+  const cleanup = photoCleanup(storage, (url) => originals.get(url) ?? null);
   const link = async (url = "https://example.org/", notes = "") =>
     write(other, await serializeBookmark(other, { url, notes }));
   const journal = async (name: string, photos: string[], text = "Words") => {
@@ -72,7 +77,12 @@ async function setup(images = [photo]) {
     new BinStore({
       open: async () => ({ bin: active, storage }),
       inUse,
-      store: { container: folder, list, photo: readPhoto },
+      store: {
+        container: folder,
+        list,
+        photo: readPhoto,
+        ...(transactional && { photoCleanup: cleanup }),
+      },
       restored: async () => {},
     });
   const one = store();
@@ -91,6 +101,8 @@ async function setup(images = [photo]) {
   };
   return {
     storage,
+    cleanup,
+    originals,
     bin,
     item,
     move,
@@ -509,4 +521,130 @@ describe("uncertain reads keep photos", () => {
     expect((await erase()).photosKept).toBe(1);
     expect(await files()).toContain(photo);
   });
+});
+
+describe("the pod must be able to prove that a photo can be released", () => {
+  it("keeps the photo without reading other apps on ordinary Solid storage", async () => {
+    const { storage, item, erase, files, readPhoto } = await setup([photo], false);
+    const read = vi.spyOn(storage, "readRdf");
+    const remove = vi.spyOn(storage, "delete");
+    expect(await erase()).toEqual({ deleted: 1, failed: 0, photosKept: 1, photosFailed: 0 });
+    expect(read.mock.calls.map(([url]) => url)).toEqual([item.url]);
+    expect(readPhoto).not.toHaveBeenCalled();
+    expect(remove.mock.calls.map(([url]) => url)).toEqual([item.url]);
+    expect(await files()).toContain(photo);
+  });
+  it.each([
+    null,
+    'W/"1"',
+  ])("keeps a photo without a strong upload receipt (%s)", async (version) => {
+    const { originals, files, erase, cleanup } = await setup();
+    originals.set(photo, version);
+    expect((await erase()).photosKept).toBe(1);
+    expect(cleanup.deleteIfUnused).not.toHaveBeenCalled();
+    expect(await files()).toContain(photo);
+  });
+  it("keeps a replacement uploaded 300 ms after the move, within the same HTTP second", async () => {
+    const { storage, erase, files, write, advance, originals, cleanup } = await setup();
+    advance(300 / day);
+    const replacement = await write(photo, "New picture", "image/png");
+    expect(replacement.etag).not.toBe(originals.get(photo));
+    const head = storage.head;
+    vi.spyOn(storage, "head").mockImplementation(async (url, options) => {
+      const result = await head(url, options);
+      return {
+        ...result,
+        lastModified: result.lastModified && new Date(result.lastModified.toUTCString()),
+      };
+    });
+    expect((await erase()).photosKept).toBe(1);
+    expect(cleanup.deleteIfUnused).not.toHaveBeenCalled();
+    expect(await files()).toContain(photo);
+  });
+  it("does not adopt a replacement made before the move either", async () => {
+    const { storage, write, advance, move, erase, files, item } = await setup();
+    await storage.delete(item.url, { ifMatch: item.etag });
+    advance();
+    await write(photo, "Replacement", "image/png");
+    advance();
+    const next = await move("other", [photo]);
+    expect((await erase(next)).photosKept).toBe(1);
+    expect(await files()).toContain(photo);
+  });
+  it("honours a server refusal when another device adds a link after the last version check", async () => {
+    const { storage, link, cleanup, originals, files, erase } = await setup();
+    const all = storage.listAll;
+    const head = vi.spyOn(storage, "head");
+    let added = false;
+    vi.spyOn(storage, "listAll").mockImplementation(async function* (url, options) {
+      if (url === bookmarks && head.mock.calls.some(([name]) => name === other)) {
+        await link(photo);
+        added = true;
+      }
+      yield* all(url, options);
+    });
+    cleanup.deleteIfUnused.mockImplementationOnce(async () => !added);
+    expect((await erase()).deleted).toBe(1);
+    expect(added).toBe(true);
+    expect(cleanup.deleteIfUnused).toHaveBeenCalledExactlyOnceWith(photo, originals.get(photo));
+    expect(await files()).toContain(photo);
+  });
+  it("keeps a photo for another device's restore between reading and writing", async () => {
+    const { storage, item, erase, files, bin } = await setup([photo], false);
+    const writing = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const create = storage.create;
+    vi.spyOn(storage, "create").mockImplementation(async (parent, body, options) => {
+      if (options?.exactUrl === item.original) {
+        writing.resolve();
+        await resume.promise;
+      }
+      return create(parent, body, options);
+    });
+    vi.stubGlobal("navigator", {});
+    const restoring = bin.restore(item);
+    await writing.promise;
+    vi.unstubAllGlobals();
+    const result = await erase();
+    resume.resolve();
+    expect(await restoring).toBe(item.original);
+    expect(result).toMatchObject({ deleted: 1, photosKept: 1 });
+    expect(
+      entryEntity.parse(item.original, (await storage.readRdf(item.original)).dataset)?.images,
+    ).toEqual([photo]);
+    expect(await files()).toContain(photo);
+  });
+  it.each([
+    "\\-",
+    "&#45;",
+    "&#x2D;",
+  ])("finds %s in the destination of an active Markdown link", async (escaped) => {
+    const { journal, erase, files } = await setup();
+    await journal("second", [], `[The coast](${photo.replace("-", escaped)})`);
+    expect((await erase()).deleted).toBe(1);
+    expect(await files()).toContain(photo);
+  });
+  it("reports an unknown result after losing the reply and the confirmation", async () => {
+    const { storage, erase, files, cleanup } = await setup();
+    cleanup.deleteIfUnused.mockImplementationOnce(async (url, ifMatch) => {
+      await storage.delete(url, { ifMatch });
+      vi.spyOn(storage, "head").mockRejectedValueOnce(failure("network"));
+      throw failure("network");
+    });
+    const result = await erase();
+    expect(result.photosFailed).toBe(1);
+    expect(photosLeft(result)).toBe("We couldn't confirm whether 1 photo was deleted.");
+    expect(cleanup.deleteIfUnused).toHaveBeenCalledOnce();
+    expect(await files()).not.toContain(photo);
+  });
+  it("counts a large bin before reading any of its other entries", async () => {
+    const { storage, erase, journal, bin, files, item, list } = await setup();
+    for (let at = 0; at < 257; at++) await bin.put(await journal(`extra-${at}`, []));
+    const read = vi.spyOn(storage, "readRdf");
+    expect((await erase()).photosKept).toBe(1);
+    const documents = read.mock.calls.map(([url]) => url).filter((url) => url.endsWith(".ttl"));
+    expect(documents).toEqual([item.url]);
+    expect(list).not.toHaveBeenCalled();
+    expect(await files()).toContain(photo);
+  }, 30_000);
 });

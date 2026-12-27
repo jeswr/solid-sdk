@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BookmarksApp } from "../src/apps/bookmarks/components/bookmarks-app";
 import type { DeletedBookmark } from "../src/apps/bookmarks/state/bin-store";
 import type { LibrarySnapshot } from "../src/apps/bookmarks/state/library-store";
+import { BinMovePendingError } from "../src/lib/bin";
 import { useHandFile } from "../src/lib/handed-file";
 import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
@@ -1082,4 +1083,58 @@ it("reports a refused 30-day deletion and clears the warning once it succeeds", 
   expect(bin.remove).toHaveBeenCalledTimes(2);
   expect(host.textContent).not.toContain("You don't have access.");
   expect(host.textContent).toContain("Nothing deleted recently");
+});
+
+it.each([
+  "fails",
+  "succeeds",
+])("a restore that %s after closing cannot notify the next account", async (outcome) => {
+  address = "view=deleted";
+  const pending = Promise.withResolvers<string>();
+  bin.list.mockResolvedValue({ items: [inBin("Private", 1)], unreadable: 0 });
+  bin.restore.mockReturnValueOnce(pending.promise);
+  await render();
+  await click(button("Restore Private"));
+  expect(bin.restore).toHaveBeenCalledOnce();
+  expect(inBinTitles()).toEqual([]);
+  await act(async () => root.render(null));
+  toast.error.mockClear();
+  await act(async () => {
+    if (outcome === "fails") pending.reject(new Error("Timeout"));
+    else pending.resolve("Restored");
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(store.reload).not.toHaveBeenCalled();
+});
+
+it("tracks a touch browser's keyboard while saving a bookmark", async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.stubGlobal("innerHeight", 800);
+  vi.stubGlobal("innerWidth", 375);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addListener() {}, removeListener() {} }));
+  await render();
+  const html = document.documentElement;
+  field("Link to save").focus();
+  Object.assign(viewport, { height: 380, offsetTop: 110 });
+  viewport.dispatchEvent(new Event("resize"));
+  expect(html.getAttribute("data-phone-keyboard")).toBe("");
+  expect(html.style.getPropertyValue("--keyboard-inset")).toBe("310px");
+  expect(html.style.getPropertyValue("--keyboard-offset")).toBe("110px");
+  await act(async () => root.render(null));
+  expect(html.hasAttribute("data-phone-keyboard")).toBe(false);
+});
+
+it("keeps a bookmark available to retry while the original move finishes", async () => {
+  address = "view=deleted";
+  bin.list.mockResolvedValue({ items: [inBin("Moving", 1)], unreadable: 0 });
+  bin.restore.mockRejectedValueOnce(new BinMovePendingError());
+  await render();
+  await click(button("Restore Moving"));
+  expect(toast.error).toHaveBeenCalledWith(
+    "This item is still being moved. Try again in a moment.",
+  );
+  expect(inBinTitles()).toEqual(["Moving"]);
+  await click(button("Restore Moving"));
+  expect(store.reload).toHaveBeenCalledOnce();
 });

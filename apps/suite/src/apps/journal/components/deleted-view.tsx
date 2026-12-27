@@ -15,9 +15,10 @@ import {
   LoadingSkeleton,
 } from "@jeswr/suite-ui";
 import { RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { accessDenied, BIN_DAYS, NO_ACCESS } from "@/lib/bin";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { accessDenied, BIN_DAYS, BinMovePendingError, NO_ACCESS } from "@/lib/bin";
 import { formatDay } from "@/lib/dates";
+import { movedOn } from "@/shell/focus-keeper";
 import { entryHeading } from "../lib/entries";
 import { type DeletedEntry, deletedWhen, photosLeft } from "../state/bin-store";
 import { useDeleted, useJournal } from "../state/journal-context";
@@ -43,7 +44,6 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
   // Counted so that the same words twice are read out twice.
   const [message, setMessage] = useState({ text: "", n: 0 });
   const say = (text: string) => setMessage(({ n }) => ({ text, n: n + 1 }));
-  const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const restoreButtons = useRef(new Map<string, HTMLButtonElement>());
   /** Where the entry that is leaving was, until the focus has moved on. */
@@ -65,16 +65,16 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
     if (at === undefined) return;
     leaving.current = undefined;
     // Someone who has gone elsewhere meanwhile stays there.
-    const active = document.activeElement;
-    if (active && active !== document.body && !section.current?.contains(active)) return;
+    if (document.activeElement !== opener.current && movedOn()) return;
     const { items: left } = latest.current;
     const next = left[Math.min(at, left.length - 1)];
     (next ? restoreButtons.current.get(next.url) : heading.current)?.focus();
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the next entry is known once the list has changed and the work is over
-  useEffect(() => {
-    if (!busy && !confirm && !closing.current) moveFocus();
-  }, [busy, confirm, items]);
+  // The row can disappear before the restored journal has finished reloading.
+  // Replace lost focus in the same commit, before the shell chooses a fallback.
+  useLayoutEffect(() => {
+    if (!confirm && !closing.current && (!busy || !opener.current?.isConnected)) moveFocus();
+  });
   const work = async (at: number, task: () => Promise<string>) => {
     if (busy || !online) return;
     setBusy(true);
@@ -83,7 +83,11 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
       say(await task());
     } catch (error) {
       say(
-        accessDenied(error) ? NO_ACCESS : "That didn't work. Check your connection and try again.",
+        accessDenied(error)
+          ? NO_ACCESS
+          : error instanceof BinMovePendingError
+            ? error.message
+            : "That didn't work. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
@@ -91,6 +95,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
   };
   const restore = (item: DeletedEntry, at: number) =>
     work(at, async () => {
+      opener.current = restoreButtons.current.get(item.url) ?? null;
       await bin.restore(item);
       return `“${entryHeading(item.data)}” is back in your journal.`;
     });
@@ -119,7 +124,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
     setConfirm(next);
   };
   return (
-    <section ref={section} className="jn-deleted" aria-labelledby="jn-deleted-heading">
+    <section className="jn-deleted" aria-labelledby="jn-deleted-heading">
       <div className="jn-row">
         <h2 id="jn-deleted-heading" ref={heading} tabIndex={-1}>
           Recently deleted
@@ -139,7 +144,7 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
       {status === "ready" && (
         <p className="jn-muted">
           You can restore entries for {BIN_DAYS} days. After that, we delete them for good when you
-          open this page. We only delete photos if we can check they're no longer in use.
+          open this page. Photos stay in your journal folder in Drive.
         </p>
       )}
       {!online && <p className="jn-notice">Reconnect to restore or delete entries.</p>}
@@ -253,7 +258,11 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
             event.preventDefault();
             closing.current = false;
             // Already finished: the button that opened this may be gone.
-            if (!latest.current.busy && leaving.current !== undefined) moveFocus();
+            if (
+              leaving.current !== undefined &&
+              (!latest.current.busy || !opener.current?.isConnected)
+            )
+              moveFocus();
             else if (opener.current?.isConnected) opener.current.focus();
             else heading.current?.focus();
           }}
@@ -263,10 +272,9 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
           </AlertDialogTitle>
           <AlertDialogDescription>
             {asked?.all
-              ? `${counted(asked.items.length)} will be deleted for good,`
-              : `“${asked?.items[0] ? entryHeading(asked.items[0].data) : ""}” will be deleted for good,`}{" "}
-            along with any unused photos. If we can't check whether a photo is in use, we'll keep
-            it. This can't be undone.
+              ? `${counted(asked.items.length)} will be deleted for good.`
+              : `“${asked?.items[0] ? entryHeading(asked.items[0].data) : ""}” will be deleted for good.`}{" "}
+            Photos stay in your journal folder in Drive. This can't be undone.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

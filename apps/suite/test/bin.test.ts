@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -159,13 +160,15 @@ describe("putting in the bin", () => {
   it("leaves a copy it has no version of", async () => {
     const { storage, bin, save, names } = await setUp();
     const saved = await save();
-    vi.spyOn(storage, "delete").mockRejectedValueOnce(failure("forbidden"));
+    const remove = vi.spyOn(storage, "delete");
     const readRdf = storage.readRdf;
     vi.spyOn(storage, "readRdf").mockImplementation(async (url, options) => ({
       ...(await readRdf(url, options)),
       ...(url === ENTRY ? {} : { etag: null }),
     }));
-    await expect(bin.put(saved)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(bin.put(saved)).rejects.toMatchObject({ code: "precondition-failed" });
+    expect(remove).not.toHaveBeenCalled();
+    expect((await storage.head(ENTRY)).etag).toBe(saved.etag);
     expect(await names(BIN)).toHaveLength(1);
   });
   // Taking the copy back here would lose the only one left.

@@ -343,7 +343,7 @@ async function writeAndDelete(page: Page, title: string, colours = ["teal"]) {
   return move;
 }
 
-test("Journal keeps its bin private, restores the words and photo, then removes both for good", async ({
+test("Journal keeps its bin private, restores the words and photo, then deletes only the entry", async ({
   browser,
 }) => {
   test.setTimeout(240_000);
@@ -384,12 +384,14 @@ test("Journal keeps its bin private, restores the words and photo, then removes 
     await deleted.getByRole("button", { name: `Delete for good “${title}”` }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("This can't be undone");
+    await expect(confirm).toContainText("Photos stay in your journal folder in Drive.");
     await confirm.getByRole("button", { name: "Delete for good", exact: true }).click();
-    await expect(deleted.getByRole("status")).toHaveText(`“${title}” deleted for good.`, {
-      timeout: 60_000,
-    });
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. 1 photo was kept because we couldn't check whether it was still in use.`,
+      { timeout: 60_000 },
+    );
     await settled(page);
-    await contents([], [original, copy, second, photo]);
+    await contents([photo], [original, copy, second]);
     await page.reload();
     await expect(deleted.getByText("Nothing here.")).toBeVisible();
   } finally {
@@ -397,7 +399,7 @@ test("Journal keeps its bin private, restores the words and photo, then removes 
   }
 });
 
-test("Journal keeps the photo saved in Bookmarks and removes the other photo", async ({
+test("Journal keeps both the bookmarked photo and the unlinked photo in Drive", async ({
   browser,
 }) => {
   test.setTimeout(240_000);
@@ -429,11 +431,12 @@ test("Journal keeps the photo saved in Bookmarks and removes the other photo", a
       .getByRole("alertdialog")
       .getByRole("button", { name: "Delete for good", exact: true })
       .click();
-    await expect(deleted.getByRole("status")).toHaveText(`“${title}” deleted for good.`, {
-      timeout: 60_000,
-    });
+    await expect(deleted.getByRole("status")).toHaveText(
+      `“${title}” deleted for good. 2 photos were kept because we couldn't check whether they were still in use.`,
+      { timeout: 60_000 },
+    );
     await settled(page);
-    await contents([bookmark, linked], [original, copy, unlinked]);
+    await contents([bookmark, linked, unlinked], [original, copy]);
     await page.goto("/bookmarks");
     await expect(link).toHaveAttribute("href", linked);
   } finally {
@@ -459,8 +462,12 @@ test("Journal reports a refused bin and keeps the photo when the listing fails",
     const deleted = page.getByRole("region", { name: "Recently deleted" });
     await expect(deleted).toContainText("You don't have access");
     await expect(deleted).not.toContainText(title);
-    await podTrouble(page);
+    await blocked(503);
     await deleted.getByRole("button", { name: "Try again" }).click();
+    await expect(deleted).toContainText("We couldn't open your recently deleted entries.");
+    await contents([copy, photo], []);
+    await podTrouble(page);
+    await deleted.getByRole("button", { name: "Retry" }).click();
     await deleted.getByRole("button", { name: `Delete for good “${title}”` }).click();
     await blocked(503);
     await page

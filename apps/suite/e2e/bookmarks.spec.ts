@@ -578,9 +578,7 @@ test.describe("Editing", () => {
     const notes = dialog.getByLabel("Notes", { exact: true });
     const save = dialog.getByRole("button", { name: "Save changes", exact: true });
     await notes.fill("Plant the bluebells beside the path.");
-    await saveInReach(page, notes, save);
-    await saveInReach(page, dialog.getByLabel("URL", { exact: true }), save);
-    await save.click();
+    await saveInReach(page, [notes, dialog.getByLabel("URL", { exact: true })], save);
     await expect(dialog).toBeHidden();
     await saved(page);
     await page.reload();

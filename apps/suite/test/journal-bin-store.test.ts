@@ -11,7 +11,14 @@ import {
   photosLeft,
 } from "../src/apps/journal/state/bin-store";
 import type { Bin } from "../src/lib/bin";
-import { folder, photo, photoHead, photoLocks, photoPod } from "./journal-photo-fixture";
+import {
+  folder,
+  photo,
+  photoCleanup,
+  photoHead,
+  photoLocks,
+  photoPod,
+} from "./journal-photo-fixture";
 
 const NOW = new Date("2026-12-25T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -78,6 +85,7 @@ function fixture(items: DeletedEntry[] = [], entries: JournalEntry[] = []) {
     open,
     store: {
       container: folder,
+      photoCleanup: photoCleanup(storage),
       list,
       photo: async () => new Blob(["image"], { type: "image/png" }),
     },
@@ -111,6 +119,9 @@ it("reports photos that are still in the pod", () => {
   );
   expect(left(2, 2)).toContain("2 photos were kept");
   expect(left(2, 2)).toContain("2 photos couldn't be deleted and are still");
+  expect(
+    photosLeft({ deleted: 2, failed: 0, photosKept: 0, photosFailed: 2, photosUnconfirmed: 2 }),
+  ).toBe("We couldn't confirm whether 2 photos were deleted.");
 });
 
 it("loads, tells its listeners, and tries again after failing to open", async () => {
@@ -375,4 +386,22 @@ it("finds the photos of every draft in this browser, or says that it can't", () 
       throw new Error("blocked");
     }),
   ).toBeUndefined();
+});
+
+it("a later move refreshes the list without expiring an entry until the next visit", async () => {
+  const old = binned("first", [photo], 29);
+  const { store, state, bin, storage } = fixture([old]);
+  await store.load();
+  vi.setSystemTime(NOW.getTime() + 2 * DAY);
+  state.items.push(binned("later"));
+  await store.put({ url: `${folder}later.ttl`, etag: '"1"' });
+  await vi.waitFor(() =>
+    expect(store.getSnapshot().items.some(({ data }) => data.text === "later")).toBe(true),
+  );
+  expect(store.getSnapshot().items).toContain(old);
+  expect(bin.remove).not.toHaveBeenCalled();
+  expect(storage.delete).not.toHaveBeenCalled();
+  await store.load();
+  expect(bin.remove).toHaveBeenCalledExactlyOnceWith(old);
+  expect(storage.delete).toHaveBeenCalledExactlyOnceWith(photo, { ifMatch: '"p"' });
 });

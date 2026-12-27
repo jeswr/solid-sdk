@@ -63,3 +63,18 @@ export function photoPod(state: {
     },
   };
 }
+
+/** Simulates a pod which has upload receipts and can refuse a release at commit time.
+ * Ordinary StorageClient instances do not offer this operation. */
+export function photoCleanup(
+  storage: { delete(url: string, options: { ifMatch: string }): Promise<unknown> },
+  originalVersion = (_url: string): string | null => photoHead.etag,
+) {
+  return {
+    originalVersion,
+    deleteIfUnused: vi.fn(async (url: string, etag: string): Promise<boolean> => {
+      await storage.delete(url, { ifMatch: etag });
+      return true;
+    }),
+  };
+}

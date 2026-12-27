@@ -468,6 +468,11 @@
   overflow-y: auto;
 }
 @media (max-width: 767px), (max-height: 480px) {
+  /* Keep the whole form between the panned top edge and the keyboard. */
+  html[data-phone-keyboard] .bkm-dialog[data-slot="dialog-content"]:has([data-form-actions]) {
+    top: calc((100dvh - var(--keyboard-inset, 0px) + var(--keyboard-offset, 0px)) / 2);
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--keyboard-offset, 0px));
+  }
   /* The sticky buttons can travel the full height of the form. Leave room for the
      last field to scroll clear of both buttons, even if they wrap on a narrow screen. */
   .bkm-dialog:has(.bkm-form),

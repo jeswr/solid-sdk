@@ -19,7 +19,7 @@ import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import { ownerOnlyContainers } from "../src/lib/private-container";
 import { openPodClient } from "../src/lib/session/pod-client";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { photoLocks } from "./journal-photo-fixture";
+import { photoCleanup, photoLocks } from "./journal-photo-fixture";
 
 async function pod({ fresh = false, writeVersions = true } = {}) {
   const files = await buildDemoSeed(Date.now(), { calendar: false });
@@ -31,11 +31,18 @@ async function pod({ fresh = false, writeVersions = true } = {}) {
         )
       : files,
   });
+  const uploads = new Map<string, string | null>();
   const session: PodSession = {
     fetch: async (input, init) => {
       const response = await instance.fetch(input, init);
       if (!writeVersions && response.ok && (init?.method === "PUT" || init?.method === "POST"))
         response.headers.delete("etag");
+      if (response.ok && (init?.method === "PUT" || init?.method === "POST")) {
+        const target = input instanceof Request ? input.url : String(input);
+        const address = new URL(response.headers.get("location") ?? target, target).href;
+        if (address.endsWith(".png") && !uploads.has(address))
+          uploads.set(address, response.headers.get("etag"));
+      }
       return response;
     },
     mode: "demo",
@@ -52,7 +59,7 @@ async function pod({ fresh = false, writeVersions = true } = {}) {
     secure: ownerOnlyContainers(session, name).require,
     now: () => podTime(session.fetch, `${DEMO_ROOT + name}/`),
   });
-  return { storage, session, options };
+  return { storage, session, options, uploads };
 }
 
 function bookmarks({ storage, session }: Awaited<ReturnType<typeof pod>>) {
@@ -120,9 +127,10 @@ it("the demo pod gives a bookmark back with its notes and tags", async () => {
 });
 
 async function moveEntry(
-  { storage, options }: Awaited<ReturnType<typeof pod>>,
+  { storage, options, uploads }: Awaited<ReturnType<typeof pod>>,
   journal: JournalStore,
   images: string[],
+  transactional = false,
 ) {
   const entry = await journal.save({ created: new Date(), text: "The garden", images });
   const bin = createBin<JournalEntry>({
@@ -134,7 +142,12 @@ async function moveEntry(
   });
   const view = new BinStore({
     open: async () => ({ bin, storage }),
-    store: journal,
+    store: transactional
+      ? {
+          ...journal,
+          photoCleanup: photoCleanup(storage, (url) => uploads.get(url) ?? null),
+        }
+      : journal,
     inUse: () => new Set(),
     restored: async () => {},
   });
@@ -146,7 +159,7 @@ async function moveEntry(
   return { entry, view, items, copy };
 }
 
-it("on a new pod, deleting a journal entry removes only the photo without a bookmark", async () => {
+it("on a pod with atomic cleanup, deleting a journal entry removes only the photo without a bookmark", async () => {
   photoLocks();
   const demo = await pod({ fresh: true });
   const { storage, session } = demo;
@@ -157,7 +170,7 @@ it("on a new pod, deleting a journal entry removes only the photo without a book
   const kept = await attach();
   const gone = await attach();
   await bookmarks(demo).create({ title: "First flowers", url: kept });
-  const { entry, view, items, copy } = await moveEntry(demo, journal, [kept, gone]);
+  const { entry, view, items, copy } = await moveEntry(demo, journal, [kept, gone], true);
   expect(await view.purge(items)).toEqual({
     deleted: 1,
     failed: 0,
@@ -193,7 +206,7 @@ it.each([
   const add = (url: string) =>
     library.add([{ id: "flowers", data: { title: "First flowers", url } }]);
   if (kind === "note") await add("https://example.org/");
-  const { view, items } = await moveEntry(demo, journal, [photo]);
+  const { view, items } = await moveEntry(demo, journal, [photo], true);
   const head = storage.head;
   let checks = 0;
   let saving: Promise<boolean> | undefined;
@@ -258,4 +271,78 @@ it("both apps can move and restore a new item on a pod that only sends versions 
   const [restored] = (await repository.list()).items;
   expect(restored?.data).toMatchObject({ url: data.url, notes: words });
   expect(restored?.data.tags?.toSorted()).toEqual(["trails", "walks"]);
+});
+
+it("on a normal demo pod deleting the entry keeps its photo in Drive", async () => {
+  photoLocks();
+  const demo = await pod({ fresh: true });
+  const journal = await openJournalData(demo.session);
+  await journal.initialize();
+  const photo = await journal.attach(new Blob(["garden"], { type: "image/png" }));
+  const { entry, view, items, copy } = await moveEntry(demo, journal, [photo]);
+  expect(await view.purge(items)).toEqual({
+    deleted: 1,
+    failed: 0,
+    photosKept: 1,
+    photosFailed: 0,
+  });
+  for (const url of [entry.url, copy.url])
+    await expect(demo.storage.head(url)).rejects.toMatchObject({ code: "not-found" });
+  expect((await journal.photo(photo)).size).toBe(6);
+});
+
+it.each([
+  "add",
+  "edit",
+  "tag",
+])("reserves the photo as soon as a bookmark %s queues behind a slow save", async (kind) => {
+  photoLocks();
+  const demo = await pod({ fresh: true });
+  const journal = await openJournalData(demo.session);
+  await journal.initialize();
+  const photo = await journal.attach(new Blob(["garden"], { type: "image/png" }));
+  const repository = bookmarks(demo);
+  await repository.initialize();
+  const failed = vi.fn();
+  const library = createLibraryStore(
+    repository,
+    failed,
+    vi.fn(),
+    undefined,
+    undefined,
+    journal.container,
+  );
+  const flowers = "https://example.org/flowers";
+  if (kind !== "add") await library.add([{ id: "two", data: { url: flowers } }]);
+  const { view, items } = await moveEntry(demo, journal, [photo], true);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const create = repository.create;
+  vi.spyOn(repository, "create").mockImplementationOnce(async (data) => {
+    entered.resolve();
+    await resume.promise;
+    return create(data);
+  });
+  const slow = library.add([{ id: "one", data: { url: "https://example.org/wait" } }]);
+  await entered.promise;
+  const notes = `[Garden](${photo.replace("-", "\\-")})`;
+  const queued =
+    kind === "add"
+      ? library.add([{ id: "two", data: { url: photo } }])
+      : kind === "edit"
+        ? library.edit(["two"], { notes })
+        : library.tag(["two"], [photo]);
+  const expected =
+    kind === "add" ? { url: photo } : kind === "edit" ? { notes } : { tags: [photo] };
+  expect(library.getSnapshot().items.find(({ id }) => id === "two")?.data).toMatchObject(expected);
+  const result = await view.purge(items).finally(resume.resolve);
+  expect(await slow).toBe(true);
+  expect(await queued).toBe(true);
+  expect(failed).not.toHaveBeenCalled();
+  const saved = (await repository.list()).items.find(
+    ({ data }) => data.url === (kind === "add" ? photo : flowers),
+  );
+  expect(saved?.data).toMatchObject(expected);
+  expect(result).toMatchObject({ deleted: 1, photosKept: 1 });
+  expect((await journal.photo(photo)).size).toBe(6);
 });

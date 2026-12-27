@@ -12,9 +12,22 @@ const UUID = /[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12
 const FILE = new RegExp(`^${UUID.source}\\.(jpg|gif|png|webp)$`);
 /** The reference check includes the photos themselves, other documents and their folders. */
 export const MAX_RESOURCES = 256;
-const MAX_BYTES = 4_000_000;
+export const MAX_BYTES = 4_000_000;
 
 export const journalLockName = (container: string) => `journal-changes:${container}`;
+export const pendingPhotoLock = (container: string) => `journal-pending-photos:${container}`;
+
+/** A queued save or an unstored draft may wait indefinitely. Advertise it across tabs
+ * without blocking a move or waiting for the current photo check to finish. */
+export function reservePhotos(container: string) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  void globalThis.navigator?.locks?.request(
+    pendingPhotoLock(container),
+    { mode: "shared" },
+    () => promise,
+  );
+  return resolve;
+}
 
 /** Saves linking to photos may run together. A move or a check for unused photos needs its own turn. */
 export function withJournalChange<T>(container: string, mode: LockMode, work: () => Promise<T>) {
@@ -43,8 +56,17 @@ export function photoVersion(url: string, storedAt: number, head: ReadResult): s
   return undefined;
 }
 
+// CommonMark unescapes punctuation and character references in link destinations.
+// Only ASCII can be part of an attachment ID or its percent encoding. Check the
+// whole text as plain addresses, reference definitions and draft links count too.
 const unescapeLinks = (value: string) =>
   value
+    .replace(/\\([-%])/g, "$1")
+    .replace(/&percnt;/g, "%")
+    .replace(/&#(x[\da-f]{1,6}|\d{1,7});/gi, (entity, digits: string) => {
+      const code = Number(/^[xX]/.test(digits) ? `0${digits}` : digits);
+      return code < 128 ? String.fromCharCode(code) : entity;
+    })
     .replace(/%(?:25)*([a-f0-9]{2})/gi, (_, pair: string) =>
       String.fromCharCode(Number.parseInt(pair, 16)),
     )

@@ -54,6 +54,7 @@ import { saveBlob } from "@/lib/native/save-file";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
+import { trackWebKeyboard } from "@/shell/phone/keyboard";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { draftSavedAs, type JournalDraft, type StrandedDraft } from "../lib/drafts";
 import {
@@ -132,6 +133,7 @@ export function JournalPage() {
     store,
     drafts,
   } = useJournal();
+  useEffect(trackWebKeyboard, []);
   const stored = useDrafts();
   const connection = useConnectionState();
   const [now, setNow] = useState(() => new Date());
@@ -158,6 +160,9 @@ export function JournalPage() {
   const [lastReminder, setLastReminder] = useState<Reminder>();
   /** What is being printed, from the choice until the browser's print window closes. */
   const [printing, setPrinting] = useState<JournalEntry[]>();
+  useEffect(() => {
+    if (view === "deleted") setPrinting(undefined);
+  }, [view]);
   const [exporting, setExporting] = useState(false);
   const focusReturn = useRef<HTMLElement | null>(null);
   const writing = useRef(false);
@@ -612,7 +617,7 @@ export function JournalPage() {
                   <Download aria-hidden="true" />
                   Export as Markdown
                 </DropdownMenuItem>
-                {process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
+                {view !== "deleted" && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" && (
                   <DropdownMenuItem
                     disabled={!complete || !filtered.length || printing !== undefined}
                     onSelect={() => setPrinting(filtered)}
@@ -914,7 +919,7 @@ export function JournalPage() {
         />
       )}
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
-      {printing && (
+      {view !== "deleted" && printing && (
         <PrintView
           entries={printing}
           done={(missing) => {

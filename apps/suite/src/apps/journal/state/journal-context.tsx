@@ -30,6 +30,7 @@ import { ensureSample } from "../demo/sample";
 import { openJournalData } from "../lib/data/store";
 import { createJournalDrafts, draftPhotos, type JournalDrafts } from "../lib/drafts";
 import { createPhotoCache } from "../lib/photo-cache";
+import { reservePhotos } from "../lib/photo-references";
 import { BinStore } from "./bin-store";
 import { JournalController } from "./journal-controller";
 
@@ -90,6 +91,7 @@ export function JournalProvider({
     let stop: (() => void) | undefined;
     let opening: JournalStore | undefined;
     let removals: JournalController | undefined;
+    let releaseDrafts: (() => void) | undefined;
     void (async () => {
       const journal = await openJournalData(session);
       opening = journal;
@@ -120,6 +122,7 @@ export function JournalProvider({
           };
         },
         inUse: () => {
+          if (drafts.hasUnstored()) return undefined;
           const waiting = controller.photosWaiting();
           const drafted = draftPhotos(() => localStorage);
           return waiting && drafted && new Set([...waiting, ...drafted]);
@@ -147,7 +150,9 @@ export function JournalProvider({
         () => session.active?.() !== false,
         () => listed(session),
         (storageUrl) => inUse(session.webId, storageUrl),
+        () => reservePhotos(journal.container),
       );
+      releaseDrafts = drafts.dispose;
       const photo = createPhotoCache((url) => journal.photo(url));
       setValue({ controller, store: journal, drafts, bin, photo });
       // Registering only helps other apps find the journal, so it never holds up the entries.
@@ -192,6 +197,7 @@ export function JournalProvider({
       live = false;
       stop?.();
       removals?.dispose();
+      releaseDrafts?.();
     };
   }, [session, attempt]);
   return value ? (

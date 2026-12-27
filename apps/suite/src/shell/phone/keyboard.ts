@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 const KEYBOARD_PX = 150;
 const NOT_TYPED = new Set([
@@ -20,6 +21,15 @@ function takesTyping(element: Element | null): boolean {
   );
 }
 
+/** PhoneChrome already tracks the keyboard in the native app. */
+export function trackWebKeyboard() {
+  if (
+    process.env.NEXT_PUBLIC_SUITE_TARGET !== "native" &&
+    (navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches)
+  )
+    return trackKeyboard();
+}
+
 /**
  * Marks `<html data-phone-keyboard>` while the on-screen keyboard is up, so the tab bar gives its
  * room to what is being typed. No event says so: a field has focus and the page got much shorter.
@@ -40,9 +50,17 @@ export function trackKeyboard(): () => void {
     }
     tallest = Math.max(tallest, window.innerHeight);
     const height = Math.min(viewport?.height ?? window.innerHeight, window.innerHeight);
-    const open = takesTyping(document.activeElement) && tallest - height > KEYBOARD_PX;
+    // A tap blurs the field before the button gets its click. Keep the form
+    // still until the overlay actually moves, including when the page pans.
+    const overlay = window.innerHeight - height > KEYBOARD_PX;
+    const open =
+      (viewport?.scale ?? 1) <= 1.01 &&
+      ((takesTyping(document.activeElement) && tallest - height > KEYBOARD_PX) ||
+        (overlay && root.hasAttribute("data-phone-keyboard")));
     root.toggleAttribute("data-phone-keyboard", open);
-    const covered = open ? window.innerHeight - height - (viewport?.offsetTop ?? 0) : 0;
+    const offset = open ? Math.max(0, Math.round(viewport?.offsetTop ?? 0)) : 0;
+    const covered = open ? window.innerHeight - height - offset : 0;
+    root.style.setProperty("--keyboard-offset", `${offset}px`);
     root.style.setProperty("--keyboard-inset", `${Math.max(0, Math.round(covered))}px`);
   };
   const events = ["focusin", "focusout"] as const;
@@ -57,5 +75,6 @@ export function trackKeyboard(): () => void {
     viewport?.removeEventListener("scroll", update);
     root.removeAttribute("data-phone-keyboard");
     root.style.removeProperty("--keyboard-inset");
+    root.style.removeProperty("--keyboard-offset");
   };
 }

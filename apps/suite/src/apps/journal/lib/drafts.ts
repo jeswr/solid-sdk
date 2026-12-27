@@ -124,10 +124,17 @@ export function createJournalDrafts(
   signedIn: () => boolean = () => true,
   /** Whether this person is signed in to that storage here too, so its drafts are not stranded. */
   inUse: (storageUrl: string) => boolean = () => false,
+  /** An editor may hold the only copy when the browser runs out of space. */
+  reservePhotos?: () => () => void,
 ) {
   const listeners = new Set<() => void>();
   /** Drafts handed to the pod: their entry shows in the timeline, so they are not offered. */
   const sending = new Set<string>();
+  const unstored = new Map<string, () => void>();
+  const release = (id: string) => {
+    unstored.get(id)?.();
+    unstored.delete(id);
+  };
   const read = (): JournalDraft[] => {
     try {
       const store = storage();
@@ -177,6 +184,10 @@ export function createJournalDrafts(
   };
   return {
     getSnapshot: () => snapshot,
+    hasUnstored: () => unstored.size > 0,
+    dispose() {
+      for (const id of unstored.keys()) release(id);
+    },
     /** Drafts of this person for a storage the account no longer uses. */
     getStranded: () => stranded,
     dropStranded(key: string) {
@@ -212,8 +223,10 @@ export function createJournalDrafts(
       try {
         storage().setItem(keyFor(account, draft.id), JSON.stringify(draft));
       } catch {
+        if (reservePhotos && !unstored.has(draft.id)) unstored.set(draft.id, reservePhotos());
         return false;
       }
+      release(draft.id);
       changed();
       return true;
     },
@@ -229,6 +242,7 @@ export function createJournalDrafts(
     },
     /** With `updated`, only that version: another tab may have carried on writing. */
     remove(id: string, updated?: number) {
+      release(id);
       sending.delete(id);
       const now = updated === undefined ? undefined : this.stored(id);
       if (now && now.updated !== updated) return changed();
