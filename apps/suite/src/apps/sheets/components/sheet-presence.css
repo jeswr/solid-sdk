@@ -1,3 +1,4 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Claude Opus 5.6 */
 /* Under the charts, in the same place over the cells. */
 .sht-person {
@@ -31,25 +32,28 @@
   margin-inline: var(--space-1) var(--space-3);
 }
 @media (max-width: 639px) {
-  /* A phone's header is full: they sit on the corner of the Share button, and move nothing. */
-  .sht-people {
-    position: relative;
-    z-index: 1;
-    display: block;
-    width: 0;
-    height: 0;
-    pointer-events: none;
+  /* Reserve the same line beside the save status even when nobody else is here. */
+  .sht-save-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 18px;
   }
-  .sht-people > .suite-presence {
-    --suite-presence-size: 16px;
-    position: absolute;
-    inset-block-end: 2px;
-    inset-inline-start: 18px;
+  .sht-save-row .sht-save {
+    min-width: 0;
+  }
+  .sht-save-row .sht-people > .suite-presence {
+    --suite-presence-size: 18px;
     margin: 0;
+    flex: none;
   }
   .sht-people .suite-presence-avatar {
     box-shadow: 0 0 0 1px var(--suite-presence-colour, var(--border-strong));
-    font-size: 8px;
+    font-size: 9px;
+  }
+  .sht-people .suite-presence-initials {
+    font: inherit;
+    color: inherit;
   }
   .sht-people .suite-presence-item::after {
     display: none;

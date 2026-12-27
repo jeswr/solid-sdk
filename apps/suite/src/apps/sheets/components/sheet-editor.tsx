@@ -1022,6 +1022,29 @@ export function SheetEditor({ container }: { container: string }) {
     !state.readOnly &&
     !typing &&
     state.status === "saved";
+  // A public link is anonymous. Only join the log this grid actually read.
+  const selections = presence &&
+    chartEngine &&
+    templateSession &&
+    templateSession.webId === account &&
+    state.workbook?.container === container &&
+    presence.container.startsWith(container) &&
+    (!state.shared || state.workbook.account) &&
+    !offline &&
+    !state.offlineCopy &&
+    !state.stranded &&
+    !unsent &&
+    !state.lostEditing &&
+    !viewingHistory &&
+    !refreshing && (
+      <SheetPresence
+        key={presence.container}
+        session={templateSession}
+        {...presence}
+        engine={chartEngine}
+        editing={!state.readOnly}
+      />
+    );
   const save = (
     <div className="sht-save" aria-live="polite">
       {saved && !phone && <Check size={16} aria-hidden="true" />}
@@ -1128,7 +1151,12 @@ export function SheetEditor({ container }: { container: string }) {
               disabled={!state.workbook || state.readOnly}
               validate={(value) => (value.trim() ? undefined : "Enter a name")}
             />
-            {phone && save}
+            {phone && (
+              <div className="sht-save-row">
+                {save}
+                {selections}
+              </div>
+            )}
           </div>
           {!phone && canStar && (
             <IconButton
@@ -1162,29 +1190,7 @@ export function SheetEditor({ container }: { container: string }) {
               <BarChart3 aria-hidden="true" />
             </IconButton>
           )}
-          {/* A public link is anonymous. Only join the log this grid actually read. */}
-          {presence &&
-            chartEngine &&
-            templateSession &&
-            templateSession.webId === account &&
-            state.workbook?.container === container &&
-            presence.container.startsWith(container) &&
-            (!state.shared || state.workbook.account) &&
-            !offline &&
-            !state.offlineCopy &&
-            !state.stranded &&
-            !unsent &&
-            !state.lostEditing &&
-            !viewingHistory &&
-            !refreshing && (
-              <SheetPresence
-                key={presence.container}
-                session={templateSession}
-                {...presence}
-                engine={chartEngine}
-                editing={!state.readOnly}
-              />
-            )}
+          {!phone && selections}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>

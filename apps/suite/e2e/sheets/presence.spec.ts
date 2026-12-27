@@ -54,7 +54,13 @@ async function advertise(page: Page) {
           this.room.close();
         }
       }
-      Object.defineProperty(window, "WebSocket", { value: RelaySocket, configurable: true });
+      // Keep the development server’s own socket intact during local visual checks.
+      window.WebSocket = new Proxy(window.WebSocket, {
+        construct(target, args) {
+          const url = String(args[0]);
+          return url.startsWith(base) ? new RelaySocket(url) : Reflect.construct(target, args);
+        },
+      });
     },
     { root: DEMO_ROOT, protocol: Y_PROTOCOL_V1 },
   );
@@ -88,7 +94,27 @@ test("shows who else has the spreadsheet open and the cells they are on", async 
   // Somebody arriving moves nothing: on a phone the header once grew a line for them.
   expect(await grid.boundingBox()).toEqual(before);
   if (info.project.name.startsWith("375")) {
-    // The phone keeps the avatar clear of the title and the grid.
+    await page.bringToFront();
+    // Both the workbook title and the entire Share button stay clear.
+    const avatar = page.locator(".sht-people .suite-presence");
+    await expect(avatar).toBeInViewport({ ratio: 1 });
+    const initials = avatar.locator(".suite-presence-initials");
+    expect(
+      await initials.evaluate((el) => {
+        const letters = document.createRange();
+        letters.selectNodeContents(el);
+        return letters.getBoundingClientRect().width <= el.clientWidth;
+      }),
+    ).toBe(true);
+    const bounds = await avatar.boundingBox();
+    const share = await page.locator(".sht-share").boundingBox();
+    if (!share || !bounds) throw new Error("Expected a collaborator and Share");
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(share.x);
+    const title = page.locator(".sht-title .suite-editable");
+    expect(await title.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
+    const saved = page.locator(".sht-save > span");
+    await expect(saved).toHaveText("Saved to your pod");
+    expect(await saved.evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true);
     await accessible(page, info, "presence");
     return;
   }

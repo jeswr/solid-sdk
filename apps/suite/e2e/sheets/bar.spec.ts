@@ -627,6 +627,9 @@ test("the header keeps the name box in view and offers the workbook star at ever
       return middle === element && element.scrollWidth <= element.clientWidth;
     }),
   ).toBe(true);
+  const title = page.locator(".sht-title .suite-editable");
+  await expect(title).toHaveText("Untitled spreadsheet");
+  expect(await title.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
   const back = page.getByRole("link", { name: "Back to spreadsheets", exact: true });
   await expect(back).toBeInViewport({ ratio: 1 });
   expect(

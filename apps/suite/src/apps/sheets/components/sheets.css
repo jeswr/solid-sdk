@@ -203,7 +203,6 @@
   width: fit-content;
   min-height: 0;
   height: 26px;
-  margin-inline-start: calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
   border-color: transparent;
   background: transparent;
@@ -264,6 +263,10 @@
   padding-inline: var(--space-2);
 }
 @media (min-width: 640px) {
+  /* Align the name with the icon without reducing the button's measured width. */
+  .sht-title {
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
   .sht-title .suite-editable,
   .sht-title .suite-input {
     height: 36px;
@@ -474,9 +477,7 @@
   .sht-title {
     flex: 1;
   }
-  /* With no gap, the desktop inset would overlap the Back link. */
   .sht-title .suite-editable {
-    margin-inline-start: 0;
     padding-inline: 0;
   }
   .sht-back {
@@ -499,14 +500,15 @@
   }
   /* Room for a finger: the engine's bar is made for a mouse. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 44px;
+    /* The bottom divider sits outside the 44px input and action buttons. */
+    height: 45px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
     width: 72px;
-    height: 44px;
+    height: 100%;
     flex: 0 0 72px;
   }
   /* Its own size is for a wider bar: the name was cut off, and its arrow lay over the next tool. */
@@ -1129,6 +1131,12 @@
   }
   .sht-view-form .sht-view-remove {
     grid-column: 2;
+  }
+  .sht-view-confirm {
+    justify-content: flex-end;
+  }
+  .sht-view-confirm span {
+    flex-basis: 100%;
   }
 }
 @media (pointer: coarse), (max-width: 639px) {

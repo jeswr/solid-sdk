@@ -206,6 +206,14 @@ test("a named filter view changes just one grid and reopens on this device", asy
   await expect(dialog.getByLabel("Value 2", { exact: true })).toHaveValue("400");
   await dialog.getByLabel("Saved views").selectOption({ label: "Travel over 400" });
   await dialog.getByRole("button", { name: "Delete saved view" }).click();
+  const confirmation = dialog.locator(".sht-view-confirm");
+  await expect(confirmation.getByRole("button")).toHaveCount(2);
+  const tops = await confirmation
+    .getByRole("button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().top)),
+    );
+  expect(tops[0]).toBe(tops[1]);
   await accessible(page, info, "filter-view-delete");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog.getByLabel("Range", { exact: true })).toBeFocused();
