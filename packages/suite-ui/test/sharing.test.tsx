@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -162,6 +163,35 @@ describe("people validation", () => {
     expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
       "bram.elsewhere",
     );
+  });
+  it("chooses the one matching name on Enter, with no arrow key or repeated press", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: " BrAM " } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    const selected = screen.getByRole("list", { name: "Selected people" });
+    expect(within(selected).getByText(`Account ID: ${contact.webId}`)).toBeDefined();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it.each([
+    "",
+    "bram@ex",
+    "bram.example",
+    "Bram",
+  ])("never guesses from an empty, partial address or dismissed search (%s)", (query) => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: query } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    if (query === "Bram") fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
   });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
