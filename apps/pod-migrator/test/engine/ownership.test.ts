@@ -139,6 +139,43 @@ it("does not finish someone else's unmarked folder from an intent alone", async 
   expect(await target.permissions(to)).toEqual(new Set());
 });
 
+it.each([
+  "wac",
+  "acp",
+] as const)("only finishes the contents of an unconfirmed %s folder on request", async (system) => {
+  const { source, target, from, to, rows, run, close } = await move(true, system);
+  source.store(`${from}picture`, "my picture");
+  target.afterWrite = (url) => {
+    if (url === target.acl(to)) close();
+  };
+  expect((await run("locked")).result.cancelled).toBe(true);
+  target.afterWrite = undefined;
+  expect(rows.get(from)?.stage).toBe("locking");
+  const lock = target.access.get(target.acl(to));
+  const { plan, result } = await run();
+  expect(plan.report.find((i) => i.resourceUrl === from && i.kind === "finish")).toMatchObject({
+    recommended: "skip",
+  });
+  expect(result.aclWritten).toEqual([]);
+  expect(target.access.get(target.acl(to))).toBe(lock);
+  expect(target.data.has(`${to}picture`)).toBe(false);
+  expect(await target.permissions(to)).toEqual(new Set());
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: { previous: rows, put: async () => {} },
+  };
+  const again = await planMigration(sides);
+  const approved = finalizePlan(again, resolve(again, { finish: "per-resource" }));
+  expect(await executeMigration(approved, sides)).toMatchObject({
+    verified: true,
+    copied: [`${to}picture`],
+  });
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+  expect(await target.permissions(`${to}picture`)).toEqual(new Set(["read"]));
+});
+
 it("does not lock or open a newly created folder with an unexpected child", async () => {
   const { target, to, run } = await move(true);
   target.afterWrite = (url) => {
