@@ -34,6 +34,9 @@ test.describe("with a touch screen", () => {
     await expect(box("Rice")).toBeChecked();
     await expect(dialog.getByRole("status")).toHaveText("Saved");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    // The open note has its own address, so a reload before the list is back opens it again.
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/notes$/);
     await page.reload();
     await openNote(page, "Shopping");
     await dialog.getByRole("button", { name: "3 ticked", exact: true }).click();
