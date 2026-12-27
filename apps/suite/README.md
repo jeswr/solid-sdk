@@ -25,7 +25,8 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
 
 The browser journeys are `e2e/forms.spec.ts` and `e2e/publish.spec.ts`. Set
 `SUITE_E2E_SHOTS=1` to keep screen captures in `artifacts/screens/forms-publish/` at the
-workspace root. The live counterparts under `e2e/live/` check access as other people.
+workspace root. Use `SUITE_E2E_SHOTS=both` with the light projects to capture the same
+screens in dark mode too. The live counterparts under `e2e/live/` check access as other people.
 
 ## Assistants
 

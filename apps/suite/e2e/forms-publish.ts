@@ -14,7 +14,16 @@ export async function demo({ page }: { page: Page }) {
 export async function capture(page: Page, name: string) {
   if (!process.env.SUITE_E2E_SHOTS) return;
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({
-    path: `../../artifacts/screens/forms-publish/${name}-${test.info().project.name}.png`,
-  });
+  const project = test.info().project.name;
+  const shot = (mode: string) =>
+    page.screenshot({ path: `../../artifacts/screens/forms-publish/${name}-${mode}.png` });
+  await shot(project);
+  if (process.env.SUITE_E2E_SHOTS === "both" && project.endsWith("-light")) {
+    try {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await shot(project.replace(/-light$/, "-dark"));
+    } finally {
+      await page.emulateMedia({ colorScheme: "light" });
+    }
+  }
 }
