@@ -546,6 +546,77 @@ it("manages composer failure, submit, empty text, cancel and duplicate submissio
   fireEvent.click(button("Cancel"));
   expect(cancel).toHaveBeenCalledTimes(2);
 });
+it("keeps a host’s active reply or edit until cancellation or a successful post", async () => {
+  let active = false;
+  const draft = {
+    start: vi.fn(() => {
+      if (active) return false;
+      active = true;
+      return true;
+    }),
+    end: vi.fn(() => {
+      active = false;
+    }),
+  };
+  const reply = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const actions: CommentActions = {
+    draft,
+    reply,
+    edit: vi.fn(),
+    delete: vi.fn(),
+    resolve: vi.fn(),
+    copyLink: vi.fn(),
+  };
+  render(
+    <CommentsSidebar
+      threads={[{ root, replies: [] }]}
+      authorName={(creator) => creator}
+      active={undefined}
+      composer={undefined}
+      reason={undefined}
+      error={undefined}
+      webId={webId}
+      filter="all"
+      setFilter={vi.fn()}
+      select={vi.fn()}
+      close={vi.fn()}
+      cancel={vi.fn()}
+      create={vi.fn()}
+      actions={actions}
+      orphan={() => false}
+    />,
+  );
+  const edit = async () => {
+    openMenu(button("Comment options"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await waitFor(() => expect(draft.start).toHaveBeenLastCalledWith(root, "edit"));
+  };
+  fireEvent.click(button("Reply to thread"));
+  expect(draft.start).toHaveBeenCalledWith(root, "reply");
+  const field = screen.getByLabelText("Reply") as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "On the way" } });
+  await edit();
+  expect(screen.queryByLabelText("Edit comment")).toBeNull();
+  await act(async () => {
+    fireEvent.click(button("Reply"));
+  });
+  expect(draft.end).not.toHaveBeenCalled();
+  expect(field.value).toBe("On the way");
+  await act(async () => {
+    fireEvent.click(button("Reply"));
+  });
+  expect(draft.end).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText("Reply")).toBeNull();
+  await edit();
+  const editing = await screen.findByLabelText("Edit comment");
+  fireEvent.change(editing, { target: { value: "Tomorrow" } });
+  fireEvent.click(button("Reply to thread"));
+  expect(draft.start).toHaveBeenLastCalledWith(root, "reply");
+  expect(screen.queryByLabelText("Reply")).toBeNull();
+  expect((editing as HTMLTextAreaElement).value).toBe("Tomorrow");
+  fireEvent.click(button("Cancel"));
+  expect(draft.end).toHaveBeenCalledTimes(2);
+});
 it("supports pure sidebar replies, resolved threads by another author and menu Escape", async () => {
   const actions: CommentActions = {
     reply: vi.fn().mockResolvedValue(true),
