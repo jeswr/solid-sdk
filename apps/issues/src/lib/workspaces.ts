@@ -39,7 +39,10 @@ const TRACKER_FOLDERS = new Set(["issues", "activity", "attachments"]);
 async function projectsInStorage(storageUrl: string, fetchImpl?: typeof fetch): Promise<string[]> {
   const folder = new URL("issue-tracker/", storageUrl).href;
   try {
-    const { dataset } = await fetchRdf(folder, fetchImpl ? { fetch: fetchImpl } : {});
+    const { dataset } = await fetchRdf(folder, {
+      headers: { "cache-control": "no-cache" },
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
     const found: string[] = [];
     for (const { id } of new ContainerDataset(dataset, DataFactory).container?.contains ?? []) {
       const slug = id.startsWith(folder) ? id.slice(folder.length, -1) : "";
@@ -47,7 +50,16 @@ async function projectsInStorage(storageUrl: string, fetchImpl?: typeof fetch): 
         found.push(projectTrackerUrl(storageUrl, slug));
       }
     }
-    return found.sort();
+    // A folder without a tracker in it is left over from something else.
+    const exists = await Promise.all(
+      found.map((url) =>
+        new Repository(url, fetchImpl).loadTracker().then(
+          (tracker) => tracker.exists,
+          () => true,
+        ),
+      ),
+    );
+    return found.filter((_, index) => exists[index]).sort();
   } catch {
     return [];
   }

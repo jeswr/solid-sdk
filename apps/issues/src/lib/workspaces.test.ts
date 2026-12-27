@@ -53,6 +53,7 @@ describe("listProjects / createProject", () => {
         ? new Response(null, { status: 401 })
         : impl(input, init)) as typeof fetch);
     await new Repository(`${work}issue-tracker/tracker.ttl`, impl).create({ title: "One" });
+    await impl(`${work}issue-tracker/leftover/notes.ttl`, { method: "PUT", body: "" });
     expect(await listProjects(WEBID, work, impl)).toEqual([
       `${work}issue-tracker/tracker.ttl`,
       url,

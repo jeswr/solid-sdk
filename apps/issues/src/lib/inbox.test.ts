@@ -84,6 +84,20 @@ describe("own profile read failures (int10 615-F2, F4)", () => {
     expect((await readInbox(WEBID, OWN, doFetch)).inboxUrl).toBe(INBOX);
   });
 
+  // The list has a last-modified date and no lifetime, so a browser may show the one it kept for
+  // a while. Refresh then missed notices that had arrived.
+  it("asks the server each time instead of the browser's own copy", async () => {
+    const doFetch = vi.fn(
+      async (input: RequestInfo | URL, ..._rest: [RequestInit?]) =>
+        new Response(String(input) === INBOX ? "" : `${PREFIXES}\n<${WEBID}> ldp:inbox <${INBOX}> .`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+    );
+    await readInbox(WEBID, OWN, doFetch);
+    expect(doFetch.mock.calls.map(([url]) => String(url))).toContain(INBOX);
+    for (const [, init] of doFetch.mock.calls) expect(init?.cache).toBe("no-cache");
+  });
+
   it("does not share discovery across loads over the bare global fetch", async () => {
     const doFetch = vi.fn(
       async () =>
