@@ -125,20 +125,49 @@ export function TooBig({ count }: { count: number }) {
 }
 
 /** Only the new owner can open these items, based on the final permission check. */
-export function StillPrivate({ urls, root }: { urls: readonly string[]; root: string }) {
+export function StillPrivate({
+  urls,
+  root,
+  foldersWithKeptItems,
+}: {
+  urls: readonly string[];
+  root: string;
+  foldersWithKeptItems?: readonly string[] | undefined;
+}) {
+  const [limit, setLimit] = useState(200);
+  const held = new Set(foldersWithKeptItems);
+  // Keep the names that explain the result on the first page. Only
+  // display addresses from the final check of who can open them.
+  const items = held.size
+    ? [...urls.filter((url) => held.has(url)), ...urls.filter((url) => !held.has(url))]
+    : urls;
   return (
     <details open>
       <summary>Still private in your new pod ({urls.length.toLocaleString()})</summary>
       <p className="muted">
         Only you can open these in the new pod. Check who should have access before you share them.
       </p>
+      {held.size > 0 && (
+        <p>
+          Keep the move record. Include the items again in a later plan to share their folders.
+          We’ll check the files and rules first.
+        </p>
+      )}
       <ul>
-        {urls.slice(0, 200).map((url) => (
+        {items.slice(0, limit).map((url) => (
           <li key={url} className="report-path">
             {podPath(url, root)}
+            {held.has(url) && (
+              <span> Sharing this folder could reveal items you left out or chose to keep.</span>
+            )}
           </li>
         ))}
       </ul>
+      {items.length > limit && (
+        <button type="button" className="text-button" onClick={() => setLimit(limit + 200)}>
+          Show more ({(items.length - limit).toLocaleString()} left)
+        </button>
+      )}
       {urls.length > 200 && <p className="muted">All of them are in the report you can save.</p>}
     </details>
   );

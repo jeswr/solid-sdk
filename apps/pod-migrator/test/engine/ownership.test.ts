@@ -22,7 +22,7 @@ async function move(folder: boolean, system: "wac" | "acp" = "wac") {
     stop.abort();
     stop.signal.throwIfAborted();
   };
-  const run = async (cut?: MoveRow["stage"]) => {
+  const run = async (cut?: MoveRow["stage"], leaveOut: string[] = []) => {
     const options = {
       source: source.side(),
       target: target.side(),
@@ -36,7 +36,7 @@ async function move(folder: boolean, system: "wac" | "acp" = "wac") {
       },
     };
     const plan = await planMigration(options);
-    const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    const result = await executeMigration(finalizePlan(plan, resolve(plan), leaveOut), {
       ...options,
       signal: cut ? stop.signal : undefined,
     });
@@ -139,6 +139,43 @@ it("does not finish someone else's unmarked folder from an intent alone", async 
   expect(await target.permissions(to)).toEqual(new Set());
 });
 
+it.each([
+  "wac",
+  "acp",
+] as const)("only finishes the contents of an unconfirmed %s folder on request", async (system) => {
+  const { source, target, from, to, rows, run, close } = await move(true, system);
+  source.store(`${from}picture`, "my picture");
+  target.afterWrite = (url) => {
+    if (url === target.acl(to)) close();
+  };
+  expect((await run("locked")).result.cancelled).toBe(true);
+  target.afterWrite = undefined;
+  expect(rows.get(from)?.stage).toBe("locking");
+  const lock = target.access.get(target.acl(to));
+  const { plan, result } = await run();
+  expect(plan.report.find((i) => i.resourceUrl === from && i.kind === "finish")).toMatchObject({
+    recommended: "skip",
+  });
+  expect(result.aclWritten).toEqual([]);
+  expect(target.access.get(target.acl(to))).toBe(lock);
+  expect(target.data.has(`${to}picture`)).toBe(false);
+  expect(await target.permissions(to)).toEqual(new Set());
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: { previous: rows, put: async () => {} },
+  };
+  const again = await planMigration(sides);
+  const approved = finalizePlan(again, resolve(again, { finish: "per-resource" }));
+  expect(await executeMigration(approved, sides)).toMatchObject({
+    verified: true,
+    copied: [`${to}picture`],
+  });
+  expect(await target.permissions(to)).toEqual(new Set(["read"]));
+  expect(await target.permissions(`${to}picture`)).toEqual(new Set(["read"]));
+});
+
 it("does not lock or open a newly created folder with an unexpected child", async () => {
   const { target, to, run } = await move(true);
   target.afterWrite = (url) => {
@@ -221,6 +258,140 @@ it.each([
   ).toHaveLength(1);
 });
 
+it.each([
+  false,
+  true,
+])("protects another writer’s empty octet-stream file between PUT and HEAD (PUT version %s)", async (version) => {
+  const { source, target, from, to, run } = await move(false);
+  target.writeEtags = version;
+  const siblings = ["other", "rest"];
+  for (const name of siblings) source.store(source.root + name, name, "image/png");
+  let other: string | undefined;
+  target.afterWrite = (url) => {
+    if (url === to && !other) {
+      target.store(to, "", "application/octet-stream");
+      other = target.data.get(to)?.etag;
+    }
+  };
+  const { result } = await run();
+  target.afterWrite = undefined;
+  expect(other).toBeTruthy();
+  const copied = siblings.map((name) => target.root + name);
+  if (version) {
+    expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+    expect(result).toMatchObject({ copied, failed: [], verified: true });
+    expect(result.stopped).toBeUndefined();
+    expect(result.cleanup).toBeUndefined();
+  } else {
+    // The new pod may instead have dropped the mark. A fresh HEAD
+    // version alone cannot tell us which of the two happened.
+    expect(result).toMatchObject({
+      stopped: "unconfirmed",
+      failed: [{ url: to, error: reasons.unconfirmed }],
+      copied: [],
+      cleanup: [to],
+      verified: false,
+    });
+    expect(target.requests.filter((r) => r.method === "PUT")).toHaveLength(1);
+    const next = await run(undefined, [from]);
+    expect(
+      next.plan.report.find((q) => q.resourceUrl === from && q.kind === "finish"),
+    ).toMatchObject({ recommended: "skip" });
+    expect(next.result).toMatchObject({ copied, verified: true, failed: [] });
+    expect(next.result.unshared).toBeUndefined();
+    expect(next.result.skipped).toContainEqual({ url: from, reason: reasons.leftOut });
+  }
+  expect(target.data.get(to)).toEqual({
+    type: "application/octet-stream",
+    etag: other,
+    bytes: new Uint8Array(),
+  });
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter(
+      (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
+    ),
+  ).toHaveLength(1);
+  for (const name of siblings)
+    expect(target.data.get(target.root + name)?.bytes).toEqual(
+      source.data.get(source.root + name)?.bytes,
+    );
+});
+
+it.each([
+  "missing",
+  "weak",
+  "weak with mark",
+])("requires a comparable version after creation when the next HEAD is %s", async (version) => {
+  const { source, target, to, run } = await move(false);
+  target.writeEtags = true;
+  source.store(`${source.root}other`, "also");
+  target.afterWrite = (url) => {
+    if (url !== to) return;
+    if (version !== "weak with mark") target.store(to, "", "application/octet-stream");
+    const file = target.data.get(to);
+    if (file) file.etag = version === "missing" ? "" : 'W/"later"';
+  };
+  const { result } = await run();
+  expect(result.cleanup).toEqual([to]);
+  expect(result.verified).toBe(false);
+  expect(target.data.get(to)?.bytes).toHaveLength(0);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter((r) => r.url === to && ["PUT", "DELETE"].includes(r.method)),
+  ).toHaveLength(1);
+  if (version === "weak with mark") {
+    expect(result.stopped).toBeUndefined();
+    expect(result.copied).toEqual([`${target.root}other`]);
+  } else {
+    expect(result.stopped).toBe("unconfirmed");
+    expect(result.copied).toEqual([]);
+    expect(target.data.has(`${target.root}other`)).toBe(false);
+  }
+});
+
+it("leaves a newer empty file untouched even after the person approved finishing the previous version", async () => {
+  const { source, target, from, to, rows, run } = await move(false);
+  target.afterWrite = (url) => {
+    if (url === to) target.store(to, "", "application/octet-stream");
+  };
+  expect((await run()).result.stopped).toBe("unconfirmed");
+  target.afterWrite = undefined;
+  source.store(`${source.root}other`, "also");
+  let edit: string | undefined;
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        if (row.sourceUrl === from && row.stage === "locking") {
+          target.store(to, "", "application/octet-stream");
+          edit = target.data.get(to)?.etag;
+        }
+      },
+    },
+  };
+  const plan = await planMigration(sides);
+  expect(plan.report.find((q) => q.kind === "finish")?.recommended).toBe("skip");
+  const result = await executeMigration(
+    finalizePlan(plan, resolve(plan, { finish: "per-resource" })),
+    sides,
+  );
+  expect(edit).toBeTruthy();
+  expect(result.skipped).toContainEqual({ url: from, reason: reasons.targetChanged });
+  expect(result.copied).toEqual([`${target.root}other`]);
+  expect(result.cleanup).toBeUndefined();
+  expect(target.data.get(to)?.etag).toBe(edit);
+  expect(target.access.has(target.acl(to))).toBe(false);
+  expect(
+    target.requests.filter(
+      (r) => (r.url === to || r.url === target.acl(to)) && ["PUT", "DELETE"].includes(r.method),
+    ),
+  ).toHaveLength(1);
+});
+
 it("leaves an unmarked folder alone if a different one appeared before a failed lock", async () => {
   const { target, to, run } = await move(true);
   target.afterWrite = (url) => {
@@ -246,6 +417,60 @@ it("does not adopt an independent unmarked folder when the response cannot ident
   expect(await target.permissions(to)).toEqual(new Set());
   expect(result.verified).toBe(false);
   expect(target.requests.every((request) => request.method !== "DELETE")).toBe(true);
+});
+
+it.each([
+  "file",
+  "folder",
+  "no metadata",
+  "versioned",
+] as const)("stops at the first unidentified empty item when the new pod drops the mark (%s)", async (kind) => {
+  const { source, target } = await pods("acp", "wac");
+  const folder = kind === "folder" ? "photos/" : "";
+  if (folder) source.store(source.root + folder, "", "text/turtle");
+  for (const name of ["a", "b", "c"]) source.store(source.root + folder + name, name, "image/png");
+  target.writeEtags = kind === "versioned";
+  const side = target.side();
+  const http = side.http;
+  side.http = {
+    ...http,
+    put: (url, body, init) =>
+      http.put(url, body, { ...init, contentType: init.contentType.split(";")[0] as string }),
+    head: async (url, init) => {
+      const head = await http.head(url, init);
+      if (kind === "no metadata" && url !== target.root) {
+        head.headers.delete("content-type");
+        head.headers.delete("content-length");
+      }
+      return head;
+    },
+  };
+  const options = { source: source.side(), target: side, leaving: true };
+  const plan = await planMigration(options);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), options);
+  if (kind === "versioned") {
+    expect(result.copied).toHaveLength(3);
+    expect(result.verified).toBe(true);
+    expect(result.cleanup).toBeUndefined();
+    return;
+  }
+  const first = target.root + (folder || "a");
+  expect(result.copied).toEqual([]);
+  expect(result.verified).toBe(false);
+  expect(result.cleanup).toEqual([first]);
+  expect(result.stopped).toBe("unconfirmed");
+  expect(result.failed).toEqual([{ url: first, error: reasons.unconfirmed }]);
+  expect(result.skipped.filter(({ url }) => !url.endsWith("/"))).toEqual(
+    (folder ? ["a", "b", "c"] : ["b", "c"]).map((name) => ({
+      url: source.root + folder + name,
+      reason: reasons.unfinished,
+    })),
+  );
+  expect(
+    target.requests.filter((r) => ["PUT", "DELETE"].includes(r.method)).map((r) => r.url),
+  ).toEqual([first]);
+  expect(target.data.get(first)?.bytes).toHaveLength(0);
+  expect(target.access.has(target.acl(first))).toBe(false);
 });
 
 it.each([

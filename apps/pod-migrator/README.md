@@ -82,11 +82,12 @@ The options ask “Are you leaving this service?”. A pod or WebID under `inrup
 A fresh pod at solidcommunity.net comes with `public/`, `inbox/`, `settings/`, `profile/` and a README. The plan handles clashes according to what is already there.
 
 - A folder already there keeps its rules. Each new file gets its own rules. If more people can look into the folder, the plan says that they will see the names. Folders that the move locked can finish sharing in one pass, starting with the deepest. The app checks for unexpected children and for changes to who can open them.
+- If you leave out a file that was already copied, or keep the version in the new pod, sharing its folder could reveal it. The report names the folders that stayed private. This alone won’t prompt you to continue. Keep the move record and include the item again in a later plan to share those folders. The app checks their contents and rules again first.
 - If others could change or add things in a folder such as `inbox/`, the app places the old folder next to it under a name like `inbox-from-old-pod/`.
 - A different file usually gets a name like `README-from-old-pod`. The plan shows both dates when available. It suggests replacing the last verified copy only when the recorded versions of both the file and its rules still match. You choose before it writes. Replacing an existing file keeps its rules. A change to either file after review stops the replacement.
 - A matching copy needs no upload. If choosing **Keep both** changes where a link should go, the app asks before updating the page that links to it. Keeping the earlier page leaves its links unchanged and the report says so.
 - A private copy can finish sharing automatically when the receipt still identifies the copy and its lock. The app preserves changed rules. With uncertain evidence, it asks or leaves the item alone. “Still private” lists only items checked again and found open only to the new owner.
-- If the tab closed before the app could confirm a lock, check that the empty item belongs to this move before choosing **Finish the move here**. Even saving the same rules again can change their version.
+- If the tab closed while a lock was being saved and the app can’t confirm it, the plan suggests **Leave it as it is**. This skips the item and any files inside it for now. **Continue** asks again. Choose **Finish the move here** only if you’re sure the earlier move made the empty item. To leave it out of the move, untick it under **Choose what to move**. Even saving the same rules again can change their version.
 - PodSpaces keeps rules at `?ext=acr`. Personal files there can end in `.acl`, `.acr` or `.meta`. Other servers reserve those endings, so `backup.meta` becomes `backup.meta.txt` and a folder gets `-from-old-pod`.
 
 The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons in [`docs/DESIGN.md`](docs/DESIGN.md).
@@ -95,6 +96,13 @@ The rules are in `src/engine/planner.ts` and `src/engine/places.ts`, the reasons
 locked, including while the move is stopped. A reader can see the name and an empty
 response with a neutral type and a random identifier. Only the locked upload carries
 the file’s type and contents. This also applies to files that were empty to start with.
+
+Some pods give no usable version when they create an empty file and drop the mark
+that identifies it. If the app cannot tell which empty item it made, it stops at the
+first such item. Someone else might have saved an empty file there. The app leaves
+it untouched and lists the name to check in your new pod. Choose **Continue** to review
+the saved move. Untick any item you don’t recognise under **Choose what to move**.
+If this keeps happening, ask your new pod’s service for help.
 
 A damaged, missing, refused or changed file is listed under “Files that were left out” with its
 own reason. Other files can still move. If a folder cannot be listed or the sharing cannot be
@@ -119,8 +127,16 @@ If a version tag disappears after review, the app leaves that file alone.
 “Verified” applies to the copies checked in that run. If a file changes or a copy cannot
 be read back, the report says so. That copy may still be in your new pod. It is left out
 of the count while the app checks the other files. The report also lists any sharing
-still to finish. Each check covers the version the service returned. The two services
-cannot freeze both pods together while someone edits them.
+still to finish. Each check covers the version the service returned.
+
+### Limits
+
+**Avoid editing files or sharing in either pod during the move.** The app checks a
+folder’s old rules after checking its contents. For a file, it checks the new copy’s
+version again just before sharing it. The pod saves the rule in a separate request.
+An edit between that last check and the save could still get the earlier sharing.
+The two services cannot freeze both pods together. A later check can report a change
+but cannot undo access someone already had.
 
 The limit is 65,533 files and folders per pod, counting the top folder and the new pod's
 profile check. The selected copies must fit that limit too so a later plan can check them.
@@ -159,6 +175,11 @@ be loaded, the move cannot continue. A failure to save pauses the move. These re
 contain no tokens, file bodies or permission documents. **Remove move record** clears
 the local record without touching either pod. Keep it to recognise copies on a later move.
 
+If you repeat a finished move with the same accounts, pods, destination and options,
+the plan starts with the same files and folders left out. Review **Staying behind**
+and tick anything you want to include under **Choose what to move**. The app asks
+again about replacements and changes to sharing.
+
 Use **Save this report** for the full report. A small summary can also appear in this tab after a reload. It is separate from the receipts that let the move continue.
 
 Screenshot tests run against a development-only mocked engine and mocked accounts:
@@ -182,6 +203,8 @@ SUITE_E2E_CHROMIUM=/path/to/chromium pnpm --filter @jeswr/app-pod-migrator test:
   300 files alongside damaged Turtle, a 429, a lost connection and a closed tab. A second tab
   tries to continue during the move. The tests check that an excluded file stays behind
   and that a public folder and a folder shared with one friend regain their sharing.
+  One journey leaves out a copied file, reloads the page and includes the file again.
+  It checks that the folder regains its sharing without another upload.
 - `e2e/live/move.spec.ts` moves a pod between two plain Community Solid Servers.
 
 `podspaces.ts` stands in for PodSpaces: WebIDs outside the pod, one storage origin, and rules that

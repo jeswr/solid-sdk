@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { useId, useMemo, useState } from "react";
 import type { MigrationPlan } from "../App.js";
@@ -172,7 +173,7 @@ export function WhatMoves({
           <details>
             <summary>Choose what to move</summary>
             <p className="muted">
-              Untick what should stay behind. You can move it later by making a new plan.
+              Untick what should stay behind. Tick it again to include it in this move.
               {updatesLinks &&
                 " Links to it will already point to its place in the new pod, so they work once it is moved."}
             </p>
@@ -186,7 +187,8 @@ export function WhatMoves({
               .slice(0, 3)
               .map((url) => podPath(url, root))
               .join(", ")}
-            {leftOut.length > 3 && ` and ${(leftOut.length - 3).toLocaleString()} more`}.
+            {leftOut.length > 3 && ` and ${(leftOut.length - 3).toLocaleString()} more`}. You can
+            change this under “Choose what to move”.
           </p>
         )}
       </section>

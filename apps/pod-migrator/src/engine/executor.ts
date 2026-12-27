@@ -29,7 +29,15 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import { hasRuleMarker, type MoveRow, ownership, pendingMoves, placeholderType } from "./record.js";
+import {
+  couldBeUnmarkedPlaceholder,
+  hasRuleMarker,
+  type MoveRow,
+  ownership,
+  pendingMoves,
+  placeholderType,
+  UnconfirmedCreation,
+} from "./record.js";
 import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
@@ -115,9 +123,11 @@ export async function executeMigration(
   let current = state.target.root;
   let active = resources.filter((entry) => !entry.skipped);
   const bySource = new Map(active.map((entry) => [entry.state.resource.sourceUrl, entry]));
-  /** Copies that wait for their sharing, kept in the record so that another run can finish it. */
+  /** Items that need another review or still wait for sharing. */
   const waiting = new Set(
-    active.filter((entry) => entry.shareOnly).map((entry) => entry.state.resource.targetUrl),
+    resources
+      .filter((entry) => entry.shareOnly || entry.deferred)
+      .map((entry) => entry.state.resource.targetUrl),
   );
   function log(level: "info" | "warn" | "error", message: string): void {
     result.log.push({ at: new Date().toISOString(), level, message });
@@ -134,11 +144,13 @@ export async function executeMigration(
       url: entry.state.resource.sourceUrl,
       reason: entry.leftOut
         ? reasons.leftOut
-        : entry.kept
-          ? reasons.already
-          : entry.state.resource.links
-            ? reasons.links
-            : reasons.notChosen,
+        : entry.deferred
+          ? reasons.finish
+          : entry.kept
+            ? reasons.already
+            : entry.state.resource.links
+              ? reasons.links
+              : reasons.notChosen,
     });
   }
   for (const url of state.unmovable) result.skipped.push({ url, reason: reasons.name });
@@ -201,13 +213,14 @@ export async function executeMigration(
         type &&
         extractMediaType(type) === extractMediaType(expected.contentType)
       )
-        return;
+        return head;
       const copy = await readCopy(entry);
       if (
         extractMediaType(copy.contentType) !== extractMediaType(expected.contentType) ||
         (await contentHash(copy.bytes)) !== expected.hash
       )
         throw new SourceChanged();
+      return head;
     } catch (error) {
       throw new SourceChanged(readProblem(error));
     }
@@ -262,6 +275,7 @@ export async function executeMigration(
       const expected = entry.state.match ? entry.state.targetEtag : receipts.get(sourceUrl)?.etag;
       if ((opening && !strongTag(expected)) || (expected && tag !== expected))
         throw new SourceChanged(reasons.targetChanged, "Target changed after write");
+      return { ...copy, tag };
     } catch (error) {
       opts.signal?.throwIfAborted();
       if (pauseFor(error) || error instanceof SourceChanged) throw error;
@@ -309,21 +323,18 @@ export async function executeMigration(
   let created: { entry: (typeof active)[number]; etag: string | undefined } | undefined;
   /** Whether the bytes of a file are on their way, and not the small things around it. */
   let filling = false;
+  function reportEmpty(item: string, refused = false) {
+    result.cleanup ??= [];
+    result.cleanup.push(item);
+    log("warn", refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`);
+  }
   /** Takes back the empty item that was being filled. */
   async function takeBack(): Promise<void> {
     const saved = created;
     created = undefined;
     if (!saved) return;
     const { sourceUrl, targetUrl: item } = saved.entry.state.resource;
-    const unconfirmed = (refused = false) => {
-      result.cleanup ??= [];
-      result.cleanup.push(item);
-      log(
-        "warn",
-        refused ? `An empty item stays at ${item}` : `Check for an empty item at ${item}`,
-      );
-    };
-    if (!strongTag(saved.etag)) return unconfirmed();
+    if (!strongTag(saved.etag)) return reportEmpty(item);
     const createdTag = saved.etag;
     const receipt = receipts.get(sourceUrl);
     const ownedAndEmpty = async (head: Response) => {
@@ -349,7 +360,7 @@ export async function executeMigration(
     try {
       const head = await state.target.http.head(item);
       if (head.status !== 404) {
-        if (!(await ownedAndEmpty(requireOk(head)))) return unconfirmed();
+        if (!(await ownedAndEmpty(requireOk(head)))) return reportEmpty(item);
         const response = await state.target.http.delete(item, {
           ifMatch: createdTag,
           recheck: ownedAndEmpty,
@@ -357,7 +368,7 @@ export async function executeMigration(
         if (response.status !== 404) requireOk(response);
       }
     } catch (error) {
-      unconfirmed(error instanceof PodResponseError && error.status === 403);
+      reportEmpty(item, error instanceof PodResponseError && error.status === 403);
       if (pauseFor(error)) throw error;
       return;
     }
@@ -382,43 +393,51 @@ export async function executeMigration(
     urls: string[],
     system: typeof state.sourceSystem,
     phase?: "preflight" | "check-target",
+    checkFile?: () => Promise<Response>,
   ): Promise<Map<string, AccessDocument | undefined>> {
     const docs = new Map<string, AccessDocument | undefined>();
     if (system === "unknown") return docs;
     const forPath = async (resource: string) => {
-      let url: string | undefined = resource;
-      while (url !== undefined) {
-        if (!docs.has(url)) {
-          // Claim shared ancestors before awaiting. Nobody consults the
-          // resulting policy map until every path has finished.
-          docs.set(url, undefined);
-          docs.set(
+      // Claim the whole path before awaiting. Read from the root down so
+      // the item's own rule is the last one checked before a grant.
+      const path: string[] = [];
+      let next: string | undefined = resource;
+      while (next !== undefined && !docs.has(next)) {
+        docs.set(next, undefined);
+        path.push(next);
+        next = parent(next, side.root);
+      }
+      for (const url of path.reverse()) {
+        // When opening a file, use the same fresh HEAD for its version
+        // and rule address. A weak version may need a full read before
+        // we check the rule itself.
+        const advertised =
+          checkFile && url === resource ? aclLink(await checkFile(), url, side.root) : undefined;
+        docs.set(
+          url,
+          await readAccess(
+            side,
             url,
-            await readAccess(
-              side,
-              url,
-              system,
-              opts.signal,
-              undefined,
-              side === state.target,
-              phase === "check-target" ? discovered : undefined,
-            ).catch((error: Error) => {
-              if (side === state.source && error.cause instanceof PodResponseError) {
-                const reason = refusedFile(error.cause.status);
-                const entry = bySource.get(url as string);
-                if (reason && entry?.state.resource.kind === "resource") {
-                  if (phase !== "preflight") throw new SourceChanged(reason);
-                  omit(entry, reason, error);
-                  return undefined;
-                }
+            system,
+            opts.signal,
+            advertised,
+            side === state.target,
+            phase === "check-target" ? discovered : undefined,
+          ).catch((error: Error) => {
+            if (side === state.source && error.cause instanceof PodResponseError) {
+              const reason = refusedFile(error.cause.status);
+              const entry = bySource.get(url);
+              if (reason && entry?.state.resource.kind === "resource") {
+                if (phase !== "preflight") throw new SourceChanged(reason);
+                omit(entry, reason, error);
+                return undefined;
               }
-              // Access transports and body reads now always normalize failures
-              // to Error objects, including non-Error transport rejections.
-              throw new ResourceReadError(url as string, error.message, error);
-            }),
-          );
-        }
-        url = parent(url, side.root);
+            }
+            // Access transports and body reads now always normalize failures
+            // to Error objects, including non-Error transport rejections.
+            throw new ResourceReadError(url, error.message, error);
+          }),
+        );
       }
     };
     for await (const [index, resource] of readMetadata(urls, forPath))
@@ -442,6 +461,38 @@ export async function executeMigration(
       throw new TypeError("Target access document changed after write");
     return document;
   }
+  // Rediscover after creation and before changing access. A server
+  // may change its advertisement once the new resource exists.
+  async function rediscover(url: string, locking?: { etag?: string }) {
+    const acl = accessAt(url);
+    await assertSpecificAccess(url, acl, targetInventory);
+    const head = await state.target.http.head(url);
+    const advertised = aclLink(head, url, state.target.root);
+    // Even a refusal can reveal a shared rules document. Resolve that
+    // risk before treating a refusal as specific to this one file.
+    if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
+    checkTargetHead(head, url);
+    if (advertised !== acl) throw new TypeError("Target access document changed before write");
+    // A lock also changes access. A competing creation must keep its rules
+    // even if the later conditional content upload would have failed.
+    const version = head.headers.get("etag");
+    if (locking?.etag && version !== locking.etag) {
+      if (created?.entry.state.resource.targetUrl === url) {
+        // Two different strong versions identify a replacement. Without
+        // a version to compare, a missing mark is still ambiguous.
+        if (strongTag(version)) created = undefined;
+        else if (couldBeUnmarkedPlaceholder(head)) throw new UnconfirmedCreation();
+      }
+      throw new SourceChanged(reasons.targetChanged);
+    }
+    if (
+      locking &&
+      url.endsWith("/") &&
+      (await targetMembers(state.target, url, opts.signal)).length
+    )
+      throw new TypeError("The folder is no longer empty. Make a new plan.");
+    return head;
+  }
   async function writeAcl(
     url: string,
     policy: EffectivePolicy,
@@ -450,30 +501,8 @@ export async function executeMigration(
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
     const acl = accessAt(url);
-    // Rediscover after every creation and immediately before each ACL PUT.
-    // A server may change its advertisement once the new resource exists.
-    async function rediscover(acl: string) {
-      await assertSpecificAccess(url, acl, targetInventory);
-      const head = await state.target.http.head(url);
-      const advertised = aclLink(head, url, state.target.root);
-      // Even a refusal can reveal a shared rules document. Resolve that
-      // risk before treating a refusal as specific to this one file.
-      if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
-      checkTargetHead(head, url);
-      if (advertised !== acl) throw new TypeError("Target access document changed before write");
-      // A lock also changes access. A competing creation must keep its rules
-      // even if the later conditional content upload would have failed.
-      if (locking?.etag && head.headers.get("etag") !== locking.etag)
-        throw new SourceChanged(reasons.targetChanged);
-      if (
-        locking &&
-        url.endsWith("/") &&
-        (await targetMembers(state.target, url, opts.signal)).length
-      )
-        throw new TypeError("The folder is no longer empty. Make a new plan.");
-    }
     const [, document] = await Promise.all([
-      rediscover(acl),
+      rediscover(url, locking),
       readAccess(state.target, url, state.targetSystem, undefined, acl, true),
     ]);
     await assertSpecificAccess(url, acl, targetInventory, document);
@@ -486,12 +515,6 @@ export async function executeMigration(
     if (document && !strongTag(document.etag))
       throw new TypeError("Safe access writes require an ETag");
     if (!etag && document) throw new TypeError("Target access document changed after write");
-    // Journal writes, link discovery and access reads can all take time.
-    // Validate the contents and the old rules after those waits.
-    if (recheck) {
-      if (!(await recheck())) return false;
-      checkCancel();
-    }
     const marker = locking?.marker ?? crypto.randomUUID();
     const response = await writeAccess(
       state.target,
@@ -502,9 +525,10 @@ export async function executeMigration(
       state.dialect,
       {
         ...(etag ? { ifMatch: etag } : { ifNoneMatch: "*" }),
+        beforeWrite: recheck,
         beforeRetry: async () => {
           checkCancel();
-          await rediscover(acl);
+          await rediscover(url, locking);
           if (recheck && !(await recheck())) throw new TypeError("Folder changed before sharing");
           checkCancel();
         },
@@ -512,6 +536,7 @@ export async function executeMigration(
       mergeDocument,
       marker,
     );
+    if (!response) return false;
     let nextEtag = response.headers.get("etag");
     if (!locking && !nextEtag) {
       // On CSS pin the version of this specific grant now. A later read
@@ -810,7 +835,7 @@ export async function executeMigration(
             .marked &&
           !(response.status === 201 && response.headers.get("location") === current)
         )
-          throw new TypeError("The new pod could not confirm the folder. Make a new plan.");
+          throw new UnconfirmedCreation();
         const tag = issued ?? head.headers.get("etag") ?? undefined;
         created = { entry, etag: tag };
         const acl =
@@ -867,13 +892,15 @@ export async function executeMigration(
         // belong to another writer. Recover a tag only from our unique marker.
         let acl = aclLink(placeholder, current, state.target.root);
         let marked = false;
-        if (!etag || !acl) {
+        if (!strongTag(etag) || !acl) {
           const head = await state.target.http.head(current);
           marked =
             head.ok &&
             ownership(receipts.get(entry.state.resource.sourceUrl), head, undefined, undefined)
               .marked;
-          if (!etag && marked) etag = head.headers.get("etag") ?? undefined;
+          if (!strongTag(etag) && head.ok && couldBeUnmarkedPlaceholder(head))
+            throw new UnconfirmedCreation();
+          if (!strongTag(etag) && marked) etag = head.headers.get("etag") ?? undefined;
           acl ??= aclLink(head, current, state.target.root);
         }
         if (acl) {
@@ -1037,14 +1064,10 @@ export async function executeMigration(
         )
         .map((e) => [e.state.resource.targetUrl, e]),
     );
-    // Check the original after the grant intent has committed (also on each
-    // retry), and once more after reading the copy back for the final receipt.
-    // A stale copy must not count as an arrival or unlock a parent folder.
-    async function checkCurrentCopy(entry: (typeof active)[number]) {
-      const { targetUrl } = entry.state.resource;
-      const expected = copies.get(targetUrl);
-      if (expected) await checkSource(entry, expected);
-    }
+    const keptItems = new Set(
+      resources.flatMap((entry) => (entry.keptTarget ? [entry.keptTarget] : [])),
+    );
+    const foldersWithKeptItems = new Set<string>();
     // A new child (including one added during a pause) has never been proved.
     // WAC stops at the child's own ACL. ACP adds member controls even across
     // explicit rules, so prove the actual subtree again against the new default.
@@ -1053,7 +1076,14 @@ export async function executeMigration(
       for (const parentUrl of pending) {
         for (const child of await targetMembers(state.target, parentUrl, opts.signal)) {
           const entry = accounted.get(child);
-          if (!entry) return false;
+          if (!entry) {
+            // A deliberate omission in this listing holds back the folder
+            // for this plan. Carry it up through nested folders. An
+            // unexpected child or a transient failure can still be retried.
+            if (keptItems.has(child) || foldersWithKeptItems.has(child))
+              foldersWithKeptItems.add(folder);
+            return false;
+          }
           if (state.targetSystem === "wac") {
             if (
               !(await readAccess(
@@ -1101,12 +1131,30 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       const policy = finalPolicy(entry);
+      const sharesMembers = entry.opens && current.endsWith("/") && entry.decision !== "merge";
       const stillSafe = async () => {
+        if (sharesMembers && !(await canShareFolder(current, policy))) {
+          finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
+          stillPrivate.add(current);
+          log(
+            "warn",
+            foldersWithKeptItems.has(current)
+              ? `Sharing this folder could reveal items you left out or kept: ${current}`
+              : `Sharing left unchanged because this folder's contents changed: ${current}`,
+          );
+          return false;
+        }
+        const file = entry.opens ? await verifyContent(entry, true) : undefined;
+        if (entry.opens) await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
+        // The folder listing and children can take hundreds of requests.
+        // Read the current rules only after those checks, also on a retry.
         if (!entry.state.unreadable) {
           const documents = await currentDocuments(
             state.source,
             [entry.state.resource.sourceUrl],
             state.sourceSystem,
+            undefined,
+            file && (() => checkSource(entry, file)),
           );
           const currentSource = effectivePolicy(
             state.sourceSystem,
@@ -1121,7 +1169,7 @@ export async function executeMigration(
             currentSource,
             effectivePolicy(state.targetSystem, current, state.target.root, finalDocs),
           );
-          if (entry.opens && current.endsWith("/") && entry.decision !== "merge") {
+          if (sharesMembers) {
             assertNotWider(
               effectiveMembers(
                 state.sourceSystem,
@@ -1132,23 +1180,20 @@ export async function executeMigration(
               scopePolicy(policy, "members"),
               context,
             );
-            if (!(await canShareFolder(current, policy))) {
-              finalDocs.set(current, { policy: ownerPolicy(state.target.ownerWebId, true) });
-              stillPrivate.add(current);
-              log(
-                "warn",
-                `Sharing left unchanged because this folder's contents changed: ${current}`,
-              );
-              return false;
-            }
           }
         }
-        // Do not open a changed file to anyone, even before the final check.
-        if (entry.opens) {
-          await verifyContent(entry, true);
-          await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
-          await checkCurrentCopy(entry);
+        // The conditional grant pins the lock, not the file. After the
+        // source checks, pin the version we just downloaded one last time.
+        if (file) {
+          const head = await rediscover(current);
+          const type = head.headers.get("content-type");
+          if (
+            head.headers.get("etag") !== file.tag ||
+            (type && !finalFileType(type, file.contentType))
+          )
+            throw new SourceChanged(reasons.targetChanged, "Target changed before sharing");
         }
+        checkCancel();
         return true;
       };
       await record(entry, "sharing");
@@ -1204,8 +1249,8 @@ export async function executeMigration(
           if (actual.etag && actual.etag !== aclEtags.get(current))
             throw new TypeError("Target access document changed after write");
         }
-        await verifyContent(entry);
-        await checkCurrentCopy(entry);
+        const copy = await verifyContent(entry);
+        if (copy) await checkSource(entry, copy);
       } catch (error) {
         if (!(error instanceof SourceChanged)) throw error;
         omit(entry, error.reason, error);
@@ -1216,6 +1261,9 @@ export async function executeMigration(
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
       progress("verify", index + 1, checked.length, current);
     }
+    // Keep the pending sharing receipt and its lock version for a later
+    // plan. Continue cannot make progress with the same exclusions.
+    for (const folder of foldersWithKeptItems) waiting.delete(folder);
     if (stillPrivate.size || waitingForRoom.length) {
       for (const entry of resources) {
         const { targetUrl, kind } = entry.state.resource;
@@ -1240,6 +1288,8 @@ export async function executeMigration(
       }
       const privateCopies = [...stillPrivate].filter((url) => confirmed.has(url));
       if (privateCopies.length) result.stillPrivate = privateCopies;
+      const held = privateCopies.filter((url) => foldersWithKeptItems.has(url));
+      if (held.length) result.foldersWithKeptItems = held;
       const waiting = waitingForRoom.filter((url) => confirmed.has(url));
       if (waiting.length) result.sharingLeft = waiting;
     }
@@ -1270,12 +1320,16 @@ export async function executeMigration(
               ? reasons.links
               : !checked.length
                 ? "No copies to check"
-                : result.stopped
-                  ? "What arrived is verified"
-                  : "Migration verified",
+                : "What arrived is verified",
       );
     }
   } catch (error) {
+    // There is no safe lock, fill or removal. Trying each remaining name
+    // could leave one more unidentifiable item for every file in the plan.
+    if (error instanceof UnconfirmedCreation) {
+      reportEmpty(current);
+      result.stopped = "unconfirmed";
+    }
     if (opts.signal?.aborted) {
       result.cancelled = true;
       log("warn", "Migration cancelled; completed writes retain their safe permissions");
@@ -1308,11 +1362,12 @@ export async function executeMigration(
       )
         result.skipped.push({
           url: entry.state.resource.sourceUrl,
-          reason: result.stopped
-            ? reasons.full
-            : result.cancelled
-              ? reasons.cancelled
-              : reasons.unfinished,
+          reason:
+            result.stopped === "quota"
+              ? reasons.full
+              : result.cancelled
+                ? reasons.cancelled
+                : reasons.unfinished,
         });
   const mentions = oldLinks.filter((url) => copies.has(url));
   if (mentions.length) result.oldLinks = mentions;

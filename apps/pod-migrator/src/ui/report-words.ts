@@ -89,11 +89,12 @@ const options: Record<OptionId, Words> = {
 export const kindWords: Record<ReportKind, KindWords> = {
   finish: {
     title: "An unfinished copy",
-    about: "An earlier move may have left this empty. Check before you use it.",
+    about:
+      "An earlier move may have left this empty. If you’re sure it belongs to that move, choose “Finish the move here” to continue. If you’re unsure, leave it as it is.",
     options: {
       "per-resource": {
         label: "Finish the move here",
-        effect: "Give it the sharing you choose for the copy.",
+        effect: "Copy what belongs here and use the sharing you choose.",
       },
       skip: {
         label: "Leave it as it is",
