@@ -234,6 +234,84 @@ describe("the site's look", () => {
   });
 });
 
+it.each([
+  "remove",
+  "replace",
+])("finishes a request to %s a header after a failed delete", async (action) => {
+  const { repo, site, first, picture, header, storage, wrap, fetch } = await setup();
+  const draft = await repo.createPage(site, "draft", {
+    ...pageData,
+    slug: "draft",
+    image: picture,
+  });
+  const gone = await repo.trashPage(site, draft);
+  const styled = await repo.saveLook(site, { ...details, picture });
+  const live = await repo.publish(styled, first, first.data, true);
+  const next =
+    action === "replace"
+      ? await repo.addPicture(live.site, new Blob(["new"], { type: "image/png" }))
+      : undefined;
+  const saved = await repo.saveLook(live.site, { ...details, ...(next && { picture: next }) });
+  const interrupted = publishRepository(
+    wrap({
+      async delete(url, options) {
+        if (url === header) throw new Error("offline");
+        await storage.delete(url, options);
+      },
+    }),
+    fetch,
+    owner,
+  );
+  await expect(interrupted.refreshPublic(saved)).rejects.toThrow("offline");
+  // An older draft in Trash shared the picture. Its expiry must leave
+  // the original available to identify the public copy on retry.
+  await repo.deletePage(saved, gone.page);
+  expect(await storage.head(picture)).toBeDefined();
+  const reopened = publishRepository(storage, fetch, owner);
+  const current = (await reopened.listSites()).items[0] as StoredSite;
+  expect(await reopened.isCurrent(current, await reopened.listPages(current))).toBe(false);
+  const finished = await reopened.refreshPublic(current);
+  await expect(storage.head(header)).rejects.toMatchObject({ code: "not-found" });
+  expect(await storage.head(picture)).toBeDefined();
+  if (next) {
+    const replacement = new URL(`header-${next.split("/").at(-1)}`, repo.publicUrl(site)).href;
+    expect(await (await storage.read(replacement)).text()).toBe("new");
+    await reopened.unpublish(finished, live.page);
+    await expect(storage.head(replacement)).rejects.toMatchObject({ code: "not-found" });
+  }
+  expect(finished.etag).toBe(saved.etag);
+});
+
+it("uses only the current look when unpublishing one of several pages", async () => {
+  const { repo, site, first, picture, header, storage } = await setup();
+  const styled = await repo.saveLook(site, { ...details, picture });
+  const live = await repo.publish(styled, first, first.data, true);
+  const second = await repo.createPage(live.site, "second", { ...pageData, slug: "second" });
+  const both = await repo.publish(live.site, second, second.data, false);
+  const cleared = await repo.refreshPublic(await repo.saveLook(both.site, details));
+  await expect(repo.unpublish(both.site, both.page)).rejects.toThrow(/another tab/);
+  await repo.unpublish(cleared, both.page);
+  await expect(storage.head(header)).rejects.toMatchObject({ code: "not-found" });
+});
+
+it("keeps and reports independent files at former header and page picture addresses", async () => {
+  const { repo, site, first, picture, header, storage, warning } = await setup();
+  const styled = await repo.saveLook(site, { ...details, picture });
+  const live = await repo.publish(styled, first, { ...first.data, image: picture }, true);
+  const pageCopy = `${repo.publicUrl(site)}${first.data.slug}/${picture.split("/").at(-1)}`;
+  for (const url of [header, pageCopy])
+    await storage.write(url, "other", {
+      ifMatch: (await storage.head(url)).etag as string,
+      contentType: "image/png",
+    });
+  const cleared = await repo.saveLook(live.site, details);
+  await repo.publish(cleared, live.page, first.data, false);
+  for (const url of [header, pageCopy]) {
+    expect(await (await storage.read(url)).text()).toBe("other");
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining(url));
+  }
+});
+
 it("keeps a file replaced independently at a former header address", async () => {
   const { repo, site, first, picture, header, storage } = await setup();
   const styled = await repo.saveLook(site, { ...details, picture });

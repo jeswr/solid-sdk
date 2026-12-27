@@ -16,7 +16,8 @@ Drive’s Trash is a private folder. Permanently deleting a Trash entry removes 
   Open in Sheets copies the current page of answers.
   Choose Data, then Refresh form answers in Sheets to bring later answers into a new tab.
 - In Publish, select a site and open Settings to change its theme, accent colour, header
-  picture and footer links. Save settings updates an open site. A site made private in
+  picture and footer links. Save settings updates an open site. Removing or replacing the
+  header takes its old public copy down and keeps the original private. A site made private in
   Permissions stays closed until you choose to make it public again.
 - In the editor, use Link or Button to add a web address or choose one of your forms that
   anyone can already answer. More opens Version history. Restoring an earlier version
