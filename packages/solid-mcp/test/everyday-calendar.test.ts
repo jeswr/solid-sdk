@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseEvent } from "@jeswr/solid-scheduling/events";
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { repeatText } from "../src/everyday/calendar.js";
 import { configurePodSearchLimits, type PodPort } from "../src/pod-port.js";
 import { connect, type EverydayPod, everydayPod, register, seed, url } from "./everyday-pod.js";
 
@@ -20,6 +22,35 @@ const stored = async (id: string) =>
   parseEvent(url(id), new Store(new Parser({ baseIRI: url(id) }).parse(await pod.text(id))));
 
 describe("calendar_list", () => {
+  it.each([
+    ["-1FR", "2027-01-29", "the last Fri"],
+    ["1MO", "2027-01-04", "the 1st Mon"],
+    ["2TU", "2027-01-12", "the 2nd Tue"],
+    ["3WE", "2027-01-20", "the 3rd Wed"],
+    ["4TH", "2027-01-28", "the 4th Thu"],
+  ] as const)("names the monthly weekday %s on a listed event", async (weekday, start, words) => {
+    await seed.event(pod, "personal", "review", {
+      name: "Review",
+      start,
+      recurrence: { frequency: "MONTHLY", byDay: [weekday], count: 2 },
+    });
+    const { call } = await connect(pod.port);
+    const { events } = await call("calendar_list", { from: start, ...LONDON });
+    expect(events).toMatchObject([
+      { title: "Review", start, repeats: `every month on ${words}, 2 times` },
+    ]);
+  });
+
+  it("keeps numbered and plain weekdays in order and removes only exact duplicates", () => {
+    expect(
+      repeatText(
+        { frequency: "MONTHLY", interval: 2, byDay: ["2TU", "MO", "-1FR", "2TU", "1TU"] },
+        "2027-01-12",
+        "Europe/London",
+      ),
+    ).toBe("every 2 months on the 2nd Tue, Mon, the last Fri, the 1st Tue");
+  });
+
   it("answers what is on tomorrow, in order, with all-day events first", async () => {
     await seed.event(pod, "personal", "late", {
       name: "Dinner",
