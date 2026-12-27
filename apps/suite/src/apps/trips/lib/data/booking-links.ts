@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
-import { isInline, type Reservation, type Trip } from "@jeswr/solid-trips";
+import { isInline, type Reservation, type Trip, type TripsStore } from "@jeswr/solid-trips";
 
 /** An inline booking has a link and details in the same trip. Change both together,
  * whether editing now, replaying, or reading a saved copy with changes applied. */
@@ -23,3 +23,8 @@ export const onto = (trip: Trip, items: readonly Reservation[]): Trip => ({
   ...inside(trip, items),
   reservations: [...new Set([...trip.reservations, ...items.map(({ id }) => id)])],
 });
+
+/** The offline store needs the results of a Mail scan that were never in its saved copy. */
+export type TripsStoreWithLinks = TripsStore & {
+  saveLinked?: (trip: Trip, items: readonly Reservation[]) => Promise<Trip>;
+};

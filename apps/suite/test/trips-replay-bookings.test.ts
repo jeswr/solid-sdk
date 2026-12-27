@@ -224,3 +224,84 @@ it("keeps an unconfirmed copy waiting if a refresh removed the original before r
   expect(t.edits.read()?.waiting).toHaveLength(1);
   expect((await t.store.load()).trips[0]?.reservations).toEqual([]);
 });
+
+it("replays an external link when its mail result is no longer in the trip list", async () => {
+  const t = await tripsPod();
+  const id = await t.make("Gare", []);
+  const item: Reservation = {
+    id: MAIL,
+    kind: "TrainReservation",
+    title: "Connection",
+    trust: "unverified",
+  };
+  const device = disconnect(t);
+  device.offline.link(id, [item]);
+  await device.offline.finished();
+  expect((await device.send()).failed).toEqual([]);
+  expect(t.trip(id).reservations).toEqual([MAIL]);
+});
+
+it("applies the same check to a missing file after choosing a queued move", async () => {
+  const t = await tripsPod();
+  const id = await t.make("Gare", []);
+  const item: Reservation = {
+    id: new URL("reservations/gone.ttl#it", id).href,
+    ...stay,
+    origin: "manual",
+  };
+  expect(t.state.owns(item)).toBe(true);
+  expect(
+    await send(
+      [{ kind: "put", id, item, create: false }],
+      t.state,
+      new AbortController().signal,
+      true,
+    ),
+  ).toBe(false);
+  expect(t.trip(id).reservations).toEqual([]);
+});
+
+it("reinstates the inline details once when applying Undo over an older device copy", async () => {
+  const t = await copy("inline");
+  const item = t.item;
+  const id = t.tripId;
+  const restoring = {
+    waiting: [
+      { kind: "take off" as const, id, item, sending: true as const, restore: true as const },
+    ],
+    at: 2,
+  };
+  const empty = {
+    trips: [{ ...t.trip(id), inline: undefined, reservations: [] }],
+    reservations: [],
+  };
+  const restored = over(restoring, empty);
+  expect(restored.trips[0]?.inline).toEqual([item]);
+  expect(over(restoring, restored)).toEqual(restored);
+});
+
+it("keeps the mail link when accepting a suggestion just as the connection drops", async () => {
+  const t = await tripsPod();
+  const device = disconnect(t);
+  const item: Reservation = {
+    id: MAIL,
+    kind: "TrainReservation",
+    title: "Connection",
+    trust: "unverified",
+  };
+  const plan = {
+    id: "pending:scan",
+    name: "By train",
+    startDate: "2027-01-01",
+    endDate: "2027-01-02",
+    reservations: [MAIL],
+  };
+  device.offline.accept(plan, [item]);
+  await device.offline.finished();
+  expect(device.edits.read()?.waiting).toMatchObject([
+    { kind: "new trip" },
+    { kind: "put", create: false, item },
+  ]);
+  expect((await device.send()).failed).toEqual([]);
+  expect(t.state.getSnapshot().trips[0]?.reservations).toEqual([MAIL]);
+});

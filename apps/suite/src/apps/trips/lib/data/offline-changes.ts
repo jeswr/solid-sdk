@@ -14,7 +14,7 @@ import {
 import type { TripsState } from "../../state/trips-state";
 import { kindLabels } from "../booking-form";
 import { addItems, removeItem, tickItem, writeText } from "../packing";
-import { onto, withoutBookings } from "./booking-links";
+import { merged, onto, type TripsStoreWithLinks, withoutBookings } from "./booking-links";
 import {
   byId,
   changesBetween,
@@ -536,15 +536,15 @@ export function offlineStore(
   storageUrl: string,
   shown: Records,
   kept: (before: Records, after: Records) => boolean,
-): TripsStore & { offline: true } {
+): TripsStoreWithLinks & { offline: true } {
   const store = savedStore(storageUrl);
   let held = plain(shown);
   /** The records at the last change handed over: a booking is new until its trip has it too. */
   let told = held;
-  const take = (next: Records) => {
-    if (differences(told, next).length) {
+  const take = (next: Records, before = told) => {
+    if (differences(before, next).length) {
       // Saying it is saved when the device is full would lose it.
-      if (!kept(told, next)) throw new Error("This device couldn't keep the change");
+      if (!kept(before, next)) throw new Error("This device couldn't keep the change");
       told = next;
     }
     held = next;
@@ -553,26 +553,33 @@ export function offlineStore(
     id && !id.startsWith("pending:") ? id : `${folder}${crypto.randomUUID()}.ttl#it`;
   const drop = async ({ id }: { id: string }) =>
     take({ ...held, reservations: held.reservations.filter((item) => item.id !== id) });
+  async function saveLinked(trip: Trip, items: readonly Reservation[]) {
+    // An external result already has a document. Only its link is new.
+    const existing = items.filter((item) => !store.owns(item));
+    const now = new Date().toISOString();
+    const saved = {
+      ...trip,
+      id: addressIn(store.base, trip.id),
+      created: trip.created ?? now,
+      modified: now,
+    };
+    take(
+      {
+        reservations: merged(held.reservations, existing),
+        trips: byId(held.trips, saved.id)
+          ? held.trips.map((entry) => (entry.id === saved.id ? saved : entry))
+          : [...held.trips, saved],
+      },
+      { ...told, reservations: merged(told.reservations, existing) },
+    );
+    return saved;
+  }
   return {
     ...store,
     offline: true,
     load: async () => held,
-    async saveTrip(trip) {
-      const now = new Date().toISOString();
-      const saved = {
-        ...trip,
-        id: addressIn(store.base, trip.id),
-        created: trip.created ?? now,
-        modified: now,
-      };
-      take({
-        ...held,
-        trips: byId(held.trips, saved.id)
-          ? held.trips.map((entry) => (entry.id === saved.id ? saved : entry))
-          : [...held.trips, saved],
-      });
-      return saved;
-    },
+    saveLinked,
+    saveTrip: (trip) => saveLinked(trip, []),
     async addReservation(input: ReservationInput, id?: string) {
       const item: Reservation = {
         ...input,
@@ -877,7 +884,7 @@ export function changeText(op: Operation): string {
       const label =
         key === "reservationNumber"
           ? "confirmation number"
-          : key.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
+          : key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
       return `${label}: ${value}`;
     });
   const headings = {

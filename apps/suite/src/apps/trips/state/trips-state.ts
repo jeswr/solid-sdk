@@ -17,14 +17,13 @@ import {
   type Trip,
   type TripSnapshot,
   TripsPrivacyError,
-  type TripsStore,
   UnconfirmedWriteError,
   viewing,
   without,
 } from "@jeswr/solid-trips";
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
-import { merged, onto, withoutBookings } from "../lib/data/booking-links";
+import { merged, onto, type TripsStoreWithLinks, withoutBookings } from "../lib/data/booking-links";
 import { unreachable } from "../lib/data/saved";
 import type { Written as Words } from "../lib/packing";
 import type { TripAccess } from "../lib/sharing";
@@ -162,7 +161,7 @@ export function bookingInput(item: Reservation): ReservationInput {
 }
 /** One session owns this ordered journal. Confirmed state plus pending intentions governs rollback. */
 export function createTripsState(
-  store: TripsStore,
+  store: TripsStoreWithLinks,
   initial: TripSnapshot,
   onFailure: (message: string) => void,
   /** Told when changes begin to wait for the pod, and when none does, even after `dispose`. */
@@ -500,7 +499,10 @@ export function createTripsState(
     const on = addedHere.get(actual(id));
     return on !== undefined && (tripId === undefined || actual(on) === actual(tripId));
   };
-  /** Save bookings on a trip. `create` get a new document each; `link` have one already. */
+  const saveLinked = (trip: Trip, links: readonly Reservation[]) =>
+    store.saveLinked ? store.saveLinked(trip, links) : store.saveTrip(trip);
+
+  /** Create new booking documents and link the ones that already exist. */
   async function saveOn(
     snapshot: TripSnapshot,
     trip: Trip,
@@ -541,7 +543,7 @@ export function createTripsState(
         written.push(saved);
         added.push(saved);
       }
-      const saved = await store.saveTrip(onto(trip, [...link, ...added]));
+      const saved = await saveLinked(onto(trip, [...link, ...added]), link);
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
       for (const { id } of written) addedHere.set(id, saved.id);
       return {
@@ -1514,7 +1516,7 @@ export function createTripsState(
         }),
         persist: async (snapshot) => {
           lost.before = { ...snapshot, trips: [...snapshot.trips, draft] };
-          const saved = await store.saveTrip(draft);
+          const saved = await saveLinked(draft, reservations);
           moved(draft.id, saved.id);
           return {
             ...snapshot,
