@@ -11,7 +11,6 @@ import {
   IconButton,
 } from "@jeswr/suite-ui";
 import { Heart, MoreHorizontal } from "lucide-react";
-import Link from "next/link";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -20,11 +19,17 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { encodeRef } from "@/lib/refs";
 import type { LibraryPhoto } from "../lib/data/library";
 import { type dateLabels, dayOf } from "../lib/library/dates";
 import type { FlowTile } from "../lib/library/flow";
 import { PhotoImage } from "./photo-image";
 import { mediaLabel, VideoBadge } from "./video-badge";
+
+/** The collection to browse and return to travels with the photo's link. */
+export function photoHref(ref: string, from: string) {
+  return `/photos/p/${encodeRef(ref)}?from=${encodeURIComponent(from)}`;
+}
 
 /** What the grid does for a tile. */
 export interface TileActions {
@@ -49,7 +54,7 @@ export interface TileActions {
 /** One photo of a grid. Scrolling draws the grid again and again, but not the tiles it keeps. */
 export const PhotoTile = memo(function PhotoTile({
   photo,
-  href,
+  from,
   place,
   position,
   count,
@@ -66,7 +71,7 @@ export const PhotoTile = memo(function PhotoTile({
   last,
 }: {
   photo: LibraryPhoto;
-  href: string;
+  from: string;
   place: FlowTile;
   position: number;
   count: number;
@@ -101,10 +106,9 @@ export const PhotoTile = memo(function PhotoTile({
       onDrop={(event) => actions.current.drop(event, photo)}
       onDragEnd={() => actions.current.dragEnd()}
     >
-      <Link
-        href={href}
-        prefetch={false}
-        scroll={false}
+      {/* The viewer opens over this page. Modified clicks follow the link directly. */}
+      <a
+        href={photoHref(photo.ref, from)}
         data-photo-ref={photo.ref}
         // Dragging on after a long press chooses more photos, rather than carrying the link away.
         {...((selectable && !inAlbum) || phone ? { draggable: false } : {})}
@@ -133,7 +137,7 @@ export const PhotoTile = memo(function PhotoTile({
             {photo.source === "google-photos" && <Badge>From Google Photos</Badge>}
           </span>
         )}
-      </Link>
+      </a>
       {selectable && (
         <label className="pho-select" data-visible={selecting || chosen}>
           <input

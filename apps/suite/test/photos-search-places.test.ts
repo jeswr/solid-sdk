@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, it, vi } from "vitest";
 import type { StoredAlbum } from "../src/apps/photos/lib/data/albums";
 import {
@@ -246,6 +247,18 @@ describe("the names of places", () => {
     expect(first(51.05, 3.71)).toEqual({ key: "BE:Gent", name: "Ghent" });
     expect(again(51.05, 3.71)).toEqual({ key: "BE:Gent", name: "Ghent", detail: "Belgium" });
     expect(read).toHaveBeenCalledOnce();
+  });
+  it("shares the lookup only within a session and the same city data", () => {
+    const read = vi.fn(() => "Gent|51.05|3.71");
+    const data = Object.defineProperty({}, "BE", { enumerable: true, get: read });
+    const alice = {};
+    const bob = {};
+    for (const scope of [alice, alice, bob]) {
+      expect(placeNamer(data, [], undefined, scope)(51.05, 3.71).name).toBe("Ghent");
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    const changed = placeNamer({ BE: "New name|51.05|3.71" }, [], undefined, alice);
+    expect(changed(51.05, 3.71).name).toBe("New name");
   });
   it("gives photos from the same spot the same place", () => {
     expect(name(51.05431, 3.71741)).toBe(name(51.05432, 3.71742));

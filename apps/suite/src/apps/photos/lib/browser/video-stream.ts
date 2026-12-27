@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Long videos that play while they load. The player asks the suite's own address for a part, the
 // service worker passes the question to this page, and this page reads that part as the person.
 // The worker never learns the video's address or anything of the person's sign-in.
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { MEDIA_PART, MEDIA_PART_PATH } from "@/shell/lib/service-worker";
 
 /** At most this much per answer; the player asks for the next part by itself. */
@@ -12,12 +14,19 @@ const PAUSE_MS = 1000;
 export const PATIENCE_MS = 25_000;
 /** A player reads in two or three places at once; what it asked for before that it has left. */
 const AT_ONCE = 3;
+/** Keep the beginning and the three most recent parts, at most four MiB per open video. */
+const RECENT = 3;
+/** WebKit can stop after its two-byte probe without telling the player it failed. */
+export const VIDEO_START_MS = 5_000;
+export const isWebKitPlayer = () => /^Apple/.test(navigator.vendor);
 
 export interface VideoStream {
   readonly url: string;
   readonly size: number;
   /** The last part couldn't be read, or none was ever asked for: the video itself may be fine. */
   readonly broken: () => boolean;
+  /** A denied read must not trigger a second request for the whole video. */
+  readonly refusal: () => ErrorCategory | undefined;
 }
 interface Part {
   readonly start: number;
@@ -27,16 +36,16 @@ interface Part {
   readonly body: ArrayBuffer;
 }
 
-/** Whether a worker is there to ask. Safari's player hasn't been tried with one on a phone. */
+/** Whether a worker is there to ask. */
 export function canStream(): boolean {
-  return Boolean(navigator.serviceWorker?.controller) && !/^Apple/.test(navigator.vendor);
+  return Boolean(navigator.serviceWorker?.controller);
 }
 
 /** A part of a video, or nothing when the server didn't answer with exactly that. */
 async function partOf(response: Response, start: number): Promise<Part | undefined> {
   const part = await exactPart(response, start);
   // What is not read to its end would go on arriving.
-  if (!part) await response.body?.cancel().catch(() => {});
+  if (!part) void response.body?.cancel().catch(() => {});
   return part;
 }
 async function exactPart(response: Response, start: number): Promise<Part | undefined> {
@@ -44,18 +53,56 @@ async function exactPart(response: Response, start: number): Promise<Part | unde
   const etag = response.headers.get("etag") ?? "";
   const type = /^video\/[\w.+-]+(?=\s*(?:;|$))/.exec(response.headers.get("content-type") ?? "");
   if (response.status !== 206 || Number(range?.[1] ?? Number.NaN) !== start) return undefined;
-  if (!type || !etag.startsWith('"')) return undefined;
-  // A server that sends more than was asked for is not read to the end.
-  if (Number(range?.[2]) - start >= PART_BYTES) return undefined;
-  const body = await response.arrayBuffer();
-  if (body.byteLength !== Number(range?.[2]) - start + 1) return undefined;
-  return { start, size: Number(range?.[3]), etag, type: type[0], body };
+  if (!type || !/^"[^"\s]*"$/.test(etag)) return undefined;
+  const end = Number(range?.[2]);
+  const size = Number(range?.[3]);
+  const length = end - start + 1;
+  if (!Number.isSafeInteger(size) || end >= size || length < 1 || length > PART_BYTES)
+    return undefined;
+  // Even a lying Content-Range must not turn a part into an unbounded download.
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.byteLength > length) {
+      void reader.cancel().catch(() => {});
+      return undefined;
+    }
+    bytes.set(value, at);
+    at += value.byteLength;
+  }
+  if (at !== length) return undefined;
+  return { start, size, etag, type: type[0], body: bytes.buffer };
 }
 /** Some servers refuse a part that ends after the file does, so the last one has no end. */
 const rangeOf = (start: number, size = Number.POSITIVE_INFINITY) => {
   const end = start + PART_BYTES;
   return { range: `bytes=${start}-${end < size ? end - 1 : ""}` };
 };
+
+async function firstPart(read: typeof fetch, url: string, signal: AbortSignal) {
+  const limit = new AbortController();
+  const rangeSignal = AbortSignal.any([signal, limit.signal]);
+  const opening = read(url, { signal: rangeSignal, headers: rangeOf(0) }).then(async (response) =>
+    response.status === 200 || response.status === 401 || response.status === 403
+      ? response
+      : partOf(response, 0),
+  );
+  const timer = setTimeout(() => limit.abort(), isWebKitPlayer() ? VIDEO_START_MS : PATIENCE_MS);
+  try {
+    return await Promise.race([
+      opening,
+      new Promise<undefined>((resolve) => {
+        rangeSignal.addEventListener("abort", () => resolve(undefined), { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The first part of the video at `url`: the whole of a short one, a stream for a long one.
@@ -66,40 +113,93 @@ export async function openVideo(
   url: string,
   signal: AbortSignal,
 ): Promise<Blob | VideoStream | Response | undefined> {
-  const response = await read(url, { signal, headers: rangeOf(0) });
-  if (response.status === 200) return response;
-  const first = await partOf(response, 0);
-  if (!first) return undefined;
+  signal.throwIfAborted();
+  const first = await firstPart(read, url, signal);
+  if (!first || first instanceof Response) return first;
   if (first.body.byteLength === first.size) return new Blob([first.body], { type: first.type });
 
   const id = crypto.randomUUID();
   let answered = false;
   let failed = false;
-  const partAt = async (start: number, wanted: AbortSignal): Promise<Part | undefined> => {
-    if (start < first.body.byteLength) return { ...first, start, body: first.body.slice(start) };
+  let refused: ErrorCategory | undefined;
+  const recent: Part[] = [];
+  const asking = new Set<AbortController>();
+  const stop = () => {
+    recent.length = 0;
+    for (const one of asking) one.abort();
+  };
+  signal.addEventListener("abort", stop);
+  const fetchPart = async (start: number, wanted: AbortSignal): Promise<Part | undefined> => {
     for (let tried = 1; ; tried += 1) {
+      if (wanted.aborted) return undefined;
       const answer = await read(url, { signal: wanted, headers: rangeOf(start, first.size) })
-        .then(async (given) => given.status < 500 && { part: await partOf(given, start) })
+        .then(async (given) => {
+          if (given.status === 401 || given.status === 403) {
+            refused = classifyError(given);
+            // A seek may still have other reads and retries pending.
+            stop();
+          }
+          const part = await partOf(given, start);
+          return given.status < 500 && { part };
+        })
         .catch(() => undefined);
       if (answer) {
         const { part } = answer;
         // Parts of two versions of a file must never be joined.
-        return part?.etag === first.etag && part.size === first.size ? part : undefined;
+        return part?.etag === first.etag && part.size === first.size && part.type === first.type
+          ? part
+          : undefined;
       }
       if (tried === TRIES || wanted.aborted) return undefined;
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS * tried));
     }
   };
-  const asking = new Set<AbortController>();
-  signal.addEventListener("abort", () => {
-    for (const one of asking) one.abort();
-  });
+  /** Send a copy, never the cache's buffer: transferring it would detach it on this page. */
+  const bytesFor = async (start: number, end: number | undefined, wanted: AbortSignal) => {
+    const stop =
+      end === undefined && start < first.body.byteLength
+        ? first.body.byteLength
+        : Math.min(first.size, start + PART_BYTES, (end ?? first.size - 1) + 1);
+    const bytes = new Uint8Array(stop - start);
+    let fetched = false;
+    for (let at = start; at < stop; ) {
+      let part =
+        at < first.body.byteLength
+          ? first
+          : recent.find((item) => item.start <= at && at < item.start + item.body.byteLength);
+      if (!part) {
+        // One new part suffices even when the request crosses a cached part's boundary.
+        // A server sending short parts must not make one request start an unbounded loop.
+        if (fetched) return undefined;
+        fetched = true;
+        // Community Solid Server rejects a one-byte range. For the last byte read two.
+        part = await fetchPart(Math.min(at, first.size - 2), wanted);
+        if (!part || wanted.aborted) return undefined;
+        recent.unshift(part);
+        if (recent.length > RECENT) recent.pop();
+      }
+      const offset = at - part.start;
+      const length = Math.min(stop - at, part.body.byteLength - offset);
+      if (length <= 0) return undefined;
+      bytes.set(new Uint8Array(part.body, offset, length), at - start);
+      at += length;
+    }
+    return bytes.buffer;
+  };
   const answer = async (event: MessageEvent) => {
-    const { type, id: asked, start } = (event.data ?? {}) as Record<string, unknown>;
+    const { type, id: asked, start, end } = (event.data ?? {}) as Record<string, unknown>;
     const [port] = event.ports;
     if (type !== MEDIA_PART || asked !== id || !port) return;
-    const known = Number.isSafeInteger(start) && (start as number) >= 0;
-    if (!known || (start as number) >= first.size) return port.postMessage(null);
+    if (refused) return port.postMessage(null);
+    if (
+      typeof start !== "number" ||
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      start >= first.size
+    )
+      return port.postMessage(null);
+    if (end !== undefined && (typeof end !== "number" || !Number.isSafeInteger(end) || end < start))
+      return port.postMessage(null);
     const one = new AbortController();
     asking.add(one);
     if (asking.size > AT_ONCE) {
@@ -108,19 +208,25 @@ export async function openVideo(
       oldest?.abort("left");
     }
     const late = setTimeout(() => one.abort(), PATIENCE_MS);
-    const part = await partAt(start as number, one.signal);
+    const body = await Promise.race([
+      bytesFor(start, end, one.signal),
+      new Promise<undefined>((resolve) => {
+        one.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      }),
+    ]);
     clearTimeout(late);
     asking.delete(one);
-    if (part) answered = true;
+    if (body && body.byteLength > 2) answered = true;
     // The last answer counts: a player that got its part after all has nothing to complain of.
-    if (one.signal.reason !== "left") failed = !part;
-    if (!part || signal.aborted) return port.postMessage(null);
-    port.postMessage(part, [part.body]);
+    if (one.signal.reason !== "left") failed = !body;
+    if (!body || signal.aborted || one.signal.aborted || refused) return port.postMessage(null);
+    port.postMessage({ body, size: first.size, type: first.type }, [body]);
   };
   navigator.serviceWorker.addEventListener("message", answer, { signal });
   return {
     url: `${MEDIA_PART_PATH}${id}`,
     size: first.size,
     broken: () => failed || !answered,
+    refusal: () => refused,
   };
 }

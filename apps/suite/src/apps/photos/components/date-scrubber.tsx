@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   type KeyboardEvent,
   type PointerEvent,
   type RefObject,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,11 +27,16 @@ interface ScrubberProps {
 export function DateScrubber(props: ScrubberProps) {
   return props.flow.height < props.viewport.height * SCREENS ? null : <Rail {...props} />;
 }
-/** The exact scroll position, which only the rail needs; the photos follow it in larger steps. */
-function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
-  const [top, setTop] = useState(viewport.top);
+const LEAD = 80;
+/** Keep the thumb in step with the scroll, but only redraw the labels when the month changes. */
+function useRail({ scroller, grid, viewport, flow }: ScrubberProps, reach: number, drift: number) {
+  const rail = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
+  const [section, setSection] = useState(() =>
+    sectionAt(flow, Math.max(0, viewport.top * drift + LEAD)),
+  );
   const [moving, setMoving] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const parent = scroller.current;
     if (!parent) return;
     const page = parent === document.scrollingElement;
@@ -39,9 +45,12 @@ function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
     let still: ReturnType<typeof setTimeout>;
     const measure = () => {
       frame = 0;
-      if (!grid.current) return;
+      if (!grid.current || !rail.current || !thumb.current) return;
       const origin = page ? 0 : parent.getBoundingClientRect().top;
-      setTop(origin - grid.current.getBoundingClientRect().top);
+      const top = origin - grid.current.getBoundingClientRect().top;
+      const at = Math.min(1, Math.max(0, top / reach));
+      thumb.current.style.transform = `translateY(${at * rail.current.clientHeight}px)`;
+      setSection(sectionAt(flow, Math.max(0, top * drift + LEAD)));
     };
     const scrolled = () => {
       frame ||= requestAnimationFrame(measure);
@@ -56,24 +65,21 @@ function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
       clearTimeout(still);
       target.removeEventListener("scroll", scrolled);
     };
-  }, [scroller, grid]);
-  return { top, moving };
+  }, [scroller, grid, flow, drift, reach]);
+  return { rail, thumb, current: Math.min(section, flow.sections.length - 1), moving };
 }
 function Rail(props: ScrubberProps) {
   const { flow, viewport, scroller, grid, label } = props;
-  const { top, moving } = useScrollTop(props);
-  const rail = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const reach = flow.height - viewport.height;
   /**
    * The month being looked at sits near the top of the window at first and at its foot at the
    * end, so that the last months can be reached though they never scroll to the top.
    */
-  const lead = 80;
-  const drift = 1 + Math.max(0, viewport.height - lead * 1.5) / reach;
-  const current = sectionAt(flow, Math.max(0, top * drift + lead));
+  const drift = 1 + Math.max(0, viewport.height - LEAD * 1.5) / reach;
+  const { rail, thumb, current, moving } = useRail(props, reach, drift);
   const startOf = (section: FlowSection) =>
-    Math.min(reach, Math.max(0, (section.top + 4 - lead) / drift + 1));
+    Math.min(reach, Math.max(0, (section.top + 4 - LEAD) / drift + 1));
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the layout and the window's height move the years, not each scroll
   const years = useMemo(() => {
     // A year is marked where it begins, unless the one before it would be underneath.
@@ -124,7 +130,6 @@ function Rail(props: ScrubberProps) {
     go(last ? reach : startOf(flow.sections[next] as FlowSection));
   };
   const month = label(flow.sections[current] as FlowSection);
-  const at = Math.min(1, Math.max(0, top / reach));
   return (
     <div
       className="pho-scrub"
@@ -156,7 +161,7 @@ function Rail(props: ScrubberProps) {
         onPointerCancel={() => setDragging(false)}
       >
         {years}
-        <span className="pho-scrub-thumb" style={{ top: `${at * 100}%` }}>
+        <span ref={thumb} className="pho-scrub-thumb">
           <span>{month}</span>
         </span>
       </div>

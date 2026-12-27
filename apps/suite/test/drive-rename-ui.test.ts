@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Renaming in the listing, folders a scan can't read, and pasted copies. */
 import { Fragment } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DriveClient, DriveError } from "../src/apps/drive/lib/client/client";
+import { DriveDescriptionError } from "../src/apps/drive/lib/client/file-description";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
@@ -264,6 +266,30 @@ describe("renaming in the listing", () => {
     expect(document.querySelector('.drv-rename [role="alert"]')?.textContent).toBe(
       "There is already an item named C.txt here",
     );
+  });
+
+  it.each([
+    [new DriveDescriptionError(), "Drive couldn't safely copy the file's description"],
+    [new DriveError("forbidden", 403, A.url), "You don't have permission to do that"],
+    [new DriveError("unauthenticated", 401, A.url), "Sign in again to continue"],
+    [
+      new DriveError("conflict", 412, `${ROOT}C.txt.meta`),
+      "This item changed. Refresh and try again.",
+    ],
+    [new TypeError("network"), "Couldn't rename"],
+  ] as const)("keeps the typed name and lets you retry after %s", async (reason, message) => {
+    rename.mockRejectedValueOnce(reason);
+    await mount(tree([A, B]));
+    await start(A);
+    await type("C.txt");
+    await key(input(), "Enter");
+    await vi.waitFor(() => expect(input()?.value).toBe("C.txt"));
+    expect(document.activeElement).toBe(input());
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect(document.querySelector('.drv-rename [role="alert"]')?.textContent).toContain(message);
+    await key(input(), "Enter");
+    await vi.waitFor(() => expect(rename.mock.calls[1]?.[2]).toBe("C.txt"));
+    expect(input()).toBeNull();
   });
 
   it("asks before a file's type changes", async () => {

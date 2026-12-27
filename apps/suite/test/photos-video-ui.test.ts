@@ -3,8 +3,8 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { formatBytes } from "@jeswr/suite-ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { VIDEO_START_MS } from "../src/apps/photos/lib/browser/video-stream";
 import type { LibraryPhoto } from "../src/apps/photos/lib/data/library";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -20,7 +20,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
+// Radix checks for a document at import time. Install the DOM harness first.
+const { formatBytes } = await import("@jeswr/suite-ui");
 const { VideoPlayer } = await import("../src/apps/photos/components/video-player");
+const { PhotoSlide } = await import("../src/apps/photos/components/zoom-stage");
+const { PhotoEditor } = await import("../src/apps/photos/components/photo-editor");
 const { usePhotoUrl, VIDEO_PLAYBACK_LIMIT } = await import(
   "../src/apps/photos/components/photo-image"
 );
@@ -46,7 +50,10 @@ const photo: LibraryPhoto = {
   keywords: [],
   exif: {},
 };
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 async function setup(type = "video/mp4") {
   const pod = createDemoPod({ root: ROOT });
   await pod.fetch(photo.contentUrl, {
@@ -60,7 +67,7 @@ async function setup(type = "video/mp4") {
     body: "thumbnail",
   });
   const fetch = vi.fn(pod.fetch);
-  state.usePhotos.mockReturnValue({
+  const library = {
     status: "ready",
     photos: [photo],
     favourites: [],
@@ -69,11 +76,12 @@ async function setup(type = "video/mp4") {
     albumFailures: [],
     io: { root: ROOT },
     session: { fetch, storageUrl: ROOT },
-  });
+  };
+  state.usePhotos.mockReturnValue(library);
   vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => `blob:${(blob as Blob).type}`);
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const pause = vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  return { revoke, pause, fetch };
+  return { revoke, pause, fetch, library };
 }
 
 it("loads an authenticated video and poster, retries network failure and pauses on navigation", async () => {
@@ -113,6 +121,20 @@ it.each([
   expect(download.getAttribute("download")).toBe(photo.name);
   expect(view.host.querySelector("button")).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(requests);
+});
+
+it("offers a download in the phone app without referring to a browser", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  await setup();
+  const view = await mount(h(VideoPlayer, { photo }));
+  const node = view.host.querySelector("video") as HTMLVideoElement;
+  Object.defineProperty(node, "error", { value: { code: 4 } });
+  await act(() => node.dispatchEvent(new window.Event("error")));
+  expect(view.host.textContent).toContain("Photos can't play this video.");
+  expect(view.host.textContent).not.toMatch(/browser|\btab\b/i);
+  expect(getByRole(view.host, "link", { name: "Download video" }).getAttribute("download")).toBe(
+    photo.name,
+  );
 });
 
 it("treats a downloaded blob's metadata timeout as decode failure and retries the same URL", async () => {
@@ -191,6 +213,53 @@ it("keeps image MIME validation for photos and video MIME validation for the pla
   expect(video.host.querySelector("video")).toBeNull();
 });
 
+it.each([
+  "photo",
+  "video",
+  "editor",
+  "storage",
+  "albums",
+])("shows a refusal in the %s view without blaming the connection", async (surface) => {
+  const { fetch, library } = await setup();
+  const refresh = vi.fn();
+  const picture = { ...photo };
+  delete picture.kind;
+  fetch.mockImplementation(async () => new Response(null, { status: 403 }));
+  if (surface === "storage")
+    state.usePhotos.mockReturnValue({
+      ...library,
+      status: "error",
+      failure: "forbidden",
+      refresh,
+    });
+  if (surface === "albums")
+    state.usePhotos.mockReturnValue({
+      ...library,
+      refresh,
+      albumFailures: [{ url: `${ROOT}photos/albums/a.ttl`, error: { status: 403 } }],
+    });
+  const view = await mount(
+    surface === "storage"
+      ? h(StorageScreen)
+      : surface === "albums"
+        ? h(AlbumsScreen)
+        : surface === "editor"
+          ? h(PhotoEditor, { photo: picture, onClose: vi.fn(), onSaved: vi.fn() })
+          : surface === "photo"
+            ? h(PhotoSlide, { photo: picture, active: true })
+            : h(VideoPlayer, { photo }),
+  );
+  const scope = surface === "editor" ? document.body : view.host;
+  expect(scope.querySelector('[role="alert"][data-category="forbidden"]')?.textContent).toContain(
+    "You don't have access",
+  );
+  expect(scope.textContent).not.toContain("Can't reach your storage");
+  const requests = fetch.mock.calls.length;
+  await click(getByRole(scope, "button", { name: "Retry" }));
+  if (surface === "storage" || surface === "albums") expect(refresh).toHaveBeenCalledOnce();
+  else expect(fetch.mock.calls.length).toBeGreaterThan(requests);
+});
+
 describe("the playback limit for large videos (sst-cs81 F5)", () => {
   /** A response whose body reports `sizes` chunks without allocating them. */
   function large(sizes: number[], headers: Record<string, string>) {
@@ -234,6 +303,15 @@ describe("the playback limit for large videos (sst-cs81 F5)", () => {
     await click(getByRole(view.host, "button", { name: "Load it anyway" }));
     expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
   });
+  it("warns about the app on a phone before reading a large file", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+    const { response } = large([], { "content-length": String(VIDEO_PLAYBACK_LIMIT + 1) });
+    await override(response);
+    const view = await mount(h(VideoPlayer, { photo }));
+    expect(view.host.textContent).toContain("may slow down or stop the app.");
+    expect(view.host.textContent).not.toMatch(/browser|\btab\b/i);
+    expect(getByRole(view.host, "button", { name: "Load it anyway" })).toBeTruthy();
+  });
   it("cancels a body that grows past the limit without a declared size", async () => {
     const { response, cancel } = large([VIDEO_PLAYBACK_LIMIT, 1], {});
     await override(response);
@@ -256,10 +334,11 @@ describe("a video that plays while it loads", () => {
       pass = listener;
     },
   };
-  async function streaming() {
+  const apple = "Apple Computer, Inc.";
+  async function streaming(vendor = "Google Inc.") {
     const context = await setup();
     Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });
-    vi.spyOn(navigator, "vendor", "get").mockReturnValue("Google Inc.");
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue(vendor);
     await context.fetch(photo.contentUrl, {
       method: "PUT",
       headers: { "content-type": "video/mp4" },
@@ -275,12 +354,12 @@ describe("a video that plays while it loads", () => {
     return { ...context, view, player, reads };
   }
   /** The player's question, as the worker passes it on. */
-  async function ask(node: HTMLVideoElement, start: number) {
+  async function ask(node: HTMLVideoElement, start: number, end?: number) {
     const { port1, port2 } = new MessageChannel();
     const answer = new Promise((resolve) => {
       port1.onmessage = ({ data }) => resolve(data);
     });
-    const data = { type: "media-part", id: node.src.split("/").at(-1), start };
+    const data = { type: "media-part", id: node.src.split("/").at(-1), start, end };
     pass({ data, ports: [port2] });
     const given = await answer;
     port1.close();
@@ -296,6 +375,90 @@ describe("a video that plays while it loads", () => {
     const { reads, player, view } = await streaming();
     expect(reads()).toEqual(["bytes=0-1048575"]);
     expect(await ask(player(), 0)).toMatchObject({ size: length });
+    await view.unmount();
+  });
+  it("falls back once if Safari stops after the two-byte probe", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view } = await streaming(apple);
+      expect(await ask(player(), 0, 1)).toMatchObject({ body: new ArrayBuffer(2), size: length });
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS - 1));
+      expect(reads()).toEqual(["bytes=0-1048575"]);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(player().src).toBe("blob:video/mp4");
+      expect(reads()).toEqual(["bytes=0-1048575", null]);
+      await fail(player(), 4);
+      expect(view.host.textContent).toContain("This browser can't play this video");
+      expect(reads()).toHaveLength(2);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("falls back at once if Safari rejects the stream before metadata", async () => {
+    const { player, reads, view } = await streaming(apple);
+    expect(await ask(player(), 0, 1)).toMatchObject({ body: new ArrayBuffer(2) });
+    expect(await ask(player(), 2, 10)).toMatchObject({ body: new ArrayBuffer(9) });
+    await fail(player(), 4);
+    expect(player().src).toBe("blob:video/mp4");
+    expect(reads()).toEqual(["bytes=0-1048575", null]);
+    await view.unmount();
+  });
+  it("never retries the whole file automatically on a refused part", async () => {
+    const { player, reads, view, fetch } = await streaming(apple);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await ask(player(), 2 ** 20)).toBeNull();
+    await fail(player(), 2);
+    expect(view.host.textContent).toContain("You don't have access");
+    expect(view.host.textContent).not.toContain("Can't reach your storage");
+    expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
+    await click(getByRole(view.host, "button", { name: "Retry" }));
+    expect(player().src).toContain("/media-part/");
+    expect(reads().at(-1)).toBe("bytes=0-1048575");
+    await view.unmount();
+  });
+  it("keeps streaming after Safari gets metadata", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view } = await streaming(apple);
+      await ask(player(), 0, 1);
+      await ask(player(), 0, 31);
+      await act(() => player().dispatchEvent(new window.Event("loadedmetadata")));
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(player().src).toContain("/media-part/");
+      expect(reads()).toEqual(["bytes=0-1048575"]);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("asks first when Safari needs a whole file known to be too large", async () => {
+    const context = await setup();
+    Object.defineProperty(navigator, "serviceWorker", { value: worker, configurable: true });
+    vi.spyOn(navigator, "vendor", "get").mockReturnValue(apple);
+    const plain = context.fetch.getMockImplementation() as typeof fetch;
+    const reads: (string | null)[] = [];
+    context.fetch.mockImplementation(async (input, init) => {
+      if (String(input) !== photo.contentUrl) return plain(input, init);
+      const range = new Headers(init?.headers).get("range");
+      reads.push(range);
+      if (!range) return plain(input, init);
+      return new Response("test", {
+        status: 206,
+        headers: {
+          "content-type": "video/mp4",
+          "content-range": `bytes 0-3/${VIDEO_PLAYBACK_LIMIT + 5}`,
+          etag: '"1"',
+        },
+      });
+    });
+    const view = await mount(h(VideoPlayer, { photo }));
+    await fail(view.host.querySelector("video") as HTMLVideoElement, 4);
+    expect(reads).toEqual(["bytes=0-1048575"]);
+    expect(view.host.textContent).toContain("slow down or stop this tab.");
+    await click(getByRole(view.host, "button", { name: "Load it anyway" }));
+    expect(reads).toEqual(["bytes=0-1048575", null]);
+    expect(view.host.querySelector("video")?.src).toBe("blob:video/mp4");
     await view.unmount();
   });
   it("reads the file whole when the player never got a part", async () => {

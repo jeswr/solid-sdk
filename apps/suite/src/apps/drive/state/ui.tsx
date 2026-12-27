@@ -46,6 +46,7 @@ import {
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
+import { DriveDescriptionError } from "../lib/client/file-description";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isCheckedTag } from "../lib/client/server-gaps";
 import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
@@ -477,6 +478,7 @@ function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof DrivePartialFailureError) return failureMessage(error.cause, fallback);
   if (
     error instanceof DriveOperationInProgressError ||
+    error instanceof DriveDescriptionError ||
     error instanceof DriveAccessError ||
     error instanceof TrashMovingError ||
     error instanceof TrashRestorePartialError ||
@@ -1164,7 +1166,7 @@ export function useDriveActions() {
   );
 
   const renameKnown = useCallback(
-    async (item: DriveItem, name: string, onTaken: (message: string) => void = toast.error) => {
+    async (item: DriveItem, name: string, onRefused: (message: string) => void = toast.error) => {
       const app = managedBy(item, session.storageUrl);
       if (app) return (await retitle(item, app, name.trim())) ? item.url : undefined;
       if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
@@ -1204,8 +1206,10 @@ export function useDriveActions() {
           parent &&
           isNameTaken(error, childUrl(parent, name.trim(), item.kind === "folder"))
         )
-          onTaken(`There is already an item named ${name.trim()} here`);
-        else reportFailure(error, "Couldn't rename", client, invalidate);
+          onRefused(`There is already an item named ${name.trim()} here`);
+        else if (deletionPending(error) || error instanceof DrivePartialFailureError)
+          reportFailure(error, "Couldn't rename", client, invalidate);
+        else onRefused(errorMessage(error, "Couldn't rename"));
         return undefined;
       } finally {
         transfer?.end();
@@ -1225,8 +1229,8 @@ export function useDriveActions() {
     ],
   );
   const rename = useCallback(
-    async (row: DriveItem, name: string, onTaken?: (message: string) => void) =>
-      whenItemKnown(row, (item) => renameKnown(item, name, onTaken)),
+    async (row: DriveItem, name: string, onRefused?: (message: string) => void) =>
+      whenItemKnown(row, (item) => renameKnown(item, name, onRefused)),
     [whenItemKnown, renameKnown],
   );
 

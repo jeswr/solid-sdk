@@ -3,11 +3,13 @@
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
 import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { ImageOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { mediaCache } from "../lib/browser/media-cache";
 import { canStream, openVideo, type VideoStream } from "../lib/browser/video-stream";
+import { PhotoIoError } from "../lib/model/io";
 import { useMediaSource } from "./media-source";
 
 /**
@@ -43,38 +45,43 @@ interface LoadedPhoto {
   url?: string;
   size?: number;
   /** The file's own EXIF orientation, already applied by the browser. */
-  orientation?: number;
-  error?: boolean;
+  orientation?: number | undefined;
+  error?: ErrorCategory;
 }
 /** A picture from the pod, shown at once when it was already downloaded in this visit. */
-export function usePhotoUrl(url: string | undefined) {
+export function usePhotoUrl(url: string | undefined, { orient = false } = {}) {
   const source = useMediaSource();
   const cache = mediaCache(source);
-  const [state, setState] = useState<LoadedPhoto & { key: string }>();
+  const [state, setState] = useState<LoadedPhoto & { key: string; cache: typeof cache }>();
   const [attempt, setAttempt] = useState(0);
-  const key = `${attempt}:${url}`;
+  const key = `${attempt}:${orient}:${url}`;
   useEffect(() => {
     // Model values are already http(s)-only; never fetch anything else for an <img>.
     if (!url || !/^https?:\/\//i.test(url)) return;
     let live = true;
-    const use = cache.use(url);
-    use.ready.then(
-      ({ src, ...loaded }) => live && setState({ key, url: src, ...loaded }),
-      () => live && setState({ key, error: true }),
+    const { ready, release } = cache.use(url);
+    ready.then(
+      async (image) => {
+        if (!live) return;
+        const orientation = orient ? await image.readOrientation() : undefined;
+        if (live) setState({ key, cache, url: image.src, size: image.size, orientation });
+      },
+      (error: unknown) => live && setState({ key, cache, error: classifyError(error) }),
     );
     return () => {
       live = false;
-      use.release();
+      release();
     };
-  }, [url, cache, key]);
+  }, [url, cache, key, orient]);
   const ready = url ? cache.peek(url) : undefined;
   const loaded: LoadedPhoto =
-    state?.key === key
+    state?.key === key && state.cache === cache
       ? state
-      : ready
+      : ready && (!orient || ready.orientation !== undefined)
         ? { url: ready.src, size: ready.size, orientation: ready.orientation }
         : {};
-  return { ...loaded, retry: () => setAttempt((value) => value + 1) };
+  const { url: src, orientation, size, error } = loaded;
+  return { url: src, orientation, size, error, retry: () => setAttempt((value) => value + 1) };
 }
 /**
  * A video from the pod, kept only while it is on the screen. A long one plays while it loads,
@@ -86,7 +93,7 @@ export function useVideoUrl(url: string | undefined) {
     key: string;
     url?: string;
     size?: number;
-    error?: boolean;
+    error?: ErrorCategory;
     /** Set while it plays part by part. */
     stream?: VideoStream;
     /** The video is over the playback limit and was not loaded; `size` is set when declared. */
@@ -94,7 +101,11 @@ export function useVideoUrl(url: string | undefined) {
   }>();
   const [attempt, setAttempt] = useState(0);
   const [unlimited, setUnlimited] = useState(false);
-  const [whole, setWhole] = useState(false);
+  // Remember the length we already know so fallback can ask before even starting
+  // a download above the memory limit, including on a server with no Content-Length.
+  const [whole, setWhole] = useState<number>();
+  const streamSize = state?.stream?.size;
+  const readWhole = useCallback(() => setWhole(streamSize), [streamSize]);
   const key = `${attempt}:${unlimited}:${whole}:${url}`;
   useEffect(() => {
     // Model values are already http(s)-only; never fetch anything else for a <video>.
@@ -104,6 +115,10 @@ export function useVideoUrl(url: string | undefined) {
     const controller = new AbortController();
     const fetch = createPodScopedFetch(source.storageUrl, { fetch: source.fetch });
     const limit = unlimited ? undefined : VIDEO_PLAYBACK_LIMIT;
+    if (limit !== undefined && whole !== undefined && whole > limit) {
+      setState({ key, tooLarge: true, size: whole });
+      return;
+    }
     const { signal } = controller;
     const ready = (blob: Blob) => {
       objectUrl = mediaBlobUrl(blob);
@@ -111,7 +126,7 @@ export function useVideoUrl(url: string | undefined) {
     };
     // A server that refuses the question for a part may still give the file.
     const opened =
-      canStream() && !whole
+      canStream() && whole === undefined
         ? openVideo(fetch, url, signal).catch(() => undefined)
         : Promise.resolve();
     void opened
@@ -123,7 +138,10 @@ export function useVideoUrl(url: string | undefined) {
         }
         if (video instanceof Blob) return ready(video);
         const response = video ?? (await fetch(url, { signal }));
-        if (!response.ok) throw new Error("Media unavailable");
+        if (!response.ok) {
+          controller.abort();
+          throw new PhotoIoError(url, response.status);
+        }
         const declared = Number(response.headers.get("content-length"));
         if (limit !== undefined && declared > limit) {
           controller.abort();
@@ -139,8 +157,8 @@ export function useVideoUrl(url: string | undefined) {
         if (!live) return;
         ready(blob);
       })
-      .catch(() => {
-        if (live) setState({ key, error: true });
+      .catch((error: unknown) => {
+        if (live) setState({ key, error: classifyError(error) });
       });
     return () => {
       live = false;
@@ -152,11 +170,11 @@ export function useVideoUrl(url: string | undefined) {
     ...(state?.key === key ? state : {}),
     /** From the start, part by part again where that is possible. */
     retry: () => {
-      setWhole(false);
+      setWhole(undefined);
       setAttempt((value) => value + 1);
     },
     /** Read the file whole after all: playing it part by part didn't work. */
-    readWhole: () => setWhole(true),
+    readWhole,
     /** Load a video over the playback limit anyway, at the person's request. */
     loadAnyway: () => setUnlimited(true),
   };
@@ -169,7 +187,9 @@ function whenNear(node: Element, arrived: () => void) {
     (entries) => {
       for (const { isIntersecting, target } of entries) if (isIntersecting) waiting.get(target)?.();
     },
-    { rootMargin: "400px" },
+    // The library scrolls inside the shell. The window margin alone is clipped
+    // at the edge of that pane. Give each scroll container some lead too.
+    { rootMargin: "720px", scrollMargin: "720px" },
   );
   waiting.set(node, arrived);
   observer.observe(node);
@@ -179,42 +199,65 @@ function whenNear(node: Element, arrived: () => void) {
   };
 }
 export function PhotoImage({ url, name }: { url: string | undefined; name: string }) {
-  const frame = useRef<HTMLSpanElement>(null);
-  const source = useMediaSource();
-  const [near, setNear] = useState(() => Boolean(url && mediaCache(source).peek(url)));
-  useEffect(() => {
-    const node = frame.current;
-    if (!node || near) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
-    }
-    return whenNear(node, () => setNear(true));
-  }, [near]);
-  const image = usePhotoUrl(near ? url : undefined);
-  const [broken, setBroken] = useState<string>();
-  const missing = !url || Boolean(image.error || broken);
+  const cache = mediaCache(useMediaSource());
+  const [failed, setFailed] = useState<{ url: string; cache: typeof cache }>();
+  const missing =
+    !url || !/^https?:\/\//i.test(url) || (failed?.url === url && failed.cache === cache);
+  // A thumbnail has no state to show when it arrives. Give the mounted image
+  // its object URL directly, without another render or replacing the press target.
+  const attach = useCallback(
+    (node: HTMLImageElement | null) => {
+      if (!node || !url) return;
+      let stop: (() => void) | undefined;
+      let release: (() => void) | undefined;
+      const load = () => {
+        stop?.();
+        stop = undefined;
+        const use = cache.use(url);
+        release = use.release;
+        use.ready.then(
+          (image) => {
+            if (release) node.src = image.src;
+          },
+          () => {
+            if (release) setFailed({ url, cache });
+          },
+        );
+      };
+      // The frame always has dimensions, including while the image has no src.
+      if (node.parentElement && typeof IntersectionObserver !== "undefined" && !cache.peek(url))
+        stop = whenNear(node.parentElement, load);
+      else load();
+      return () => {
+        stop?.();
+        release?.();
+        release = undefined;
+        node.removeAttribute("src");
+      };
+    },
+    [url, cache],
+  );
   return (
-    <span className="pho-image" ref={frame}>
-      {image.url && broken !== image.url ? (
+    <span className="pho-image">
+      {!missing && (
         // biome-ignore lint/performance/noImgElement: authenticated object URLs must stay in this browser
         <img
-          src={image.url}
+          key={url}
+          ref={attach}
           alt={name}
           decoding="async"
           draggable={false}
-          onError={() => setBroken(image.url)}
+          onError={() => setFailed({ url, cache })}
         />
-      ) : (
-        <span
-          role="img"
-          className="pho-image-placeholder"
-          data-missing={missing}
-          aria-label={missing ? `${name}: preview unavailable` : `Loading ${name}`}
-        >
-          {missing && <ImageOff size={24} aria-hidden="true" />}
-        </span>
       )}
+      <span
+        role="img"
+        className="pho-image-placeholder"
+        data-missing={missing}
+        aria-label={missing ? `${name}: preview unavailable` : `Loading ${name}`}
+      >
+        {missing && <ImageOff size={24} aria-hidden="true" />}
+      </span>
     </span>
   );
 }

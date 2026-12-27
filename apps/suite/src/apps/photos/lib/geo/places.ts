@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { haversineDistance } from "./coordinates";
 
 /** A place name, and how far from its point a photo may be to carry it. */
@@ -90,20 +91,20 @@ export function cityFinder(data: CityData) {
     return best;
   };
 }
-const finders = new WeakMap<CityData, ReturnType<typeof cityFinder>>();
-/** One finder for each set of cities, which looks for the city of a position once. */
-function sharedFinder(data: CityData) {
-  let finder = finders.get(data);
-  if (!finder) {
-    const nearest = cityFinder(data);
-    const known = new Map<string, Found>();
-    finder = (lat, long) => {
-      const position = `${lat},${long}`;
-      if (!known.has(position)) known.set(position, nearest(lat, long));
-      return known.get(position);
-    };
-    finders.set(data, finder);
-  }
+type Finder = ReturnType<typeof cityFinder>;
+const finders = new WeakMap<object, { data: CityData; finder: Finder }>();
+/** The cities ship with the app. The cache of a person's coordinates lasts only for their session. */
+function sharedFinder(data: CityData, scope: object) {
+  const existing = finders.get(scope);
+  if (existing?.data === data) return existing.finder;
+  const nearest = cityFinder(data);
+  const known = new Map<string, Found>();
+  const finder: Finder = (lat, long) => {
+    const position = `${lat},${long}`;
+    if (!known.has(position)) known.set(position, nearest(lat, long));
+    return known.get(position);
+  };
+  finders.set(scope, { data, finder });
   return finder;
 }
 function distance(a: { lat: number; long: number }, b: { lat: number; long: number }) {
@@ -117,8 +118,9 @@ export function placeNamer(
   cities: CityData,
   own: readonly NamedPoint[],
   countryName: (code: string) => string | undefined = () => undefined,
+  scope: object = cities,
 ) {
-  const nearest = sharedFinder(cities);
+  const nearest = sharedFinder(cities, scope);
   const known = new Map<string, PhotoPlace>();
   return (lat: number, long: number): PhotoPlace => {
     // About a hundred metres: close enough to share an answer.

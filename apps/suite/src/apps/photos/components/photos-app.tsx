@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import {
   Button,
   DropdownMenu,
@@ -11,7 +12,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   DropZoneOverlay,
-  ErrorState,
   LoadingSkeleton,
   Toaster,
   toast,
@@ -51,6 +51,7 @@ import { PhotosProvider, usePhotos } from "../state/photos-context";
 import { usePhotosSearchItems } from "../state/use-search-items";
 import { usePageAddress, ViewingProvider } from "./address";
 import { AlbumDialog } from "./album-dialogs";
+import { LibraryFailure } from "./library-state";
 import { LightboxScreen } from "./lightbox";
 import { UploadPanel } from "./upload-panel";
 
@@ -330,7 +331,7 @@ function SessionGate({ children }: { children: ReactNode }) {
     return (
       <div className="pho-page">
         <AppHeading>Photos</AppHeading>
-        <ErrorState error="unreachable" actions={{ retry: () => location.reload() }} />
+        <LibraryFailure failure={classifyError(session.error)} retry={() => location.reload()} />
       </div>
     );
   return (

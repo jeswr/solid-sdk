@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -74,25 +75,45 @@ export function usePlaceNames(
   photos: readonly LibraryPhoto[],
   wanted = true,
 ): { status: "loading" | "ready"; places: PlaceMap } {
-  const located = useMemo(() => photos.filter(({ exif }) => exif.location), [photos]);
-  const [names, setNames] = useState<{ data: CityData; own: readonly NamedPoint[] }>();
-  const needed = wanted && located.length > 0;
+  const located = useMemo(
+    () => (wanted ? photos.filter(({ exif }) => exif.location) : []),
+    [photos, wanted],
+  );
+  const [loaded, setNames] = useState<{
+    session: PodSession;
+    data: CityData;
+    own: readonly NamedPoint[];
+  }>();
+  const names = loaded?.session === session ? loaded : undefined;
+  const needed = located.length > 0;
   useEffect(() => {
     if (!needed) return;
     let live = true;
     void loadCities()
       .catch((): CityData => ({}))
       .then(async (data) => {
+        if (!live) return;
         // Most photos are in a known city; the person's own places are read only for the rest.
-        const name = placeNamer(data, []);
-        const unnamed = located.some(({ exif }) =>
-          name(exif.location?.lat as number, exif.location?.long as number).key.startsWith("at:"),
-        );
+        const name = placeNamer(data, [], undefined, session);
+        let unnamed = false;
+        let started = performance.now();
+        for (const [i, { exif }] of located.entries()) {
+          const at = exif.location;
+          if (at && name(at.lat, at.long).key.startsWith("at:")) unnamed = true;
+          // Fill the location cache in short turns so the person can keep typing.
+          if ((i + 1) % 100 === 0 && performance.now() - started >= 8) {
+            await new Promise((resolve) => setTimeout(resolve));
+            if (!live) return;
+            started = performance.now();
+          }
+        }
         const mine = unnamed ? await ownPlaces(session).catch(() => NO_PLACES) : NO_PLACES;
         // Nothing is named again when neither the cities nor the person's places changed.
         if (live)
           setNames((names) =>
-            names?.data === data && names.own === mine ? names : { data, own: mine },
+            names?.session === session && names.data === data && names.own === mine
+              ? names
+              : { session, data, own: mine },
           );
       });
     return () => {
@@ -102,10 +123,10 @@ export function usePlaceNames(
   const places = useMemo(() => {
     const map = new Map<string, PhotoPlace>();
     if (!names) return map;
-    const name = placeNamer(names.data, names.own, countries());
+    const name = placeNamer(names.data, names.own, countries(), session);
     for (const { ref, exif } of located)
       if (exif.location) map.set(ref, name(exif.location.lat, exif.location.long));
     return map;
-  }, [names, located]);
+  }, [names, located, session]);
   return { status: needed && !names ? "loading" : "ready", places };
 }

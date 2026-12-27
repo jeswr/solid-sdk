@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { expect, it, vi } from "vitest";
+// AUTHORED-BY Codex GPT-6
+import { afterEach, expect, it, vi } from "vitest";
 import type { LibraryPhoto } from "../src/apps/photos/lib/data/library";
 import { type PlaceMap, usePlaceNames } from "../src/apps/photos/state/places";
 import { SearchIndex, tokenize } from "../src/lib/search";
@@ -8,6 +9,8 @@ import type { SearchSource } from "../src/shell/lib/search-results";
 import { withAppItems } from "../src/shell/search/app-items";
 import type { LocalSearchItem } from "../src/shell/search/local-source";
 import { act, h, mount } from "./drive-ui-dom";
+
+afterEach(() => vi.restoreAllMocks());
 
 const photo = (id: string) =>
   ({
@@ -31,17 +34,30 @@ it("names the places once for each part of a library that arrives", async () => 
   }
   await mount(h(Probe));
   const latest = () => [...seen].at(-1) as PlaceMap;
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(latest().get("a")?.name).toBe("Ghent");
-  });
+  await act(() => vi.dynamicImportSettled());
+  expect(latest().get("a")?.name).toBe("Ghent");
   const before = seen.size;
-  await act(async () => {
-    show([photo("a"), photo("b")]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
+  await act(() => show([photo("a"), photo("b")]));
+  await act(() => vi.dynamicImportSettled());
   expect(latest().get("b")?.name).toBe("Ghent");
   expect(seen.size).toBe(before + 1);
+});
+
+it("never shows the last account's places while the next one loads", async () => {
+  const photos = [photo("a")];
+  const seen: PlaceMap[] = [];
+  function Probe({ session }: { session: PodSession }) {
+    seen.push(usePlaceNames(session, photos).places);
+    return null;
+  }
+  const view = await mount(h(Probe, { session: {} as PodSession }));
+  await act(() => vi.dynamicImportSettled());
+  expect(seen.at(-1)?.get("a")?.name).toBe("Ghent");
+  seen.length = 0;
+  await view.render(h(Probe, { session: {} as PodSession }));
+  expect(seen[0]?.size).toBe(0);
+  await act(() => vi.dynamicImportSettled());
+  expect(seen.at(-1)?.get("a")?.name).toBe("Ghent");
 });
 
 // The index used to be built again whenever the rest of the storage had been read.

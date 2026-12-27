@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What suite search knows about one pod: the titles and text of its items and the names of its
  * files, kept in memory for one account and dropped with it. It sends no requests itself.
@@ -289,8 +290,17 @@ export class PodIndex {
     signal?: AbortSignal,
   ): Promise<void> {
     const items = describeDocument(entry.url, dataset);
-    const booking =
-      BOOKING.test(entry.url.slice(this.#root.length)) && this.readBooking?.(entry.url, dataset);
+    let booking: BookingWords | undefined;
+    if (BOOKING.test(entry.url.slice(this.#root.length))) {
+      // Loading the airport directory before the first document can cost the entire search
+      // budget. Only a booking needs it. Its name is still searchable if the chunk is offline.
+      this.readBooking ??= await import("./bookings").then(
+        ({ readBooking }) => readBooking,
+        () => undefined,
+      );
+      signal?.throwIfAborted();
+      booking = this.readBooking?.(entry.url, dataset);
+    }
     if (booking) {
       const [iri = `${entry.url}#it`, item] = [...items][0] ?? [];
       const body = [item?.body, ...booking.words].filter(Boolean).join(" · ").slice(0, MAX_BODY);

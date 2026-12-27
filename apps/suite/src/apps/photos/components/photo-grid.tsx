@@ -3,7 +3,6 @@
 "use client";
 import { CheckCircle2 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { encodeRef } from "@/lib/refs";
 import { returnTo } from "../lib/browser/last-viewed";
 import type { StoredAlbum } from "../lib/data/albums";
 import { changeMembers, coverAlbum, orderAlbum } from "../lib/data/albums";
@@ -26,14 +25,11 @@ import { DateScrubber } from "./date-scrubber";
 import { PhotoTile, type TileActions } from "./photo-tile";
 import { useDateLabels } from "./use-date-labels";
 import { type Sweep, useSweep } from "./use-sweep";
-import { useViewport } from "./use-viewport";
+import { useViewport, VIEWPORT_STEP } from "./use-viewport";
 
 export type Density = "comfortable" | "compact";
 
-/** The address of a photo's page; `from` is the collection to browse and return to. */
-export function photoHref(ref: string, from: string) {
-  return `/photos/p/${encodeRef(ref)}?from=${encodeURIComponent(from)}`;
-}
+export { photoHref } from "./photo-tile";
 export function photoRatio({ exif }: LibraryPhoto): number {
   try {
     return getOrientationTransform(
@@ -230,20 +226,25 @@ export function PhotoGrid({
       else next.delete(photo.ref);
     onSelection?.(next);
   }
-  function reorder(ref: string, delta: number) {
+  function reorder(ref: string, destination: number | string) {
     if (!album) return;
     void state.editAlbum(
       album.url,
       (current) => {
         const members = [...current.members];
         const index = members.indexOf(ref);
-        const target = index + delta;
-        if (index < 0 || target < 0 || target >= members.length) return current;
+        // A drop moves into the target's spot in either direction. A concurrent removal
+        // must never put a former member back in the album.
+        const target =
+          typeof destination === "number" ? index + destination : members.indexOf(destination);
+        if (index < 0 || target < 0 || target >= members.length || index === target) return current;
         members.splice(index, 1);
         members.splice(target, 0, ref);
         return orderAlbum(current, members);
       },
-      `Photo moved ${delta < 0 ? "earlier" : "later"}`,
+      typeof destination === "number"
+        ? `Photo moved ${destination < 0 ? "earlier" : "later"}`
+        : "Photo order updated",
     );
   }
   function key(event: KeyboardEvent<HTMLAnchorElement>, photo: LibraryPhoto) {
@@ -343,11 +344,7 @@ export function PhotoGrid({
       const ref = drag.current;
       drag.current = null;
       if (ref === photo.ref) return;
-      edit((current) => {
-        const members = current.members.filter((member) => member !== ref);
-        members.splice(Math.max(0, members.indexOf(photo.ref)), 0, ref);
-        return orderAlbum(current, members);
-      }, "Photo order updated");
+      reorder(ref, photo.ref);
     },
     dragEnd() {
       drag.current = null;
@@ -367,7 +364,7 @@ export function PhotoGrid({
       <PhotoTile
         key={photo.ref}
         photo={photo}
-        href={photoHref(photo.ref, from)}
+        from={from}
         place={place}
         position={position}
         count={count}
@@ -390,7 +387,7 @@ export function PhotoGrid({
   const near = (top: number, height: number) =>
     viewport !== undefined &&
     top + height > viewport.top - viewport.height &&
-    top < viewport.top + viewport.height * 2 + 160;
+    top < viewport.top + viewport.height * 2 + VIEWPORT_STEP;
   function dayGroup(day: FlowDay, sectionTop: number) {
     const drawn = day.tiles.filter(
       (box) => box.index === tabStop || near(sectionTop + box.top, box.height),

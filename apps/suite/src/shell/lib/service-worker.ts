@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * The suite's offline service worker (02-suite-shell §10), served from `/service-worker`.
  *
@@ -253,10 +254,12 @@ export function installServiceWorker(
   async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
     const none = (status: number) =>
       new Response(null, { status, headers: { "cache-control": "no-store" } });
-    const asked = /^bytes=(\d{1,15})-/.exec(event.request.headers.get("range") ?? "");
+    const asked = /^bytes=(\d{1,15})-(\d{1,15})?$/i.exec(event.request.headers.get("range") ?? "");
     const page = asked && event.clientId ? await sw.clients.get(event.clientId) : undefined;
     if (!asked || !page) return none(404);
     const start = Number(asked[1]);
+    const end = asked[2] === undefined ? undefined : Number(asked[2]);
+    if (end !== undefined && end < start) return none(404);
     const { port1, port2 } = new MessageChannel();
     const given = await new Promise<unknown>((resolve) => {
       const late = setTimeout(() => resolve(null), 30_000);
@@ -264,13 +267,23 @@ export function installServiceWorker(
         clearTimeout(late);
         resolve(data);
       };
-      page.postMessage({ type: "media-part", id, start }, [port2]);
+      page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
+        port2,
+      ]);
     });
     port1.close();
-    const { body, size, type } = (given ?? {}) as Record<string, unknown>;
-    if (!(body instanceof ArrayBuffer) || !body.byteLength || typeof type !== "string")
+    const { body: bytes, size, type } = (given ?? {}) as Record<string, unknown>;
+    if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || typeof type !== "string")
       return none(504);
     if (!/^video\/[\w.+-]+$/.test(type)) return none(504);
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || bytes.byteLength > size - start)
+      return none(504);
+    // Safari checks the first two bytes before it will play. An already open page
+    // may still send a whole part while this newer worker is in control.
+    const body =
+      end !== undefined && end - start + 1 < bytes.byteLength
+        ? bytes.slice(0, end - start + 1)
+        : bytes;
     return new Response(body, {
       status: 206,
       headers: {
