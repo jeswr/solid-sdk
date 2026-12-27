@@ -724,8 +724,15 @@ export function publishRepository(
    * gives a retry the same name even after a lost reply. A failed snapshot leaves
    * the current draft in place. A change to menu position alone needs no snapshot.
    */
-  async function remember(site: StoredSite, page: StoredPage, previous: PageData, next: PageData) {
-    if (!options?.keepVersions) return;
+  async function remember(
+    site: StoredSite,
+    page: StoredPage,
+    previous: PageData,
+    next: PageData,
+    recovering = false,
+  ) {
+    // Unseen words have no other safe copy, even if ordinary history is off.
+    if (!recovering && !options?.keepVersions) return;
     const source = await serializePage(page.url, previous);
     if (
       source ===
@@ -747,6 +754,10 @@ export function publishRepository(
       const saved = await storage.create(folder, body, { name, contentType: "text/turtle" });
       if (saved.url !== url)
         throw new PublicationError("The version was saved at a different address.");
+      if (recovering)
+        onWarning(
+          `Publish kept other unpublished changes to “${page.data.title}” in Version history.`,
+        );
     } catch (error) {
       if (
         !(
@@ -785,7 +796,7 @@ export function publishRepository(
       if (page.data.status !== "published" || !edited.includes(url)) return page;
       try {
         const changes = await readChanges(url);
-        // Older edits are already published; only their clean-up was interrupted.
+        // Older edits may be a leftover. Preserve them before any later replacement.
         return changes && changes.data.modified > page.data.modified ? { ...page, changes } : page;
       } catch (error) {
         if (error instanceof StorageError && error.code === "unauthenticated")
@@ -913,8 +924,8 @@ export function publishRepository(
     let etag = page.changes?.etag;
     if (!etag && (await exists(url))) {
       // Left behind by an interrupted publish, or written by another tab or device.
-      const other = await readChanges(url);
-      if (!other || other.data.modified > page.data.modified) throw changedElsewhere();
+      const other = await seenChanges(site, page);
+      if (!other) throw changedElsewhere();
       etag = other.etag;
     }
     await remember(site, page, (page.changes ?? page).data, data);
@@ -938,8 +949,9 @@ export function publishRepository(
     return { url, etag: await writtenVersion(url, body, saved), data: valid };
   }
   /**
-   * The stored edits of a page, refusing when they are not the ones the caller has seen: they were
-   * written in another tab or on another device. Edits older than their page are already in it.
+   * Refuse a stale editor's changes. A draft or a clock difference can also hide
+   * edits saved between checking the page and taking it down. Neither the status
+   * nor a timestamp proves those words were adopted. Keep them privately first.
    */
   async function seenChanges(
     site: StoredSite,
@@ -950,13 +962,17 @@ export function publishRepository(
       page.data.status === "published" && stored && stored.data.modified > page.data.modified;
     if (stored?.etag !== page.changes?.etag && (page.changes || unpublished))
       throw changedElsewhere();
+    if (stored && !page.changes) {
+      const { deleted: _deleted, ...data } = page.data;
+      await remember(site, page, stored.data, { ...data, status: "draft" }, true);
+    }
     return stored;
   }
   /** Only the edits that were read: any written since are kept. */
   async function removeChanges(stored: Stored<PageData> | undefined) {
     if (stored) await storage.delete(stored.url, { ifMatch: stored.etag });
   }
-  /** After a page took them in. Edits older than their page are ignored, so failing is harmless. */
+  /** A lost reply leaves the edits for the next save to check against the page again. */
   const forgetChanges = (stored: Stored<PageData> | undefined) =>
     removeChanges(stored).catch(() => {});
   async function discardChanges(site: StoredSite, page: StoredPage): Promise<StoredPage> {
@@ -1572,7 +1588,9 @@ export function publishRepository(
       throw new PublicationError(
         "Some page sources couldn't be read, so Publish couldn't verify all public URLs for this page. Fix or remove the unreadable sources before unpublishing.",
       );
-    const edits = await seenChanges(site, page);
+    const seen = await seenChanges(site, page);
+    // Only edits that were part of the selected page belong to this deletion.
+    const edits = page.changes ? seen : undefined;
     if (site.data.publicUrl) {
       // The front page can only say that one page is leaving, so an earlier one goes first.
       const left = await leavingPage(site, listing, page);
@@ -1686,6 +1704,8 @@ export function publishRepository(
     pageScope(site, page);
     assertDeleted(page);
     await activeSite(site);
+    await requireCurrent(page);
+    await seenChanges(site, page);
     const { deleted: _deleted, ...data } = page.data;
     const taken = (await listPages(site)).items.flatMap((other) => [
       other.data.slug,

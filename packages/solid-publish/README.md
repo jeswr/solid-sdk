@@ -125,11 +125,15 @@ checks known picture addresses even when its storage omits them from the folder 
 
 `saveChanges(site, page, data)` keeps edits to a published page privately at
 `publish/<site>/changes/<id>.ttl`, as a draft of the same page model. `listPages` returns them
-as `page.changes`; readers see nothing until `publish`. `discardChanges` drops them. Changes
-older than their page were already published and are ignored. `unpublish` carries the newest
-writing on as the draft. `publish`, `unpublish`, `discardChanges` and `deletePage` refuse when the
-stored changes are not the ones in `page.changes`: another tab or device wrote them. Publishing a
-page exactly as it is (to finish an update) and re-ordering keep its changes.
+as `page.changes` when newer than the publication. Readers see nothing until `publish`.
+`discardChanges` drops the edits. `unpublish` carries the selected writing on as a draft.
+Operations on stale edits fail their version check. Publishing a page exactly as it is
+(to finish an update) and re-ordering keep its changes.
+
+An edit written during deletion or on a device with a slow clock can be absent from the
+draft. Restore keeps those words privately in Version history. Before replacing or clearing
+unseen edits, Publish also saves any distinct words there, even when ordinary history is
+off. If that copy fails, the operation stops with the original edits in place.
 
 ### Version history
 
