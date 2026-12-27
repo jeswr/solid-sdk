@@ -86,10 +86,7 @@ async function savePolicy(session: SharingSession, part: SplitComments, dataset:
 /** The SDK rejects ordinary group changes to folders with differing rights.
  * Preserve the checked commenter rows when a group gains or loses access.
  * The directory verifies the group before it grants any access. */
-export function commentGroupPart(
-  session: SharingSession,
-  resource: string,
-): GroupPart {
+export function commentGroupPart(session: SharingSession, resource: string): GroupPart {
   const read = async (signal?: AbortSignal) => {
     signal?.throwIfAborted();
     const transport: SharingSession = {

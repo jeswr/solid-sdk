@@ -435,9 +435,11 @@ describe("what Drive's menu does to a document", () => {
 
   it("offers to open Share on the new document without changing its access", async () => {
     const { session } = await story();
+    const send = vi.fn(session.fetch);
+    const account = { ...session, fetch: send };
     const review = vi.fn();
     toast.mockClear();
-    await placeNewDocument(session, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
+    await placeNewDocument(account, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
     await vi.waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         "2 other people can open Harbour Map",
@@ -448,6 +450,11 @@ describe("what Drive's menu does to a document", () => {
       ),
     );
     expect(review).not.toHaveBeenCalled();
+    const writes = send.mock.calls.filter(
+      ([, init]) => !["HEAD", "GET", "OPTIONS"].includes(init?.method ?? "GET"),
+    );
+    expect(writes).toHaveLength(1);
+    expect(String(writes[0]?.[0])).toMatch(/drive\/Harbour%20Map\/[^/]+\.shortcut\.ttl$/);
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {
