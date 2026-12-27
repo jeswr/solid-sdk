@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /**
  * Concord derives SHACL from OWL, so its shapes say what the ontology means: every datatype a
@@ -93,6 +94,7 @@ const KEPT = new Set([
   "minInclusive",
   "maxInclusive",
   "minLength",
+  "maxLength",
   "class",
   "node",
   "severity",

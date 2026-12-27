@@ -1,7 +1,7 @@
 {
   "name": "@jeswr/solid-mail",
   "version": "0.1.0",
-  "description": "Generated RDF mail model: live message, thread, folder and attachment wrappers with mailbox document helpers.",
+  "description": "Generated RDF mail model with live wrappers for messages, threads, folders, attachments and account settings.",
   "type": "module",
   "license": "MIT",
   "author": "Jesse Wright",
@@ -32,6 +32,10 @@
     "./attachment": {
       "types": "./dist/attachment.d.ts",
       "import": "./dist/attachment.js"
+    },
+    "./settings": {
+      "types": "./dist/settings.d.ts",
+      "import": "./dist/settings.js"
     },
     "./mailbox": {
       "types": "./dist/mailbox.d.ts",

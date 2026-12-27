@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
@@ -26,7 +27,7 @@ import { type CodegenConfig, isCompositeConfig } from "./config.js";
 import { alternatives } from "./either.js";
 import { readsXone, shapeInvariants } from "./invariants.js";
 import { orderedItemTargets } from "./ordered.js";
-import { Graph, RDF, SH } from "./rdf.js";
+import { Graph, RDF, SH, XSD } from "./rdf.js";
 import {
   implicitClassTargets,
   localName,
@@ -164,6 +165,27 @@ export function admit(
     ),
   );
   const nestedShapeIris = new Set<string>();
+  // Check each conjoined field. Another shape can supply its datatype or cardinality.
+  for (const shape of shapes.nodeShapes) {
+    for (const c of shape.properties) {
+      if (c.maxLength === undefined) continue;
+      if (
+        c.kind !== "literal" ||
+        c.datatype !== `${XSD}string` ||
+        c.maxCount !== 1 ||
+        (c.minCount ?? 0) > 0 ||
+        c.hasValue !== undefined
+      )
+        add(
+          "unsupported-constraint",
+          "error",
+          c.shapeIri,
+          "maxLength requires an optional xsd:string singleton",
+        );
+      if ((c.minLength ?? 0) > c.maxLength)
+        add("unsupported-constraint", "error", c.shapeIri, "minLength exceeds maxLength");
+    }
+  }
   // The sh:node / sh:class exemption below is decided per property-shape subject,
   // but a named property shape can be referenced by several NodeShapes. Exempt it
   // only when EVERY referencing constraint is ordered with the same descriptor;
@@ -236,6 +258,7 @@ export function admit(
     "minInclusive",
     "maxInclusive",
     "minLength",
+    "maxLength",
     "pattern",
     "class",
     "node",
@@ -292,7 +315,8 @@ export function admit(
       }
       if (["not", "and", "or"].includes(component) && !shapeByIri.has(subject.value))
         unsupported("logical constraints require a projected NodeShape");
-      if (component === "hasValue" && !c) unsupported("hasValue requires a projected property");
+      if ((component === "hasValue" || component === "maxLength") && !c)
+        unsupported(`${component} requires a projected property`);
       const isAliasedTarget =
         component === "targetClass" &&
         (shapeByIri.get(subject.value)?.aliasTypeIris?.length ?? 0) > 0;
@@ -339,9 +363,15 @@ export function admit(
         unsupported("numeric bounds require a numeric projection");
       if (
         isNested &&
-        ["hasValue", "pattern", "in", "minLength", "minInclusive", "maxInclusive"].includes(
-          component,
-        )
+        [
+          "hasValue",
+          "pattern",
+          "in",
+          "minLength",
+          "maxLength",
+          "minInclusive",
+          "maxInclusive",
+        ].includes(component)
       )
         unsupported("nested links cannot carry scalar guards");
       if (component === "node") {
