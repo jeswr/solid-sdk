@@ -150,7 +150,8 @@ export function createFetchPodWriter(
         }),
       );
       const response = await send(url, { method: "DELETE", redirect: "error", headers });
-      if (![200, 204, 404, 410].includes(response.status))
+      // Community Solid Server answers 205 to a delete it has completed.
+      if (![200, 204, 205, 404, 410].includes(response.status))
         throw new ResourceWriteError(url, response.status);
     },
     registerType: (registrations, guard) =>

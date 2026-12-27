@@ -50,6 +50,12 @@ describe("fetch-backed PodWriter", () => {
     expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["HEAD"]);
   });
 
+  // Removing sample data used to fail on Community Solid Server, which answers 205.
+  it.each([200, 204, 205, 404, 410])("takes %s as a completed deletion", async (status) => {
+    const port = writer(async () => new Response(null, { status }));
+    await expect(port.remove?.(doc.slug, { ifMatch: '"v1"' })).resolves.toBeUndefined();
+  });
+
   it("does not report a pending deletion as completed", async () => {
     const port = writer(async () => new Response(null, { status: 202 }));
     await expect(port.remove?.(doc.slug, { ifMatch: '"v1"' })).rejects.toMatchObject({
