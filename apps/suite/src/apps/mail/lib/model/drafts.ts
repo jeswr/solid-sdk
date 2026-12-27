@@ -269,7 +269,8 @@ async function loadDraft(store: MailStore, root: string, iri: string, etag?: str
   // Only messages still filed under Drafts are editable; a sent or imported mail never is.
   if (!message.folderIris.has(draftsFolder(root))) throw new MailError("not-found", 404);
   // The caller's validator covers the version the person was editing, not just this read.
-  if (etag !== undefined && !isStrongEtag(loaded.etag)) throw new MailError("no-validator", 0);
+  if (etag !== undefined && !isStrongEtag(loaded.etag))
+    throw new MailError(loaded.spare ? "http" : "no-validator", 0);
   if (etag !== undefined && !unchanged(store, loaded, etag)) throw new MailError("conflict", 412);
   return { loaded, message };
 }

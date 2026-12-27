@@ -237,3 +237,25 @@ it("keeps a bare message on its own, and none without a date", async () => {
     documentOf(bare),
   ]);
 });
+
+it("keeps a saved draft usable when the connection drops during an autosave", async () => {
+  // The copy on the device has no version, which used to read as a draft that can't be saved again.
+  const pod = createDemoPod({ root });
+  let down = false;
+  const client = new MailClient((input, init) => (down ? lost : pod.fetch)(input, init), root);
+  const draft = { to: ["noel@example.org"], cc: [], bcc: [], subject: "Plans", text: "One" };
+  const saved = await client.saveDraft("personal", draft);
+  const url = documentOf(saved.iri);
+  const text = await (await pod.fetch(url)).text();
+  client.store.standIn({
+    offline: () => down,
+    document: (at) => (down && at === url ? text : undefined),
+    children: () => undefined,
+  });
+  down = true;
+  const change = { ...draft, text: "One and two" };
+  await expect(client.saveDraft("personal", change, saved)).rejects.toMatchObject({ code: "http" });
+  down = false;
+  await client.saveDraft("personal", change, saved);
+  expect(await (await pod.fetch(url)).text()).toContain("One and two");
+});

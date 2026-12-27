@@ -38,6 +38,8 @@ export interface LoadedMail {
   url: string;
   etag: string | null;
   exists: boolean;
+  /** This device's copy, because the pod gave no answer. It has no version to save over. */
+  spare?: true;
   /** The same folder under its older name, whose mail `mailbox` already includes. */
   older?: { url: string; etag: string };
 }
@@ -261,7 +263,13 @@ export class MailStore {
       if (!unanswered(e)) throw failure((e as RdfFetchError).status as number);
       const spare = this.spare?.document(url);
       if (spare === undefined) throw e;
-      return { mailbox: await parseMailbox(spare, url), url, etag: null, exists: true };
+      return {
+        mailbox: await parseMailbox(spare, url),
+        url,
+        etag: null,
+        exists: true,
+        spare: true,
+      };
     }
   }
   async write(
