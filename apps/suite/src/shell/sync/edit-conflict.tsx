@@ -126,7 +126,14 @@ function Compare({
         ) : !versions ? (
           <p role="status">Reading both versions…</p>
         ) : null}
-        {online && versions?.missing && !error ? (
+        {online && versions?.move && !error ? (
+          <Button
+            disabled={saving || (!checked && !versions.missing)}
+            onClick={() => void choose("theirs")}
+          >
+            {versions.missing ? "Dismiss" : "Keep original"}
+          </Button>
+        ) : online && versions?.missing && !error ? (
           <div className="suite-conflict-actions">
             {versions.canCopy && (
               <Button disabled={saving} onClick={() => void choose("both")}>

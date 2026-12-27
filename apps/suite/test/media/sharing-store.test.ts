@@ -781,3 +781,39 @@ it("doesn't widen, update or claim a copy is private when its file has an indepe
   await store.end(list.url);
   expect(await seen(folder)).toBe(404);
 });
+
+it("an older dialog cannot end a share opened again before the audience check finished", async () => {
+  const { store, list, files, audience, records } = await slow();
+  await store.prepare(list, records);
+  let answer!: () => void;
+  audience.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve(undefined);
+      }),
+  );
+  const old = store.settle(list.url);
+  await store.prepare(list, records);
+  answer();
+  await old;
+  expect(files.end).not.toHaveBeenCalled();
+  expect(await store.settle(list.url)).toBe("Shared with 1 person");
+});
+
+it("an opening dialog cannot bring back a sharing that ended before preparation finished", async () => {
+  const { store, files, folder, list, records } = await slow();
+  await store.follow([list], records);
+  let answer!: () => void;
+  files.prepare.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve(folder);
+      }),
+  );
+  const old = store.prepare(list, records);
+  await vi.waitFor(() => expect(files.prepare).toHaveBeenCalled());
+  await store.end(list.url);
+  answer();
+  await expect(old).rejects.toThrow();
+  expect(store.getSnapshot()).toEqual({});
+});

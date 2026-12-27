@@ -39,8 +39,13 @@ interface Pending {
   change: QueueChange;
   /** null means there was no queue. Undefined means it hasn't been read yet. */
   base: string | null | undefined;
+  baseEtag?: string | undefined;
   /** A previous save may have reached the pod while this device was offline. */
-  sending?: string | undefined;
+  sending?: QueueChange | undefined;
+}
+/** The pod and the device both return the supported fields in a fixed order. */
+function sameChange(a?: QueueChange | null, b?: QueueChange | null) {
+  return a?.id === b?.id && JSON.stringify(a?.queue) === JSON.stringify(b?.queue);
 }
 const PROGRESS_INTERVAL = 15_000;
 const RETRY_INTERVAL = 60_000;
@@ -58,20 +63,33 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
   const report = (status: ResumeStatus) => {
     const choice = status === "changed" || status === "missing";
     if (
-      (notice.status === status && (!choice || notice.other?.id === observed?.change.id)) ||
+      (notice.status === status && (!choice || sameChange(notice.other, observed?.change))) ||
       lifetime.signal.aborted
     )
       return;
     notice = choice ? { status, other: observed?.change ?? null } : { status };
     for (const listener of listeners) listener();
   };
-  const local = onDevice((storage) => {
-    const record = JSON.parse(storage.getItem(key) ?? "null");
-    const change = queueChange(record, owner);
-    const base = record.base === null || typeof record.base === "string" ? record.base : undefined;
-    const sending = typeof record.sending === "string" ? record.sending : undefined;
-    return { change, base, sending, pending: record.pending === true };
-  });
+  const readLocal = (storage: Storage) => {
+    try {
+      const record = JSON.parse(storage.getItem(key) ?? "null");
+      const change = queueChange(record, owner);
+      const base =
+        record.base === null || typeof record.base === "string" ? record.base : undefined;
+      const baseEtag = typeof record.baseEtag === "string" ? record.baseEtag : undefined;
+      const sending =
+        record.sending === change.id
+          ? change
+          : record.sent
+            ? queueChange(record.sent, owner)
+            : undefined;
+      return { change, base, baseEtag, sending, pending: record.pending === true };
+    } catch {
+      return undefined;
+    }
+  };
+  const local = onDevice(readLocal);
+  let cached = local?.change;
   let current = local?.change;
   let pending: Pending | undefined = local?.pending ? local : undefined;
   let observed: QueueVersion | null | undefined;
@@ -95,15 +113,30 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
   };
   const cache = () => {
     onDevice((storage) => {
+      // A late read or acknowledgement in this tab cannot replace another
+      // tab's only copy of a newer unsent edit (including a clear).
+      const other = readLocal(storage);
+      if (other?.pending && !sameChange(other.change, cached) && !sameChange(other.change, current))
+        return;
       if (!current) storage.removeItem(key);
       else
         storage.setItem(
           key,
           JSON.stringify({
             ...current,
-            ...(pending ? { pending: true, base: pending.base, sending: pending.sending } : {}),
+            ...(pending
+              ? {
+                  pending: true,
+                  base: pending.base,
+                  baseEtag: pending.baseEtag,
+                  sending: pending.sending?.id,
+                  // Keep proof of an earlier, ambiguous send across a reload.
+                  sent: pending.sending !== current ? pending.sending : undefined,
+                }
+              : {}),
           }),
         );
+      cached = current;
     });
   };
   const copy = (queue: SavedQueue | null): QueueChange => ({
@@ -119,6 +152,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
     else {
       // Another edit arrived during the write. It follows this version.
       latest.base = change.id;
+      latest.baseEtag = observed?.etag;
       latest.sending = undefined;
     }
     cache();
@@ -128,11 +162,14 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
     observed = remote;
     const change = remote?.change;
     if (!chosen && pending) {
-      if (change && (pending.change.id === change.id || pending.sending === change.id)) {
+      if (change && (sameChange(pending.change, change) || sameChange(pending.sending, change))) {
         acknowledge(change, pending);
         return;
       }
-      if ((pending.base ?? null) === (change?.id ?? null)) {
+      if (
+        (pending.base ?? null) === (change?.id ?? null) &&
+        (pending.baseEtag === undefined || pending.baseEtag === remote?.etag)
+      ) {
         conflict = false;
         return;
       }
@@ -147,9 +184,9 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       report("empty");
       return;
     }
-    if (chosen || !received || change?.id !== current?.id || notice.status === "missing") {
+    if (chosen || !received || !sameChange(change, current) || notice.status === "missing") {
       const result = install?.(change?.queue ?? null, chosen);
-      if (result !== "ready" && !(result === "busy" && change?.id === current?.id)) {
+      if (result !== "ready" && !(result === "busy" && sameChange(change, current))) {
         conflict = true;
         report(result === "missing" ? "missing" : "changed");
         return;
@@ -182,7 +219,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
         }
         if (!pending || conflict) continue;
         const sending = pending.change;
-        pending.sending = sending.id;
+        pending.sending = sending;
         cache();
         report("saving");
         const result = await pod.write(sending, observed?.etag ?? null, signal);
@@ -192,7 +229,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       }
     } catch (failure) {
       if (!live()) return;
-      // After an ambiguous write, compare IDs before ever trying it again.
+      // After an ambiguous write, compare changes before ever trying it again.
       let error = failure;
       observed = undefined;
       if (error instanceof QueueChanged) {
@@ -226,7 +263,10 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       if (requested) void run();
     }
   };
+  let trailing: ReturnType<typeof setTimeout> | undefined;
   const request = () => {
+    clearTimeout(trailing);
+    trailing = undefined;
     requested = true;
     void run();
   };
@@ -243,7 +283,12 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
           ? current?.id
           : (observed?.change.id ?? null);
       current = copy(queue);
-      pending = { change: current, base, sending: pending?.sending };
+      pending = {
+        change: current,
+        base,
+        baseEtag: pending ? pending.baseEtag : conflict ? undefined : observed?.etag,
+        sending: pending?.sending,
+      };
       cache();
     }
     if (!pending || conflict) return;
@@ -254,11 +299,23 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       status === "invalid" ||
       status === "denied" ||
       status === "full";
-    if (progressOnly && Date.now() - lastTry < (failed ? RETRY_INTERVAL : PROGRESS_INTERVAL))
+    const since = Date.now() - lastTry;
+    if (progressOnly && since < (failed ? RETRY_INTERVAL : PROGRESS_INTERVAL)) {
+      // A final tick can be the last event we receive. Keep the interval,
+      // but don't describe that unsent position as already saved.
+      if (!failed && !trailing) {
+        trailing = setTimeout(() => {
+          trailing = undefined;
+          if (pending && !conflict && live()) request();
+        }, PROGRESS_INTERVAL - Math.max(0, since));
+        report("saving");
+      }
       return;
+    }
     request();
   };
   const dispose = () => {
+    clearTimeout(trailing);
     lifetime.abort();
     unsubscribe?.();
     window.removeEventListener("online", refresh);
@@ -298,7 +355,7 @@ export function syncQueue(session: () => PodSession, pod: PodQueue = podQueue(se
       if (!live() || !conflict || observed === undefined || choice !== notice) return;
       conflict = false;
       current = copy(current ? current.queue : (device.load() ?? null));
-      pending = { change: current, base: observed?.change.id ?? null };
+      pending = { change: current, base: observed?.change.id ?? null, baseEtag: observed?.etag };
       cache();
       request();
     },

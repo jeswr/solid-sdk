@@ -324,7 +324,10 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     return promise;
   };
   /** This account's drafts of notes outside this storage, those of tabs that closed included. */
-  const outside = (here: (url: string) => boolean, onLive?: () => void): PendingDraft[] => {
+  const outside = (
+    here: (url: string) => boolean,
+    onLive?: (url: string) => void,
+  ): PendingDraft[] => {
     const found = new Map<string, { entry: PendingDraft; updatedAt: number }>();
     try {
       for (const storageKey of storageKeys()) {
@@ -332,12 +335,13 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
         try {
           const record = envelope.parse(JSON.parse(storage.getItem(storageKey) as string));
           const { url } = record.snapshot.note;
-          if (here(url) || (found.get(url)?.updatedAt ?? -1) >= record.updatedAt) continue;
+          if (here(url)) continue;
           if (record.tabId !== tabId && heartbeatLive(storage, record.tabId, now())) {
-            onLive?.();
+            onLive?.(url);
             continue;
           }
-          found.set(url, { entry: record.snapshot, updatedAt: record.updatedAt });
+          if ((found.get(url)?.updatedAt ?? -1) < record.updatedAt)
+            found.set(url, { entry: record.snapshot, updatedAt: record.updatedAt });
         } catch {
           // Damaged records are left alone.
         }

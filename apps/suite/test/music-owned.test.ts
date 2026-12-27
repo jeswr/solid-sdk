@@ -1263,3 +1263,48 @@ it("keeps the words in the song's own tags, and adds the song without them when 
   expect(await add("[00:01.00]La la")).toBe("[00:01.00]La la");
   expect(await add("La ".repeat(LYRICS_LIMITS.maxCodeUnits))).toBeUndefined();
 });
+
+it("stops reading a conflicting binary as soon as it exceeds the upload size", async () => {
+  const cancel = vi.fn(async () => {
+    throw new Error("connection closed");
+  });
+  let pulls = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++pulls > 5) controller.close();
+      else controller.enqueue(new Uint8Array(10));
+    },
+    cancel,
+  });
+  const conflict: typeof fetch = async (_input, init) =>
+    init?.method === "PUT" ? new Response(null, { status: 412 }) : new Response(stream);
+  await expect(
+    createMusicBinary(conflict, root, `${base}files/large.mp3`, new Blob(["a"]), "audio/mpeg"),
+  ).rejects.toMatchObject({ status: 412 });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(pulls).toBeLessThan(5);
+});
+
+it("confirms a complete retry across chunk boundaries and rejects short or missing bodies", async () => {
+  for (const contents of [null, ["ab"], ["ab", "cd"], ["ab", "ef"]]) {
+    const stream =
+      contents &&
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const text of contents) controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      });
+    const conflict: typeof fetch = async (_input, init) =>
+      init?.method === "PUT" ? new Response(null, { status: 412 }) : new Response(stream);
+    const attempt = createMusicBinary(
+      conflict,
+      root,
+      `${base}files/part.mp3`,
+      new Blob(["abcd"]),
+      "audio/mpeg",
+    );
+    if (contents?.join("") === "abcd") await expect(attempt).resolves.toBe(false);
+    else await expect(attempt).rejects.toMatchObject({ status: 412 });
+  }
+});

@@ -49,6 +49,7 @@ export function folderDigest(storage: StorageClient, folder: string): string {
 }
 
 export function binding(storage: StorageClient, digest: string) {
+  if (!/^[0-9a-f]{32}$/.test(digest)) throw invalid();
   const root = sharedRoot(storage);
   const url = `${root}${digest}.txt`;
   const read = async () => {
@@ -77,8 +78,13 @@ export function binding(storage: StorageClient, digest: string) {
     select: (folder: string, etag: string | undefined) => write(folder.slice(root.length), etag),
     async retire(folder: string) {
       const current = await read();
-      if (current?.folder === folder && !current.retired)
+      if (current?.folder === folder && !current.retired) {
         await write(`!${folder.slice(root.length)}`, current.etag);
+        // A pod may have only accepted the request. A still-active pointer
+        // needs the independent ending marker before other devices can trust it.
+        const after = await read();
+        if (after?.folder === folder && !after.retired) throw invalid();
+      }
     },
   };
 }
@@ -87,9 +93,12 @@ export function binding(storage: StorageClient, digest: string) {
 export async function assertSelected(storage: StorageClient, folder: string, list?: string) {
   const digest = folderDigest(storage, folder);
   if (list !== undefined && (await ownDigest(storage, list)) !== digest) throw invalid();
-  const members: string[] = [];
-  for await (const { url } of storage.listAll(folder, { revalidate: true })) members.push(url);
-  if (members.length !== 1 || members[0] !== descriptionOf(folder)) throw invalid();
+  let found = false;
+  for await (const { url } of storage.listAll(folder, { revalidate: true })) {
+    if (found || url !== descriptionOf(folder)) throw invalid();
+    found = true;
+  }
+  if (!found) throw invalid();
   const current = await binding(storage, digest).read();
   if (current?.folder !== folder || current.retired) throw new InactiveFolder();
 }

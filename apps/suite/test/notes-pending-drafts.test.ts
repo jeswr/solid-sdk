@@ -315,3 +315,15 @@ it("keeps theirs in the history where the two texts can't be compared, or mine w
   vi.unstubAllGlobals();
   expect(inBrowser.get(note.url)?.draft).toEqual(restore);
 });
+
+it("only releases an adopted draft once when loading the pod version", () => {
+  const saved = vi.fn();
+  const pending = createPendingDrafts({
+    initial: [{ note, draft, status: "conflict" }],
+    persist: vi.fn(),
+    saved,
+  });
+  pending.resolve({ ...note, etag: '"new"' }, false);
+  pending.discard(note.url);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(note.url);
+});

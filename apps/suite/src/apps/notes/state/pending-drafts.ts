@@ -179,7 +179,11 @@ export function createPendingDrafts(seams: {
           draft: merged ? { ...draft, ...merged } : whole,
           status: "saving",
         });
-      } else entries.delete(latest.url);
+      } else {
+        entries.delete(latest.url);
+        // Load latest also settles the exact snapshots adopted from a closed tab.
+        seams.saved?.(latest.url);
+      }
       changed(latest.url, latest);
     },
     /** Drop one draft, because the person discarded it or saved it elsewhere. */

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 /** Someone else's list, to look at and to take titles from. */
@@ -75,15 +76,20 @@ function useList(session: PodSession | undefined, folder: string, allowed: boole
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks again
   useEffect(() => {
     if (!allowed) return;
-    let live = true;
+    let latest = 0;
     const look = async (first: boolean) => {
+      const request = ++latest;
       const next = await readSharedList(fetch, folder).then(
         (list) => (list ? { list } : { error: new WrongItem() }),
         (error: unknown) => ({ error }),
       );
       // A connection that comes and goes doesn't take the list off the page.
-      const passing = "error" in next && !(next.error instanceof Error && "status" in next.error);
-      if (live && (first || !passing)) setRead(next);
+      const passing =
+        "error" in next &&
+        !(next.error instanceof WrongItem) &&
+        !(next.error instanceof Error && "status" in next.error);
+      if (request === latest)
+        setRead((current) => (!first && passing && current.list ? current : next));
     };
     setRead((now) => (now.list ? now : {}));
     void look(true);
@@ -93,7 +99,7 @@ function useList(session: PodSession | undefined, folder: string, allowed: boole
     window.addEventListener("focus", again);
     window.addEventListener("online", again);
     return () => {
-      live = false;
+      latest++;
       window.removeEventListener("focus", again);
       window.removeEventListener("online", again);
     };

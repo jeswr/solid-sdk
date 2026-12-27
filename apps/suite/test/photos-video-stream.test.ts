@@ -50,11 +50,14 @@ async function ask(
   } = {},
 ) {
   const { port1, port2 } = new MessageChannel();
-  const answer = new Promise<{ body: ArrayBuffer; size: number; type: string } | null>(
-    (resolve) => {
-      port1.onmessage = ({ data }) => resolve(data);
-    },
-  );
+  const answer = new Promise<{
+    body: ArrayBuffer;
+    size: number;
+    type: string;
+    start: number;
+  } | null>((resolve) => {
+    port1.onmessage = ({ data }) => resolve(data);
+  });
   worker.dispatchEvent(
     Object.assign(new Event("message"), {
       data: { type: MEDIA_PART, id, start, end },
@@ -126,7 +129,7 @@ it("answers Safari's probe, overlapping ranges and a single last byte exactly an
     const reply = await ask(idOf(stream), start, { end });
     const want = all.slice(start, Math.min(end + 1, start + PART_BYTES));
     // No pod address, validator, authentication headers or other fields reach the worker.
-    expect(reply).toStrictEqual({ body: want.buffer, size: long, type: "video/mp4" });
+    expect(reply).toStrictEqual({ body: want.buffer, size: long, type: "video/mp4", start });
   };
   await range(0, 1);
   expect(stream.broken()).toBe(true); // A probe alone isn't playback.
@@ -376,6 +379,36 @@ it("gives a short video whole, from one request where the server allows that", a
   expect(await openVideo(strict.read, CLIP, new AbortController().signal)).toBeUndefined();
 });
 
+it.each([
+  401, 403, 404, 410,
+])("returns an audio %i without retrying the range or the file", async (status) => {
+  const denied = new Response(null, { status });
+  const read = vi.fn(async () => denied);
+  expect(await openVideo(read, CLIP, new AbortController().signal, "audio")).toBe(denied);
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("clips a recording's final byte on a server that refuses a one-byte range", async () => {
+  const size = PART_BYTES + 1;
+  const { read } = await pod(size, "audio/wav");
+  const stream = (await openVideo(
+    read,
+    CLIP,
+    new AbortController().signal,
+    "audio",
+  )) as VideoStream;
+  expect(await ask(idOf(stream), PART_BYTES, { end: PART_BYTES })).toStrictEqual({
+    body: bytes(size).slice(-1).buffer,
+    start: PART_BYTES,
+    size,
+    type: "audio/wav",
+  });
+  expect(read.mock.calls.map(([, init]) => new Headers(init?.headers).get("range"))).toEqual([
+    `bytes=0-${PART_BYTES - 1}`,
+    `bytes=${PART_BYTES - 1}-`,
+  ]);
+});
+
 it("keeps the answer of a server that sends the whole file", async () => {
   const response = new Response("whole", { headers: { "content-type": "video/mp4" } });
   expect(await openVideo(async () => response, CLIP, new AbortController().signal)).toBe(response);
@@ -417,6 +450,11 @@ it("leaves an answer that isn't exactly the part of a video to the plain way", a
       new AbortController().signal,
     );
   expect(await open(good)).toMatchObject({ size: 9_999_999 });
+  expect(
+    await open({ ...good, "content-encoding": "Identity", "content-length": "4" }),
+  ).toMatchObject({
+    size: 9_999_999,
+  });
   for (const wrong of [
     { "content-range": "bytes 4-7/9999999" },
     { "content-range": "bytes 0-3/*" },
@@ -426,6 +464,10 @@ it("leaves an answer that isn't exactly the part of a video to the plain way", a
     { "content-range": "bytes 0-2/9999999" },
     { "content-range": `bytes 0-${PART_BYTES}/9999999` },
     { "content-range": "" },
+    { "content-length": "3" },
+    { "content-length": "4, 4" },
+    { "content-encoding": "gzip" },
+    { "content-encoding": "identity, br" },
     { "content-type": "text/html" },
     { "content-type": "video/mp4, text/html" },
     { "content-type": "" },
@@ -450,4 +492,66 @@ it("stops waiting for a range that ignores cancellation and leaves the whole fil
   expect(await opened).toBeUndefined();
   expect(never.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   expect(close.signal.aborted).toBe(false);
+});
+
+it("cancels a part that streams past its declared end", async () => {
+  const cancel = vi.fn();
+  let count = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++count > 6) controller.close();
+      else controller.enqueue(bytes(8));
+    },
+    cancel,
+  });
+  const headers = { "content-type": "audio/wav", "content-range": "bytes 0-3/100", etag: '"a"' };
+  const video = await openVideo(
+    async () => new Response(body, { status: 206, headers }),
+    CLIP,
+    new AbortController().signal,
+    "audio",
+  );
+  expect(video).toBeUndefined();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(count).toBeLessThan(6);
+});
+
+it("refuses impossible lengths and ambiguous validators on recordings", async () => {
+  const good = { "content-type": "audio/wav", "content-range": "bytes 0-3/100", etag: '"a"' };
+  for (const bad of [
+    { "content-range": "bytes 0-3/3" },
+    { "content-range": "bytes 0-3/9007199254740992" },
+    { "content-range": "bytes 0-9007199254740992/100" },
+    { "content-type": "video/mp4" },
+    { etag: '"one", "two"' },
+    { etag: '"incomplete' },
+  ]) {
+    const read = async () => new Response("four", { status: 206, headers: { ...good, ...bad } });
+    expect(await openVideo(read, CLIP, new AbortController().signal, "audio")).toBeUndefined();
+  }
+});
+
+it("does not change the encoding between parts", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const next = read.getMockImplementation() as typeof fetch;
+  read.mockImplementationOnce(async (input, init) => {
+    const answer = await next(input, init);
+    answer.headers.set("content-type", "video/webm");
+    return answer;
+  });
+  expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
+});
+
+it("never mixes a decoded part with byte offsets from a compressed response", async () => {
+  const { read } = await pod(long);
+  const stream = await streamed(read);
+  const next = read.getMockImplementation() as typeof fetch;
+  read.mockImplementationOnce(async (input, init) => {
+    const answer = await next(input, init);
+    answer.headers.set("content-encoding", "br");
+    return answer;
+  });
+  expect(await ask(idOf(stream), PART_BYTES)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
 });

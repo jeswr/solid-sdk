@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -1098,4 +1099,76 @@ it("leaves changes to notes in another storage untouched", async () => {
   ).toEqual({ applied: 0, failed: 0, skipped: [], stopped: false });
   expect(read).not.toHaveBeenCalled();
   expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
+});
+
+it("never continues a lost label save on a replacement note or altered revision", async () => {
+  const before = { instanceId: "this-note", revisions: [revision("r1", "First")] };
+  for (const change of [{ instanceId: "new-note" }, { revisions: [revision("r1", "Other")] }]) {
+    await lostLabelChange(before);
+    const replacement = note({ ...before, ...change, labels: ["Work", "Trip"], etag: '"v2"' });
+    const apply = vi.fn();
+    expect((await drain(async () => replacement, apply)).skipped).toEqual([
+      { title: "One", reason: "changed" },
+    ]);
+    expect(apply).not.toHaveBeenCalled();
+  }
+});
+
+it("resumes a lost label save on a note with a repeating reminder", async () => {
+  const reminder = {
+    reminder: "2026-12-20T09:00:00Z",
+    reminderId: "abc",
+    repeat: "weekly" as const,
+  };
+  await lostLabelChange(reminder);
+  const landed = note({ ...reminder, labels: ["Work", "Trip"], etag: '"v2"' });
+  const apply = vi.fn(async () => note({ etag: '"v3"' }));
+  expect(await drain(async () => landed, apply)).toMatchObject({ applied: 1, skipped: [] });
+  expect(apply).toHaveBeenCalledExactlyOnceWith(landed, { type: "archive" });
+});
+
+it.each([
+  "discard",
+  "outside",
+  "gone",
+  "quota",
+  "unversioned",
+])("never authorizes deleting the original if the copy cannot be confirmed (%s)", async (failure) => {
+  const entry = queue({ type: "archive" });
+  const target = note({
+    url: "https://pod.example/notes/archive/one-2.ttl",
+    location: "archived",
+    etag: '"moved"',
+  });
+  const remove = vi.fn();
+  const put = vi.fn();
+  const read = vi.fn(async (url: string) =>
+    url === URL1 ? note() : failure === "gone" ? undefined : { ...target, etag: null },
+  );
+  const result = await drainNoteChanges({
+    storage: localStorage,
+    webId: WEBID,
+    here: (url) => url === URL1 || failure !== "outside",
+    read,
+    apply: vi.fn(),
+    unreachable,
+    move: async (_note, _change, progress) => {
+      if (failure === "discard") removeNoteChange(localStorage, entry);
+      if (failure === "quota")
+        vi.spyOn(proto(), "setItem").mockImplementationOnce(() => {
+          throw new Error("full");
+        });
+      progress.prepare(target);
+      put();
+      const verified = await progress.verify();
+      remove();
+      return verified;
+    },
+  });
+  expect(remove).not.toHaveBeenCalled();
+  expect(result.applied).toBe(0);
+  if (failure === "discard" || failure === "quota") expect(put).not.toHaveBeenCalled();
+  if (failure === "outside") expect(read).not.toHaveBeenCalledWith(target.url);
+  if (failure === "discard") expect(listNoteChanges(localStorage, WEBID)).toHaveLength(0);
+  else expect(listNoteChanges(localStorage, WEBID)[0]?.error).toBeDefined();
 });

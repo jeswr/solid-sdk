@@ -114,7 +114,10 @@ const savedSchema = z.object({
   /** When its folder says it last changed: while that stays the same, the copy is current. */
   modified: z.number().optional(),
 });
+const movedTo = z.object({ url: z.url(), body: z.string() });
+type MoveScope = { pending: string[]; destination?: z.infer<typeof movedTo> };
 const intentSchema = z.object({
+  destination: movedTo.optional(),
   url: z.url(),
   before: z.string().nullable(),
   after: z.string().nullable(),
@@ -252,11 +255,11 @@ export class TasksOffline {
   // The scope belongs to the requests, not to the time: an unrelated edit made while a move runs
   // neither waits for the move nor fails with it (sst-s5i9 F10).
   readonly ordered = (): { fetch: typeof globalThis.fetch; start: () => void } => {
-    let scope: string[] = [];
+    let scope: MoveScope = { pending: [] };
     return {
       fetch: (input, init) => this.send(input, init, scope),
       start: () => {
-        scope = [];
+        scope = { pending: [] };
       },
     };
   };
@@ -713,12 +716,15 @@ export class TasksOffline {
   private async send(
     input: Parameters<typeof fetch>[0],
     init: Parameters<typeof fetch>[1],
-    scope?: string[],
+    scope?: MoveScope,
   ): Promise<Response> {
     if (this.cleared) throw new Error("The Tasks account is no longer active");
     const url = String(input);
     const method = init?.method ?? "GET";
-    if (this.restoring) await this.restoring;
+    if (this.restoring) {
+      await this.restoring;
+      if (this.cleared) throw new Error("The Tasks account is no longer active");
+    }
     const outbox = this.options.outbox();
     if (method === "GET" && this.options.edits && outbox) {
       await this.restoreWaiting(outbox, url);
@@ -804,7 +810,7 @@ export class TasksOffline {
     if (this.options.edits && !this.online() && method !== "HEAD" && method !== "OPTIONS") {
       if (!outbox)
         throw new OfflineRefusal("This device can't keep this edit. Reconnect to save it.");
-      if (method !== "PUT" && !(method === "DELETE" && scope?.length))
+      if (method !== "PUT" && !(method === "DELETE" && scope?.pending.length))
         throw new OfflineRefusal(
           method === "DELETE" ? DELETE_ONLINE : "Reconnect to make this change",
         );
@@ -818,7 +824,7 @@ export class TasksOffline {
     // entry that would fail permanently (sst-l9od, int10 591-F8).
     if (!localDocument(this.options.storageUrl, url)) {
       // A move whose earlier step queued must not run this step ahead of it.
-      if (this.options.online() && !scope?.length)
+      if (this.options.online() && !scope?.pending.length)
         return this.passThrough(input, init, url, method);
       throw new OfflineRefusal("Reconnect to edit a project shared from another pod");
     }
@@ -834,17 +840,29 @@ export class TasksOffline {
     }
     const headers = new Headers(init?.headers);
     const creating = headers.get("If-None-Match") === "*";
+    if (scope && creating && task?.isTask && after) scope.destination ??= { url, body: after };
     const openInbox =
       this.deviceInbox &&
       creating &&
       isDirectChild(url, new URL("tasks/projects/inbox/", this.options.storageUrl).href);
+    const local = headers.get("If-Match");
+    const remote = local === null ? null : this.baseEtag(url, local);
+    // Replay may have merged somebody else's changes into the pod document. In
+    // that case this device's older document has no matching pod validator. Pass
+    // its next edit through field-by-field replay too, even on a live connection.
+    const needsMerge =
+      this.options.edits && local?.startsWith('"tasks-offline-') && remote === local;
     // Once a write in this scope is queued, later writes in it queue behind it.
-    if (!openInbox && this.options.online() && !this.waiting(url) && !scope?.length) {
+    if (
+      !openInbox &&
+      !needsMerge &&
+      this.options.online() &&
+      !this.waiting(url) &&
+      !scope?.pending.length
+    ) {
       try {
         // A view may still hold the synthetic validator of a change that has since replayed;
         // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
-        const local = headers.get("If-Match");
-        const remote = local === null ? null : this.baseEtag(url, local);
         const sent = new Headers(headers);
         if (remote !== null && remote !== local) sent.set("If-Match", remote);
         const response = await this.options.fetch(input, { ...init, headers: sent });
@@ -855,14 +873,11 @@ export class TasksOffline {
       }
     }
     // A delete that loses the network during its Undo window must fail back to the list.
-    if (this.options.edits && method === "DELETE" && !scope?.length)
+    if (this.options.edits && method === "DELETE" && !scope?.pending.length)
       throw new OfflineRefusal(DELETE_ONLINE);
     if (this.options.edits && !url.endsWith(".ttl"))
       throw new OfflineRefusal("Reconnect to make this change");
-    const base =
-      cached?.etag === headers.get("If-Match")
-        ? cached
-        : this.versions.get(`${url}\u0000${headers.get("If-Match")}`);
+    const base = cached?.etag === local ? cached : this.versions.get(`${url}\u0000${local}`);
     if (!creating && !base) throw new Error("Not available offline");
     if (tracker?.isTracker && dataset && after !== null) {
       // Replay merges only the fields it knows; never queue a change it would silently drop.
@@ -880,18 +895,21 @@ export class TasksOffline {
     const intent = {
       url,
       ...(openInbox ? { openInbox } : {}),
+      ...(after === null && scope?.destination ? { destination: scope.destination } : {}),
       revision: crypto.randomUUID(),
       before: creating ? null : (base?.body ?? null),
       after,
-      etag: headers.get("If-Match"),
+      etag: local,
       dependsOn: outbox
         .pending()
         .filter((item) => item.guard?.tag === TASKS_REPLAY && item.url === url)
         .slice(-1)
         .map((item) => item.id)
-        .concat(scope ?? []),
-      requires: [...(scope ?? [])],
+        .concat(scope?.pending ?? []),
+      requires: [...(scope?.pending ?? [])],
     };
+    if (this.cleared || outbox !== this.options.outbox())
+      throw new Error("The Tasks account is no longer active");
     const queued = await outbox.enqueue({
       op: creating ? "create" : method === "DELETE" ? "delete" : "write",
       url,
@@ -922,7 +940,7 @@ export class TasksOffline {
     });
     const etag = `"tasks-offline-${intent.revision}"`;
     await this.remember(url, after, etag, true);
-    scope?.push(queued.id);
+    scope?.pending.push(queued.id);
     this.options.onEnqueue?.();
     return new Response(null, { status: 204, headers: { ETag: etag } });
   }
@@ -1113,6 +1131,25 @@ export class TasksOffline {
       const base = (this.options.baseEtag ?? this.baseEtag)(intent.url, intent.etag);
       if (delivery.purpose === "replay" && (!base || current.etag !== base))
         throw conflictError(intent.url, current.etag);
+      if (this.options.edits) {
+        // A receipt proves the copy once arrived. After a crash it may have
+        // changed or disappeared. Never remove the original on that basis.
+        const { destination } = intent;
+        if (
+          delivery.purpose !== "replay" ||
+          !destination ||
+          !localDocument(this.options.storageUrl, destination.url) ||
+          !destination.url.endsWith(".ttl") ||
+          destination.url === intent.url
+        )
+          throw conflictError(intent.url, current.etag);
+        const copy = await this.io.optional(destination.url);
+        if (
+          !copy ||
+          !isomorphic([...copy.dataset], [...(await parse(destination.url, destination.body))])
+        )
+          throw conflictError(intent.url, current.etag);
+      }
       try {
         await this.io.remove(intent.url, current.etag);
       } catch (error) {
@@ -1120,6 +1157,7 @@ export class TasksOffline {
       }
       return;
     }
+    const snapshot = [...current.dataset];
     const original = taskDetails(intent.url, before);
     const theirs = taskDetails(intent.url, current.dataset);
     const ours = taskDetails(intent.url, after);
@@ -1139,6 +1177,7 @@ export class TasksOffline {
       changed.length
     )
       throw conflictError(intent.url, current.etag);
+    let changedDocument: boolean;
     if (original && ours && theirs) {
       const target = new TaskItem(`${intent.url}#it`, current.dataset, DataFactory);
       for (const key of Object.keys({ ...original, ...ours }) as (keyof typeof ours)[]) {
@@ -1161,7 +1200,8 @@ export class TasksOffline {
           for (const value of (ours[key] ?? []) as string[]) values.add(value);
         } else Reflect.set(target, key, ours[key]);
       }
-      target.modified = new Date();
+      changedDocument = !isomorphic(snapshot, [...current.dataset]);
+      if (changedDocument) target.modified = ours.modified;
       validateTask(
         taskDetails(intent.url, current.dataset) as NonNullable<ReturnType<typeof taskDetails>>,
       );
@@ -1189,7 +1229,8 @@ export class TasksOffline {
           const remote = target[key].find((value) => value.id === category.id);
           if (delivery.purpose === "replay" && !equal(remote, previous) && !equal(remote, category))
             throw conflictError(intent.url, current.etag);
-          if (!previous) {
+          if (equal(remote, category)) continue;
+          if (!previous || !remote) {
             const added = target.defineCategory(
               kind,
               category.name,
@@ -1204,16 +1245,14 @@ export class TasksOffline {
               value.setNumber(`${SCHEMA}position`, category.position);
             if (previous.color !== category.color) value.setText(`${SCHEMA}color`, category.color);
           }
+          if (kind === "Section" && remote?.wipLimit !== category.wipLimit)
+            target.setSectionWipLimit(category.id, category.wipLimit);
         }
         for (const category of from[key]) {
           if (to[key].some((value) => value.id === category.id)) continue;
-          if (
-            delivery.purpose === "replay" &&
-            !equal(
-              category,
-              target[key].find((value) => value.id === category.id),
-            )
-          )
+          const remote = target[key].find((value) => value.id === category.id);
+          if (!remote) continue;
+          if (delivery.purpose === "replay" && !equal(category, remote))
             throw conflictError(intent.url, current.etag);
           for (const quad of current.dataset.match(DataFactory.namedNode(category.id)))
             current.dataset.delete(quad);
@@ -1227,20 +1266,46 @@ export class TasksOffline {
         for (const member of to.groupMembers) members.add(member);
         target.setGroupMembers([...members]);
       }
-      target.modified = new Date();
+      changedDocument = !isomorphic(snapshot, [...current.dataset]);
+      if (changedDocument) target.modified = to.modified;
     }
     try {
-      const result = await this.io.write(intent.url, current.dataset, { etag: current.etag });
-      const local = `"tasks-offline-${intent.revision}"`;
-      this.confirm(intent.url, local, result.etag);
-      this.options.onConfirm?.(intent.url, local, result.etag);
+      // An interrupted send may already have committed. Don't write a fresh
+      // generation for it. A merged generation cannot authorize replacing or
+      // deleting the whole document from the unmerged device copy.
+      if (changedDocument) await this.checkInboxWrite(intent.url);
+      const result = changedDocument
+        ? await this.io.write(intent.url, current.dataset, { etag: current.etag })
+        : current;
+      if (isomorphic([...after], [...result.dataset])) {
+        const local = `"tasks-offline-${intent.revision}"`;
+        this.confirm(intent.url, local, result.etag);
+        this.options.onConfirm?.(intent.url, local, result.etag);
+      }
     } catch (error) {
       if (error instanceof Error && "status" in error && error.status === 412)
         throw conflictError(intent.url, null);
       throw error;
     }
   };
+
+  /** A cached Inbox may no longer be private by the time a change is delivered.
+   * Check the actual write target too, including a new copy with its own policy. */
+  private async checkInboxWrite(url: string) {
+    const { storageUrl, webId, fetch, demo, edits } = this.options;
+    if (!edits) return;
+    const inbox = new URL("tasks/projects/inbox", storageUrl).href;
+    const folder = `${inbox}/`;
+    if (url !== `${inbox}.ttl` && !isDirectChild(url, folder)) return;
+    const { ensurePrivateTasksAccess } = await import("./access");
+    const session = { storageUrl, webId, fetch, mode: demo ? "demo" : "solid" };
+    const targets = url === `${inbox}.ttl` ? [url] : [folder, url];
+    for (const target of targets)
+      if (!(await ensurePrivateTasksAccess(session, target, webId)))
+        throw new Error("Couldn’t confirm that your Inbox is private. Check access and try again.");
+  }
   private async createOnce(url: string, dataset: Parameters<RdfIO["write"]>[1]) {
+    await this.checkInboxWrite(url);
     try {
       return await this.io.write(url, dataset, { create: true });
     } catch (error) {
@@ -1327,7 +1392,9 @@ export async function reviewTask(
       project.description,
       project.archivedAt ? "Archived" : "Active",
       project.color,
-      ...project.sections.map((row) => row.name),
+      ...project.sections.map((row) =>
+        row.wipLimit ? `${row.name} (limit ${row.wipLimit})` : row.name,
+      ),
       ...project.labels.map((row) => row.name),
     ]
       .filter(Boolean)
@@ -1336,7 +1403,10 @@ export async function reviewTask(
   const local = intent.after && (await parse(url, intent.after));
   const current = await new RdfIO(fetch).read(url).catch(() => undefined);
   return {
-    mine: local ? describe(local) : "Move this task to its new project",
+    ...(local ? {} : { move: true }),
+    mine: local
+      ? describe(local)
+      : "The task was moved, but the original could not be removed safely. Keep the original and check both projects.",
     theirs: current && describe(current.dataset),
     etag: current?.etag,
     canCopy: !!local && !!taskDetails(url, local),

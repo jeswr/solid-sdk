@@ -39,6 +39,7 @@ const record = z.object({
   webId: z.string(),
   storageUrl: z.string(),
   revision: z.uuidv4(),
+  reservation: z.uuidv4().optional(),
   url: z.url(),
   data: fields,
   original: z.union([z.null(), z.object({ etag: z.string(), previous: fields.optional() })]),
@@ -80,11 +81,12 @@ export function decodeEntry(owner: Owner, url: string, body: Uint8Array | null) 
     validatePhoto(blob);
     const target = imageUrl(folder, file);
     if (!data.images?.includes(target)) throw malformed();
-    return { blob, url: target, bytes };
+    return { blob, url: target, bytes, file };
   });
   if (offset !== body.byteLength) throw malformed();
   return {
     revision,
+    reservation: read.data.reservation,
     original: original && {
       etag: original.etag,
       previous: original.previous && validateEntry(original.previous as EntryData),
@@ -113,7 +115,7 @@ export async function keepEntry(
   if (!isDirectChild(url, folder) || !url.endsWith(".ttl")) throw malformed();
   if (existing && !isWaitingEntry(existing) && !strongVersion(existing.etag))
     throw new Error("Reload this entry before editing it.");
-  const files = photos.map((photo) => {
+  const files: z.infer<typeof record>["files"] = photos.map((photo) => {
     validatePhoto(photo);
     return { id: crypto.randomUUID(), size: photo.size, type: photo.type };
   });
@@ -121,6 +123,26 @@ export async function keepEntry(
     ...data,
     images: [...(data.images ?? []), ...files.map((file) => imageUrl(folder, file))],
   });
+  // A pending revision can be discarded independently of the next one. Give
+  // that next revision its own bytes for the local photos it still refers to.
+  const blobs = [...photos];
+  if (existing && isWaitingEntry(existing) && data.images?.length) {
+    const retained = new Set(data.images);
+    for (const item of outbox.pending().reverse()) {
+      if (item.url !== url || item.guard?.tag !== JOURNAL_REPLAY) continue;
+      const body = await outbox.localBody(item.id);
+      if (!body) continue;
+      const prior = decodeEntry(owner, url, body);
+      for (const photo of prior.pictures) {
+        if (!retained.delete(photo.url)) continue;
+        files.push(photo.file);
+        blobs.push(photo.blob);
+      }
+      // New records already include all the preceding local photos. Older
+      // records need the walk back to the original upload.
+      if (!retained.size || (prior.reservation && prior.entry.etag === existing.etag)) break;
+    }
+  }
   const original = existing
     ? { etag: existing.etag, ...(isWaitingEntry(existing) ? { previous: existing } : {}) }
     : null;
@@ -128,12 +150,13 @@ export async function keepEntry(
     webId: owner.webId,
     storageUrl: owner.storageUrl,
     revision,
+    reservation: crypto.randomUUID(),
     url,
     original,
     data: clean,
     files,
   });
-  const body = new Blob([header, "\n", ...photos], { type: CONTENT_TYPE });
+  const body = new Blob([header, "\n", ...blobs], { type: CONTENT_TYPE });
   const name = `${revision}.ttl`;
   await outbox.enqueue({
     op: existing ? "write" : "create",

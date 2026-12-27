@@ -550,3 +550,256 @@ it("stops a deletion if the account closes or needed refuses the copy", async ()
     expect(inTrash(pod)).toEqual([]);
   }
 });
+
+it("retains Trash and leaves playlists alone if another song now uses the same identifier", async () => {
+  const { pod, item } = await afterUndo();
+  const dataset = new Store();
+  const other = new Track(id, dataset).stampType();
+  other.title = "Replacement";
+  other.contentUrl = drive;
+  await createDocument(pod.fetch, root, trackUrl, dataset);
+  const before = await contents(pod, listUrl);
+  await expect(trash(pod.fetch).restore(item)).rejects.toMatchObject({ status: 412 });
+  expect(pod.has(copyName(item))).toBe(true);
+  expect((await loadLibrary(pod.fetch, root)).tracks[0]?.title).toBe("Replacement");
+  expect(await contents(pod, listUrl)).toBe(before);
+  await pod.fetch(trackUrl, { method: "DELETE" });
+  await trash(pod.fetch).restore(item);
+  await whole(pod);
+});
+
+it("restores the missing occurrences if one copy has been added back to a playlist", async () => {
+  const { pod, item } = await afterUndo();
+  const [mix] = listPlaylists(await loadLibrary(pod.fetch, root));
+  if (!mix) throw new Error("Missing playlist");
+  await editPlaylist(pod.fetch, root, mix, { kind: "add", tracks: [id] });
+  await trash(pod.fetch).restore(item);
+  await whole(pod);
+});
+
+it.each([
+  "before",
+  "during",
+])("does not delete a song replaced %s the removal scan", async (when) => {
+  const pod = await library();
+  const shown = await loadLibrary(pod.fetch, root);
+  const replace = async () => {
+    const { loadMusic, saveMusic } = await import("../src/apps/music/lib/model");
+    const doc = await loadMusic(pod.fetch, trackUrl);
+    new Track(id, doc.dataset).title = "New song";
+    await saveMusic(pod.fetch, root, trackUrl, doc.dataset, { ifMatch: requireEtag(doc.etag) });
+  };
+  if (when === "before") await replace();
+  let waiting = when === "during";
+  const send: Http = async (input, init) => {
+    const reply = await pod.fetch(input, init);
+    if (urlOf(input) === trackUrl && (init?.method ?? "GET") === "GET" && waiting) {
+      waiting = false;
+      await replace();
+    }
+    return reply;
+  };
+  const protect = vi.fn(async () => {});
+  await expect(removeTracks(send, root, new Set([id]), shown, protect)).rejects.toMatchObject({
+    status: 412,
+  });
+  expect(protect).not.toHaveBeenCalled();
+  expect((await loadLibrary(pod.fetch, root)).tracks[0]?.title).toBe("New song");
+  expect(pod.has(albumUrl)).toBe(true);
+});
+
+it.each([
+  ".bin",
+  ".json",
+])("requires an actual %s copy before taking anything out of the library", async (suffix) => {
+  const pod = await library();
+  const noCopy: Http = async (input, init) => {
+    if (init?.method === "PUT" && urlOf(input).startsWith(folder) && urlOf(input).endsWith(suffix))
+      return new Response(null, { status: 201, headers: { etag: '"unconfirmed"' } });
+    return pod.fetch(input, init);
+  };
+  await expect(take(noCopy)).rejects.toThrow();
+  await whole(pod);
+});
+
+it("never adopts another writer's file version from a late HEAD as its own Trash copy", async () => {
+  const pod = await library();
+  const different: Http = async (input, init) => {
+    const url = urlOf(input);
+    const response = await pod.fetch(input, init);
+    if (init?.method === "PUT" && url.startsWith(folder) && url.endsWith(".bin")) {
+      await write(pod, url, "different", "application/octet-stream");
+      return status(201);
+    }
+    return response;
+  };
+  await expect(take(different)).rejects.toThrow();
+  await whole(pod);
+  const saved = inTrash(pod).find((url) => url.endsWith(".bin"));
+  expect(saved && (await contents(pod, saved))).toBe("different");
+});
+
+it("doesn't let an interrupted purge delete a changed copy as an orphan on the next visit", async () => {
+  const { pod, item } = await afterUndo();
+  const saved = `${folder + item.id}-0.bin`;
+  await write(pod, saved, "different", "application/octet-stream");
+  vi.spyOn(Date, "now").mockReturnValue(item.at + KEEP_MS);
+  expect((await trash(pod.fetch).list(true)).incomplete).toBe(true);
+  await trash(pod.fetch).list(true);
+  expect(pod.has(saved)).toBe(true);
+  expect(await contents(pod, saved)).toBe("different");
+});
+
+it("retains the recovery record on an unapplied success at every restore step", async () => {
+  const { pod, item } = await afterUndo();
+  for (const target of [audio, lyrics, art, trackUrl, albumUrl, listUrl]) {
+    const attempt = createDemoPod({ root, snapshot: pod.snapshot() });
+    const skipped: Http = async (input, init) =>
+      urlOf(input) === target && init?.method === "PUT" ? status(204) : attempt.fetch(input, init);
+    await expect(trash(skipped).restore(item), target).rejects.toThrow();
+    expect(attempt.has(copyName(item))).toBe(true);
+    await trash(attempt.fetch).restore(item);
+    await whole(attempt);
+  }
+});
+
+it("keeps a playlist and a saved rule in Trash until the pod actually restores them", async () => {
+  const pod = await library();
+  const [mix] = listPlaylists(await loadLibrary(pod.fetch, root));
+  if (!mix) throw new Error("Missing playlist");
+  let kept!: TrashItem;
+  await deletePlaylist(pod.fetch, root, mix, async (data) => {
+    kept = (await trash(pod.fetch).save({ kind: "playlist", data })).item;
+  });
+  const rule = await trash(pod.fetch).save({ kind: "smart", data: smart });
+  const skipped: Http = async (input, init) =>
+    init?.method === "PUT"
+      ? new Response(null, { status: 204, headers: { etag: '"unapplied"' } })
+      : pod.fetch(input, init);
+  for (const item of [kept, rule.item]) {
+    await expect(trash(skipped).restore(item)).rejects.toThrow();
+    expect(pod.has(copyName(item))).toBe(true);
+    await trash(pod.fetch).restore(item);
+  }
+  await whole(pod);
+  expect((await smartStore(pod.fetch, root).load()).playlists[0]?.name).toBe(smart.name);
+});
+
+it("does not retire a playlist when the new one has the same songs but lacks its artwork", async () => {
+  const pod = await library();
+  const { Playlist, loadMusic, saveMusic } = await import("../src/apps/music/lib/model");
+  const doc = await loadMusic(pod.fetch, listUrl);
+  new Playlist(`${listUrl}#it`, doc.dataset).imageUrl = art;
+  await saveMusic(pod.fetch, root, listUrl, doc.dataset, { ifMatch: requireEtag(doc.etag) });
+  const [mix] = listPlaylists(await loadLibrary(pod.fetch, root));
+  if (!mix) throw new Error("Missing playlist");
+  let kept!: TrashItem;
+  await deletePlaylist(pod.fetch, root, mix, async (data) => {
+    kept = (await trash(pod.fetch).save({ kind: "playlist", data })).item;
+  });
+  await createPlaylist(pod.fetch, root, "mix", mix.name, mix.description, mix.tracks);
+  await expect(trash(pod.fetch).restore(kept)).rejects.toMatchObject({ status: 412 });
+  expect(pod.has(copyName(kept))).toBe(true);
+  const here = await loadMusic(pod.fetch, listUrl);
+  expect(new Playlist(mix.id, here.dataset).imageUrl).toBeUndefined();
+  expect(await contents(pod, copyName(kept))).toContain(art);
+});
+
+it("remembers which copy to delete if it changes during the last step of a restore", async () => {
+  const { pod, item } = await afterUndo();
+  const saved = `${folder + item.id}-1.bin`;
+  const racing: Http = async (input, init) => {
+    if (urlOf(input) === saved && init?.method === "DELETE")
+      await write(pod, saved, "different", "application/octet-stream");
+    return pod.fetch(input, init);
+  };
+  expect(await trash(racing).restore(item)).toBe(false);
+  await whole(pod);
+  vi.spyOn(Date, "now").mockReturnValue(item.at + KEEP_MS);
+  expect((await trash(pod.fetch).list(true)).incomplete).toBe(true);
+  expect(await contents(pod, saved)).toBe("different");
+});
+
+it("checks for unapplied deletes at each step of a purge and can retry it", async () => {
+  const { pod, item } = await afterUndo();
+  vi.spyOn(Date, "now").mockReturnValue(item.at + KEEP_MS);
+  for (const target of inTrash(pod)) {
+    const attempt = createDemoPod({ root, snapshot: pod.snapshot() });
+    const blocked: Http = async (input, init) =>
+      urlOf(input) === target && init?.method === "DELETE"
+        ? status(204)
+        : attempt.fetch(input, init);
+    expect((await trash(blocked).list()).incomplete).toBe(true);
+    expect(attempt.has(copyName(item))).toBe(true);
+    expect(await trash(attempt.fetch).list(true)).toEqual({ items: [], incomplete: false });
+    expect(inTrash(attempt)).toEqual([]);
+  }
+});
+
+it("does not merge a playlist entry with another resource at the same address", async () => {
+  const { Playlist, MusicNode, loadMusic } = await import("../src/apps/music/lib/model");
+  const { S } = await import("../src/apps/music/lib/model/vocab");
+  const pod = await library();
+  const url = `${music}playlists/named.ttl`;
+  const dataset = new Store();
+  const playlist = new Playlist(`${url}#list`, dataset).stampType();
+  playlist.title = "Shared";
+  const entry = new MusicNode(`${url}#entry`, dataset).stamp(`${S}ListItem`);
+  entry.writeIri(`${S}item`, id);
+  entry.writeString(`${S}position`, "1");
+  playlist.writeIri(`${S}itemListElement`, entry.value);
+  await createDocument(pod.fetch, root, url, dataset);
+  const named = listPlaylists(await loadLibrary(pod.fetch, root)).find(
+    (p) => p.id === playlist.value,
+  );
+  if (!named) throw new Error("Missing playlist");
+  const deleted = await deletePlaylist(pod.fetch, root, named);
+  const changed = new Store();
+  new MusicNode(entry.value, changed).writeString(`${S}text`, "Other notes");
+  await createDocument(pod.fetch, root, url, changed);
+  await expect(restorePlaylist(pod.fetch, root, deleted)).rejects.toMatchObject({ status: 412 });
+  expect((await loadMusic(pod.fetch, url)).dataset.size).toBe(1);
+});
+
+it("can finish cleanup on a new visit without offering to restore a partial copy", async () => {
+  const { pod, item } = await afterUndo();
+  const snapshot = pod.snapshot();
+  for (const target of inTrash(pod)) {
+    const attempt = createDemoPod({ root, snapshot });
+    const blocked: Http = async (input, init) =>
+      urlOf(input) === target && init?.method === "DELETE"
+        ? status(503)
+        : attempt.fetch(input, init);
+    expect(await trash(blocked).restore(item)).toBe(false);
+    await whole(attempt);
+    expect(await trash(blocked).list()).toEqual({ items: [], incomplete: true });
+    expect(await trash(attempt.fetch).list()).toEqual({ items: [], incomplete: false });
+    expect(inTrash(attempt)).toEqual([]);
+  }
+});
+
+it.each([
+  "refused",
+  "missing",
+  "lost reply",
+])("recovers when marking a restored backup fails (%s)", async (failure) => {
+  const { pod, item } = await afterUndo();
+  const failing: Http = async (input, init) => {
+    if (urlOf(input) === copyName(item) && init?.method === "PUT") {
+      if (failure === "lost reply") await pod.fetch(input, init);
+      return status(failure === "missing" ? 204 : 503);
+    }
+    return pod.fetch(input, init);
+  };
+  expect(await trash(failing).restore(item)).toBe(false);
+  await whole(pod);
+  expect(inTrash(pod)).toHaveLength(4);
+  const { items } = await trash(pod.fetch).list();
+  if (failure === "lost reply") expect(items).toEqual([]);
+  else {
+    expect(items).toEqual([item]);
+    expect(await trash(pod.fetch).restore(item)).toBe(true);
+  }
+  expect(inTrash(pod)).toEqual([]);
+  await whole(pod);
+});

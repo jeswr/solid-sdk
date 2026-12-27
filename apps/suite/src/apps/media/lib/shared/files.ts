@@ -19,12 +19,17 @@ import {
   assertSelected,
   binding,
   folderDigest,
+  InactiveFolder,
   ownDigest,
   sharedRoot,
   stoppedUrl,
 } from "./binding";
 
 const ATTEMPTS = 4;
+// The normal folder holds a single file. Bound extra work even if the
+// listing keeps inventing more children or successively deeper folders.
+const MAX_CLEANUP_ITEMS = 1024;
+const MAX_CLEANUP_DEPTH = 32;
 const has = (error: unknown, ...codes: string[]) =>
   error instanceof StorageError && codes.includes(error.code);
 /** Something of an ending is left to do. `closed`: nobody else can read the list any more. */
@@ -77,11 +82,18 @@ export function sharedFiles(
   };
   /** Deletes a folder with all that is in it, which somebody with more access may have added to. */
   const clear = async (folder: string): Promise<void> => {
-    for (const url of await childrenOf(folder)) {
-      if (!isExactChildUrl(folder, url)) throw new Error("Unexpected item in the shared folder");
-      await (url.endsWith("/") ? clear(url) : remove(url));
-    }
-    await remove(folder);
+    let remaining = MAX_CLEANUP_ITEMS;
+    const visit = async (container: string, depth: number): Promise<void> => {
+      for (const url of await childrenOf(container)) {
+        if (!isExactChildUrl(container, url))
+          throw new Error("Unexpected item in the shared folder");
+        if (--remaining < 0 || depth >= MAX_CLEANUP_DEPTH)
+          throw new Error("Too many extra items in this shared folder.");
+        await (url.endsWith("/") ? visit(url, depth + 1) : remove(url));
+      }
+      await remove(container);
+    };
+    await visit(folder, 0);
   };
   /** Undefined when there is none, as in a folder whose sharing has ended. */
   const description = (folder: string) =>
@@ -89,36 +101,66 @@ export function sharedFiles(
       if (has(error, "not-found")) return undefined;
       throw error;
     });
-  /** A missing listing entry doesn't prove an old link is gone. Check the link itself. */
-  const confirmGone = async (url: string) => {
+  const exists = async (url: string) => {
     try {
       await storage.head(url, { revalidate: true });
+      return true;
     } catch (error) {
-      if (has(error, "not-found")) return;
+      if (has(error, "not-found")) return false;
       throw error;
     }
-    throw new Error("The shared copy is still there.");
   };
-  /** The folders of shared lists, by the digest of the list. */
-  async function folders(): Promise<Map<string, string[]>> {
+  /** A missing listing entry doesn't prove an old link is gone. Check the link itself. */
+  const confirmGone = async (url: string) => {
+    if (await exists(url)) throw new Error("The shared copy is still there.");
+  };
+  const legacyCopy = async (folder: string) => {
+    const members = await childrenOf(folder);
+    const url = descriptionOf(folder);
+    if (members.length !== 1 || members[0] !== url) return false;
+    const copy = await description(folder);
+    return !!copy && !!parseSharedMediaList(url, copy.dataset);
+  };
+  /** Include the selected copy even when a stale listing leaves out a folder.
+   * For deletion and sharing, check the list's own pointer even if both are missing. */
+  async function folders(known: readonly string[] = []): Promise<Map<string, string[]>> {
     const found = new Map<string, string[]>();
     const children = await childrenOf(root);
     if (children.length) await requirePrivate(root, false);
+    const names = new Map<string, string[]>();
+    const wanted = new Set(known);
     for (const url of children.sort()) {
+      if (!isExactChildUrl(root, url)) continue;
       const digest = digestIn(url);
-      if (!digest || !isExactChildUrl(root, url)) continue;
-      const record = binding(storage, digest);
-      await checkMember(record.url);
-      const choice = await record.read();
-      if (choice?.folder !== url) {
-        // Legacy copies can still be closed. A look-alike name alone never authorizes
-        // updating or recursively deleting a folder someone made outside Media.
-        const members = await childrenOf(url);
-        if (members.length !== 1 || members[0] !== descriptionOf(url)) continue;
-        const copy = await description(url);
-        if (!copy || !parseSharedMediaList(descriptionOf(url), copy.dataset)) continue;
+      if (digest) {
+        const group = names.get(digest) ?? [];
+        group.push(url);
+        names.set(digest, group);
+        wanted.add(digest);
+      } else {
+        const pointer = /^([0-9a-f]{32})\.txt$/.exec(url.slice(root.length));
+        if (pointer) wanted.add(pointer[1] as string);
       }
-      found.set(digest, [...(found.get(digest) ?? []), url]);
+    }
+    for (const digest of wanted) {
+      const record = binding(storage, digest);
+      const choice = await record.read();
+      const candidates = names.get(digest) ?? [];
+      if (!choice && !candidates.length) continue;
+      if (!children.length) await requirePrivate(root, false);
+      await checkMember(record.url);
+      if (
+        choice &&
+        !candidates.includes(choice.folder) &&
+        ((await exists(choice.folder)) || (await exists(descriptionOf(choice.folder))))
+      )
+        candidates.push(choice.folder);
+      const copies: string[] = [];
+      for (const url of candidates) {
+        // A legacy copy can be closed. A look-alike name alone gives no authority.
+        if (choice?.folder === url || (await legacyCopy(url))) copies.push(url);
+      }
+      if (copies.length) found.set(digest, copies);
     }
     return found;
   }
@@ -171,7 +213,10 @@ export function sharedFiles(
     async ownList(url: string): Promise<MediaListData | undefined> {
       await ownDigest(storage, url);
       try {
-        return parseMediaList(url, (await read(url)).dataset);
+        const data = parseMediaList(url, (await read(url)).dataset);
+        if (data?.purpose !== "collection")
+          throw new TypeError("This is no longer a list that can be shared.");
+        return data;
       } catch (error) {
         if (has(error, "not-found")) return undefined;
         throw error;
@@ -186,32 +231,47 @@ export function sharedFiles(
      * A folder that already describes the list and that only the owner can open, ready for the
      * share dialog, or the one that the list is shared in already.
      */
-    async prepare(listUrl: string, list: SharedMediaList): Promise<string> {
+    async prepare(
+      listUrl: string,
+      list: SharedMediaList,
+      latest: () => Promise<SharedMediaList> = async () => list,
+    ): Promise<string> {
       const digest = await ownDigest(storage, listUrl);
       await privateFolder(storage, requirePrivate, ["media", "shared"]);
       const choice = binding(storage, digest);
       await checkMember(choice.url);
       const previous = await choice.read();
-      for (const folder of (await folders()).get(digest) ?? [])
-        if (await describe(folder, list, async () => list)) return folder;
+      for (const folder of (await folders([digest])).get(digest) ?? [])
+        if (await describe(folder, list, latest)) return folder;
       const folder = `${root}${newFolderName(digest)}/`;
       const url = descriptionOf(folder);
       const body = await serializeSharedMediaList(url, list);
       await storage.create(root, null, { kind: "container", exactUrl: folder });
       let written = false;
+      let mayBeSelected = false;
       try {
         await requirePrivate(folder, true);
         await checkMember(url);
         await storage.create(folder, body, { contentType: "text/turtle", exactUrl: url });
         written = true;
-        await choice.select(folder, previous?.etag);
+        // A lost reply can mean this folder has already been selected and is
+        // in use on another device. Don't clear it until that is ruled out.
+        mayBeSelected = true;
+        const [attempt] = await Promise.allSettled([choice.select(folder, previous?.etag)]);
+        const selected = await choice.read();
+        if (selected?.folder === folder) {
+          if (selected.retired) throw new InactiveFolder();
+          return folder;
+        }
+        mayBeSelected = false;
+        throw attempt.status === "rejected" ? attempt.reason : new InactiveFolder();
       } catch (error) {
-        // This new, private folder alone belongs to this attempt. It was never offered to anyone.
-        if (written) await remove(url).catch(() => {});
-        await remove(folder).catch(() => {});
+        if (!mayBeSelected) {
+          if (written) await remove(url).catch(() => {});
+          await remove(folder).catch(() => {});
+        }
         throw error;
       }
-      return folder;
     },
     /**
      * Closes the folder to everyone else and deletes the description, both at once so that a pod
@@ -220,17 +280,26 @@ export function sharedFiles(
     async end(folder: string): Promise<void> {
       const digest = folderDigest(storage, folder);
       const url = descriptionOf(folder);
+      // A stale dialog may point at an address that was since reused.
+      // Recheck before clearing a whole tree, including on retry.
+      const record = binding(storage, digest);
+      const chosen = await record.read().catch(() => undefined);
+      if (chosen?.folder !== folder && !(await legacyCopy(folder))) {
+        await confirmGone(folder);
+        await confirmGone(url);
+        return;
+      }
       const [sealed, deleted, retired] = await Promise.allSettled([
         close(folder),
         remove(url).then(() => confirmGone(url)),
-        binding(storage, digest).retire(folder),
+        record.retire(folder),
       ]);
       try {
         await clear(folder);
         await confirmGone(folder);
-        if (deleted.status === "rejected") await confirmGone(url);
+        await confirmGone(url);
       } catch (error) {
-        if (deleted.status === "rejected" && retired.status === "rejected") {
+        if (retired.status === "rejected") {
           // An access change alone won't invalidate a dialog that another device still has open.
           const url = stoppedUrl(folder);
           try {
@@ -241,7 +310,9 @@ export function sharedFiles(
             // The device keeps the unfinished ending as well. The caller must still retry.
           }
         }
-        const closed = sealed.status === "fulfilled" || deleted.status === "fulfilled";
+        const closed =
+          sealed.status === "fulfilled" ||
+          (deleted.status === "fulfilled" && !(await exists(url).catch(() => true)));
         throw new UnfinishedEndingError(error, closed);
       }
     },

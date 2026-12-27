@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { ConnectionContext } from "../../src/shell/sync/connection-state";
+import { EditContext, type EditSession } from "../../src/shell/sync/edit-context";
 import { act, click, h, mount } from "../drive-ui-dom";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -133,4 +135,41 @@ it("shows no conflict dialog for another account's outbox", async () => {
   } finally {
     shellWebId = "https://pod.test/alice/profile/card#me";
   }
+});
+
+it("offers to keep the original when the last step of a task move conflicts", async () => {
+  cache = (await frameCache()).cache;
+  connection = "online";
+  conflicts = [conflict];
+  const move = {
+    mine: "Keep the original",
+    theirs: "Revised task",
+    etag: '"2"',
+    canCopy: false,
+    move: true,
+  };
+  const edits = {
+    account: { webId: shellWebId },
+    outbox: { conflicts: () => conflicts },
+    review: vi.fn().mockResolvedValue(move),
+    choose,
+  } as unknown as EditSession;
+  const view = await mount(
+    h(
+      EditContext,
+      { value: edits },
+      h(Offline, null, h(TasksConflicts, { cache, webId: shellWebId })),
+    ),
+  );
+  const labels = () =>
+    [...document.querySelectorAll('[role="dialog"] button')].map((button) => button.textContent);
+  expect(labels()).not.toContain("Keep mine");
+  expect(labels()).not.toContain("Keep both");
+  const keep = [...document.querySelectorAll('[role="dialog"] button')].find(
+    (button) => button.textContent === "Keep original",
+  );
+  if (!keep) throw new Error("No safe option to keep the original");
+  await click(keep);
+  expect(choose).toHaveBeenCalledExactlyOnceWith(conflict.id, "theirs", move);
+  await view.unmount();
 });

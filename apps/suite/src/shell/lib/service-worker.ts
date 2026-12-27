@@ -143,6 +143,7 @@ export function installServiceWorker(
 
   /** Bumped by "forget-pages"; a write that began under an older value is discarded. */
   let generation = 0;
+  const pendingMedia = new Set<() => void>();
   const pageNames = async () =>
     (await sw.caches.keys()).filter((name) => name.startsWith("suite-pages-"));
 
@@ -254,36 +255,65 @@ export function installServiceWorker(
   async function mediaPart(event: FetchEventLike, id: string): Promise<Response> {
     const none = (status: number) =>
       new Response(null, { status, headers: { "cache-control": "no-store" } });
-    const asked = /^bytes=(\d{1,15})-(\d{1,15})?$/i.exec(event.request.headers.get("range") ?? "");
-    const page = asked && event.clientId ? await sw.clients.get(event.clientId) : undefined;
-    if (!asked || !page) return none(404);
-    const start = Number(asked[1]);
-    const end = asked[2] === undefined ? undefined : Number(asked[2]);
-    if (end !== undefined && end < start) return none(404);
+    const gen = generation;
+    const { headers, signal, destination } = event.request;
+    const asked = /^bytes=(\d{1,16})-(\d{1,16})?$/i.exec(headers.get("range") ?? "");
+    const start = Number(asked?.[1]);
+    const end = asked?.[2] === undefined ? undefined : Number(asked[2]);
+    if (
+      !Number.isSafeInteger(start) ||
+      (end !== undefined && (!Number.isSafeInteger(end) || end < start)) ||
+      !event.clientId ||
+      signal.aborted
+    )
+      return none(404);
+    const page = await sw.clients.get(event.clientId).catch(() => undefined);
+    if (!page || signal.aborted || gen !== generation) return none(404);
     const { port1, port2 } = new MessageChannel();
     const given = await new Promise<unknown>((resolve) => {
-      const late = setTimeout(() => resolve(null), 30_000);
-      port1.onmessage = ({ data }) => {
+      const stop = () => finish(null);
+      const late = setTimeout(stop, 30_000);
+      function finish(data: unknown) {
         clearTimeout(late);
+        signal.removeEventListener("abort", stop);
+        pendingMedia.delete(stop);
+        port1.close();
         resolve(data);
-      };
-      page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
-        port2,
-      ]);
+      }
+      pendingMedia.add(stop);
+      signal.addEventListener("abort", stop, { once: true });
+      port1.onmessage = ({ data }) => finish(data);
+      try {
+        page.postMessage({ type: "media-part", id, start, ...(end === undefined ? {} : { end }) }, [
+          port2,
+        ]);
+      } catch {
+        port2.close();
+        stop();
+      }
     });
-    port1.close();
-    const { body: bytes, size, type } = (given ?? {}) as Record<string, unknown>;
-    if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || typeof type !== "string")
+    const { body: part, size, type, start: offset } = (given ?? {}) as Record<string, unknown>;
+    if (
+      signal.aborted ||
+      gen !== generation ||
+      !(part instanceof ArrayBuffer) ||
+      !part.byteLength ||
+      part.byteLength > 2 ** 20 ||
+      (offset !== undefined && offset !== start) ||
+      typeof size !== "number" ||
+      !Number.isSafeInteger(size) ||
+      size - start < part.byteLength ||
+      typeof type !== "string" ||
+      !type.startsWith(`${destination}/`) ||
+      !/^(?:audio|video)\/[\w.+-]+$/.test(type)
+    )
       return none(504);
-    if (!/^(?:audio|video)\/[\w.+-]+$/.test(type)) return none(504);
-    if (typeof size !== "number" || !Number.isSafeInteger(size) || bytes.byteLength > size - start)
-      return none(504);
-    // Safari checks the first two bytes before it will play. An already open page
-    // may still send a whole part while this newer worker is in control.
+    // Safari checks just two bytes. A page opened before this worker was
+    // installed can still send the entire cached part without an offset.
     const body =
-      end !== undefined && end - start + 1 < bytes.byteLength
-        ? bytes.slice(0, end - start + 1)
-        : bytes;
+      end !== undefined && end - start < part.byteLength - 1
+        ? part.slice(0, end - start + 1)
+        : part;
     return new Response(body, {
       status: 206,
       headers: {
@@ -416,6 +446,7 @@ export function installServiceWorker(
     const data = event.data as { type?: unknown; path?: unknown } | null;
     if (data?.type === "forget-pages") {
       generation += 1;
+      for (const stop of pendingMedia) stop();
       event.waitUntil(
         pageNames()
           .then((names) => Promise.all(names.map((name) => sw.caches.delete(name))))

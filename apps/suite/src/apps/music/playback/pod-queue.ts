@@ -137,14 +137,9 @@ export function podQueue(current: () => PodSession): PodQueue {
       live(signal);
       const options = { signal, contentType: "application/json", keepalive: size <= 65536 };
       try {
-        const result =
-          etag === null
-            ? await storage.create(folder, body, { ...options, exactUrl: url })
-            : await storage.write(url, body, { ...options, ifMatch: etag });
+        if (etag === null) await storage.create(folder, body, { ...options, exactUrl: url });
+        else await storage.write(url, body, { ...options, ifMatch: etag });
         live(signal);
-        // Only the reply to this write can name our version without another read.
-        const confirmed = result.etagSource === "response" ? result.etag : null;
-        if (isStrongEtag(confirmed)) return { change, etag: confirmed };
       } catch (error) {
         if (
           error instanceof StorageError &&
@@ -153,9 +148,10 @@ export function podQueue(current: () => PodSession): PodQueue {
           throw new QueueChanged();
         throw error;
       }
-      // A later HEAD might have observed another writer's version.
+      // Only acknowledge the queue we actually sent. A later HEAD can name
+      // someone else's write, and another client may have kept our change ID.
       const stored = await read(signal);
-      if (stored?.change.id !== change.id) throw new QueueChanged();
+      if (!stored || JSON.stringify(stored.change) !== body) throw new QueueChanged();
       return stored;
     },
   };

@@ -22,7 +22,8 @@ export class EditableJournal implements JournalStore {
   private store?: JournalStore;
   private opening?: Promise<JournalStore> | undefined;
   private entries: JournalEntry[] = [];
-  private pictures = new Map<string, Blob>();
+  private pictures?: { session: EditSession; files: Map<string, Blob> } | undefined;
+  private listing = 0;
   constructor(
     private session: PodSession,
     private current: () => Availability,
@@ -38,7 +39,8 @@ export class EditableJournal implements JournalStore {
     return edits &&
       edits.account.webId === this.session.webId &&
       edits.account.storageUrl === this.session.storageUrl &&
-      !edits.signal.aborted
+      !edits.signal.aborted &&
+      this.session.active?.() !== false
       ? edits
       : null;
   }
@@ -87,13 +89,16 @@ export class EditableJournal implements JournalStore {
     await this.store.makePrivate();
   }
   async list(options?: JournalListOptions): Promise<JournalEntry[]> {
+    const request = ++this.listing;
+    if (this.session.active?.() === false) return [];
     if (this.current().online) {
       try {
-        this.entries = await (await this.open()).list(options);
+        const entries = await (await this.open()).list(options);
+        if (request === this.listing) this.entries = entries;
       } catch (error) {
         if (this.current().online || !(error instanceof StorageError && error.code === "network")) {
           // Never re-expose an earlier list after the pod has refused access.
-          this.entries = [];
+          if (request === this.listing) this.entries = [];
           throw error;
         }
       }
@@ -119,7 +124,9 @@ export class EditableJournal implements JournalStore {
         }
       }
     }
-    this.pictures = pictures;
+    if (this.session.active?.() === false || edits !== this.edits) return [];
+    if (request === this.listing)
+      this.pictures = edits ? { session: edits, files: pictures } : undefined;
     return [...visible.values()];
   }
   async stage(data: EntryData, existing: JournalEntry | undefined, photos: readonly Blob[]) {
@@ -161,6 +168,7 @@ export class EditableJournal implements JournalStore {
     return (await this.open()).attach(file);
   }
   async photo(url: string) {
-    return this.pictures.get(url) ?? (await this.open()).photo(url);
+    const local = this.pictures?.session === this.edits ? this.pictures?.files.get(url) : undefined;
+    return local ?? (await this.open()).photo(url);
   }
 }
