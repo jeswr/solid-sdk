@@ -544,8 +544,11 @@ and gridlines, and pointing at a part shows its value. Date cells are labels, ex
 chart. Results that a formula writes beside its own cell are plotted too. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values
 from the first series; scatter pairs the first numeric series with each remaining series.
-A column with no numbers in it is left out of the series and the legend, a chart of cells with no
-numbers is refused with the reason, and axis names are shortened or skipped until they fit.
+The editor asks for two or more numeric series for a column and line chart. It checks the
+current cells again on save. If a saved chart has only one numeric series, that series still
+appears as columns. A column with no numbers in it is left out of the series and the legend,
+a chart of cells with no numbers is refused with the reason, and axis names are shortened or
+skipped until they fit.
 Series colours use the shared `--chart-1` through `--chart-5` theme tokens. Each SVG has
 an accessible title and a series summary. Charts update after cell edits and formula
 results, and the editor uses native labelled keyboard controls.

@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { chartModel, suggestTitle } from "../lib/charts/model";
+import { chartModel, combinedRangeHint, suggestTitle } from "../lib/charts/model";
 import { freePlace, rectOf } from "../lib/charts/place";
 import { chartSheet, chartSource, specValues, trackDeletedChart } from "../lib/charts/range";
 import {
@@ -287,6 +287,7 @@ export function ChartWorkspace({
     () => (draft ? chartSourceValues(current, draft) : { values: [], error: "none" }),
     [current, draft],
   );
+  const hint = draft && !sketch.error ? combinedRangeHint(draft, sketch.values) : "";
   const layer = engine && view && (
     <ChartLayer
       engine={engine}
@@ -424,8 +425,13 @@ export function ChartWorkspace({
                       parsed.data.sheetId,
                       parsed.data.range,
                     ).range.a1;
-                  if (inserting && chartModel(parsed.data, specValues(latest, parsed.data)).empty)
-                    throw new Error("Those cells have no numbers. Choose a range with numbers.");
+                  if (inserting || parsed.data.type === "combo") {
+                    const values = specValues(latest, parsed.data);
+                    const issue = combinedRangeHint(parsed.data, values);
+                    if (issue) throw new Error(issue);
+                    if (inserting && chartModel(parsed.data, values).empty)
+                      throw new Error("Those cells have no numbers. Choose a range with numbers.");
+                  }
                 } catch (failure) {
                   setError((failure as Error).message);
                   return;
@@ -455,9 +461,10 @@ export function ChartWorkspace({
                 id={`${id}-type`}
                 value={draft.type}
                 aria-describedby={draft.type === "combo" ? `${id}-line` : undefined}
-                onChange={(event) =>
-                  setDraft({ ...draft, type: event.target.value as ChartSpec["type"] })
-                }
+                onChange={(event) => {
+                  setError("");
+                  setDraft({ ...draft, type: event.target.value as ChartSpec["type"] });
+                }}
               >
                 {chartTypes.map((type) => (
                   <option key={type} value={type}>
@@ -469,8 +476,8 @@ export function ChartWorkspace({
               <input
                 id={`${id}-range`}
                 value={draft.range ?? ""}
-                aria-invalid={!!error}
-                aria-describedby={error ? `${id}-error` : undefined}
+                aria-invalid={!!(error || hint)}
+                aria-describedby={error ? `${id}-error` : hint ? `${id}-series-hint` : undefined}
                 onChange={(event) => {
                   // A change before the person starts typing can be intentional.
                   // A source that moves while they type must not be overwritten.
@@ -484,9 +491,10 @@ export function ChartWorkspace({
               <select
                 id={`${id}-series`}
                 value={draft.series}
-                onChange={(event) =>
-                  setDraft({ ...draft, series: event.target.value as ChartSpec["series"] })
-                }
+                onChange={(event) => {
+                  setError("");
+                  setDraft({ ...draft, series: event.target.value as ChartSpec["series"] });
+                }}
               >
                 <option value="columns">Columns</option>
                 <option value="rows">Rows</option>
@@ -525,14 +533,21 @@ export function ChartWorkspace({
                   Show trend line
                 </label>
               )}
-              {draft.type === "combo" && <p id={`${id}-line`}>The last series is the line.</p>}
-              {!sketch.error && (
+              {draft.type === "combo" && (
+                <p id={`${id}-series-hint`} role="status">
+                  {hint && `${hint} `}
+                  <span id={`${id}-line`}>The last series is the line.</span>
+                </p>
+              )}
+              {!sketch.error && !hint && (
                 <div className="sht-chart-sketch" aria-hidden="true">
                   <ChartSvg spec={draft} values={sketch.values} />
                 </div>
               )}
               <div className="sht-chart-buttons">
-                <Button type="submit">{inserting ? "Insert" : "Apply"}</Button>
+                <Button type="submit" disabled={!!hint}>
+                  {inserting ? "Insert" : "Apply"}
+                </Button>
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancel
                 </Button>

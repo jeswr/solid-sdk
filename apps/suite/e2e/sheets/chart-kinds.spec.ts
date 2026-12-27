@@ -109,6 +109,23 @@ test("stacked areas are drawn, and are still there after a reload", async ({ pag
   await reviewSurface(page, info, "area-chart");
 });
 
+test("a combined chart asks for two numeric series before insertion", async ({ page }, info) => {
+  await draft(page);
+  const range = page.getByLabel("Data range (A1)", { exact: true });
+  await range.fill("A1:B4");
+  await page.getByLabel("Chart type", { exact: true }).selectOption("Column and line");
+  const panel = page.getByRole("region", { name: "Charts", exact: true });
+  const save = panel.getByRole("button", { name: "Insert", exact: true });
+  await expect(save).toBeDisabled();
+  await expect(range).toHaveAccessibleDescription(/Choose at least two columns with numbers/);
+  await expect(panel.locator(".sht-chart-sketch")).toHaveCount(0);
+  await accessible(page, info, "combined-range");
+  await range.fill("A1:C4");
+  await expect(save).toBeEnabled();
+  await insert(page);
+  await expect(page.getByRole("img", { name: /Food is a line/ })).toBeVisible();
+});
+
 test("columns with a line say which series is the line, and go to Excel", async ({
   page,
 }, info) => {

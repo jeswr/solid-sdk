@@ -161,7 +161,7 @@ export function chartViews(snapshot: Snapshot) {
 }
 
 export function drawableCharts(snapshot: Snapshot) {
-  return chartViews(snapshot).filter((chart) => !("unavailable" in chart));
+  return chartViews(snapshot).filter((chart): chart is ChartSpec => !("unavailable" in chart));
 }
 
 /** A chart restored elsewhere may use a kind this editor cannot display. */

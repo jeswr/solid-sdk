@@ -717,6 +717,16 @@ it("restores a rectangular chart source after its boundary rows change order", a
   expect(o.charts()[0]?.range).toBe("A1:B3");
 });
 
+it("keeps an unplaced chart with an already deleted source on Undo", async () => {
+  const original = { ...unplaced, range: null };
+  const o = await open([original]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  await o.insertRows(2);
+  await act(undo);
+  expect(o.charts()).toEqual([original]);
+});
+
 it("keeps a deleted chart source separate from new rows at the same address", async () => {
   const o = await open([spec]);
   await press(o.box(), "Delete");

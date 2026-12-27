@@ -48,6 +48,18 @@ export function chartData(spec: ChartSpec, input: unknown[][]) {
   }));
   return { labels, series };
 }
+
+const numericSeries = (series: ChartSeries[]) =>
+  series.filter((item) => item.values.some((value) => value !== null));
+
+/** Headers, blank series and labels do not supply either part of a combined chart. */
+export function combinedRangeHint(spec: ChartSpec, values: unknown[][]) {
+  if (spec.type !== "combo" || numericSeries(chartData(spec, values).series).length >= 2) return "";
+  return spec.series === "rows"
+    ? "Choose at least two rows with numbers."
+    : "Choose at least two columns with numbers.";
+}
+
 export type ChartMark = (
   | { kind: "rect"; x: number; y: number; width: number; height: number; colour: string }
   | { kind: "circle"; x: number; y: number; radius: number; colour: string }
@@ -222,7 +234,7 @@ const trendText = (name: string, { from, to }: Trend) =>
 export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel {
   const data = chartData(spec, values);
   // A column of text beside the numbers has nothing to draw, so it is no series.
-  const numbered = data.series.filter((series) => series.values.some((value) => value !== null));
+  const numbered = numericSeries(data.series);
   if (numbered.length) data.series = numbered;
   const model: SvgChartModel = {
     title: spec.title.trim() || `${chartTypeName(spec.type).toLowerCase()} chart`,
@@ -470,6 +482,8 @@ export function chartModel(spec: ChartSpec, values: unknown[][]): SvgChartModel 
       if (stacked) model.description += " Series are stacked.";
       if (lineAt !== undefined)
         model.description += ` ${data.series[lineAt]?.name} is a line; the rest are columns.`;
+      else if (spec.type === "combo")
+        model.description += " Only one series has numbers, so the chart shows columns.";
       drawTrends(data.series, x);
     }
   }

@@ -439,6 +439,16 @@ describe("pure SVG models", () => {
     expect(alone.description).not.toContain("line");
   });
 
+  it("explains the columns in a saved combined chart with one numeric series", () => {
+    const model = chartModel({ ...spec, type: "combo" }, [
+      ["Month", "Sales", "Notes"],
+      ["Jan", 10, "text"],
+      ["Feb", 12, null],
+    ]);
+    expect(model.marks.map(({ kind }) => kind)).toEqual(["rect", "rect"]);
+    expect(model.description).toContain("Only one series has numbers, so the chart shows columns.");
+  });
+
   it("draws a straight trend line through the points of a line chart, and says where it goes", () => {
     const rows = [
       ["Month", "Up", "Flat", "One"],
