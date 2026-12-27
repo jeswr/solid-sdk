@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** The worker side of a save: who may ask, what it keeps, and what it opens. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavePod } from '../src/background/save/pod';
+import { RecentReads } from '../src/background/save/recent';
 import { isSaveSurface, SaveWorker } from '../src/background/save/worker';
 import {
   type SaveCalendarsResponse,
@@ -26,6 +28,7 @@ let accounts: (ReturnType<typeof profile> & { addedByPage?: boolean })[];
 let defaultProfileId: string;
 /** Ends the account's current operation, as signing out or a cancelled grant does. */
 let operation: AbortController;
+let reads: RecentReads;
 let worker: SaveWorker;
 let windows: ReturnType<typeof vi.fn>;
 let tabMessages: ReturnType<typeof vi.fn>;
@@ -57,6 +60,7 @@ beforeEach(() => {
   accounts = [profile('1')];
   defaultProfileId = '1';
   operation = new AbortController();
+  reads = new RecentReads();
   result = { description: 'About', selection: '', blocks: [] };
   windows = vi.fn(async () => ({}));
   tabMessages = vi.fn();
@@ -90,6 +94,7 @@ beforeEach(() => {
             storageUrl: POD,
             fetch: pod.fetch,
             signal: operation.signal,
+            reads,
           } satisfies SavePod).catch((error) => {
             if (operation.signal.aborted) return null;
             throw error;
@@ -111,6 +116,22 @@ const ask = <T>(message: SaveRequest) =>
   worker.handle(message, popup as chrome.runtime.MessageSender) as Promise<T>;
 const commit = (extra = {}) =>
   ask<SaveCommitResponse>({ type: 'SOLID_SAVE_COMMIT', profileId: '1', item: item(extra) });
+
+it('confirms a live save only if the bookmark still has the submitted fields', async () => {
+  const note = 'By the river';
+  expect(await commit({ note })).toMatchObject({ ok: true });
+  const check = (verify: ReturnType<typeof item>) =>
+    ask<SaveCheckResponse>({
+      type: 'SOLID_SAVE_CHECK',
+      profileId: '1',
+      kind: 'bookmark',
+      url: PAGE,
+      verify,
+    });
+  expect((await check(item({ note }))).matches).toBe(true);
+  expect((await check(item({ note: 'Another tab' }))).matches).toBeUndefined();
+  expect((await check(item({ note, url: 'https://other.example/' }))).matches).toBeUndefined();
+});
 
 describe('who may ask', () => {
   it.each([
@@ -197,6 +218,15 @@ describe('drafts', () => {
       'id.example/bob',
     ]);
   });
+  it('tells apart two people named in the same profile document', async () => {
+    accounts = ['home', 'work'].map((name, index) => ({
+      ...profile(String(index + 1)),
+      webId: `https://id.example/profile/card#${name}`,
+    }));
+    expect((await draft()).accounts?.map(({ host }) => host)).toEqual(
+      accounts.map(({ webId }) => webId),
+    );
+  });
   it('bounds the name an account gives itself, so its host stays readable', async () => {
     accounts = [{ ...profile('1'), label: `Alex\u202e${'x'.repeat(300)}` }];
     const label = (await draft()).accounts?.[0].label ?? '';
@@ -263,6 +293,13 @@ describe('saving and undoing', () => {
       'error',
     );
     expect(JSON.stringify([...session])).not.toContain('pod.example');
+  });
+  it('confirms a saved page without offering Undo when the receipt could not be kept', async () => {
+    vi.spyOn(chrome.storage.session, 'set').mockRejectedValueOnce(new Error('Storage full'));
+    const saved = await commit();
+    expect(saved).toMatchObject({ ok: true });
+    expect(saved.undoId).toBeUndefined();
+    expect(pod.documents().filter((entry) => entry.includes('/bookmarks/'))).toHaveLength(1);
   });
   it('checks every field again, whatever the form sent', async () => {
     for (const extra of [{ url: 'javascript:alert(1)' }, { kind: 'x' }, { url: null }])
@@ -355,6 +392,57 @@ describe('saving and undoing', () => {
   });
 });
 
+describe('what waits for a save, and what does not', () => {
+  const index = `${POD}settings/privateTypeIndex.ttl`;
+  const open = () =>
+    ask<SaveCheckResponse>({
+      type: 'SOLID_SAVE_CHECK',
+      kind: 'bookmark',
+      profileId: '1',
+      url: PAGE,
+    });
+
+  it('only reads while the form is open, then starts writing as soon as Save is pressed', async () => {
+    await commit();
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+    reads = new RecentReads();
+    pod.requests.length = 0;
+    await open();
+    expect(pod.requests.every(({ method }) => /^(?:GET|HEAD|OPTIONS)$/.test(method))).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    pod.requests.length = 0;
+    await commit({ title: 'Second' });
+    expect(pod.requests[0]).toMatchObject({ method: 'POST', url: `${POD}bookmarks/` });
+  });
+
+  it('says it is saved before the folder is listed for other apps, and lists it after', async () => {
+    const reply = await commit();
+    expect(reply.ok).toBe(true);
+    expect(pod.files.get(index)?.body ?? '').not.toContain('bookmarks/');
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+  });
+
+  it('is still saved, and can be undone, when listing the folder fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let refused = 0;
+    pod.intercept = ({ method, url }) => {
+      if (method !== 'PUT' || !url.startsWith(`${POD}settings/`)) return undefined;
+      refused++;
+      return new Response(null, { status: 500 });
+    };
+    const reply = await commit();
+    await vi.waitFor(() => expect(refused).toBeGreaterThan(0));
+    expect(reply).toMatchObject({ ok: true, undoId: expect.any(String) });
+    // The next save tries again.
+    pod.intercept = undefined;
+    await commit({ title: 'Second' });
+    await vi.waitFor(() => expect(pod.files.get(index)?.body).toContain('bookmarks/'));
+    expect(await ask({ type: 'SOLID_SAVE_UNDO', undoId: reply.undoId as string })).toEqual({
+      ok: true,
+    });
+  });
+});
+
 describe('right-click and shortcut', () => {
   const opened = async (): Promise<SaveDraftResponse> => {
     await vi.waitFor(() => expect(windows).toHaveBeenCalled());
@@ -363,6 +451,62 @@ describe('right-click and shortcut', () => {
     return ask({ type: 'SOLID_SAVE_DRAFT', draftId: url.searchParams.get('draft') as string });
   };
   beforeEach(() => worker.register());
+
+  const resumed = {
+    owner: WEBID,
+    draft: { url: PAGE, title: 'A story', description: '', note: '' },
+    typed: { kind: 'bookmark', values: { bookmark: { note: 'My draft' } } },
+  } as const;
+  const other = { ...profile('2'), webId: 'https://pod.example/other#me' };
+
+  it('restores a typed draft only to its own pod after the default changes', async () => {
+    await worker.openDraft(resumed);
+    defaultProfileId = other.id;
+    accounts = [other, profile('1')];
+    await worker.forgetTyped(other.webId);
+    expect(await opened()).toMatchObject({
+      profileId: '1',
+      accounts: [{ id: '1' }],
+      typed: resumed.typed,
+    });
+    accounts = [other];
+    expect(await opened()).toEqual({ error: expect.stringContaining('Sign in') });
+    accounts = [other, { ...profile('1'), addedByPage: true }];
+    expect(await opened()).not.toHaveProperty('typed');
+    await worker.forgetTyped(WEBID);
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+    expect(await opened()).toEqual({ error: expect.stringContaining('no longer') });
+  });
+
+  it('leaves no extra draft behind if its window failed to open', async () => {
+    windows.mockRejectedValueOnce(new Error('Closed'));
+    await expect(worker.openDraft(resumed)).rejects.toThrow('Closed');
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+    accounts = [other];
+    await expect(worker.openDraft(resumed)).rejects.toThrow(/signed out/);
+    expect(windows).toHaveBeenCalledOnce();
+  });
+
+  it('reports a missing save window even if Chrome did not give a reason', async () => {
+    windows.mockResolvedValueOnce(undefined);
+    await expect(worker.openDraft(resumed)).rejects.toThrow('couldn’t open');
+    expect(JSON.stringify([...session])).not.toContain('My draft');
+  });
+
+  it('keeps a selection captured on sign-in with just that account until sign-out', async () => {
+    const captured = { owner: WEBID, draft: { ...resumed.draft, note: 'Selected text' } };
+    accounts = [other, profile('1')];
+    defaultProfileId = other.id;
+    await worker.openDraft(captured);
+    expect(await opened()).toMatchObject({
+      profileId: '1',
+      accounts: [{ id: '1' }],
+      draft: captured.draft,
+    });
+    await worker.forgetTyped(WEBID);
+    expect(JSON.stringify([...session])).not.toContain('Selected text');
+    expect(await opened()).toEqual({ error: expect.stringContaining('no longer') });
+  });
 
   it('saves the selection as a quoted note', async () => {
     menuClick({ menuItemId: 'solid-save-selection', selectionText: 'words' }, { id: 1 });

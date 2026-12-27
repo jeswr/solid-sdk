@@ -48,6 +48,7 @@ import type {
   OriginGrantRequest,
   PendingConsentView,
   PendingLoginView,
+  Profile,
   ProfileRequest,
   ProfilesResponse,
   RequestAccessRequest,
@@ -61,7 +62,12 @@ import type {
   WorkerRequest,
 } from '../shared/messages';
 import { setSignedInIcon, setSignedOutIcon } from './action-icon';
-import { type InitiateLoginOptions, initiateLogin, refreshSession } from './auth-flow';
+import {
+  type InitiateLoginOptions,
+  initiateLogin,
+  RefreshRefused,
+  refreshSession,
+} from './auth-flow';
 import { authenticatedFetch, type FetchSession } from './core/authenticated-fetch';
 import {
   type ClassGrant,
@@ -120,9 +126,11 @@ import { loadFormFillData } from './formfill-data-loader';
 import { makeFormFillFetch } from './formfill-fetch';
 import { syncFormFillPages } from './formfill-register';
 import { syncOriginFetchInjection } from './global-fetch-register';
-import { profileAuthority } from './profile-authority';
+import { profileAuthority, rememberSignOuts } from './profile-authority';
 import { openSavePod } from './save/pod';
-import { SaveWorker } from './save/worker';
+import { isOffline } from './save/queue';
+import { MAX_AGE_MS, RecentReads } from './save/recent';
+import { isSaveSurface, SaveWorker, typedSave } from './save/worker';
 import {
   forgetRecentAccount,
   loadClientIdMode,
@@ -137,6 +145,7 @@ import {
 } from './session-store';
 import { registerSidePanel } from './side-panel';
 import { signInMessage, signInUrl } from './sign-in-address';
+import { SignInProgress } from './sign-in-progress';
 
 const ALLOW_INSECURE_LOOPBACK = true; // dev CSS over http://localhost; harmless for https issuers.
 const EXPIRY_BUFFER_MS = 30_000;
@@ -251,7 +260,7 @@ function syncOriginGrants(): Promise<void> {
 }
 async function reconcileOriginGrants(): Promise<void> {
   const store = await getProfiles();
-  const { profiles } = await store.list();
+  const { profiles } = await usableProfiles(store);
   const active = new Set(profiles.filter((p) => p.sessionState === 'active').map((p) => p.id));
   await formFill.reconcile(profiles);
   await syncFormFillPages(active.size > 0);
@@ -326,8 +335,14 @@ async function purgeOriginSlice(grant: OriginGrant, webId: string): Promise<void
 }
 
 const getProfiles = profileAuthority(async (webId) => {
-  const [cache, db] = await Promise.all([getReplicaCache(), getReplicaDb()]);
-  await purgeReplica(cache, db, webId);
+  try {
+    const [cache, db] = await Promise.all([getReplicaCache(), getReplicaDb()]);
+    await purgeReplica(cache, db, webId);
+  } finally {
+    // The profile store repeats this purge on wake and before a new sign-in. A removal
+    // stays pending until both the replica and the account's unfinished saves are gone.
+    await finishClearingSaves(webId);
+  }
 });
 
 /** Serialize only lifecycle changes and short replica commits, never network/body reads. */
@@ -420,6 +435,37 @@ function withProfileLifecycle<T>(id: string, task: () => Promise<T>): Promise<T>
 // A redeemed, rotated chain whose transaction was cancelled remains worker-only until a
 // later live request can persist it. Never redeem its spent predecessor a second time.
 const refreshHandoffs = new Map<string, { previous: StoredSession; updated: StoredSession }>();
+// A provider can answer after its last caller leaves. If storage is down at that
+// point, distinguish that attempt from a later sign-in without keeping any tokens.
+const credentialChanges = new Map<string, symbol>();
+// A refused or deliberately ended session stays unusable if storage fails during sign-out.
+// A successful sign-out or a new login under the profile lock lifts this guard.
+const refusedSessions = new Set<string>();
+const offlineRefreshes = new Set<string>();
+function activeProfile(profile?: Profile): profile is Profile & { sessionState: 'active' } {
+  return profile?.sessionState === 'active' && !refusedSessions.has(profile.id);
+}
+
+function sameCredentials(a: StoredSession, b: StoredSession): boolean {
+  return (
+    a.accessToken === b.accessToken &&
+    a.refreshToken === b.refreshToken &&
+    a.dpopJkt === b.dpopJkt &&
+    a.webId === b.webId &&
+    a.issuer === b.issuer
+  );
+}
+async function usableProfiles(store: Awaited<ReturnType<typeof getProfiles>>) {
+  const list = await store.list();
+  return {
+    ...list,
+    profiles: list.profiles.map((profile) =>
+      profile.sessionState === 'active' && refusedSessions.has(profile.id)
+        ? { ...profile, sessionState: 'signed-out' as const }
+        : profile,
+    ),
+  };
+}
 
 // One refresh-token redemption per profile; cancellation detaches just that waiter.
 const refreshes = new Map<
@@ -453,73 +499,85 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
         const ctx = await cancellable(refreshSignal, () => store.session(id));
         refreshSignal.throwIfAborted();
         if (!ctx) return null;
+        const generation = credentialChanges.get(id);
         if (ctx.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
           refreshHandoffs.delete(id);
           return ctx.session;
         }
+        // Keep the identity for offline saves, but never hand out expiring credentials.
+        if (isOffline()) {
+          offlineRefreshes.add(id);
+          return null;
+        }
+        offlineRefreshes.delete(id);
         try {
           const handoff = refreshHandoffs.get(id);
-          const sameChain =
-            handoff?.previous.accessToken === ctx.session.accessToken &&
-            handoff.previous.refreshToken === ctx.session.refreshToken &&
-            handoff.previous.dpopJkt === ctx.session.dpopJkt &&
-            handoff.previous.webId === ctx.session.webId &&
-            handoff.previous.issuer === ctx.session.issuer;
-          refreshHandoffs.delete(id);
+          const rotated =
+            handoff && sameCredentials(handoff.previous, ctx.session) ? handoff.updated : undefined;
+          // Waiters may detach at any time. Give the provider's actual answer a chance
+          // to settle even when the last one closes as the response arrives.
           const updated =
-            sameChain && handoff.updated.expiresAt >= Date.now() + EXPIRY_BUFFER_MS
-              ? handoff.updated
-              : await cancellable(refreshSignal, () =>
-                  refreshSession(
-                    sameChain ? handoff.updated : ctx.session,
-                    ctx.keyPair,
-                    refreshSignal,
-                  ),
-                );
+            rotated && rotated.expiresAt >= Date.now() + EXPIRY_BUFFER_MS
+              ? rotated
+              : await refreshSession(rotated ?? ctx.session, ctx.keyPair, refreshSignal);
           refreshSignal.throwIfAborted();
+          if (!updated) {
+            offlineRefreshes.add(id);
+            return null;
+          }
           refreshHandoffs.set(id, { previous: ctx.session, updated });
-          await cancellable(refreshSignal, () => store.updateSession(id, updated, refreshSignal));
+          await cancellable(refreshSignal, async () => {
+            await store.updateSession(id, updated, refreshSignal);
+            credentialChanges.set(id, Symbol());
+          });
           refreshSignal.throwIfAborted();
           refreshHandoffs.delete(id);
           return updated;
-        } catch {
+        } catch (error) {
           // Cancelling a waiter is not evidence that its credentials are invalid.
-          refreshSignal.throwIfAborted();
-          refreshHandoffs.delete(id);
-          return cancellable(refreshSignal, () =>
-            withProfileTask(id, async () => {
-              refreshSignal.throwIfAborted();
-              // Read and compare under the same lifecycle lock as re-login. A stale failure
-              // must neither sign out replacement credentials nor cancel their requests.
-              const current = await store.session(id);
-              refreshSignal.throwIfAborted();
-              if (
-                current?.session.accessToken === ctx.session.accessToken &&
-                current.session.refreshToken === ctx.session.refreshToken &&
-                current.session.dpopJkt === ctx.session.dpopJkt
-              ) {
-                // Validation commits us to teardown. Cancel every existing operation before
-                // awaiting persistence or purges, including this refresh's own waiter. From
-                // here cleanup must finish under the lifecycle lock independently of its signal.
-                cancelProfileOperations(id);
-                try {
+          if (refreshSignal.aborted && !(error instanceof RefreshRefused))
+            throw refreshSignal.reason;
+          // A refusal has arrived. Losing the last waiter now must not cancel the
+          // comparison or teardown. Both run under the same lock as a new login.
+          return withProfileTask(id, async () => {
+            const current = await store.session(id).catch((lookupError) => {
+              // Do not forget an explicit refusal when IndexedDB fails after the reply.
+              // Only this worker can have written replacement credentials in the meantime.
+              if (!(error instanceof RefreshRefused) || credentialChanges.get(id) !== generation)
+                throw lookupError;
+              return ctx;
+            });
+            if (current && sameCredentials(current.session, ctx.session)) {
+              refreshHandoffs.delete(id);
+              refusedSessions.add(id);
+              cancelProfileOperations(id);
+              try {
+                // If IndexedDB fails or the worker stops, finish this refusal on the next wake.
+                // Failure to keep this extra record must not stand in the way of revocation.
+                await rememberSignOuts(refusedSessions).catch(() => {});
+                await endSession(id, async () => {
                   try {
-                    await forgetProfileUse(id);
                     await store.signOut(id);
-                  } finally {
-                    await syncOriginGrants();
+                  } catch (error) {
+                    // A transient failure can precede persistence. Never repeat a committed
+                    // sign-out just because its later replica cleanup failed.
+                    if ((await store.get(id)).profile.sessionState !== 'active') {
+                      await clearRefusal(id);
+                      throw error;
+                    }
+                    await store.signOut(id);
                   }
-                } finally {
-                  // Revocation commits before replica cleanup, which may fail and need a retry.
-                  // A toolbar update may await this refresh; schedule its guarded repaint.
-                  void updateDefaultIconAndBroadcast().catch(() => {});
-                }
-              } else if (current && current.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
-                return current.session;
+                });
+              } finally {
+                // Revocation commits before replica cleanup, which may fail and need a retry.
+                // A toolbar update may await this refresh; schedule its guarded repaint.
+                void updateDefaultIconAndBroadcast().catch(() => {});
               }
-              return null;
-            }),
-          );
+            } else if (current && current.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
+              return current.session;
+            }
+            return null;
+          });
         }
       }),
     );
@@ -540,10 +598,27 @@ async function checkProfileSession(ctx: SessionContext, signal: AbortSignal): Pr
   const current = await cancellable(signal, () => store.session(ctx.profileId));
   signal.throwIfAborted();
   if (
+    refusedSessions.has(ctx.profileId) ||
+    ctx.session.expiresAt <= Date.now() ||
+    (current && current.session.expiresAt <= Date.now()) ||
     current?.session.dpopJkt !== ctx.session.dpopJkt ||
     current?.session.webId !== ctx.session.webId
   )
     throw new Error('Profile session changed.');
+}
+
+/** Recheck the captured session too. Its lifetime can end during the last grant read. */
+function stillGranted(
+  ctx: SessionContext,
+  grant: OriginGrant,
+  current: OriginGrant | null,
+): current is OriginGrant {
+  return (
+    ctx.session.expiresAt > Date.now() &&
+    !refusedSessions.has(ctx.profileId) &&
+    current?.profileId === ctx.profileId &&
+    current.createdAt === grant.createdAt
+  );
 }
 
 /** Read the live parent last, so expiry during a session lookup cannot disclose its contents. */
@@ -555,8 +630,7 @@ async function checkOriginAuthority(
   await checkProfileSession(ctx, signal);
   const current = await cancellable(signal, () => originGrantFor(parent.origin));
   signal.throwIfAborted();
-  if (current?.profileId !== ctx.profileId || current?.createdAt !== parent.createdAt)
-    throw new Error('Origin grant changed.');
+  if (!stillGranted(ctx, parent, current)) throw new Error('Origin grant changed.');
   return current;
 }
 
@@ -568,7 +642,7 @@ async function ensureSession(
   const store = await cancellable(signal, () => getProfiles());
   const id = profileId ?? (await cancellable(signal, () => store.getDefault()))?.profile.id;
   signal.throwIfAborted();
-  if (!id) return null;
+  if (!id || refusedSessions.has(id)) return null;
   let ctx = await cancellable(signal, () => store.session(id));
   signal.throwIfAborted();
   if (!ctx) return null;
@@ -578,19 +652,101 @@ async function ensureSession(
     ctx = await cancellable(signal, () => store.session(id));
     signal.throwIfAborted();
   }
-  return ctx ? { ...ctx, profileId: id } : null;
+  return ctx && !refusedSessions.has(id) && ctx.session.expiresAt > Date.now()
+    ? { ...ctx, profileId: id }
+    : null;
+}
+
+/** Only the extension's own surfaces may continue to show the account offline. */
+async function displayedProfile(): Promise<Profile | null> {
+  const ctx = await ensureSession();
+  if (!ctx && !isOffline()) return null;
+  const store = await getProfiles();
+  const record = ctx ? await store.get(ctx.profileId) : await store.getDefault();
+  return activeProfile(record?.profile) ? record.profile : null;
 }
 
 /** Statuses whose Response must have a null body (Fetch standard). */
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
-/** Withdraw what an account's sign-in allowed, and forget what its saves left in memory. */
-async function forgetProfileUse(profileId: string): Promise<void> {
+/** Retry an idempotent cleanup step once after a transient storage error. */
+async function cleanupStep(task: () => Promise<void>): Promise<void> {
+  try {
+    await task();
+  } catch {
+    await task();
+  }
+}
+
+/**
+ * Withdraw what an account's sign-in allowed, and forget what its saves left in memory. Saves
+ * still waiting outlive a session that ended by itself; signing out or removal drops them.
+ */
+async function forgetProfileUse(profileId: string, explicit: boolean): Promise<void> {
   savePods.delete(profileId);
   try {
     await formFill.revokeProfile(profileId);
   } finally {
-    await saves.forget(profileId).catch(() => {});
+    if (!explicit) await cleanupStep(() => saves.forget(profileId));
+  }
+}
+
+/** An explicit departure clears drafts. Automatic expiry only withdraws credentials. */
+const clearingSaves = new Map<string, string>();
+const cleanupKey = (webId: string) => `solid:clearing-saves:${webId}`;
+
+async function finishClearingSaves(webId: string): Promise<void> {
+  const key = cleanupKey(webId);
+  const id = clearingSaves.get(webId) ?? (await chrome.storage.local.get(key))[key];
+  if (typeof id !== 'string') return;
+  clearingSaves.set(webId, id);
+  try {
+    await cleanupStep(() => saves.forget(id));
+  } finally {
+    await forgetTyped(webId, id);
+  }
+  await chrome.storage.local.remove(key);
+  clearingSaves.delete(webId);
+}
+
+async function clearRefusal(id: string): Promise<void> {
+  if (!refusedSessions.delete(id)) return;
+  try {
+    await rememberSignOuts(refusedSessions);
+  } catch (error) {
+    // A later login must clear the old marker before committing fresh credentials.
+    refusedSessions.add(id);
+    throw error;
+  }
+}
+
+// Cleanup failures must never leave refused credentials in use. An automatic end keeps
+// unfinished saves, while a deliberate sign-out or removal forgets them.
+async function endSession(id: string, revoke: () => Promise<void>, webId?: string): Promise<void> {
+  offlineRefreshes.delete(id);
+  if (webId) {
+    refusedSessions.add(id);
+    clearingSaves.set(webId, id);
+    // A failed first database write must not leave a live session after a worker restart.
+    // If local storage is full, still revoke in IndexedDB and clear this worker's forms.
+    await cleanupStep(() => rememberSignOuts(refusedSessions, { [cleanupKey(webId)]: id })).catch(
+      () => {},
+    );
+  }
+  try {
+    try {
+      await forgetProfileUse(id, !!webId);
+    } finally {
+      await revoke();
+      await clearRefusal(id);
+    }
+  } finally {
+    try {
+      // A failure before the profile store reached its purge must still clear open forms.
+      if (webId && clearingSaves.has(webId)) await finishClearingSaves(webId);
+    } finally {
+      await syncOriginGrants();
+    }
   }
 }
 
@@ -605,16 +761,11 @@ async function teardownSession(sender?: MessageSender, stamp?: string): Promise<
       ? await store.get(grant.profileId)
       : null;
   await revokeThenPublish(async () => {
-    if (record)
-      await withProfileLifecycle(record.profile.id, async () => {
-        try {
-          await forgetProfileUse(record.profile.id);
-          await store.signOut(record.profile.id);
-        } finally {
-          await syncOriginGrants();
-        }
-      });
-    else if ((await store.list()).profiles.length === 0) {
+    if (record) {
+      const { id, webId } = record.profile;
+      await withProfileLifecycle(id, () => endSession(id, () => store.signOut(id), webId));
+    } else if ((await store.list()).profiles.length === 0) {
+      await forgetTyped();
       const [cache, db] = await Promise.all([getReplicaCache(), getReplicaDb()]);
       await purgeReplica(cache, db, null);
     }
@@ -1118,7 +1269,7 @@ async function broadcastTabStateChange(tab: chrome.tabs.Tab, version: number) {
     signal.throwIfAborted();
     if (!tabOrigin || !currentTab?.url || originOf(currentTab.url) !== tabOrigin) return;
     let tabWebId: string | null = null;
-    if (grant && bound) {
+    if (grant && bound && bound.session.expiresAt > Date.now()) {
       try {
         await checkOriginAuthority(grant, { ...bound, profileId: grant.profileId }, signal);
         tabWebId = bound.session.webId;
@@ -1155,26 +1306,24 @@ async function broadcastOriginGrantChange(origin: string): Promise<void> {
 async function broadcastTrustedStateChange(version: number): Promise<void> {
   const current = await (await getProfiles()).getDefault();
   if (version !== stateChangeVersion) return;
-  const webId = current?.profile.sessionState === 'active' ? current.profile.webId : null;
+  const webId = activeProfile(current?.profile) ? current.profile.webId : null;
   chrome.runtime.sendMessage({ type: 'SOLID_STATE_CHANGED', webId }).catch(() => {});
 }
 
-async function broadcastStateChange(ctx: SessionContext | null, version: number): Promise<void> {
-  const webId = ctx?.session.webId ?? null;
-
+async function broadcastStateChange(profile: Profile | null, version: number): Promise<void> {
   const tabs = await chrome.tabs.query({});
   // Tab discovery and grant reads can overlap a default switch. Discard the whole stale
   // notification, including its trusted-context copy, before sending any captured identity.
   const current = await (await getProfiles()).getDefault();
   if (version !== globalStateChangeVersion) return;
-  if (ctx) {
+  if (profile) {
     if (
-      current?.profile.id !== ctx.profileId ||
-      current.profile.sessionState !== 'active' ||
-      current.profile.webId !== webId
+      !activeProfile(current?.profile) ||
+      current.profile.id !== profile.id ||
+      current.profile.webId !== profile.webId
     )
       return;
-  } else if (current?.profile.sessionState === 'active') return;
+  } else if (activeProfile(current?.profile)) return;
   for (const tab of tabs) {
     await broadcastTabStateChange(tab, version);
     if (version !== globalStateChangeVersion) return;
@@ -1256,9 +1405,6 @@ function handleLoginDecision(
   return { ok: true };
 }
 
-/** Why the last sign-in from the extension's form failed; shown when the form opens again. */
-let signInError: string | undefined;
-
 /**
  * Only storing a finished sign-in is queued. The provider window and the hosts involved can take
  * as long as they like without holding up another sign-in.
@@ -1266,15 +1412,27 @@ let signInError: string | undefined;
 let loginCommits: Promise<unknown> = Promise.resolve();
 function commitLogin(
   { session, keyPair, name, photoUrl }: Awaited<ReturnType<typeof initiateLogin>>,
-  { makeDefault, byPage }: { readonly makeDefault: boolean; readonly byPage: boolean },
+  {
+    makeDefault,
+    byPage,
+    signal,
+  }: { readonly makeDefault: boolean; readonly byPage: boolean; readonly signal?: AbortSignal },
 ): Promise<void> {
   const { webId } = session;
   const run = loginCommits.then(async () => {
     const store = await getProfiles();
     const existing = (await store.list()).profiles.find((p) => p.webId === webId);
     const commit = async () => {
+      // Signing out while the provider was open or while the account lock was held wins.
+      signal?.throwIfAborted();
+      if (existing && refusedSessions.has(existing.id)) {
+        await endSession(existing.id, () => store.signOut(existing.id));
+        signal?.throwIfAborted();
+      }
       // The store applies the limit on accounts again, now that the provider has named this one.
       const profile = await store.login(session, keyPair, { webId, name, photoUrl }, byPage);
+      credentialChanges.set(profile.id, Symbol());
+      offlineRefreshes.delete(profile.id);
       if (makeDefault && !byPage) await store.setDefault(profile.id);
       // "Used before" lists the person's own choices, so an account a page added stays out of it.
       if (!profile.addedByPage) await rememberAccount({ webId, name, photoUrl });
@@ -1317,9 +1475,22 @@ async function handleLogin(
   const typed = message.type === 'SOLID_SIGN_IN';
   // A page may ask to sign in, but only the person decides which account is theirs to use.
   const byPage = !isExtensionContext(sender);
-  if (typed) signInError = undefined;
+  let attempt: Awaited<ReturnType<SignInProgress['begin']>> | undefined;
   try {
-    const { profiles } = await (await getProfiles()).list();
+    // Finish any interrupted cleanup on wake before accepting a new draft.
+    const store = await getProfiles();
+    if (typed) {
+      const next = isSaveSurface(sender) ? message.next : undefined;
+      if (next?.save === 'typed' && message.account !== true)
+        return { error: 'Sign in to the account you started saving with.' };
+      const clearing = clearingSaves.get(message.address);
+      if (clearing) {
+        if (next?.save === 'typed') return { error: 'This account has just signed out.' };
+        await withProfileTask(clearing, () => finishClearingSaves(message.address));
+      }
+      attempt = await signIns.begin({ address: message.address, next }, sender);
+    }
+    const { profiles } = await store.list();
     const wanted = typed ? signInUrl(message.address).href : message.webId;
     // Signing back in stays possible when full.
     if (
@@ -1328,14 +1499,22 @@ async function handleLogin(
     ) {
       throw new Error('At most 8 profiles.');
     }
-    const signedIn = await initiateLogin(await loginRequest(message, sender));
-    await commitLogin(signedIn, { makeDefault, byPage });
+    const signedIn = await initiateLogin({
+      ...(await loginRequest(message, sender)),
+      ...(attempt ? { signal: attempt.signal, onWindow: attempt.opened } : {}),
+    });
+    await commitLogin(signedIn, { makeDefault, byPage, signal: attempt?.signal });
+    const { webId } = signedIn.session;
+    await attempt?.succeeded(signedIn.name || new URL(webId).host, webId);
     await updateDefaultIconAndBroadcast();
-    return { ok: true, webId: signedIn.session.webId };
+    void saves.queue.run().catch(() => {});
+    void attempt?.carryOn().catch(() => {});
+    return { ok: true, webId };
   } catch (err) {
     if (typed) {
-      signInError = signInMessage(err);
-      return { error: signInError };
+      const error = signInMessage(err);
+      await attempt?.failed(error);
+      return { error };
     }
     return { error: err instanceof Error ? err.message : 'Login failed' };
   }
@@ -1345,22 +1524,20 @@ async function updateDefaultIconAndBroadcast(): Promise<void> {
   const version = ++stateChangeVersion;
   globalStateChangeVersion = version;
   const isCurrent = () => version === globalStateChangeVersion;
-  const ctx = await ensureSession();
-  const record = ctx ? await (await getProfiles()).get(ctx.profileId) : null;
-  const webId = ctx?.session.webId ?? null;
+  const profile = await displayedProfile();
   if (!isCurrent()) return;
-  if (webId && record)
+  if (profile)
     await setSignedInIcon(
       {
-        webId,
-        name: record.profile.label,
-        photoUrl: record.profile.avatar ?? null,
+        webId: profile.webId,
+        name: profile.label,
+        photoUrl: profile.avatar ?? null,
       },
       isCurrent,
     );
   else await setSignedOutIcon(isCurrent);
   await syncOriginGrants();
-  await broadcastStateChange(ctx, version);
+  await broadcastStateChange(profile, version);
 }
 
 async function handleProfiles(
@@ -1388,25 +1565,26 @@ async function handleProfiles(
         // Keeps the removing marker/error if cleanup failed, but clears the displayed identity.
         await revokeThenPublish(() =>
           withProfileLifecycle(message.profileId, async () => {
-            try {
-              await forgetProfileUse(message.profileId);
-              const { profile } = await store.get(message.profileId);
-              if (profile.addedByPage) await forgetRecentAccount(profile.webId);
-              await store.remove(message.profileId);
-            } finally {
-              await syncOriginGrants();
-            }
+            const { profile } = await store.get(message.profileId);
+            await endSession(
+              message.profileId,
+              async () => {
+                if (profile.addedByPage) await forgetRecentAccount(profile.webId);
+                await store.remove(message.profileId);
+              },
+              profile.webId,
+            );
           }),
         );
-        return { ok: true, ...(await store.list()) };
+        return { ok: true, ...(await usableProfiles(store)) };
       case 'SOLID_PROFILE_SET_DEFAULT':
         await store.setDefault(message.profileId);
         break;
       case 'SOLID_PROFILES_LIST':
-        return { ok: true, ...(await store.list()) };
+        return { ok: true, ...(await usableProfiles(store)) };
     }
     await updateDefaultIconAndBroadcast();
-    return { ok: true, ...(await store.list()) };
+    return { ok: true, ...(await usableProfiles(store)) };
   } catch (err) {
     // A failed SOLID_PROFILE_REMOVE has already published through revokeThenPublish.
     return { error: err instanceof Error ? err.message : 'Profile operation failed' };
@@ -1492,29 +1670,32 @@ async function handleGetState(
 ): Promise<SessionState> {
   const requestingOrigin = resolveRequestingOrigin(sender, message.stampedOrigin);
   const grant = requestingOrigin ? await originGrantFor(requestingOrigin) : null;
-  const ctx = isExtensionContext(sender)
-    ? await ensureSession()
-    : grant
-      ? await ensureSession(grant.profileId)
-      : null;
-  const profile = ctx ? (await (await getProfiles()).get(ctx.profileId)).profile : null;
-
   if (isExtensionContext(sender)) {
+    const profile = await displayedProfile();
     const recentAccounts = await chosenRecentAccounts();
-    const failure = signInError;
-    signInError = undefined;
+    const { error: failure, ...signIn } = await signIns.state(profile?.webId);
     return {
-      webId: ctx?.session.webId ?? null,
-      isActive: ctx !== null,
+      webId: profile?.webId ?? null,
+      isActive: profile !== null,
       name: profile?.label ?? null,
       photoUrl: profile?.avatar ?? null,
       recentAccounts,
+      signIn,
       ...(failure ? { signInError: failure } : {}),
     };
   }
 
+  const ctx = grant ? await ensureSession(grant.profileId) : null;
+  const record = ctx ? await (await getProfiles()).get(ctx.profileId) : null;
+  const profile = record?.profile;
   const latest = requestingOrigin ? await originGrantFor(requestingOrigin) : null;
-  const mayExpose = !!ctx && latest?.profileId === ctx.profileId;
+  const mayExpose =
+    !!ctx &&
+    !!grant &&
+    !!record?.session &&
+    activeProfile(profile) &&
+    sameCredentials(record.session, ctx.session) &&
+    stillGranted(ctx, grant, latest);
 
   return {
     webId: mayExpose ? (ctx?.session.webId ?? null) : null,
@@ -1807,6 +1988,8 @@ let signingInForAccess = false;
 
 /** Whether somebody signed in, in the extension's own window, to answer a site's request. */
 async function signInForAccess(origin: string): Promise<boolean> {
+  // Include an account whose sign-out is still committing. A cancelled request must
+  // not open a new login window in the middle of that revocation.
   const active = async () =>
     (await (await getProfiles()).list()).profiles.some((p) => p.sessionState === 'active');
   // An account that is signed in but gave no answer is not helped by signing in.
@@ -2379,7 +2562,7 @@ async function handleOriginGrants(message: OriginGrantRequest, sender: MessageSe
       return { error: 'Expiry may only be shortened; request fresh consent to extend it.' };
     if (message.type === 'SOLID_ORIGIN_GRANT_PROFILE') {
       const target = await (await getProfiles()).get(message.profileId);
-      if (target.profile.sessionState !== 'active') return { error: 'Profile is not active.' };
+      if (!activeProfile(target.profile)) return { error: 'Profile is not active.' };
       cancelProfileOperations(message.profileId);
     }
     // Two managers can both pass the check above; recheck against the committed grant so
@@ -2482,12 +2665,48 @@ chrome.runtime.onMessage.addListener(
             : Promise.resolve({ error: 'Sign-in by provider requires extension context.' }),
         );
         return true;
+      case 'SOLID_SIGN_IN_STEP':
+        respond(
+          isSaveSurface(sender)
+            ? getProfiles().then(() => signIns.step(message))
+            : Promise.resolve({ error: 'This needs the extension’s own window.' }),
+        );
+        return true;
+      case 'SOLID_SAVE_LOCAL_DRAFT': {
+        const id = sender.documentId;
+        respond(
+          id && isSaveSurface(sender)
+            ? getProfiles().then(() => signIns.remember(id, message.form))
+            : Promise.resolve({ error: 'This needs the extension’s own window.' }),
+        );
+        return true;
+      }
       case 'SOLID_SAVE_DRAFT':
       case 'SOLID_SAVE_CHECK':
       case 'SOLID_SAVE_CALENDARS':
       case 'SOLID_SAVE_COMMIT':
+      case 'SOLID_SAVE_UPDATE':
+      case 'SOLID_SAVE_REMOVE':
       case 'SOLID_SAVE_UNDO':
-        respond(saves.handle(message, sender));
+      case 'SOLID_SAVE_WAITING':
+        // Finish recovery before acquiring a draft or queue writer lock.
+        respond(
+          isSaveSurface(sender)
+            ? getProfiles().then(async () => {
+                const result = await saves.handle(message, sender);
+                // A successful save may finish after the window that started it closed.
+                if (
+                  sender.documentId &&
+                  result.ok &&
+                  ['SOLID_SAVE_COMMIT', 'SOLID_SAVE_UPDATE', 'SOLID_SAVE_REMOVE'].includes(
+                    message.type,
+                  )
+                )
+                  await signIns.remember(sender.documentId);
+                return result;
+              })
+            : saves.handle(message, sender),
+        );
         return true;
       case 'SOLID_GET_PENDING_LOGIN':
         sendResponse(handleGetPendingLogin(message, sender));
@@ -2534,7 +2753,7 @@ chrome.runtime.onMessage.addListener(
 );
 
 const formFill = new FormFillWorker({
-  profiles: async () => (await getProfiles()).list(),
+  profiles: async () => usableProfiles(await getProfiles()),
   load: async (profileId) => {
     const result = await withProfileOperation(profileId, async (signal) => {
       const ctx = await ensureSession(profileId);
@@ -2558,37 +2777,99 @@ const formFill = new FormFillWorker({
   commit: withProfileTask,
 });
 
-/** Where each account's pod is, for its current session key only. Rebuilt on wake. */
-const savePods = new Map<string, { jkt: string | undefined; storageUrl: string }>();
+/** Where each account's pod is and what was just read, for its current session key only. */
+const savePods = new Map<
+  string,
+  {
+    readonly jkt: string | undefined;
+    readonly webId: string;
+    readonly at: number;
+    readonly reads: RecentReads;
+    storageUrl?: string;
+  }
+>();
 
 const saves = new SaveWorker({
-  profiles: async () => (await getProfiles()).list(),
+  profiles: async () => {
+    const list = await usableProfiles(await getProfiles());
+    return { ...list, profiles: list.profiles.filter(({ webId }) => !clearingSaves.has(webId)) };
+  },
   defaults: loadSaveDefaults,
-  withPod: (profileId, task) =>
-    withProfileOperation(profileId, async (signal) => {
+  withPod: async (profileId, task) => {
+    const result = await withProfileOperation(profileId, async (signal) => {
       const ctx = await ensureSession(profileId, signal);
       if (!ctx) return null;
       const session = await buildFetchSession(ctx.session, ctx.keyPair, profileId, signal);
-      const known = savePods.get(profileId);
-      const pod = await openSavePod({
-        session,
-        webId: ctx.session.webId,
-        // Never the issuer's origin: a sign-in service is not somewhere to save.
-        podOrigins: await podOriginsFor(ctx.session, profileId, signal),
-        signal,
-        current: () => checkProfileSession(ctx, signal),
-        ...(known?.jkt === ctx.session.dpopJkt ? { storageUrl: known?.storageUrl } : {}),
-      });
-      savePods.set(profileId, { jkt: ctx.session.dpopJkt, storageUrl: pod.storageUrl });
+      const { dpopJkt: jkt, webId } = ctx.session;
+      signal.throwIfAborted();
+      const now = Date.now();
+      let known = savePods.get(profileId);
+      if (
+        !known ||
+        known.jkt !== jkt ||
+        known.webId !== webId ||
+        now < known.at ||
+        now - known.at > MAX_AGE_MS
+      ) {
+        known = { jkt, webId, at: now, reads: new RecentReads() };
+        savePods.set(profileId, known);
+      }
       try {
-        return await task(pod);
+        const pod = await openSavePod({
+          session,
+          webId,
+          // Never the issuer's origin: a sign-in service is not somewhere to save.
+          podOrigins: await podOriginsFor(ctx.session, profileId, signal),
+          signal,
+          current: () => checkProfileSession(ctx, signal),
+          storageUrl: known.storageUrl,
+        });
+        signal.throwIfAborted();
+        known.storageUrl = pod.storageUrl;
+        return await task({ ...pod, reads: known.reads });
       } catch (error) {
         // The pod may have moved; look it up again next time.
-        savePods.delete(profileId);
+        if (savePods.get(profileId) === known) savePods.delete(profileId);
         throw error;
       }
-    }),
+    });
+    // A session that just ended cancels this before it is stored as ended, which is the reason.
+    if (result === null) await profileTasks.get(profileId);
+    return result;
+  },
 });
+
+const signIns = new SignInProgress({
+  clearing: clearingSaves,
+  owner: async (id) => {
+    const { profile } = await (await getProfiles()).get(id);
+    return activeProfile(profile) && !profile.addedByPage ? profile.webId : undefined;
+  },
+  page: (request) => saves.pageToSave(request),
+  typed: typedSave,
+  openSave: (held) => saves.openDraft(held),
+  changed: () => void broadcastTrustedStateChange(stateChangeVersion).catch(() => {}),
+});
+
+/** What a person typed goes when they sign out, though not when a session ends by itself. */
+async function forgetTyped(webId?: string, profileId?: string): Promise<void> {
+  // Drain pending window opens before removing their session copies.
+  const clear = async () => {
+    try {
+      await signIns.forget(webId);
+    } finally {
+      await saves.forgetTyped(webId);
+    }
+  };
+  const result = await Promise.allSettled([
+    cleanupStep(clear),
+    ...(profileId ? [cleanupStep(() => saves.queue.forget(profileId))] : []),
+  ]);
+  if (chrome.storage.session)
+    void chrome.runtime.sendMessage({ type: 'SOLID_SAVE_CLEARED', profileId }).catch(() => {});
+  if (result.some((entry) => entry.status === 'rejected'))
+    throw new Error('Some unfinished saves couldn’t be cleared from this browser.');
+}
 
 /** First-run onboarding: prompt the user to PIN the toolbar action (extensions can't self-pin). */
 chrome.runtime.onInstalled.addListener((details) => {
@@ -2604,6 +2885,13 @@ chrome.runtime.onInstalled.addListener((details) => {
 registerSidePanel();
 registerFormFillMenu();
 saves.register();
+// A person can be looking at an offline form without having queued anything to send.
+globalThis.addEventListener?.('online', () => {
+  for (const id of [...offlineRefreshes]) {
+    offlineRefreshes.delete(id);
+    void withProfileOperation(id, (signal) => ensureSession(id, signal)).catch(() => {});
+  }
+});
 // Local settings/grants are worker-owned; content scripts only receive explicit responses.
 void chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 

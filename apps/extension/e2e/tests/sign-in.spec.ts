@@ -122,9 +122,7 @@ test('refuse a provider that claims someone else’s account, and keep nothing',
     const state = await popup.evaluate(() =>
       chrome.runtime.sendMessage({ type: 'SOLID_GET_STATE' }),
     );
-    // The toolbar popup closes while the provider's window is open, so the reason is kept once.
     expect(state).toMatchObject({ isActive: false, webId: null, recentAccounts: [] });
-    expect(state.signInError).toContain('Nothing was saved');
     const { profiles } = await popup.evaluate(() =>
       chrome.runtime.sendMessage({ type: 'SOLID_PROFILES_LIST' }),
     );

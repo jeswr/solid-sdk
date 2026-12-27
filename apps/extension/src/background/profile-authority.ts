@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.1-Sol (Codex)
 /** Worker-owned migration and lazy IndexedDB authority. No caller falls back to legacy tokens. */
 import { DpopKeyDb } from './core/dpop-key-db';
@@ -10,6 +11,18 @@ import {
   loadProfile,
   loadSession,
 } from './session-store';
+
+const PENDING = 'solid:pending-sign-outs';
+
+/** Record the ids awaiting revocation and any associated cleanup in a single local write. */
+export function rememberSignOuts(
+  ids: ReadonlySet<string>,
+  cleanup?: Readonly<Record<string, string>>,
+): Promise<void> {
+  return ids.size
+    ? chrome.storage.local.set({ [PENDING]: [...ids], ...cleanup })
+    : chrome.storage.local.remove(PENDING);
+}
 
 export function profileAuthority(
   purge: (webId: string) => Promise<void>,
@@ -56,6 +69,13 @@ export function profileAuthority(
             }
           },
         );
+        // Finish interrupted revocations before any extension surface or page gets a session.
+        const pending = (await chrome.storage.local.get(PENDING))[PENDING];
+        if (Array.isArray(pending)) {
+          for (const { id, sessionState } of (await store.list()).profiles)
+            if (sessionState === 'active' && pending.includes(id)) await store.signOut(id);
+          await chrome.storage.local.remove(PENDING);
+        }
         return store;
       } catch (error) {
         db.close();

@@ -145,6 +145,8 @@ interface CapturedSender {
   origin?: string;
   url?: string;
   id?: string;
+  documentId?: string;
+  frameId?: number;
 }
 type MessageListener = (
   message: unknown,
@@ -1093,6 +1095,53 @@ describe('SOLID_GET_STATE scopes the WebID (PII) to granted origins', () => {
     expect((res.recentAccounts as unknown[]).length).toBe(1);
   });
 
+  it.each([
+    'expiry',
+    'new grant',
+    'new sign-in',
+  ])('withholds page identity on %s during the final account lookup', async (change) => {
+    const { a, store } = await twoProfiles();
+    await loadWorker();
+    const { ProfileStore: WorkerStore } = await import('../src/background/core/profile-store');
+    const get = WorkerStore.prototype.get;
+    const now = vi.spyOn(Date, 'now');
+    const lookup = vi.spyOn(WorkerStore.prototype, 'get').mockImplementationOnce(async function (
+      this: ProfileStore,
+      id,
+    ) {
+      if (change === 'expiry') now.mockReturnValue(a.session.expiresAt);
+      if (change === 'new grant') {
+        const grants = storage.get('solid:origin-grants') as { createdAt: number }[];
+        storage.set(
+          'solid:origin-grants',
+          grants.map((grant) => ({ ...grant, createdAt: grant.createdAt - 1 })),
+        );
+      }
+      if (change === 'new sign-in') {
+        const replacement = await profileCredentials();
+        await store.login(replacement.session, replacement.keyPair, replacement.display);
+      }
+      return get.call(this, id);
+    });
+    try {
+      const state = await sendMessage(
+        { type: 'SOLID_GET_STATE', stampedOrigin: PROFILE_APP_A.origin },
+        PROFILE_APP_A,
+      );
+      expect(lookup).toHaveBeenCalledWith('1');
+      expect(state).toMatchObject({
+        isActive: false,
+        webId: null,
+        name: null,
+        photoUrl: null,
+        recentAccounts: [],
+      });
+    } finally {
+      now.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
   it('WITHHOLDS the WebID from a FORGED state request (sender ≠ stamp)', async () => {
     await seedSession();
     storage.set('solid:granted-origins', ['https://pm.example']);
@@ -1496,9 +1545,9 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     await loadWorker();
     const { webId } = mine.session;
     await profileMessage('SOLID_SIGN_IN', { address: webId, account: true });
-    expect(initiateLogin).toHaveBeenLastCalledWith({ webId });
+    expect(initiateLogin).toHaveBeenLastCalledWith(expect.objectContaining({ webId }));
     await profileMessage('SOLID_SIGN_IN', { address: webId, account: false });
-    expect(initiateLogin).toHaveBeenLastCalledWith({ address: webId });
+    expect(initiateLogin).toHaveBeenLastCalledWith(expect.objectContaining({ address: webId }));
   });
 
   // One site's grant running out used to abort every operation on the account.
@@ -1526,6 +1575,62 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     // Signing out still ends it.
     await profileMessage('SOLID_LOGOUT');
     expect(reading?.aborted).toBe(true);
+  });
+
+  it('uses what it just read again for the same sign-in only', async () => {
+    const { store, a } = await twoProfiles();
+    await loadWorker();
+    const webId = a.session.webId;
+    const storageUrl = new URL('/', webId).href;
+    const asked: string[] = [];
+    fetchImpl = async (url, init) => {
+      asked.push(`${init?.method ?? 'GET'} ${url}`);
+      const type = '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+      const headers = {
+        'content-type': 'text/turtle',
+        etag: '"1"',
+        'updates-via': 'wss://pod.example/',
+      };
+      if (String(url) === webId.split('#')[0])
+        return new Response(
+          `<${webId}> <http://www.w3.org/ns/pim/space#storage> <${storageUrl}> .`,
+          { headers },
+        );
+      const link = `${type}, <${url}.acl>; rel="acl"`;
+      return new Response(null, {
+        status: String(url) === storageUrl ? 200 : 404,
+        headers: { ...headers, link, 'wac-allow': 'user="read write append control"' },
+      });
+    };
+    const check = async () => {
+      await sendMessage(
+        { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: 'https://a.example/' },
+        { ...PROFILE_OWNER, id: EXTENSION_ID } as CapturedSender,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const rules = () => asked.filter((request) => request.endsWith('/bookmarks/.acl')).length;
+    await check();
+    expect(rules()).toBe(1);
+    await check();
+    expect(rules()).toBe(1);
+    // Signing in again brings a new key.
+    const again = await profileCredentials();
+    await store.login(again.session, again.keyPair, { ...again.display, photoUrl: null });
+    await check();
+    expect(rules()).toBe(2);
+    const profiles = () =>
+      asked.filter((request) => request === `GET ${webId.split('#')[0]}`).length;
+    const before = profiles();
+    const later = Date.now() + 61_000;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      await check();
+      expect(profiles()).toBe(before + 1);
+      expect(rules()).toBe(3);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('broadcasts each identity only to its own granted tabs', async () => {
@@ -2244,6 +2349,225 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
   it.each([
     'SOLID_LOGOUT',
     'SOLID_PROFILE_REMOVE',
+  ])('withdraws access on %s even before the profile database can commit', async (type) => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const draft = { id: 'a', owner: a.session.webId, draft: { title: 'Private draft' } };
+    storage.set('solid:sign-in', { drafts: [draft] });
+    expect((await profileFetch()).status).toBe(200);
+    const write = vi.spyOn(profileDb, 'write').mockRejectedValue(new Error('Cannot write'));
+    try {
+      expect(await profileMessage(type, { profileId: '1' })).toHaveProperty('error');
+      expect(profileDb.state.records[0].session).toEqual(a.session);
+      expect(storage.get('solid:pending-sign-outs')).toEqual(['1']);
+      expect(JSON.stringify([...storage])).not.toContain('Private draft');
+      expect(await profileMessage('SOLID_GET_STATE')).toMatchObject({
+        isActive: false,
+        webId: null,
+      });
+      expect(await profileMessage('SOLID_PROFILES_LIST')).toMatchObject({
+        profiles: [
+          { id: '1', sessionState: 'signed-out' },
+          { id: '2', sessionState: 'active' },
+        ],
+      });
+      fetchCalls.length = 0;
+      expect(await profileFetch()).toHaveProperty('error');
+      expect(fetchCalls).toHaveLength(0);
+    } finally {
+      write.mockRestore();
+    }
+    await loadWorker();
+    expect(await profileMessage('SOLID_GET_STATE')).toMatchObject({ isActive: false, webId: null });
+    expect(profileDb.state.records[0]).toMatchObject({
+      session: null,
+      keyPair: null,
+      grantedOrigins: [],
+      classGrants: [],
+    });
+    expect(profileDb.state.records[1].session).toEqual(b.session);
+    expect(storage.has('solid:pending-sign-outs')).toBe(false);
+    // Removal was reported as failed. It is safe to retry once persistence is available.
+    if (type === 'SOLID_PROFILE_REMOVE') {
+      expect(await profileMessage(type, { profileId: '1' })).toHaveProperty('ok', true);
+      expect(profileDb.state.records.map(({ profile }) => profile.id)).toEqual(['2']);
+    }
+  });
+
+  it.each(
+    ['SOLID_LOGOUT', 'SOLID_PROFILE_REMOVE'].flatMap((type) =>
+      ['set', 'remove'].map((stage) => ({ type, stage })),
+    ),
+  )('clears the form when $type cannot $stage its local recovery marker', async ({
+    type,
+    stage,
+  }) => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    storage.set('solid:sign-in', {
+      drafts: [{ owner: a.session.webId, draft: { title: 'Private draft' } }],
+    });
+    const marker = `solid:clearing-saves:${a.session.webId}`;
+    let attempts = 0;
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    const remove = chrome.storage.local.remove.bind(chrome.storage.local);
+    const unavailable = () => {
+      attempts++;
+      throw new Error('Storage unavailable');
+    };
+    const failure =
+      stage === 'set'
+        ? vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values) => {
+            if (marker in values) unavailable();
+            return set(values);
+          })
+        : vi.spyOn(chrome.storage.local, 'remove').mockImplementation(async (key) => {
+            if (String(key) === marker) unavailable();
+            return remove(key);
+          });
+    const answer = await profileMessage(type, { profileId: '1' });
+    expect(attempts).toBe(2);
+    if (stage === 'set') expect(answer.ok).toBe(true);
+    else
+      expect(answer.error).toBe(
+        type === 'SOLID_LOGOUT' ? 'Error: Storage unavailable' : 'Storage unavailable',
+      );
+    expect(JSON.stringify([...storage])).not.toContain('Private draft');
+    expect(profileDb.state.records.find((r) => r.profile.id === '1')?.session ?? null).toBeNull();
+    expect(storage.has(marker)).toBe(stage === 'remove');
+    failure.mockRestore();
+    await loadWorker();
+    expect(await profileMessage('SOLID_PROFILES_LIST')).toHaveProperty('ok', true);
+    expect(storage.has(marker)).toBe(false);
+    expect(storage.has('solid:pending-sign-outs')).toBe(false);
+    expect(profileDb.state.records.find((r) => r.profile.id === '2')?.session).toEqual(b.session);
+  });
+
+  it.each(
+    [
+      'solid:sign-in',
+      'solid:save-drafts',
+      'solid:save-waiting',
+      'solid:save-receipts',
+      'solid:save-seen:1',
+    ].flatMap((key) => ['SOLID_LOGOUT', 'SOLID_PROFILE_REMOVE'].map((type) => ({ key, type }))),
+  )('clears only the departing account on $type after a transient error in $key', async ({
+    key,
+    type,
+  }) => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const first = { owner: a.session.webId, typed: { note: 'Private draft' } };
+    const second = { owner: b.session.webId, typed: { note: 'Other draft' } };
+    storage.set('solid:sign-in', { drafts: [first, second] });
+    storage.set('solid:save-drafts', { a: first, b: second });
+    storage.set('solid:save-waiting', { 1: [first], 2: [second] });
+    storage.set('solid:save-receipts', {
+      a: { ...first, profileId: '1' },
+      b: { ...second, profileId: '2' },
+    });
+    storage.set('solid:save-seen:1', first);
+    const set = chrome.storage.session.set.bind(chrome.storage.session);
+    const remove = chrome.storage.session.remove.bind(chrome.storage.session);
+    let failed = false;
+    const failOnce = (target: string) => {
+      if (!failed && key === target) {
+        failed = true;
+        throw new Error('Cannot clear this yet');
+      }
+    };
+    vi.spyOn(chrome.storage.session, 'set').mockImplementation(async (values) => {
+      for (const key of Object.keys(values)) failOnce(key);
+      return set(values);
+    });
+    vi.spyOn(chrome.storage.session, 'remove').mockImplementation(async (key) => {
+      failOnce(String(key));
+      return remove(key);
+    });
+    const broadcast = vi.spyOn(chrome.runtime, 'sendMessage');
+    expect(await profileMessage(type, { profileId: '1' })).toMatchObject({ ok: true });
+    expect(failed).toBe(true);
+    expect(JSON.stringify([...storage])).not.toContain('Private draft');
+    expect(storage.get('solid:sign-in')).toEqual({ drafts: [second] });
+    expect(storage.get('solid:save-drafts')).toEqual({ b: second });
+    expect(storage.get('solid:save-waiting')).toEqual({ 2: [second] });
+    expect(storage.get('solid:save-receipts')).toEqual({ b: { ...second, profileId: '2' } });
+    expect(broadcast).toHaveBeenCalledWith({ type: 'SOLID_SAVE_CLEARED', profileId: '1' });
+  });
+
+  it.each(
+    ['solid:sign-in', 'solid:save-waiting', 'solid:save-receipts'].flatMap((key) =>
+      ['SOLID_LOGOUT', 'SOLID_PROFILE_REMOVE'].map((type) => ({ key, type })),
+    ),
+  )('finishes $type on wake when $key stays unavailable through sign-out', async ({
+    key,
+    type,
+  }) => {
+    const { a, b } = await twoProfiles();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const make = (id: string, owner: string, title: string) => {
+      const draft = { url: 'https://news.example/article', title };
+      return {
+        id,
+        owner,
+        webId: owner,
+        profileId: id,
+        draft,
+        item: { kind: 'bookmark', ...draft },
+        held: 'Waiting',
+      };
+    };
+    const first = make('1', a.session.webId, 'Private draft');
+    const second = make('2', b.session.webId, 'Other draft');
+    storage.set('solid:sign-in', {
+      address: a.session.webId,
+      error: 'Closed.',
+      drafts: [first, second],
+    });
+    storage.set('solid:save-drafts', { a: first, b: second });
+    storage.set('solid:save-receipts', { a: first, b: second });
+    storage.set('solid:save-waiting', { 1: [first], 2: [second] });
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    const unavailable = vi.spyOn(chrome.storage.local, 'set').mockImplementation(async (values) => {
+      if (key in values) throw new Error('Storage unavailable');
+      return set(values);
+    });
+    const marker = `solid:clearing-saves:${a.session.webId}`;
+    expect(await profileMessage(type, { profileId: '1' })).toHaveProperty('error');
+    expect(profileDb.state.records[0]).toMatchObject({
+      profile: { sessionState: type === 'SOLID_LOGOUT' ? 'signed-out' : 'removing' },
+      session: null,
+      keyPair: null,
+    });
+    expect(storage.get(marker)).toBe('1');
+    expect(JSON.stringify(storage.get(key))).toContain('Private draft');
+    const state = await profileMessage('SOLID_GET_STATE');
+    expect(state.signIn).toEqual({ held: 'Other draft', heldId: '2' });
+    expect(state.signInError).toBeUndefined();
+    const waiting = await sendMessage(
+      { type: 'SOLID_SAVE_WAITING', action: 'list' },
+      { ...PROFILE_OWNER, id: EXTENSION_ID },
+    );
+    expect(waiting.waiting).toEqual([expect.objectContaining({ id: '2' })]);
+    unavailable.mockRestore();
+    await loadWorker();
+    expect(await profileMessage('SOLID_PROFILES_LIST')).toHaveProperty('ok', true);
+    expect(storage.has(marker)).toBe(false);
+    expect(JSON.stringify([...storage])).not.toContain('Private draft');
+    expect(storage.get('solid:sign-in')).toEqual({ drafts: [second] });
+    expect(storage.get('solid:save-drafts')).toEqual({ b: second });
+    expect(storage.get('solid:save-receipts')).toEqual({ b: second });
+    expect(storage.get('solid:save-waiting')).toEqual({ 2: [second] });
+    expect(profileDb.state.records.some((r) => r.profile.sessionState === 'removing')).toBe(false);
+  });
+
+  it.each([
+    'SOLID_LOGOUT',
+    'SOLID_PROFILE_REMOVE',
   ])('publishes sign-out after %s cleanup fails and retries the purge on wake', async (type) => {
     const { a, b } = await twoProfiles();
     installIconCanvas();
@@ -2710,6 +3034,45 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     expect(badge).toHaveBeenLastCalledWith({ text: ' ' });
   });
 
+  it('keeps a new sign-in when the previous refusal arrives during a database outage', async () => {
+    const { a } = await twoProfiles();
+    const next = await profileCredentials();
+    vi.doMock('../src/background/auth-flow', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../src/background/auth-flow')>()),
+      initiateLogin: vi.fn(async () => ({ ...next, name: 'alice', photoUrl: null })),
+    }));
+    await loadWorker();
+    const { ProfileStore: Store } = await import('../src/background/core/profile-store');
+    let deny!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      deny = resolve;
+    });
+    profileDb.state.records[0].session = { ...a.session, expiresAt: 0 };
+    const lookup = vi.spyOn(Store.prototype, 'session');
+    fetchImpl = async (url) => {
+      if (url !== a.session.tokenEndpoint) return new Response(null, { status: 404 });
+      await waiting;
+      lookup.mockRejectedValueOnce(new Error('Cannot read this session'));
+      return new Response(null, { status: 401 });
+    };
+    const pending = profileMessage('SOLID_GET_STATE');
+    await vi.waitFor(() =>
+      expect(fetchCalls.some(({ url }) => url === a.session.tokenEndpoint)).toBe(true),
+    );
+    try {
+      expect(await profileMessage('SOLID_LOGIN', { webId: a.session.webId })).toHaveProperty(
+        'ok',
+        true,
+      );
+    } finally {
+      deny();
+    }
+    expect((await pending).error).toBe('Profile storage unavailable.');
+    expect(storage.has('solid:pending-sign-outs')).toBe(false);
+    expect(profileDb.state.records[0].session).toEqual(next.session);
+    expect(await profileMessage('SOLID_GET_STATE')).toMatchObject({ isActive: true });
+  });
+
   it('checks refresh failure credentials after a queued re-login commits', async () => {
     const { a, b } = await twoProfiles();
     const replacement = await profileCredentials();
@@ -2966,6 +3329,7 @@ describe('saving and signing in by provider belong to the extension’s own wind
   const page = 'https://attacker.example';
   const messages = [
     { type: 'SOLID_SAVE_DRAFT', tabId: 1 },
+    { type: 'SOLID_SAVE_LOCAL_DRAFT' },
     { type: 'SOLID_SAVE_CHECK', kind: 'bookmark', profileId: '1', url: `${page}/` },
     {
       type: 'SOLID_SAVE_COMMIT',
@@ -3000,7 +3364,12 @@ describe('saving and signing in by provider belong to the extension’s own wind
     fetchCalls.length = 0;
     const before = JSON.stringify([...storage]);
     for (const message of messages) {
-      const reply = await sendMessage(message, from);
+      const reply = await sendMessage(
+        message,
+        message.type === 'SOLID_SAVE_LOCAL_DRAFT'
+          ? { ...from, documentId: 'not-a-save-surface' }
+          : from,
+      );
       expect(reply.error, message.type).toBeTruthy();
       expect(reply.ok, message.type).toBeUndefined();
       // Nothing about the account comes back either.
@@ -3008,5 +3377,48 @@ describe('saving and signing in by provider belong to the extension’s own wind
     }
     expect(fetchCalls).toEqual([]);
     expect(JSON.stringify([...storage])).toBe(before);
+  });
+
+  it('accepts only an identified save window and its verified account for recovery', async () => {
+    const { a, b } = await twoProfiles();
+    profileDb.state.records[1].profile = {
+      ...profileDb.state.records[1].profile,
+      addedByPage: true,
+    };
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const sender = { ...PROFILE_OWNER, id: EXTENSION_ID, documentId: 'current' };
+    const type = 'SOLID_SAVE_LOCAL_DRAFT';
+    const form = {
+      draft: { title: 'Story', url: 'https://news.example/story' },
+      typed: { kind: 'bookmark', values: { bookmark: { note: 'Thoughts' } } },
+      profileId: '1',
+      webId: a.session.webId,
+    };
+    for (const from of [
+      { ...sender, frameId: 3 },
+      { ...sender, url: `${root}/options/options.html` },
+      { ...sender, documentId: undefined },
+    ])
+      expect(await sendMessage({ type, form }, from)).toHaveProperty('error');
+    expect(
+      await sendMessage({ type, form: { ...form, webId: b.session.webId } }, sender),
+    ).toHaveProperty('error');
+    expect(
+      await sendMessage(
+        { type, form: { ...form, profileId: '2', webId: b.session.webId } },
+        sender,
+      ),
+    ).toHaveProperty('error');
+    expect(JSON.stringify([...storage])).not.toContain('Thoughts');
+    expect(await sendMessage({ type, form }, sender)).toEqual({ ok: true });
+    expect(storage.get('solid:sign-in')).toMatchObject({
+      drafts: [{ owner: a.session.webId, documentId: 'current', typed: form.typed }],
+    });
+    expect(await sendMessage({ type }, { ...sender, documentId: 'another' })).toEqual({ ok: true });
+    expect(JSON.stringify([...storage])).toContain('Thoughts');
+    expect(await sendMessage({ type: 'SOLID_LOGOUT' }, sender)).toHaveProperty('ok', true);
+    expect(await sendMessage({ type, form }, sender)).toHaveProperty('error');
+    expect(JSON.stringify([...storage])).not.toContain('Thoughts');
   });
 });
