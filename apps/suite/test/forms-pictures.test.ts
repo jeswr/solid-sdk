@@ -17,6 +17,8 @@ import { eraseExpired, eraseForm, restoreForm, trashForm } from "../src/apps/for
 import {
   createFormsStore,
   FormChangedError,
+  MAX_FORM_BYTES,
+  makeFolder,
   type StoredForm,
   writeAnswer,
 } from "../src/apps/forms/lib/data/store";
@@ -1278,16 +1280,205 @@ it("cleans up only its own upload after a copy stops", async () => {
   expect(await (await pod.fetch(at)).text()).toBe("another file");
   expect(kept).toHaveBeenCalledWith(expect.arrayContaining([at]));
 });
+/** Earlier forms recorded the deletion in RDF, before the list of file versions. */
+async function olderDeletion(
+  library: Awaited<ReturnType<typeof setup>>,
+  form = library.form,
+  comment = "",
+) {
+  const { pod, store } = library;
+  await trashForm(library, form);
+  const graph = await parseRdf(await (await pod.fetch(form.url)).text(), "text/turtle", {
+    baseIRI: form.url,
+  });
+  await pod.fetch(form.url, {
+    method: "PUT",
+    headers: TTL,
+    body: comment + (await serialize(graph)),
+  });
+  return store.read(form.url);
+}
+
+async function answered() {
+  const library = await setup();
+  const { access, shape, pod, form } = library;
+  await access.open(shape, anyone);
+  const folder = answersFolder(shape);
+  const reply = `${folder}one.ttl`;
+  const put = (url: string, body: string) => pod.fetch(url, { method: "PUT", headers: TTL, body });
+  const { body } = await writeAnswer(form.model, `${reply}#response`, {});
+  await put(reply, body);
+  return { ...library, folder, reply, body, put };
+}
+
+it("removes an unchanged older answer and its empty folder without a warning", async () => {
+  const library = await answered();
+  const entry = await olderDeletion(library);
+  const kept = vi.fn();
+  await eraseForm(library, entry, kept);
+  expect(library.pod.has(library.reply)).toBe(false);
+  expect(library.pod.has(library.folder)).toBe(false);
+  expect(kept).not.toHaveBeenCalled();
+});
+
+it("keeps an empty answers folder created after an older deletion", async () => {
+  const library = await setup();
+  const entry = await olderDeletion(library);
+  const folder = answersFolder(library.shape);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  const { storage } = await formReader(library.alice);
+  await makeFolder(storage, folder);
+  const kept = vi.fn();
+  await eraseForm(library, entry, kept);
+  expect(library.pod.has(folder)).toBe(true);
+  expect(kept).toHaveBeenCalledWith([folder]);
+});
+
+it("deletes recognised answers from older Trash entries and reports everything else", async () => {
+  const library = await answered();
+  const { folder, reply, put, pod, form, shape, tab } = library;
+  const attachment = `${folder}one-file-${crypto.randomUUID()}`;
+  const other = `${folder}other.ttl`;
+  const previous = `${folder}old.ttl`;
+  const note = `${folder}notes.ttl`;
+  const later = `${folder}later.ttl`;
+  const names = new Map([[attachment, "bird.png"]]);
+  const sent = await writeAnswer(form.model, `${reply}#response`, {}, undefined, names);
+  await put(reply, sent.body);
+  await pod.fetch(attachment, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "bird",
+  });
+  const different = atAddress(form.model, shape.replace(".ttl#", "-other.ttl#"));
+  await put(other, (await writeAnswer(different, `${other}#response`, {})).body);
+  await put(previous, (await writeAnswer(form.model, `${previous}#it`, {})).body);
+  await put(note, "# Personal notes");
+  const older = await olderDeletion(library);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  await put(later, (await writeAnswer(form.model, `${later}#response`, {})).body);
+  const kept: string[] = [];
+  await eraseForm(await tab(), older, (urls) => kept.push(...urls));
+  expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(reply)).toBe(false);
+  expect(pod.has(previous)).toBe(false);
+  expect(pod.has(attachment)).toBe(false);
+  expect(kept.sort()).toEqual([other, note, later, folder].sort());
+  for (const url of kept) expect(pod.has(url)).toBe(true);
+});
+
+it.each([
+  "listing",
+  "version",
+])("keeps a correction saved after reading the older entry's %s", async (step) => {
+  const library = await answered();
+  const { folder, reply, put, pod, form } = library;
+  const head = await pod.fetch(reply, { method: "HEAD" });
+  const entry = await olderDeletion(library);
+  const saved = await pod.fetch(folder);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  const corrected = await writeAnswer(form.model, `${reply}#response`, {
+    [form.model.fields[0]?.key as string]: ["Correction"],
+  });
+  await put(reply, corrected.body);
+  library.faults((url, method) => {
+    if (url === folder && method === "GET") return saved.clone();
+    if (step === "version" && url === reply && method === "HEAD") return head.clone();
+  });
+  const kept = vi.fn();
+  await eraseForm(library, entry, kept);
+  expect(await (await pod.fetch(reply)).text()).toBe(corrected.body);
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([reply]));
+});
+
+it("resumes an older deletion using only the versions recorded on confirmation", async () => {
+  const library = await answered();
+  const { folder, reply, put, pod, form, body, tab, faults } = library;
+  const other = `${folder}two.ttl`;
+  await put(other, (await writeAnswer(form.model, `${other}#it`, {})).body);
+  const older = await olderDeletion(library);
+  let claimedForm = false;
+  faults((url, method) => {
+    if (url === form.url && method === "PUT") claimedForm = true;
+    return claimedForm && url === form.url && method === "GET"
+      ? new Response(null, { status: 503 })
+      : undefined;
+  });
+  await expect(eraseForm(library, older)).rejects.toThrow();
+  faults(() => undefined);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() - 60_000);
+  await put(reply, `${body}\n`);
+  const next = await tab();
+  const claimed = await next.store.read(form.url);
+  expect(claimed.erasing).toBe(true);
+  const kept = vi.fn();
+  await eraseForm(next, claimed, kept);
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([reply]));
+  expect(await (await pod.fetch(reply)).text()).toBe(`${body}\n`);
+  expect(pod.has(other)).toBe(false);
+});
+
+it("keeps the original form when even an empty record would not fit", async () => {
+  const library = await setup();
+  const { form, store, pod } = library;
+  const small = await store.save(form, { ...form.model, description: "鳥" });
+  const gone = await trashForm(library, small);
+  const text = await (await pod.fetch(form.url)).text();
+  const size = new TextEncoder().encode(text).byteLength;
+  const { stored } = await restoreForm(library, gone.stored);
+  const large = await store.save(stored, {
+    ...stored.model,
+    description: "鳥".repeat(2 + Math.floor((MAX_FORM_BYTES - size) / 3)),
+  });
+  await expect(trashForm(library, large)).rejects.toThrow();
+  expect((await store.read(form.url)).etag).toBe(large.etag);
+});
+
+it("keeps an older deletion readable when its answer versions would exceed the form limit", async () => {
+  const library = await answered();
+  const { store, form, pod, folder, put, body } = library;
+  const size = (await (await pod.fetch(form.url)).arrayBuffer()).byteLength;
+  const large = await store.save(form, {
+    ...form.model,
+    description: "鳥".repeat(Math.floor((MAX_FORM_BYTES - size - 640) / 3)),
+  });
+  for (let index = 0; index < 12; index++) await put(`${folder}${index}.ttl`, body);
+  const older = await olderDeletion(library, large);
+  const kept = vi.fn();
+  await eraseForm(library, older, kept);
+  expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(`${folder}0.ttl`)).toBe(true);
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([folder, `${folder}0.ttl`]));
+});
+
+it("keeps an answer covered by an unreadable deletion record", async () => {
+  const library = await answered();
+  const { form, pod, reply } = library;
+  const entry = await olderDeletion(library, form, "# forms-files-v1 incomplete\n");
+  const kept = vi.fn();
+  await eraseForm(library, entry, kept);
+  expect(pod.has(reply)).toBe(true);
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([reply]));
+});
+
+it("keeps unrecorded answers on automatic expiry and reports them", async () => {
+  const library = await answered();
+  const { form, pod, reply, store } = library;
+  const older = await olderDeletion(library);
+  vi.spyOn(store, "storageTime").mockResolvedValue(new Date(Date.now() + 40 * 86_400_000));
+  const kept = vi.fn();
+  await eraseExpired(library, { ...older, modified: new Date() }, vi.fn(), kept);
+  expect(pod.has(form.url)).toBe(false);
+  expect(pod.has(reply)).toBe(true);
+  expect(kept).toHaveBeenCalledWith(expect.arrayContaining([reply]));
+});
+
 it("leaves pictures from older deletions in storage and reports them", async () => {
   const library = await setup();
   const { saved, url } = await library.add();
-  const { stored } = await trashForm(library, saved);
-  const graph = await parseRdf(await (await library.pod.fetch(saved.url)).text(), "text/turtle", {
-    baseIRI: saved.url,
-  });
-  await library.pod.fetch(saved.url, { method: "PUT", headers: TTL, body: await serialize(graph) });
+  const stored = await olderDeletion(library, saved);
   const left = vi.fn();
-  await eraseForm(library, await library.store.read(stored.url), left);
+  await eraseForm(library, stored, left);
   expect(left).toHaveBeenCalledWith(expect.arrayContaining([url]));
   expect(library.pod.has(url)).toBe(true);
 });
@@ -1477,7 +1668,10 @@ it("leaves private notes in place when marking ends", async () => {
   expect(await (await pod.fetch(url)).text()).toBe("# Private notes");
 });
 
-it("keeps a private document with no answers for the quiz", async () => {
+it.each([
+  "current",
+  "older",
+])("keeps a private document with no answers for the quiz on %s deletion", async (when) => {
   const library = await setup();
   const quiz = await library.store.save(library.form, {
     ...library.form.model,
@@ -1485,7 +1679,11 @@ it("keeps a private document with no answers for the quiz", async () => {
   });
   const url = quiz.url.replace("/forms/", "/forms/marks/");
   await library.pod.fetch(url, { method: "PUT", headers: TTL, body: "# Other private notes" });
-  const { stored } = await trashForm(library, await library.store.read(quiz.url));
+  const current = await library.store.read(quiz.url);
+  const stored =
+    when === "older"
+      ? await olderDeletion(library, current)
+      : (await trashForm(library, current)).stored;
   const kept: string[] = [];
   await eraseForm(library, stored, (files) => kept.push(...files));
   expect(kept).toContain(url);

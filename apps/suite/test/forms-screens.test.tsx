@@ -398,6 +398,49 @@ it("makes a form when asked to by the palette or the launcher, once", async () =
   expect((await store.list()).forms).toHaveLength(2);
 });
 
+it.each([
+  "strong",
+  "weak",
+])("keeps only ticks for unchanged answers after refresh with a %s validator", async (validator) => {
+  const { session, access, form, answer, store, pod } = await setup();
+  await access.open(form.model.shape, { kind: "anyone" });
+  await answer("first", "Original");
+  await answer("second", "Unchanged");
+  if (validator === "weak") {
+    const fetch = pod.fetch;
+    vi.spyOn(pod, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/first.ttl")) response.headers.set("etag", 'W/"same"');
+      return response;
+    });
+  }
+  at.query = `form=${formParam(form.url, store.formsFolder)}&view=answers&show=table`;
+  show(session);
+  const selectAll = await screen.findByRole("checkbox", {
+    name: "Select all answers on this page",
+  });
+  fireEvent.click(selectAll);
+  await screen.findByText("2 selected");
+
+  await answer("first", "Corrected words");
+  fireEvent(document, new Event("visibilitychange"));
+  const row = (text: string) => within(screen.getByRole("row", { name: new RegExp(text) }));
+  await screen.findByText("Corrected words");
+  expect(row("Corrected words").getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+  expect(row("Unchanged").getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+  expect(selectAll.getAttribute("aria-checked")).toBe("mixed");
+  expect(screen.getByText("1 selected")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await screen.findByRole("heading", { name: "1 answer" });
+  expect(screen.queryByRole("toolbar", { name: "Selected answers" })).toBeNull();
+  const folder = answersFolder(form.model.shape);
+  expect(pod.has(`${folder}first.ttl`)).toBe(true);
+  expect(pod.has(`${folder}second.ttl`)).toBe(false);
+});
+
 it("keeps the corrected words and reports their location when a confirmation is open", async () => {
   const { session, access, form, answer, store, pod } = await setup();
   await access.open(form.model.shape, { kind: "anyone" });

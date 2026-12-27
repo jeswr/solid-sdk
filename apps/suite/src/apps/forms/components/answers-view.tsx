@@ -41,7 +41,7 @@ import {
   summarise,
 } from "../lib/answers";
 import { answersCsv, csvName } from "../lib/csv";
-import { type ReceivedAnswers, TooManyAnswersError } from "../lib/data/store";
+import { type ReceivedAnswers, strongVersion, TooManyAnswersError } from "../lib/data/store";
 import { answersFolder } from "../lib/form-url";
 import { asked, cellsOf, type FormModel, rightAnswers } from "../lib/questions";
 import { type Scores, score, scores } from "../lib/quiz";
@@ -363,7 +363,7 @@ export function AnswersView({
           <TabsContent value="table">
             <AnswersTable
               form={form}
-              answers={answers}
+              received={received}
               remove={(chosen) =>
                 void ask(
                   chosen.flatMap(allOf),
@@ -707,25 +707,31 @@ function SummaryCard({
 
 function AnswersTable({
   form,
-  answers,
+  received,
   remove,
 }: {
   form: FormModel;
-  answers: readonly Answer[];
+  received: ReceivedAnswers;
   remove: (answers: Answer[]) => void;
 }) {
+  const { answers, versions } = received;
   const fields = asked(form).flatMap(cellsOf);
   const marks = answers.map(({ values }) => score(form, values));
   const nameOf = useContactNames(answers.some(({ sender }) => sender));
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  // An answer that has gone since it was ticked no longer counts.
-  const chosen = answers.filter((answer) => ticked.has(idOf(answer)));
-  const tick = (ids: string[], on: boolean) =>
+  // A tick covers the exact versions of all copies. Without a strong
+  // version for each, it belongs only to the row from this read.
+  const tickId = (answer: Answer) => {
+    const tags = answer.urls.map((url) => versions?.get(url) ?? null);
+    return tags.every(strongVersion) ? JSON.stringify([answer.urls, tags]) : answer;
+  };
+  const [ticked, setTicked] = useState<ReadonlySet<string | Answer>>(new Set());
+  const chosen = answers.filter((answer) => ticked.has(tickId(answer)));
+  const tick = (rows: Answer[], on: boolean) =>
     setTicked((current) => {
       const next = new Set(current);
-      for (const id of ids)
-        if (on) next.add(id);
-        else next.delete(id);
+      for (const row of rows)
+        if (on) next.add(tickId(row));
+        else next.delete(tickId(row));
       return next;
     });
   return (
@@ -754,7 +760,7 @@ function AnswersTable({
                   checked={
                     chosen.length === answers.length || (chosen.length ? "indeterminate" : false)
                   }
-                  onCheckedChange={(on) => tick(answers.map(idOf), on === true)}
+                  onCheckedChange={(on) => tick(answers, on === true)}
                 />
               </th>
               <th scope="col">Arrived</th>
@@ -776,8 +782,8 @@ function AnswersTable({
                 <td className="fm-cell-action">
                   <Checkbox
                     aria-label={`Select answer ${index + 1}`}
-                    checked={ticked.has(idOf(answer))}
-                    onCheckedChange={(on) => tick([idOf(answer)], on === true)}
+                    checked={ticked.has(tickId(answer))}
+                    onCheckedChange={(on) => tick([answer], on === true)}
                   />
                 </td>
                 <th scope="row">{sentText(answer.sent)}</th>
