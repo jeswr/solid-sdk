@@ -29,6 +29,16 @@ const answersOf = ({ answers }: FormEntry) =>
     ? "all its answers"
     : `its ${answers} ${answers === 1 ? "answer" : "answers"}`;
 
+function deletionStatus({ model, modified, erasing }: FormEntry) {
+  if (erasing) return "Deletion started. Finish deleting this form.";
+  const deleted = new Date(model.deleted as string);
+  // Only show a lower bound when the storage also supplied a start date.
+  const earliest = modified && erasedAfter((modified > deleted ? modified : deleted).toISOString());
+  return earliest && earliest > new Date()
+    ? `Deleted for good on or after ${formatDay(earliest)}`
+    : `Deleted ${formatDay(deleted)}`;
+}
+
 /** Deleted forms, which come back with their answers until their time is up. */
 export function TrashView() {
   const { status, trash, library, reload, drop, restore } = useForms();
@@ -71,7 +81,8 @@ export function TrashView() {
         Trash
       </AppHeading>
       <p className="fm-muted">
-        Deleted forms stay here with their answers for {TRASH_DAYS} days. Nobody can answer them.
+        Deleted forms stay here with their answers for at least {TRASH_DAYS} days. Nobody can answer
+        them.
       </p>
       {!trash.length ? (
         <EmptyState
@@ -81,7 +92,7 @@ export function TrashView() {
       ) : (
         <ul className="fm-grid">
           {trash.map((form) => {
-            const { url, model, answers } = form;
+            const { url, answers } = form;
             return (
               <li key={url} className="fm-card fm-form-card">
                 <h2 className="fm-trash-name">{nameOf(form)}</h2>
@@ -89,9 +100,7 @@ export function TrashView() {
                   {answers === undefined
                     ? ""
                     : `${answers} ${answers === 1 ? "answer" : "answers"} · `}
-                  {form.erasing
-                    ? "Deletion started. Finish deleting this form."
-                    : `Deleted for good on ${formatDay(erasedAfter(model.deleted as string))}`}
+                  {deletionStatus(form)}
                 </p>
                 <div className="fm-actions">
                   {!form.erasing && (

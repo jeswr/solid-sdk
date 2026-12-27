@@ -317,6 +317,8 @@ test("a deleted site comes back closed, and opens when its author says so", asyn
   await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
   await open(page, "/publish?view=trash");
   await expect(button(page, "Restore The little field journal")).toBeVisible();
+  await expect(page.getByText(/at least 30 days/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "Trash" })).toContainText("Site · Deleted");
   await capture(page, "trash-site");
   await button(page, "Restore The little field journal").click();
   await button(page, "Open").click();

@@ -163,6 +163,25 @@ it("brings a form back from Trash, or deletes it for good after asking", async (
   expect(pod.has(answersFolder(form.model.shape))).toBe(false);
 });
 
+it("keeps the form available without an expiry date while storage cannot date its deletion", async () => {
+  const { session, store, access, form } = await setup();
+  const { stored } = await trashForm(
+    { store, access },
+    form,
+    new Date(Date.now() - 31 * 86_400_000),
+  );
+  vi.spyOn(store, "list").mockResolvedValue({
+    forms: [{ ...stored, modified: null }],
+    skipped: [],
+    pictured: new Set(),
+  });
+  at.query = "view=trash";
+  show(session);
+  await screen.findByRole("button", { name: "Restore Tea" });
+  expect(screen.queryByText(/Deleted for good on/)).toBeNull();
+  expect(screen.getByText(/at least 30 days/)).toBeTruthy();
+});
+
 it("clears out what was deleted over 30 days ago, by the storage's clock, when Forms opens", async () => {
   const { session, form, pod, requests, store, access } = await setup();
   await trashForm({ store, access }, form);

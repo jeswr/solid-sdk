@@ -13,11 +13,13 @@ import { preparePicture } from "../src/apps/publish/components/prepare-picture";
 import { SiteCard } from "../src/apps/publish/components/publish-app";
 import { lookValue, startLook } from "../src/apps/publish/components/site-look";
 import { SiteDialog } from "../src/apps/publish/components/site-settings";
+import { TrashView } from "../src/apps/publish/components/trash-view";
+import { formatDay } from "../src/lib/dates";
 
 const pod = vi.hoisted(() => ({
   repository: { publicUrl: () => "https://storage.example/public/sites/test/" },
   session: { displayName: "Author", storageUrl: "https://storage.example/", fetch: vi.fn() },
-  snapshot: { closed: [], sites: [], trash: { sites: [] } },
+  snapshot: { closed: [], sites: [], trash: { sites: [] as StoredSite[] } },
   workspace: { settings: vi.fn(), addPicture: vi.fn(), createSite: vi.fn() },
 }));
 vi.mock("../src/apps/publish/state/publish-context", () => ({ usePublish: () => pod }));
@@ -42,9 +44,21 @@ const site: StoredSite = {
 };
 afterEach(() => {
   cleanup();
+  pod.snapshot.trash.sites = [];
   vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("shows the recorded deletion and the minimum stay when the device was a month behind", () => {
+  const deleted = new Date(Date.now() - 31 * 86_400_000);
+  pod.snapshot.trash.sites = [{ ...site, data: { ...site.data, deleted } }];
+  render(<TrashView />);
+  const trash = screen.getByRole("list", { name: "Trash" });
+  expect(trash.textContent).toContain(`Site · Deleted ${formatDay(deleted)}`);
+  expect(trash.textContent).not.toContain("Kept until");
+  expect(screen.getByText(/at least 30 days/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore Winter" })).toBeTruthy();
 });
 
 it("shows completed links during editing and accepts ordinary web, email and phone addresses", () => {

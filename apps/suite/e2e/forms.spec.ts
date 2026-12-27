@@ -208,7 +208,8 @@ test("the list copies and deletes forms, and the samples have answers", async ({
     await expect(page.getByText(`Deleted “${name}”`)).toBeVisible();
   }
   await page.goto("/forms?view=trash");
-  await expect(help).toContainText("3 answers · Deleted for good on");
+  await expect(help).toContainText("3 answers · Deleted for good on or after");
+  await capture(page, "forms-trash-dates");
   await accessible(page);
   await button(page, "Delete forever: Copy of Can you help at the open day?").click();
   await expect(page.getByRole("alertdialog")).toContainText("This can't be undone");

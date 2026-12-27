@@ -27,7 +27,7 @@ async function tell(work: Promise<Undo | undefined>, name: string, open: boolean
   };
   toast.success(`Deleted “${name}”`, {
     ...(notice === undefined ? {} : { id: notice }),
-    description: `It is in Trash for ${TRASH_DAYS} days.`,
+    description: `It stays in Trash for at least ${TRASH_DAYS} days.`,
     action: { label: "Undo", onClick: () => void bringBack() },
   });
   return true;
