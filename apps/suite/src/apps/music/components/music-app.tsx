@@ -27,6 +27,7 @@ import {
   Settings2,
   Share2,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -66,6 +67,7 @@ const navigation = [
   ["Playlists", "/music/playlists", ListMusic],
   ["Liked songs", "/music/liked", Heart],
   ["History", "/music/history", History],
+  ["Trash", "/music/trash", Trash2],
 ] as const;
 function Sidebar({ session }: { session: PodSession }) {
   const pathname = useRoutePathname();
@@ -249,7 +251,7 @@ function Chrome({ session, children }: { session: PodSession; children: ReactNod
             {music.saving ? "Saving…" : music.notice}
           </p>
         </div>
-        {pathname === "/music/import" ? null : (
+        {pathname === "/music/import" || pathname === "/music/trash" ? null : (
           <div className="mus-fab-slot">
             <AddMenu floating />
           </div>

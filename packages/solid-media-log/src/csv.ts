@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Reading and writing CSV within limits. These are not part of what the package offers. */
 import {
   MAX_CSV_COLUMNS,
@@ -45,6 +46,6 @@ export function* boundedRows(text: string, most = MAX_IMPORT_ROWS): Generator<st
 /** Spreadsheets run cells that start like a formula, so those get a leading apostrophe. */
 export function cell(value: string | number | undefined): string {
   const text = value === undefined ? "" : String(value);
-  const inert = /^[=+\-@\t\r']/.test(text) ? `'${text}` : text;
+  const inert = /^[=+\-@\t\r\n']/.test(text) ? `'${text}` : text;
   return /[",\r\n]/.test(inert) ? `"${inert.replaceAll('"', '""')}"` : inert;
 }

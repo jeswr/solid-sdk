@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaList, MediaRecord } from "@jeswr/solid-media-log";
 import {
@@ -302,10 +303,11 @@ export function ListPage({
   onEdit: (list: MediaList) => void;
   onRetry: () => void;
 }) {
-  const { records, lists, listActions, offline, finish, shared, share, stopSharing } =
+  const { records, lists, listActions, offline, finish, shared, share, checkSharing, stopSharing } =
     useMediaApp();
   const router = useRouter();
   const [preparing, setPreparing] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [noting, setNoting] = useState<string>();
   const view = useMemo(
@@ -329,6 +331,20 @@ export function ListPage({
     );
   const remove = async () => {
     if (await listActions.remove(list)) router.replace(LISTS_HREF);
+  };
+  const sharing = shared[list.url];
+  const busy = offline || !!lists.saving || preparing || checking || sharing?.state === "ending";
+  const askToDelete = async () => {
+    if (isOpenToOthers(sharing)) return setDeleting(true);
+    setChecking(true);
+    try {
+      if (await checkSharing(list)) setDeleting(true);
+      else await remove();
+    } catch {
+      toast.error("Couldn't check who can open this list. It hasn't been deleted. Try again.");
+    } finally {
+      setChecking(false);
+    }
   };
   const noted = view.items.find(({ id }) => id === noting);
   const copy = () =>
@@ -371,7 +387,7 @@ export function ListPage({
             variant="ghost"
             label="Share list"
             aria-busy={preparing}
-            disabled={offline || lists.unavailable}
+            disabled={busy || lists.unavailable || sharing?.state === "stuck"}
             onClick={() => {
               if (preparing) return;
               setPreparing(true);
@@ -391,8 +407,9 @@ export function ListPage({
           <IconButton
             variant="ghost"
             label="Delete list"
-            disabled={offline}
-            onClick={() => (isOpenToOthers(shared[list.url]) ? setDeleting(true) : void remove())}
+            disabled={busy || lists.unavailable}
+            aria-busy={checking}
+            onClick={() => void askToDelete()}
           >
             <Trash2 size={18} aria-hidden="true" />
           </IconButton>

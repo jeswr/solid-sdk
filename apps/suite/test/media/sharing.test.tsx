@@ -1,7 +1,17 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { type SharedMediaTitle, serializeSharedMediaList } from "@jeswr/solid-media-log";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../../src/lib/session/pod-session";
@@ -87,6 +97,7 @@ import { MediaApp } from "../../src/apps/media/components/media-app";
 import { SharedList } from "../../src/apps/media/components/shared-list";
 import { sharedHref } from "../../src/apps/media/lib/shared/address";
 import { openedKey } from "../../src/apps/media/lib/shared/open";
+import { useSharing } from "../../src/apps/media/state/use-sharing";
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const FRIEND = `https://friend.example/media/shared/${"a".repeat(32)}-${"b".repeat(20)}/`;
@@ -108,9 +119,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-async function openList() {
+async function openList(refuse?: (url: string, method: string) => boolean) {
   const { pod, session } = await countedPod();
-  mocks.session = session();
+  const owner = session();
+  mocks.session = refuse
+    ? {
+        ...owner,
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          refuse(String(input), init?.method ?? "GET")
+            ? Promise.resolve(new Response(null, { status: 503 }))
+            : owner.fetch(input, init),
+      }
+    : owner;
   address.current = "/media/lists";
   render(<MediaApp />);
   const link = await screen.findByRole("link", { name: /To watch with Bob/ }, { timeout: 15_000 });
@@ -328,4 +348,108 @@ it("adds everything on a list at once, except what is on the shelf", async () =>
   add.mockRejectedValueOnce(new Error("offline") as never);
   press("Played it: Sealed");
   await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Couldn't add Sealed. Try again."));
+});
+
+it("won't delete a list when the check for a shared copy fails", async () => {
+  let blocked = false;
+  await openList((url, method) => blocked && method === "GET" && url.endsWith("/media/shared/"));
+  blocked = true;
+  press("Delete list");
+  await waitFor(() =>
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("hasn't been deleted")),
+  );
+  expect(screen.getByRole("heading", { name: "To watch with Bob" })).toBeTruthy();
+  blocked = false;
+  press("Delete list");
+  await waitFor(() => expect(address.current).toBe("/media/lists"));
+});
+
+it("keeps the owner's list if closing it fails, and keeps it private if deleting it then fails", async () => {
+  let refusing: "nothing" | "copy" | "own" = "nothing";
+  const { pod } = await openList(
+    (url, method) =>
+      method === "DELETE" &&
+      ((refusing === "copy" && url.includes("/media/shared/")) ||
+        (refusing === "own" && url.includes("/media/lists/"))),
+  );
+  press("Share list");
+  const folder = (await dialog()).dataset.url as string;
+  press("Give Sam access");
+  await screen.findByText(/Shared with 1 person/);
+  refusing = "copy";
+  press("Delete list");
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }),
+  );
+  await screen.findByText(/copy for them couldn't be deleted/);
+  expect(screen.getByRole("button", { name: "Share list" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  press("Share list");
+  expect(screen.queryByRole("dialog", { name: "Share" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "To watch with Bob" })).toBeTruthy();
+  refusing = "own";
+  press("Delete list");
+  fireEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }),
+  );
+  await waitFor(() =>
+    expect(mocks.error).toHaveBeenCalledWith(
+      expect.stringContaining("Couldn't delete To watch with Bob"),
+    ),
+  );
+  expect((await pod.fetch(folder)).status).toBe(404);
+  expect(screen.getByRole("heading", { name: "To watch with Bob" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Sharing" })).toBeNull();
+  refusing = "nothing";
+  press("Delete list");
+  await waitFor(() => expect(address.current).toBe("/media/lists"));
+}, 30000);
+
+it("lets the owner retry a failed background check without reloading the page", async () => {
+  let refused = true;
+  await openList((url, method) => refused && method === "GET" && url.endsWith("/media/shared/"));
+  fireEvent(window, new Event("focus"));
+  const retry = await screen.findByRole(
+    "button",
+    { name: "Check sharing again" },
+    { timeout: 5000 },
+  );
+  expect(screen.getByText(/Other people may still see an older copy/)).toBeTruthy();
+  refused = false;
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(screen.queryByText(/Other people may still see an older copy/)).toBeNull(),
+  );
+  expect(screen.getByRole("heading", { name: "To watch with Bob" })).toBeTruthy();
+});
+
+it("doesn't pass anything on when focus comes back before the library is ready", async () => {
+  const { session } = await countedPod();
+  const { result } = renderHook(() => useSharing(session(), undefined));
+  const follow = vi.spyOn(result.current.store, "follow");
+  fireEvent(window, new Event("focus"));
+  expect(follow).not.toHaveBeenCalled();
+});
+
+it("checks the last saved state once after changes settle, even after removing the last list", async () => {
+  const { session } = await countedPod();
+  const account = session();
+  vi.useFakeTimers();
+  try {
+    const { result, rerender, unmount } = renderHook(() =>
+      useSharing(account, { lists: [], records: [] }),
+    );
+    const follow = vi.spyOn(result.current.store, "follow").mockResolvedValue(undefined);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    rerender();
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(follow).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(follow).toHaveBeenCalledWith([], [], true);
+    unmount();
+    expect(follow).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Long videos, and Music's long recordings, that play while they load. The player asks the suite's
 // own address for a part, the service worker passes the question to this page, and this page reads
 // that part as the person.
@@ -76,7 +77,12 @@ export async function openVideo(
   kind: Kind = "video",
 ): Promise<Blob | VideoStream | Response | undefined> {
   const response = await read(url, { signal, headers: rangeOf(0) });
-  if (response.status === 200) return response;
+  // A denied or missing recording doesn't need a second request for the whole file.
+  if (
+    response.status === 200 ||
+    (kind === "audio" && [401, 403, 404, 410].includes(response.status))
+  )
+    return response;
   const first = await partOf(response, 0, kind);
   if (!first) return undefined;
   if (first.body.byteLength === first.size) return new Blob([first.body], { type: first.type });

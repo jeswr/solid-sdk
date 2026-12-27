@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { type MediaEntry, type MediaKind, MediaPrivacyError } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
@@ -264,10 +265,23 @@ export function fillField(form: HTMLFormElement | null, name: string, value: str
   const field = form?.elements.namedItem(name);
   if (field instanceof HTMLInputElement) field.value = String(value);
 }
-/** What went wrong with a save, in words that say what to do. */
+/** Explain access and space errors without asking people to reconnect. */
+export function storageProblem(error: unknown): string | undefined {
+  if (!(error instanceof StorageError)) return;
+  if (error.code === "unauthenticated") return "Sign in again to open your Media folder.";
+  if (error.code === "forbidden")
+    return "You don’t have access. Check that you’re using the right account.";
+  if (error.code === "insufficient-storage")
+    return "Your pod is full. Free up some space and try again.";
+}
 export function saveError(error: unknown): string {
   if (error instanceof TypeError || error instanceof MediaPrivacyError) return error.message;
   if (error instanceof StorageError && error.code === "precondition-failed")
     return "This item was changed somewhere else. Your changes are still here. Save again to keep them.";
-  return "Couldn't save this. Your changes are still here. Try again.";
+  const problem = storageProblem(error);
+  if (error instanceof StorageError && error.committedUrl)
+    return `Couldn't save this and confirm the result. ${problem ? `${problem} ` : ""}Check your shelf before trying again.`;
+  return problem
+    ? `Couldn't save this. ${problem} Your changes are still here.`
+    : "Couldn't save this. Your changes are still here. Try again.";
 }

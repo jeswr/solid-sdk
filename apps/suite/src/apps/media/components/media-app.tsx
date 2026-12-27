@@ -42,9 +42,9 @@ import { useOptionalUndo } from "@/shell/undo/provider";
 import { ensureMediaSample } from "../demo/sample";
 import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
-import { listFrom } from "../lib/list-files";
 import { collections, LISTS_HREF, listHref } from "../lib/lists";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
+import { checkMember } from "../lib/shared/access";
 import { SHARED_PATH, sharedListIn } from "../lib/shared/address";
 import { entryOf } from "../lib/shared/contents";
 import {
@@ -67,7 +67,7 @@ import { useMediaSearchItems } from "../state/use-search-items";
 import { useSharing } from "../state/use-sharing";
 import { AddDialog, type AddOutcome, DetailsDialog, FinishDialog } from "./dialogs";
 import { DiaryView } from "./diary-view";
-import { KIND_ICONS } from "./fields";
+import { KIND_ICONS, storageProblem } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
 import { useKeyboardRoom } from "./keyboard-room";
@@ -114,7 +114,9 @@ async function openRepository(session: PodSession): Promise<MediaRepository> {
 }
 async function openFiles(session: PodSession): Promise<MediaFiles> {
   const { storage } = await openPodClient(session);
-  return mediaFiles(storage, privateContainerCheck(session, "Media"));
+  return mediaFiles(storage, privateContainerCheck(session, "Media"), (url) =>
+    checkMember(session, url, storage),
+  );
 }
 /** Where the sidebar, with its "Add item", is a closed drawer. */
 const compactQuery = "(max-width: 1023px)";
@@ -224,13 +226,13 @@ function Sidebar({
 function plainError(error: unknown, fallback: string): string {
   return error instanceof TypeError || error instanceof MediaPrivacyError
     ? error.message
-    : fallback;
+    : (storageProblem(error) ?? fallback);
 }
 type OpenDialog =
   | { name: "add"; title?: string; list?: MediaList }
   | { name: "list"; list?: MediaList }
   | { name: "lists"; records: readonly MediaRecord[] }
-  | { name: "share"; list: MediaList; folder: string }
+  | { name: "share"; list: MediaList; records: readonly MediaRecord[]; folder: string }
   | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
 
@@ -397,13 +399,16 @@ function Tracker({ session }: { session: PodSession }) {
     settled ? { lists: lists.lists, records: state.records } : undefined,
   );
   const share = async (list: MediaList) => {
+    if (!settled) {
+      toast.error("Wait until your library has loaded and your changes are saved, then try again.");
+      return;
+    }
     try {
-      const folder = await sharing.store.prepare(list, store.getSnapshot().records);
-      setDialog({ name: "share", list, folder });
+      const records = store.getSnapshot().records;
+      const folder = await sharing.store.prepare(list, records);
+      setDialog({ name: "share", list, records, folder });
     } catch (error) {
-      toast.error(
-        plainError(error, `Couldn't get '${list.data.title}' ready to share. Nothing was shared.`),
-      );
+      toast.error(plainError(error, `Couldn't check access to '${list.data.title}'. Try again.`));
     }
   };
   const stopSharing = async (list: MediaList) => {
@@ -530,18 +535,6 @@ function Tracker({ session }: { session: PodSession }) {
       toast.error(plainError(error, `Couldn't delete ${record.data.title}. Try again.`));
     }
   };
-  /** Says how many could be made; the rest have been said to have failed. */
-  const makeLists = async (files: readonly MediaListFile[]) => {
-    let made = 0;
-    for (const file of files)
-      try {
-        await listStore.create(listFrom(file, store.getSnapshot().records));
-        made++;
-      } catch (error) {
-        toast.error(plainError(error, `Couldn't save the list '${file.title}'. Import it again.`));
-      }
-    return made;
-  };
   const runImport = (
     entries: MediaEntry[],
     already: number,
@@ -549,36 +542,35 @@ function Tracker({ session }: { session: PodSession }) {
     files: readonly MediaListFile[],
   ) => {
     router.replace(entries.length ? "/media" : LISTS_HREF);
-    const listsAdded = async () => {
-      const made = await makeLists(files);
-      return made > 0 && `Added ${made} ${made === 1 ? "list" : "lists"}.`;
-    };
-    if (!entries.length) {
-      void listsAdded().then((message) => message && toast.success(message));
-      return;
-    }
     void store
-      .importEntries(entries, already, own)
-      .then(async (job) => {
+      .importEntries(entries, already, own, files.length ? { files, store: listStore } : undefined)
+      .then((job) => {
         if (job.error === "incomplete-library") {
           toast.error(
             "Couldn't check your whole library for duplicates, so nothing was imported. Refresh and try again.",
           );
           return;
         }
+        const progress = job.lists;
         const message = [
           job.cancelled && "Import cancelled.",
           job.error === "owner-only" &&
             "Some items weren't saved because your pod couldn't confirm that only you can see them.",
-          `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
+          entries.length > 0 && `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
           job.skipped > 0 && `${job.skipped} already on your shelf.`,
           job.failed > 0 && `${job.failed} couldn't be saved.`,
-          // They name what has just been added.
-          !job.cancelled && !job.error && (await listsAdded()),
+          files.length > 0 && job.failed > 0 && "No lists were added. Try the same files again.",
+          progress &&
+            progress.added > 0 &&
+            `Added ${progress.added} ${progress.added === 1 ? "list" : "lists"}.`,
+          progress && progress.skipped > 0 && `${progress.skipped} already in your lists.`,
+          progress &&
+            progress.failed.length > 0 &&
+            `Couldn't save ${progress.failed.length === 1 ? `'${progress.failed[0]}'` : `${progress.failed.length} lists`}. Try the same files again.`,
         ]
           .filter(Boolean)
           .join(" ");
-        if (job.failed) toast.error(message);
+        if (job.failed || progress?.failed.length) toast.error(message);
         else toast.success(message);
       })
       .catch(() => toast.error("Couldn't start this import. Try again."));
@@ -643,6 +635,7 @@ function Tracker({ session }: { session: PodSession }) {
     addToLists: (records) => setDialog({ name: "lists", records }),
     addForList: (list, title) => setDialog({ name: "add", title, list }),
     shared: sharing.shared,
+    checkSharing: (list) => sharing.store.checkBeforeDelete(list.url),
     share,
     stopSharing,
     shelfAddress: shelfAddress.current,
@@ -665,6 +658,7 @@ function Tracker({ session }: { session: PodSession }) {
   if (shown && isOpen(shown.data))
     shortcuts.push(["f", "Mark as finished", () => context.finish(shown), canAdd]);
   const job = state.importJob;
+  const listsDone = job?.lists && job.lists.added + job.lists.skipped + job.lists.failed.length;
   const sharedFolder = sharedListIn(params.get("list"));
   const toLists = (
     <Button asChild variant="outline">
@@ -721,12 +715,14 @@ function Tracker({ session }: { session: PodSession }) {
               <p>
                 {job.checking
                   ? "Checking your library for duplicates…"
-                  : `Added ${job.imported} of ${job.total}`}
+                  : job.lists
+                    ? `Saving lists… ${listsDone} of ${job.lists.total}`
+                    : `Added ${job.imported} of ${job.total}`}
               </p>
               <progress
                 aria-label="Import"
-                max={job.total}
-                {...(job.checking ? {} : { value: job.processed })}
+                max={job.lists?.total ?? (job.total || 1)}
+                {...(job.checking ? {} : { value: listsDone ?? job.processed })}
               />
               <Button size="sm" variant="ghost" onClick={() => store.cancelImport()}>
                 Cancel import
@@ -737,6 +733,14 @@ function Tracker({ session }: { session: PodSession }) {
             <p className="media-notice" role="status">
               Some of your library couldn't be read yet. Refresh to try again.
             </p>
+          )}
+          {sharing.problem && (page === "list" || page === "lists") && (
+            <div className="media-notice" role="status">
+              <p>Couldn't check your shared lists. Other people may still see an older copy.</p>
+              <Button size="sm" variant="outline" disabled={!settled} onClick={sharing.retry}>
+                Check sharing again
+              </Button>
+            </div>
           )}
           {page === "shared" ? (
             sharedFolder ? (
@@ -933,7 +937,8 @@ function Tracker({ session }: { session: PodSession }) {
           <ShareList
             session={session}
             folder={dialog.folder}
-            name={dialog.list.data.title}
+            list={dialog.list}
+            records={dialog.records}
             onClose={() => {
               setDialog(null);
               void settleSharing(dialog.list);

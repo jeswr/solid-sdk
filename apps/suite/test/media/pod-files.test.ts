@@ -1,15 +1,27 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { expect, it, vi } from "vitest";
-import { goalKey, mediaFiles } from "../../src/apps/media/lib/pod-files";
+import {
+  GoalChanged,
+  goalKey,
+  mediaFiles,
+  UnreadableGoals,
+} from "../../src/apps/media/lib/pod-files";
 
 const root = "https://pod.example/";
 const jpeg = (bytes = 3) => new Blob([new Uint8Array(bytes)], { type: "image/jpeg" });
 function setUp() {
   const storage = createMemoryStorage({ root, protocol: "solid" });
   const requirePrivate = vi.fn(async (_container: string, _created: boolean) => {});
-  return { storage, requirePrivate, files: mediaFiles(storage, requirePrivate) };
+  const requireMember = vi.fn(async (_url: string) => {});
+  return {
+    storage,
+    requirePrivate,
+    requireMember,
+    files: mediaFiles(storage, requirePrivate, requireMember),
+  };
 }
 it("keeps a cover in its own private folder and shows it without another read", async () => {
   const { storage, requirePrivate, files } = setUp();
@@ -137,4 +149,103 @@ it("leaves what it doesn't know in the goals file as it is", async () => {
     "2026-song": 6,
     pages: { 2026: 9000 },
   });
+});
+
+it("asks again for the goal that changed while editing, preserves other changes, and recognises lost replies", async () => {
+  const { storage, files, requirePrivate, requireMember } = setUp();
+  const other = mediaFiles(storage, requirePrivate, requireMember);
+  expect(await files.goals()).toEqual({});
+  await other.saveGoal("2025-book", 20);
+  await other.saveGoal("2026", 30);
+  await expect(files.saveGoal("2026", 40)).rejects.toBeInstanceOf(GoalChanged);
+  await expect(files.saveGoal("2025-book", 10)).rejects.toBeInstanceOf(GoalChanged);
+  expect(await other.goals()).toEqual({ "2025-book": 20, "2026": 30 });
+  expect(await files.saveGoal("2026", 40)).toEqual({ "2025-book": 20, "2026": 40 });
+  await other.goals();
+  await other.saveGoal("2026", undefined);
+  await expect(files.saveGoal("2026", 10)).rejects.toMatchObject({ goals: { "2025-book": 20 } });
+  await other.saveGoal("2026", 10);
+  const write = vi.spyOn(storage, "write");
+  expect(await files.saveGoal("2026", 10)).toEqual({ "2025-book": 20, "2026": 10 });
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("leaves unrecognised, too large and unversioned settings alone", async () => {
+  const { storage, files } = setUp();
+  await files.saveGoal("2023", 5);
+  const url = `${root}media/settings/goals.json`;
+  const replace = async (body: string) =>
+    storage.write(url, body, {
+      contentType: "application/json",
+      ifMatch: (await storage.head(url)).etag as string,
+    });
+  await replace("null");
+  await expect(files.saveGoal("2024", 12)).rejects.toBeInstanceOf(UnreadableGoals);
+  expect(await (await storage.read(url)).text()).toBe("null");
+  await replace(JSON.stringify({ extra: "a".repeat(65520) }));
+  await expect(files.saveGoal("2024", 12)).rejects.toBeInstanceOf(UnreadableGoals);
+  await replace('{"2026":1}');
+  const file = await storage.read(url);
+  for (const etag of [null, "*", 'W/"weak"', '"first", "other"', '"first", *']) {
+    vi.spyOn(storage, "read").mockResolvedValueOnce({
+      ...file,
+      etag,
+      text: async () => '{"2026":1}',
+    });
+    await expect(files.saveGoal("2026", undefined)).rejects.toBeInstanceOf(UnreadableGoals);
+  }
+  expect(await files.goals()).toEqual({ "2026": 1 });
+});
+
+it("won't present a goal as private after its file or folder was shared", async () => {
+  const { storage, files, requirePrivate, requireMember } = setUp();
+  await files.saveGoal("2026", 40);
+  const create = vi.spyOn(storage, "create");
+  const write = vi.spyOn(storage, "write");
+  for (const policy of ["folder", "file"]) {
+    // A failed policy lookup isn't evidence that there's no goals file.
+    const problem = new StorageError("not-found", { url: root, method: "GET" });
+    if (policy === "folder") requirePrivate.mockResolvedValueOnce().mockRejectedValueOnce(problem);
+    else requireMember.mockRejectedValueOnce(problem);
+    await expect(files.goals()).rejects.toBe(problem);
+  }
+  expect(await files.goals()).toEqual({ 2026: 40 });
+  expect(requirePrivate).toHaveBeenLastCalledWith(`${root}media/settings/`, false);
+  expect(requireMember).toHaveBeenLastCalledWith(`${root}media/settings/goals.json`);
+  expect(create).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("checks both folders and the exact file before each goal write or removal, and retries each failure", async () => {
+  const url = `${root}media/settings/goals.json`;
+  for (const step of ["read", "media", "settings", "file", "write"]) {
+    const { storage, files, requirePrivate, requireMember } = setUp();
+    await files.goals();
+    await files.saveGoal("2026", 40);
+    const down = new Error(step);
+    if (step === "read") vi.spyOn(storage, "read").mockRejectedValueOnce(down);
+    if (step === "media") requirePrivate.mockRejectedValueOnce(down);
+    if (step === "settings") requirePrivate.mockResolvedValueOnce().mockRejectedValueOnce(down);
+    if (step === "file") requireMember.mockRejectedValueOnce(down);
+    if (step === "write") vi.spyOn(storage, "write").mockRejectedValueOnce(down);
+    await expect(files.saveGoal("2026", undefined)).rejects.toBe(down);
+    expect(await (await storage.read(url)).text()).toBe('{"2026":40}');
+    expect(await files.saveGoal("2026", undefined)).toEqual({});
+    expect(requireMember).toHaveBeenLastCalledWith(url);
+  }
+});
+it("doesn't create goals with a pre-existing reader or create a second file when the first write races", async () => {
+  const { files, storage, requireMember } = setUp();
+  const url = `${root}media/settings/goals.json`;
+  requireMember.mockRejectedValueOnce(new Error("other reader"));
+  await expect(files.saveGoal("2026", 5)).rejects.toThrow("other reader");
+  await expect(storage.read(url)).rejects.toMatchObject({ code: "not-found" });
+  requireMember.mockImplementationOnce(async () => {
+    await storage.create(`${root}media/settings/`, '{"2026":6}', {
+      contentType: "application/json",
+      exactUrl: url,
+    });
+  });
+  await expect(files.saveGoal("2026", 5)).rejects.toThrow();
+  expect(await files.goals()).toEqual({ "2026": 6 });
 });

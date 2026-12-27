@@ -309,8 +309,9 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
         />
         <p className="mus-muted mus-truncate">{adding.name || "Reading song details…"}</p>
         <p className="mus-muted">
-          You can close this window and use the rest of the suite. Keep this tab open until the
-          songs are added.
+          {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+            ? "You can use the rest of the suite. Keep the app open until the songs are added."
+            : "You can close this window and use the rest of the suite. Keep this tab open until the songs are added."}
         </p>
         <DialogFooter>
           <Button variant="outline" disabled={adding.stopping} onClick={stopAdding}>

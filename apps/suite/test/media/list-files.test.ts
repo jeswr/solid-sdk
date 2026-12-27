@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import {
   editMediaList,
   type MediaList,
@@ -7,7 +8,7 @@ import {
   serializeMediaListsCsv,
 } from "@jeswr/solid-media-log";
 import { expect, it } from "vitest";
-import { listFiles, listFrom, newLists } from "../../src/apps/media/lib/list-files";
+import { listFiles, listFrom, newLists, worksForLists } from "../../src/apps/media/lib/list-files";
 
 const record = (
   id: string,
@@ -69,7 +70,45 @@ it("keeps a title that isn't on the shelf by its name, year and page, and each o
     expect.objectContaining({ item: "https://boxd.it/a", name: "Paper Moons (1998)" }),
   ]);
 });
+it("keeps distinct notes from repeated rows for the same work without moving it", () => {
+  const film = { title: "Paper Moons", origin: "https://boxd.it/a" };
+  const file = {
+    title: "This week",
+    items: [
+      film,
+      { title: "Night Ferry" },
+      { ...film, note: "With Sam" },
+      { ...film, note: "With Sam" },
+      { ...film, note: "Friday\nat seven" },
+    ],
+  };
+  const data = listFrom(file, [])(url);
+  expect(data.items.map(({ name, note }) => [name, note])).toEqual([
+    ["Paper Moons", "With Sam\n\nFriday\nat seven"],
+    ["Night Ferry", undefined],
+  ]);
+  const text = serializeMediaListsCsv(listFiles([{ url, etag: null, data }], []));
+  expect(parseMediaListsCsv(text)?.[0]?.items[0]?.note).toBe("With Sam\n\nFriday\nat seven");
+});
 it("leaves lists alone that there are already, whatever the case of their names", () => {
   const files = ["WITH SAM", "New", "new"].map((title) => ({ title, items: [] }));
   expect(newLists(files, [own])).toEqual([files[1]]);
+});
+it("keeps both similarly named lists, including a missing title, without private shelf notes", () => {
+  const second = list("with sám", []);
+  second.data.items.push({ id: "gone", item: "https://me.example/private#work" });
+  const extra = record("moon", {
+    title: "Letters from the Moon",
+    kind: "book",
+    privateNote: "Private",
+    review: "Review",
+  });
+  const text = serializeMediaListsCsv(listFiles([own, second], [extra]));
+  expect(text).not.toMatch(/Private|Review|me\.example/);
+  const files = newLists(parseMediaListsCsv(text) ?? [], []);
+  expect(files).toHaveLength(2);
+  const works = worksForLists([extra]);
+  const restored = files.flatMap((file) => listFrom(file, works)(url).items);
+  expect(restored.map(({ name }) => name)).toContain("Untitled");
+  expect(restored.map(({ item }) => item)).toContain(`${extra.url}#work`);
 });

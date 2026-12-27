@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before importing browser glue.
 import "./drive-ui-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -11,7 +12,8 @@ import { MEDIA_PART } from "../src/shell/lib/service-worker";
 
 const root = "https://audio.test/";
 const song = (name: string) => `${root}music/files/${name}.wav`;
-const worker = new window.EventTarget() as EventTarget & { controller?: object | undefined };
+// The service worker, its messages and the fetch AbortSignals belong to the same realm.
+const worker = new EventTarget() as EventTarget & { controller?: object | undefined };
 const paused = new WeakMap<HTMLMediaElement, boolean>();
 const over = new WeakSet<HTMLMediaElement>();
 /** What the engine asks of its elements, in order. */
@@ -321,7 +323,7 @@ async function part(audio: HTMLAudioElement, start: number) {
     port1.onmessage = ({ data }) => resolve(data);
   });
   worker.dispatchEvent(
-    Object.assign(new Event("message"), {
+    new MessageEvent("message", {
       data: { type: MEDIA_PART, id: audio.src.split("/").at(-1), start },
       ports: [port2],
     }),
@@ -332,6 +334,65 @@ async function part(audio: HTMLAudioElement, start: number) {
   return given;
 }
 const long = { long: true };
+
+it("discards a failed first range and starts the retry with a fresh signal", async () => {
+  worker.controller = {};
+  const hour = pod(LONG_BYTES);
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const { engine, status, audio } = engineOf((input, init) => {
+    signals.push(init?.signal);
+    return hour.fetch(input, init);
+  });
+  hour.state.down = true;
+  const loading = engine.load(song("concert"), long);
+  await settled();
+  expect(status()).toMatchObject({ reconnecting: true, playing: false, loading: true });
+  expect(signals[0]?.aborted).toBe(true);
+  hour.state.down = false;
+  await vi.advanceTimersByTimeAsync(1_000);
+  await loading;
+  expect(hour.asked).toEqual(["bytes=0-1048575", "bytes=0-1048575"]);
+  expect(signals[1]?.aborted).toBe(false);
+  expect(audio().src).toContain("/media-part/");
+  expect(status()).toMatchObject({ playing: true, loading: false, reconnecting: false });
+});
+
+it("keeps the access error if the server breaks off while dismissing its response", async () => {
+  worker.controller = {};
+  const cancel = vi.fn(async () => {
+    throw new Error("Closed");
+  });
+  const read = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 403 }));
+  const { engine, status } = engineOf(read);
+  await engine.load(song("closed"), long);
+  await settled();
+  expect(read).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(status().error).toContain("access");
+});
+
+it("stops at a refusal, even when the first request was for part of a recording", async () => {
+  worker.controller = {};
+  const read = vi.fn(async () => new Response(null, { status: 403 }));
+  const { engine, status } = engineOf(read);
+  await engine.load(song("private"), long);
+  expect(read).toHaveBeenCalledOnce();
+  expect(status()).toMatchObject({ loading: false, playing: false, reconnecting: false });
+  expect(status().error).toContain("access");
+});
+
+it("holds the next song back when the current song is paused or seeking", async () => {
+  const { engine, audio } = await waiting();
+  const first = audio();
+  first.currentTime = 119.996;
+  engine.pause();
+  expect(played).toHaveLength(0);
+  await engine.play();
+  played = [];
+  vi.spyOn(first, "seeking", "get").mockReturnValue(true);
+  at(first, 119.996);
+  expect(played).toHaveLength(0);
+});
 
 it("plays a long recording from its first part, and one that is not so large whole", async () => {
   worker.controller = {};

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -402,6 +403,49 @@ it("deletes a shared playlist only after asking, and its shared copies with it",
   expect(listPlaylists(await loadLibrary(pod.http, storage))).toHaveLength(1);
   await act(async () => shareAgain.onClick());
   await until(() => expect(mocks.dialog?.name).toBe("Evening"));
+});
+
+it.each([
+  "album",
+  "playlist",
+])("doesn't claim access ended after deleting or undoing a shared %s when closure is unconfirmed", async (kind) => {
+  const pod = await library(1);
+  const album = kind === "album";
+  const id = album ? albumId : pod.playlist.id;
+  const folder = await share(pod, id);
+  await run(pod.http, id);
+  mocks.audience = "Shared with 1 person";
+  let refuse = false;
+  await open(album ? h(MusicScreen, { view: "tracks" }) : playlistPage(pod), async (input, init) =>
+    refuse && String(input).startsWith(folder)
+      ? new Response(null, { status: 503 })
+      : pod.http(input, init),
+  );
+  await until(() => expect(sharing.keeper.getState().jobs[id]?.state).toBe("done"));
+  refuse = true;
+  const title = album ? "Song 1" : "Evening";
+  await choose(`More actions for ${title}`, "Delete");
+  if (!album) await click(named("Delete", document.querySelector('[role="dialog"]') as Element));
+  await until(() => {
+    expect(mocks.toast.error.mock.calls.some(([text]) => /People may still/.test(text))).toBe(true);
+    expect(mocks.toast).toHaveBeenCalledOnce();
+  });
+  const [label, { action }] = mocks.toast.mock.calls[0] as [
+    string,
+    { action: { label: string; onClick(): void } },
+  ];
+  expect(label).toBe(`Deleted “${title}”`);
+  expect(action.label).toBe("Undo");
+  await act(async () => action.onClick());
+  await until(() =>
+    expect(album ? music.snapshot?.library.tracks : music.snapshot?.playlists).toHaveLength(1),
+  );
+  await until(() => expect(music.saving).toBe(false));
+  expect((await pod.http(`${folder}list.ttl`)).status).toBe(200);
+  expect(mocks.toast.mock.calls.map(([text]) => text)).toEqual([label]);
+  refuse = false;
+  await act(async () => sharing.keeper.end(id));
+  expect((await pod.http(folder)).status).toBe(404);
 });
 
 // The album left the library with its last song, and its sharing ended without a word.

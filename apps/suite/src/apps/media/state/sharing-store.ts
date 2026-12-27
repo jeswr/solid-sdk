@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { type MediaList, type MediaRecord, sharedListText } from "@jeswr/solid-media-log";
 import { collections } from "../lib/lists";
+import { type Choice, chosenList } from "../lib/shared/access";
 import { listDigest } from "../lib/shared/address";
+import { closingHere, InactiveFolder } from "../lib/shared/binding";
 import { contentsOf } from "../lib/shared/contents";
 import { type SharedFiles, UnfinishedEndingError } from "../lib/shared/files";
 
@@ -21,25 +24,30 @@ export type SharingSnapshot = Readonly<Record<string, SharedListState>>;
 export interface SharingOptions {
   files: () => Promise<SharedFiles>;
   /** Who else can open a folder, or undefined for nobody. Rejects when that can't be told. */
-  audience: (folder: string) => Promise<string | undefined>;
+  audience: (folder: string, choice?: Choice) => Promise<string | undefined>;
   storageUrl: string;
+  webId?: string;
 }
 /** The same lists are looked at again after this long, as another device may have shared one. */
 const LOOK_AGAIN_MS = 60_000;
 
 /**
- * Which of the person's lists others can open. Every shared folder says itself which list it is
- * of, so there is no record that could differ from it, and each is made to say what its list says.
+ * Which lists others can open. A request to stop takes precedence over passing on new changes.
+ * Keep it on this device as well, in case the pod refuses all three ways of closing a list.
  */
 export class SharingStore {
   private snapshot: SharingSnapshot = {};
   private listeners = new Set<() => void>();
   /** Lists being ended, and those whose dialog is open: nothing else is done to them meanwhile. */
   private ending = new Map<string, Promise<void>>();
-  private managed = new Set<string>();
+  private managed = new Map<string, Choice>();
   private queue: Promise<unknown> = Promise.resolve();
   private last: { text: string; at: number } | undefined;
-  constructor(private readonly options: SharingOptions) {}
+  private readonly unfinished;
+  constructor(private readonly options: SharingOptions) {
+    const { webId = "", storageUrl } = options;
+    this.unfinished = closingHere(webId, storageUrl);
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -61,9 +69,13 @@ export class SharingStore {
     contentsOf(list.data, records, this.options.storageUrl);
 
   /** Passes changes on. The lists and the shelf must have been read in full, and be saved. */
-  follow(all: readonly MediaList[], records: readonly MediaRecord[]): Promise<void> {
+  follow(
+    all: readonly MediaList[],
+    records: readonly MediaRecord[],
+    checkEmpty = false,
+  ): Promise<void> {
     const lists = collections(all);
-    if (!lists.length) return Promise.resolve();
+    if (!lists.length && !checkEmpty) return Promise.resolve();
     const text = JSON.stringify(
       lists.map((list) => [
         list.url,
@@ -71,16 +83,20 @@ export class SharingStore {
         this.snapshot[list.url] ? sharedListText(this.contents(list, records)) : "",
       ]),
     );
-    if (this.last?.text === text && Date.now() - this.last.at < LOOK_AGAIN_MS)
-      return Promise.resolve();
+    const refresh = !this.last || Date.now() - this.last.at >= LOOK_AGAIN_MS;
+    if (this.last?.text === text && !refresh) return Promise.resolve();
     this.last = { text, at: Date.now() };
-    return this.inTurn(() => this.look(lists, records)).catch((error: unknown) => {
+    return this.inTurn(() => this.look(lists, records, refresh)).catch((error: unknown) => {
       this.last = undefined;
       throw error;
     });
   }
   private busy = (list: string) => this.managed.has(list) || this.ending.has(list);
-  private async look(lists: readonly MediaList[], records: readonly MediaRecord[]) {
+  private async look(
+    lists: readonly MediaList[],
+    records: readonly MediaRecord[],
+    refresh: boolean,
+  ) {
     const files = await this.options.files();
     if (!files.canShare) return;
     const found = await files.folders();
@@ -93,12 +109,15 @@ export class SharingStore {
       // Its list was deleted, perhaps on another device, so nobody else should read it either.
       if (!list) {
         if (!(await files.isOwned(digest)))
-          for (const folder of folders) await files.end(folder).catch(() => {});
+          for (const folder of folders)
+            await files.end(folder).catch(() => {
+              this.last = undefined;
+            });
         continue;
       }
       for (const folder of folders) {
         if (this.busy(list.url)) break;
-        await this.check(files, folder, list, records);
+        await this.check(files, folder, list, records, refresh);
       }
       shared.add(list.url);
     }
@@ -111,38 +130,52 @@ export class SharingStore {
     folder: string,
     list: MediaList,
     records: readonly MediaRecord[],
+    refresh: boolean,
   ) {
     const { url } = list;
+    const current = this.snapshot[url];
+    if (current?.state === "stuck" || this.unfinished.load().has(folder)) {
+      if (current?.state !== "stuck")
+        this.show(url, { folder, audience: undefined, state: "stuck" });
+      return;
+    }
     let behind = false;
     try {
       const described = await files.describe(folder, this.contents(list, records), async () => {
         const data = this.ending.has(url) ? undefined : await files.ownList(url);
         return data && this.contents({ ...list, data }, records);
       });
-      if (this.busy(url)) return;
+      if (this.busy(url) || current !== this.snapshot[url]) return;
       if (!described) {
         this.show(url, undefined);
         await files.tidy(folder);
         return;
       }
-    } catch {
+    } catch (error) {
+      if (this.busy(url) || current !== this.snapshot[url]) return;
+      if (error instanceof InactiveFolder) {
+        this.show(url, { folder, audience: undefined, state: "stuck" });
+        return;
+      }
       behind = true;
     }
-    if (this.busy(url)) return;
-    const before = this.snapshot[url];
+    const before = current?.folder === folder ? current : undefined;
     this.show(url, {
       folder,
       audience: before?.audience,
-      // It was asked to end, so that is still said, with another try.
-      state: before?.state === "stuck" ? "stuck" : "shared",
+      state: "shared",
       ...(behind ? { behind } : {}),
     });
     if (behind) this.last = undefined;
-    if (before?.audience === undefined) await this.ask(url, folder);
+    if (before?.audience === undefined || refresh) await this.ask(url, folder, { list, records });
   }
   /** Rejects nothing: who has access may stay unknown. */
-  private async ask(url: string, folder: string): Promise<string | null | undefined> {
-    const audience = await this.options.audience(folder).then(
+  private async ask(
+    url: string,
+    folder: string,
+    choice?: Choice,
+  ): Promise<string | null | undefined> {
+    const audience = await this.options.audience(folder, choice).then(
       (text) => text ?? null,
       () => undefined,
     );
@@ -153,11 +186,21 @@ export class SharingStore {
   /** The folder to give people access to, which only the owner can open unless it was shared. */
   async prepare(list: MediaList, records: readonly MediaRecord[]): Promise<string> {
     await this.ending.get(list.url)?.catch(() => {});
+    if (this.snapshot[list.url]?.state === "stuck") await this.end(list.url);
     return this.inTurn(async () => {
-      this.managed.add(list.url);
+      this.managed.set(list.url, { list, records });
       const folder = await this.options
         .files()
-        .then((files) => files.prepare(list.url, this.contents(list, records)))
+        .then(async (files) => {
+          const current = chosenList(list, await files.ownList(list.url));
+          const pending = this.unfinished.load();
+          if (pending.size) {
+            const folders = (await files.folders()).get(await listDigest(list.url)) ?? [];
+            if (folders.some((item) => pending.has(item)))
+              throw new TypeError("Finish closing this list before sharing it again.");
+          }
+          return files.prepare(list.url, this.contents({ ...list, data: current }, records));
+        })
         .catch((error: unknown) => {
           this.managed.delete(list.url);
           throw error;
@@ -166,10 +209,22 @@ export class SharingStore {
       this.show(list.url, {
         folder,
         // Nobody has been chosen yet, as far as this device knows.
-        audience: before ? before.audience : null,
+        audience: before?.folder === folder ? before.audience : null,
         state: "shared",
       });
       return folder;
+    });
+  }
+  /** Before deleting a list, check the pod even if background discovery hasn't run here yet. */
+  checkBeforeDelete(list: string): Promise<boolean> {
+    return this.inTurn(async () => {
+      if (this.busy(list)) throw new Error("Access is still changing");
+      const files = await this.options.files();
+      const folder = (await files.folders()).get(await listDigest(list))?.[0];
+      if (!folder) return false;
+      if (this.snapshot[list]?.folder !== folder)
+        this.show(list, { folder, audience: undefined, state: "shared" });
+      return true;
     });
   }
   /**
@@ -177,11 +232,12 @@ export class SharingStore {
    * Answers undefined when it can't be told, and then nothing is changed.
    */
   async settle(list: string): Promise<string | null | undefined> {
+    const choice = this.managed.get(list);
     this.managed.delete(list);
     const folder = this.snapshot[list]?.folder;
     if (!folder) return null;
-    const audience = await this.ask(list, folder);
-    if (audience === null) await this.end(list);
+    const audience = await this.ask(list, folder, choice);
+    if (audience === null && this.snapshot[list]?.folder === folder) await this.end(list);
     this.last = undefined;
     return audience;
   }
@@ -190,14 +246,44 @@ export class SharingStore {
     const before = this.snapshot[list];
     const already = this.ending.get(list);
     if (already || !before) return already ?? Promise.resolve();
+    this.unfinished.save(new Set([before.folder]));
     this.show(list, { ...before, state: "ending" });
     const work = (async () => {
       try {
         const files = await this.options.files();
-        await files.end(before.folder);
-        // Two devices may each have made one at the same moment.
-        const others = await files.folders().catch(() => undefined);
-        for (const folder of others?.get(await listDigest(list)) ?? []) await files.end(folder);
+        const closing = new Map<string, Promise<void>>();
+        const failed: unknown[] = [];
+        const close = (folder: string) => {
+          if (closing.has(folder)) return;
+          const one = new Set([folder]);
+          this.unfinished.save(one);
+          closing.set(
+            folder,
+            files.end(folder).then(
+              () => {
+                this.unfinished.remove?.(one);
+              },
+              (error: unknown) => {
+                failed.push(error);
+              },
+            ),
+          );
+        };
+        close(before.folder);
+        // Close all the copies, even when one of them or the first listing is refused.
+        const digest = await listDigest(list);
+        const others = await files
+          .folders()
+          .catch(() => files.folders())
+          .catch(() => undefined);
+        for (const folder of others?.get(digest) ?? []) close(folder);
+        await Promise.all(closing.values());
+        if (!others) throw new Error("Couldn't check for other copies.");
+        if (failed.length)
+          throw new UnfinishedEndingError(
+            failed[0],
+            failed.every((error) => error instanceof UnfinishedEndingError && error.closed),
+          );
         this.show(list, undefined);
       } catch (error) {
         const closed = error instanceof UnfinishedEndingError && error.closed;

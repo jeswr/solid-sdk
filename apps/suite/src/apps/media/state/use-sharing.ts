@@ -1,10 +1,16 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import type { MediaList, MediaRecord } from "@jeswr/solid-media-log";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { privateContainerCheck } from "@/lib/private-container";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { openPodClient } from "@/lib/session/pod-client";
 import type { PodSession } from "@/lib/session/pod-session";
+import {
+  checkMember,
+  closeToOthers,
+  privateSharingFolder,
+  sharingSession,
+} from "../lib/shared/access";
 import { removal, sharedFiles } from "../lib/shared/files";
 import { type SharingSnapshot, SharingStore } from "./sharing-store";
 
@@ -15,6 +21,8 @@ const PATIENCE_MS = 30_000;
 export interface Sharing {
   shared: SharingSnapshot;
   store: SharingStore;
+  problem: boolean;
+  retry: () => void;
   /** The person has finished choosing who can open the list. */
   settle: SharingStore["settle"];
 }
@@ -28,19 +36,24 @@ export function useSharing(
     () =>
       new SharingStore({
         storageUrl: session.storageUrl,
-        files: async () =>
-          sharedFiles(
-            (await openPodClient(session)).storage,
-            privateContainerCheck(session, "Media"),
+        webId: session.webId,
+        files: async () => {
+          const { storage } = await openPodClient(session);
+          return sharedFiles(
+            storage,
+            privateSharingFolder(session),
             removal(session.fetch, session.storageUrl),
-          ),
-        async audience(folder) {
+            (folder) => closeToOthers(session, folder),
+            (url) => checkMember(session, url, storage),
+          );
+        },
+        async audience(folder, choice) {
           const [{ VerifiedWacSharingAdapter }, { audienceOf }] = await Promise.all([
             import("@/shell/share/verified-wac-adapter"),
             import("@/apps/music/lib/shared/access"),
           ]);
           return audienceOf(
-            new VerifiedWacSharingAdapter(session),
+            new VerifiedWacSharingAdapter(sharingSession(session, folder, choice)),
             folder,
             session.webId,
             AbortSignal.timeout(PATIENCE_MS),
@@ -50,12 +63,16 @@ export function useSharing(
     [session],
   );
   const shared = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const [problem, setProblem] = useState(false);
   const latest = useRef(library);
   latest.current = library;
   const follow = useCallback(() => {
     const now = latest.current;
-    // What fails is tried again with the next change, or the next look.
-    if (now) void store.follow(now.lists, now.records).catch(() => {});
+    if (now)
+      void store.follow(now.lists, now.records, true).then(
+        () => setProblem(false),
+        () => setProblem(true),
+      );
   }, [store]);
   const { lists, records } = library ?? {};
   /** What is still to be passed on. */
@@ -71,9 +88,15 @@ export function useSharing(
   }, [follow, lists, records]);
   // Media closes: the others shouldn't have to wait for the next visit.
   useEffect(() => () => waiting.current?.(), []);
+  useEffect(() => {
+    window.addEventListener("focus", follow);
+    return () => window.removeEventListener("focus", follow);
+  }, [follow]);
   return {
     shared,
     store,
+    problem,
+    retry: follow,
     async settle(list) {
       const audience = await store.settle(list);
       follow();

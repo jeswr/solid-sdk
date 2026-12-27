@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** What Media's parts need around them in a test. */
 import type { MediaEntry, MediaRecord } from "@jeswr/solid-media-log";
 import type { ReactNode } from "react";
@@ -61,6 +62,7 @@ export function mediaContext(value: Partial<MediaContextValue> = {}): MediaConte
     coverNeeded: () => false,
     finish: vi.fn(),
     shared: {},
+    checkSharing: vi.fn(async () => false),
     share: vi.fn(async () => {}),
     stopSharing: vi.fn(async () => true),
     shelfAddress: "/media",

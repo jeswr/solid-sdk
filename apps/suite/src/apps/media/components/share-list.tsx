@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /** Choosing who can open a list, in the suite's own share dialog. */
 import { useMemo } from "react";
@@ -6,21 +7,26 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { canTell } from "@/lib/shared/tell";
 import { ShareDialog, wacShareCapabilities } from "@/shell/share";
 import { VerifiedWacSharingAdapter } from "@/shell/share/verified-wac-adapter";
+import { type Choice, sharingSession } from "../lib/shared/access";
 import { sharedHref } from "../lib/shared/address";
 
 export function ShareList({
   session,
   folder,
-  name,
+  list,
+  records,
   onClose,
-}: {
+}: Choice & {
   session: PodSession;
   /** It describes the list already, and holds nothing else. */
   folder: string;
-  name: string;
   onClose: () => void;
 }) {
-  const adapter = useMemo(() => new VerifiedWacSharingAdapter(session), [session]);
+  const scoped = useMemo(
+    () => sharingSession(session, folder, { list, records }),
+    [session, folder, list, records],
+  );
+  const adapter = useMemo(() => new VerifiedWacSharingAdapter(scoped), [scoped]);
   return (
     <ShareDialog
       open
@@ -28,13 +34,13 @@ export function ShareList({
         if (!open) onClose();
       }}
       url={folder}
-      name={name}
+      name={list.data.title}
       kind="folder"
       adapter={adapter}
       caps={wacShareCapabilities}
       roles={["viewer"]}
       selfWebId={session.webId}
-      groupSession={session}
+      groupSession={scoped}
       suiteHref={new URL(sharedHref(folder), window.location.href).href}
       notice={
         <ul className="media-share-notice">

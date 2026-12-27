@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Smart playlists as people make them: a few plain conditions, saved with a name. Dates are
  * relative ("in the last 30 days"), so they are worked out again each time the list is shown.
@@ -7,7 +8,7 @@ import { createPodScopedFetch, readBoundedText } from "@jeswr/guarded-fetch";
 import type { Library, MusicTrack } from "../data/library";
 import { musicRoot, requireEtag, sortTracks } from "../data/library";
 import { ShownError } from "../errors";
-import { MusicWriteError, type Playback } from "../model";
+import { MusicWriteError, type Playback, putConfirmed } from "../model";
 import { evaluateSmartPlaylist } from "./evaluate";
 import type { SmartPlaylistRule, SmartPlaylistSort } from "./types";
 
@@ -187,7 +188,7 @@ function parseFile(input: unknown): SmartFile {
   return input as SmartFile;
 }
 /** An entry this version understands, or undefined. */
-function parseEntry(entry: unknown): SavedSmartPlaylist | undefined {
+export function parseEntry(entry: unknown): SavedSmartPlaylist | undefined {
   const { id, name, match, conditions, order, limit } =
     (entry as Partial<SavedSmartPlaylist> | null) ?? {};
   if (
@@ -255,7 +256,8 @@ export function smartStore(fetch: typeof globalThis.fetch, storage: string) {
         headers,
         body: JSON.stringify(source),
       });
-      if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+      if (!putConfirmed(response.status))
+        throw new MusicWriteError(response.status, response.headers.get("etag"));
       return { playlists, etag: requireEtag(response.headers.get("etag")), source };
     },
   };

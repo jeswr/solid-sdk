@@ -1,5 +1,6 @@
 /* AUTHORED-BY Codex (GPT-6.1 Sol) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
 
 /* ------------------------------------------------------------------ frame */
 .media-page {
@@ -1602,6 +1603,55 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.media-compare {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+.media-compare-years {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.media-compare-years h3 {
+  font-weight: 700;
+  font-size: var(--text-lg);
+}
+.media-compare-years .media-figure {
+  margin-top: var(--space-2);
+}
+.media-compare-years dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.media-compare-years dl > div:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.media-compare-years dt {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.media-compare-years dd {
+  font-weight: 600;
+}
+@media (max-width: 639px) {
+  .media-compare-years .media-panel {
+    padding: var(--space-3);
+  }
+  .media-compare-years dl > div {
+    display: grid;
+  }
+  .media-compare-years .media-figure span {
+    display: block;
+  }
 }
 
 /* ------------------------------------------------------------------ diary */

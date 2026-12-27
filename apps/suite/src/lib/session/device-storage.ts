@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What the suite keeps on this device for one account, in one list: which browser-storage keys and
  * IndexedDB databases, how to tell whose they are, and what signing out does with them. Sign-out,
@@ -505,6 +506,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       [ENDINGS_PREFIX, byJsonAccount, "shared lists still to be closed and deleted"],
+      ["media:closing:", byJsonAccount, "Media list folders that still need to be closed"],
       [FILES_PREFIX, byJsonAccount, "files of deleted songs, still to be deleted"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
       [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],

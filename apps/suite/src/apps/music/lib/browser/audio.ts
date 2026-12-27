@@ -34,6 +34,7 @@ export type AudioEngine = ReturnType<typeof createAudioEngine>;
 /** Pauses between tries after a dropped connection; while the device is offline it just waits. */
 const RETRY_MS = [1_000, 3_000, 8_000, 20_000];
 const UNREACHABLE = "Couldn't load this file from your pod. Check your connection and retry.";
+const DENIED = "You don’t have access to this recording.";
 const BUSY = new Set([408, 425, 429, 502, 503, 504]);
 class AnswerError extends Error {
   constructor(readonly status: number) {
@@ -116,7 +117,7 @@ export function createAudioEngine(
   let broken = false;
   /** What plays now, when it is a long recording that is still being read. */
   let stream: VideoStream | undefined;
-  let current: { url: string; long: boolean } | undefined;
+  let current: string | undefined;
   /** How often this recording broke off, and where it was then taken up again. */
   let breaks = 0;
   let resumedAt = 0;
@@ -140,21 +141,34 @@ export function createAudioEngine(
       error,
       broken,
     });
-  const sample = () => {
+  const sample = (pausing = false) => {
     const now = performance.now();
-    if (!audio.paused && !audio.seeking)
-      listened += Math.max(0, Math.min(audio.currentTime - previous, (now - clock) / 1000));
+    if (!audio.paused && !audio.seeking) {
+      // Keep the listening clock at microsecond precision. Subtracting fractional positions
+      // after a handover can otherwise leave a full second just shy of the history threshold.
+      const heard = Math.max(0, Math.min(audio.currentTime - previous, (now - clock) / 1000));
+      listened = Math.round((listened + heard) * 1e6) / 1e6;
+    }
     previous = audio.currentTime;
     clock = now;
     if (breaks && audio.currentTime > resumedAt + RECOVERED_S) breaks = 0;
-    watchEnd();
+    if (!pausing) watchEnd();
     publish();
   };
   /** The next song starts by itself as this one ends, and `load` then finds it playing. */
   const watchEnd = () => {
     clearTimeout(starting);
     const left = audio.duration - audio.currentTime;
-    if (!ahead?.cued || ahead.begun !== undefined || audio.paused || !(left < WATCH_S)) return;
+    if (
+      !ahead?.cued ||
+      ahead.begun !== undefined ||
+      loading ||
+      audio.paused ||
+      audio.seeking ||
+      audio.ended ||
+      !(left < WATCH_S)
+    )
+      return;
     const wait = left * 1000 - lead;
     if (wait > 2) {
       starting = setTimeout(watchEnd, wait);
@@ -183,7 +197,7 @@ export function createAudioEngine(
     try {
       await audio.play();
     } catch {
-      if (request !== generation) return;
+      if (request !== generation || !wanted) return;
       error = "Playback couldn't start. Press Play to try again.";
       wanted = false;
       publish();
@@ -191,7 +205,8 @@ export function createAudioEngine(
   };
   const pause = () => {
     wanted = false;
-    sample();
+    holdBack();
+    sample(true);
     audio.pause();
     publish();
   };
@@ -272,7 +287,7 @@ export function createAudioEngine(
       "error",
       () => {
         if (stream && current) {
-          void takeUp(current.url, stream);
+          void takeUp(current, stream);
           return;
         }
         error = "This browser couldn't play this audio format. Try another file.";
@@ -297,13 +312,25 @@ export function createAudioEngine(
     const read = createPodScopedFetch(scope, { fetch });
     let response: Response | undefined;
     if (long && canStream()) {
-      const opened = await alive(openVideo(read, url, signal, "audio"), signal);
-      if (opened instanceof Blob) return opened;
-      if (opened instanceof Response) response = opened;
-      else if (opened && opened.size >= LONG_BYTES) return opened;
+      // A small file or a timed-out probe must not leave a worker listener holding its bytes.
+      const probe = new AbortController();
+      const until = AbortSignal.any([signal, probe.signal]);
+      try {
+        const opened = await alive(openVideo(read, url, until, "audio"), until);
+        if (opened instanceof Blob) return opened;
+        if (opened instanceof Response) response = opened;
+        else if (opened && opened.size >= LONG_BYTES) return opened;
+        else probe.abort();
+      } catch (cause) {
+        probe.abort();
+        throw cause;
+      }
     }
     response ??= await alive(read(url, { signal }), signal);
-    if (!response.ok) throw new AnswerError(response.status);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new AnswerError(response.status);
+    }
     return readBlob(response, signal, progress);
   }
   const addressOf = (sound: Sound) => (isStream(sound) ? sound.url : mediaBlobUrl(sound));
@@ -318,8 +345,8 @@ export function createAudioEngine(
   /** Takes the next song out of the second element. Its file is still there. */
   const uncue = (mine: Ahead) => {
     clearTimeout(starting);
-    if (!mine.cued) return;
-    if (spare) empty(spare);
+    if (!spare || !mine.cued) return;
+    empty(spare);
     forget(mine.cued);
     delete mine.cued;
     mine.begun = undefined;
@@ -340,7 +367,7 @@ export function createAudioEngine(
       return;
     }
     spare ??= element();
-    spare.preload = "auto";
+    spare.preload = isStream(sound) ? "metadata" : "auto";
     spare.volume = audio.volume;
     spare.muted = audio.muted;
     spare.src = mine.cued;
@@ -378,13 +405,14 @@ export function createAudioEngine(
   };
   const release = () => {
     controller?.abort();
-    empty(audio);
     forget(objectUrl);
     objectUrl = undefined;
     stream = undefined;
+    empty(audio);
   };
   /** Goes on with a long recording that broke off: part by part again, or else with the whole file. */
   async function takeUp(url: string, broken: VideoStream): Promise<void> {
+    holdBack();
     const request = ++generation;
     const at = audio.currentTime || startAt;
     const wait = RETRY_MS[breaks];
@@ -464,7 +492,9 @@ export function createAudioEngine(
         error =
           cause instanceof BlobTypeError
             ? "This isn't an audio file. Try another file."
-            : UNREACHABLE;
+            : cause instanceof AnswerError && [401, 403].includes(cause.status)
+              ? DENIED
+              : UNREACHABLE;
         publish();
         return;
       }
@@ -489,7 +519,7 @@ export function createAudioEngine(
       listened = 0;
       previous = 0;
       breaks = 0;
-      current = { url, long };
+      current = url;
       // What was fetched ahead was for this song, or for another that is no longer next.
       const mine = ahead?.url === url ? ahead : undefined;
       if (mine) ahead = undefined;
@@ -540,6 +570,7 @@ export function createAudioEngine(
     pause,
     restart() {
       holdBack();
+      startAt = 0;
       listened = 0;
       previous = 0;
       audio.currentTime = 0;
@@ -550,7 +581,7 @@ export function createAudioEngine(
     seek(seconds: number) {
       holdBack();
       audio.currentTime = seconds;
-      if (startAt) startAt = seconds;
+      if (!objectUrl || startAt) startAt = seconds;
       previous = seconds;
       clock = performance.now();
       publish();

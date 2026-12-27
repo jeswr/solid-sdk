@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { MAX_IMPORT_CHARS } from "@jeswr/solid-media-log";
 import { strToU8, zipSync } from "fflate";
 import { expect, it } from "vitest";
@@ -55,7 +56,7 @@ it("names the lists in a ZIP that are too large to read", async () => {
 
 it("takes Letterboxd's lists along, except those that were deleted or are too large", async () => {
   const text = "Letterboxd list export v7";
-  const { files, tooLarge } = await unpackImports([
+  const { files, tooLarge, separate } = await unpackImports([
     zip({
       "x/lists/rainy.csv": text,
       "x/deleted/lists/old.csv": text,
@@ -65,4 +66,39 @@ it("takes Letterboxd's lists along, except those that were deleted or are too la
   ]);
   expect(files.map(({ name }) => name).sort()).toEqual(["rainy.csv", "watched.csv"]);
   expect(tooLarge).toEqual(["vast.csv"]);
+  expect(separate).toEqual(new Set(["vast.csv"]));
+});
+
+it.each([
+  [201, "lists/", "csv"],
+  [41, "", "csv"],
+  [501, "", "txt"],
+] as const)("never silently takes just part of a ZIP of %i files", async (count, folder, extension) => {
+  const many = Object.fromEntries(
+    Array.from({ length: count }, (_, i) => [`${folder}${i}.${extension}`, "x"]),
+  );
+  await expect(unpackImports([zip(many)])).rejects.toThrow("too many files");
+});
+
+it("skips other files in a ZIP and gives large ordinary files their own limit", async () => {
+  const result = await unpackImports([
+    zip({
+      "readme.txt": "small",
+      "diary.csv": "Name,Year",
+      "lists/a.csv": "x".repeat(MAX_IMPORT_CHARS + 1),
+    }),
+  ]);
+  expect(result.tooLarge).toEqual(["a.csv"]);
+  expect(result.separate).toBeUndefined();
+});
+
+it("refuses a ZIP with two lists at one path before either can overwrite the other", async () => {
+  const archive = zip({ "lists/a.csv": "first", "lists/b.csv": "second" });
+  const bytes = new Uint8Array(await archive.arrayBuffer());
+  // Give both entries the same name, in their headers and in the directory.
+  const name = strToU8("lists/b.csv");
+  for (let i = 0; i < bytes.length; i++)
+    if (name.every((byte, index) => byte === bytes[i + index]))
+      bytes.set(strToU8("lists/a.csv"), i);
+  await expect(unpackImports([new File([bytes], "both.zip")])).rejects.toThrow("same path");
 });

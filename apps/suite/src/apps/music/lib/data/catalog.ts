@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Correcting what the library says about a song, album or artist, and taking songs out of it. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { Term } from "@rdfjs/types";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { ShownError } from "../errors";
 import { VARIOUS_ARTISTS } from "../library";
 import {
@@ -20,7 +22,14 @@ import {
   Track,
 } from "../model";
 import { MO, NS, S } from "../model/vocab";
-import { documentUrl, type Library, loadLibrary, musicRoot, requireEtag } from "./library";
+import {
+  deletionConfirmed,
+  documentUrl,
+  type Library,
+  loadLibrary,
+  musicRoot,
+  requireEtag,
+} from "./library";
 import { createMusicBinary } from "./owned";
 import { editedTracks, listPlaylists } from "./playlists";
 import { fingerprint } from "./scrobbles";
@@ -74,7 +83,7 @@ function workspace(fetch: typeof globalThis.fetch, storage: string) {
             method: "DELETE",
             headers: { "If-Match": ifMatch },
           });
-          if (!response.ok && response.status !== 404)
+          if (!deletionConfirmed(response.status) && response.status !== 404)
             throw new MusicWriteError(response.status, response.headers.get("etag"));
         }
       }
@@ -168,24 +177,35 @@ export async function editAlbum(
   library: Library,
   id: string,
   details: AlbumDetails,
+  files?: {
+    needed(urls: readonly string[]): Promise<void>;
+    discard(urls: readonly string[]): Promise<void>;
+  },
 ): Promise<string> {
   const { cover } = details;
   if (!cover) return changeAlbum(fetch, storage, library, id, details);
+  const discard = (urls: readonly (string | undefined)[]) => {
+    const own = ownFiles(storage, urls);
+    return files ? files.discard(own) : deleteUnused(fetch, storage, own);
+  };
   // The picture goes first, so that the album never names one that is not there.
   const url = `${musicRoot(storage)}files/${crypto.randomUUID()}-cover.jpg`;
-  await createMusicBinary(fetch, storage, url, await cover.arrayBuffer(), cover.type);
+  await createMusicBinary(
+    fetch,
+    storage,
+    url,
+    await cover.arrayBuffer(),
+    cover.type,
+    files?.needed,
+  );
   try {
     const now = await changeAlbum(fetch, storage, library, id, details, url);
     // The picture that this one replaces, on this album or the one that it joined.
     const former = library.models.albums.filter(({ value }) => value === id || value === now);
-    await discard(
-      fetch,
-      storage,
-      former.map((album) => album.imageUrl),
-    );
+    await discard(former.map((album) => album.imageUrl));
     return now;
   } catch (error) {
-    await discard(fetch, storage, [url]);
+    await discard([url]);
     throw error;
   }
 }
@@ -323,6 +343,8 @@ export async function removeTracks(
   ids: ReadonlySet<string>,
   /** The library as it was last read, for the names of what can't be read now. */
   shown?: Library,
+  /** Keep a recoverable copy before changing even the first document. */
+  protect?: (tracks: RemovedTracks) => Promise<void>,
 ): Promise<RemovedTracks> {
   const files = workspace(fetch, storage);
   const library = await readWhole(fetch, storage, shown, "deleted", "may still need these files");
@@ -369,8 +391,7 @@ export async function removeTracks(
     places.push({ id, songs });
     playlist.setTracks(playlist.tracks.filter((track) => !ids.has(track)));
   }
-  await files.save();
-  return {
+  const deletion = {
     statements,
     places,
     albums: [...albumIds],
@@ -379,6 +400,9 @@ export async function removeTracks(
       ...albums.map((album) => album.imageUrl),
     ]),
   };
+  await protect?.(deletion);
+  await files.save();
+  return deletion;
 }
 
 /**
@@ -434,7 +458,7 @@ export async function restoreTracks(
       const { tracks } = playlist;
       const back = songs.filter(({ track }) => !tracks.includes(track));
       // The playlist itself may have been deleted since.
-      if (!there || !back.length) return false;
+      if (!there || !playlist.types.size || !back.length) return false;
       playlist.setTracks(editedTracks(tracks, { kind: "insert", songs: back }));
       return true;
     });
@@ -451,12 +475,6 @@ const ownFiles = (storage: string, urls: readonly (string | undefined)[]): strin
     ),
   ];
 };
-const discard = (
-  fetch: typeof globalThis.fetch,
-  storage: string,
-  urls: readonly (string | undefined)[],
-) => deleteUnused(fetch, storage, ownFiles(storage, urls));
-
 /**
  * Deletes those of Music's own files that nothing in the library uses any more. The answer names
  * the ones for which that is still to be done.
@@ -465,6 +483,8 @@ export async function deleteUnused(
   fetch: typeof globalThis.fetch,
   storage: string,
   urls: readonly string[],
+  /** Only the versions already copied to Trash may be removed. */
+  versions?: Readonly<Record<string, string>>,
 ): Promise<string[]> {
   const unused = new Set(ownFiles(storage, urls));
   if (!unused.size) return [];
@@ -477,11 +497,17 @@ export async function deleteUnused(
   const { scoped } = workspace(fetch, storage);
   const left: string[] = [];
   await mapConcurrent([...unused], async (url) => {
-    const status = await scoped(url, { method: "DELETE" }).then(
+    const etag = versions?.[url];
+    if (versions && !isStrongEtag(etag ?? null)) return;
+    const status = await scoped(url, {
+      method: "DELETE",
+      ...(etag && { headers: { "If-Match": etag } }),
+    }).then(
       (response) => response.status,
       () => 0,
     );
-    const done = (status >= 200 && status < 300) || status === 404 || status === 410;
+    const done =
+      deletionConfirmed(status) || status === 404 || status === 410 || (etag && status === 412);
     if (!done) left.push(url);
   });
   return left;

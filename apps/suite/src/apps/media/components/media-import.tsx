@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   decodeMediaCsv,
@@ -50,12 +51,6 @@ const FORMATS: Record<MediaCsvFormat, string> = {
 };
 const SHOWN = 8;
 const count = (amount: number, one: string) => `${amount} ${amount === 1 ? one : `${one}s`}`;
-const saveCsv = (text: string, name: string) =>
-  void saveBlob(
-    new Blob([text], { type: "text/csv;charset=utf-8" }),
-    `${name}-${localMediaDate()}.csv`,
-    "text/csv",
-  );
 interface Reading extends MediaImport {
   formats: MediaCsvFormat[];
   lists: MediaListFile[];
@@ -64,7 +59,7 @@ interface Reading extends MediaImport {
   leftOut: { name: string; reason?: string }[];
 }
 async function readFiles(chosen: readonly File[]): Promise<Reading> {
-  const { files, tooLarge } = await unpackImports(chosen);
+  const { files, tooLarge, separate } = await unpackImports(chosen);
   const size = () => new TypeError("Choose a CSV smaller than 4 MiB");
   const results = await Promise.allSettled(
     files.map(async (file) => {
@@ -91,7 +86,12 @@ async function readFiles(chosen: readonly File[]): Promise<Reading> {
         ? [{ name: files[index]?.name ?? "", error: result.reason as unknown }]
         : [],
     ),
-    ...tooLarge.map((name) => ({ name, error: size() })),
+    ...tooLarge.map((name) => ({
+      name,
+      error: separate?.has(name)
+        ? new TypeError("Unzip this list and choose its CSV file separately")
+        : size(),
+    })),
   ];
   if (!done.length) throw failures[0]?.error;
   return {
@@ -130,6 +130,19 @@ export function MediaImportDialog({
   const id = useId();
   const [result, setResult] = useState<Reading | null>(null);
   const [error, setError] = useState("");
+  const [exportError, setExportError] = useState(false);
+  const saveCsv = async (text: string, name: string) => {
+    setExportError(false);
+    try {
+      await saveBlob(
+        new Blob([text], { type: "text/csv;charset=utf-8" }),
+        `${name}-${localMediaDate()}.csv`,
+        "text/csv",
+      );
+    } catch {
+      setExportError(true);
+    }
+  };
   const [reading, setReading] = useState(false);
   const sequence = useRef(0);
   const known = useMemo(() => mediaImportIndex(records.map((record) => record.data)), [records]);
@@ -297,7 +310,7 @@ export function MediaImportDialog({
             )}
             {result.leftOut.length > 0 && (
               <p>
-                Left out, because they hold no list to import:{" "}
+                Left out of this import{" — "}
                 {result.leftOut
                   .map(({ name, reason }) => (reason ? `${name} (${reason})` : name))
                   .join(", ")}
@@ -366,7 +379,7 @@ export function MediaImportDialog({
             <span className="media-small">
               Everything on your shelf in one CSV file, which this page can also read back.
               {own.length > 0 &&
-                " Your lists are a file of their own, with their order and notes: choose both files to bring everything back."}
+                " Your lists have a separate file that keeps their order and notes. Choose both files together to bring them back."}
               {records.some(({ data }) => data.privateNote) &&
                 " It includes your private notes, so think before you pass it on."}
             </span>
@@ -390,6 +403,11 @@ export function MediaImportDialog({
               </Button>
             )}
           </div>
+          {exportError && (
+            <p role="alert" className="media-form-error">
+              Couldn’t save the export. Try again.
+            </p>
+          )}
         </div>
       </DialogContent>
     </Dialog>
