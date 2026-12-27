@@ -14,6 +14,54 @@ import { contentHash } from "../../src/engine/resource-body.js";
 import { acl, grant, pods, policy, resolve } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
+it.each([
+  "start updating the old WebID",
+  "stop updating the old WebID",
+  "stop updating links",
+])("checks unchanged RDF against new choices to %s", async (choice) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}profile.ttl`,
+    to = `${target.root}profile.ttl`;
+  const store = new Store();
+  const node = new RdfNode(from, store, DataFactory);
+  node.add("https://example.org/author", source.owner);
+  node.add("https://example.org/photo", `${source.root}picture`);
+  source.store(from, await serialize(store), "text/turtle");
+  const rows = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    rewriteIris: choice === "stop updating links",
+    rewriteWebId: choice === "stop updating the old WebID",
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const first = await planMigration(sides);
+  expect(await executeMigration(finalizePlan(first, resolve(first)), sides)).toMatchObject({
+    verified: true,
+    copied: [to],
+  });
+  const earlier = required(target.data.get(to));
+  sides.rewriteIris = false;
+  sides.rewriteWebId = choice === "start updating the old WebID";
+  const plan = await planMigration(sides);
+  const executable = finalizePlan(plan, resolve(plan, { "target-exists": "overwrite" }));
+  const expected = await movedContent(from, to, {
+    ...sides,
+    places: new Map(executable.plan.resources.map((r) => [r.sourceUrl, r.targetUrl])),
+    onGraphProofOnly() {},
+  });
+  expect(earlier.bytes).not.toEqual(expected.bytes);
+  const result = await executeMigration(executable, sides);
+  expect(result).toMatchObject({ verified: true, copied: [to] });
+  expect(target.data.get(to)?.bytes).toEqual(expected.bytes);
+  expect(rows.get(from)?.hash).toBe(await contentHash(expected.bytes));
+});
+
 it("compares rewritten links against a verified copy before suggesting a replacement", async () => {
   const { source, target } = await pods("acp", "wac");
   const from = `${source.root}page.ttl`,

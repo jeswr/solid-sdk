@@ -684,11 +684,11 @@ async function buildPlan(opts: {
         verified &&
         strongTag(previous?.sourceVersion) &&
         previous.sourceVersion === versions.get(from) &&
-        (!content.rewriteIris ||
-          !SUPPORTED_RDF_MEDIA_TYPES.some((t) => t === extractMediaType(verified.contentType)))
+        !SUPPORTED_RDF_MEDIA_TYPES.some((t) => t === extractMediaType(verified.contentType))
       ) {
         // The two strong validators bind the last verified digest to both
-        // representations. The final check still downloads and hashes the copy.
+        // representations only if no rewrite can apply. Even turning link
+        // or WebID updates off changes the expected output of an RDF file.
         matches.set(from, verified);
         return "same";
       }
