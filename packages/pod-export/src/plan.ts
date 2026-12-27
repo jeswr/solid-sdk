@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { type ContainerMember, readContainerMembers } from "@jeswr/ldp-container";
@@ -151,11 +152,17 @@ export async function inventoryPod(options: InventoryOptions): Promise<ExportPla
     options.onProgress?.({ done: index + 1, total: queue.length, current: resource.url });
   }
   options.signal?.throwIfAborted();
+  // An auxiliary can be advertised after its subtree was listed. Test the
+  // exact URL and every slash-terminated prefix against the complete index.
+  const isAdvertised = (url: string) => {
+    if (advertised.has(url)) return true;
+    for (let slash = url.indexOf("/"); slash >= 0; slash = url.indexOf("/", slash + 1))
+      if (advertised.has(url.slice(0, slash + 1))) return true;
+    return false;
+  };
   const kept = options.skipAuxiliaries
     ? resources.filter((resource) => {
-        const skip = [...advertised].some(
-          (url) => resource.url === url || (url.endsWith("/") && resource.url.startsWith(url)),
-        );
+        const skip = isAdvertised(resource.url);
         if (skip) options.onSkipAuxiliary?.(resource.url, true);
         return !skip;
       })

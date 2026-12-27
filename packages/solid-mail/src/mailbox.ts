@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Ported from apps/pod-mail; original author credited below.
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Opus 5.5 (indexed find* lookups)
@@ -17,12 +18,13 @@ import { DatasetWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { Folder } from "./folder.js";
 import { Message } from "./message.js";
+import { MailSettings } from "./settings.js";
 import { Thread } from "./thread.js";
-import { Classes } from "./vocab.js";
+import { Classes, MailProfile } from "./vocab.js";
 
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
-/** A mail document (a container of message/thread/folder subjects). */
+/** A mail document containing messages, threads, folders or an account's settings. */
 export class MailboxDataset extends DatasetWrapper {
   /** Every `schema:EmailMessage` subject in the document. */
   get messages(): Iterable<Message> {
@@ -105,6 +107,11 @@ export class MailboxDataset extends DatasetWrapper {
     return new Folder(iri, this, this.factory);
   }
 
+  /** Wrap the account's settings document without changing it. */
+  settings(documentUrl: string): MailSettings {
+    return new MailSettings(documentUrl, this, this.factory);
+  }
+
   /**
    * Mint a new message: create the subject, stamp its type, and return the
    * wrapper ready for field assignment. Persist via `serialiseToTurtle` + a
@@ -130,6 +137,13 @@ export class MailboxDataset extends DatasetWrapper {
     return f;
   }
 
+  /** Give the settings document itself the MailSettings type. */
+  createSettings(documentUrl: string): MailSettings {
+    const settings = this.settings(documentUrl);
+    settings.mark();
+    return settings;
+  }
+
   /** Find a single message by IRI, or undefined if not present. */
   findMessage(iri: string): Message | undefined {
     return this.usableInstance(iri, Classes.EmailMessage, Message);
@@ -143,6 +157,11 @@ export class MailboxDataset extends DatasetWrapper {
   /** Find a single folder by IRI, or undefined if not present. */
   findFolder(iri: string): Folder | undefined {
     return this.usableInstance(iri, Classes.Folder, Folder);
+  }
+
+  /** Find explicitly typed settings at the account's document IRI. */
+  findSettings(documentUrl: string): MailSettings | undefined {
+    return this.usableInstance(documentUrl, MailProfile.MailSettings, MailSettings);
   }
 }
 

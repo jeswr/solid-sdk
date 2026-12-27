@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 /** The kinds of rules Concord has had since 0.71 and 0.72, from files it wrote (test/fixtures). */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -86,6 +87,60 @@ const property = (rules: string) =>
   `sh:property [ sh:path x:p ; sh:codeIdentifier "p" ; ${rules} ]`;
 
 describe("rules of one property in several shapes", () => {
+  it("keeps the shortest maximum length when Concord splits text rules by message", () => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 2000");
+    expect(shape(text)).toContain("sh:maxLength 2000");
+    const short = property('sh:maxLength 0 ; sh:message "Leave empty."');
+    for (const rules of [
+      [text, short],
+      [short, text],
+    ]) {
+      const made = shape(rules.join(" ; "));
+      expect(made).toContain("sh:maxLength 0");
+      expect(made).not.toContain("sh:maxLength 2000");
+    }
+  });
+
+  it.each([
+    '"bogus"',
+    '"3000"',
+    '"3000"^^xsd:nonNegativeInteger',
+    '"3e3"^^xsd:integer',
+    '"3000.0"^^xsd:integer',
+    '""^^xsd:integer',
+    "x:limit",
+    "-1",
+    "9007199254740992",
+  ])("rejects a malformed sh:maxLength %s in either order before combining limits", (value) => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 2000");
+    const other = `sh:property [ sh:path x:p ; sh:maxLength ${value} ]`;
+    for (const parts of [
+      [text, other],
+      [other, text],
+    ]) {
+      expect(() => shape(parts.join(" ; "))).toThrow(/sh:maxLength/);
+    }
+  });
+
+  it.each([
+    "minCount",
+    "maxCount",
+    "minLength",
+    "maxLength",
+  ])("rejects multiple sh:%s values on one source even when another supplies a bound", (name) => {
+    const repeated = property(`sh:datatype xsd:string ; sh:${name} 5, 20`);
+    const other = property(`sh:${name} 8`);
+    for (const body of [`${repeated} ; ${other}`, `${other} ; ${repeated}`, repeated]) {
+      expect(() => shape(body)).toThrow(`sh:${name}`);
+    }
+  });
+
+  it("keeps a valid signed integer with leading zeroes when it is the tighter limit", () => {
+    const text = property("sh:datatype xsd:string ; sh:maxCount 1 ; sh:maxLength 8");
+    const short = property('sh:maxLength "+005"^^xsd:integer');
+    expect(shape(`${text} ; ${short}`)).toContain("sh:maxLength +005");
+  });
+
   it("puts the musts together, taking the narrower of two", () => {
     const made = shape(
       [

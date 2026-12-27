@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Somebody leaves Inrupt PodSpaces and takes their pod to solidcommunity.net. Everything goes
 // through the screens as they would do it, against stand-ins for both services under their real
@@ -18,7 +19,7 @@ import { ID_ORIGIN, LOGIN_ORIGIN, PodSpaces, STORAGE_ORIGIN } from "./podspaces.
 import { solidCommunity } from "./solidcommunity.js";
 import { APP_ORIGIN, type Stack, startStack } from "./stack.js";
 
-const POD_LIMIT = 1_000_000;
+const POD_LIMIT = 24 * 1024 * 1024;
 const SOLID = "http://www.w3.org/ns/solid/terms#";
 const service = new PodSpaces();
 let stack: Stack;
@@ -37,8 +38,8 @@ test.beforeAll(async () => {
     solidCommunity(POD_LIMIT),
   ]);
   service.fetch = stack.fetch;
-  friend = await podSpacesPerson(service, "bob", ["alice", "erin"]);
-  other = await podSpacesPerson(service, "carol", ["alice", "erin"]);
+  friend = await podSpacesPerson(service, "bob", ["alice", "erin", "fran"]);
+  other = await podSpacesPerson(service, "carol", ["alice", "erin", "fran"]);
   browser = await chromium.launch({
     executablePath: process.env.SUITE_E2E_CHROMIUM,
     args: stack.browserArgs,
@@ -85,8 +86,7 @@ async function signIn(page: Page, side: "source" | "target", provider: RegExp, p
   await expect(card.getByText("Connected", { exact: true })).toBeVisible();
 }
 
-/** Signs in to both services and asks for a plan. */
-async function plan(page: Page, name: string, old: Person, next: Person) {
+async function connect(page: Page, name: string, old: Person, next: Person) {
   await page.goto("/");
   await expect(page.getByRole("button", { name: /PodSpaces/ })).toBeVisible();
   await picture(page, `${name}-1-start`);
@@ -97,6 +97,11 @@ async function plan(page: Page, name: string, old: Person, next: Person) {
   await picture(page, `${name}-3-both-pods`);
   await page.getByRole("button", { name: /^Continue/ }).click();
   await picture(page, `${name}-4-options`);
+}
+
+/** Signs in to both services and asks for a plan. */
+async function plan(page: Page, name: string, old: Person, next: Person) {
+  await connect(page, name, old, next);
   await page.getByRole("button", { name: /^Make the plan/ }).click();
   await expect(page.getByRole("button", { name: /^Start / })).toBeVisible({
     timeout: 60_000,
@@ -126,6 +131,266 @@ async function start(page: Page, name: string, suggested = true) {
 const status = async (who: Person["fetch"], url: string, init?: RequestInit) =>
   (await who(url, init)).status;
 
+test("a closed tab resumes the public and one-person folders after a lost connection", async () => {
+  test.setTimeout(300_000);
+  const me = await podSpacesPerson(service, "fran", []);
+  const mine = await communityPerson(stack.fetch, "fran");
+  const oldPod = await service.createPod(me.webId);
+  const folders = ["everyone/", "friend/"];
+  const excluded = "keep-here.txt";
+  await service.seed(oldPod + excluded, "stay here", "text/plain", { owner: me.webId });
+  for (const folder of folders) {
+    await service.seed(oldPod + folder, "", "text/turtle", {
+      rules: folder === "everyone/" ? "public-reads" : "friend-reads",
+      friend: friend.webId,
+      owner: me.webId,
+      members: true,
+    });
+    await service.seed(`${oldPod}${folder}note.txt`, `For ${folder}`, "text/plain");
+  }
+  const before = service.snapshot(oldPod);
+  const page = await context.newPage();
+  await plan(page, "again", me, mine);
+  await page.getByText("Choose what to move", { exact: true }).click();
+  await page.getByRole("checkbox", { name: excluded }).uncheck();
+  await expect(page.getByText(/Staying behind: keep-here/)).toBeVisible();
+  let lost = 0;
+  let throttled = false;
+  let uploads = 0;
+  const gate = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  // Only Chromium may forward a request here. Its host rules point at this test's HTTPS proxy.
+  await page.route(`${oldPod}**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET" && request.url().endsWith("note.txt")) {
+      if (lost < 3) {
+        lost++;
+        return route.abort("connectionreset");
+      }
+      if (!throttled) {
+        throttled = true;
+        return route.fulfill({
+          status: 429,
+          headers: {
+            "access-control-allow-origin": APP_ORIGIN,
+            "access-control-expose-headers": "Retry-After",
+            "retry-after": "1",
+          },
+        });
+      }
+    }
+    if (uploads === 2 && request.method() === "GET" && request.url().endsWith("?ext=acr")) {
+      ready.resolve();
+      await gate.promise;
+    }
+    return route.continue();
+  });
+  page.on("response", (response) => {
+    const request = response.request();
+    if (
+      response.ok() &&
+      request.url().startsWith(mine.pod) &&
+      request.url().endsWith("note.txt") &&
+      request.method() === "PUT" &&
+      request.headers()["if-match"]
+    )
+      uploads++;
+  });
+  await start(page, "lost");
+  await expect(page.getByRole("heading", { name: "The move is paused" })).toBeVisible();
+  await expect(page.getByText(/The connection was lost/)).toBeVisible();
+  expect(lost).toBe(3);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(page.getByText(/Staying behind: keep-here/)).toBeVisible();
+  await start(page, "again");
+  // Hold the first recheck before any grant. Even a second tab with the right accounts
+  // cannot acquire the destination lock while this tab is running.
+  const second = await context.newPage();
+  try {
+    await ready.promise;
+    expect(throttled).toBe(true);
+    await second.goto("/");
+    const saved = second.getByRole("region", { name: "Saved move" });
+    await saved.getByRole("button", { name: "Continue" }).click();
+    await expect(second.getByText(/Another tab is moving files/)).toBeVisible();
+    await page.getByRole("button", { name: "Stop the move" }).click();
+  } finally {
+    gate.resolve();
+  }
+  await expect(page.getByRole("heading", { name: "You stopped the move" })).toBeVisible();
+  expect(uploads).toBe(2);
+  await page.close();
+  await second.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(second.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(second.getByText(/Staying behind: keep-here/)).toBeVisible();
+  await second.getByText("Choose what to move", { exact: true }).click();
+  await expect(second.getByRole("checkbox", { name: excluded })).not.toBeChecked();
+  await second.close();
+  async function check(shared: boolean) {
+    for (const folder of folders) {
+      for (const part of ["", "note.txt"]) {
+        const url = mine.pod + folder + part;
+        const allowed = shared && folder === "everyone/";
+        expect(await status(friend.fetch, url), url).toBe(shared ? 200 : 403);
+        expect(await status(other.fetch, url), url).toBe(allowed ? 200 : 403);
+        expect(await status(stranger, url), url).toBe(allowed ? 200 : 401);
+      }
+      expect(await (await mine.fetch(`${mine.pod}${folder}note.txt`)).text()).toBe(`For ${folder}`);
+    }
+  }
+  await check(false);
+  const fresh = await context.newPage();
+  const uploadsAfterReopen: string[] = [];
+  fresh.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("note.txt"))
+      uploadsAfterReopen.push(request.url());
+  });
+  await fresh.goto("/");
+  const saved = fresh.getByRole("region", { name: "Saved move" });
+  await saved.getByRole("button", { name: "Continue" }).click();
+  await expect(fresh.getByRole("button", { name: "Start the move" })).toBeVisible();
+  await expect(fresh.getByText(/Staying behind: keep-here/)).toBeVisible();
+  await start(fresh, "resumed");
+  await expect(fresh.getByText("The copies are checked", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(fresh.getByText(/Still private in your new pod/)).toBeHidden();
+  expect(uploadsAfterReopen).toEqual([]);
+  expect(await status(mine.fetch, mine.pod + excluded)).toBe(404);
+  await check(true);
+  expect(service.snapshot(oldPod)).toEqual(before);
+  await fresh.getByRole("button", { name: "Remove move record" }).click();
+  await expect(fresh.getByRole("button", { name: "Remove move record" })).toBeHidden();
+  await fresh.reload();
+  await expect(fresh.getByText("Connected", { exact: true })).toHaveCount(2);
+  await expect(saved).toHaveCount(0);
+});
+
+test("including a file again after reload restores its folder’s sharing without another upload", async () => {
+  test.setTimeout(240_000);
+  const me = await podSpacesPerson(service, "ivy", []);
+  const mine = await communityPerson(stack.fetch, "ivy");
+  const oldPod = await service.createPod(me.webId);
+  await service.seed(`${oldPod}club/`, "", "text/turtle", {
+    rules: "public-reads",
+    owner: me.webId,
+    members: true,
+  });
+  await service.seed(`${oldPod}club/note.txt`, "For the club", "text/plain");
+  await service.seed(`${oldPod}club/list.txt`, "Another file", "text/plain");
+  const before = service.snapshot(oldPod);
+  const folder = `${mine.pod}club/`;
+  const note = `${folder}note.txt`;
+  const page = await context.newPage();
+  await plan(page, "club", me, mine);
+  // Let the lock and fill arrive, then refuse each attempt to share the file.
+  let refused = 0;
+  await page.route(`${note}.acl`, (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT" || !request.headers()["if-match"]) return route.continue();
+    refused++;
+    return route.fulfill({
+      status: 429,
+      headers: {
+        "access-control-allow-origin": APP_ORIGIN,
+        "access-control-expose-headers": "Retry-After",
+        "retry-after": "0",
+      },
+    });
+  });
+  await start(page, "club");
+  await expect(page.getByRole("heading", { name: "The move is paused" })).toBeVisible();
+  expect(refused).toBe(3);
+  await page.unroute(`${note}.acl`);
+  expect(await (await mine.fetch(note)).text()).toBe("For the club");
+  expect(await status(stranger, note)).toBe(401);
+  expect(await status(stranger, folder)).toBe(401);
+
+  const uploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith(".txt")) uploads.push(request.url());
+  });
+  const resume = page.getByRole("button", { name: "Continue", exact: true });
+  const choice = page.getByRole("checkbox", { name: "note.txt" });
+  const showFiles = async () => {
+    await page.getByText("Choose what to move", { exact: true }).click();
+    await page.getByRole("button", { name: "Open club/" }).click();
+  };
+  await resume.click();
+  await showFiles();
+  await choice.uncheck();
+  await start(page, "club-held");
+  await expect(page.getByRole("heading", { name: "Some folders stayed private" })).toBeVisible();
+  await expect(
+    page.getByRole("listitem").filter({ hasText: /Sharing this folder could reveal/ }),
+  ).toContainText("club/");
+  await expect(resume).toHaveCount(0);
+  expect(await status(stranger, folder)).toBe(401);
+  expect(await status(stranger, note)).toBe(401);
+  expect(await status(stranger, `${folder}list.txt`)).toBe(200);
+
+  await page.reload();
+  await page.getByRole("button", { name: /Continue to your new pod/ }).click();
+  await page.getByRole("button", { name: /Continue to options/ }).click();
+  await page.getByRole("button", { name: /Make the plan/ }).click();
+  await expect(page.getByText(/Staying behind: club\/note.txt/)).toBeVisible();
+  await showFiles();
+  await expect(choice).not.toBeChecked();
+  await choice.check();
+  await start(page, "club-included");
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Still private in your new pod/)).toHaveCount(0);
+  await expect(resume).toHaveCount(0);
+  expect(await status(stranger, folder)).toBe(200);
+  const arrived = await stranger(note);
+  expect(arrived.status).toBe(200);
+  expect(await arrived.text()).toBe("For the club");
+  expect(uploads).toEqual([]);
+  expect(service.snapshot(oldPod)).toEqual(before);
+});
+
+test("three hundred files and a damaged Turtle file through PodSpaces and CSS", async () => {
+  test.setTimeout(1_200_000);
+  const me = await podSpacesPerson(service, "gail", []);
+  const mine = await communityPerson(stack.fetch, "gail");
+  const oldPod = await service.createPod(me.webId);
+  await service.seed(`${oldPod}bad.ttl`, "broken Turtle", "text/turtle");
+  const paths = Array.from(
+    { length: 300 },
+    (_, i) => `archive/set-${Math.floor(i / 50)}/record-${i}.txt`,
+  );
+  for (const path of paths) await service.seed(oldPod + path, path, "text/plain");
+  const before = service.snapshot(oldPod);
+  const page = await context.newPage();
+  await connect(page, "large", me, mine);
+  const destination = `${mine.pod}Old%20files/`;
+  await page.getByRole("textbox", { name: "Folder in your new pod" }).fill("Old files");
+  await expect(page.getByLabel("Where your files will go")).toHaveText(destination);
+  await page.getByRole("button", { name: "Make the plan" }).click();
+  await expect(page.getByRole("button", { name: "Start the move" })).toBeVisible({
+    timeout: 240_000,
+  });
+  const suggestions = page.getByRole("button", { name: "Use all suggestions" });
+  if (await suggestions.isVisible()) await suggestions.click();
+  await page.getByRole("checkbox", { name: /I have checked/ }).check();
+  await page.getByRole("button", { name: "Start the move" }).click();
+  await expect(page.getByText("Reading your files", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Copied, except 1 file" })).toBeVisible({
+    timeout: 900_000,
+  });
+  await expect(page.getByText(/^bad\.ttl: The file is damaged/)).toBeVisible();
+  await expect(page.getByText("The copies are checked", { exact: true })).toBeVisible();
+  expect(await status(mine.fetch, `${destination}bad.ttl`)).toBe(404);
+  for (const path of paths) {
+    const response = await mine.fetch(destination + path);
+    expect(response.status, path).toBe(200);
+    expect(await response.text(), path).toBe(path);
+  }
+  expect(await status(stranger, `${destination}${paths[0]}`)).toBe(401);
+  expect(service.snapshot(oldPod)).toEqual(before);
+});
+
 test("someone leaving PodSpaces takes everything to solidcommunity.net", async () => {
   test.setTimeout(240_000);
   const me = await podSpacesPerson(service, "alice", ["alice"]);
@@ -140,6 +405,7 @@ test("someone leaving PodSpaces takes everything to solidcommunity.net", async (
     "notes/10:30 call.txt": ["Ring the bank.\n", "text/plain"],
     "photos/garden.jpg": [photo, "image/jpeg"],
     "photos/kitchen.jpg": [photo.subarray(100), "image/jpeg"],
+    "photos/garden.mp4": [Buffer.alloc(20 * 1024 * 1024, "large-video"), "video/mp4"],
     "recipes/bread.txt": ["Flour, water, salt.\n", "text/plain"],
     "house move/budget.csv": ["item,cost\nvan,120\n", "text/csv"],
     "house move/lists/boxes.txt": ["Twelve boxes.\n", "text/plain"],

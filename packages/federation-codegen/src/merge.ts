@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -109,6 +110,7 @@ export function mergeNodeShapes(shapes: NodeShapeModel[]): NodeShapeModel[] {
           ["minLength", Math.max],
           ["maxCount", Math.min],
           ["maxInclusive", Math.min],
+          ["maxLength", Math.min],
         ] as const) {
           const a = prior[key],
             b = c[key];
