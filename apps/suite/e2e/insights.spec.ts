@@ -2,8 +2,10 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
+import { shiftDay } from "@jeswr/suite-insights";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
+import { emptyHealth, ready, resetHealthDemo } from "./health/helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 const accessible = async (page: Page) =>
@@ -291,7 +293,30 @@ test("goes back week by week, keeps the week after a reload, and returns to this
 test("shows everything that goes with one thing, from its trend to each chart", async ({
   page,
 }) => {
-  await open(page, "/trends");
+  // The usual demo's one-beat difference is deliberately too small to list. Give sleep
+  // two clear links here, with yesterday's steps and today's pulse, and none with weight.
+  await seedDemoSession(page);
+  await resetHealthDemo(page);
+  await emptyHealth(page);
+  await ready(page, "/health/import", "Import");
+  const level = (day: number) => (day * 11) % 23;
+  const rows = Array.from({ length: 60 }, (_, day) =>
+    [
+      shiftDay("2026-09-01", day),
+      4000 + 300 * level(day + 1),
+      360 + 6 * level(day),
+      80 - level(day),
+      70,
+    ].join(","),
+  );
+  await page.getByLabel("Choose or drop a CSV file").setInputFiles({
+    name: "two-links.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(["Date,Steps,Sleep (min),Pulse (bpm),Weight (kg)", ...rows].join("\n")),
+  });
+  await page.getByRole("button", { name: "Import 240 readings", exact: true }).click();
+  await expect(page.getByText("240 new readings saved.", { exact: true })).toBeVisible();
+  await page.goto("/insights/trends");
   await page
     .getByRole("navigation", { name: "Jump to" })
     .getByRole("link", { name: "Sleep", exact: true })
@@ -306,6 +331,8 @@ test("shows everything that goes with one thing, from its trend to each chart", 
   const around = page.getByRole("region", { name: "What goes with sleep" });
   const links = around.getByRole("button");
   await expect(links.nth(1)).toBeVisible();
+  await expect(around).toContainText("You sleep longer the day after you walk more");
+  await expect(around).toContainText("Your heart rate is lower on days you sleep longer");
   await expect(links.first()).toHaveAttribute("aria-current", "true");
   await accessible(page);
   await noOverflow(page);
@@ -473,7 +500,7 @@ test("Overview and Trends count recorded days against the goals saved in Health"
   await open(page);
   await page.goto("/health");
   await page.getByRole("button", { name: /^(Set goals|Goals)$/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Daily goals", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Goals", exact: true });
   await sheet.getByLabel("Steps a day", { exact: true }).fill("30,007");
   await sheet.getByLabel("Hours of sleep").fill("7");
   await sheet.getByLabel("Minutes of sleep").fill("15");
