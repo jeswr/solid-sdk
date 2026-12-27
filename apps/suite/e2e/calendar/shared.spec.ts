@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // Calendars that other people keep, and sharing one's own, in the demo.
 import { expect, type Page, test } from "@playwright/test";
@@ -56,6 +57,9 @@ test("the calendar's menu shares it with every event in it", async ({ page }) =>
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText(/People see every event in Personal, now and later/)).toBeVisible();
   await expect(dialog.getByText(/Your other calendars stay private\./)).toBeVisible();
+  // On a phone, the calendar list is a second dialog beneath this one.
+  await expect(page.getByRole("dialog", { name: "Share Personal", exact: true })).toBeVisible();
+  await expect(dialog.filter({ hasText: "Nobody is told" })).toHaveCount(0);
   await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeVisible();
   await accessible(page);
 });
