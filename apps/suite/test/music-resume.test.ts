@@ -760,3 +760,169 @@ it("keeps a local queue until the pod is readable, private and understood", asyn
   await has("saved");
   expect(pod.version()?.change.queue?.elapsed).toBe(2);
 });
+
+it("a late read in a second tab cannot erase the only offline copy of a queue", async () => {
+  const pod = bank(edit("first"));
+  const opening = Promise.withResolvers<QueueVersion | null>();
+  pod.read.mockReturnValueOnce(opening.promise);
+  const late = start(pod);
+  const here = start(pod);
+  await here.has("saved");
+  pod.write.mockRejectedValueOnce(new TypeError("offline"));
+  here.device.save({ ...queue, index: 1, elapsed: 21 });
+  await here.has("unavailable");
+  opening.resolve(pod.version());
+  await late.has("saved");
+  expect(queueMemory(account).load()).toMatchObject({ index: 1, elapsed: 21 });
+  late.device.dispose();
+  here.device.dispose();
+  const again = start(pod);
+  await again.has("saved");
+  expect(pod.version()?.change.queue).toMatchObject({ index: 1, elapsed: 21 });
+});
+
+it("a late acknowledgement cannot discard a newer pending clear in another tab", async () => {
+  const pod = bank(edit("first"));
+  const here = start(pod);
+  await here.has("saved");
+  const saving = Promise.withResolvers<QueueVersion>();
+  pod.write.mockImplementationOnce((change) => {
+    pod.set(change);
+    return saving.promise;
+  });
+  here.device.save({ ...queue, index: 1, elapsed: 21 });
+  const saved = pod.version() as QueueVersion;
+  const other = start(pod);
+  await other.has("saved");
+  pod.write.mockRejectedValueOnce(new TypeError("offline"));
+  other.device.clear();
+  await other.has("unavailable");
+  saving.resolve(saved);
+  await here.has("saved");
+  expect(queueMemory(account).load()).toBeUndefined();
+  here.device.dispose();
+  other.device.dispose();
+  const again = start(pod);
+  await again.has("saved");
+  expect(pod.version()?.change.queue).toBeNull();
+});
+
+it.each([
+  "missing",
+  "different",
+  "same ID",
+])("verifies the queue that actually arrived after a successful reply (%s)", async (failure) => {
+  const { session, fetch } = await setup();
+  const guarded = podQueue(() => ({
+    ...session,
+    fetch: async (input, init) => {
+      if (String(input) === file && init?.method === "PUT") {
+        if (failure === "missing")
+          return new Response(null, { status: 201, headers: { etag: '"not-written"' } });
+        const replacement = edit(failure === "same ID" ? "here" : "other", null);
+        const response = await fetch(input, { ...init, body: JSON.stringify(replacement) });
+        if (failure === "same ID") response.headers.delete("etag");
+        return response;
+      }
+      return fetch(input, init);
+    },
+  }));
+  await expect(guarded.write(edit("here"), null, signal)).rejects.toBeInstanceOf(QueueChanged);
+});
+
+it("rejects a stale choice when another client updates a queue in place", async () => {
+  const pod = bank(edit("first"));
+  const { device, has } = start(pod);
+  await has("saved");
+  pod.set(edit("other", null));
+  device.save({ ...queue, elapsed: 2 });
+  await has("changed");
+  const choice = device.getSnapshot();
+  expect(choice.other?.queue).toBeNull();
+  const latest = edit("other", { ...queue, elapsed: 55 });
+  pod.set(latest);
+  device.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  device.keepHere(choice);
+  expect(pod.version()?.change).toEqual(latest);
+  expect(device.getSnapshot().other).toEqual(latest);
+  device.takeSaved(device.getSnapshot());
+  expect(device.load()?.elapsed).toBe(55);
+});
+
+it("does not take the same ID with a different queue for a lost save reply", async () => {
+  const pod = bank(edit("first"));
+  const { device, has } = start(pod);
+  await has("saved");
+  pod.write.mockImplementationOnce(async (change) => {
+    pod.set(edit(change.id, null));
+    throw new Error("lost reply");
+  });
+  device.save({ ...queue, elapsed: 42 });
+  await has("unavailable");
+  device.dispose();
+  const again = start(pod);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(again.device.getSnapshot()).toMatchObject({ status: "changed", other: { queue: null } });
+  expect(again.device.load()?.elapsed).toBe(42);
+  expect(pod.write).toHaveBeenCalledOnce();
+});
+
+it("doesn't overwrite a changed base with an offline edit when the version changes but its ID is reused", async () => {
+  const pod = bank(edit("first"));
+  const { device, has } = start(pod);
+  await has("saved");
+  pod.write.mockRejectedValueOnce(new Error("offline"));
+  device.save({ ...queue, elapsed: 42 });
+  await has("unavailable");
+  device.dispose();
+  const latest = edit("first", null);
+  pod.read.mockResolvedValueOnce({ change: latest, etag: '"changed"' });
+  const again = start(pod);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(again.device.getSnapshot()).toEqual({ status: "changed", other: latest });
+  expect(pod.write).toHaveBeenCalledOnce();
+  expect(again.device.load()?.elapsed).toBe(42);
+});
+
+it("waits to say saved until the last playback tick has reached the pod", async () => {
+  const pod = bank(edit("start"));
+  const { device, has } = start(pod);
+  await has("saved");
+  vi.useFakeTimers();
+  device.save({ ...queue, elapsed: 88 }, true);
+  expect(device.getSnapshot().status).toBe("saving");
+  expect(pod.write).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(device.getSnapshot().status).toBe("saved");
+  expect(pod.version()?.change.queue?.elapsed).toBe(88);
+  device.save({ ...queue, elapsed: 99 }, true);
+  device.signOut();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(pod.write).toHaveBeenCalledOnce();
+  expect(device.load()).toBeUndefined();
+});
+
+it.each([
+  false,
+  true,
+])("checks the earlier send before resuming a later edit after a crash (changed: %s)", async (changed) => {
+  const pod = bank(edit("start"));
+  const { device, has } = start(pod);
+  await has("saved");
+  const lost = Promise.withResolvers<QueueVersion>();
+  pod.write.mockImplementationOnce((change) => {
+    pod.set(changed ? edit(change.id, null) : change);
+    return lost.promise;
+  });
+  device.save({ ...queue, elapsed: 12 });
+  device.save({ ...queue, elapsed: 14 }, true);
+  device.dispose();
+  lost.reject(new Error("lost reply"));
+  const again = start(pod);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(again.device.getSnapshot().status).toBe(changed ? "changed" : "saved");
+  expect(pod.write).toHaveBeenCalledTimes(changed ? 1 : 2);
+  expect(again.device.load()?.elapsed).toBe(14);
+  expect(pod.version()?.change.queue).toEqual(changed ? null : { ...queue, elapsed: 14 });
+});

@@ -6,7 +6,7 @@ import { seedDemoSession } from "../demo-session";
 
 test.use({ locale: "en" });
 
-async function openLongVideo(page: Page, ready = async () => {}) {
+async function openLongVideo(page: Page, ready = async () => {}, padding = 5 * 2 ** 20) {
   await seedDemoSession(page);
   await page.goto("/photos");
   await expect(page.locator(".pho-page .pho-grid")).toHaveAttribute("data-count", "30", {
@@ -22,7 +22,7 @@ async function openLongVideo(page: Page, ready = async () => {}) {
   await page.getByLabel("Upload photos and videos", { exact: true }).setInputFiles({
     name: "Long lake.webm",
     mimeType: "video/webm",
-    buffer: tinyVideo(5 * 2 ** 20),
+    buffer: tinyVideo(padding),
   });
   const tile = page.getByRole("link", { name: /^Open Long lake.webm, video, 0:02/ });
   await expect(tile).toBeVisible({ timeout: 30_000 });
@@ -100,11 +100,26 @@ test("the player can probe two bytes, read the end and still play from the start
     expect(await ask(start, end)).toEqual({
       body: [...file.subarray(start, end + 1)],
       size: file.length,
+      start,
       type: "video/webm",
     });
   }
   expect(await played(video)).toBeCloseTo(2, 0);
   await expect(video).toHaveAttribute("src", /^\/media-part\/[\da-f-]{36}$/);
+});
+
+test("a short clip plays whole when the first range goes past its end", async ({ page }) => {
+  // Like Community Solid Server, the demo pod answers an oversized range with 416.
+  expect(tinyVideo().length).toBeLessThan(2 ** 20);
+  const video = await openLongVideo(
+    page,
+    async () => {
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    },
+    0,
+  );
+  await expect(video).toHaveAttribute("src", /^blob:/);
+  expect(await played(video)).toBeCloseTo(2, 0);
 });
 
 test.describe("without the offline worker", () => {

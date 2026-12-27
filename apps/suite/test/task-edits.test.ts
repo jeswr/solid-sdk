@@ -10,6 +10,7 @@ import {
   OfflineTaskStore,
   TasksOffline,
 } from "../src/apps/tasks/state/offline";
+import { SavedDocuments } from "../src/apps/tasks/state/saved-documents";
 import { TasksCache } from "../src/apps/tasks/state/tasks-cache";
 import type { SuiteAccount } from "../src/shell/session/types";
 import { combineOutboxes } from "../src/shell/sync/edit-context";
@@ -38,6 +39,9 @@ afterEach(() => {
 
 async function fixture() {
   const f = await setupOffline(false);
+  const privacy = vi
+    .spyOn(access, "ensurePrivateTasksAccess")
+    .mockImplementation((_session, url, owner) => f.pod.ensurePrivateIndexAccess(url, owner));
   const original = await f.remote.createTask(f.inbox, { title: "Yesterday", state: "open" });
   let checked = false;
   let connected = true;
@@ -63,6 +67,7 @@ async function fixture() {
   connected = false;
   return {
     ...f,
+    privacy,
     edits,
     restore,
     stop,
@@ -73,6 +78,9 @@ async function fixture() {
     inbox,
     check() {
       checked = true;
+    },
+    goOffline() {
+      connected = false;
     },
     reconnect() {
       connected = true;
@@ -517,4 +525,259 @@ it("checks the version once more between the conflict check and the write", asyn
   expect(changed).toBe(true);
   expect((await f.remote.readTask(f.task.url)).task.title).toBe("Latest");
   expect(f.edits.outbox.conflicts()).toHaveLength(1);
+});
+
+it("doesn't lend a merged task's validator to the older device document", async () => {
+  const f = await fixture();
+  const local = await f.store.updateTask(f.task, (item) => {
+    item.priority = "high";
+  });
+  await f.remote.updateTask(f.task, (item) => {
+    item.description = "Instructions added from the laptop";
+  });
+  f.check();
+  f.reconnect();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect((await f.remote.readTask(f.task.url)).task.description).toBe(
+    "Instructions added from the laptop",
+  );
+  // The refreshed listing hasn't arrived. Another edit still starts with the offline task.
+  await f.store.updateTask(local, (item) => {
+    item.title = "Tomorrow";
+  });
+  await f.edits.adapter.reconnected();
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect((await f.remote.readTask(f.task.url)).task).toMatchObject({
+    title: "Tomorrow",
+    description: "Instructions added from the laptop",
+    priority: "high",
+  });
+});
+
+it("doesn't delete a merged source when the offline move copied an older task", async () => {
+  const f = await fixture();
+  const target = await f.remote.createProject("House");
+  f.reconnect();
+  let online = true;
+  const offline = new TasksOffline({
+    ...f.offlineOptions,
+    edits: true,
+    online: () => online,
+    outbox: () => f.edits.outbox,
+  });
+  const store = new OfflineTaskStore(
+    { ...f.storeOptions, fetch: offline.fetch },
+    offline.online,
+    offline.ordered,
+  );
+  f.edits.followTasks(offline);
+  await store.listProjects();
+  await store.listTasks(target.tracker.stateStore as string);
+  await store.listTasks(f.inbox.tracker.stateStore as string);
+  online = false;
+  const edited = await store.updateTask(f.task, (task) => {
+    task.priority = "high";
+  });
+  const moved = await store.moveTaskToProject(edited, f.inbox, target);
+  await f.remote.updateTask(f.task, (item) => {
+    item.description = "New information";
+  });
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect((await f.remote.readTask(moved.url)).task.priority).toBe("high");
+  expect(f.pod.files.has(f.task.url)).toBe(true);
+  expect((await f.remote.readTask(f.task.url)).task.description).toBe("New information");
+  expect(f.edits.outbox.conflicts()).toMatchObject([{ url: f.task.url }]);
+  const [conflict] = f.edits.outbox.conflicts();
+  if (!conflict) throw new Error("Missing move conflict");
+  const review = await f.edits.review(conflict.id);
+  expect(review.mine).toContain("Keep the original");
+  expect(review.theirs).toContain("New information");
+  await expect(f.edits.choose(conflict.id, "mine", review)).rejects.toThrow();
+  await f.edits.choose(conflict.id, "theirs", review);
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect(f.pod.files.has(f.task.url)).toBe(true);
+});
+
+it("keeps section limits and shows both values on an offline conflict", async () => {
+  const f = await fixture();
+  const withSection = await f.remote.updateProject(f.inbox, (tracker) => {
+    tracker.defineCategory("Section", "Active");
+  });
+  const [section] = withSection.tracker.sections;
+  if (!section) throw new Error("Missing section");
+  f.reconnect();
+  const before = await f.store.readProject(withSection.url);
+  f.connect(false);
+  await f.store.updateProject(before, (tracker) => tracker.setSectionWipLimit(section.id, 3));
+  f.connect(true);
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect(f.edits.outbox.pending()).toEqual([]);
+  const saved = await f.store.readProject(before.url);
+  expect(saved.tracker.sections[0]?.wipLimit).toBe(3);
+  f.connect(false);
+  await f.store.updateProject(saved, (tracker) => tracker.setSectionWipLimit(section.id, 4));
+  f.connect(true);
+  await f.remote.updateProject(saved, (tracker) => tracker.setSectionWipLimit(section.id, 5));
+  await f.edits.adapter.reconnected();
+  const [conflict] = f.edits.outbox.conflicts();
+  if (!conflict) throw new Error("Missing conflict");
+  const versions = await f.edits.review(conflict.id);
+  expect(versions.mine).toContain("Active (limit 4)");
+  expect(versions.theirs).toContain("Active (limit 5)");
+  await f.edits.choose(conflict.id, "mine", versions);
+  const chosen = await f.store.readProject(before.url);
+  expect(chosen.tracker.sections[0]?.wipLimit).toBe(4);
+  f.connect(false);
+  await f.store.updateProject(chosen, (tracker) =>
+    tracker.setSectionWipLimit(section.id, undefined),
+  );
+  f.connect(true);
+  await f.edits.adapter.reconnected();
+  expect((await f.remote.readProject(before.url)).tracker.sections[0]?.wipLimit).toBeUndefined();
+});
+
+it("recognizes an edit after a lost PUT response without changing the revision a second time", async () => {
+  const f = await fixture();
+  await f.store.updateTask(f.task, (item) => {
+    item.description = "Attach a receipt";
+  });
+  let lost = false;
+  f.pod.intercept = ({ method, url, body }) => {
+    if (!lost && method === "PUT" && url === f.task.url) {
+      f.pod.seed(url, body);
+      lost = true;
+      throw new TypeError("No reply");
+    }
+    return undefined;
+  };
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  expect(lost).toBe(true);
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect((await f.remote.readTask(f.task.url)).task.description).toBe("Attach a receipt");
+  expect(f.send.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+});
+
+it.each([
+  "unchanged",
+  "removed",
+  "replaced",
+  "unreadable",
+])("checks the move destination before removing the original after a restart (%s)", async (state) => {
+  const f = await fixture();
+  vi.stubGlobal("localStorage", f.offlineOptions.storage);
+  const target = await f.remote.createProject("House");
+  f.reconnect();
+  const store = new OfflineTaskStore(
+    { ...f.storeOptions, fetch: f.offline.fetch },
+    f.offline.online,
+    f.offline.ordered,
+  );
+  await store.listProjects();
+  await store.listTasks(target.tracker.stateStore as string);
+  f.goOffline();
+  const moved = await store.moveTaskToProject(f.task, f.inbox, target);
+  f.check();
+  const first = new AbortController();
+  f.offline.subscribeReceipts(() => first.abort());
+  await f.edits.outbox.replay(f.raw, { signal: first.signal });
+  expect(f.pod.files.has(moved.url)).toBe(true);
+  expect(f.edits.outbox.pending()).toMatchObject([{ op: "delete", url: f.task.url }]);
+  f.stop();
+  f.edits.close();
+  if (state === "removed") f.pod.files.delete(moved.url);
+  if (state === "replaced")
+    await f.remote.updateTask(await f.remote.readTask(moved.url), (task) => {
+      task.title = "An unrelated task";
+    });
+  f.pod.intercept = ({ url }) =>
+    state === "unreadable" && url === moved.url ? new Response(null, { status: 403 }) : undefined;
+  const again = await f.restore();
+  await again.outbox.replay(f.raw);
+  const deletes = f.pod.mutations().filter((row) => row.method === "DELETE");
+  if (state === "unchanged") {
+    expect(deletes.map((row) => row.url)).toEqual([f.task.url]);
+    expect(again.outbox.pending()).toEqual([]);
+  } else {
+    expect(deletes).toEqual([]);
+    expect((await f.remote.readTask(f.task.url)).task.title).toBe("Yesterday");
+    expect(again.outbox.pending()).toHaveLength(1);
+  }
+});
+
+it.each([
+  "create",
+  "update",
+  "project",
+  "folder",
+  "copy",
+])("holds edits to a previously private Inbox if its access changed while away (%s)", async (step) => {
+  const f = await fixture();
+  const secret = "Appointment details";
+  const saving =
+    step === "project"
+      ? await f.store.updateProject(f.inbox, (tracker) => {
+          tracker.description = secret;
+        })
+      : step === "update" || step === "copy"
+        ? await f.store.updateTask(f.task, (task) => {
+            task.title = secret;
+          })
+        : await f.store.createTask(f.inbox, { title: secret, state: "open" });
+  if (step === "copy")
+    await f.remote.updateTask(f.task, (task) => {
+      task.title = "Different";
+    });
+  const target = step === "folder" ? new URL(".", saving.url).href : saving.url;
+  f.privacy.mockImplementation(async (_session, url) =>
+    step === "copy" ? !url.includes("tasks-copy-") : target !== url,
+  );
+  f.check();
+  f.edits.connect(f.raw);
+  await f.edits.adapter.reconnected();
+  if (step === "copy") {
+    const conflict = f.edits.outbox.conflicts()[0];
+    if (!conflict) throw new Error("No task conflict");
+    const review = await f.edits.review(conflict.id);
+    await expect(f.edits.choose(conflict.id, "both", review)).rejects.toThrow();
+  }
+  expect(f.pod.mutations().filter(({ body }) => body.includes(secret))).toEqual([]);
+  expect(f.edits.outbox.pending()).toHaveLength(1);
+  f.privacy.mockResolvedValue(true);
+  if (step === "copy") {
+    const conflict = f.edits.outbox.conflicts()[0];
+    if (!conflict) throw new Error("Missing conflict after a refused copy");
+    await f.edits.choose(conflict.id, "both", await f.edits.review(conflict.id));
+  } else await f.edits.adapter.retryAll();
+  expect(f.edits.outbox.pending()).toEqual([]);
+  expect(f.pod.mutations().filter(({ body }) => body.includes(secret))).toHaveLength(1);
+});
+
+it("stops a save if the account signs out while Tasks restores the device cache", async () => {
+  const f = await fixture();
+  const archive = new SavedDocuments<never>("fixture", new IDBFactory());
+  const reading = Promise.withResolvers<Map<string, never>>();
+  vi.spyOn(archive, "read").mockReturnValue(reading.promise);
+  const offline = new TasksOffline({
+    ...f.offlineOptions,
+    edits: true,
+    online: () => false,
+    outbox: () => f.edits.outbox,
+    archive,
+  });
+  const saving = offline.fetch(f.task.url, {
+    method: "PUT",
+    headers: { "If-None-Match": "*" },
+    body: f.pod.files.get(f.task.url)?.body ?? "",
+  });
+  offline.clear();
+  reading.resolve(new Map<string, never>());
+  await expect(saving).rejects.toThrow("no longer active");
+  expect(f.edits.outbox.pending()).toEqual([]);
 });

@@ -539,3 +539,22 @@ it("writes a very long note's changes together, and all of them before the page 
   events.get("pagehide")?.(new Event("pagehide"));
   expect(storedTitle()).toBe("four");
 });
+
+it("Load latest releases the original recovered draft so the next cold start cannot replay it", async () => {
+  const { createDraftRegistry } = await import("../src/apps/notes/state/draft-registry");
+  const make = (tabId: string) =>
+    createDraftRegistry(webId, { tabId, storage: localStorage, now: Date.now });
+  const editor = make("closed");
+  editor.restore({ note, draft, status: "conflict" });
+  editor.release();
+  const reviewing = make("review");
+  await reviewing.recover(note);
+  expect(reviewing.get(note.url)?.draft).toEqual(draft);
+  const latest = { ...note, title: "Other words", etag: '"v2"' };
+  reviewing.resolve(latest, false);
+  reviewing.release();
+  const reopened = make("next");
+  await reopened.recover(latest);
+  expect(reopened.get(note.url)).toBeUndefined();
+  expect(reopened.outside(() => false)).toEqual([]);
+});

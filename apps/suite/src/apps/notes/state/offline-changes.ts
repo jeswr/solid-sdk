@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { StoredNote } from "../lib/model/store";
+import { NoteMoveUncertainError } from "../lib/model/errors";
+import type { NoteMoveProgress, StoredNote } from "../lib/model/store";
 import {
   drainNoteChanges,
   listNoteChanges,
@@ -36,16 +38,18 @@ const RETRY_AFTER = 2000;
  */
 export function useNotesOfflineChanges(options: {
   webId: string;
+  storageUrl: string;
+  held: () => Promise<ReadonlySet<string>>;
   /** Whether a note is in the storage that is open. Changes to others wait for theirs. */
   here: (url: string) => boolean;
   /** True when the device is online and the latest load reached the pod. */
   ready: boolean;
   read: (url: string) => Promise<StoredNote | undefined>;
-  apply: (note: StoredNote, change: NoteChange) => Promise<StoredNote>;
+  apply: (note: StoredNote, change: NoteChange, progress?: NoteMoveProgress) => Promise<StoredNote>;
   /** Frees device storage that can be refilled from the pod, when it is full. */
   makeRoom: () => void;
 }) {
-  const { webId, ready } = options;
+  const { webId, storageUrl, ready } = options;
   const storage = useMemo(changeStorage, []);
   const latest = useRef(options);
   latest.current = options;
@@ -77,14 +81,25 @@ export function useNotesOfflineChanges(options: {
       setSending(true);
       // A drain outliving its account stops before its next write.
       const sameAccount = () => {
-        if (latest.current.webId !== webId) throw new AccountChangedError();
+        if (
+          latest.current.webId !== webId ||
+          latest.current.storageUrl !== storageUrl ||
+          !latest.current.ready
+        )
+          throw new AccountChangedError();
       };
       try {
         const run = async () => {
+          if (
+            !latest.current.ready ||
+            !listNoteChanges(storage, webId).some((entry) => latest.current.here(entry.url))
+          )
+            return;
+          const held = await latest.current.held();
           const result = await drainNoteChanges({
             storage,
             webId,
-            here: (url) => latest.current.here(url),
+            here: (url) => !held.has(url) && latest.current.here(url),
             read: (url) => {
               sameAccount();
               return latest.current.read(url);
@@ -93,7 +108,16 @@ export function useNotesOfflineChanges(options: {
               sameAccount();
               return latest.current.apply(note, change);
             },
-            unreachable: (error) => error instanceof AccountChangedError || isNetworkFailure(error),
+            move: (note, change, progress) => {
+              sameAccount();
+              return latest.current.apply(note, change, progress);
+            },
+            unreachable: (error) =>
+              error instanceof AccountChangedError ||
+              isNetworkFailure(error) ||
+              (error instanceof NoteMoveUncertainError &&
+                error.cause instanceof AggregateError &&
+                error.cause.errors.some(isNetworkFailure)),
             retryFailed,
           });
           if (result.applied)
@@ -122,7 +146,7 @@ export function useNotesOfflineChanges(options: {
         reload();
       }
     },
-    [storage, webId, reload],
+    [storage, webId, storageUrl, reload],
   );
   useEffect(() => {
     if (ready) void drain();

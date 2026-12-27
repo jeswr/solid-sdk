@@ -1238,3 +1238,119 @@ it("names where a move puts a note first, and nothing for a move that leaves it 
   // A move that no longer fits the note's place (restoring a note not in the trash) is none.
   expect(s.store.destinationOf(note, "restore")).toBeUndefined();
 });
+
+it("never merges an offline edit into a different note at the same address", async () => {
+  const s = await fixture();
+  const note = await s.store.createOnce(
+    { title: "Private diary", body: "<p>Before</p>" },
+    "original-note",
+  );
+  await writeRdf(
+    note.url,
+    buildNote(note.url, {
+      title: "New note",
+      body: note.body,
+      instanceId: "another-note",
+      now: NOW,
+    }),
+    { etag: note.etag, fetchImpl: s.pod.fetch },
+  );
+  await expect(
+    s.store.save(note, { body: "<p>Private details</p>" }, note.etag),
+  ).rejects.toBeInstanceOf(NoteConflictError);
+  expect(await s.store.read(note.url)).toMatchObject({
+    title: "New note",
+    body: note.body,
+    instanceId: "another-note",
+  });
+});
+
+it.each([
+  false,
+  true,
+])("retains another person's labels after an unanswered save (accepted %s)", async (accepted) => {
+  const s = await fixture();
+  const start = await s.store.create({ title: "Shopping", body: "<p>Milk</p>", labels: ["Food"] });
+  const mine = { title: start.title, body: start.body, labels: ["Food", "Today"] };
+  s.intercept(async (url, init) => {
+    if (url !== start.url || init?.method !== "PUT") return undefined;
+    if (accepted) await s.pod.fetch(url, init);
+    throw new TypeError("Failed to fetch");
+  });
+  await expect(s.store.save(start, mine, start.etag)).rejects.toThrow();
+  s.intercept(async () => undefined);
+  const other = createNotesStore(s.options);
+  const before = await other.read(start.url);
+  if (!before) throw new Error("Missing note");
+  await other.save(before, { labels: [...before.labels, "Trip"] }, before.etag);
+  const saved = await s.store.save(start, mine, start.etag);
+  expect([...saved.labels].sort()).toEqual(["Food", "Today", "Trip"]);
+  expect((await s.store.read(start.url))?.labels).toContain("Trip");
+});
+
+it("recognizes a replacement by its creation date on older notes without an identifier", async () => {
+  const s = await fixture();
+  const origin = {
+    archived: true,
+    created: "2026-01-08T16:00:00.000Z",
+    updated: "2026-01-09T10:00:00.000Z",
+  };
+  const old = await s.store.create({ title: "Letter", body: "<p>Dear</p>" }, origin);
+  const moved = await s.store.unarchive(old);
+  const other = await s.store.create({ title: "Letter", body: "<p>Dear</p>" }, { archived: true });
+  expect(other.url).toBe(old.url);
+  expect(other.created).not.toBe(old.created);
+  expect(moved.created).toBe(origin.created);
+  await expect(s.store.save(old, { body: "<p>Private</p>" }, old.etag)).rejects.toBeInstanceOf(
+    NoteConflictError,
+  );
+  expect((await s.store.read(other.url))?.body).toBe(other.body);
+});
+
+it("stops after repeated name refusals without removing the original", async () => {
+  const s = await fixture();
+  const note = await s.store.create({ title: "Crowded" });
+  let attempts = 0;
+  s.intercept(async (_url, init) => {
+    if (init?.method !== "PUT") return;
+    // Bound even a broken loop in the test.
+    if (++attempts > 20) throw new Error("Unbounded allocation");
+    return new Response(null, { status: 412 });
+  });
+  await expect(s.store.archive(note)).rejects.toThrow("No free name");
+  expect(attempts).toBe(20);
+  expect(await s.store.read(note.url)).toMatchObject({ title: note.title });
+  expect(s.calls.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
+it("respects a pod's explicit read-only response on a fresh read", async () => {
+  const s = await fixture();
+  const note = await s.store.create();
+  s.intercept(async (url, init) => {
+    if (url !== note.url) return;
+    const response = await s.pod.fetch(url, init);
+    response.headers.set("WAC-Allow", 'user="read",public=""');
+    return response;
+  });
+  expect((await s.store.read(note.url))?.readOnly).toBe(true);
+});
+
+it("rebases a queued move when an identical save is confirmed after a lost reply", async () => {
+  const s = await fixture();
+  const saved = vi.fn();
+  const store = createNotesStore({ ...s.options, saved });
+  const note = await store.create({ title: "Trip", body: "First" });
+  const input = { body: "Next" };
+  s.intercept(async (url, init) => {
+    if (url !== note.url || init?.method !== "PUT") return;
+    await s.pod.fetch(url, init);
+    throw new TypeError("Failed to fetch");
+  });
+  await expect(store.save(note, input, note.etag)).rejects.toThrow();
+  const accepted = await store.read(note.url);
+  s.clock(new Date(NOW.getTime() + 600_000));
+  s.intercept(async () => undefined);
+  const retried = await store.save(note, input, note.etag);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(note.url, note.etag, accepted?.etag);
+  expect(retried.etag).toBe(accepted?.etag);
+});

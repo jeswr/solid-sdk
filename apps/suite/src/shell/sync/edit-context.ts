@@ -11,6 +11,8 @@ export interface EditVersions {
   theirs: string | undefined;
   etag: string | null | undefined;
   canCopy: boolean;
+  /** A move's last step would delete the original, not save new words. */
+  move?: boolean;
   /** A second, authenticated check confirmed that the old address no longer exists. */
   missing?: boolean;
 }

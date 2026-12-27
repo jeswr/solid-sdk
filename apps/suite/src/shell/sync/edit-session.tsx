@@ -91,7 +91,7 @@ export function openEdits(
   });
   register("journal.entry.v1", true, async (delivery, ctx) => {
     const { journalReplay } = await import("@/apps/journal/offline/replay");
-    return journalReplay(account, fetch, account.kind === "demo")(delivery, ctx);
+    return journalReplay(account, fetch, account.kind === "demo", outbox)(delivery, ctx);
   });
   // Real accounts share the shell's discovered storage. Open the on-device demo lazily.
   let opening = false;
@@ -149,7 +149,8 @@ export function openEdits(
         choice === "both"
           ? reviewed.canCopy
           : strongVersion(reviewed.etag) || (choice === "theirs" && reviewed.missing);
-      if (!conflict || !allowed) throw new Error("Review the latest version first.");
+      if (!conflict || !allowed || (reviewed.move && choice !== "theirs"))
+        throw new Error("Review the latest version first.");
       approved.set(id, choice === "mine" ? (reviewed.etag ?? null) : null);
       try {
         if (choice === "theirs") {

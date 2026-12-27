@@ -107,7 +107,16 @@ export function JournalProvider({
         () => listed(session),
         (storageUrl) => inUse(session.webId, storageUrl),
       );
-      const photo = createPhotoCache((url) => journal.photo(url));
+      const cachedPhoto = createPhotoCache((url) => journal.photo(url));
+      const checkSession = () => {
+        if (!live || session.active?.() === false) throw new Error("This journal is closed.");
+      };
+      const photo = async (url: string) => {
+        checkSession();
+        const file = await cachedPhoto(url);
+        checkSession();
+        return file;
+      };
       setValue({ controller, store: journal, drafts, photo });
       // Registering only helps other apps find the journal, so it never holds up the entries.
       void journal.register().then(
@@ -165,13 +174,18 @@ export function JournalProvider({
         .filter((row) => row.guard?.tag === JOURNAL_REPLAY)
         .map((row) => row.id)
         .join();
-    let previous = ids();
-    return edits.outbox.on("change", () => {
+    // The shell may have finished restoring the queue after our first list
+    // and before this subscription. Read what was already waiting as well.
+    let previous = "";
+    const changed = () => {
       const current = ids();
       if (current === previous) return;
       previous = current;
       if (!controller.getSnapshot().saving) void controller.reload();
-    });
+    };
+    const stop = edits.outbox.on("change", changed);
+    changed();
+    return stop;
   }, [controller, edits]);
   return value ? (
     <Context value={value}>{children}</Context>

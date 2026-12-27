@@ -4,6 +4,7 @@
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { Term } from "@rdfjs/types";
+import { isomorphic } from "rdf-isomorphic";
 import { mapConcurrent } from "@/lib/parallel";
 import { isStrongEtag } from "@/lib/strong-etag";
 import { ShownError } from "../errors";
@@ -362,9 +363,20 @@ export async function removeTracks(
   const described = (id: string) =>
     [...library.models.albums, ...library.models.artists].some((node) => node.value === id);
   const before = new Map<string, Store>();
+  // The set of songs, albums and files was decided from the first read.
+  // A newer version must not authorize deletion of a replacement.
+  const current = async (iri: string) => {
+    const { url, dataset, etag } = await files.document(iri);
+    if (
+      library.documents.get(url)?.etag !== etag ||
+      (shown && shown.documents.get(url)?.etag !== etag)
+    )
+      throw new MusicWriteError(412, etag);
+    return { url, dataset };
+  };
   /** The document to change, of which the first look is kept. */
   const change = async (iri: string) => {
-    const { url, dataset } = await files.document(iri);
+    const { url, dataset } = await current(iri);
     if (!before.has(url)) before.set(url, new Store([...dataset]));
     return dataset;
   };
@@ -384,7 +396,7 @@ export async function removeTracks(
   const places: { id: string; songs: { position: number; track: string }[] }[] = [];
   for (const { id, tracks } of listPlaylists(library)) {
     if (!tracks.some((track) => ids.has(track))) continue;
-    const playlist = new Playlist(id, (await files.document(id)).dataset);
+    const playlist = new Playlist(id, (await current(id)).dataset);
     const songs = playlist.tracks.flatMap((track, position) =>
       ids.has(track) ? [{ position, track }] : [],
     );
@@ -444,10 +456,21 @@ export async function restoreTracks(
     await change(url, (dataset) => {
       const type = DataFactory.namedNode(`${NS.RDF}type`);
       const back = new Store([...quads]);
-      // Only what was removed whole has a type here; the rest are links from an album that stayed.
-      for (const subject of quads.getSubjects(type, null, null))
-        if (subject.termType === "NamedNode" && dataset.countQuads(subject, type, null, null))
-          remove(subject.value, back);
+      // A previous try may already have restored some subjects. A different
+      // song at the same address is not a successful restore. Compare the
+      // complete overlapping subjects, including their private blank nodes.
+      const occupied = new Store([...dataset]);
+      for (const subject of quads.getSubjects(type, null, null)) {
+        if (subject.termType !== "NamedNode" || !dataset.countQuads(subject, null, null, null))
+          continue;
+        remove(subject.value, back);
+        remove(subject.value, occupied);
+      }
+      if (occupied.size !== dataset.size) {
+        const wanted = [...quads].filter((statement) => !back.has(statement));
+        const there = [...dataset].filter((statement) => !occupied.has(statement));
+        if (!isomorphic(wanted, there)) throw new MusicWriteError(412, null);
+      }
       const size = dataset.size;
       dataset.addQuads([...back]);
       return dataset.size > size;
@@ -456,7 +479,15 @@ export async function restoreTracks(
     await change(documentUrl(storage, id), (dataset, there) => {
       const playlist = new Playlist(id, dataset);
       const { tracks } = playlist;
-      const back = songs.filter(({ track }) => !tracks.includes(track));
+      // Count occurrences: a playlist can include the same song more than once.
+      const present = new Map<string, number>();
+      for (const track of tracks) present.set(track, (present.get(track) ?? 0) + 1);
+      const back = songs.filter(({ track }) => {
+        const left = present.get(track);
+        if (!left) return true;
+        present.set(track, left - 1);
+        return false;
+      });
       // The playlist itself may have been deleted since.
       if (!there || !playlist.types.size || !back.length) return false;
       playlist.setTracks(editedTracks(tracks, { kind: "insert", songs: back }));

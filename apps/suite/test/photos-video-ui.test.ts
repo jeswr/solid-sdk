@@ -417,6 +417,32 @@ describe("a video that plays while it loads", () => {
     expect(reads().at(-1)).toBe("bytes=0-1048575");
     await view.unmount();
   });
+  it("shows a refusal even when Safari stalls without a media error", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { player, reads, view, fetch } = await streaming(apple);
+      expect(await ask(player(), 0, 1)).toMatchObject({ body: new ArrayBuffer(2) });
+      fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+      expect(await ask(player(), 2 ** 20)).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(VIDEO_START_MS));
+      expect(view.host.textContent).toContain("You don't have access");
+      expect(reads()).toEqual(["bytes=0-1048575", "bytes=1048576-2097151"]);
+      await view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps the controls available if the browser blocks slideshow autoplay", async () => {
+    await setup();
+    const play = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockRejectedValue(new DOMException("Play requires a tap", "NotAllowedError"));
+    const view = await mount(h(VideoPlayer, { photo, autoPlay: true }));
+    expect(play).toHaveBeenCalledOnce();
+    expect(view.host.querySelector("video")?.controls).toBe(true);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
   it("keeps streaming after Safari gets metadata", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

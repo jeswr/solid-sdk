@@ -557,3 +557,65 @@ it("opens on the device before verification, refreshes on reconnect and follows 
   });
   expect(reload).toHaveBeenCalledTimes(2);
 });
+
+it("reads already waiting entries when the queue opens after the journal", async () => {
+  const localBody = vi.fn(async () => null);
+  const editSession = {
+    account: session,
+    signal: new AbortController().signal,
+    outbox: {
+      ready: Promise.resolve(),
+      pending: () => [{ id: "restored", guard: { tag: JOURNAL_REPLAY } }],
+      on: () => () => {},
+      localBody,
+    },
+  } as unknown as EditSession;
+  const show = (edits: EditSession | null) =>
+    act(async () =>
+      root.render(
+        <ConnectionContext.Provider
+          value={{ subscribe: () => () => {}, getSnapshot: () => "offline" }}
+        >
+          <EditContext.Provider value={edits}>
+            <JournalProvider session={session} fallback={() => null}>
+              <Probe />
+            </JournalProvider>
+          </EditContext.Provider>
+        </ConnectionContext.Provider>,
+      ),
+    );
+  await show(null);
+  expect(host.textContent).toBe("0 entries");
+  await show(editSession);
+  expect(localBody).toHaveBeenCalledWith("restored");
+  expect(openJournalData).not.toHaveBeenCalled();
+});
+
+it("fences cached and in-flight photos when the account signs out", async () => {
+  const loading = Promise.withResolvers<Blob>();
+  let active = true;
+  const current = { ...session, active: () => active };
+  vi.mocked(store.photo)
+    .mockResolvedValueOnce(new Blob(["cached"]))
+    .mockReturnValueOnce(loading.promise);
+  let photo!: ReturnType<typeof useJournal>["photo"];
+  function PhotoProbe() {
+    photo = useJournal().photo;
+    return null;
+  }
+  await act(async () =>
+    root.render(
+      <JournalProvider session={current} fallback={() => null}>
+        <PhotoProbe />
+      </JournalProvider>,
+    ),
+  );
+  const url = `${store.container}one.png`;
+  await photo(url);
+  const second = photo(`${store.container}two.png`);
+  active = false;
+  loading.resolve(new Blob(["in flight"]));
+  await expect(second).rejects.toThrow();
+  await expect(photo(url)).rejects.toThrow();
+  expect(store.photo).toHaveBeenCalledTimes(2);
+});

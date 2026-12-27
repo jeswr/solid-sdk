@@ -41,6 +41,7 @@ import {
   createNotesStore,
   type NoteChanges,
   type NoteFailure,
+  type NoteMoveProgress,
   type StoredNote,
 } from "../lib/model/store";
 import {
@@ -199,23 +200,54 @@ function useNotesValue(session: PodSession) {
     loadedActive.error === undefined &&
     loadedArchived.error === undefined &&
     loadedTrashed.error === undefined;
+  const pending = getPendingDrafts(session.webId);
+  const recoverDrafts = useCallback(
+    async (live: () => boolean) => {
+      const held = new Set<string>();
+      const closed = pending.outside(
+        (url) => !own(url),
+        (url) => held.add(url),
+      );
+      for (const { note } of closed) {
+        if (!live()) break;
+        if (!pending.get(note.url)) await pending.recover(note);
+      }
+      return held;
+    },
+    [own, pending],
+  );
   const changes = useNotesOfflineChanges({
     webId: session.webId,
     here,
     ready,
+    storageUrl: session.storageUrl,
+    // Don't move a note out from under an active editor, including a
+    // crashed page whose heartbeat has not expired yet.
+    held: async () => {
+      const held = await recoverDrafts(() => session.active?.() !== false);
+      for (const { note, status } of pending.all())
+        if (status === "conflict" || status === "read-only") held.add(note.url);
+      return held;
+    },
     read: async (url) => {
       // Save this device's own unsaved edit of the note first, so the change follows it.
       const draft = pending.get(url);
-      if (draft) await pending.flush(draft.note, (...args) => store.save(...args)).catch(() => {});
+      if (draft) {
+        try {
+          await pending.flush(draft.note, (...args) => store.save(...args));
+        } catch {
+          // A failed text save is not a reason to discard the queued move.
+          throw new Error("Save the changes to this note first.");
+        }
+      }
       return store.read(url);
     },
-    apply: (note, change) => applyChange(note, change),
+    apply: (note, change, progress) => applyChange(note, change, progress),
     makeRoom: () => {
       // The device copy can be read again from the pod; a change can't.
       localStorage.removeItem(notesSnapshotKey(session.webId, session.storageUrl));
     },
   });
-  const pending = getPendingDrafts(session.webId);
   const [, redrawDrafts] = useState(0);
   rebaseRef.current = changes.rebase;
   useEffect(() => {
@@ -233,24 +265,14 @@ function useNotesValue(session: PodSession) {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resume = async (again = false) => {
-      let recent = false;
-      const closed = pending.outside(
-        (url) => !own(url),
-        () => {
-          recent = true;
-        },
-      );
-      for (const { note } of closed) {
-        if (!live) return;
-        if (!pending.get(note.url)) await pending.recover(note);
-      }
+      const recent = await recoverDrafts(() => live);
       if (!live) return;
       for (const { note } of pending.all()) {
         if (own(note.url)) pending.bind(note, (...args) => store.save(...args));
       }
       // A killed page may have left its last heartbeat behind. Check once more
       // after it expires, only if there really is another page's draft.
-      if (recent && !again) timer = setTimeout(() => void resume(true), HEARTBEAT_TTL + 1);
+      if (recent.size && !again) timer = setTimeout(() => void resume(true), HEARTBEAT_TTL + 1);
       else setChecking(false);
       // Checking a remembered sign-in can finish without an online event.
       if (connection === "online") void pending.retry();
@@ -260,7 +282,7 @@ function useNotesValue(session: PodSession) {
       live = false;
       clearTimeout(timer);
     };
-  }, [connection, pending, own, store]);
+  }, [connection, pending, own, store, recoverDrafts]);
   const ticks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // A connection can be poor without being gone: what couldn't be saved is tried again by itself.
   const failing = pending.all().some((entry) => entry.status === "failed");
@@ -418,7 +440,11 @@ function useNotesValue(session: PodSession) {
   const pin = (url: string) => updatePrefs((value) => togglePinned(value, url));
   const colour = (url: string, value: NoteColour) =>
     updatePrefs((prefs) => ({ ...prefs, colours: { ...prefs.colours, [url]: value } }));
-  const move = async (note: StoredNote, action: "archive" | "unarchive" | "trash" | "restore") => {
+  const move = async (
+    note: StoredNote,
+    action: "archive" | "unarchive" | "trash" | "restore",
+    progress?: NoteMoveProgress,
+  ) => {
     // Cards can act on a draft whose dialog has already unmounted. Finish that
     // writer before moving its URL, so it cannot recreate the old source later.
     const saved = await pending.flush(note, (...args) => store.save(...args));
@@ -436,7 +462,9 @@ function useNotesValue(session: PodSession) {
     if (lent) updatePrefs((value) => lendPreferences(value, note.url, lent));
     let moved: StoredNote;
     try {
-      moved = await mutations[action](saved);
+      moved = await (progress
+        ? mutations.queuedMove(saved, { type: action }, progress)
+        : mutations[action](saved));
     } catch (error) {
       // Nothing moved, unless the move can't be confirmed or its new copy couldn't be removed:
       // that copy remains, wherever the move put it, and keeps what was lent.
@@ -491,14 +519,18 @@ function useNotesValue(session: PodSession) {
     );
   };
   /** Make one change kept on this device; label changes merge with the labels in the pod. */
-  const applyChange = (note: StoredNote, change: NoteChange): Promise<StoredNote> => {
+  const applyChange = (
+    note: StoredNote,
+    change: NoteChange,
+    progress?: NoteMoveProgress,
+  ): Promise<StoredNote> => {
     if (change.type === "addLabel")
       return mutations.save(note, { labels: [...new Set([...note.labels, change.label])] });
     if (change.type === "removeLabel")
       return mutations.save(note, {
         labels: note.labels.filter((label) => label !== change.label),
       });
-    return move(note, change.type);
+    return move(note, change.type, progress);
   };
   const openShare = (url: string) => {
     void store.read(url).then(

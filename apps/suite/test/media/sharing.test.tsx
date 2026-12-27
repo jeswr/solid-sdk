@@ -440,7 +440,7 @@ it("checks the last saved state once after changes settle, even after removing t
     const { result, rerender, unmount } = renderHook(() =>
       useSharing(account, { lists: [], records: [] }),
     );
-    const follow = vi.spyOn(result.current.store, "follow").mockResolvedValue(undefined);
+    const follow = vi.spyOn(result.current.store, "follow").mockResolvedValue(true);
     await act(() => vi.advanceTimersByTimeAsync(600));
     rerender();
     await act(() => vi.advanceTimersByTimeAsync(600));
@@ -452,4 +452,27 @@ it("checks the last saved state once after changes settle, even after removing t
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("does not restore a shared list from an older response after a newer refusal", async () => {
+  let answer!: (response: Response) => void;
+  const slow = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  const fetch = vi
+    .fn()
+    .mockReturnValueOnce(slow)
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal("fetch", fetch);
+  render(<SharedList folder={FRIEND} back={null} signIn={signIn} />);
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("This list is private");
+  await act(async () => {
+    answer(await page());
+    await slow;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  expect(screen.queryByText("For you")).toBeNull();
+  expect(screen.getByText("This list is private")).toBeTruthy();
 });

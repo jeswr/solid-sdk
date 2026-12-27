@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { isomorphic } from "rdf-isomorphic";
 import {
   DataFactory,
   loadMusic,
@@ -100,6 +101,26 @@ export interface DeletedPlaylist {
   readonly playlist: MusicPlaylist;
   readonly statements: Store;
 }
+/** Collect exactly what this playlist owns, including metadata on its entries. */
+function detachPlaylist(id: string, dataset: Store) {
+  const statements = new Store([...dataset]);
+  const entries = new Playlist(id, dataset).objects(`${S}itemListElement`);
+  dataset.removeQuads(dataset.getQuads(DataFactory.namedNode(id), null, null, null));
+  for (const entry of entries) {
+    if (entry.termType !== "NamedNode" && entry.termType !== "BlankNode") continue;
+    const term =
+      entry.termType === "NamedNode"
+        ? DataFactory.namedNode(entry.value)
+        : DataFactory.blankNode(entry.value);
+    if (
+      new MusicNode(term, dataset).types.has(`${S}ListItem`) &&
+      dataset.getQuads(null, null, term, null).length === 0
+    )
+      dataset.removeQuads(dataset.getQuads(term, null, null, null));
+  }
+  statements.removeQuads([...dataset]);
+  return statements;
+}
 export async function deletePlaylist(
   fetch: typeof globalThis.fetch,
   storage: string,
@@ -109,24 +130,7 @@ export async function deletePlaylist(
   const url = documentUrl(storage, current.id);
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
   const doc = await loadMusic(scoped, url);
-  const statements = new Store([...doc.dataset]);
-  const entries = new Playlist(current.id, doc.dataset).objects(`${S}itemListElement`);
-  doc.dataset.removeQuads(
-    doc.dataset.getQuads(DataFactory.namedNode(current.id), null, null, null),
-  );
-  for (const entry of entries) {
-    if (entry.termType !== "NamedNode" && entry.termType !== "BlankNode") continue;
-    const term =
-      entry.termType === "NamedNode"
-        ? DataFactory.namedNode(entry.value)
-        : DataFactory.blankNode(entry.value);
-    if (
-      new MusicNode(term, doc.dataset).types.has(`${S}ListItem`) &&
-      doc.dataset.getQuads(null, null, term, null).length === 0
-    )
-      doc.dataset.removeQuads(doc.dataset.getQuads(term, null, null, null));
-  }
-  statements.removeQuads([...doc.dataset]);
+  const statements = detachPlaylist(current.id, doc.dataset);
   const deleted = { playlist: current, statements };
   if (doc.etag !== current.etag) throw new MusicWriteError(412, doc.etag);
   await protect?.(deleted);
@@ -157,17 +161,17 @@ export async function restorePlaylist(
   });
   if (doc) {
     // A previous restore may have succeeded even though its reply was lost.
-    const existing = new Playlist(playlist.id, doc.dataset);
-    if (existing.types.size) {
-      if (
-        existing.title !== playlist.name ||
-        (existing.strings(`${S}description`)[0] ?? "") !== playlist.description ||
-        JSON.stringify(existing.tracks) !== JSON.stringify(playlist.tracks)
-      )
-        throw new MusicWriteError(412, doc.etag);
+    const existing = detachPlaylist(playlist.id, doc.dataset);
+    if (existing.size) {
+      if (!isomorphic([...existing], [...statements])) throw new MusicWriteError(412, doc.etag);
       return { ...playlist, etag: doc.etag };
     }
   }
+  // A named entry may have been reassigned while the playlist was away.
+  if (doc)
+    for (const subject of statements.getSubjects(null, null, null))
+      if (subject.termType === "NamedNode" && doc.dataset.countQuads(subject, null, null, null))
+        throw new MusicWriteError(412, doc.etag);
   const dataset = new Store([...(doc?.dataset ?? []), ...statements]);
   const etag = await saveMusic(
     fetch,

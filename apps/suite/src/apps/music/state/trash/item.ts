@@ -38,6 +38,8 @@ export interface SavedItem {
   name: string;
   count: number;
   copies: Copy[];
+  /** The library was restored. Only removal of the recorded versions remains. */
+  restored?: true;
   documents?: { url: string; data: string }[];
   places?: RemovedTracks["places"];
   playlist?: string;
@@ -81,7 +83,7 @@ function libraryDocument(storage: string, url: string) {
 function validate(storage: string, owner: string, id: string, data: SavedItem) {
   check(data?.version === 1 && data.owner === owner && data.id === id);
   check(typeof data.name === "string" && Number.isSafeInteger(data.count) && data.count >= 0);
-  check(Array.isArray(data.copies));
+  check(Array.isArray(data.copies) && (data.restored === undefined || data.restored === true));
   for (const copy of data.copies) {
     check(fileName(storage, filesRoot(storage) + copy.name) === copy.name);
     check(

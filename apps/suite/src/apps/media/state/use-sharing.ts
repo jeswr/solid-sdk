@@ -70,7 +70,7 @@ export function useSharing(
     const now = latest.current;
     if (now)
       void store.follow(now.lists, now.records, true).then(
-        () => setProblem(false),
+        (complete) => setProblem(!complete),
         () => setProblem(true),
       );
   }, [store]);

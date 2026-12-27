@@ -5,6 +5,7 @@
 // that part as the person.
 // The worker never learns the video's address or anything of the person's sign-in.
 import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { MEDIA_PART, MEDIA_PART_PATH } from "@/shell/lib/service-worker";
 
 /** At most this much per answer; the player asks for the next part by itself. */
@@ -61,29 +62,42 @@ async function exactPart(response: Response, start: number, kind: Kind): Promise
   const etag = response.headers.get("etag") ?? "";
   const type = TYPES[kind].exec(response.headers.get("content-type") ?? "");
   if (response.status !== 206 || Number(range?.[1] ?? Number.NaN) !== start) return undefined;
-  if (!type || !/^"[^"\s]*"$/.test(etag)) return undefined;
   const end = Number(range?.[2]);
   const size = Number(range?.[3]);
-  const length = end - start + 1;
-  if (!Number.isSafeInteger(size) || end >= size || length < 1 || length > PART_BYTES)
+  // Fetch decodes content codings. A byte offset in a compressed representation
+  // isn't an offset into the bytes the player receives.
+  const encoding = response.headers.get("content-encoding");
+  const length = response.headers.get("content-length");
+  if (
+    !type ||
+    !isStrongEtag(etag) ||
+    (encoding !== null && encoding.toLowerCase() !== "identity") ||
+    (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1)) ||
+    !response.body ||
+    !Number.isSafeInteger(size) ||
+    !Number.isSafeInteger(end) ||
+    end < start ||
+    end >= size ||
+    end - start >= PART_BYTES
+  )
     return undefined;
-  // Even a lying Content-Range must not turn a part into an unbounded download.
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
-  const bytes = new Uint8Array(length);
-  let at = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (at + value.byteLength > length) {
-      void reader.cancel().catch(() => {});
-      return undefined;
+  // Content-Range is a claim. Enforce the limit as the bytes arrive.
+  const body = new Uint8Array(end - start + 1);
+  const reader = response.body.getReader();
+  let received = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > body.length - received) return undefined;
+      body.set(value, received);
+      received += value.byteLength;
     }
-    bytes.set(value, at);
-    at += value.byteLength;
+  } finally {
+    reader.releaseLock();
   }
-  if (at !== length) return undefined;
-  return { start, size, etag, type: type[0], body: bytes.buffer };
+  if (received !== body.length) return undefined;
+  return { start, size, etag, type: type[0], body: body.buffer };
 }
 /** Some servers refuse a part that ends after the file does, so the last one has no end. */
 const rangeOf = (start: number, size = Number.POSITIVE_INFINITY) => {
@@ -227,11 +241,13 @@ export async function openVideo(
     ]);
     clearTimeout(late);
     asking.delete(one);
-    if (body && body.byteLength > 2) answered = true;
+    const sent = !one.signal.aborted && !signal.aborted && !refused && body;
+    // A two-byte probe alone doesn't establish that the player can stream.
+    if (sent && sent.byteLength > 2) answered = true;
     // The last answer counts: a player that got its part after all has nothing to complain of.
-    if (one.signal.reason !== "left") failed = !body;
-    if (!body || signal.aborted || one.signal.aborted || refused) return port.postMessage(null);
-    port.postMessage({ body, size: first.size, type: first.type }, [body]);
+    if (one.signal.reason !== "left") failed = !sent;
+    if (!sent) return port.postMessage(null);
+    port.postMessage({ body: sent, size: first.size, type: first.type, start }, [sent]);
   };
   navigator.serviceWorker.addEventListener("message", answer, { signal });
   return {

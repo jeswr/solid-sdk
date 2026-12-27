@@ -71,7 +71,8 @@ async function fixture(
       : pod.fetch(input, init),
   );
   const { storage } = await createPodClient({ fetch, storage: DEMO_ROOT });
-  const register = () => queue.registerDelegate(JOURNAL_REPLAY, journalReplay(owner, fetch, true));
+  const register = () =>
+    queue.registerDelegate(JOURNAL_REPLAY, journalReplay(owner, fetch, true, queue));
   register();
   const sync = () => queue.replay(storage);
   return { journal, storage, fetch, register, sync, pod, session };
@@ -741,4 +742,305 @@ it("refuses unreliable versions, non-entry destinations and unreadable local rec
   expect(() => decodeEntry(owner, entry.url, new Uint8Array([...(body ?? []), 1]))).toThrow(
     "safely",
   );
+});
+
+it.each([
+  "mine",
+  "both",
+] as const)("retains the next version's photos when the earlier change was discarded (%s)", async (choice) => {
+  const f = await fixture();
+  const original = await f.journal.save(data);
+  const first = await keepEntry(owner, queue, { ...data, text: "My first version" }, original, [
+    new Blob(["picture to keep"], { type: "image/jpeg" }),
+    new Blob(["removed"], { type: "image/png" }),
+  ]);
+  const image = first.images?.find((url) => url.endsWith(".jpg"));
+  if (!image) throw new Error("No photo");
+  await keepEntry(
+    owner,
+    queue,
+    { ...first, images: [image], text: "My second version" },
+    first,
+    [],
+  );
+  await f.journal.save({ ...data, text: "Elsewhere" }, original);
+  await f.sync();
+  const conflict = queue.conflicts()[0];
+  if (!conflict) throw new Error("Expected a conflict");
+  await queue.resolve(conflict.id, "theirs");
+  queue.close();
+  queue = open();
+  await queue.ready;
+  f.register();
+  await f.sync();
+  const later = queue.conflicts()[0];
+  if (!later) throw new Error("Expected another conflict");
+  await queue.resolve(later.id, choice);
+  expect(queue.pending()).toEqual([]);
+  const saved = (await f.journal.list()).find(({ text }) => text === "My second version");
+  expect(saved?.images).toEqual([image]);
+  expect(await (await f.journal.photo(image)).text()).toBe("picture to keep");
+  expect(f.pod.has(first.images?.find((url) => url.endsWith(".png")) as string)).toBe(false);
+});
+
+it("does not lose the last photo bytes if an edit landed but its image disappeared before retry", async () => {
+  let lost = false;
+  const f = await fixture(async (url, init, send) => {
+    const response = await send();
+    if (
+      !lost &&
+      url.endsWith(".ttl") &&
+      init.method === "PUT" &&
+      new Headers(init.headers).has("If-Match")
+    ) {
+      lost = true;
+      throw new TypeError("Reply lost");
+    }
+    return response;
+  });
+  const original = await f.journal.save(data);
+  const entry = await keepEntry(owner, queue, { ...data, text: "With a photo" }, original, [
+    new Blob(["walk"], { type: "image/jpeg" }),
+  ]);
+  const image = entry.images?.[0];
+  if (!image) throw new Error("No photo attached");
+  await f.sync();
+  expect(queue.pending()).toHaveLength(1);
+  expect(f.pod.has(image)).toBe(true);
+  const version = (await f.journal.read(entry.url)).etag;
+  await f.storage.delete(image, { ifMatch: (await f.storage.head(image)).etag as string });
+  await f.sync();
+  expect(queue.pending()).toHaveLength(0);
+  expect((await f.journal.read(entry.url)).etag).toBe(version);
+  expect(await (await f.journal.photo(image)).text()).toBe("walk");
+});
+
+it("doesn't let a later edit block retry of a failed first entry", async () => {
+  let refused = true;
+  const f = await fixture(async (url, init, send) =>
+    refused && init.method === "PUT" && url.endsWith(".jpg")
+      ? new Response(null, { status: 403 })
+      : send(),
+  );
+  const first = await keepEntry(owner, queue, data, undefined, [
+    new Blob(["walk"], { type: "image/jpeg" }),
+  ]);
+  await keepEntry(owner, queue, { ...first, text: "Later" }, first, []);
+  const other = await keepEntry(owner, queue, { ...data, text: "Another day" }, undefined, []);
+  await f.sync();
+  expect((await f.journal.read(other.url)).text).toBe("Another day");
+  expect(queue.conflicts()).toEqual([]);
+  expect(queue.pending().map(({ status }) => status)).toEqual(["failed", "failed"]);
+  refused = false;
+  await queue.retry(queue.pending()[0]?.id);
+  await vi.waitFor(() => expect(queue.pending()).toEqual([]));
+  expect((await f.journal.read(first.url)).text).toBe("Later");
+  expect(await (await f.journal.photo(first.images?.[0] as string)).text()).toBe("walk");
+});
+
+it.each([
+  "reply",
+  "words",
+])("recovers its own interrupted journal reservation on restart (%s)", async (step) => {
+  let lost = false;
+  const f = await fixture(async (url, init, send) => {
+    if (!lost && url.endsWith(".ttl") && init.method === "PUT") {
+      const reserving = new Headers(init.headers).has("If-None-Match");
+      if (step === "reply" && reserving) {
+        await send();
+        lost = true;
+        throw new TypeError("Reply lost");
+      }
+      if (step === "words" && !reserving) {
+        lost = true;
+        throw new TypeError("Closed before saving words");
+      }
+    }
+    return send();
+  });
+  const entry = await keepEntry(owner, queue, data, undefined, []);
+  await f.sync();
+  expect(lost).toBe(true);
+  expect(queue.pending()).toHaveLength(1);
+  expect((await f.storage.readRdf(entry.url)).dataset.size).toBe(0);
+  expect(await f.journal.list()).toHaveLength(0);
+  queue.close();
+  queue = open();
+  await queue.ready;
+  f.register();
+  await f.sync();
+  expect(queue.pending()).toEqual([]);
+  expect(await f.journal.list()).toMatchObject([{ url: entry.url, text: words }]);
+});
+
+it("drops private local photos immediately when the journal session ends", async () => {
+  const f = await fixture();
+  const onDevice = new AbortController();
+  const edits = editSession(onDevice.signal);
+  const local = new EditableJournal(f.session, () => ({ online: false, edits }));
+  const entry = await local.stage(data, undefined, [
+    new Blob(["only local"], { type: "image/png" }),
+  ]);
+  const photo = entry?.images?.[0];
+  if (!photo) throw new Error("No photo");
+  await local.list();
+  expect(await (await local.photo(photo)).text()).toBe("only local");
+  onDevice.abort();
+  await expect(local.photo(photo)).rejects.toThrow();
+});
+
+it("does not restore a stale private list after a more recent refusal", async () => {
+  const f = await fixture();
+  const saved = await f.journal.save(data);
+  const first = Promise.withResolvers<JournalEntry[]>();
+  const started = Promise.withResolvers<void>();
+  let online = true;
+  vi.spyOn(
+    await import("../src/apps/journal/lib/data/store"),
+    "openJournalData",
+  ).mockResolvedValueOnce(f.journal);
+  const journal = new EditableJournal(f.session, () => ({ online, edits: null }));
+  await journal.initialize();
+  vi.spyOn(f.journal, "list")
+    .mockImplementationOnce(() => {
+      started.resolve();
+      return first.promise;
+    })
+    .mockRejectedValueOnce(
+      new StorageError("forbidden", { url: f.journal.container, method: "GET", status: 403 }),
+    );
+  const old = journal.list();
+  await started.promise;
+  await expect(journal.list()).rejects.toMatchObject({ code: "forbidden" });
+  first.resolve([saved]);
+  expect(await old).toEqual([]);
+  online = false;
+  expect(await journal.list()).toEqual([]);
+});
+
+it("can actually save both versions after a different photo took the original address", async () => {
+  const f = await fixture();
+  const blob = new Blob(["my photo"], { type: "image/png" });
+  const entry = await keepEntry(owner, queue, data, undefined, [blob]);
+  const first = entry.images?.[0];
+  if (!first) throw new Error("Missing photo");
+  await f.storage.create(f.journal.container, new Blob(["other"]), {
+    exactUrl: first,
+    contentType: "image/png",
+  });
+  await f.sync();
+  const [conflict] = queue.conflicts();
+  if (!conflict) throw new Error("Missing photo conflict");
+  await queue.resolve(conflict.id, "both");
+  const saved = (await f.journal.list())[0];
+  expect(saved?.images).toHaveLength(1);
+  expect(await (await f.journal.photo(saved?.images?.[0] as string)).text()).toBe("my photo");
+  expect(await (await f.journal.photo(first)).text()).toBe("other");
+  expect(queue.pending()).toEqual([]);
+});
+
+it("uses the normal conditional write if the server normalizes the new reservation to empty Turtle", async () => {
+  const f = await fixture();
+  await keepEntry(owner, queue, data, undefined, []);
+  const storage: typeof f.storage = {
+    ...f.storage,
+    create(parent, body, options) {
+      return f.storage.create(parent, options?.name?.endsWith(".ttl") ? "" : body, options);
+    },
+  };
+  await queue.replay(storage);
+  expect(queue.pending()).toEqual([]);
+  expect(await f.journal.list()).toMatchObject([{ text: words }]);
+});
+
+it("holds an approved edit when both photo names are occupied, then keeps both photos when possible", async () => {
+  const f = await fixture();
+  const other = await f.journal.attach(new Blob(["older"], { type: "image/png" }));
+  const original = await f.journal.save({ ...data, images: [other] });
+  const mine = await keepEntry(owner, queue, { ...original, text: "New photo" }, original, [
+    new Blob(["my photo"], { type: "image/png" }),
+  ]);
+  const first = mine.images?.find((url) => url !== other);
+  if (!first) throw new Error("Missing new picture");
+  const { revision } = decodeEntry(owner, mine.url, (await deliveryFor(mine)).body);
+  const alternate = `${f.journal.container}${revision}-${first.slice(f.journal.container.length)}`;
+  for (const exactUrl of [first, alternate])
+    await f.storage.create(f.journal.container, new Blob(["other"]), {
+      exactUrl,
+      contentType: "image/png",
+    });
+  await f.sync();
+  const [conflict] = queue.conflicts();
+  if (!conflict) throw new Error("Missing photo conflict");
+  await expect(queue.resolve(conflict.id, "mine")).rejects.toThrow();
+  expect((await f.journal.read(original.url)).text).toBe(words);
+  expect(await (await f.journal.photo(alternate)).text()).toBe("other");
+  await f.storage.delete(alternate, { ifMatch: (await f.storage.head(alternate)).etag as string });
+  await queue.resolve(conflict.id, "mine");
+  const saved = await f.journal.read(original.url);
+  expect(saved.images).toEqual(expect.arrayContaining([other, alternate]));
+  expect(await (await f.journal.photo(alternate)).text()).toBe("my photo");
+  expect(await (await f.journal.photo(first)).text()).toBe("other");
+  expect(queue.pending()).toEqual([]);
+});
+
+it("recovers retained pictures through older queue entries and skips unrelated and already sent rows", async () => {
+  const f = await fixture();
+  const remote = await f.journal.attach(new Blob(["on the pod"], { type: "image/png" }));
+  const first = await keepEntry(owner, queue, { ...data, images: [remote] }, undefined, [
+    new Blob(["local"], { type: "image/png" }),
+  ]);
+  const next = await keepEntry(owner, queue, { ...first, text: "second" }, first, []);
+  await keepEntry(owner, queue, { ...next, text: "in flight" }, next, []);
+  await keepEntry(owner, queue, data, undefined, []);
+  const localBody = vi.spyOn(queue, "localBody");
+  const row = queue.pending()[1];
+  if (!row) throw new Error("Missing second edit");
+  const original = await queue.localBody(row.id);
+  if (!original) throw new Error("Missing second edit body");
+  const header = JSON.parse(new TextDecoder().decode(original.slice(0, original.indexOf(10))));
+  delete header.reservation;
+  header.files = [];
+  localBody
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(new TextEncoder().encode(`${JSON.stringify(header)}\n`));
+  const fresh = await keepEntry(owner, queue, { ...next, text: "third" }, next, []);
+  const restored = decodeEntry(owner, fresh.url, (await deliveryFor(fresh)).body);
+  expect(restored.pictures).toHaveLength(1);
+  expect(await restored.pictures[0]?.blob.text()).toBe("local");
+});
+
+it("does not deliver an offline list to a signed-out account, even when reading is in progress", async () => {
+  const f = await fixture();
+  const edits = editSession(new AbortController().signal);
+  let active = true;
+  const journal = new EditableJournal({ ...f.session, active: () => active }, () => ({
+    online: false,
+    edits,
+  }));
+  await keepEntry(owner, queue, data, undefined, []);
+  const reading = journal.list();
+  active = false;
+  expect(await reading).toEqual([]);
+  expect(await journal.list()).toEqual([]);
+});
+
+it("keeps a fresh private list after an outdated request fails", async () => {
+  const f = await fixture();
+  const saved = await f.journal.save(data);
+  let online = true;
+  vi.spyOn(
+    await import("../src/apps/journal/lib/data/store"),
+    "openJournalData",
+  ).mockResolvedValueOnce(f.journal);
+  const journal = new EditableJournal(f.session, () => ({ online, edits: null }));
+  await journal.initialize();
+  const old = Promise.withResolvers<JournalEntry[]>();
+  vi.spyOn(f.journal, "list").mockReturnValueOnce(old.promise).mockResolvedValueOnce([saved]);
+  const stale = journal.list();
+  expect(await journal.list()).toEqual([saved]);
+  old.reject(new Error("No answer"));
+  await expect(stale).rejects.toThrow("No answer");
+  online = false;
+  expect(await journal.list()).toEqual([saved]);
 });

@@ -65,7 +65,8 @@ export function VideoPlayer({
   useEffect(() => {
     if (autoPlay && media.url) void video.current?.play()?.catch(() => {});
   }, [autoPlay, media.url]);
-  const unplayable = Boolean(failed || media.error || media.tooLarge);
+  const failure = failed === "decode" ? failed : (media.error ?? failed);
+  const unplayable = Boolean(failure || media.tooLarge);
   const report = useRef(onUnplayable);
   report.current = onUnplayable;
   useEffect(() => {
@@ -74,7 +75,7 @@ export function VideoPlayer({
   return (
     <div className="pho-viewer">
       <figure className="pho-video-stage" aria-label="Video viewer">
-        {failed === "decode" ? (
+        {failure === "decode" ? (
           <div role="alert">
             <p>
               {native ? "Photos can't play this video." : "This browser can't play this video."}
@@ -112,9 +113,9 @@ export function VideoPlayer({
               Load it anyway
             </Button>
           </div>
-        ) : media.error || failed ? (
+        ) : failure ? (
           <LibraryFailure
-            failure={media.error ?? failed ?? "unreachable"}
+            failure={failure}
             retry={() => {
               setFailed(undefined);
               setLoaded(false);

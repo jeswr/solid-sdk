@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
@@ -40,14 +41,14 @@ function fixture() {
   const pod = createDemoPod({ root: POD });
   let unreachable = false;
   let held: Promise<void> | undefined;
-  let loseReply = false;
+  let loseReply: string | undefined;
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (unreachable) throw new TypeError("Failed to fetch");
     if (held && init?.method === "PUT") await held;
     const response = await pod.fetch(input, init);
-    if (loseReply && init?.method === "PUT") {
+    if (loseReply && init?.method === loseReply && response.ok) {
       // The pod made the write; its answer never arrives.
-      loseReply = false;
+      loseReply = undefined;
       unreachable = true;
       throw new TypeError("Failed to fetch");
     }
@@ -78,8 +79,8 @@ function fixture() {
     get unreachable() {
       return unreachable;
     },
-    loseNextReply() {
-      loseReply = true;
+    loseNextReply(method = "PUT") {
+      loseReply = method;
     },
     /** Hold every write until the returned function is called. */
     hold() {
@@ -276,13 +277,26 @@ it("applies a change made offline after the person's own offline edit of the sam
   });
   await vi.waitFor(() => expect(titled(s, "Draft")?.etag).toBeTruthy());
   const draft = titled(s, "Draft");
+  if (!draft) throw new Error("No draft");
+  // A write already in flight can return after we go offline. No new
+  // request may start in that state, even on the reachable demo pod.
+  const release = s.hold();
+  vi.mocked(s.session.fetch).mockClear();
+  const saving = s.value.store.save(draft, { body: "<p>B</p>" }, draft.etag);
+  await vi.waitFor(() =>
+    expect(s.session.fetch).toHaveBeenCalledWith(
+      draft.url,
+      expect.objectContaining({ method: "PUT", headers: expect.anything() }),
+    ),
+  );
   await goOffline();
   await act(async () => {
     s.value.offlineChanges.queue([draft as never], { type: "archive" });
   });
-  // This device saves its own edit first (a draft sent on reconnect).
   await act(async () => {
-    await s.value.store.save(draft as never, { body: "<p>B</p>" }, draft?.etag ?? null);
+    await expect(s.value.store.save(draft, { body: "<p>C</p>" }, draft.etag)).rejects.toThrow();
+    release();
+    await saving;
   });
   expect(s.value.offlineChanges.changes[0]?.etag).not.toBe(draft?.etag);
   await goOnline();
@@ -360,4 +374,94 @@ it("says why a change can't be kept when a note has as many waiting as the devic
     s.value.attempt(() => Promise.reject(error));
   });
   await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith(error.message));
+});
+
+it("holds an archive while a closed editor's last heartbeat may still be live", async () => {
+  const s = fixture();
+  const store = createNotesStore({ fetch: s.session.fetch, podRoot: POD, webId: WEBID });
+  const note = await store.create({ title: "Old title", body: "<p>Old</p>" });
+  const { createDraftRegistry } = await import("../src/apps/notes/state/draft-registry");
+  const earlier = createDraftRegistry(WEBID, {
+    storage: localStorage,
+    tabId: "crashed",
+    now: Date.now,
+  });
+  earlier.change(note, { title: "Old title", body: "<p>New words</p>", labels: [] }, vi.fn());
+  const { queueNoteChange } = await import("../src/apps/notes/lib/offline/change-queue");
+  queueNoteChange(localStorage, {
+    webId: WEBID,
+    note,
+    change: { type: "archive" },
+    id: crypto.randomUUID(),
+    now: new Date(),
+  });
+  const view = await s.mount();
+  await act(async () => {
+    await s.value.offlineChanges.retry();
+  });
+  expect((await store.read(note.url))?.body).toBe("<p>Old</p>");
+  expect(listNoteChanges(localStorage, WEBID)).toHaveLength(1);
+  earlier.release();
+  await view.unmount();
+  await s.mount();
+  await act(async () => {
+    await s.value.offlineChanges.retry();
+  });
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toHaveLength(0));
+  expect(await store.list("archived")).toMatchObject([{ body: "<p>New words</p>" }]);
+});
+
+async function interruptedArchive(method: string) {
+  const s = fixture();
+  const ui = await s.mount();
+  await act(async () => {
+    await s.value.create({ title: "Itinerary", body: "<p>Flight</p>" }, false, "default");
+  });
+  const source = titled(s, "Itinerary");
+  if (!source) throw new Error("Missing original");
+  await goOffline();
+  await act(async () => {
+    s.value.offlineChanges.queue([source], { type: "archive" });
+    s.value.offlineChanges.queue([source], { type: "addLabel", label: "Travel" });
+  });
+  s.loseNextReply(method);
+  await goOnline();
+  await vi.waitFor(() => expect(s.unreachable).toBe(true));
+  await goOffline();
+  await ui.unmount();
+  s.setUnreachable(false);
+  const store = createNotesStore({ fetch: s.session.fetch, podRoot: POD, webId: WEBID });
+  const [copy] = await store.list("archived");
+  expect(copy).toMatchObject({ body: source.body });
+  if (!copy) throw new Error("Missing copy");
+  return { s, source, store, copy };
+}
+
+it.each([
+  "PUT",
+  "DELETE",
+])("resumes the same move after losing the %s reply and reloading", async (method) => {
+  const { s, store, copy } = await interruptedArchive(method);
+  await s.mount();
+  await goOnline();
+  await act(async () => {
+    await s.value.offlineChanges.retry();
+  });
+  await vi.waitFor(() => expect(listNoteChanges(localStorage, WEBID)).toEqual([]));
+  expect(await store.list("archived")).toEqual([
+    expect.objectContaining({ url: copy.url, body: copy.body, labels: ["Travel"] }),
+  ]);
+  expect(await store.list("active")).toEqual([]);
+});
+
+it("keeps both notes and the pending change if the interrupted copy changed", async () => {
+  const { s, store, copy, source } = await interruptedArchive("PUT");
+  await store.save(copy, { body: "<p>Changed elsewhere</p>" }, copy.etag);
+  await s.mount();
+  await goOnline();
+  await vi.waitFor(() => expect(s.value.offlineChanges.changes[0]?.error).toBeDefined());
+  expect(await store.read(source.url)).toMatchObject({ body: source.body });
+  expect(await store.list("archived")).toEqual([
+    expect.objectContaining({ body: "<p>Changed elsewhere</p>", labels: [] }),
+  ]);
 });
