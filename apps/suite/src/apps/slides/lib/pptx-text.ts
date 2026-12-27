@@ -213,7 +213,7 @@ const letterWidth = (text: string) =>
   [...text].reduce((total, char) => total + (char > "\u2e7f" ? 1 : 0.53), 0);
 
 /** How a table is set, as on the slide: the size of its text, and the space around it in a cell. */
-const TABLE_SCALE = 0.84;
+export const TABLE_SCALE = 0.84;
 export const TABLE_LINE = 1.35;
 export const CELL_X = 0.6 * TABLE_SCALE;
 export const CELL_Y = 0.36 * TABLE_SCALE;

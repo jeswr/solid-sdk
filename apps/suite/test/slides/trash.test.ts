@@ -89,6 +89,19 @@ it("takes a presentation that is already gone as deleted", async () => {
   await expect(repository.remove(item)).resolves.toBeUndefined();
   expect(await listTrash(client, drive)).toEqual([]);
 });
+it("keeps access as it is when Drive reports no completed move", async () => {
+  const { opened, repository, item, picture, audience } = await shared();
+  const operations = await import("../../src/apps/drive/lib/operations/operations");
+  const move = vi.spyOn(operations, "trashItems").mockResolvedValueOnce({ done: [], failed: [] });
+  try {
+    await expect(repository.remove(await opened.read(item.url))).rejects.toThrow("wasn't moved");
+    expect(move).toHaveBeenCalledOnce();
+    expect((await opened.read(item.url)).deck.name).toBe(item.deck.name);
+    expect(await audience(picture)).toEqual(["link", FRIEND]);
+  } finally {
+    move.mockRestore();
+  }
+});
 
 it("says so when a presentation can't be moved, and leaves it where it is", async () => {
   for (const methods of [
@@ -237,6 +250,19 @@ it("says how many pictures others may still open, and tries again when asked", a
   refusing = false;
   expect(await retry()).toBeUndefined();
   expect(await audience(picture)).toEqual(["restricted"]);
+});
+it("respects a new sharing choice made after the presentation returned from Trash", async () => {
+  const { opened, repository, client, drive, item, picture, audience, stillOpen, share } =
+    await shared((method, url) => method === "PUT" && /figures\.png/.test(url));
+  await repository.remove(await opened.read(item.url));
+  const retry = stillOpen.mock.calls[0]?.[2] as () => Promise<unknown>;
+  await restoreItems(client, drive, await listTrash(client, drive));
+  await share.load(item.url, signal);
+  await share.setPerson(item.url, FRIEND, "viewer");
+  const intended = await audience(picture);
+  expect(intended).toContain(FRIEND);
+  expect(await retry()).toBe("back");
+  expect(await audience(picture)).toEqual(intended);
 });
 it("counts a presentation whose pictures can't be listed, and a picture a group can open", async () => {
   const { opened, session, repository, stillOpen } = await setup();

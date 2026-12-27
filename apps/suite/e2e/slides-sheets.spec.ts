@@ -42,6 +42,12 @@ test("Insert offers the same chart and table choices on a phone and a laptop", a
     } else await button(page, "Insert").press("Enter");
   };
   if (!phone) {
+    const menus = page.getByRole("navigation", { name: "Presentation menus" });
+    await expect(menus.getByRole("button")).toHaveText(["File", "Edit", "Insert"]);
+    const title = await page.getByLabel("Presentation name", { exact: true }).boundingBox();
+    expect((await menus.boundingBox())?.y).toBeGreaterThanOrEqual(
+      (title?.y ?? 0) + (title?.height ?? 0),
+    );
     await button(page, "Edit").press("Enter");
     await expect(page.getByRole("menuitem", { name: "Select all objects" })).toBeDisabled();
     await capture(page, "edit");
@@ -159,6 +165,14 @@ test("a chart is previewed locally and its description stays with the picture", 
   const summary = "Visits rose from 60 in March to 90 in April.";
   await dialog.getByLabel("Chart description").fill(summary);
   await see(page, "chart-preview");
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("alertdialog", { name: "Discard this chart?" });
+  const keep = confirm.getByRole("button", { name: "Keep editing" });
+  await expect(keep).toBeFocused();
+  await see(page, "keep-chart");
+  await keep.click();
+  await expect(dialog.getByLabel("Chart description")).toHaveValue(summary);
+  await expect(dialog.getByRole("img", { name: "Chart preview" })).toBeVisible();
   await button(page, "Add chart").click();
   await expect(dialog).toBeHidden();
   await expect(stage(page).getByRole("button", { name: `Picture: ${summary}` })).toBeVisible();

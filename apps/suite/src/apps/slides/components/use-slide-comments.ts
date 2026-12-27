@@ -9,9 +9,15 @@ import { turnedAway } from "../lib/access-error";
 import { openComments, threadsBySlide } from "../lib/slide-comments";
 import { useSlides } from "../state/slides-context";
 
-/** Unsent words belong to the current page, including while its comments are tucked away. */
+/** Keep even a mention-only draft mounted. A read-only backup isn't an active composer. */
 export function hasCommentDraft(panel: Element | null) {
-  return !!panel && [...panel.querySelectorAll("textarea")].some((input) => input.value.trim());
+  return (
+    !!panel &&
+    (panel.hasAttribute("data-unsent") ||
+      [...panel.querySelectorAll("textarea")].some(
+        (input) => !input.readOnly && input.value.trim(),
+      ))
+  );
 }
 
 /** How often an open presentation looks for comments that other people have added. */
