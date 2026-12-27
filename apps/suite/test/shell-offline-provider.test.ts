@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { act as reactAct } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -525,6 +526,17 @@ it("uses the signed-in session's outbox and flushes it only once its storage is 
   expect(binding?.enqueue({ label: "Note", where: "/" })).toBeNull();
 });
 
+it.each(["events", "recipes"])("keeps the offline hint away from %s form actions", async (app) => {
+  fixture.pathname = `/${app}`;
+  fixture.settings.preferences.offlineHintSeen = false;
+  render(h(OfflineProvider, { children: h(Snapshot) }));
+  await connection("offline");
+  expect(fixture.toast).toHaveBeenCalledWith(expect.stringContaining("Reconnect to save"), {
+    duration: 8000,
+    position: "top-center",
+  });
+});
+
 it("explains offline use once per account, the first time it goes offline", async () => {
   fixture.settings.preferences.offlineHintSeen = false;
   fixture.toast.mockReturnValueOnce("hint");
@@ -557,6 +569,15 @@ it("promises to keep changes only in an app that does", () => {
   const plain = "You're offline. Some changes can't be saved until you're back.";
   expect(offlineHint({ slug: "mail", name: "Mail" })).toBe(plain);
   expect(offlineHint()).toBe(plain);
+});
+
+it("says which changes need a connection in Events and Recipes", () => {
+  expect(offlineHint({ slug: "events", name: "Events" })).toBe(
+    "You're offline. Reconnect to save events or send replies.",
+  );
+  expect(offlineHint({ slug: "recipes", name: "Recipes" })).toBe(
+    "You're offline. You can use your shopping list. Reconnect to save recipes.",
+  );
 });
 
 it("keeps a later page name when an earlier one unmounts, and absorbs a failed flush", async () => {

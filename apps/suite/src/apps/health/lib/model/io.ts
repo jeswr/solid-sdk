@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { extractMediaType, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -25,6 +26,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { containerExists } from "@/lib/existing-container";
 import { mapConcurrent } from "@/lib/parallel";
+import { completedPut, PutCompletedAfterSignOut } from "@/lib/session/account-fetch";
 import { gpxToWorkout } from "./gpx.js";
 import {
   addMeasurement,
@@ -50,6 +52,10 @@ export type Precondition = { etag: string } | { create: true };
  */
 export interface WriteOptions {
   readonly confirm?: boolean;
+  /** Last synchronous check after serialization and privacy checks, just before the PUT. */
+  readonly onAttempt?: (() => void) | undefined;
+  /** The pod acknowledged this PUT, even if the original session now rejects its reply. */
+  readonly onAccepted?: () => void;
 }
 export class HealthIoError extends Error {
   constructor(
@@ -214,16 +220,24 @@ export function createHealthStore(
     precondition(condition);
     const url = resolve(path);
     await verifyDestination(url);
-    const written = checked(
-      await transport(url, {
-        method: "PUT",
-        headers: { "content-type": contentType, ...precondition(condition) },
-        body,
-      }),
-      "write",
-    );
-    if (options.confirm !== false) await confirm(url, written);
-    return written;
+    options.onAttempt?.();
+    try {
+      const written = checked(
+        await transport(url, {
+          method: "PUT",
+          headers: { "content-type": contentType, ...precondition(condition) },
+          body,
+        }),
+        "write",
+      );
+      if (!completedPut(written)) throw new HealthIoError(written.status, "write");
+      options.onAccepted?.();
+      if (options.confirm !== false) await confirm(url, written);
+      return written;
+    } catch (error) {
+      if (error instanceof PutCompletedAfterSignOut) options.onAccepted?.();
+      throw error;
+    }
   }
   async function write(
     path: string,
@@ -457,6 +471,31 @@ export function createHealthStore(
   async function loadRecords(kind: RecordKind) {
     return (await loadRecordDocuments(kind)).flatMap((entry) => entry.records);
   }
+  /** A private route file, independent of where the workout's description is kept. */
+  async function readRoute(key: string) {
+    const response = await transport(resolve(`workouts/${id(key)}/route.gpx`));
+    if (response.status === 404) return null;
+    checked(response, "read GPX");
+    return {
+      xml: await readBoundedText(response, MAX_HEALTH_BODY_BYTES),
+      etag: response.headers.get("etag"),
+    };
+  }
+  /** The caller initialises Health once for its batch. Check every route's own folder and file. */
+  async function saveRoute(key: string, xml: string) {
+    const path = `workouts/${id(key)}/`;
+    await verifyDestination(resolve(path));
+    await createContainer(path);
+    try {
+      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
+    } catch (error) {
+      if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
+        throw error;
+      // Resume only an identical upload, with the same privacy check as a new one.
+      if ((await readRoute(key))?.xml !== xml) throw error;
+      await confirm(resolve(`${path}route.gpx`), undefined);
+    }
+  }
   /** Saves a route and its entry, which is made from the route unless there is one to put back. */
   async function importGpx(
     key: string,
@@ -472,16 +511,7 @@ export function createHealthStore(
     file.format = "application/gpx+xml";
     new Details(iri, document, DataFactory).source = "GPX";
     await initialize();
-    await createContainer(path);
-    try {
-      await put(`${path}route.gpx`, xml, "application/gpx+xml", { create: true });
-    } catch (error) {
-      if (!(error instanceof HealthIoError && error.operation === "write" && error.status === 412))
-        throw error;
-      // Resume only an identical upload; never replace a different route on retry.
-      const route = checked(await transport(resolve(`${path}route.gpx`)), "read GPX");
-      if ((await readBoundedText(route, MAX_HEALTH_BODY_BYTES)) !== xml) throw error;
-    }
+    await saveRoute(key, xml);
     onRouteSaved?.();
     await write(`${path}index.ttl`, entry ?? document, { create: true });
     return workout;
@@ -492,6 +522,8 @@ export function createHealthStore(
     const result = new Map<string, WorkoutSummary>();
     const paths = new Map<string, boolean>();
     for (const url of await listing("workouts/")) {
+      // These folders contain only the route. The yearly document is their index.
+      if (/^apple-[a-f0-9]{64}\/$/.test(url.slice(resolve("workouts/").length))) continue;
       const path = url.endsWith("/") ? `${url}index.ttl` : url;
       paths.set(path, url.endsWith("/"));
     }
@@ -546,6 +578,8 @@ export function createHealthStore(
     loadRecords,
     loadRecordDocuments,
     importGpx,
+    readRoute,
+    saveRoute,
     loadWorkouts,
     migrate,
   };

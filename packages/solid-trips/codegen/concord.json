@@ -76,7 +76,8 @@
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/TrainReservation": {
       "http://schema.org/name": "title",
@@ -90,7 +91,8 @@
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/BusReservation": {
       "http://schema.org/name": "title",
@@ -104,7 +106,8 @@
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/LodgingReservation": {
       "http://schema.org/name": "title",
@@ -120,7 +123,8 @@
       "http://schema.org/checkoutTime": "end",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/FoodEstablishmentReservation": {
       "http://schema.org/name": "title",
@@ -136,7 +140,8 @@
       "http://schema.org/endTime": "end",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/EventReservation": {
       "http://schema.org/name": "title",
@@ -150,7 +155,8 @@
       "http://schema.org/reservationFor": "booking",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
     },
     "http://schema.org/RentalCarReservation": {
       "http://schema.org/name": "title",
@@ -168,15 +174,20 @@
       "http://schema.org/dropoffLocation": "to",
       "http://schema.org/description": "notes",
       "http://schema.org/totalPrice": "price",
-      "http://schema.org/priceCurrency": "currency"
+      "http://schema.org/priceCurrency": "currency",
+      "http://schema.org/reservedTicket": "tickets"
+    },
+    "http://schema.org/Ticket": {
+      "http://schema.org/name": "name",
+      "http://schema.org/ticketToken": "file"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/trips",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "sha256": {
-      "ontology.ttl": "e5192ab1a5053dfeaf2de3de351ccafabd63093f26c7abfb6482a8ebeec190d4",
-      "ontology.shacl.ttl": "fafdf859cdf49c64993fdf641d54006a8d8f33cdd0f2671ea2bfecd6a019f151"
+      "ontology.ttl": "e397e4f985153a511f54927245fc9f85b6685a6ab3d80f49ad8ea3f9978d9ddb",
+      "ontology.shacl.ttl": "65f90ebf32809d60f3fab78104c3be2400673200781b1a8beb23028a8ab8e8a8"
     }
   }
 }

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 /** Shared shell account adapter for web and native app sessions. */
@@ -20,7 +21,7 @@ import {
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { getDemoPod, resetDemoPod } from "../demo-pod/open";
 import { useDateRefresh } from "../use-date-format";
-import { accountFetch } from "./account-fetch";
+import { accountFetch, accountReply } from "./account-fetch";
 import { coalesceReads } from "./coalesce-reads";
 import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
@@ -131,27 +132,22 @@ export function ShellPodSessionProvider({
       mounted.current ||
       init?.keepalive === true ||
       Date.now() - closedAt.current < CLOSING_GRACE_MS;
-    const sendAsAccount = accountFetch(latest, account);
-    const authenticatedFetch: typeof globalThis.fetch = async (input, init) => {
-      const sending = maySend(init);
-      if (!usable(sending)) throw new Error("Sign in to continue");
-      const response = await sendAsAccount(input, init);
-      if (!usable(sending)) throw new Error("Sign in to continue");
-      return response;
-    };
+    const fenced =
+      (send: typeof globalThis.fetch): typeof globalThis.fetch =>
+      async (input, init) => {
+        const sending = maySend(init);
+        if (!usable(sending)) throw new Error("Sign in to continue");
+        const response = await send(input, init);
+        return accountReply(response, usable(sending), input, init);
+      };
+    const authenticatedFetch = fenced(accountFetch(latest, account));
     const send = coalesceReads((input, init) => {
       // The cache of an account left behind stays here until another replaces it, and the demo has
       // none of its own.
       const own = nativeCache.current?.version === version ? nativeCache.current : undefined;
       return (own?.cache.fetch ?? authenticatedFetch)(input, init);
     });
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const sending = maySend(init);
-      if (!usable(sending)) throw new Error("Sign in to continue");
-      const response = await send(input, init);
-      if (!usable(sending)) throw new Error("Sign in to continue");
-      return response;
-    };
+    const fetch = fenced(send);
     sharePodDescription(fetch, account);
     const subscribe = (tell: (url: string) => void) => {
       // Who has access may have changed too, and nothing would ask again later.
@@ -258,11 +254,15 @@ export function ShellPodSessionProvider({
       last?.version === version && last.sessionVersion === accounts.sessionVersion
         ? last
         : undefined;
+    const send = accountFetch(latest, account);
     const opened = openNativePodCache({
       webId: account.webId,
       storageRoot: account.storageUrl,
       usable,
-      fetch: accountFetch(latest, account),
+      fetch: async (input, init) => {
+        const response = await send(input, init);
+        return accountReply(response, usable(), input, init);
+      },
       // What was read here before is all there is: show it, and send nothing.
       savedOnly: () => {
         // After the app closed nothing renders any more to say that the network is back.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { onDiscardUnsaved } from "@/lib/session/device-storage";
 
@@ -8,6 +9,8 @@ import { onDiscardUnsaved } from "@/lib/session/device-storage";
  * and held in memory when the browser blocks storage, so that they still work until a reload.
  */
 const memory = new Map<string, string>();
+/** The latest edit did not fit in storage. Even a reload of this page would lose it. */
+export const onlyInTab = (key: string) => memory.has(key);
 const listeners = new Set<() => void>();
 const announce = () => {
   for (const listener of listeners) listener();

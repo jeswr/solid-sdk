@@ -1,14 +1,19 @@
 // AUTHORED-BY Claude Opus 5.6
-import { createEventsRepository, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { createEventsRepository, dayDate, EVENT_STATUS, type EventData } from "@jeswr/solid-events";
 import { toast } from "@jeswr/suite-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { calendarIO } from "../../src/apps/calendar/lib/model";
 import {
   addEntries,
+  addedHref,
+  findAdded,
   isEntryDocument,
   lastCalendarKey,
 } from "../../src/apps/calendar/state/add-to-calendar";
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
+import { loadSelection } from "../../src/apps/calendar/state/selection";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import { EventsController } from "../../src/apps/events/state/controller";
@@ -99,6 +104,25 @@ const save = async (...args: Parameters<EventsController["submit"]>) => {
 const press = (spy: typeof success | typeof warning | typeof info) =>
   (spy.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action.onClick();
 
+it("declines both automatic and manual adds if a clock jump would change a later date", async () => {
+  const live = await save(
+    data({
+      startDate: new Date("2027-03-13T07:30Z"),
+      timeZone: "America/New_York",
+      repeats: "FREQ=DAILY;COUNT=3",
+    }),
+    nobody,
+  );
+  expect(await entries()).toEqual([]);
+  expect(warning.mock.lastCall?.[0]).toMatch(/clock/i);
+  expect(await addEntries(session, calendars, calendars[0], [calendarEntry(live)])).toEqual({
+    entries: [],
+    failed: [live.name],
+  });
+  expect(await entries()).toEqual([]);
+  expect(success).not.toHaveBeenCalled();
+});
+
 it("puts an event in the host's calendar on publish, then follows edits and cancelling", async () => {
   const usual = calendars[1] as CalendarInfo;
   localStorage.setItem(lastCalendarKey(DEMO_WEBID), usual.url);
@@ -188,6 +212,105 @@ async function entry() {
     }
   throw new Error("There is no entry");
 }
+it("updates a single calendar document for changes to just the rule, its zone or a skipped date", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=WEEKLY;COUNT=4", timeZone: "Europe/London" }),
+    nobody,
+  );
+  expect((await entry()).said).toMatchObject({
+    timeZone: "Europe/London",
+    recurrence: { frequency: "WEEKLY", count: 4 },
+  });
+  const found = await findAdded(session, calendars, calendarEntry(live).source);
+  expect(found).toBeDefined();
+  const off = await save({ ...live, skippedDates: [dayDate("2027-01-08")] }, nobody, live);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([new Date("2027-01-08T19:00Z")]);
+  expect(
+    (await addEntries(session, calendars, undefined, [calendarEntry(off)])).entries[0]?.outcome,
+  ).toBe("unchanged");
+  const restored = await save({ ...off, skippedDates: [] }, nobody, off);
+  expect((await entry()).said.recurrence?.exceptDate).toEqual([]);
+  const fewer = await save({ ...restored, repeats: "FREQ=WEEKLY;COUNT=2" }, nobody, restored);
+  expect((await entry()).said.recurrence?.count).toBe(2);
+  const moved = await save({ ...fewer, timeZone: "Australia/Sydney" }, nobody, fewer);
+  expect((await entry()).said.timeZone).toBe("Australia/Sydney");
+  const { repeats: _rule, timeZone: _zone, skippedDates: _off, ...once } = moved;
+  await save(once, nobody, moved);
+  expect(await entries()).toHaveLength(1);
+  expect(await findAdded(session, calendars, calendarEntry(once).source)).toEqual(found);
+  expect((await entry()).said.recurrence).toBeUndefined();
+  expect((await entry()).said.timeZone).toBeUndefined();
+});
+it("recognises a series read back from the pod and keeps fields removed in Calendar on a manual re-add", async () => {
+  const live = await save(
+    data({
+      location: "Pier",
+      repeats: "FREQ=WEEKLY;COUNT=5",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-01-08"), dayDate("2027-01-22")],
+    }),
+    nobody,
+  );
+  const original = calendarEntry(live);
+  const add = async (offer: typeof original) =>
+    (await addEntries(session, calendars, calendars[0], [offer])).entries[0]?.outcome;
+  const reordered = { ...original, exceptDate: original.exceptDate?.slice().reverse() };
+  expect(await add(reordered)).toBe("unchanged");
+  const extended = { ...original, repeats: "FREQ=WEEKLY;COUNT=7" };
+  expect(await add(extended)).toBe("updated");
+  expect((await entry()).said.recurrence?.count).toBe(7);
+  await (await entry()).change({ location: undefined, recurrence: undefined, timeZone: undefined });
+  const revised = { ...extended, name: "New name", location: "Harbour", repeats: "FREQ=DAILY" };
+  expect(await add(revised)).toBe("updated");
+  expect(await add(revised)).toBe("unchanged");
+  const { said } = await entry();
+  expect(said.name).toBe("New name");
+  expect(said.location).toBeUndefined();
+  expect(said.recurrence).toBeUndefined();
+  expect(said.timeZone).toBeUndefined();
+  expect(await entries()).toHaveLength(1);
+});
+it("opens the picked meeting from Add to calendar while storing the whole series", async () => {
+  const live = await save(
+    data({
+      repeats: "FREQ=MONTHLY;BYDAY=1FR;COUNT=6",
+      timeZone: "Europe/London",
+      skippedDates: [dayDate("2027-02-05")],
+    }),
+    nobody,
+  );
+  const { entries } = await addEntries(session, calendars, undefined, [calendarEntry(live)]);
+  expect(entries).toMatchObject([{ outcome: "unchanged", start: live.startDate }]);
+  const pick = new Date("2027-05-07T18:00:00.600Z");
+  const url = new URL(addedHref(entries, pick), "https://suite.example");
+  expect(url.searchParams.get("d")).toBe("2027-05-07");
+  const result = await loadSelection(
+    session,
+    calendars,
+    url.searchParams.get("event") as string,
+    url.searchParams.get("at"),
+    "Europe/London",
+  );
+  expect(result?.data.start).toEqual(new Date("2027-05-07T18:00:00Z"));
+  expect((await entry()).said.start).toEqual(live.startDate);
+});
+it("preserves a calendar-only recurrence edit on update and asks before removal", async () => {
+  const live = await save(
+    data({ repeats: "FREQ=MONTHLY;BYDAY=1FR", timeZone: "Europe/London" }),
+    nobody,
+  );
+  const mine = {
+    frequency: "DAILY",
+    interval: 2,
+    exceptDate: [new Date("2027-01-03T19:00Z")],
+  } as const;
+  await (await entry()).change({ recurrence: { ...mine, exceptDate: [...mine.exceptDate] } });
+  const edited = await save({ ...live, name: "New name", repeats: "FREQ=WEEKLY" }, nobody, live);
+  expect((await entry()).said).toMatchObject({ name: "New name", recurrence: mine });
+  await save({ ...edited, eventStatus: EVENT_STATUS.cancelled }, nobody, edited);
+  expect(await entries()).toHaveLength(1);
+  expect(info.mock.lastCall?.[0]).toContain("because you changed it there");
+});
 it("keeps what the person changed on the entry, and asks before taking such an entry out", async () => {
   const live = await save(data({ description: "Bring a coat" }), nobody);
   const moved = new Date("2027-01-01T18:30:00Z");

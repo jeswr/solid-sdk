@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -16,6 +17,7 @@ import {
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
 import { ensureSample } from "../demo/sample";
+import { manualReadings, type PendingReading, writeManual } from "../lib/browser/pending";
 import { deleteForGood } from "../lib/data/doses";
 import { PartialImportError } from "../lib/data/import";
 import {
@@ -26,7 +28,7 @@ import {
   summarizeMetric,
   withinDays,
 } from "../lib/data/metrics";
-import { addReadings } from "../lib/data/readings";
+import { Opening } from "../lib/data/opening";
 import {
   type ClinicalKind,
   type ClinicalRecord,
@@ -41,6 +43,7 @@ import { PartialGpxImportError } from "../lib/data/workouts";
 import { diaryDay } from "../lib/diary-time";
 import type { Measurement, MetricKind, Precondition } from "../lib/model";
 import { HealthPrivacyError } from "../lib/model/privacy";
+import { unreachable, useDeviceLog } from "./device-log";
 import { DiaryProvider } from "./diary-context";
 import { type ReadingActions, showEdits, useReadingEdits } from "./readings";
 import { useStoredUnits, useUnitRefresh } from "./units";
@@ -54,16 +57,23 @@ interface HealthContextValue extends ReadingActions {
   store: HealthStore;
   revision: number;
   boot: AsyncState<null>;
+  /** The demo's sample is in place, so what is read from now on is what the pod holds. */
+  readable: boolean;
+  /** The summary was asked for first: its reads start as soon as `readable`. */
+  summary: boolean;
+  opening: Opening;
   retryBoot(): void;
   pending: Measurement[];
   clock: Date;
-  acknowledge(iris: readonly string[]): void;
+  acknowledge(loaded: readonly Measurement[], hasWeights: boolean): void;
+  loadedWeights(): readonly Measurement[];
   recordReadGeneration(): number;
   acknowledgeRecords(kind: ClinicalKind, generation: number): void;
   recordEdits: (ClinicalRecord & { generation: number })[];
   saving: number;
   invalidate(): void;
-  mutate<T>(write: () => Promise<T>, message?: string): Promise<T>;
+  device: ReturnType<typeof useDeviceLog>;
+  mutate<T>(write: () => Promise<T>, message?: string, inline?: InlineError): Promise<T>;
   add(
     kind: MetricKind | "blood-pressure",
     value: number,
@@ -72,6 +82,7 @@ interface HealthContextValue extends ReadingActions {
     note: string,
     second?: number,
     operationId?: string,
+    pulse?: number,
   ): Promise<void>;
   save(
     kind: ClinicalKind,
@@ -83,16 +94,28 @@ interface HealthContextValue extends ReadingActions {
   /** By record, the end "Stop after today" gave it in this visit, and the end that replaced. */
   stopped: Map<string, { end: string; before: string }>;
 }
+/** The caller may handle only some failures with its own inline message. */
+type InlineError = boolean | ((error: unknown) => boolean);
 const Context = createContext<HealthContextValue | null>(null);
-export function HealthProvider({
-  session,
-  children,
-  enabled = true,
-}: {
+interface HealthProviderProps {
   session: PodSession;
   children: ReactNode;
   enabled?: boolean;
-}) {
+  summary?: boolean;
+}
+export function HealthProvider(props: HealthProviderProps) {
+  // The very first render must wait for this account's check. Resetting boot in an effect
+  // alone exposes a render with the previous check and that account's pending edits.
+  const { webId, storageUrl, mode } = props.session;
+  const key = JSON.stringify([mode, webId, storageUrl, props.enabled ?? true]);
+  return <HealthSession key={key} {...props} />;
+}
+function HealthSession({
+  session,
+  children,
+  enabled = true,
+  summary = false,
+}: HealthProviderProps) {
   const store = useMemo(
     () => createHealthDataStore(session.fetch, session.storageUrl, session.webId),
     [session],
@@ -105,6 +128,8 @@ export function HealthProvider({
   }, [enabled]);
   const [revision, setRevision] = useState(0);
   const [boot, setBoot] = useState<AsyncState<null>>({ status: "loading" });
+  const [readable, setReadable] = useState(false);
+  const [opening] = useState(() => new Opening());
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState<Measurement[]>([]);
   const [recordEdits, setRecordEdits] = useState<(ClinicalRecord & { generation: number })[]>([]);
@@ -113,8 +138,11 @@ export function HealthProvider({
   const recordReadGeneration = useCallback(() => completedRecordGeneration.current, []);
   const [stopped] = useState(() => new Map<string, { end: string; before: string }>());
   const [saving, setSaving] = useState(0);
-  const acknowledge = useCallback((iris: readonly string[]) => {
-    const known = new Set(iris);
+  const recent = useRef<Measurement[]>([]);
+  const loadedWeights = useCallback(() => recent.current, []);
+  const acknowledge = useCallback((loaded: readonly Measurement[], hasWeights: boolean) => {
+    if (hasWeights) recent.current = loaded.filter((item) => item.kind === "weight");
+    const known = new Set(loaded.map((item) => item.iri));
     setPending((current) =>
       current.some((entry) => known.has(entry.iri))
         ? current.filter((entry) => !known.has(entry.iri))
@@ -132,14 +160,23 @@ export function HealthProvider({
     });
   }, []);
   const queue = useRef(Promise.resolve());
-  const invalidate = useCallback(() => setRevision((value) => value + 1), []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries initialization
+  const invalidate = useCallback(() => {
+    opening.clear();
+    setRevision((value) => value + 1);
+  }, [opening]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries initialization; the page asked for first is the one that opens
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     setBoot({ status: "loading" });
+    setReadable(false);
     void ensureSample(session)
-      .then(() => store.initialize())
+      .then(() => {
+        if (!live) return;
+        setReadable(true);
+        if (summary) opening.start(store);
+        return store.initialize();
+      })
       .then(
         () => {
           if (live) setBoot({ status: "ready", data: null });
@@ -150,8 +187,13 @@ export function HealthProvider({
       );
     return () => {
       live = false;
+      opening.clear();
     };
   }, [session, store, attempt, enabled]);
+  // Runs after the effects of the page below, which has then asked for all it needs.
+  useEffect(() => {
+    if (boot.status !== "loading") opening.clear();
+  }, [boot, opening]);
   useEffect(() => {
     if (!enabled) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -168,9 +210,13 @@ export function HealthProvider({
       clearTimeout(timer);
     };
   }, [session, store, invalidate, enabled]);
-  useStoredUnits(store, boot.status === "ready", revision);
+  useStoredUnits(store, readable, revision);
   const mutate = useCallback(
-    async <T,>(write: () => Promise<T>, message?: string): Promise<T> => {
+    async <T,>(
+      write: () => Promise<T>,
+      message?: string,
+      inline: InlineError = false,
+    ): Promise<T> => {
       setSaving((value) => value + 1);
       const task = queue.current.then(write);
       queue.current = task.then(
@@ -184,6 +230,7 @@ export function HealthProvider({
         return result;
       } catch (error) {
         invalidate();
+        if (typeof inline === "function" ? inline(error) : inline) throw error;
         const underlying =
           error instanceof PartialImportError || error instanceof PartialGpxImportError
             ? error.cause
@@ -202,7 +249,7 @@ export function HealthProvider({
                 ? "This item changed elsewhere. We refreshed your data. Review it before saving again."
                 : error instanceof PartialImportError
                   ? error.message
-                  : "Couldn't confirm the change in your private Health storage. Check your data before trying again.",
+                  : "Couldn't confirm the change on your pod. Check your connection and try again.",
         );
         throw error;
       } finally {
@@ -211,6 +258,8 @@ export function HealthProvider({
     },
     [invalidate],
   );
+  const device = useDeviceLog(session, store, enabled && boot.status === "ready", mutate);
+  const { offline, keep } = device;
   const forget = useCallback((iris: ReadonlySet<string>) => {
     setPending((current) => current.filter((entry) => !iris.has(entry.iri)));
   }, []);
@@ -224,6 +273,7 @@ export function HealthProvider({
       note: string,
       second?: number,
       operationId?: string,
+      pulse?: number,
     ) => {
       const id = operationId ?? crypto.randomUUID();
       if (kind === "blood-pressure" && second === undefined)
@@ -235,24 +285,35 @@ export function HealthProvider({
               { kind: "diastolic", value: second as number },
             ]
           : [{ kind, value }];
-      const items = values.map((entry) => ({
-        iri: `${store.base}observations/${at.toISOString().slice(0, 7)}.ttl#${id}-${entry.kind}`,
-        kind: entry.kind,
-        value: canonicalValue(entry.kind, entry.value, unit),
-        at,
+      const entry: PendingReading = {
+        type: "reading",
+        id,
+        at: at.toISOString(),
         note,
-        source: "Manual entry",
-      }));
+        parts: values.map((part) => ({
+          kind: part.kind,
+          value: canonicalValue(part.kind, part.value, unit),
+        })),
+      };
+      if (kind === "blood-pressure" && pulse !== undefined)
+        entry.parts.push({ kind: "heartRate", value: pulse });
+      if (offline) return keep(entry);
+      const items = manualReadings(store, entry);
       setPending((current) => [...current, ...items]);
       try {
-        await mutate(() => addReadings(store, items, session.webId), "Measurement saved");
+        await mutate(
+          () => writeManual(store, session.webId, items),
+          "Measurement saved",
+          !!operationId,
+        );
       } catch (error) {
         const failed = new Set(items.map((entry) => entry.iri));
         setPending((current) => current.filter((entry) => !failed.has(entry.iri)));
+        if (unreachable(error)) return keep(entry);
         throw error;
       }
     },
-    [store, mutate, session],
+    [store, mutate, session, offline, keep],
   );
   const save = useCallback(
     async (
@@ -283,10 +344,14 @@ export function HealthProvider({
       };
       setRecordEdits((current) => [...current.filter((record) => record.iri !== iri), optimistic]);
       try {
-        await mutate(async () => {
-          await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
-          completedRecordGeneration.current = generation;
-        }, `${draft.name.trim()} saved`);
+        await mutate(
+          async () => {
+            await saveRecord(store, session.webId, kind, id, draft, condition, at, existing?.iri);
+            completedRecordGeneration.current = generation;
+          },
+          `${draft.name.trim()} saved`,
+          !!operation,
+        );
       } catch (error) {
         setRecordEdits((current) => current.filter((record) => record !== optimistic));
         throw error;
@@ -306,16 +371,21 @@ export function HealthProvider({
         store,
         revision,
         boot,
+        readable,
+        summary,
+        opening,
         retryBoot: () => setAttempt((value) => value + 1),
         pending,
         clock,
         acknowledge,
+        loadedWeights,
         acknowledgeRecords,
         recordReadGeneration,
         recordEdits,
         saving,
         invalidate,
         mutate,
+        device,
         add,
         save,
         removeRecord,
@@ -324,6 +394,7 @@ export function HealthProvider({
       }}
     >
       <DiaryProvider key={`${session.webId}:${session.storageUrl}`}>{children}</DiaryProvider>
+      {boot.status === "ready" && device.dialog}
     </Context>
   );
 }
@@ -340,14 +411,18 @@ export function useHealthResource<T>(
 ): AsyncState<T> {
   const { revision, saving } = useHealth();
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
-  // Writes invalidate after settlement. Avoid exposing a half-written shard batch.
+  const read = useRef<() => Promise<T>>(undefined);
+  // Writes invalidate after settlement. Avoid exposing a half-written shard batch, but don't
+  // keep a page empty for it: a write can wait on another tab. It is read again afterwards.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision is the invalidation event
   useEffect(() => {
-    if (saving) return;
+    if (saving && read.current === loader) return;
     let live = true;
     void loader().then(
       (data) => {
-        if (live) setState({ status: empty(data) ? "empty" : "ready", data });
+        if (!live) return;
+        read.current = loader;
+        setState({ status: empty(data) ? "empty" : "ready", data });
       },
       (error: unknown) => {
         if (live) setState({ status: "error", error });
@@ -382,7 +457,9 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
   const state = useHealthResource(loader, noEntries);
   const loaded =
     state.status === "ready" || state.status === "empty" ? state.data.entries : EMPTY_MEASUREMENTS;
-  useEffect(() => acknowledge(loaded.map((entry) => entry.iri)), [loaded, acknowledge]);
+  useEffect(() => {
+    if (loaded !== EMPTY_MEASUREMENTS) acknowledge(loaded, kind === "weight");
+  }, [loaded, kind, acknowledge]);
   if (state.status === "loading" || state.status === "error") return state;
   if (state.data.signature !== signature) return { status: "loading" as const };
   const entries = new Map(state.data.entries.map((entry) => [entry.iri, entry]));
@@ -405,11 +482,13 @@ export function useMetric(kind: MetricKind | null, range: "7d" | "30d" | "1y", b
 }
 const noRecords = (data: { records: ClinicalRecord[] }) => data.records.length === 0;
 export function useRecords(kind: ClinicalKind) {
-  const { store, recordEdits, acknowledgeRecords, recordReadGeneration } = useHealth();
+  const { store, recordEdits, acknowledgeRecords, recordReadGeneration, opening } = useHealth();
   const loader = useCallback(async () => {
     const generation = recordReadGeneration();
-    return { records: await loadRecords(store, kind), generation, kind };
-  }, [store, kind, recordReadGeneration]);
+    const read = () => loadRecords(store, kind);
+    const records = await (kind === "medications" ? opening.take(kind, read) : read());
+    return { records, generation, kind };
+  }, [store, kind, recordReadGeneration, opening]);
   const state = useHealthResource(loader, noRecords);
   const loaded = state.status === "ready" || state.status === "empty" ? state.data : null;
   useEffect(() => {

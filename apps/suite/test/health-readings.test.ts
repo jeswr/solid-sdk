@@ -3,11 +3,11 @@
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Writer } from "n3";
 import { describe, expect, it } from "vitest";
+import { LogConflict, writeManual } from "../src/apps/health/lib/browser/pending";
 import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import { saveImported, writeSamples } from "../src/apps/health/lib/data/import";
 import { isImported, loadMetric } from "../src/apps/health/lib/data/metrics";
 import {
-  addReadings,
   canChange,
   changesTo,
   deleteReadings,
@@ -100,12 +100,12 @@ describe("retrying a manual entry", () => {
         return new Response(null, { status: 403 });
       return go();
     });
-    await addReadings(store, [reading()], OWNER);
+    await writeManual(store, OWNER, [reading()]);
     const only = await one(all);
     refuse = true;
-    await expect(addReadings(store, [only], OWNER)).rejects.toThrow("private");
+    await expect(writeManual(store, OWNER, [only])).rejects.toThrow("private");
     refuse = false;
-    await addReadings(store, [only], OWNER);
+    await writeManual(store, OWNER, [only]);
     expect(puts).toBe(1);
     expect(await one(all)).toEqual(only);
   });
@@ -113,9 +113,9 @@ describe("retrying a manual entry", () => {
     const { store, all } = setup();
     const first = reading({ iri: `${NOVEMBER}#one-systolic`, kind: "systolic", value: 120 });
     const second = reading({ iri: `${NOVEMBER}#one-diastolic`, kind: "diastolic", value: 80 });
-    await addReadings(store, [first, second], OWNER);
+    await writeManual(store, OWNER, [first, second]);
     await deleteReadings(store, [second]);
-    await expect(addReadings(store, [first, second], OWNER)).rejects.toThrow(ReadingChangedError);
+    await expect(writeManual(store, OWNER, [first, second])).rejects.toThrow(LogConflict);
     expect(await all("systolic")).toEqual([first]);
     expect(await all("diastolic")).toEqual([]);
   });

@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * An in-browser demo pod: a `fetch` implementation that behaves like a small
  * Solid (LDP) server over an in-memory resource map, so the suite's real data
@@ -516,6 +517,7 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       return respond(201, {
         location: url,
         etag: containerEtag(url),
+        "last-modified": new Date(at).toUTCString(),
         link: linkHeader(url),
         ...receipt,
       });
@@ -527,7 +529,12 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
     const receipt = parentValidators(url);
     notify(url);
     const etag = (resources.get(url) as DemoResource).etag;
-    return respond(existed ? 205 : 201, { location: url, etag, ...receipt });
+    return respond(existed ? 205 : 201, {
+      location: url,
+      etag,
+      "last-modified": new Date(at).toUTCString(),
+      ...receipt,
+    });
   };
 
   const post = async (url: string, init: RequestInit, headers: Headers): Promise<Response> => {

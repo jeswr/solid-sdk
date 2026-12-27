@@ -216,9 +216,9 @@ it("says who sees the cost and the notes of a booking that is shared", async () 
   const said = () => host.textContent?.includes("the people who can open it see its cost");
   for (const [who, expected] of [
     [undefined, false],
-    [{ people: [], link: false }, false],
-    [{ people: ["https://anna.example/#me"], link: false }, true],
-    [{ people: [], link: true }, true],
+    [{ people: [], editors: [], link: false }, false],
+    [{ people: ["https://anna.example/#me"], editors: [], link: false }, true],
+    [{ people: [], editors: [], link: true }, true],
   ] as const) {
     readers.mockReturnValue(who);
     await mount(booking);

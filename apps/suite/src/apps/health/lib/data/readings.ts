@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
-  addMeasurement,
   clearDeleted,
   compareReading,
   editReading,
@@ -99,28 +98,6 @@ function byDocument<T>(items: Iterable<T>, iriOf: (item: T) => string): Map<stri
     groups.set(path, [...(groups.get(path) ?? []), item]);
   }
   return groups;
-}
-/** A retry of a manual entry can confirm the same values, never edit an existing entry. */
-export async function addReadings(
-  store: HealthStore,
-  readings: readonly Measurement[],
-  owner: string,
-) {
-  for (const [path, group] of byDocument(readings, ({ iri }) => iri))
-    await changeShard(store, path, async (document) => {
-      const states = group.map((reading) => compareReading(document, reading));
-      if (states.every((state) => state === "same")) {
-        await store.confirm(path, undefined);
-        return false;
-      }
-      // A pair is written in one go. A missing half is also an external change.
-      if (states.some((state) => state !== "gone")) throw new ReadingChangedError();
-      for (const reading of group) {
-        addMeasurement(document, reading);
-        document.observation(reading.iri).patient = owner;
-      }
-      return true;
-    });
 }
 /** Takes out the readings that are still as expected; one already gone needs nothing. */
 async function takeOut(

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
 // What people do most before and during a trip, each from start to finish.
 import AxeBuilder from "@axe-core/playwright";
@@ -291,10 +292,14 @@ test("a trip that is over is found under Past trips, and a wrong date is explain
   await expect(page.getByRole("link", { name: "Trip to Bergen", exact: true })).toBeVisible();
 });
 
-test("without a connection trips can be read and nothing offers to change them", async ({
+test("without a connection and with offline storage off, trips can only be read", async ({
   page,
   context,
 }) => {
+  await page.goto("/settings/offline");
+  const copies = page.getByRole("checkbox", { name: "Keep my recent items available offline" });
+  await copies.uncheck();
+  await expect(copies).not.toBeChecked();
   await page.goto("/trips");
   await page.getByRole("link", { name: "A long weekend in Lisbon", exact: true }).click();
   await expect(booking(page, "Flight to Lisbon")).toBeVisible();

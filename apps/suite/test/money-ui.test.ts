@@ -911,7 +911,7 @@ it("lets a quick expense choose the one remaining account when the selected one 
   });
   await act(() => money.refresh());
   const close = vi.fn();
-  await screen(f, h(TransactionDialog, { quick: true, open: true, onOpenChange: close }));
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
   await fill("Amount (GBP)", "7.20");
   await fill("Note (optional)", "Bus fare");
   await select("Account", "Spare");
@@ -939,7 +939,7 @@ it("lets a quick expense choose the one remaining account when the selected one 
 it("locks a pending quick expense and reopens every field after a refused save", async () => {
   const f = await setup();
   const close = vi.fn();
-  await screen(f, h(TransactionDialog, { quick: true, open: true, onOpenChange: close }));
+  await screen(f, h(TransactionDialog, { open: true, onOpenChange: close }));
   await fill("Amount (GBP)", "7.20");
   await fill("Note (optional)", "My last words");
   const entered = deferred<void>();
@@ -959,9 +959,7 @@ it("locks a pending quick expense and reopens every field after a refused save",
     await entered.promise;
   });
   const locked = () =>
-    ["Amount (GBP)", "Paid to (optional)", "Note (optional)"].every((label) =>
-      field(label).closest("[inert], :disabled"),
-    );
+    ["Amount (GBP)", "Paid to", "Note (optional)"].every((label) => field(label).readOnly);
   const pending = locked();
   await act(async () => release.resolve());
   await vi.waitFor(async () => {

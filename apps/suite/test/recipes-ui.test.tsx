@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import "./drive-ui-dom";
 
 import {
   applyMealPlanOperations,
+  applyShoppingListOperations,
+  EMPTY_SHOPPING_LIST,
   type PlanRecord,
   type RecipeData,
   type RecipeRecord,
@@ -17,16 +20,20 @@ import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RecipeForm } from "../src/apps/recipes/components/recipe-form";
 import { RecipesApp } from "../src/apps/recipes/components/recipes-app";
+import { RecipeShoppingList } from "../src/apps/recipes/components/shopping-list";
 import { HOME, type RecipesRoute, routeHref } from "../src/apps/recipes/lib/address";
-import { recipeFromForm, shortDay } from "../src/apps/recipes/lib/recipes";
+import { isoDay, recipeFromForm, shortDay, weekDays } from "../src/apps/recipes/lib/recipes";
+import { extraKey, tickRow, weekList } from "../src/apps/recipes/lib/shopping";
 import { noteKey, readDevice, useDevice } from "../src/apps/recipes/state/device";
 import { createPictures, type RecipePictures } from "../src/apps/recipes/state/pictures";
 import { createRecipeState, type RecipeState } from "../src/apps/recipes/state/recipe-state";
+import { createShoppingState, type ShoppingState } from "../src/apps/recipes/state/shopping-state";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 
 const frame: { search?: { onSubmit?: (query: string) => void } | undefined } = {};
 let currentState: RecipeState;
 let currentPictures: RecipePictures;
+let shopping: ShoppingState;
 // Sharing has its own tests, against a pod's own access rules.
 const currentSharing = {
   check: async () => ({ access: undefined, picture: { hidden: false, exposed: false } }),
@@ -36,6 +43,10 @@ vi.mock("../src/apps/recipes/state/recipes-context", () => ({
   RecipesProvider: ({ children }: { children: ReactNode }) => children,
   RecipeReaderProvider: ({ children }: { children: ReactNode }) => children,
   useRecipeReader: () => ({ webId: session.webId, pictures: currentPictures }),
+  useShopping: () => ({
+    ...shopping,
+    ...useSyncExternalStore(shopping.subscribe, shopping.getSnapshot),
+  }),
   useRecipes: () => ({
     ...useSyncExternalStore(currentState.subscribe, currentState.getSnapshot),
     actions: currentState,
@@ -58,6 +69,7 @@ vi.stubGlobal("history", {
   },
 });
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({}),
   useSearchParams: () =>
     new URLSearchParams(
       useSyncExternalStore(
@@ -154,6 +166,77 @@ const button = (host: Element, name: string) => {
   if (!element) throw new Error(`Missing button: ${name}`);
   return element;
 };
+it.each([
+  "before sending",
+  "after saving",
+])("undoing a recipe %s keeps another recipe's matching tick on the pod", async (when) => {
+  const stew = {
+    ...record,
+    url: `${record.url}-stew`,
+    data: { ...data, name: "Stew", ingredients: ["2 carrots"] },
+  };
+  const soup = { ...record, data: { ...data, ingredients: ["2 carrots", "1 onion"] } };
+  const box = [soup, stew];
+  setup(box);
+  await currentState.refresh();
+  const today = isoDay(new Date());
+  const week = weekDays(today)[0] as string;
+  const list = applyShoppingListOperations(EMPTY_SHOPPING_LIST, [
+    { op: "setAmount", key: extraKey(week, stew.url), amount: 1 },
+  ]);
+  const [carrots] = weekList(undefined, box, week, today, list).rows;
+  if (!carrots) throw new Error("Missing carrots");
+  const before = applyShoppingListOperations(list, tickRow(carrots, true));
+  let saved = before;
+  const changeShoppingList: RecipeStore["changeShoppingList"] = async (changes) => {
+    saved = applyShoppingListOperations(
+      saved,
+      typeof changes === "function" ? changes(saved) : changes,
+    );
+    return saved;
+  };
+  const write = vi.fn(changeShoppingList);
+  shopping = createShoppingState(
+    {
+      shoppingListUrl: `${session.storageUrl}recipes/shopping/list.ttl`,
+      readShoppingList: vi.fn(async () => saved).mockRejectedValueOnce(new TypeError("offline")),
+      changeShoppingList: write,
+    },
+    session,
+    vi.fn(),
+  );
+  const shown = vi.spyOn(toast, "success");
+  shopping.open();
+  await vi.waitFor(() => expect(shopping.getSnapshot().status).toBe("error"));
+  const view = await mount(
+    h(RecipeShoppingList, { route: HOME, go: vi.fn(), only: soup, offline: true }),
+  );
+  try {
+    await click(labelled(view.host, "2 carrots"));
+    await click(labelled(view.host, "1 onion"));
+    await click(button(view.host, "Add to shopping list"));
+    expect(shopping.getSnapshot().waiting).toBe(3);
+    if (when === "after saving") {
+      await act(() => shopping.retry());
+      expect(saved.got).toHaveLength(2);
+    }
+    const action = shown.mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing shopping list action");
+    const undo = await mount(h("button", { onClick: action.onClick }, action.label));
+    await click(button(undo.host, "Undo"));
+    await act(() => shopping.retry());
+    expect(saved).toEqual(before);
+    expect(shopping.getSnapshot().waiting).toBe(0);
+    expect(labelled(view.host, "2 carrots").getAttribute("aria-checked")).toBe("true");
+    if (when === "before sending") expect(write).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    shopping.dispose();
+    shown.mockRestore();
+  }
+});
+
 it.each([
   ["loads a bounded picture", "https://93.184.216.34/soup.png", 4, "loaded"],
   ["refuses an oversized picture", "https://93.184.216.34/soup.png", 10_485_761, "refused"],
@@ -590,7 +673,9 @@ describe("notes that are being written", () => {
     expect(document.querySelector("#cook-note")).toBeNull();
     expect((box(view.host) as HTMLTextAreaElement).value).toBe("Less salt");
     await back(view.host);
-    expect(told).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("kept on this device"));
+    expect(told).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("kept on this device"), {
+      position: "top-center",
+    });
     expect(currentStore.update).not.toHaveBeenCalled();
     await view.unmount();
     network.state = "online";
@@ -602,6 +687,45 @@ describe("notes that are being written", () => {
     await again.unmount();
     expect(currentStore.update).not.toHaveBeenCalled();
     told.mockRestore();
+  });
+
+  it("warns when a note only lives in this tab, and keeps it editable until it reaches the pod", async () => {
+    const view = await open();
+    await click(button(view.host, "Add a note"));
+    const refused = vi
+      .spyOn(Object.getPrototypeOf(localStorage), "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    const told = vi.spyOn(toast, "info");
+    try {
+      network.state = "offline";
+      await type(box(view.host) as Element, "Less salt");
+      await view.render(h(RecipesApp));
+      expect(view.host.querySelector(".recipes-notes")?.textContent).toContain("only in this tab");
+      expect(view.host.textContent).not.toContain("stays on this device");
+      await back(view.host);
+      expect(told).toHaveBeenCalledWith(expect.stringContaining("only in this tab"), {
+        position: "top-center",
+      });
+      expect(currentStore.update).not.toHaveBeenCalled();
+    } finally {
+      refused.mockRestore();
+      told.mockRestore();
+      await view.unmount();
+    }
+    network.state = "online";
+    visit({ recipe: url });
+    const again = await mount(h(RecipesApp));
+    expect((box(again.host) as HTMLTextAreaElement).value).toBe("Less salt");
+    expect(again.host.textContent).toContain("only in this tab");
+    await type(box(again.host) as Element, "Less salt and more pepper");
+    expect(again.host.textContent).not.toContain("only in this tab");
+    expect(draft()).toEqual({ text: "Less salt and more pepper" });
+    await click(button(again.host, "Save"));
+    expect(saves()).toEqual(["Less salt and more pepper"]);
+    expect(draft()).toBeUndefined();
+    await again.unmount();
   });
 
   it("goes on with what is typed while an earlier version is being saved", async () => {

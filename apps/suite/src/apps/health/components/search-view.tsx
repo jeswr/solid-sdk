@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, EmptyState, ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -18,11 +19,18 @@ import { SINGULAR } from "./record-sheet";
 
 /** Other words people search for. */
 const ALSO = {
-  medications: "medicine",
+  medications: "medicine medication",
   conditions: "illness diagnosis",
   immunisations: "vaccine vaccination immunization jab",
 };
 const empty = (result: { items: { name: string; href: string }[] }) => result.items.length === 0;
+const words = (text: string) =>
+  text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/\p{M}/gu, "")
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+
 export function SearchView({ query }: { query: string }) {
   const { store, invalidate } = useHealth();
   const { state: diary, failures } = useDiary();
@@ -41,7 +49,11 @@ export function SearchView({ query }: { query: string }) {
     return {
       failedSources: results.filter((result) => result.status === "rejected").length,
       items: [
-        ...MEASURE_PAGES.map(({ id, ...page }) => ({ ...page, key: id })),
+        ...MEASURE_PAGES.map(({ id, ...page }) => ({
+          ...page,
+          key: id,
+          text: id === "heartRate" ? `${page.text} bpm` : page.text,
+        })),
         ...records.map((record) => ({
           name: record.name,
           text: `${record.dose} ${record.note} ${SINGULAR[record.kind]} ${ALSO[record.kind]}`,
@@ -60,6 +72,7 @@ export function SearchView({ query }: { query: string }) {
     };
   }, [store]);
   const state = useHealthResource(loader, empty);
+  const terms = words(query);
   const items = [
     ...(diary.status === "ready" || diary.status === "empty" ? diary.data : []).map((entry) => ({
       name: `${entry.kind === "meal" ? "Meal" : "Symptom"}: ${diaryLabel(entry)} · ${shortDay(entry.at, new Date())}`,
@@ -68,9 +81,16 @@ export function SearchView({ query }: { query: string }) {
       href: `/health/diary?date=${diaryDay(entry.at)}#diary-${encodeRef(entry.url)}`,
     })),
     ...(state.status === "ready" || state.status === "empty" ? state.data.items : []),
-  ].filter((item) =>
-    `${item.name} ${"text" in item ? item.text : ""}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  ].filter((item) => {
+    const tokens = words(`${item.name} ${"text" in item ? item.text : ""}`);
+    // BP and bpm name different readings.
+    return (
+      (!query.trim() || terms.length > 0) &&
+      terms.every((term) =>
+        tokens.some((word) => (term === "bp" ? word === term : word.startsWith(term))),
+      )
+    );
+  });
   return (
     <div className="hlt-page">
       <header className="hlt-page-header">
@@ -90,8 +110,8 @@ export function SearchView({ query }: { query: string }) {
         <ErrorState error="unreachable" actions={{ retry: invalidate }} />
       ) : !items.length ? (
         <EmptyState
-          variant="no-results"
-          query={query}
+          title="No matches in Health"
+          body="Try the start of a name, a measure or a word in your notes."
           primaryAction={
             <Button asChild>
               <Link href="/health">Back to summary</Link>

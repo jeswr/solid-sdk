@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /**
  * The shell's offline layer (02-suite-shell §10): connection state for the OfflinePill, the
@@ -327,7 +328,12 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     if (state !== "offline" || !ready || !accountId || preferences.offlineHintSeen) return;
     if (hinted.current === accountId) return;
     hinted.current = accountId;
-    hint.current = toast(offlineHint(appForPath(pathname)), { duration: 8000 });
+    const app = appForPath(pathname);
+    // Keep the note editor and the invitation's reply button clear on a phone.
+    hint.current = toast(offlineHint(app), {
+      duration: 8000,
+      ...(app?.slug === "recipes" || app?.slug === "events" ? { position: "top-center" } : {}),
+    });
     update("offlineHintSeen", true);
   }, [state, ready, accountId, preferences.offlineHintSeen]);
   // Titles and paths only: the index behind /offline.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Codex GPT-6
 
 import { EVENT_STATUS, type Invitation, RSVP_RESPONSE } from "@jeswr/solid-events";
 import { expect, it, vi } from "vitest";
@@ -64,6 +65,10 @@ it("hydrates its scoped guest receipt, submits optimistically and rolls back on 
     pending.resolve(new Response(null, { status: 403 }));
   });
   await vi.waitFor(() => expect(notices.error).toHaveBeenCalled());
+  expect(notices.error).toHaveBeenCalledWith(expect.stringContaining("Couldn't send your reply"), {
+    id: expect.any(String),
+    position: "top-center",
+  });
   expect(onReply).not.toHaveBeenCalled();
   expect(view.host.textContent).toContain("You replied: Maybe");
   expect(view.host.textContent).toContain("Update reply");

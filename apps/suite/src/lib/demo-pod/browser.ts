@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Browser demo storage. Requests arriving together share one commit, with a
  * revision compare-and-set in one IndexedDB transaction. A stale tab replays the
@@ -212,9 +213,11 @@ async function connect(db: IDBDatabase | undefined): Promise<DemoPod> {
   }
   let pending: PendingRequest[] = [];
   const flush = () => {
-    const batch = pending;
-    pending = [];
+    let batch: PendingRequest[];
     void serial(async () => {
+      // While an earlier save waits for IndexedDB, keep gathering the next batch.
+      batch = pending;
+      pending = [];
       if (!active) throw new Error("Demo pod session was reset");
       const durable = batch.some((request) => request.durable);
       for (;;) {

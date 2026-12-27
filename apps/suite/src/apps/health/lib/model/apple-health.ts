@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { SaxesParser } from "saxes";
 import { convertUnit, type HealthUnit, type Measure } from "../units";
 import { type AppleAttributes, type AppleWorkout, appleWorkout } from "./apple-workouts.js";
@@ -143,7 +144,14 @@ export async function* importAppleHealth(
   let root: string | undefined;
   let pending: Measurement[] = [];
   let depth = 0;
-  let workout: { attributes: AppleAttributes; statistics: AppleAttributes[] } | undefined;
+  let workout:
+    | {
+        attributes: AppleAttributes;
+        statistics: AppleAttributes[];
+        routes: string[];
+        inRoute: boolean;
+      }
+    | undefined;
   parser.on("opentag", (tag) => {
     depth++;
     root ??= tag.name;
@@ -156,19 +164,29 @@ export async function* importAppleHealth(
         index++;
       }
     } else if (onWorkout && depth === ITEM_DEPTH && tag.name === "Workout") {
-      workout = { attributes: tag.attributes as Record<string, string>, statistics: [] };
-    } else if (workout && depth === ITEM_DEPTH + 1 && tag.name === "WorkoutStatistics") {
+      workout = {
+        attributes: tag.attributes as Record<string, string>,
+        statistics: [],
+        routes: [],
+        inRoute: false,
+      };
+    } else if (workout && depth === ITEM_DEPTH + 1) {
+      workout.inRoute = tag.name === "WorkoutRoute";
       // Deeper ones are of a part of the workout, which the whole counts already.
-      workout.statistics.push(tag.attributes as Record<string, string>);
+      if (tag.name === "WorkoutStatistics")
+        workout.statistics.push(tag.attributes as Record<string, string>);
+    } else if (workout?.inRoute && depth === ITEM_DEPTH + 2 && tag.name === "FileReference") {
+      const path = (tag.attributes as Record<string, string>).path ?? "";
+      workout.routes.push(path.startsWith("workout-routes/") ? `/${path}` : path);
     }
   });
   parser.on("closetag", () => {
     if (depth-- !== ITEM_DEPTH || !workout) return;
-    const { attributes, statistics } = workout;
+    const { attributes, statistics, routes } = workout;
     workout = undefined;
     let read: AppleWorkout | undefined;
     try {
-      read = appleWorkout(attributes, statistics);
+      read = appleWorkout(attributes, statistics, routes);
     } catch {
       // Reported as one that can't be read.
     }

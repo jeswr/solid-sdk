@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { labelledTicks, linearScale, niceDomain } from "./scale.js";
 import {
@@ -43,6 +44,7 @@ function BarPlot({
   title,
   data,
   orientation = "vertical",
+  roundDomain = false,
   formatY = numberText,
   formatValue = formatY,
   unit,
@@ -59,13 +61,17 @@ function BarPlot({
     true,
   );
   const within = labelledTicks(values, 5, formatY);
-  // The bars fill the plot, unless that leaves fewer than two labels to read them by.
-  const { domain, ticks } =
-    within.length > 1 ? { domain: values, ticks: within } : niceDomain(values, 5, formatY);
+  // Round outwards on request so a tall bar never sits above the last labelled gridline.
+  const { domain, ticks } = roundDomain
+    ? niceDomain(values, 6, formatY)
+    : within.length > 1
+      ? { domain: values, ticks: within }
+      : niceDomain(values, 5, formatY);
   const scale = linearScale(domain, horizontal ? [left, right] : [bottom, top]);
   const slot = (horizontal ? bottom - top : right - left) / Math.max(1, data.length);
-  const marks: Mark[] = data.map((d, i) => ({
+  const marks: (Mark & { label: string })[] = data.map((d, i) => ({
     key: d.id,
+    label: d.label,
     px: horizontal ? scale(d.value) : left + slot * (i + 0.5),
     py: horizontal ? top + slot * (i + 0.5) : scale(d.value),
     text: `${d.label}: ${withUnit(formatValue(d.value), unit)}`,
@@ -123,8 +129,6 @@ function BarPlot({
           y2={horizontal ? bottom : scale(0)}
         />
         {marks.map((mark, i) => {
-          const datum = data[i];
-          if (!datum) return null;
           const size = Math.max(1, slot * 0.65);
           return (
             <g key={mark.key} {...interaction.props(mark, i)} className="sc-point sc-series-1">
@@ -142,7 +146,7 @@ function BarPlot({
                 y={horizontal ? mark.py + 4 : bottom + 20}
                 textAnchor={horizontal ? "end" : "middle"}
               >
-                {datum.label.length > 16 ? `${datum.label.slice(0, 15)}…` : datum.label}
+                {mark.label.length > 16 ? `${mark.label.slice(0, 15)}…` : mark.label}
               </text>
             </g>
           );

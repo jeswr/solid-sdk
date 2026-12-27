@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -514,4 +515,75 @@ it("does not use a follow-up HEAD validator for creation rollback", async () => 
   await expect(store.addReservation(input)).rejects.toThrow("no control");
   await expect(store.saveTrip(trip)).rejects.toThrow("no control");
   expect(remove).not.toHaveBeenCalled();
+});
+
+it("rejects missing versions and concurrent content on a new trip or booking", async () => {
+  const { storage, original, store } = await fixture();
+  const begin = original.create;
+  storage.create = async (...args) => ({ ...(await begin(...args)), etagSource: "none" as never });
+  for (const content of [true, false]) {
+    storage.read = async (...args) => ({
+      ...(await original.read(...args)),
+      etag: null,
+      bytes: async () => new Uint8Array(content ? 1 : 0),
+    });
+    for (const save of [() => store.saveTrip(trip), () => store.addReservation(input)])
+      await expect(save()).rejects.toThrow(content ? "no longer empty" : "version");
+  }
+});
+it("preserves a definite scope refusal and handles an older server naming the Trips folder", async () => {
+  const original = createMemoryStorage({ protocol: "lws", root });
+  const storage = { ...original };
+  storage.create = (parent, body, options) =>
+    original.create(
+      parent,
+      body,
+      options?.name === "trips" ? { ...options, name: "trips-one" } : options,
+    );
+  const store = createTripsStore({
+    storage,
+    index: { findAll: async () => new Map(), register: async () => {} },
+    protect: async () => {},
+  });
+  await store.initialise();
+  expect(store.base).toBe(`${root}trips-one/`);
+  const error = new StorageError("scope", { url: store.base, method: "PUT", status: null });
+  storage.write = vi.fn(async () => {
+    throw error;
+  });
+  await expect(store.saveTrip(trip)).rejects.toBe(error);
+});
+it("keeps changed bookings distinct when two edits reach the same millisecond", async () => {
+  const { store } = await fixture();
+  const added = await store.addReservation({ ...input, modified: "2026-10-05T09:00:00.000Z" });
+  expect(added.modified).toBe("2026-10-05T09:00:00.000Z");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-05T09:00:00.000Z"));
+  try {
+    const edited = await store.updateReservation(added, { ...input, title: "Changed" });
+    expect(edited.modified).toBe("2026-10-05T09:00:00.001Z");
+  } finally {
+    clock.mockRestore();
+  }
+});
+it("counts a resource outside its folder and an empty or unversioned document as unreadable", async () => {
+  const { store, storage, original } = await fixture();
+  const saved = await store.addReservation(input);
+  const list = original.list;
+  storage.list = async (...args) => {
+    const page = await list(...args);
+    const first = page.items[0];
+    if (args[0].endsWith("/reservations/") && first)
+      return { ...page, items: [...page.items, { ...first, url: `${root}elsewhere` }] };
+    return page;
+  };
+  storage.read = async (...args) => ({ ...(await original.read(...args)), body: null, etag: null });
+  const found = await store.load();
+  expect(found.reservations.some((r) => r.id === saved.id)).toBe(false);
+  expect(found.notice?.skipped).toBe(2);
+});
+
+it("reports a failed index lookup instead of treating a rejected scan as empty", async () => {
+  const { index, store } = await fixture();
+  index.findAll.mockRejectedValue(new Error("index unavailable"));
+  await expect(store.scan([])).rejects.toThrow("index unavailable");
 });

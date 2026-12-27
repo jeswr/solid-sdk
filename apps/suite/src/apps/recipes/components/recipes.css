@@ -857,7 +857,7 @@
   place-items: center;
   min-height: 40px;
   border-radius: var(--radius);
-  color: var(--foreground-muted);
+  color: var(--foreground);
   font-size: var(--text-base);
   font-weight: 500;
   cursor: pointer;
@@ -865,7 +865,7 @@
 .recipes-meal-choice label:has(:checked) {
   background: var(--surface);
   box-shadow: var(--shadow-1);
-  color: var(--foreground);
+  font-weight: 600;
 }
 .recipes-meal-choice label:focus-within {
   outline: 2px solid var(--ring);
@@ -948,7 +948,7 @@
 }
 .recipes-days-list small {
   overflow: hidden;
-  color: var(--foreground-muted);
+  color: var(--foreground);
   font-size: var(--text-sm);
   font-weight: 400;
   text-overflow: ellipsis;

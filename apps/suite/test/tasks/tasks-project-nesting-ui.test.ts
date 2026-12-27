@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// First: the page has to exist before the components that look for one are loaded.
+// The page has to exist before the menus load: they look for one as they do.
 import "../drive-ui-dom";
-
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { serialize } from "../../src/apps/tasks/lib/model/rdf";
 import type { StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";

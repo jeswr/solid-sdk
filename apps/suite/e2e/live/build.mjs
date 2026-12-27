@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { PUBLIC_ENV } from "./origins.ts";
 
 const run = (...args) => {
-  const { status } = spawnSync(process.execPath, args, {
+  // The same room as `pnpm run build` has: the whole suite no longer fits in Node's usual heap.
+  const { status } = spawnSync(process.execPath, ["--max-old-space-size=6144", ...args], {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
     env: { ...process.env, ...PUBLIC_ENV, SUITE_LIVE_BUILD: "1" },
     stdio: "inherit",

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { SsrfError } from "@jeswr/guarded-fetch";
@@ -13,12 +14,16 @@ import { publishAccess, sealNewResource } from "../src/access.js";
 import {
   appendRsvp,
   createEventsRepository,
+  dayDate,
   EVENT_STATUS,
   entities,
   publicEventFetch,
   RSVP_RESPONSE,
   readInvitation,
   readReplies,
+  repliesOn,
+  summariseRsvps,
+  validateEvent,
 } from "../src/index.js";
 import { eventData, harness, OWNER, ownerGrant, ROOT, session } from "./harness.js";
 
@@ -37,6 +42,91 @@ vi.mock("@jeswr/pod-access/notify", () => ({
   roomInvitation: (url: string) => ({ type: "Offer", object: url }),
 }));
 beforeEach(() => vi.clearAllMocks());
+it("keeps an old overlapping schedule only if the invitation on the pod has it", async () => {
+  const { repository, storage } = harness();
+  const event = await repository.create(eventData(), [], "clock");
+  const old = {
+    ...event,
+    repeats: "FREQ=DAILY;COUNT=2",
+    timeZone: "America/New_York",
+    startDate: new Date("2027-03-13T15:00Z"),
+    endDate: new Date("2027-03-14T14:30Z"),
+  };
+  await expect(repository.update(old, old)).rejects.toThrow("Each date has to end");
+  await storage.write(event.url, await entities.Event.serialize(event.url, old), {
+    ifMatch: event.etag as string,
+    contentType: "text/turtle",
+  });
+  const read = await repository.read(event.url);
+  expect(read).toMatchObject({ startDate: old.startDate, endDate: old.endDate });
+  await expect(
+    repository.update(read, { ...read, eventStatus: EVENT_STATUS.cancelled }),
+  ).resolves.toMatchObject({
+    eventStatus: EVENT_STATUS.cancelled,
+  });
+});
+it("keeps an unfamiliar rule from the stored invitation through an edit, but never creates one", async () => {
+  const { repository, storage, fetch } = harness();
+  const event = await repository.create(eventData(), [], "birthday");
+  const foreign = {
+    ...event,
+    repeats: "FREQ=YEARLY",
+    timeZone: "America/Toronto",
+    skippedDates: [dayDate("2028-02-01"), dayDate("2030-02-01")],
+  };
+  await storage.write(event.url, await entities.Event.serialize(event.url, foreign), {
+    ifMatch: event.etag as string,
+    contentType: "text/turtle",
+  });
+  const stored = await readInvitation(fetch, event.url);
+  expect((await repository.list())[0]).toEqual(stored);
+  const renamed = {
+    ...stored,
+    name: "Birthday lunch",
+    skippedDates: [...foreign.skippedDates].reverse(),
+  };
+  expect(() => validateEvent(renamed, stored)).not.toThrow();
+  expect(() => validateEvent(renamed)).toThrow("Choose how");
+  await expect(repository.create(renamed, [], "copy")).rejects.toThrow("Choose how");
+  const saved = await repository.update(stored, renamed);
+  expect(saved).toMatchObject({
+    name: renamed.name,
+    repeats: foreign.repeats,
+    timeZone: foreign.timeZone,
+  });
+  expect(saved.skippedDates?.map(Number).sort()).toEqual(foreign.skippedDates.map(Number));
+  for (const patch of [
+    { repeats: "FREQ=HOURLY" },
+    { timeZone: "UTC" },
+    { skippedDates: [] },
+    { skippedDates: [dayDate("2029-02-01"), dayDate("2030-02-01")] },
+  ]) {
+    // Even a caller supplying the right ETag and two matching snapshots cannot invent a rule.
+    const forged = { ...saved, ...patch };
+    await expect(repository.update(forged, forged)).rejects.toThrow("Choose how");
+  }
+  await expect(repository.update(saved, { ...saved, name: "  " })).rejects.toThrow("name");
+  await expect(repository.update(stored, renamed)).rejects.toMatchObject({
+    code: "precondition-failed",
+  });
+  expect(await repository.read(saved.url)).toEqual(saved);
+  await expect(
+    repository.update(saved, { ...saved, repeats: "FREQ=MONTHLY" }),
+  ).resolves.toMatchObject({
+    repeats: "FREQ=MONTHLY",
+  });
+});
+it("keeps an existing unknown zone or a missing zone without allowing new unsupported rules", () => {
+  for (const fields of [{ timeZone: "Mars/Phobos" }, {}]) {
+    const stored = { ...eventData(), repeats: "FREQ=WEEKLY", ...fields };
+    expect(() => validateEvent({ ...stored, location: "Hall" }, stored)).not.toThrow();
+    expect(() => validateEvent(stored)).toThrow("Choose how");
+  }
+  const regular = { ...eventData(), repeats: "FREQ=DAILY", timeZone: "UTC" };
+  expect(() =>
+    validateEvent({ ...regular, endDate: new Date(+regular.startDate + 90_000_000) }, regular),
+  ).toThrow("Each date");
+});
 it("rejects oversized replies before posting unreadable data", async () => {
   const { repository, fetch } = harness();
   const event = await repository.create(eventData(), [], "short");
@@ -652,6 +742,50 @@ it("requires exactly one typed reply, ignoring unrelated subjects that end in #i
     expect(parse).not.toHaveBeenCalledWith("urn:unrelated", expect.anything());
   } finally {
     parse.mockRestore();
+  }
+});
+it("keeps the newer date-specific answer when CSS timestamps two POSTs in the same second", async () => {
+  const event = { ...eventData(), url: `${ROOT}events/e/index.ttl`, etag: null };
+  const clock = new Date("2026-11-11T12:00:00.051Z");
+  const day = "2027-02-01";
+  const answer = {
+    agent: OWNER,
+    event: entities.Event.subject(event.url),
+    response: RSVP_RESPONSE.yes,
+    additionalGuests: 0,
+    repliedAt: clock,
+  };
+  const post: typeof fetch = async (_, init) =>
+    new Response(null, {
+      status: 201,
+      headers: {
+        location: new Headers(init?.headers).get("slug") as string,
+        "last-modified": clock.toUTCString(),
+      },
+    });
+  const random = vi
+    .spyOn(crypto, "randomUUID")
+    .mockReturnValueOnce("ffffffff-ffff-4fff-8fff-ffffffffffff")
+    .mockReturnValueOnce("00000000-0000-4000-8000-000000000000");
+  const time = vi.spyOn(Date, "now").mockReturnValue(+clock);
+  try {
+    const all = await appendRsvp(post, event, answer);
+    time.mockReturnValue(+clock + 14);
+    const one = await appendRsvp(post, event, {
+      ...answer,
+      response: RSVP_RESPONSE.no,
+      onDate: dayDate(day),
+      repliedAt: new Date(Date.now()),
+    });
+    expect(one.receivedAt).toEqual(all.receivedAt);
+    for (const replies of [
+      [one, all],
+      [all, one],
+    ])
+      expect(summariseRsvps(repliesOn(replies, day), event, clock).unverified).toEqual([one]);
+  } finally {
+    time.mockRestore();
+    random.mockRestore();
   }
 });
 it("retains valid POST server times and ignores malformed ones", async () => {

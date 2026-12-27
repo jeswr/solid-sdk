@@ -1,7 +1,6 @@
-// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
-// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -18,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@jeswr/suite-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { useDiscardQuestion } from "@/components/discard-question";
@@ -92,6 +91,16 @@ export function MoneySelect({
   );
 }
 const NEW = "new";
+/** A split or a statement can have several unfinished names. Don't let the
+ * surrounding form save the old categories while any of them is still open. */
+export function useCategoryDrafts() {
+  const [count, setCount] = useState(0);
+  const start = useCallback(() => {
+    setCount((n) => n + 1);
+    return () => setCount((n) => n - 1);
+  }, []);
+  return { start, editing: count > 0 };
+}
 export function CategorySelect({
   value,
   onChange,
@@ -100,7 +109,7 @@ export function CategorySelect({
   disabled,
   id,
   invalid,
-  canAdd = false,
+  drafts,
 }: {
   id?: string | undefined;
   invalid?: boolean | undefined;
@@ -111,7 +120,7 @@ export function CategorySelect({
   none?: string;
   disabled?: boolean | undefined;
   /** Offers to make one that is missing, without leaving what is being filled in. */
-  canAdd?: boolean;
+  drafts?: ReturnType<typeof useCategoryDrafts> | undefined;
 }) {
   const { categories } = useMoney();
   const own = useId();
@@ -126,9 +135,10 @@ export function CategorySelect({
     if (was.current && !adding) document.getElementById(control)?.focus();
     was.current = adding;
   }, [adding, control]);
-  if (adding)
+  if (adding && drafts)
     return (
       <NewCategory
+        start={drafts.start}
         label={label}
         onDone={(made) => {
           setAdding(false);
@@ -153,7 +163,7 @@ export function CategorySelect({
           label: c.label,
           look: categoryLook(c.id, categories),
         })),
-        ...(canAdd ? [{ value: NEW, label: "New category…" }] : []),
+        ...(drafts ? [{ value: NEW, label: "New category…" }] : []),
       ]}
     />
   );
@@ -162,8 +172,10 @@ export function CategorySelect({
 function NewCategory({
   label,
   onDone,
+  start,
 }: {
   label: string;
+  start: () => () => void;
   /** With the new category's id, or that of one that has this name already; or without any. */
   onDone: (id?: string) => void;
 }) {
@@ -173,6 +185,7 @@ function NewCategory({
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
+  useEffect(start, [start]);
   useEffect(() => {
     // After the list it was chosen from has let go of the focus.
     const frame = requestAnimationFrame(() => input.current?.focus());
@@ -208,6 +221,7 @@ function NewCategory({
         <Input
           ref={input}
           id={id}
+          aria-describedby={`${id}-hint`}
           value={name}
           readOnly={busy}
           placeholder="Such as Pets"
@@ -235,9 +249,21 @@ function NewCategory({
           Cancel
         </Button>
       </div>
+      <span className="mon-hint" id={`${id}-hint`}>
+        Add or cancel this category to continue.
+      </span>
     </div>
   );
 }
+/** Keep Save above the keyboard even on a long form. */
+export function FormActions({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mon-entry-actions" data-form-actions="">
+      {children}
+    </div>
+  );
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -245,8 +271,6 @@ export function Modal({
   description,
   initialFocus,
   unsaved = false,
-  saving,
-  backLayer,
   discard = "Discard your changes?",
   returnFocus,
   children,
@@ -259,9 +283,6 @@ export function Modal({
   initialFocus?: string | undefined;
   /** Something has been typed that closing would lose, so closing asks first. */
   unsaved?: boolean;
-  /** Freeze the submitted values until the pod accepts or refuses them. */
-  saving?: boolean;
-  backLayer?: boolean | undefined;
   /** The question it asks. */
   discard?: string;
   /** Where to go on closing when what opened it is gone. */
@@ -273,14 +294,12 @@ export function Modal({
   const { close, question } = useDiscardQuestion(losing, discard, () => onOpenChange(false));
   useEffect(() => (losing ? warnBeforeLeaving() : undefined), [losing]);
   return (
+    // A shortcut may have opened this sheet without a press on the page. Once there is a
+    // draft, Back must ask in the sheet just as Escape does, including on that first visit.
     <Dialog
       open={open}
-      // When Home opened an empty form, Back goes straight home. Once there
-      // is something to lose the dialog must get Back first to ask about it.
-      backLayer={losing || backLayer}
-      onOpenChange={(next) => {
-        if (!saving) next ? onOpenChange(true) : close();
-      }}
+      backLayer={losing || undefined}
+      onOpenChange={(next) => (next ? onOpenChange(true) : close())}
     >
       <DialogContent
         className="mon-dialog"
@@ -313,18 +332,7 @@ export function Modal({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {saving === undefined ? (
-          children
-        ) : (
-          <fieldset disabled={saving} style={{ display: "contents" }}>
-            {children}
-          </fieldset>
-        )}
-        {saving && (
-          <p className="sr-only" role="status">
-            Saving transaction…
-          </p>
-        )}
+        {children}
         {question}
       </DialogContent>
     </Dialog>
@@ -413,7 +421,7 @@ export function AccountDialog({
     watch,
     setValue,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<z.infer<typeof accountSchema>>({
     resolver: zodResolver(accountSchema),
     defaultValues: {
@@ -428,17 +436,24 @@ export function AccountDialog({
     ++generation.current;
     if (open) {
       operation.current = null;
-      reset({ name: "", type: "current", currency: "GBP", openingBalance: "0", date: money.today });
+      // The date changing at midnight mustn't reset the rest of an open draft.
+      reset({
+        name: "",
+        type: "current",
+        currency: "GBP",
+        openingBalance: "0",
+        date: localToday(),
+      });
     }
     return () => {
       ++generation.current;
     };
-  }, [open, reset, money.today]);
+  }, [open, reset]);
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      unsaved={Boolean(watch("name").trim()) || watch("openingBalance") !== "0"}
+      unsaved={isDirty}
       discard="Discard this account?"
       title="Add account"
       description="Enter what your bank says you have on the opening date. Statements you import can go further back."
@@ -466,6 +481,7 @@ export function AccountDialog({
           Account name
           <Input
             id="mon-money-forms-field-0"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("name")}
             aria-invalid={Boolean(errors.name)}
@@ -474,7 +490,10 @@ export function AccountDialog({
         <MoneySelect
           label="Account type"
           value={watch("type")}
-          onChange={(value) => setValue("type", value as (typeof accountTypes)[number])}
+          disabled={isSubmitting}
+          onChange={(value) =>
+            setValue("type", value as (typeof accountTypes)[number], { shouldDirty: true })
+          }
           options={accountTypes.map((value) => ({
             value,
             label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -484,6 +503,7 @@ export function AccountDialog({
           Currency
           <Input
             id="mon-money-forms-field-1"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("currency")}
             maxLength={3}
@@ -499,6 +519,7 @@ export function AccountDialog({
           Opening balance
           <Input
             id="mon-money-forms-field-2"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("openingBalance")}
             inputMode="decimal"
@@ -508,6 +529,7 @@ export function AccountDialog({
           Opening date
           <Input
             id="mon-money-forms-field-3"
+            readOnly={isSubmitting}
             aria-describedby="mon-account-errors"
             {...register("date")}
             type="date"
@@ -517,9 +539,11 @@ export function AccountDialog({
         <p className="mon-hint">
           Balances are kept separately for each currency. No exchange rates are applied.
         </p>
-        <Button type="submit" disabled={isSubmitting}>
-          Add account
-        </Button>
+        <FormActions>
+          <Button type="submit" disabled={isSubmitting}>
+            Add account
+          </Button>
+        </FormActions>
       </form>
     </Modal>
   );

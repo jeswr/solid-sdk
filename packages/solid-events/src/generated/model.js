@@ -73,10 +73,34 @@ const manifest = {
           }
         },
         {
+          "name": "repeats",
+          "predicate": "https://jeswr.org/ns/events#repeats",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "rsvpDeadline",
           "predicate": "https://jeswr.org/ns/events#rsvpDeadline",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "skippedDates",
+          "predicate": "https://jeswr.org/ns/events#skippedDate",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "guards": {}
+        },
+        {
+          "name": "timeZone",
+          "predicate": "https://jeswr.org/ns/events#timeZone",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
         },
@@ -284,6 +308,14 @@ const manifest = {
           "guards": {
             "nonBlank": true
           }
+        },
+        {
+          "name": "onDate",
+          "predicate": "https://jeswr.org/ns/events#onDate",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
         },
         {
           "name": "additionalGuests",

@@ -1,23 +1,27 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
 import { createConcurrentMapper } from "@/lib/parallel";
+import type { BudgetTarget } from "../lib/budget/targets";
 import { type AccountSummary, currentBalanceOf } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
 import { loadCategories, withCategoryLinks } from "../lib/data/categories";
 import { type MoneyClient, moneyRoot, storeOf } from "../lib/data/container";
 import { loadRules, RulesFileError } from "../lib/data/rules";
+import { activeTargets, TARGETS_FILE } from "../lib/data/targets";
 import { unnamedTransfers as unnamedIn } from "../lib/data/unnamed-transfers";
 import { categoryTree, latestBalance, MoneyIoError, type Transaction } from "../lib/model";
 import { readBudget } from "../lib/model/budget";
+import { readTargets } from "../lib/model/targets";
 
 export interface ReadProblem {
   url: string;
-  kind: "accounts" | "transactions" | "categories" | "rules" | "budgets";
+  kind: "accounts" | "transactions" | "categories" | "rules" | "budgets" | "targets";
   error: unknown;
 }
 
@@ -90,12 +94,14 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
   const members = (urls: string[]) =>
     urls.map((url) => ({ url, loading: begin(() => required(url)) }));
   const budgetsBase = store.resolve("budgets/");
+  const targetsUrl = store.resolve(TARGETS_FILE);
   const budgetsListed = begin(() => listing("budgets/", true)).then((urls) =>
     members(
       urls.filter(
         (url) =>
-          url.startsWith(budgetsBase) &&
-          /^\d{4}-(0[1-9]|1[0-2])\.ttl$/.test(url.slice(budgetsBase.length)),
+          url === targetsUrl ||
+          (url.startsWith(budgetsBase) &&
+            /^\d{4}-(0[1-9]|1[0-2])\.ttl$/.test(url.slice(budgetsBase.length))),
       ),
     ),
   );
@@ -169,6 +175,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
     }
   });
   const budgets: BudgetFile[] = [];
+  let targets: BudgetTarget[] = [];
   let budgetProblem: unknown;
   await collect("budgets", budgetsBase, async () => {
     let budgetReads: Awaited<typeof budgetsListed>;
@@ -179,8 +186,12 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
       throw error;
     }
     for (const { url, loading } of budgetReads)
-      await collect("budgets", url, async () => {
+      await collect(url === targetsUrl ? "targets" : "budgets", url, async () => {
         const loaded = await loading;
+        if (url === targetsUrl) {
+          targets = activeTargets(readTargets(loaded.document, url), categories.categories);
+          return;
+        }
         const month = url.slice(budgetsBase.length, budgetsBase.length + 7);
         budgets.push({ month, assignments: readBudget(loaded.document, url, month) });
       });
@@ -201,6 +212,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
     rules,
     rulesProblem,
     budgets,
+    targets,
     budgetProblem,
     problems,
   };

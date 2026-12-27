@@ -1,8 +1,9 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, ErrorState, Input, LoadingSkeleton, Textarea } from "@jeswr/suite-ui";
 import { Printer } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { nativeTarget } from "@/components/native-offline-notice";
 import { formatDays } from "@/lib/dates";
 import { lookUpAccount } from "@/lib/profile/display-name";
@@ -19,7 +20,9 @@ import { localZone } from "../lib/diary-time";
 import type { Range } from "../lib/model";
 import { useDiary } from "../state/diary-context";
 import { useHealth, useHealthResource } from "../state/health-context";
+import { AppointmentShare } from "./appointment-share";
 import { AppointmentSheet, emptyParts, PARTS, type Part } from "./appointment-sheet";
+import { useHealthDraft } from "./unsaved";
 
 const PRESETS = [
   ["30d", "Last 30 days"],
@@ -75,6 +78,7 @@ function Preview({
   questions: string;
 }) {
   const { store, clock, invalidate } = useHealth();
+  const sheet = useRef<HTMLElement>(null);
   const name = useOwnName();
   const start = range.start.getTime();
   const end = range.end.getTime();
@@ -119,6 +123,7 @@ function Preview({
   return (
     <>
       <div className="hlt-visit-actions">
+        <AppointmentShare sheet={sheet} />
         {nativeTarget() ? (
           <p>To print this or save it as a PDF, open the suite in a browser.</p>
         ) : (
@@ -133,6 +138,7 @@ function Preview({
         </p>
       </div>
       <AppointmentSheet
+        sheetRef={sheet}
         data={data}
         symptoms={symptoms}
         unreadDiary={diary.failures.length}
@@ -155,6 +161,7 @@ export function AppointmentSummary() {
     () => new Set(PARTS.map(([part]) => part).filter((part) => part !== "notes")),
   );
   const [questions, setQuestions] = useState("");
+  useHealthDraft(questions.length > 0);
   const id = useId();
   const dates = preset === "own" ? own : { from: presetStart(preset, today), to: today };
   const chosen = rangeOf(dates);
@@ -177,6 +184,7 @@ export function AppointmentSummary() {
   return (
     <>
       <section
+        id="appointment"
         className="hlt-panel hlt-import-card hlt-export-card"
         aria-labelledby={`${id}-title`}
       >
@@ -240,7 +248,7 @@ export function AppointmentSummary() {
             onChange={(event) => setQuestions(event.target.value)}
           />
           <p id={`${id}-ask-help`} className="hlt-muted hlt-small">
-            Printed on the page and not saved anywhere. It is gone when you leave Export.
+            Included when you share or print. Health forgets your questions when you leave Export.
           </p>
         </div>
       </section>

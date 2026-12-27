@@ -1,6 +1,6 @@
-// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { compareAmounts, type Transaction } from "@jeswr/solid-money";
@@ -11,7 +11,15 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import type { PodSession } from "@/lib/session/pod-session";
 import { type AccountSummary, isOpen } from "../lib/data/accounts";
-import { isTransfer, matchMerchants, merchants, noteOf, titleOf } from "../lib/data/figures";
+import {
+  isTransfer,
+  matchMerchants,
+  merchants,
+  noteOf,
+  QUICK_EXPENSE,
+  titleOf,
+  unnamedExpense,
+} from "../lib/data/figures";
 import {
   addTransaction,
   createTransfer,
@@ -30,10 +38,12 @@ import {
   amountText,
   CategorySelect,
   date,
+  FormActions,
   FormErrors,
   Modal,
   MoneySelect,
   typedAmount,
+  useCategoryDrafts,
 } from "./money-forms";
 import { linesOf, newLines, readSplit, SplitEditor, type SplitLine } from "./split-editor";
 import { TransferDialog } from "./transfer-dialog";
@@ -49,7 +59,7 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
 /** `readAmount` reads an amount in the chosen account's currency, when that is known. */
 const entrySchema = (
   readAmount: (typed: string, account: string) => { message?: string | undefined },
-  quick: boolean,
+  optionalPayee: boolean,
 ) =>
   z
     .object({
@@ -68,19 +78,13 @@ const entrySchema = (
       if (input.kind === "transfer") {
         if (!input.to)
           context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
-      } else if (!input.description && !(quick && input.kind === "out"))
+      } else if (!input.description && (input.kind === "in" || !optionalPayee))
         context.addIssue({
           code: "custom",
           path: ["description"],
           message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
         });
-    })
-    // The Home shortcut can record just the amount. Give it a searchable title.
-    .transform((input) =>
-      quick && input.kind === "out" && !input.description
-        ? { ...input, description: "Expense" }
-        : input,
-    );
+    });
 type Entry = z.infer<ReturnType<typeof entrySchema>>;
 
 /** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
@@ -109,7 +113,6 @@ export function TransactionDialog({
   onOpenChange,
   transaction,
   kind: startKind = "out",
-  quick = false,
 }: {
   /** The account to start with; otherwise the one used last. */
   account?: AccountSummary | undefined;
@@ -118,16 +121,15 @@ export function TransactionDialog({
   transaction?: Transaction | undefined;
   kind?: EntryKind;
   /** Opened directly by a shortcut, including Home’s Expense action. */
-  quick?: boolean;
 }) {
   const money = useMoney();
+  const optionalPayee = !transaction || unnamedExpense(transaction);
   const id = useId();
   const operation = useRef<string | null>(null);
   const generation = useRef(0);
   const chosenCategory = useRef(false);
+  const drafts = useCategoryDrafts();
   const another = useRef(false);
-  const focusNext = useRef(false);
-  const [saving, setSaving] = useState(false);
   const [pickedAccount, setPickedAccount] = useState(false);
   const asOpened = useRef<Entry | null>(null);
   const [split, setSplit] = useState<SplitLine[]>();
@@ -158,24 +160,16 @@ export function TransactionDialog({
               transaction?.currency ??
               latest.current.accounts.find((row) => row.id === id)?.currency;
             return currency ? readAmount(currency, typed, transaction) : {};
-          }, quick),
+          }, optionalPayee),
         ),
-      [transaction, quick],
+      [transaction, optionalPayee],
     ),
   });
   const undoable = useUndoable();
   const alwaysFile = useAlwaysFile();
   const accountId = account?.id;
   useEffect(() => {
-    if (!saving && focusNext.current) {
-      focusNext.current = false;
-      setFocus("amount");
-    }
-  }, [saving, setFocus]);
-  useEffect(() => {
     ++generation.current;
-    setSaving(false);
-    focusNext.current = false;
     if (open) {
       operation.current = null;
       setPickedAccount(false);
@@ -184,7 +178,7 @@ export function TransactionDialog({
       const start: Entry = {
         kind: transaction ? (transaction.amount.startsWith("-") ? "out" : "in") : startKind,
         date: transaction?.postingTime.slice(0, 10) ?? latest.current.today,
-        description: transaction ? titleOf(transaction) : "",
+        description: transaction && !unnamedExpense(transaction) ? titleOf(transaction) : "",
         note: transaction ? noteOf(transaction) : "",
         amount: transaction?.amount.replace("-", "") ?? "",
         category: transaction?.category ?? "",
@@ -254,6 +248,7 @@ export function TransactionDialog({
     });
   };
   const submit = async (input: Entry) => {
+    if (drafts.editing) return;
     const chosen = money.accounts.find((row) => row.id === input.account);
     // An edit keeps its currency, and its account unless another was chosen, also when that
     // account can't be read.
@@ -289,11 +284,11 @@ export function TransactionDialog({
     operation.current ??= crypto.randomUUID();
     const key = operation.current;
     const again = another.current;
+    const description = input.description || QUICK_EXPENSE;
     let saved: boolean;
     if (input.kind === "transfer") {
       const to = others.find((row) => row.id === input.to);
       if (!chosen || !to) return setError("to", { message: "Choose where it went" });
-      setSaving(true);
       saved = await money.mutate(() =>
         createTransfer(money.session, key, chosen, to, input.date, amount, input.note),
       );
@@ -304,15 +299,12 @@ export function TransactionDialog({
           transaction && input.date === transaction.postingTime.slice(0, 10)
             ? transaction.postingTime
             : input.date,
-        description: input.note.trim()
-          ? `${input.description}\n${input.note.trim()}`
-          : input.description,
+        description: input.note.trim() ? `${description}\n${input.note.trim()}` : description,
         amount: signed(amount),
         currency: own.currency,
       };
       const filed = <T extends Omit<Transaction, "id">>(row: T) =>
         kept ? row : withParts(row as T & { id: string }, parts, input.category || undefined);
-      setSaving(true);
       saved = await money.mutate(
         () => {
           parseMoney(own.currency, amount);
@@ -331,8 +323,10 @@ export function TransactionDialog({
       );
     }
     if (request !== generation.current) return;
-    setSaving(false);
-    if (!saved) return;
+    if (!saved)
+      return setError("root", {
+        message: "Couldn't confirm the save. Your changes are still here.",
+      });
     if (transaction) {
       // It may be gone from the list it was opened in.
       if (own.id !== transaction.account && chosen) toast.success(`Moved to ${chosen.label}`);
@@ -342,7 +336,7 @@ export function TransactionDialog({
       toast(
         input.kind === "transfer"
           ? `Moved ${amountText(amount, own.currency)}`
-          : `Added ${amountText(amount, own.currency)} · ${input.description}`,
+          : `Added ${amountText(amount, own.currency)} · ${description}`,
       );
     }
     if (!again) return onOpenChange(false);
@@ -351,8 +345,13 @@ export function TransactionDialog({
     chosenCategory.current = false;
     setSplit(undefined);
     setSplitError("");
-    reset({ ...input, amount: "", description: "", category: "", note: "" });
-    focusNext.current = true;
+    const next = { ...input, amount: "", description: "", category: "", note: "" };
+    asOpened.current = next;
+    reset(next);
+    // reset replaces the registered controls. Focus the fresh amount once it exists.
+    requestAnimationFrame(() => {
+      if (request === generation.current) setFocus("amount");
+    });
   };
   const errorId = `${id}-errors`;
   const typed = watch();
@@ -366,21 +365,40 @@ export function TransactionDialog({
     setSplitError("");
     setSplit(lines);
   };
+  const formErrors = (
+    <FormErrors
+      errors={{
+        ...errors,
+        ...(errors.amount &&
+          !typed.amount &&
+          kind === "out" &&
+          optionalPayee &&
+          !typed.description && {
+            payeeHint: { message: "Enter who you paid now or add a name later." },
+          }),
+        ...(splitError && { split: { message: splitError } }),
+      }}
+      id={errorId}
+    />
+  );
   // A new one has nothing to lose until something is typed: the rest is chosen again in a moment.
   const unsaved = transaction
     ? split !== splitAsOpened.current ||
       Object.entries(asOpened.current ?? {}).some(
         ([key, value]) => typed[key as keyof Entry] !== value,
       )
-    : Boolean(typed.amount || typed.description || typed.note || split);
+    : Boolean(
+        typed.amount ||
+          typed.description ||
+          typed.note ||
+          split ||
+          (typed.date !== undefined && typed.date !== asOpened.current?.date),
+      );
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      unsaved={unsaved}
-      saving={saving}
-      // Opened by the page address, there is no layer for Back until typing starts.
-      backLayer={quick && unsaved ? true : undefined}
+      unsaved={unsaved || drafts.editing}
       discard={transaction ? "Discard your changes?" : "Discard this transaction?"}
       title={transaction ? "Edit transaction" : "Add transaction"}
       description={
@@ -391,7 +409,10 @@ export function TransactionDialog({
       initialFocus={transaction ? undefined : `${id}-amount`}
     >
       <form className="mon-form mon-entry" onSubmit={handleSubmit(submit)}>
-        <fieldset className="mon-segmented mon-entry-kind">
+        <fieldset
+          className="mon-segmented mon-entry-kind"
+          disabled={drafts.editing || isSubmitting}
+        >
           <legend className="sr-only">Kind</legend>
           {KINDS.filter((item) => !transaction || item.id !== "transfer").map((item) => (
             <label key={item.id}>
@@ -415,6 +436,7 @@ export function TransactionDialog({
           Amount ({transaction?.currency ?? from?.currency ?? "GBP"})
           <Input
             id={`${id}-amount`}
+            readOnly={isSubmitting}
             aria-describedby={errorId}
             aria-invalid={Boolean(errors.amount)}
             inputMode="decimal"
@@ -423,10 +445,12 @@ export function TransactionDialog({
             {...register("amount")}
           />
         </label>
+        {errors.amount && formErrors}
         {kind === "transfer" ? (
           <>
             <MoneySelect
               label="From account"
+              disabled={isSubmitting}
               value={watch("account") ?? ""}
               onChange={(value) => {
                 setValue("account", value);
@@ -436,6 +460,7 @@ export function TransactionDialog({
             />
             <MoneySelect
               label="To account"
+              disabled={isSubmitting}
               placeholder="Choose an account"
               value={watch("to") ?? ""}
               onChange={(value) => setValue("to", value, { shouldValidate: Boolean(errors.to) })}
@@ -449,16 +474,21 @@ export function TransactionDialog({
           <>
             <MerchantField
               id={`${id}-description`}
-              label={kind === "in" ? "Received from" : quick ? "Paid to (optional)" : "Paid to"}
+              label={kind === "in" ? "Received from" : "Paid to"}
+              optional={kind === "out" && optionalPayee}
+              readOnly={isSubmitting}
               value={watch("description") ?? ""}
               onChange={describe}
               suggestions={matchMerchants(known, watch("description") ?? "", kind)}
               errorId={errorId}
               invalid={Boolean(errors.description)}
             />
+            {!errors.amount && errors.description && formErrors}
             {split && reading && currency ? (
               <SplitEditor
                 id={id}
+                drafts={drafts}
+                saving={isSubmitting && money.saving}
                 lines={split}
                 onChange={editSplit}
                 onWhole={(category) => {
@@ -482,7 +512,8 @@ export function TransactionDialog({
             ) : (
               <div className="mon-entry-category">
                 <CategorySelect
-                  canAdd
+                  drafts={drafts}
+                  disabled={isSubmitting}
                   value={watch("category")}
                   onChange={(value) => {
                     chosenCategory.current = true;
@@ -495,6 +526,7 @@ export function TransactionDialog({
                     variant="ghost"
                     size="sm"
                     id={`${id}-split`}
+                    disabled={drafts.editing || isSubmitting}
                     onClick={() => {
                       editSplit(newLines(typed.category));
                       requestAnimationFrame(() => document.getElementById(`${id}-part-0`)?.focus());
@@ -512,6 +544,7 @@ export function TransactionDialog({
           {kind !== "transfer" && showAccount && (
             <MoneySelect
               label="Account"
+              disabled={drafts.editing || isSubmitting}
               placeholder="Choose an account"
               value={stranded ? "" : (watch("account") ?? "")}
               invalid={Boolean(errors.account)}
@@ -524,29 +557,32 @@ export function TransactionDialog({
           )}
           <label htmlFor={`${id}-date`}>
             Date
-            <Input id={`${id}-date`} aria-describedby={errorId} type="date" {...register("date")} />
+            <Input
+              id={`${id}-date`}
+              aria-describedby={errorId}
+              readOnly={isSubmitting}
+              type="date"
+              {...register("date")}
+            />
           </label>
         </div>
         <label htmlFor={`${id}-note`}>
           Note (optional)
-          <Input id={`${id}-note`} {...register("note")} />
+          <Input id={`${id}-note`} readOnly={isSubmitting} {...register("note")} />
         </label>
         {transaction?.derivedFrom && (
           <p className="mon-hint">This came from a statement, so its account can&apos;t change.</p>
         )}
-        <FormErrors
-          errors={{ ...errors, ...(splitError && { split: { message: splitError } }) }}
-          id={errorId}
-        />
-        <div className="mon-entry-actions">
+        {!errors.amount && !errors.description && formErrors}
+        <FormActions>
           <Button
             type="submit"
-            disabled={isSubmitting || (kind === "transfer" && !others.length)}
+            disabled={isSubmitting || drafts.editing || (kind === "transfer" && !others.length)}
             onClick={() => {
               another.current = false;
             }}
           >
-            {saving
+            {isSubmitting
               ? "Saving…"
               : transaction
                 ? "Save changes"
@@ -558,7 +594,7 @@ export function TransactionDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={isSubmitting}
+              disabled={isSubmitting || drafts.editing}
               onClick={(event) => {
                 another.current = true;
                 event.currentTarget.form?.requestSubmit();
@@ -571,7 +607,7 @@ export function TransactionDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={isSubmitting}
+              disabled={isSubmitting || drafts.editing}
               onClick={() => {
                 onOpenChange(false);
                 void remove(transaction);
@@ -580,7 +616,7 @@ export function TransactionDialog({
               Delete
             </Button>
           )}
-        </div>
+        </FormActions>
       </form>
     </Modal>
   );
@@ -590,6 +626,8 @@ export function TransactionDialog({
 function MerchantField({
   id,
   label,
+  readOnly,
+  optional,
   value,
   onChange,
   suggestions,
@@ -598,6 +636,8 @@ function MerchantField({
 }: {
   id: string;
   label: string;
+  readOnly: boolean;
+  optional: boolean;
   value: string;
   onChange: (value: string) => void;
   suggestions: ReturnType<typeof matchMerchants>;
@@ -609,7 +649,7 @@ function MerchantField({
   const [active, setActive] = useState(-1);
   const exact =
     suggestions.length === 1 && suggestions[0]?.name.toLowerCase() === value.trim().toLowerCase();
-  const shown = open && !exact ? suggestions : [];
+  const shown = open && !exact && !readOnly ? suggestions : [];
   const choose = (name: string) => {
     onChange(name);
     setOpen(false);
@@ -635,12 +675,15 @@ function MerchantField({
       <Input
         id={id}
         role="combobox"
+        readOnly={readOnly}
         aria-expanded={shown.length > 0}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
         aria-activedescendant={shown[active] ? `${id}-${active}` : undefined}
         aria-describedby={errorId}
         aria-invalid={invalid}
+        placeholder={optional ? "Optional" : undefined}
+        aria-required={!optional}
         autoComplete="off"
         value={value}
         onChange={(event) => {

@@ -1,18 +1,20 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { MoneyIoError } from "../model";
 
-/** A retry or a competing writer may already have fulfilled this exact intent. */
+/** Return a receipt only for our own write. Someone else may have fulfilled the same intent. */
 export async function reconcileMutation<T>(
   current: T,
   satisfied: (value: T) => boolean,
   write: () => Promise<unknown>,
   read: () => Promise<T>,
   checkBefore = true,
-): Promise<void> {
+): Promise<"written" | undefined> {
   if (checkBefore && satisfied(current)) return;
   try {
     await write();
+    return "written";
   } catch (error) {
     // Never retry a stale write. Confirm its result without overwriting concurrent edits.
     if (error instanceof MoneyIoError && error.status === 412 && satisfied(await read())) return;

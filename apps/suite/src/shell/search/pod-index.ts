@@ -200,6 +200,7 @@ export class PodIndex {
   readonly #root: string;
   readonly #text = new SearchIndex();
   readonly #items = new Map<string, IndexedItem>();
+  readonly #meetings = new Map<string, { through: number; refresh: () => number }>();
   /**
    * Each document or folder with an entry: what it put in the index and when it had changed. One
    * without a date still has to be read.
@@ -311,15 +312,41 @@ export class PodIndex {
       return;
     }
     let whole = true;
+    let meeting: { id: string; through: number; refresh: () => number } | undefined;
     const prepared: PreparedDocument[] = [];
     for (const [id, item] of items) {
       const body = [item.body, text].filter(Boolean).join(" · ");
       whole &&= body.length <= MAX_BODY;
       item.body = body.slice(0, MAX_BODY);
+      if (
+        item.types.includes(`${NS.SCHEMA}Event`) &&
+        entry.url.startsWith(`${this.#root}events/`)
+      ) {
+        const { invitationData, meetingWords } = await import("../../apps/events/lib/agenda");
+        const event = invitationData(id, dataset);
+        if (event) {
+          const original = item.body;
+          const date = () => {
+            const { text, through } = meetingWords(event);
+            item.body = [text, original].filter(Boolean).join(" · ").slice(0, MAX_BODY);
+            return through;
+          };
+          meeting = {
+            id,
+            through: date(),
+            refresh: () => {
+              const through = date();
+              this.#text.update(searchable(id, item));
+              return through;
+            },
+          };
+        }
+      }
       prepared.push(await SearchIndex.prepare(searchable(id, item), breathe));
       signal?.throwIfAborted();
     }
     this.#set(entry, items, prepared);
+    if (meeting && Number.isFinite(meeting.through)) this.#meetings.set(meeting.id, meeting);
     (this.#documents.get(entry.url) as { cut?: boolean }).cut = !whole;
   }
 
@@ -343,6 +370,11 @@ export class PodIndex {
   }
 
   search(query: string): PodResult[] {
+    for (const [id, meeting] of this.#meetings) {
+      if (meeting.through >= Date.now()) continue;
+      meeting.through = meeting.refresh();
+      if (!Number.isFinite(meeting.through)) this.#meetings.delete(id);
+    }
     return this.#text.search(query.toWellFormed()).map(({ document: { id, body }, snippet }) => {
       const item = this.#items.get(id) as IndexedItem;
       return {
@@ -367,6 +399,7 @@ export class PodIndex {
     for (const id of this.#documents.get(url)?.ids ?? []) {
       this.#text.remove(id);
       this.#items.delete(id);
+      this.#meetings.delete(id);
     }
   }
 
