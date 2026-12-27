@@ -2,6 +2,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { historySettled } from "../history";
 import { accessible, chooseView, openOptions, prepareCalendar, saved } from "./fixtures";
 
 const fixture = new URL("./fixtures/five-events.ics", import.meta.url);
@@ -47,6 +48,7 @@ async function closeNavigation(page: Page) {
     await page.keyboard.press("Escape");
     await expect(navigation).toBeHidden({ timeout: 1000 });
   }).toPass({ timeout: 5000 });
+  await historySettled(page);
 }
 // The demo seed has a Mon/Wed/Fri stand-up, so match the planning series by title.
 async function onDay(page: Page, day: string, name: RegExp) {
@@ -310,6 +312,7 @@ test("warns before leaving out mixed monthly weekdays and imports the other even
   await dialog.getByRole("button", { name: "Import", exact: true }).press("Enter");
   await expect(dialog.getByRole("status")).toHaveText("1 event imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).press("Enter");
+  await closeNavigation(page);
   await page.goto("/calendar/week?d=2027-03-01");
   await expect(page.getByRole("button", { name: /^Lunch on Monday,/ })).toHaveCount(1);
 });
@@ -333,6 +336,7 @@ test("imports a New York recurring series at the same New York wall time across 
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   await expect(dialog.getByRole("status")).toHaveText("1 event imported");
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await closeNavigation(page);
   // London leaves BST on 25 Oct but New York keeps EDT until 1 Nov, so 09:00 New York is
   // 13:00 London that week and 14:00 London once both are on standard time.
   await page.goto("/calendar/week?d=2026-10-19");
