@@ -235,6 +235,21 @@ it("8: live editors converge, undo stays local, cursors and avatars clear, socke
   await vi.waitFor(() =>
     expect(editor.view.dom.querySelector(".docs-remote-cursor")?.textContent).toBe("Bob"),
   );
+  // The cursor is still there when its label fades. Searching or selecting
+  // the page should then see only what the two writers put in the document.
+  await vi.waitFor(
+    () => {
+      expect(editor.view.dom.querySelector(".docs-remote-cursor")?.textContent).toBe("");
+      expect(editor.view.dom.textContent).toBe(editor.getText());
+    },
+    { timeout: 5000 },
+  );
+  await act(async () => {
+    other.commands.setTextSelection(3);
+  });
+  await vi.waitFor(() =>
+    expect(editor.view.dom.querySelector(".docs-remote-cursor")?.textContent).toBe("Bob"),
+  );
   await act(async () => {
     peers.unmount();
     await vi.waitFor(() =>

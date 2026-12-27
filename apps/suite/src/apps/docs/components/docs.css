@@ -2635,6 +2635,7 @@
   margin-inline: -1px;
   border-left: 2px solid var(--docs-person);
   pointer-events: none;
+  user-select: none;
 }
 .docs-remote-cursor > span {
   position: absolute;

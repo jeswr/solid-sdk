@@ -23,15 +23,27 @@ function peers(awareness: Awareness) {
 
 /** The cursors of other people, each with a name that shows for a moment when it moves. */
 function remoteCursors(awareness: Awareness) {
-  const labels = new Map<number, { element: HTMLElement; timer?: ReturnType<typeof setTimeout> }>();
+  const labels = new Map<
+    number,
+    { element: HTMLElement; name: string; timer?: ReturnType<typeof setTimeout> }
+  >();
   const places = new Map<number, string>();
   const show = (id: number) => {
     const label = labels.get(id);
     if (!label) return;
     const { element } = label;
+    const tag = element.firstElementChild;
+    if (tag && !tag.textContent) tag.textContent = label.name;
     element.dataset.moved = "";
     clearTimeout(label.timer);
-    label.timer = setTimeout(() => delete element.dataset.moved, NAME_FOR_MS);
+    label.timer = setTimeout(() => {
+      delete element.dataset.moved;
+      // After the 200 ms fade, a name must no longer be searchable or
+      // selectable as part of the page. Keep the caret itself in place.
+      label.timer = setTimeout(() => {
+        if (tag) tag.textContent = "";
+      }, 200);
+    }, NAME_FOR_MS);
     requestAnimationFrame(() => {
       const page = element.closest(".ProseMirror")?.getBoundingClientRect();
       const name = element.firstElementChild?.getBoundingClientRect();
@@ -67,12 +79,10 @@ function remoteCursors(awareness: Awareness) {
       element.className = "docs-remote-cursor";
       // Who is here is said once, beside the title; a moving name in the text would be read out.
       element.setAttribute("aria-hidden", "true");
-      if (who) {
-        element.style.setProperty("--docs-person", presenceColour(who.id));
-        label.textContent = who.name;
-      }
+      if (who) element.style.setProperty("--docs-person", presenceColour(who.id));
       element.append(label);
-      labels.set(id, { element });
+      clearTimeout(labels.get(id)?.timer);
+      labels.set(id, { element, name: who?.name ?? "" });
       show(id);
       return element;
     },
