@@ -9,8 +9,13 @@ import {
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { type Editor, Extension, type JSONContent } from "@tiptap/react";
-import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
-import type { Doc } from "yjs";
+import {
+  absolutePositionToRelativePosition,
+  relativePositionToAbsolutePosition,
+  ySyncPluginKey,
+  yUndoPluginKey,
+} from "@tiptap/y-tiptap";
+import type { Doc, RelativePosition } from "yjs";
 import {
   EMPTY_NOTE,
   embedFootnotes,
@@ -25,6 +30,7 @@ import {
   newFootnoteId,
   readNote,
   SIGN,
+  SIGN_RUN,
   writeNote,
 } from "../lib/editor/footnotes";
 import { suggestionAction } from "../lib/editor/suggestions";
@@ -39,8 +45,10 @@ export interface FootnoteStorage {
   document: Doc | null;
   /** Notes that came with the last paste, until their signs are in the document. */
   pasted: Notes;
+  /** Local to this editor. A note can have more than one sign. */
+  origin?: { id: string; position: RelativePosition } | undefined;
   /** Set by the part of the page that shows the notes. */
-  open: ((id: string, how: { type: boolean }) => void) | null;
+  open: ((id: string, how: { type: boolean; from?: number }) => void) | null;
 }
 export const footnoteStorage = (editor: Editor): FootnoteStorage =>
   (editor.storage as unknown as Record<string, FootnoteStorage>).docsFootnotes as FootnoteStorage;
@@ -142,7 +150,9 @@ export function copiedText(part: Fragment, separator: string, document: Doc | nu
     if (!node.isText) text += node.type.spec.leafText?.(node) ?? "";
     else {
       const id = linkOf(node);
-      text += id ? node.text?.replace(SIGN, `[${numbers.get(id)}]`) : node.text;
+      text += id
+        ? node.text?.replace(SIGN_RUN, (run) => `[${numbers.get(id)}]`.repeat(run.length))
+        : node.text;
     }
   });
   for (const [id, content] of Object.entries(notes))
@@ -190,6 +200,9 @@ function repair(
       } else lost.push(place);
     }
   }
+  // References brought in together share one copy, even when a note
+  // with that name already belongs to this document.
+  const inserted = new Map<string, string>();
   for (const { id, from } of signs) {
     if (kept.has(from)) continue;
     const brought = Object.hasOwn(storage.pasted, id) ? storage.pasted[id] : undefined;
@@ -198,16 +211,16 @@ function repair(
       tr.removeMark(from, from + 1, type);
       continue;
     }
-    const known = document && readNote(document, id);
-    const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
-    let name = id;
-    if (used.has(id) || differs) {
-      name = newFootnoteId();
-      tr.addMark(from, from + 1, type.create({ href: footnoteHref(name) }));
+    let name = inserted.get(id);
+    if (!name) {
+      const known = document && readNote(document, id);
+      const differs = known && brought && JSON.stringify(known) !== JSON.stringify(brought);
+      name = used.has(id) || differs ? newFootnoteId() : id;
+      inserted.set(id, name);
+      if (document && (name !== id || !known))
+        writeNote(document, name, brought ?? known ?? EMPTY_NOTE);
     }
-    used.add(name);
-    if (document && (name !== id || !known))
-      writeNote(document, name, brought ?? known ?? EMPTY_NOTE);
+    if (name !== id) tr.addMark(from, from + 1, type.create({ href: footnoteHref(name) }));
   }
   // A code block holds no links, so it can hold no sign.
   for (const from of lost.sort((a, b) => b - a)) tr.delete(from, from + 1);
@@ -275,12 +288,16 @@ export const Footnotes = Extension.create<{ document: Doc | null }, FootnoteStor
           clipboardTextSerializer: (slice) =>
             signed(slice.content) ? copiedText(slice.content, "\n\n", document) : "",
           handleClick: (view, _position, event) => {
-            const sign =
-              event.target instanceof Element &&
-              event.target.closest<HTMLElement>("[data-footnote]");
-            if (!sign || event.shiftKey || !storage.open) return false;
+            if (!(event.target instanceof Element) || event.shiftKey || !storage.open) return false;
+            const sign = event.target.closest<HTMLElement>("[data-footnote]");
+            if (!sign) return false;
             const touch = globalThis.matchMedia?.("(pointer: coarse)").matches;
-            storage.open(sign.dataset.footnote as string, { type: view.editable && !touch });
+            // Adjacent signs can share a link. Each has its own number on the page.
+            const mark = event.target.closest(".docs-footnote-mark") ?? sign;
+            storage.open(sign.dataset.footnote as string, {
+              type: view.editable && !touch,
+              from: view.posAtDOM(mark, 0),
+            });
             return true;
           },
         },
@@ -298,11 +315,29 @@ export function footnoteShortcut(event: KeyboardEvent): "insert" | "go" | null {
 }
 
 /** The sign beside the caret, or the first one in the selection. */
-export function footnoteAtCaret(editor: Editor): string | undefined {
-  const { from, to } = editor.state.selection;
+function signAtCaret(editor: Editor): FootnoteSign | undefined {
+  const { from, to, empty } = editor.state.selection;
   return footnoteKey
     .getState(editor.state)
-    ?.signs.find((sign) => sign.from >= from - 1 && sign.from <= to)?.id;
+    ?.signs.find((sign) =>
+      empty ? sign.from === from - 1 || sign.from === from : sign.from >= from && sign.from < to,
+    );
+}
+export function footnoteAtCaret(editor: Editor): string | undefined {
+  return signAtCaret(editor)?.id;
+}
+
+/** Anchor the sign itself so typing on either side in another tab moves it with the text. */
+export function rememberSign(editor: Editor, id: string, from?: number) {
+  const sync = ySyncPluginKey.getState(editor.state);
+  const sign = from === undefined ? signAtCaret(editor) : { id, from };
+  footnoteStorage(editor).origin =
+    sync?.binding && sign?.id === id
+      ? {
+          id,
+          position: absolutePositionToRelativePosition(sign.from, sync.type, sync.binding.mapping),
+        }
+      : undefined;
 }
 
 /** Adds a sign after the selection, with an empty note, and goes to the note. False where none fits. */
@@ -335,9 +370,25 @@ export function insertFootnote(editor: Editor): boolean {
   return true;
 }
 
-/** Puts the caret after a note's sign. */
+/** Return to the opening sign, or another sign of this note if it was removed. */
 export function goToSign(editor: Editor, id: string): boolean {
-  const sign = footnoteKey.getState(editor.state)?.signs.find((sign) => sign.id === id);
+  const storage = footnoteStorage(editor);
+  const origin = storage.origin;
+  storage.origin = undefined;
+  const sync = ySyncPluginKey.getState(editor.state);
+  const from =
+    origin?.id === id && sync?.binding
+      ? relativePositionToAbsolutePosition(
+          sync.doc,
+          sync.type,
+          origin.position,
+          sync.binding.mapping,
+        )
+      : signAtCaret(editor)?.from;
+  const signs = footnoteKey.getState(editor.state)?.signs;
+  const sign =
+    signs?.find((sign) => sign.from === from && sign.id === id) ??
+    signs?.find((sign) => sign.id === id);
   if (!sign) return false;
   editor
     .chain()

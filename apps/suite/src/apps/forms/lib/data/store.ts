@@ -65,6 +65,8 @@ export interface StoredForm {
 }
 export interface ReceivedAnswers {
   answers: Answer[];
+  /** The store's exact retry keys in answer order, for readers joining several pages. */
+  retryKeys?: readonly string[];
   /** Documents that hold no answer to this form that can be read. */
   unreadable: string[];
   /** A previously listed answer disappeared during this read. Exports can ask for a retry. */
@@ -1003,6 +1005,7 @@ export function createFormsStore(options: {
       const arrivals = listed.filter(({ url }) => !copies.has(url));
       return {
         answers: [...found.values()],
+        retryKeys: [...found.keys()],
         ...(vanished ? { vanished: true } : {}),
         unreadable,
         page,

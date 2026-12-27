@@ -32,7 +32,9 @@ access to the document or its update log. See the
 ## Pages and footnotes
 
 File > Page setup sets paper size, orientation, margins, header, footer and page
-numbers. A new document uses Letter or A4 according to the browser's region.
+numbers. Custom margins accept the digits and decimal mark shown in the
+dialog, as well as a decimal point or comma. A new document uses Letter or A4
+according to the browser's region.
 The first edit records the choice. Opening a saved document never adds paper
 settings. Files without them retain their continuous view and print defaults.
 On browsers that support wrapped CSS columns, the View menu switches between
@@ -41,10 +43,14 @@ width remembers its own choice on this device. Print layout and page numbering
 depend on browser support for paged media.
 
 Insert > Footnote or Ctrl+Alt+F creates a numbered reference. Add Shift to move
-between a reference and its note. Escape returns from the note. Notes appear
-together after the text on screen and in browser prints. Word export uses native
-footnotes. Markdown files import paired references and definitions as editable
-notes. The import summary counts pictures kept as links in notes. The link
+between a reference and its note. Escape returns to the reference that
+opened the note, or another reference to the same note if that one has
+been removed. Notes appear together after the text on screen and in browser prints. Word export uses one
+native footnote per note and a cross-reference for each further sign. On
+reimport the signs share a number and editing the note updates them all.
+Markdown files import paired references and definitions as editable
+notes. Links and pictures in a note can use link definitions elsewhere in
+the same file. The import summary counts pictures kept as links in notes. The link
 uses the picture description, which stays as text even when its address
 cannot be used. If two definitions use one label, both and their references
 stay in the text. The Markdown reader keeps both parts as text by default for callers

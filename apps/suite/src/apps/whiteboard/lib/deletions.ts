@@ -16,14 +16,21 @@ export interface Deletion {
   revision?: string | null;
   blob?: string;
   drawingVersion?: string | null;
+  /** File versions seen when Delete was chosen, never extended on a retry. */
+  parts?: readonly string[];
   /** The final DELETE may have reached the pod. Only closing its remaining parts can be retried. */
   closing?: boolean;
   /** When it was asked for. */
   at: number;
 }
 const isDeletion = (value: unknown): value is Deletion => {
-  const { id, at } = (value ?? {}) as Partial<Deletion>;
-  return typeof id === "string" && typeof at === "number";
+  const { id, at, parts } = (value ?? {}) as Partial<Deletion>;
+  return (
+    typeof id === "string" &&
+    typeof at === "number" &&
+    (parts === undefined ||
+      (Array.isArray(parts) && parts.every((part) => typeof part === "string")))
+  );
 };
 export class Deletions {
   private key: string;
@@ -52,10 +59,27 @@ export class Deletions {
     }
   }
   add({ id, etag, descriptorEtag, blob }: Board, at = Date.now(), revision?: string | null) {
+    const list = this.list();
+    const parts = list.find((d) => d.id === id && d.at === at)?.parts;
     return this.write([
-      ...this.list().filter((d) => d.id !== id),
-      { id, etag, descriptorEtag, at, ...(revision === undefined ? {} : { revision, blob }) },
+      ...list.filter((d) => d.id !== id),
+      {
+        id,
+        etag,
+        descriptorEtag,
+        at,
+        ...(parts ? { parts } : {}),
+        ...(revision === undefined ? {} : { revision, blob }),
+      },
     ]);
+  }
+  rememberParts(id: string, at: number, parts: readonly string[]) {
+    const list = this.list();
+    const marker = list.find((d) => d.id === id && d.at === at);
+    if (marker && !marker.closing && !marker.parts) {
+      marker.parts = parts;
+      this.write(list);
+    }
   }
   /** A completed move must not be repeated if the board is restored before the next visit. */
   closing(id: string, at: number, keepDraft = false): boolean {

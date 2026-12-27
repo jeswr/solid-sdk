@@ -13,7 +13,7 @@ import {
   type MarkdownRendererHelpers,
   type MarkdownToken,
 } from "@tiptap/react";
-import { Marked, type marked } from "marked";
+import { type Links, Marked, type marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { baseExtensions } from "../../editor/extensions";
 import { protectiveLinkRel } from "../../editor/link-rel";
@@ -943,11 +943,16 @@ const extensions = flattenExtensions(baseExtensions(globalThis.fetch))
   });
 // MarkdownManager parses synchronously; this report belongs to the current import.
 let mappingSkipped: SkippedItem[] = [];
-let readingNote = false;
+interface NoteSource {
+  text: string;
+  /** Marked fills this table as it finishes the document, including later blocks. */
+  links: Links;
+}
+let readingNote: NoteSource | undefined;
 /** Our names for the footnotes of the current import, by the names they have in it. */
 let noteLabels: ReadonlyMap<string, string> = new Map();
 /** The Markdown of each note, as the containers around it were read. */
-let noteSources = new Map<string, string | undefined>();
+let noteSources = new Map<string, NoteSource | undefined>();
 const FOOTNOTE = /\[\^((?:\\.|[^\]\\\s[])+)\]/;
 const FOOTNOTE_START = new RegExp(`^${FOOTNOTE.source}`);
 const FOOTNOTE_NOTE = new RegExp(`^ {0,3}${FOOTNOTE.source}:[ \\t]*([^\\n]*)(?:\\n|$)`);
@@ -961,20 +966,26 @@ const footnoteSign = (label: string): JSONContent => ({
 });
 
 /** A note goes on in lines that are indented, and in the ones that follow without a gap. */
-function footnoteNote(source: string): { label: string; raw: string; text: string } | undefined {
+function footnoteNote(
+  source: string,
+  definition: RegExp,
+): { label: string; raw: string; text: string } | undefined {
   const opening = FOOTNOTE_NOTE.exec(source);
   if (!opening) return;
   const lines = source.slice(opening[0].length).split("\n");
   const text = [opening[2] as string];
   let used = 0;
   let gap = 0;
+  let offset = opening[0].length;
   for (const [index, line] of lines.entries()) {
+    const start = offset;
+    offset += line.length + 1;
     if (!line.trim()) {
       gap++;
       continue;
     }
     const inside = /^(?: {4}|\t)/.test(line);
-    if (!inside && (gap || NEW_BLOCK.test(line))) break;
+    if (!inside && (gap || NEW_BLOCK.test(line) || definition.test(source.slice(start)))) break;
     text.push(...Array<string>(gap).fill(""), line.replace(/^(?: {4}|\t)/, ""));
     gap = 0;
     used = index + 1;
@@ -1260,6 +1271,13 @@ function referenceLabel(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+/** A note has its own lexer. Fall back to the document for ordinary link
+ * definitions, never for the placeholders of other footnotes. */
+function reference(links: Links, key: string) {
+  const label = referenceLabel(key);
+  return links[label] ?? (label.startsWith("^") ? undefined : readingNote?.links[label]);
+}
+
 /** Reference labels cannot close emphasis/strike delimiters outside the link. */
 function referenceMask<ParserOutput, RendererOutput>(
   source: string,
@@ -1268,7 +1286,7 @@ function referenceMask<ParserOutput, RendererOutput>(
   return source.replace(tokenizer.rules.inline.reflinkSearch, (raw) => {
     const match = (tokenizer.rules.inline.reflink.exec(raw) ||
       tokenizer.rules.inline.nolink.exec(raw)) as RegExpExecArray;
-    return tokenizer.lexer.tokens.links[referenceLabel((match[2] || match[1]) as string)]
+    return reference(tokenizer.lexer.tokens.links, (match[2] || match[1]) as string)
       ? `[${"a".repeat(raw.length - 2)}]`
       : raw;
   });
@@ -1321,11 +1339,19 @@ markdown.instance.use({
     },
     def(source) {
       // This runs in every block container, after literal code has been handled.
-      const note = footnoteNote(source);
+      const note = footnoteNote(source, this.rules.block.def);
       if (note && noteLabels.has(note.label)) {
         // No one definition can stand for two. Leave every occurrence in
         // the text on the next pass so neither writer's words are dropped.
-        noteSources.set(note.label, noteSources.has(note.label) ? undefined : note.text);
+        noteSources.set(
+          note.label,
+          noteSources.has(note.label)
+            ? undefined
+            : {
+                text: note.text,
+                links: this.lexer.tokens.links,
+              },
+        );
         return { type: "def", raw: note.raw, tag: `^${note.label}`, href: "", title: "" };
       }
       // A note that nothing refers to stays as text; it isn't a link's address.
@@ -1340,6 +1366,10 @@ markdown.instance.use({
       const token = markdown.instance.Tokenizer.prototype.def.call({ ...this, rules }, source);
       if (!token) return;
       token.tag = referenceLabel(token.tag);
+      // Marked drops a repeated definition. Keep its source with the preceding
+      // definition so their separator never becomes a trailing empty paragraph.
+      const previous = this.lexer.tokens.at(-1);
+      if (previous?.type === "def" && this.lexer.tokens.links[token.tag]) previous.raw += token.raw;
       token.href = decodeMarkdownString(token.href);
       token.title = token.title ? decodeMarkdownString(token.title) : token.title;
       return token;
@@ -1353,7 +1383,7 @@ markdown.instance.use({
       const token = markdown.instance.Tokenizer.prototype.reflink.call(
         { ...this, rules },
         source,
-        new Proxy(links, { get: (definitions, key: string) => definitions[referenceLabel(key)] }),
+        new Proxy(links, { get: (definitions, key: string) => reference(definitions, key) }),
       );
       if (token?.type === "link" && containsLink(token.tokens)) return;
       return token;
@@ -1692,22 +1722,23 @@ function frontMatterMapping(source: string): Map<string, unknown> | undefined {
 /** Each sign and its note, however far apart. What has only one of the two stays as text. */
 function parseWithFootnotes(source: string, mode: "text" | "editable") {
   const parse = (text: string) => clean(markdown.parse(text), false, mappingSkipped);
-  const parseNote = (text: string) => {
-    readingNote = true;
+  const parseNote = (note: NoteSource) => {
+    readingNote = note;
     try {
-      return normaliseNote(parse(text).content);
+      return normaliseNote(parse(note.text).content);
     } finally {
-      readingNote = false;
+      readingNote = undefined;
     }
   };
-  const found = (pattern: string) =>
-    Array.from(source.matchAll(new RegExp(pattern, "gm")), (match) => match[1] as string);
-  const noted = new Set(mode === "editable" ? found(`${FOOTNOTE.source}:`) : []);
-  let labels = new Map(
-    found(`${FOOTNOTE.source}(?!:)`)
-      .filter((label) => noted.has(label))
-      .map((label) => [label, newFootnoteId()]),
-  );
+  // A colon can also follow an inline sign. Let the block tokenizer find
+  // definitions and the inline parser decide which labels were used.
+  let labels = new Map<string, string>();
+  if (mode === "editable") {
+    for (const match of source.matchAll(new RegExp(`${FOOTNOTE.source}:`, "g"))) {
+      const label = match[1] as string;
+      if (!labels.has(label)) labels.set(label, newFootnoteId());
+    }
+  }
   for (;;) {
     mappingSkipped = [];
     if (/\r/.test(source))
@@ -1721,7 +1752,10 @@ function parseWithFootnotes(source: string, mode: "text" | "editable") {
       ([label, id]) => used.has(id) && noteSources.get(label) !== undefined,
     );
     if (whole.length === labels.size) {
-      const notes = whole.map(([label, id]) => [id, parseNote(noteSources.get(label) as string)]);
+      const notes = whole.map(([label, id]) => [
+        id,
+        parseNote(noteSources.get(label) as NoteSource),
+      ]);
       return {
         json,
         notes: whole.length ? (Object.fromEntries(notes) as Footnotes) : undefined,

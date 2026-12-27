@@ -770,12 +770,18 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       container = sharedLink(container);
       const active = collaborations.get(container);
       if (!active?.readOnly) return;
-      const { id, state } = active.copiedEdits();
-      await copied;
-      if (!id || active !== collaborations.get(container) || !active.readOnly) return;
+      const { id, state, included } = active.copiedEdits();
+      const copy = await copied;
+      if (
+        !id ||
+        active !== collaborations.get(container) ||
+        !active.readOnly ||
+        !included(copy?.container === container ? undefined : copy?.snapshot)
+      )
+        return false;
       await active.destroy();
       const { clearCopiedEdits } = await import("../collaboration/device-copies");
-      await clearCopiedEdits(options.webId, container, id, state);
+      return clearCopiedEdits(options.webId, container, id, state);
     },
   };
   return service;

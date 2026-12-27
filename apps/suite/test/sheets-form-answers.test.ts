@@ -5,7 +5,12 @@ import { syncBuiltinESMExports } from "node:module";
 import type { IWorkbookData } from "@univerjs/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { formReader, openForms } from "../src/apps/forms/lib/data/open-store";
-import { MAX_ANSWER_BYTES, writeAnswer } from "../src/apps/forms/lib/data/store";
+import {
+  ANSWERS_PER_PAGE,
+  createFormsStore,
+  MAX_ANSWER_BYTES,
+  writeAnswer,
+} from "../src/apps/forms/lib/data/store";
 import { answersFolder } from "../src/apps/forms/lib/form-url";
 import { asked } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
@@ -188,6 +193,57 @@ it("reads every page only while the list is stable and counts skipped entries on
   await expect(readFormAnswers(store, file, alreadyClosed.signal)).rejects.toThrow();
   expect(answers).toHaveBeenCalledTimes(reads);
 });
+
+it("counts an identical retry once across pages and keeps separate submissions with matching text", async () => {
+  const { readFormAnswers } = await import("../src/apps/sheets/lib/form-answers");
+  const {
+    form,
+    store: { formsFolder },
+  } = await received();
+  const { model } = form;
+  const code = asked(model)[0];
+  if (!code) throw new Error("Expected a question");
+  const folder = answersFolder(model.shape);
+  const entries: { kind: string; url: string; modified: Date }[] = [];
+  const files = new Map<string, Awaited<ReturnType<typeof writeAnswer>>["graph"]>();
+  const add = async (name: string, value: string, sender?: string) => {
+    const url = `${folder}${entries.length}.ttl`;
+    const subject = `${folder}${name}.ttl#it`;
+    const { graph } = await writeAnswer(model, subject, { [code.key]: [value] }, sender);
+    files.set(url, graph);
+    entries.push({ kind: "resource", url, modified: new Date(2_000_000 - entries.length * 1000) });
+  };
+  for (let i = 0; i < ANSWERS_PER_PAGE - 1; i++) await add(String(i), "Same text");
+  await add("order", "Requested");
+  await add("order", "Requested");
+  const storage = {
+    async *listAll() {
+      yield* entries;
+    },
+    readRdf: async (url: string) => ({ dataset: files.get(url) }),
+  };
+  const { answers } = createFormsStore({
+    storage: storage as never,
+    formsFolder,
+    copiesFolder: async () => "",
+    keysFolder: async () => "",
+  });
+  const read = () =>
+    readFormAnswers(
+      { answers, formsFolder, read: async () => form },
+      form.url.slice(formsFolder.length),
+    );
+  const preview = await read();
+  expect(preview.count).toBe(ANSWERS_PER_PAGE);
+  const data = (preview.snapshot as unknown as IWorkbookData).sheets.sheet1?.cellData;
+  expect(data?.[ANSWERS_PER_PAGE]?.[2]?.v).toBe("Requested");
+  expect(data?.[ANSWERS_PER_PAGE]?.[0]?.v).toBe("1970-01-01 00:25:01");
+  expect(data?.[ANSWERS_PER_PAGE + 1]).toBeUndefined();
+  expect(JSON.stringify(preview.snapshot)).not.toContain(folder);
+  await add("order", "Another request");
+  await add("order", "Requested", "https://sender.example/#me");
+  expect((await read()).count).toBe(ANSWERS_PER_PAGE + 2);
+}, 20000);
 
 it("requires a private destination before creating an answers workbook", async () => {
   const { session, form, store, requests } = await received();

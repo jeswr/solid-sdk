@@ -9,6 +9,9 @@ import type { JSONContent } from "@tiptap/react";
  * shared document, each on its own, where such a tab passes them on untouched.
  */
 export const SIGN = "\u2217";
+// Adjacent signs to one note share a single link in ProseMirror and HTML.
+// Only its first run of signs belongs to the note. Later prose stays literal.
+export const SIGN_RUN = new RegExp(`${SIGN}+`);
 export const FOOTNOTE_ID = "[A-Za-z0-9][\\w-]{0,63}";
 const HREF = new RegExp(`^https://footnote\\.invalid/#(${FOOTNOTE_ID})$`);
 export const footnoteHref = (id: string) => `https://footnote.invalid/#${id}`;
@@ -39,12 +42,14 @@ export function footnoteSigns(doc: Node): {
   doc.descendants((node, from) => {
     const id = node.isText && signOf(node.marks);
     if (!id) return;
-    const at = (node.text as string).indexOf(SIGN);
+    const run = SIGN_RUN.exec(node.text as string);
     const to = from + node.nodeSize;
-    if (at < 0) return void stray.push({ from, to });
-    signs.push({ id, from: from + at });
-    if (at > 0) stray.push({ from, to: from + at });
-    if (from + at + 1 < to) stray.push({ from: from + at + 1, to });
+    if (!run) return void stray.push({ from, to });
+    const start = from + run.index;
+    const end = start + run[0].length;
+    for (let pos = start; pos < end; pos++) signs.push({ id, from: pos });
+    if (from < start) stray.push({ from, to: start });
+    if (end < to) stray.push({ from: end, to });
   });
   return { signs, stray };
 }
@@ -59,13 +64,13 @@ export function wordsOf(node: Node): string {
   let words = "";
   node.descendants((child) => {
     if (child.isText)
-      words += signOf(child.marks) ? (child.text as string).replace(SIGN, "") : child.text;
+      words += signOf(child.marks) ? (child.text as string).replace(SIGN_RUN, "") : child.text;
   });
   return words;
 }
 export function jsonWords(node: JSONContent): string {
   if (node.text === undefined) return (node.content ?? []).map(jsonWords).join("");
-  return signOf(node.marks) ? node.text.replace(SIGN, "") : node.text;
+  return signOf(node.marks) ? node.text.replace(SIGN_RUN, "") : node.text;
 }
 
 /** The same document with each sign's link on the sign alone. */
@@ -75,14 +80,14 @@ export function tidySigns(node: JSONContent): JSONContent {
     ...node,
     content: node.content.flatMap((child) => {
       if (child.text === undefined || !signOf(child.marks)) return [tidySigns(child)];
-      const at = child.text.indexOf(SIGN);
+      const run = SIGN_RUN.exec(child.text);
       const marks = child.marks?.filter(({ type }) => type !== "link");
       const words = (text: string) => (text ? [{ ...child, marks, text }] : []);
-      if (at < 0) return words(child.text);
+      if (!run) return words(child.text);
       return [
-        ...words(child.text.slice(0, at)),
-        { ...child, text: SIGN },
-        ...words(child.text.slice(at + 1)),
+        ...words(child.text.slice(0, run.index)),
+        ...Array.from(run[0], () => ({ ...child, text: SIGN })),
+        ...words(child.text.slice(run.index + run[0].length)),
       ];
     }),
   };
@@ -100,6 +105,7 @@ export function withoutSigns(node: JSONContent): JSONContent {
 export const jsonFootnote = (node: JSONContent): string | undefined =>
   node.text === SIGN ? signOf(node.marks) : undefined;
 export function jsonFootnotes(node: JSONContent): string[] {
-  const id = jsonFootnote(node);
-  return id ? [id] : (node.content ?? []).flatMap(jsonFootnotes);
+  if (node.text === undefined) return (node.content ?? []).flatMap(jsonFootnotes);
+  const id = signOf(node.marks);
+  return id ? Array.from(SIGN_RUN.exec(node.text)?.[0] ?? "", () => id) : [];
 }

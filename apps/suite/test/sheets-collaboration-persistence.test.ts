@@ -621,6 +621,62 @@ it.each([
 });
 
 it.each([
+  "save",
+  "close",
+])("protects a late upload through sign-out after a restore on another device (%s)", async (when) => {
+  const { IDBFactory, IDBKeyRange } = createRequire(
+    `${process.cwd()}/../../packages/solid-offline/package.json`,
+  )("fake-indexeddb");
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const h = await harness();
+  const book = await h.service.create({ title: "Versions", snapshot });
+  const current = (await h.service.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  try {
+    await current.sync();
+    const other = createWorkbookService(h.options);
+    const restored = { ...book.snapshot, id: crypto.randomUUID() };
+    await other.save(book.container, restored, book.version, { force: true });
+    const name = workbookMirrorName(WEBID, book.container, book.snapshot.id as string);
+    const before = h.calls.length;
+    edit(current, "After the restore");
+    await current.provider.flush();
+    expect(
+      h.calls
+        .slice(before)
+        .some((call) => call.method === "PUT" && call.url.startsWith(current.container)),
+    ).toBe(true);
+    const retired = (error: Error) => expect(error.message).toContain("deleted or replaced");
+    if (when === "save") await current.flush().catch(retired);
+    await current.destroy().catch(retired);
+    expect(current.isRetired).toBe(true);
+    expect(
+      (await settleCopies([{ webId: WEBID, storageUrl: POD }], { remove: true })).spreadsheets,
+    ).toBe(1);
+    const { openLocalMirror } = await import("@jeswr/y-solid/local");
+    const doc = new Y.Doc();
+    const archive = await openLocalMirror(`${name}:retired`, doc);
+    try {
+      expect(JSON.stringify(sheetStates(doc).toJSON())).toContain("After the restore");
+      expect(JSON.stringify((await other.open(book.container)).snapshot)).not.toContain(
+        "After the restore",
+      );
+    } finally {
+      await archive.destroy();
+      doc.destroy();
+    }
+  } finally {
+    await current.destroy().catch(() => {});
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
   false,
   true,
 ])("recovers an edit to an existing cell after another tab opens a replacement (flush=%s)", async (flush) => {

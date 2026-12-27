@@ -26,7 +26,12 @@ import { chartModel } from "../lib/charts/model";
 import { chartPicture } from "../lib/charts/picture";
 import { freePlace, onScreen, placeAt, type Rect, rectOf } from "../lib/charts/place";
 import { shiftPlace } from "../lib/charts/range";
-import type { ChartPlace, ChartSpec } from "../lib/charts/spec";
+import {
+  CHART_UNAVAILABLE,
+  type ChartPlace,
+  type ChartSpec,
+  type ChartView,
+} from "../lib/charts/spec";
 import type { GridLayout, GridView, SheetEngine, Snapshot } from "../lib/contract";
 import { downloadBase } from "../lib/download-name";
 import { ChartSvg, chartSourceValues } from "./chart-svg";
@@ -88,7 +93,7 @@ export function ChartLayer({
 }: {
   engine: SheetEngine;
   view: GridView;
-  charts: readonly ChartSpec[];
+  charts: readonly ChartView[];
   snapshot: Snapshot;
   readOnly: boolean;
   /** A chart to bring on screen and give the keyboard to. */
@@ -96,7 +101,7 @@ export function ChartLayer({
   onFound: () => void;
   onPlace: (expected: Pick<ChartSpec, "id" | "sheetId" | "place">, place: ChartPlace) => boolean;
   onEdit: (spec: ChartSpec) => void;
-  onDelete: (spec: ChartSpec) => void;
+  onDelete: (spec: ChartSpec, revision?: string) => void;
 }) {
   const help = useId();
   const [layout, setLayout] = useState<GridLayout>();
@@ -276,7 +281,7 @@ export function ChartLayer({
     }
     setMoving(undefined);
   };
-  const key = (event: KeyboardEvent<HTMLElement>, spec: ChartSpec, place: ChartPlace) => {
+  const key = (event: KeyboardEvent<HTMLElement>, spec: ChartView, place: ChartPlace) => {
     if (event.target !== event.currentTarget) return;
     if (event.key === "Escape") {
       event.preventDefault();
@@ -284,6 +289,13 @@ export function ChartLayer({
       return;
     }
     if (readOnly) return;
+    if ("unavailable" in spec) {
+      if (spec.original && (event.key === "Delete" || event.key === "Backspace")) {
+        event.preventDefault();
+        onDelete(spec.original, spec.revision);
+      }
+      return;
+    }
     const arrow = ARROWS[event.key];
     const command = event.ctrlKey || event.metaKey;
     if (arrow && !command) {
@@ -318,18 +330,19 @@ export function ChartLayer({
         const name = spec.title || "Untitled chart";
         const rect = moving?.id === spec.id ? moving.rect : rectOf(place, layout);
         const { left, top, hidden } = onScreen(rect, layout);
+        const unavailable = "unavailable" in spec;
         return (
           // biome-ignore lint/a11y/useSemanticElements: a fieldset is for a form's fields
           <div
             key={spec.id}
             role="group"
             aria-label={`Chart: ${name}`}
-            aria-describedby={help}
+            aria-describedby={unavailable ? undefined : help}
             data-chart={spec.id}
             // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard moves and sizes it
             tabIndex={0}
             className="sht-chart-box"
-            data-fixed={readOnly || undefined}
+            data-fixed={readOnly || unavailable || undefined}
             style={{
               left,
               top,
@@ -348,47 +361,65 @@ export function ChartLayer({
               // The Tab key reached a chart that is scrolled off the screen.
               if (away && event.target === event.currentTarget) view.show(spec.sheetId, place);
             }}
-            onPointerDown={(event) => press(event, "move", spec, place, rect)}
+            onPointerDown={
+              unavailable ? undefined : (event) => press(event, "move", spec, place, rect)
+            }
             onPointerMove={follow}
             onPointerUp={drop}
             onPointerCancel={drop}
-            onDoubleClick={({ target }) => {
-              if (!readOnly && !(target as Element).closest("button, [role=menu]")) onEdit(spec);
-            }}
+            onDoubleClick={
+              unavailable
+                ? undefined
+                : ({ target }) => {
+                    if (!readOnly && !(target as Element).closest("button, [role=menu]"))
+                      onEdit(spec);
+                  }
+            }
             onKeyDown={(event) => key(event, spec, place)}
           >
-            <Face spec={spec} snapshot={snapshot} />
-            <div className="sht-chart-tools">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton label={`Options for ${name}`} variant="ghost" size="icon-sm">
-                    <EllipsisVertical />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {!readOnly && (
-                    <DropdownMenuItem onSelect={() => onEdit(spec)}>Edit chart</DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem onSelect={() => void copy(spec)}>
-                    Copy as picture
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void download(spec)}>
-                    Download as picture
-                  </DropdownMenuItem>
-                  {!readOnly && (
-                    <DropdownMenuItem variant="destructive" onSelect={() => onDelete(spec)}>
-                      Delete chart
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            {!readOnly && (
-              <span
-                className="sht-chart-corner"
-                aria-hidden="true"
-                onPointerDown={(event) => press(event, "resize", spec, place, rect)}
-              />
+            {unavailable ? (
+              <>
+                <p className="sht-chart-title">{name}</p>
+                <p>{CHART_UNAVAILABLE}</p>
+              </>
+            ) : (
+              <>
+                <Face spec={spec} snapshot={snapshot} />
+                <div className="sht-chart-tools">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <IconButton label={`Options for ${name}`} variant="ghost" size="icon-sm">
+                        <EllipsisVertical />
+                      </IconButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {!readOnly && (
+                        <DropdownMenuItem onSelect={() => onEdit(spec)}>
+                          Edit chart
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => void copy(spec)}>
+                        Copy as picture
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void download(spec)}>
+                        Download as picture
+                      </DropdownMenuItem>
+                      {!readOnly && (
+                        <DropdownMenuItem variant="destructive" onSelect={() => onDelete(spec)}>
+                          Delete chart
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                {!readOnly && (
+                  <span
+                    className="sht-chart-corner"
+                    aria-hidden="true"
+                    onPointerDown={(event) => press(event, "resize", spec, place, rect)}
+                  />
+                )}
+              </>
             )}
           </div>
         );

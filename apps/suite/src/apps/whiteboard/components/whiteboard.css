@@ -391,7 +391,7 @@
   border-radius: 2px;
 }
 .wb-peer-arrow {
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
+  filter: drop-shadow(0 1px 1px var(--overlay));
 }
 .wb-peer-name {
   position: absolute;
@@ -406,7 +406,7 @@
   border-radius: 5px;
   background: color-mix(in oklch, var(--wb-peer-colour) 75%, black);
   border: 1px solid white;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  box-shadow: var(--shadow-1);
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;

@@ -40,6 +40,74 @@ const insert = (page: Page) =>
     .getByRole("button", { name: "Insert", exact: true })
     .click();
 
+test("charts from a newer reader keep their settings through a cell edit, reload and restore", async ({
+  page,
+}, info) => {
+  await page.goto("/sheets/new");
+  await waitForEngine(page);
+  const charts = await page.evaluate(() => {
+    const engine = window.__sheetsEngine;
+    if (!engine?.setCharts) throw new Error("Expected an editable workbook");
+    const chart = {
+      id: "future",
+      title: "Travel costs",
+      sheetId: engine.activeSheet().id,
+      type: "radar",
+      range: "A1:B3",
+      series: "columns",
+      legend: true,
+      place: { row: 3, column: 0, dx: 6, dy: 4, width: 260, height: 125 },
+    };
+    const charts = {
+      version: 1,
+      entries: [
+        chart,
+        {
+          ...chart,
+          id: "options",
+          title: "Forecast",
+          type: "line",
+          trend: { kind: "curve" },
+          place: { ...chart.place, row: 11 },
+        },
+      ],
+    };
+    engine.setCharts(charts);
+    return charts;
+  });
+  const chart = page.getByRole("group", { name: "Chart: Travel costs" });
+  await expect(chart).toContainText("This version of Sheets can’t draw this chart.");
+  await chooseFrom(page, "File", "Name current version");
+  const history = page.getByRole("dialog", { name: "Version history" });
+  await history.getByLabel("Version name", { exact: true }).fill("Before edit");
+  await history.getByRole("button", { name: "Save name", exact: true }).click();
+  await expect(history).toBeHidden();
+  await select(page, "C1");
+  await page.keyboard.type("Trip");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
+  await page.reload();
+  await waitForEngine(page);
+  expect(await page.evaluate(() => window.__sheetsEngine?.exportCsv())).toContain("Trip");
+  expect(await page.evaluate(() => window.__sheetsEngine?.snapshot().charts)).toEqual(charts);
+  await expect(chart).toBeVisible();
+  await reviewSurface(page, info, "chart-unavailable-sheet");
+  await chooseFrom(page, "View", "Show charts");
+  const panel = page.getByRole("region", { name: "Workbook charts" });
+  await expect(panel.getByText("This version of Sheets can’t draw this chart.")).toHaveCount(2);
+  await accessible(page, info, "chart-unavailable-list");
+  await page.getByRole("button", { name: "Close charts", exact: true }).click();
+  await chooseFrom(page, "File", "Version history");
+  await history.getByRole("button", { name: /^Before edit/ }).click();
+  await history.getByRole("button", { name: "Restore this version", exact: true }).click();
+  await history.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(history).toBeHidden();
+  await waitForEngine(page);
+  await expect.poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv().trim())).toBe("");
+  expect(await page.evaluate(() => window.__sheetsEngine?.snapshot().charts)).toEqual(charts);
+  await expect(chart).toBeVisible();
+});
+
 test("stacked areas are drawn, and are still there after a reload", async ({ page }, info) => {
   await draft(page);
   await page.getByLabel("Chart type", { exact: true }).selectOption("Area");
@@ -54,6 +122,23 @@ test("stacked areas are drawn, and are still there after a reload", async ({ pag
   await waitForEngine(page);
   await expect(drawing.locator("path[fill-opacity]")).toHaveCount(2);
   await reviewSurface(page, info, "area-chart");
+});
+
+test("a combined chart asks for two numeric series before insertion", async ({ page }, info) => {
+  await draft(page);
+  const range = page.getByLabel("Data range (A1)", { exact: true });
+  await range.fill("A1:B4");
+  await page.getByLabel("Chart type", { exact: true }).selectOption("Column and line");
+  const panel = page.getByRole("region", { name: "Charts", exact: true });
+  const save = panel.getByRole("button", { name: "Insert", exact: true });
+  await expect(save).toBeDisabled();
+  await expect(range).toHaveAccessibleDescription(/Choose at least two columns with numbers/);
+  await expect(panel.locator(".sht-chart-sketch")).toHaveCount(0);
+  await accessible(page, info, "combined-range");
+  await range.fill("A1:C4");
+  await expect(save).toBeEnabled();
+  await insert(page);
+  await expect(page.getByRole("img", { name: /Food is a line/ })).toBeVisible();
 });
 
 test("columns with a line say which series is the line, and go to Excel", async ({

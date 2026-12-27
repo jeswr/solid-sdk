@@ -275,6 +275,12 @@ export interface DriveClient {
       recursive?: boolean;
       ifMatch?: string;
       readonly verifyHeaders?: ResourceAssertion["verifyHeaders"];
+      /** A caller with an earlier inventory can restrict this exact traversal.
+       * Only receipts for our own child removals may advance the parent. */
+      readonly tree?: {
+        check(url: string, etag: string | undefined): void;
+        interrupted(etag: string): Promise<void>;
+      };
       commit?: CommitChecks &
         Pick<CommitEffects, "disarm"> & {
           /** Pre-hydrated survivor identities checked immediately before DELETE. */
@@ -3133,6 +3139,7 @@ export function createSolidDriveClient(options: {
         };
         if (source.etag !== validator(url, capturedEtag))
           throw new DriveError("conflict", 412, url);
+        if (opts.tree) for (const node of snapshots(source)) opts.tree.check(node.url, node.etag);
         try {
           await sourceOperation(
             sourceUrls(source),
@@ -3156,7 +3163,10 @@ export function createSolidDriveClient(options: {
             held,
           );
         } catch (error) {
-          if (deleted.length)
+          if (deleted.length) {
+            const remaining = versions.current(url, source.etag);
+            if (opts.tree && remaining && remaining !== source.etag)
+              await opts.tree.interrupted(remaining);
             throw new DrivePartialFailureError(
               url,
               deleted,
@@ -3164,6 +3174,7 @@ export function createSolidDriveClient(options: {
               [],
               error,
             );
+          }
           throw error;
         }
       } else {

@@ -64,7 +64,7 @@ afterEach(() => {
 const repository = () => ({
   read: vi.fn(async () => board),
   version: vi.fn(async () => board.etag),
-  save: vi.fn(async (before: Board, scene: Board["scene"]) => ({ ...before, scene, etag: '"2"' })),
+  save: vi.fn<BoardAccess["save"]>(async (before, scene) => ({ ...before, scene, etag: '"2"' })),
 });
 function editor(access: BoardAccess, account: PodSession | undefined = session) {
   return (

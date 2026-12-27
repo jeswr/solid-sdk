@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -64,6 +65,7 @@ import { foreignHrefFor, hrefFor } from "../lib/files/urls";
 import type { FolderColour } from "../lib/model/prefs";
 import {
   type BatchResult,
+  BoardFilesKeptError,
   childUrl,
   copyItem,
   createFolder,
@@ -478,6 +480,7 @@ function failureMessage(error: unknown, fallback: string): string {
   if (
     error instanceof DriveOperationInProgressError ||
     error instanceof DriveAccessError ||
+    error instanceof BoardFilesKeptError ||
     error instanceof TrashMovingError ||
     error instanceof TrashRestorePartialError ||
     error instanceof TrashTraversalChangedError

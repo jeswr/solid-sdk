@@ -62,7 +62,11 @@ const repo = vi.hoisted(() => ({
   remove: vi.fn(),
   closeTrashed: vi.fn(),
   goesToTrash: (): boolean => false,
-  versions: { folderOf: () => null, saved: vi.fn() },
+  versions: {
+    folderOf: () => null,
+    saved: vi.fn(),
+    capture: vi.fn(async (): Promise<string[]> => []),
+  },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" } as { state: string; reason?: string },
@@ -70,7 +74,12 @@ const repo = vi.hoisted(() => ({
 // A deleted board's files go at once here: the wait for Undo has its own test in a browser.
 vi.mock("../src/apps/whiteboard/lib/undo-time", () => ({ UNDO_MS: 0 }));
 const notices = vi.hoisted(() =>
-  Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() }),
+  Object.assign(
+    vi.fn().mockImplementation((_message, options) => {
+      if (options?.onAutoClose) setTimeout(options.onAutoClose, options.duration);
+    }),
+    { error: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() },
+  ),
 );
 vi.mock("@jeswr/suite-ui", () =>
   Object.fromEntries([
@@ -223,7 +232,7 @@ async function mount({
 }: {
   local?: ReturnType<typeof storage>;
   loaded?: Board;
-  expected?: Board;
+  expected?: Board | null;
 } = {}) {
   vi.stubGlobal("localStorage", local);
   repo.list.mockResolvedValue([loaded]);
@@ -239,7 +248,7 @@ async function mount({
     tree = render();
     const { boards, ready } = find(tree, BoardList).props;
     expect(ready).toBe(true);
-    expect(boards).toEqual([expected]);
+    expect(boards).toEqual(expected ? [expected] : []);
   });
   return { driver, render };
 }
@@ -500,6 +509,52 @@ it("brings a deleted board back as it was, and makes a copy once its files have 
   await vi.waitFor(() => expect(repo.create).toHaveBeenCalled());
 });
 
+it("another page waits for an open Undo notification before resuming a deletion", async () => {
+  const local = storage();
+  const { render } = await mount({ local });
+  const goes = vi.spyOn(repo, "goesToTrash").mockReturnValue(true);
+  vi.useFakeTimers();
+  try {
+    notices.mockImplementationOnce(() => "still open");
+    listOf(render()).onDelete(board);
+    const [, options] = notices.mock.lastCall as [string, { action: { onClick: () => void } }];
+    repo.read.mockResolvedValueOnce(board);
+    const again = await mount({ local, expected: null });
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(repo.remove).not.toHaveBeenCalled();
+    options.action.onClick();
+    await vi.waitFor(() => expect(listOf(again.render()).boards).toEqual([board]));
+    expect(listOf(render()).boards).toEqual([board]);
+    expect(new Deletions(local, pod.webId, pod.storageUrl).list()).toEqual([]);
+  } finally {
+    goes.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("each dismissal commits only its own board deletion, once", async () => {
+  const { render } = await mount();
+  const remove = () => {
+    notices.mockImplementationOnce(() => "open");
+    listOf(render()).onDelete(board);
+    return notices.mock.lastCall?.[1] as {
+      action: { onClick: () => void };
+      onDismiss: () => void;
+      onAutoClose: () => void;
+    };
+  };
+  const first = remove();
+  first.action.onClick();
+  const second = remove();
+  first.onDismiss();
+  first.onAutoClose();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(repo.remove).not.toHaveBeenCalled();
+  second.onDismiss();
+  second.onAutoClose();
+  await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+});
+
 it("says that a board went to Trash, and where to find it once Undo has passed", async () => {
   const { render } = await mount();
   const goes = vi.spyOn(repo, "goesToTrash").mockReturnValue(true);
@@ -636,7 +691,13 @@ describe("a deletion that an earlier page announced", () => {
     repo.closeTrashed.mockImplementationOnce(async (_id: string, warn: StillOpen) => warn(retry));
     listing.resolve([]);
     await vi.waitFor(() => expect(notices.error).toHaveBeenCalledOnce());
-    expect(repo.closeTrashed).toHaveBeenCalledWith(id, expect.any(Function), undefined, etag);
+    expect(repo.closeTrashed).toHaveBeenCalledWith(
+      id,
+      expect.any(Function),
+      undefined,
+      etag,
+      undefined,
+    );
     expect(JSON.parse(local.getItem(Deleting) as string)).toMatchObject([
       { id, closing: true, drawingVersion: etag },
     ]);
@@ -718,6 +779,7 @@ it("keeps a writer registered when Strict Mode re-registers it before the first 
       { ...board, etag: '"writer"' },
       expect.any(Function),
       expect.any(Function),
+      [],
     ),
   );
   expect(finish).toHaveBeenCalledOnce();
@@ -785,6 +847,7 @@ it("removes a retired writer without removing a newer registration for the same 
       { ...board, etag: '"fresh"' },
       expect.any(Function),
       expect.any(Function),
+      [],
     ),
   );
   expect(staleFinish).not.toHaveBeenCalled();
@@ -849,6 +912,7 @@ it("memoises thumbnail SVGs across unrelated list rerenders and regenerates edit
     onNew() {},
     onOpen() {},
     onCreate() {},
+    onExport() {},
     onRename() {},
     onDelete() {},
   };
@@ -958,6 +1022,26 @@ describe("finishing a move to Trash", () => {
       repo.rename.mockReset();
     };
   }
+  it("records the files present when Delete is chosen and uses only those after reload", async () => {
+    const local = storage();
+    const { render } = await mount({ local });
+    const parts = [JSON.stringify([`${board.id}.comments/one.json`, '"abc"'])];
+    repo.versions.capture.mockResolvedValueOnce(parts);
+    const resumed = storage();
+    repo.remove.mockImplementationOnce(async () => {
+      const [marker] = JSON.parse(local.getItem(key) as string);
+      resumed.setItem(key, JSON.stringify([{ ...marker, at: 0 }]));
+    });
+    listOf(render()).onDelete(board);
+    expect(repo.versions.capture).toHaveBeenCalledWith(board);
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledOnce());
+    expect(repo.remove.mock.lastCall?.[3]).toEqual(parts);
+    expect(JSON.parse(resumed.getItem(key) as string)[0].parts).toEqual(parts);
+    await mount({ local: resumed, expected: null });
+    await vi.waitFor(() => expect(repo.remove).toHaveBeenCalledTimes(2));
+    expect(repo.versions.capture).toHaveBeenCalledOnce();
+    expect(repo.remove.mock.lastCall?.[3]).toEqual(parts);
+  });
   it("never replays a move after a restore of identical bytes in another tab", async () => {
     const restore = withTrash();
     try {
@@ -1028,6 +1112,7 @@ describe("finishing a move to Trash", () => {
           received,
           expect.any(Function),
           expect.any(Function),
+          [],
         ),
       );
       expect(listOf(again()).boards).toEqual([]);
@@ -1047,7 +1132,12 @@ describe("finishing a move to Trash", () => {
       repo.save.mockResolvedValueOnce(saved);
       listOf(render()).onDelete(drawn);
       await vi.waitFor(() =>
-        expect(repo.remove).toHaveBeenCalledWith(saved, expect.any(Function), expect.any(Function)),
+        expect(repo.remove).toHaveBeenCalledWith(
+          saved,
+          expect.any(Function),
+          expect.any(Function),
+          [],
+        ),
       );
       expect(repo.save).toHaveBeenCalledOnce();
       expect(readDrafts(local, pod.webId, pod.storageUrl)).toEqual([]);

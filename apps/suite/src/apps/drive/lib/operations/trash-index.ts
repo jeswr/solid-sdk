@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -43,8 +44,8 @@ export interface TrashEntry {
   readonly name: string;
   readonly contentType?: string;
   readonly size?: number;
-  /** Recovery copy from an interrupted transfer; restore merges missing files. */
-  readonly status?: "partial";
+  /** Partial transfers can be restored. Permanent deletions can only be finished. */
+  readonly status?: "partial" | "deleting";
   /** Remaining recovery resource URLs, derived from the current recovery tree. */
   readonly remaining?: readonly string[];
   /** The other half of a document that was put in Trash as a file and a folder. */
@@ -85,7 +86,7 @@ export class TrashRecord extends TermWrapper {
   set leaseUntil(value: Date | undefined) {
     OptionalAs.object(this, `${DCT}valid`, value, LiteralFrom.dateTime);
   }
-  /** Source URL/ETag tuples captured before the pending intent is persisted. */
+  /** URL/ETag pairs for the source files and the resulting recovery copies. */
   get sourceVersions(): Set<string> {
     return SetFrom.subjectPredicate(this, `${DCT}identifier`, LiteralAs.string, LiteralFrom.string);
   }
@@ -169,6 +170,7 @@ export function trashEntries(index: TrashIndex): TrashEntry[] {
       const by = record.trashedBy;
       const format = record.format;
       const size = record.size;
+      const status = record.status;
       const path = original.replace(/\/$/, "");
       out.push({
         url: record.value,
@@ -178,7 +180,7 @@ export function trashEntries(index: TrashIndex): TrashEntry[] {
         ...(by ? { trashedBy: by } : {}),
         ...(format ? { contentType: format } : {}),
         ...(size !== undefined ? { size } : {}),
-        ...(record.status === "partial" ? { status: "partial" as const } : {}),
+        ...(status === "partial" || status === "deleting" ? { status } : {}),
         ...(record.pairedWith ? { pairedWith: record.pairedWith } : {}),
       });
     } catch {

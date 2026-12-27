@@ -118,6 +118,48 @@ it("keeps the text of fields, phonetic guides and simple equations", async () =>
   expect(notes).toEqual(["-Equations 1"]);
 });
 
+it("keeps bookmark text separate from numbered cross-references to notes", async () => {
+  const raised = '<w:vertAlign w:val="superscript"/>';
+  const { html, json, notes } = await read(
+    word(
+      p(
+        '<w:bookmarkStart w:id="0" w:name="power"/>' +
+          run("2", raised) +
+          '<w:bookmarkEnd w:id="0"/>' +
+          '<w:bookmarkStart w:id="1" w:name="note"/><w:r><w:footnoteReference w:id="9"/></w:r><w:bookmarkEnd w:id="1"/>' +
+          `<w:hyperlink w:anchor="note">${run("Read more")}</w:hyperlink>` +
+          `<w:hyperlink w:anchor="power">${run("3", raised)}</w:hyperlink>`,
+      ),
+      {
+        relationships: [["f", "footnotes", "footnotes.xml"]],
+        files: {
+          "word/footnotes.xml": `<w:footnotes ${NAMESPACES}><w:footnote w:id="9">${p(run("Evidence"))}</w:footnote></w:footnotes>`,
+        },
+      },
+    ),
+  );
+  expect(jsonFootnotes(json)).toHaveLength(1);
+  expect(html).toContain("Read more<sup>3</sup>");
+  expect(notes).toEqual(["-Links to places in the document 2"]);
+});
+
+it("uses the referenced note once even when Word repeats its native marker", async () => {
+  const sign = '<w:r><w:footnoteReference w:id="9"/></w:r>';
+  const { html, json } = await read(
+    word(p(run("One") + sign + run(" two") + sign), {
+      relationships: [["f", "footnotes", "footnotes.xml"]],
+      files: {
+        "word/footnotes.xml": `<w:footnotes ${NAMESPACES}><w:footnote w:id="9">${p(run("Evidence"))}</w:footnote></w:footnotes>`,
+      },
+    }),
+  );
+  const ids = jsonFootnotes(json);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
+  expect(html.match(/Evidence/g)).toHaveLength(1);
+  expect(json.content).toHaveLength(1);
+});
+
 it("keeps footnotes and endnotes editable and numbered at the end", async () => {
   const note = (kind: string, text: string) =>
     `<w:${kind}s ${NAMESPACES}><w:${kind} w:id="2">${p(`<w:r><w:${kind}Ref/></w:r>${text}`)}</w:${kind}></w:${kind}s>`;

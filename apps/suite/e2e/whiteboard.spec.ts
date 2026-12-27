@@ -13,8 +13,14 @@ import {
   rectangle,
   text,
 } from "@jeswr/excalidraw-scene";
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  serializeTrashIndex,
+  trashEntries,
+  trashIndexFrom,
+} from "../src/apps/drive/lib/operations/trash-index";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
 import { editSavedPod, savedPod, savedText } from "./demo-storage";
@@ -146,6 +152,31 @@ test("Delete and Undo keep keyboard focus in the board list", async ({ page }) =
   await expect(garden).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(canvasOf(page)).toBeVisible();
+});
+
+test("downloads and copies include a label saved after the list opened", async ({ page }) => {
+  await boardWithBox(page, "Footpath");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const list = await page.context().newPage();
+  await list.goto("/whiteboard");
+  const menu = list.getByRole("button", { name: "Actions for Footpath", exact: true });
+  await expect(menu).toBeVisible();
+
+  await canvasOf(page).press("Enter");
+  await page.getByLabel("Label", { exact: true }).fill("Meeting point");
+  await page.keyboard.press("Escape");
+  await expect(shape(page, /rectangle “Meeting point”/)).toHaveCount(1);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+
+  await menu.click();
+  await list.getByRole("menuitem", { name: "Download", exact: true }).press("ArrowRight");
+  const saved = list.waitForEvent("download");
+  await list.getByRole("menuitem", { name: "Excalidraw file" }).click();
+  expect(await readFile(await (await saved).path(), "utf8")).toContain("Meeting point");
+  await boardAction(list, "Footpath", "Make a copy");
+  await list.getByRole("button", { name: "Open Copy of Footpath", exact: true }).click();
+  await expect(shape(list, /rectangle “Meeting point”/)).toHaveCount(1);
+  await list.close();
 });
 
 test("a board's menu shares it, copies its link and downloads it", async ({ page }) => {
@@ -1112,6 +1143,38 @@ test("the map shows the whole board and goes where it is pressed", async ({ page
   await expect(map).toBeVisible();
 });
 
+test("Undo keeps the same board while the pointer rests on the notification", async ({
+  page,
+}, info) => {
+  await page.clock.install();
+  await boardWithBox(page, "Crossing");
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const address = page.url();
+  await page.goto("/whiteboard");
+  await boardAction(page, "Crossing", "Delete");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await undo.hover();
+  // Another page sees the pending deletion. It must respect the open notification too.
+  const other = await page.context().newPage();
+  await other.goto("/whiteboard");
+  await expect(other.getByRole("article").first()).toBeVisible();
+  const restored = other.getByRole("article", { name: "Crossing", exact: true });
+  await expect(restored).toHaveCount(0);
+  await page.bringToFront();
+  await undo.hover();
+  await page.clock.fastForward(9000);
+  await expect(undo).toBeVisible();
+  await page.screenshot({ path: info.outputPath("undo.png") });
+  await undo.click();
+  const card = page.getByRole("button", { name: "Open Crossing", exact: true });
+  await expect(card).toBeFocused();
+  await expect(restored).toBeVisible();
+  await other.close();
+  await card.click();
+  await expect(page).toHaveURL(address);
+  await expect(shape(page, /rectangle at/)).toHaveCount(1);
+});
+
 test("a deleted board comes back as the same board, and goes to Trash if it is not asked for", async ({
   page,
 }) => {
@@ -1191,6 +1254,111 @@ test("deleting a board for ever removes its drawing and retires the Trash link",
   await page.goto(address);
   await expect(page.getByRole("heading", { name: "This board isn't here" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Trash" })).toHaveCount(0);
+});
+
+async function trashedBoard(page: Page, name: string) {
+  await boardWithBox(page, name);
+  await expect(page.locator(".wb-save")).toHaveText("Saved");
+  const descriptor = new URL(page.url()).searchParams.get("board") as string;
+  await page.goto("/whiteboard");
+  await boardAction(page, name, "Delete");
+  await expect(page.getByText(`“${name}” moved to Trash`)).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor), { timeout: 20_000 }).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(localStorage).some((key) => key.startsWith("whiteboard.deleting")),
+      ),
+    )
+    .toBe(false);
+  return {
+    pod: await savedPod(page),
+    descriptor,
+    drawing: descriptor.replace(/\.ttl$/, ".excalidraw"),
+  };
+}
+
+test("Trash names a later file and keeps the board available to restore", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Sketchbook");
+  const note = descriptor.replace(/\.ttl$/, ".versions/notes.txt");
+  const words = "Keep these notes";
+  expect((await pod.fetch(note, { method: "PUT", body: words })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  await page.getByRole("button", { name: "Delete for ever: Sketchbook" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
+  await expect(
+    page.getByText("Couldn't confirm “notes.txt”. The board stays in Trash."),
+  ).toBeVisible();
+  const restore = page.getByRole("button", { name: "Restore: Sketchbook" });
+  await expect(restore).toBeVisible();
+  await page.screenshot({ path: info.outputPath("kept.png") });
+  expect(await savedText(page, drawing)).not.toBeNull();
+  await restore.click();
+  await expect(page.getByText("Restored Sketchbook", { exact: true })).toBeVisible();
+  await expect.poll(() => savedText(page, descriptor)).not.toBeNull();
+  expect(await savedText(page, note)).toBe(words);
+});
+
+test("Trash keeps a replacement drawing separate when restoring a board", async ({
+  page,
+}, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Floor plan");
+  const body = JSON.stringify(emptyScene());
+  const put = await pod.fetch(drawing, {
+    method: "PUT",
+    body,
+    headers: { "content-type": "application/json" },
+  });
+  expect(put.ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  const restore = page.getByRole("button", { name: "Restore: Floor plan" });
+  await restore.click();
+  await expect(
+    page.getByText(/Couldn't confirm “.+\.excalidraw”. The board stays in Trash\./),
+  ).toBeVisible();
+  await expect(restore).toBeVisible();
+  await page.screenshot({ path: info.outputPath("drawing.png") });
+  expect(await savedText(page, drawing)).toBe(body);
+  expect(await savedText(page, descriptor)).toBeNull();
+});
+
+test("an interrupted permanent deletion can be finished from Trash", async ({ page }, info) => {
+  const { pod, descriptor, drawing } = await trashedBoard(page, "Checklist");
+  // Resume at the point where the drawing is gone and the row still owns the deletion.
+  const url = `${DEMO_ROOT}drive/.trash/index.ttl`;
+  const index = trashIndexFrom(
+    await parseRdf(await (await pod.fetch(url)).text(), "text/turtle", { baseIRI: url }),
+  );
+  const entry = trashEntries(index).find((item) => item.original === descriptor);
+  if (!entry) throw new Error("Expected the board in Trash");
+  index.record(entry.url).status = "deleting";
+  expect(
+    (
+      await pod.fetch(url, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: await serializeTrashIndex(index),
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await pod.fetch(drawing, { method: "DELETE" })).ok).toBe(true);
+  await editSavedPod(page, () => pod.snapshot());
+  await page.goto("/drive/trash");
+  const note = page.getByRole("note").filter({ hasText: "Deletion incomplete" });
+  await expect(note).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore: Checklist" })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Select Checklist" }).check();
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("deleting.png") });
+  await page.getByRole("button", { name: "Delete for ever: Checklist" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete for ever" }).click();
+  await expect(note).toHaveCount(0);
+  await expect.poll(() => savedText(page, entry.url)).toBeNull();
 });
 
 test("a sticker goes with the note it is on, and is deleted and restored with it", async ({

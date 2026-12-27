@@ -315,6 +315,7 @@ it("lists only the boards the header's search asks for, and offers to clear it",
       onNew={() => {}}
       onOpen={() => {}}
       onCreate={() => {}}
+      onExport={() => {}}
       onRename={() => {}}
       onDelete={() => {}}
     />

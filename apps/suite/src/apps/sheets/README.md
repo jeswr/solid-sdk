@@ -56,8 +56,10 @@ somebody moves or sizes it: opening a workbook never writes. Charts scroll under
 columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
 export as a PNG. The chart menu offers “Copy as picture” and “Download as picture” to viewers
 and editors alike. Both draw the same title, plot and wrapped legend in the current theme.
-Browsers that block clipboard access can still download the file. Deleting
-a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
+Browsers that block clipboard access can still download the file. While the Undo notice for
+a deleted chart is open, temporary cell anchors follow its source and position through
+deletions and their reversal. Fresh rows at the same address do not revive a deleted source.
+Ctrl+Z on a chart takes back its last move or resize here, and is separate
 from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
 the selected cells, where it extends the selection.
 
@@ -236,8 +238,11 @@ When Write is withdrawn while editing, the grid locks and the unsaved edits stay
 "Keep my changes as a copy", which writes a new workbook in the person's own storage, and a
 download. The same is offered when the workbook is opened again later and this device still holds
 edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
-they are shown in the view-only grid, and this device drops them once they are in a copy. Only
-cells are held between visits. A workbook the account can no longer read at all shows an error,
+they are shown in the view-only grid, and this device drops them once they are in a copy.
+If an offline import added cells on a sheet missing from both the saved layout and the
+owner's log, it opens as “Recovered sheet 1”. The cell log lacks the original tab name.
+The saved copy must include the sheets and their cells before the local edits can be cleared.
+A workbook the account can no longer read at all shows an error,
 and its edits stay on the device until it can.
 
 Opening someone else's workbook does not change its file. One made before workbooks had an instance
@@ -472,7 +477,9 @@ suite shell's undo tray never takes Ctrl/Cmd+Z from it (sst-vl7p); portalled dia
 are outside that scope.
 
 A log retires when `workbook.json` names another instance or is gone. Appends reuse a
-positive currency check for two seconds, then the check repeats, also at teardown. Deletion
+positive currency check for two seconds. Before confirming an upload on this device,
+Sheets checks the workbook again. A failed check leaves the edits unconfirmed.
+Outstanding appends are also checked at teardown. Deletion
 removes `workbook.json` first, so other tabs retire from its first request. A tab whose
 appends raced a deletion (the server recreates the containers around a PUT) deletes those
 appends and then any empty log, `collab/` and workbook containers; a container that still
@@ -537,8 +544,11 @@ and gridlines, and pointing at a part shows its value. Date cells are labels, ex
 chart. Results that a formula writes beside its own cell are plotted too. Text edges are detected as headers;
 blank/non-numeric cells are gaps, and numeric text is accepted. Pie uses positive values
 from the first series; scatter pairs the first numeric series with each remaining series.
-A column with no numbers in it is left out of the series and the legend, a chart of cells with no
-numbers is refused with the reason, and axis names are shortened or skipped until they fit.
+The editor asks for two or more numeric series for a column and line chart. It checks the
+current cells again on save. If a saved chart has only one numeric series, that series still
+appears as columns. A column with no numbers in it is left out of the series and the legend,
+a chart of cells with no numbers is refused with the reason, and axis names are shortened or
+skipped until they fit.
 Series colours use the shared `--chart-1` through `--chart-5` theme tokens. Each SVG has
 an accessible title and a series summary. Charts update after cell edits and formula
 results, and the editor uses native labelled keyboard controls.
@@ -550,9 +560,11 @@ from undo history, after write access is lost.
 entries: [...] }`. Zod validates the collection and each entry on save/load; invalid entries
 (including unknown versions, duplicate IDs, and missing/out-of-bounds sources) are ignored
 and reported as content-free console warnings. Legacy snapshots need no migration.
-Saving known charts retains extra fields and unrecognised chart kinds in the same
-collection. A newer collection version is preserved as a whole. Its charts cannot be
-edited here. The editor checks for changes made elsewhere before it accepts a draft.
+Saving retains unfamiliar chart kinds and settings, including nested positioning details.
+The grid and chart list show the title and explain when this version cannot draw a chart.
+Printing and Excel export leave those charts out. Their original data stays in the workbook
+and its version history. A newer collection version is preserved as a whole. The editor
+checks for changes made elsewhere before it accepts a draft.
 Row/column mutations shift chart sources during forward edits, undo and redo, including charts
 created after a command. Deletions record the current source and its revision before each replay,
 including redo. Undo restores that range, and the chart's place if nobody has moved it since, only while the revision is unchanged; manual sheet or
@@ -667,7 +679,9 @@ file name under your Forms folder is the only link stored on the sheet. A sheet 
 supply a host or a path. Opening a spreadsheet alone never requests answers.
 
 The preview reads all pages, checks for a changing list and reports unreadable answers
-and unavailable marks. Review answers in Forms opens the source in a new browser tab
+and unavailable marks. A retry counts once across pages when its submission identifier,
+sender and answers match. The newest copy supplies the time. The comparison keys stay
+out of the spreadsheet. Review answers in Forms opens the source in a new browser tab
 before you decide whether to add them. Anyone with access to the
 spreadsheet can read the resulting cells. Text, including leading zeroes and formula-like
 answers, stays text. Times are UTC, senders are unverified and files are names only.

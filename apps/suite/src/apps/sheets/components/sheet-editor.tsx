@@ -398,7 +398,7 @@ function Grid({
       });
       engine = await mount(host.current, {
         collaboration,
-        snapshot: latestSnapshot.current.snapshot,
+        snapshot: collaboration?.recoveredSnapshot ?? latestSnapshot.current.snapshot,
         workbookRevision: latestSnapshot.current.revision,
         dark: dark.current,
         compact: matchMedia("(max-width: 639px)").matches,
@@ -901,11 +901,17 @@ export function SheetEditor({ container }: { container: string }) {
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =
         leaving && state.shared && state.readOnly
-          ? service.dropUnsent?.(container, copying).catch(() => {})
+          ? service.dropUnsent?.(container, copying).catch(() => false)
           : undefined;
       const copy = await copying;
-      await release;
+      const cleared = await release;
       if (engine.current !== current) return;
+      if (cleared === false) {
+        toast.info(
+          "Copy saved. Some edits could not be confirmed in the copy and are still on this device.",
+        );
+        return;
+      }
       if (finish && !finish()) {
         toast.success("Copy saved. Further changes are still here.");
         return;

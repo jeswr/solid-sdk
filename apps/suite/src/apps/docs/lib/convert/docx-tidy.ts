@@ -76,6 +76,33 @@ function tableWidths(table: HTMLTableElement) {
   });
 }
 
+/** Mammoth puts a bookmark just before the first reference and links the
+ * saved number of a cross-reference to it. Point those links at the same
+ * note before looking for the reciprocal links. Keep ordinary links as text. */
+function wordNotes(content: DocumentFragment) {
+  const targets = new Map<string, string>();
+  for (const bookmark of content.querySelectorAll("a[id]:empty:not([href])")) {
+    const sign = bookmark.nextElementSibling;
+    if (sign?.tagName !== "SUP" || sign !== bookmark.nextSibling) continue;
+    const ref = sign.querySelector('a[id^="footnote-ref-"], a[id^="endnote-ref-"]');
+    const target = ref?.getAttribute("href");
+    if (target) targets.set(`#${bookmark.id}`, target);
+  }
+  for (const link of content.querySelectorAll('a[href^="#"]')) {
+    const target = targets.get(link.getAttribute("href") as string);
+    if (target && link.querySelector("sup")) link.setAttribute("href", target);
+  }
+
+  // A repeated native reference makes Mammoth emit the same list item
+  // twice. Only fold exact copies with the same note identifier.
+  const items = new Map<string, Element>();
+  for (const item of content.querySelectorAll('li[id^="footnote-"], li[id^="endnote-"]')) {
+    if (items.get(item.id)?.isEqualNode(item)) item.remove();
+    else items.set(item.id, item);
+  }
+  return takeFootnotes(content);
+}
+
 /** Turn mammoth's own HTML into what the editor keeps, before anything is sanitised away. */
 export function tidyDocx(
   html: string,
@@ -86,7 +113,7 @@ export function tidyDocx(
   const template = document.createElement("template");
   template.innerHTML = html;
   const { content } = template;
-  if (notes) for (const [id, note] of takeFootnotes(content)) notes.set(id, note);
+  if (notes) for (const [id, note] of wordNotes(content)) notes.set(id, note);
   pageBreaks(content);
   for (const paragraph of content.querySelectorAll("p")) {
     if (paragraph.textContent !== CONTENTS_MARK) continue;

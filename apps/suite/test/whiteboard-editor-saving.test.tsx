@@ -7,6 +7,7 @@ import {
   imageReference,
   rectangle,
   serializeScene,
+  text,
 } from "@jeswr/excalidraw-scene";
 import { serializeScene as describeScene } from "@jeswr/solid-drawing";
 import { StorageError } from "@jeswr/storage-client";
@@ -14,6 +15,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import "./drive-ui-dom";
 // After the page above: menus and dialogs look for one as they load.
 import { Toaster } from "@jeswr/suite-ui";
+import * as boardFiles from "../src/apps/whiteboard/components/board-file";
 import { BoardEditor } from "../src/apps/whiteboard/components/editor";
 import { useReplyCopies } from "../src/apps/whiteboard/components/reply-copies";
 import { SharedBoardView } from "../src/apps/whiteboard/components/shared-board";
@@ -41,7 +43,7 @@ const pod = vi.hoisted(() => ({
   rename: vi.fn(),
   remove: vi.fn(),
   goesToTrash: (): boolean => false,
-  versions: { folderOf: () => null, saved: vi.fn() },
+  versions: { folderOf: () => null, saved: vi.fn(), capture: async () => [] },
   unreadable: [],
   truncated: false,
   registration: { state: "registered" },
@@ -696,6 +698,80 @@ it("offers the suite's actions on a board's menu, in the suite's order", async (
   expect(liveServices).toHaveBeenCalledWith(session, expect.any(Object), plan.blob);
 });
 
+async function listedPlan() {
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValueOnce([plan]);
+  pod.create
+    .mockReset()
+    .mockImplementation(async (title: string, scene: Board["scene"]) => stored(title, scene));
+  pod.read.mockReset();
+  const download = vi.spyOn(boardFiles, "saveBoardFile").mockResolvedValue();
+  onTestFinished(() => {
+    download.mockRestore();
+    pod.create.mockReset();
+    pod.read.mockReset();
+  });
+  const { unmount } = render(<WhiteboardApp />);
+  await act(async () => {});
+  const choose = async (name: "Make a copy" | "Excalidraw file") => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan" }), { key: "Enter" });
+    if (name === "Excalidraw file")
+      fireEvent.keyDown(screen.getByRole("menuitem", { name: "Download" }), { key: "ArrowRight" });
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name })));
+  };
+  return { plan, choose, download, unmount };
+}
+
+it("downloads the drawing and title saved since the board list opened", async () => {
+  const { plan, choose, download } = await listedPlan();
+  const scene = addElement(plan.scene, text(0, 0, "A late label"));
+  pod.read.mockResolvedValueOnce({ ...plan, title: "New title", scene });
+  await choose("Excalidraw file");
+  expect(download.mock.lastCall?.[0]).toMatchObject({ title: "New title", scene });
+  expect(pod.read).toHaveBeenCalledWith(plan.descriptor);
+});
+
+it("copies the drawing and title saved since the board list opened", async () => {
+  const { plan, choose } = await listedPlan();
+  const scene = addElement(plan.scene, text(0, 0, "A late label"));
+  pod.read.mockResolvedValueOnce({ ...plan, title: "New title", scene });
+  await choose("Make a copy");
+  expect(pod.create.mock.lastCall?.slice(0, 2)).toEqual(["Copy of New title", scene]);
+  expect(pod.read).toHaveBeenCalledWith(plan.descriptor);
+});
+
+it("asks to retry when the list cannot confirm the saved drawing", async () => {
+  const { choose, download } = await listedPlan();
+  pod.read.mockRejectedValue(new Error("offline"));
+  await choose("Excalidraw file");
+  await choose("Make a copy");
+  expect(download).not.toHaveBeenCalled();
+  expect(pod.create).not.toHaveBeenCalled();
+  expect(screen.getAllByText(/Couldn't load the latest board/).length).toBeGreaterThan(0);
+});
+
+it("limits a pending board copy to the session that requested it", async () => {
+  const { plan, choose, unmount } = await listedPlan();
+  const read = Promise.withResolvers<Board>();
+  pod.read.mockReturnValueOnce(read.promise);
+  await choose("Make a copy");
+  unmount();
+  await act(async () => read.resolve(plan));
+  expect(pod.create).not.toHaveBeenCalled();
+});
+
+it("identifies an unsaved drawing exported from this device and keeps its draft", async () => {
+  const scene = addElement(emptyScene(), text(0, 0, "Only on this device"));
+  activateDraftOwner(localStorage, session.webId);
+  const drafts = new BoardDrafts(localStorage, session.webId, session.storageUrl);
+  expect(drafts.write(stored("Plan", scene))).toBe(true);
+  const { choose, download } = await listedPlan();
+  await choose("Excalidraw file");
+  expect(download.mock.lastCall?.[0].scene).toEqual(scene);
+  expect(screen.getByText(/Using the unsaved drawing on this device/)).toBeTruthy();
+  expect(drafts.read()[0]?.scene).toEqual(scene);
+});
+
 it("starts a new board with C on the list, and leaves C to the open board", async () => {
   const plan = stored("Plan", emptyScene());
   pod.list.mockResolvedValue([plan]);
@@ -1034,6 +1110,32 @@ it("deletes at once, names the board and can undo", async () => {
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Undo" })));
   expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Plan" }));
+});
+
+it("keeps the original board available for Undo while its notification is hovered", async () => {
+  const plan = stored("Plan", emptyScene());
+  pod.list.mockResolvedValueOnce([plan]);
+  pod.remove.mockReset();
+  const trash = vi.spyOn(pod, "goesToTrash").mockReturnValue(true);
+  render(<WhiteboardApp />);
+  await act(async () => {});
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan" }), { key: "Enter" });
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(50)));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.mouseOver(undo);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(9000)));
+    expect(screen.getByRole("button", { name: "Undo" })).toBe(undo);
+    await act(async () => void fireEvent.click(undo));
+    expect(pod.remove).not.toHaveBeenCalled();
+    expect(screen.getByRole("article", { name: "Plan" })).toBeTruthy();
+    expect(screen.queryByText(/already in Trash/)).toBeNull();
+  } finally {
+    trash.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it("moves focus to the neighbouring board when a menu action removes its card", async () => {

@@ -484,6 +484,57 @@ it("starts from the whole table around one cell, with its name and a look at the
   await ui.unmount();
 });
 
+it.each([
+  "Insert",
+  "Apply",
+])("requires two numeric series for a combined chart on %s", async (save) => {
+  const data = withCharts(source(), save === "Insert" ? [] : [spec]);
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  await click(button(save === "Insert" ? "Insert chart" : "Edit chart"));
+  await fill("Chart type", "combo");
+  const range = field("Data range (A1)");
+  expect(button(save).disabled).toBe(true);
+  expect(
+    document.getElementById(range.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("Choose at least two columns with numbers.");
+  expect(document.querySelector(".sht-chart-sketch")).toBeNull();
+  await fill("Data range (A1)", "A1:C3");
+  expect(button(save).disabled).toBe(true);
+  await submit();
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  await fill("Series from", "rows");
+  await fill("Data range (A1)", "A1:B2");
+  expect(button(save).disabled).toBe(true);
+  expect(document.body.textContent).toContain("Choose at least two rows with numbers.");
+  await fill("Data range (A1)", "A1:B3");
+  expect(button(save).disabled).toBe(false);
+  expect(document.querySelector(".sht-chart-sketch circle")).not.toBeNull();
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toMatchObject([{ type: "combo", series: "rows" }]);
+  await ui.unmount();
+});
+
+it("rechecks both series against the current cells before saving a combined chart", async () => {
+  const f = fixture();
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  await fill("Chart type", "combo");
+  await fill("Series from", "rows");
+  expect(button("Insert").disabled).toBe(false);
+  const data = source();
+  const { data: sheet } = data.sheets as Record<string, Snapshot>;
+  if (!sheet) throw new Error("Expected sheet");
+  sheet.cellData = { 0: { 0: { v: "Month" } }, 1: { 1: { v: 32 } } };
+  f.engine.load(data);
+  await submit();
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("two rows with numbers");
+  await fill("Chart type", "column");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await ui.unmount();
+});
+
 it("offers stacking, trend lines and the combined kind where they apply", async () => {
   const f = fixture(withCharts(source(), [spec]));
   const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
@@ -551,6 +602,39 @@ it("says what is under the pointer", async () => {
   await ui.unmount();
 });
 
+it("identifies each chart that needs a newer reader beside the ones it can draw", async () => {
+  const data = {
+    ...source(),
+    charts: {
+      version: 1,
+      entries: [
+        spec,
+        { ...spec, id: "a", title: "By region", type: "radar" },
+        { ...spec, id: "b", title: "Forecast", type: "line", trend: { kind: "curve" } },
+        { ...spec, id: "c", title: "Totals", series: "pivot" },
+        { ...spec, id: "d", title: "Overview", palette: ["blue"] },
+        { ...spec, id: "e", title: "", place: { anchor: "below" } },
+      ],
+    },
+  };
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  for (const title of ["By region", "Forecast", "Totals", "Overview", "Untitled chart"]) {
+    const card = document.querySelector(`article[aria-label="${title}"]`);
+    expect(card?.textContent).toContain("This version of Sheets can’t draw this chart.");
+    expect(card?.querySelector("svg, button")).toBeNull();
+  }
+  expect(document.querySelector('article[aria-label="Revenue"] svg')).not.toBeNull();
+  await click(button("Edit chart"));
+  await fill("Chart title", "Income");
+  await submit();
+  expect(f.engine.snapshot().charts).toEqual({
+    version: 1,
+    entries: [{ ...spec, title: "Income" }, ...data.charts.entries.slice(1)],
+  });
+  await ui.unmount();
+});
+
 it("leaves a chart collection from a newer version untouched and explains it", async () => {
   const data = { ...source(), charts: { version: 2, content: [spec] } };
   const f = fixture(data);
@@ -572,6 +656,23 @@ it("checks the chart limit again before saving a draft", async () => {
   await submit();
   expect(f.engine.snapshot()).toEqual(full);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("100");
+  await ui.unmount();
+});
+
+it("preserves newer settings received during a chart edit on apply and delete", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "My draft");
+  const newer = { ...source(), charts: { version: 1, entries: [{ ...spec, axis: "log" }] } };
+  f.engine.load(newer);
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("can’t draw");
+  await click(button("Delete chart"));
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(f.engine.snapshot()).toEqual(newer);
+  expect(field("Chart title").value).toBe("My draft");
   await ui.unmount();
 });
 

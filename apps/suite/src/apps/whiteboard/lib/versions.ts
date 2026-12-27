@@ -7,6 +7,7 @@
  */
 import { newId, parseSceneStream, type Scene, serializeScene } from "@jeswr/excalidraw-scene";
 import { serializeTurtle } from "@jeswr/solid-docs";
+import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { buildVersion, type DocumentVersion, readVersion } from "@jeswr/solid-docs/versions";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
@@ -159,10 +160,43 @@ export class BoardVersions {
     }
     await this.keep(board, before, { creator, now: new Date(now) }).catch(() => {});
   }
+  /** Only identities, never instructions to follow a URL from a saved deletion. */
+  async capture(board: Pick<Board, "descriptor" | "blob">): Promise<string[]> {
+    const folder = this.folderOf(board);
+    if (!folder) return [];
+    const record = async (url: string) => {
+      const { etag } = await this.storage.head(url);
+      if (!etag || !/^"[^"]*"$/.test(etag)) throw new Error("Unknown board file version");
+      return JSON.stringify([url, etag]);
+    };
+    const capture = async (root: string) => {
+      const parent = await record(root);
+      const children: string[] = [];
+      for await (const { url, kind } of this.storage.listAll(root, { maxBytes: 4 * 1024 * 1024 })) {
+        if (kind !== "resource" || !isDirectChild(url, root)) continue;
+        const name = url.slice(root.length);
+        if (
+          root === folder
+            ? /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[\w-]+\.(?:ttl|excalidraw)$/.test(name)
+            : name.endsWith(".json")
+        )
+          children.push(url);
+      }
+      return [parent, ...(await mapConcurrent(children, record))];
+    };
+    // An absent or unreadable folder grants no permission, even on a later retry.
+    return (
+      await Promise.all(
+        [folder, remarksOf(board.descriptor)].map((root) => capture(root).catch(() => [])),
+      )
+    ).flat();
+  }
   /** Clears away what was kept beside a board that has been deleted: versions and comments. */
   async remove(
     board: Pick<Board, "id" | "descriptor" | "blob">,
     drawingVersion?: string | null,
+    parts: readonly string[] = [],
+    clear?: () => Promise<boolean>,
   ): Promise<boolean> {
     const folder = this.folderOf(board);
     if (!folder) return true;
@@ -180,25 +214,27 @@ export class BoardVersions {
     );
     if (!gone) return false;
     this.kept.delete(board.id);
-    const versions = await this.removeFolder(folder);
-    const remarks = await this.removeFolder(remarksOf(board.descriptor));
+    if (clear) return clear();
+    const versions = await this.removeFolder(folder, parts);
+    const remarks = await this.removeFolder(remarksOf(board.descriptor), parts);
     return versions && remarks;
   }
-  private async removeFolder(folder: string): Promise<boolean> {
+  /** Storage without Drive's parent receipts must leave a changed folder alone. */
+  private async removeFolder(folder: string, parts: readonly string[]): Promise<boolean> {
     try {
-      // Someone may still be adding a comment, and one file that stays must not keep the others.
-      for (let tries = 0; tries < 2; tries++) {
-        await mapConcurrent(await this.files(folder), (url) => this.drop(url).catch(() => {}));
-        const gone = await this.drop(folder).then(
-          () => true,
-          (error) => error instanceof StorageError && error.code === "not-found",
-        );
-        if (gone) return true;
-      }
-    } catch {
-      // The board itself is gone; a leftover here must not bring it back.
+      const { etag } = await this.storage.head(folder);
+      if (!etag || !parts.includes(JSON.stringify([folder, etag]))) return false;
+      await mapConcurrent(await this.files(folder), async (url) => {
+        const file = await this.storage.head(url);
+        if (!file.etag || !parts.includes(JSON.stringify([url, file.etag]))) return;
+        const remove = () => this.storage.delete(url, { ifMatch: file.etag as string });
+        await remove().catch(remove);
+      });
+      await this.storage.delete(folder, { ifMatch: etag });
+      return true;
+    } catch (error) {
+      return error instanceof StorageError && error.url === folder && error.code === "not-found";
     }
-    return false;
   }
 }
 /** When a version was kept, which its name begins with. */
