@@ -466,7 +466,7 @@ it("keeps typed values and the other device's edit when a new measurement's repl
   expect(added.note).toBe("After lunch");
   await writeSamples(store, [{ ...added, value: 70 }], OWNER, () => {});
   await submit();
-  await eventually(() => expect(dialog()?.textContent).toContain("changed elsewhere"));
+  await eventually(() => expect(dialog()?.textContent).toContain("changed on your pod"));
   expect(value("#hlt-note")).toBe("After lunch");
   expect(value("#hlt-value")).toBe("75");
   expect((await stored("weight")).map(({ value }) => value).sort()).toEqual([70, 73.2]);
