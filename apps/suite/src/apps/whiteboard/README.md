@@ -72,14 +72,21 @@ Someone with a previous link might still be able to open those files until this 
 Use **Trash** in the sidebar, or **Open Trash** from a deleted board's link. Restore
 returns the description to its original address only with the drawing that went with
 it. Share the board again to invite others.
+If the drawing is missing or has changed, Trash explains why Restore is unavailable.
+You can delete just that entry. Any drawing, versions and comments stay in your pod.
+If a restore stops and the original address is still empty, reopen Trash after
+reconnecting. You can try again or choose **Delete for ever**. The board stays
+in Trash until you decide.
 
 Whiteboard records the versions of the drawing, history and comments when you choose
-**Delete**. **Delete for ever** checks those versions before removing anything. If a file
+**Delete**. It checks the contents of pending comments and leaves unrelated JSON files
+alone. **Delete for ever** checks those versions before removing anything. If a file
 has changed, arrived later or cannot be verified, Drive keeps the board in Trash and
 names the file or folder. This also protects older boards with no record of those files.
 If removal stops after it has started, Trash marks the deletion as incomplete. Use
 **Delete for ever** to finish. Automatic removal needs the pod's dates to confirm
-that the recovery copy has been in Trash for more than 30 days.
+that the recovery copy has been in Trash for more than 30 days. A board kept for
+review leaves room for other eligible items in the same cleanup.
 
 Drive recognises the standard Solid collection and matching file names. For other
 registered folders or storage that assigns its own names, deletion is permanent after

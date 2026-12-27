@@ -37,6 +37,7 @@ import {
   emptyTrashIndex,
   serializeTrashIndex,
   type TrashEntry,
+  trashIndexFrom,
 } from "../src/apps/drive/lib/operations/trash-index";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -396,6 +397,8 @@ describe("app-managed trash against the demo pod", () => {
     "folder",
     "discovered snapshot",
     "refreshed pair",
+    "older snapshot record",
+    "older partial record",
     "while restoring",
     "no version",
     "weak version",
@@ -441,6 +444,24 @@ describe("app-managed trash against the demo pod", () => {
         return result;
       };
     } else expect((await replace()).ok).toBe(true);
+    if (part.startsWith("older ")) {
+      const current = await client.readRdf(INDEX);
+      if (!current) throw new Error("Expected the Trash index");
+      const index = trashIndexFrom(current.dataset);
+      if (part === "older partial record") index.record(file.url).status = "partial";
+      expect(
+        index.record(file.url).sourceVersions.delete(JSON.stringify([file.url, file.etag])),
+      ).toBe(true);
+      expect(
+        (
+          await pod.fetch(INDEX, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: await serializeTrashIndex(index),
+          })
+        ).ok,
+      ).toBe(true);
+    }
     if (["no version", "weak version", "changed selection"].includes(part)) {
       const stat = client.stat;
       client.stat = async function (url, options) {
@@ -453,7 +474,7 @@ describe("app-managed trash against the demo pod", () => {
     const selected =
       part === "discovered snapshot"
         ? [folder]
-        : part === "refreshed pair"
+        : part === "refreshed pair" || part.startsWith("older ")
           ? await listTrash(client, DRIVE)
           : done;
     const result = await restoreItems(client, DRIVE, selected);

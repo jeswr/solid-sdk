@@ -12,7 +12,8 @@ import { buildVersion, type DocumentVersion, readVersion } from "@jeswr/solid-do
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { mapConcurrent } from "@/lib/parallel";
 import { shapeCount } from "./boards";
-import { type Board, namedTogether } from "./drawing-io";
+import { MAX_REMARK_BYTES, readRemark } from "./comments";
+import { type Board, boundedText, namedTogether } from "./drawing-io";
 import { remarksOf } from "./remarks";
 
 export type BoardVersion = DocumentVersion;
@@ -24,6 +25,7 @@ const FEWEST = 5;
 const ROOM = 40 * 1024 * 1024;
 /** In the name of a version somebody asked for, which is never cleared away. */
 const NAMED = "-named";
+const versionName = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[\w-]+\.(?:ttl|excalidraw)$/;
 export const MAX_VERSION_NAME = 100;
 
 export class BoardVersions {
@@ -122,7 +124,9 @@ export class BoardVersions {
   /** Lets the oldest go once there are many, or fewer for a board with large pictures. */
   private async clear(folder: string, size: number) {
     const most = Math.max(FEWEST, Math.min(MOST, Math.floor(ROOM / size)));
-    const files = await this.files(folder);
+    const files = (await this.files(folder)).filter((url) =>
+      versionName.test(url.slice(folder.length)),
+    );
     const old = files
       .filter((url) => url.endsWith(".ttl") && !url.endsWith(`${NAMED}.ttl`))
       .slice(most);
@@ -160,14 +164,22 @@ export class BoardVersions {
     }
     await this.keep(board, before, { creator, now: new Date(now) }).catch(() => {});
   }
+  /** A pod can choose the name of a comment. Bind its contents and validator to one read. */
+  private async partVersion(url: string) {
+    if (!url.endsWith(".json")) return (await this.storage.head(url)).etag;
+    const { body, etag } = await this.storage.read(url, {
+      headers: { "Cache-Control": "no-store" },
+    });
+    const text = await boundedText(body, url, MAX_REMARK_BYTES);
+    return readRemark(url.slice(url.lastIndexOf("/") + 1), text) ? etag : null;
+  }
   /** Only identities, never instructions to follow a URL from a saved deletion. */
   async capture(board: Pick<Board, "descriptor" | "blob">): Promise<string[]> {
     const folder = this.folderOf(board);
     if (!folder) return [];
     const record = async (url: string) => {
-      const { etag } = await this.storage.head(url);
-      if (!etag || !/^"[^"]*"$/.test(etag)) throw new Error("Unknown board file version");
-      return JSON.stringify([url, etag]);
+      const etag = await this.partVersion(url);
+      return etag && /^"[^"]*"$/.test(etag) ? JSON.stringify([url, etag]) : null;
     };
     const capture = async (root: string) => {
       const parent = await record(root);
@@ -175,14 +187,9 @@ export class BoardVersions {
       for await (const { url, kind } of this.storage.listAll(root, { maxBytes: 4 * 1024 * 1024 })) {
         if (kind !== "resource" || !isDirectChild(url, root)) continue;
         const name = url.slice(root.length);
-        if (
-          root === folder
-            ? /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[\w-]+\.(?:ttl|excalidraw)$/.test(name)
-            : name.endsWith(".json")
-        )
-          children.push(url);
+        if (root === folder ? versionName.test(name) : name.endsWith(".json")) children.push(url);
       }
-      return [parent, ...(await mapConcurrent(children, record))];
+      return [parent, ...(await mapConcurrent(children, record))].filter((part) => part !== null);
     };
     // An absent or unreadable folder grants no permission, even on a later retry.
     return (
@@ -224,12 +231,14 @@ export class BoardVersions {
     try {
       const { etag } = await this.storage.head(folder);
       if (!etag || !parts.includes(JSON.stringify([folder, etag]))) return false;
-      await mapConcurrent(await this.files(folder), async (url) => {
-        const file = await this.storage.head(url);
-        if (!file.etag || !parts.includes(JSON.stringify([url, file.etag]))) return;
-        const remove = () => this.storage.delete(url, { ifMatch: file.etag as string });
+      const removed = await mapConcurrent(await this.files(folder), async (url) => {
+        const version = await this.partVersion(url);
+        if (!version || !parts.includes(JSON.stringify([url, version]))) return false;
+        const remove = () => this.storage.delete(url, { ifMatch: version });
         await remove().catch(remove);
+        return true;
       });
+      if (removed.includes(false)) return false;
       await this.storage.delete(folder, { ifMatch: etag });
       return true;
     } catch (error) {

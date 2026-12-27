@@ -46,6 +46,10 @@ export interface TrashEntry {
   readonly size?: number;
   /** Partial transfers can be restored. Permanent deletions can only be finished. */
   readonly status?: "partial" | "deleting";
+  /** Only a fresh selection can supersede an interrupted board restore. */
+  readonly boardRestore?: string;
+  /** Checked for this listing only. A missing or changed drawing leaves just the entry to remove. */
+  readonly boardIssue?: "missing" | "changed" | "unchecked";
   /** Remaining recovery resource URLs, derived from the current recovery tree. */
   readonly remaining?: readonly string[];
   /** The other half of a document that was put in Trash as a file and a folder. */

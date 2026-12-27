@@ -16,6 +16,7 @@ import {
 } from "../src/apps/drive/lib/operations/operations";
 import { serializeTrashIndex, trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
 import { drawingDemoTransport } from "../src/apps/whiteboard/demo/transport";
+import { placeAt, saidSince, startThread } from "../src/apps/whiteboard/lib/comments";
 import { remarksOf } from "../src/apps/whiteboard/lib/remarks";
 import { isConflict, openWhiteboards } from "../src/apps/whiteboard/lib/repository";
 import { BoardSharingAdapter } from "../src/apps/whiteboard/lib/sharing";
@@ -27,6 +28,10 @@ import { VerifiedWacSharingAdapter } from "../src/shell/share/verified-wac-adapt
 const BEN = "https://ben.example/card#me";
 const DRIVE = new URL("drive/", DEMO_ROOT).href;
 const signal = new AbortController().signal;
+const scene = emptyScene();
+const comment = JSON.stringify(
+  saidSince(scene, startThread(scene, placeAt(scene, [3, 5]), BEN, "A question"))[0],
+);
 const drawing = (...ids: string[]): Scene => ({
   ...emptyScene(),
   elements: ids.map((id, i) => rectangle(i * 20, 0, 10, 10, { id })),
@@ -195,7 +200,8 @@ it.each([
       headers: { "content-type": target.endsWith(".json") ? "application/json" : "text/plain" },
       body: text,
     });
-  if (change === "changed comment" || change === "existing note") await put("first");
+  if (change === "changed comment") await put(comment);
+  if (change === "existing note") await put("first");
   await boards.remove(await boards.read(board.id));
   const entries = await trash();
   if (change === "unrecorded history") {
@@ -233,6 +239,66 @@ it.each([
   expect(await status(snapshot)).toBe(200);
   expect(await trash()).toHaveLength(1);
   expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
+});
+
+it.each([
+  "new",
+  "older",
+])("keeps unrelated JSON in the comments folder with %s Trash records", async (when) => {
+  const { boards, board, client, share, session, trash, pod, audience, status } = await setup();
+  await share();
+  const personal = `${remarksOf(board.id)}personal.json`;
+  const body = JSON.stringify({ notes: "Keep these words" });
+  await pod.fetch(personal, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  const access = new VerifiedWacSharingAdapter(session);
+  await access.load(personal, signal);
+  await access.setPerson(personal, BEN, "viewer");
+  const parts = await boards.versions.capture(board);
+  const tag = JSON.stringify([personal, (await client.stat(personal)).etag]);
+  if (when === "new") expect(parts).not.toContain(tag);
+  await boards.remove(await boards.read(board.id), vi.fn(), undefined, parts);
+  if (when === "older") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current) throw new Error("Expected the Trash index");
+    const index = trashIndexFrom(current.dataset);
+    index.record((await trash())[0]?.url as string).sourceVersions.add(tag);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+  }
+  const result = await deleteForever(client, DRIVE, await trash());
+  expect(await (await pod.fetch(personal)).text()).toBe(body);
+  expect(await audience(personal)).toEqual([BEN]);
+  expect(result.failed[0]?.error).toMatchObject({ url: personal });
+  expect(await status(board.blob)).toBe(200);
+});
+
+it("removes a pending comment even when the pod selected its file name", async () => {
+  const { boards, board, client, share, trash, pod, status, refusing } = await setup();
+  await share();
+  const pending = `${remarksOf(board.id)}renamed.json`;
+  await pod.fetch(pending, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: comment,
+  });
+  await boards.remove(await boards.read(board.id));
+  refusing.when = (method, url) => method === "GET" && url === pending;
+  expect((await deleteForever(client, DRIVE, await trash())).failed[0]?.error).toMatchObject({
+    url: pending,
+  });
+  expect(await status(pending)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+  refusing.when = () => false;
+  expect((await deleteForever(client, DRIVE, await trash())).failed).toEqual([]);
+  expect(await status(pending)).toBe(404);
 });
 
 it("leaves an unrelated file and its sharing in place during deletion", async () => {
@@ -484,7 +550,7 @@ it("closes separate grants on a demo snapshot and a pending comment", async () =
   await pod.fetch(pending, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: comment,
   });
   const files = new VerifiedWacSharingAdapter(session);
   for (const url of [snapshot, pending]) {
@@ -706,6 +772,56 @@ it("moves a board whose drawing is missing, and one whose move is refused stays"
   expect(await trash()).toHaveLength(1);
 });
 
+it.each([
+  "missing",
+  "changed",
+] as const)("offers to remove only the Trash entry for a board whose drawing is %s", async (issue) => {
+  const { boards, board, client, pod, trash, status, server, parts, share } = await setup();
+  await share();
+  const comments = remarksOf(board.id);
+  const note = `${comments}question.json`;
+  expect((await pod.fetch(note, { method: "PUT", body: comment })).ok).toBe(true);
+  const seen = await boards.read(board.id);
+  if (issue === "missing")
+    expect((await pod.fetch(board.blob, { method: "DELETE" })).ok).toBe(true);
+  await boards.remove(seen);
+  const replacement = JSON.stringify(drawing("later"));
+  if (issue === "changed") {
+    const stale = await trash();
+    expect(stale[0]?.boardIssue).toBeUndefined();
+    expect((await pod.fetch(board.blob, { method: "PUT", body: replacement })).ok).toBe(true);
+    expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  }
+  const entries = await trash();
+  expect(entries[0]?.boardIssue).toBe(issue);
+  expect((await restoreItems(client, DRIVE, entries)).done).toEqual([]);
+  server.now = Date.now() + 31 * 86400000;
+  expect((await purgeExpired(client, DRIVE, { now: new Date(server.now) })).done).toEqual([]);
+  expect(await trash()).toHaveLength(1);
+  expect((await deleteForever(client, DRIVE, entries)).failed).toEqual([]);
+  expect(await trash()).toEqual([]);
+  expect(await status(board.id)).toBe(404);
+  if (issue === "changed") expect(await (await pod.fetch(board.blob)).text()).toBe(replacement);
+  else expect(await status(board.blob)).toBe(404);
+  expect(await status(parts[1] as string)).toBe(200);
+  expect(await (await pod.fetch(note)).text()).toBe(comment);
+});
+
+it("checks the drawing again before removing a lone Trash entry", async () => {
+  const { boards, board, client, pod, trash, status, parts } = await setup();
+  await boards.remove(board);
+  const stale = await trash();
+  const original = await (await pod.fetch(board.blob)).text();
+  expect((await pod.fetch(board.blob, { method: "DELETE" })).ok).toBe(true);
+  expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  const missing = await trash();
+  expect(missing[0]?.boardIssue).toBe("missing");
+  expect((await pod.fetch(board.blob, { method: "PUT", body: original })).ok).toBe(true);
+  expect((await deleteForever(client, DRIVE, missing)).done).toEqual([]);
+  for (const url of parts) expect(await status(url)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
 it("deletes for good where Trash can't take a board", async () => {
   const { boards, board, status, parts, trash } = await setup();
   boards.toTrash = undefined;
@@ -806,16 +922,67 @@ it.each([
   expect(await trash()).toHaveLength(1);
 });
 
+it.each([
+  "unrecorded history",
+  "unversioned child",
+])("counts only verified boards towards the cleanup limit (%s)", async (reason) => {
+  const { boards, board, client, server, pod, status, trash, refusing } = await setup(
+    (url, method, response) => {
+      if (
+        reason === "unversioned child" &&
+        method === "HEAD" &&
+        url.includes(".versions/") &&
+        url.endsWith(".excalidraw")
+      )
+        response.headers.delete("etag");
+      return response;
+    },
+  );
+  const now = Date.now();
+  const files = [`${DRIVE}next.txt`, `${DRIVE}last.txt`];
+  for (const [index, url] of files.entries()) {
+    expect((await pod.fetch(url, { method: "PUT", body: "Old file" })).ok).toBe(true);
+    const moved = await driveOperations.trashItems(client, DRIVE, [await client.stat(url)], {
+      now: new Date(now - (index + 1) * 5000),
+      webId: DEMO_WEBID,
+    });
+    expect(moved.failed).toEqual([]);
+  }
+  await boards.remove(
+    board,
+    undefined,
+    undefined,
+    reason === "unrecorded history" ? [] : undefined,
+  );
+  expect((await trash()).map((entry) => entry.original)).toEqual([board.id, ...files]);
+  server.now = now + 31 * 86400000;
+  refusing.when = (method, url) =>
+    reason === "unrecorded history" && method === "PUT" && url === `${DRIVE}.trash/index.ttl`;
+  const result = await purgeExpired(client, DRIVE, { now: new Date(server.now), limit: 1 });
+  expect(result.failed[0]?.error).toBeInstanceOf(driveOperations.BoardFilesKeptError);
+  expect(result.done.map((entry) => entry.original)).toEqual([files[0]]);
+  if (reason === "unrecorded history") expect(result.warnings).toHaveLength(1);
+  refusing.when = () => false;
+  expect((await trash()).map((entry) => entry.original)).toEqual([board.id, files[1]]);
+  expect(await status(board.blob)).toBe(200);
+});
+
 it("keeps a board for thirty whole days and checks the drawing before disposal", async () => {
-  const { boards, board, trash, client, pod, server, status } = await setup();
+  const { boards, board, trash, client, pod, server, status, refusing } = await setup();
   await boards.remove(board);
   const [entry] = await trash();
   const last = (entry?.trashedAt.getTime() as number) + 30 * 86_400_000;
   server.now = last;
+  const reads: string[] = [];
+  refusing.when = (_, url) => {
+    reads.push(url);
+    return false;
+  };
   expect(await purgeExpired(client, DRIVE, { now: new Date(last) })).toEqual({
     done: [],
     failed: [],
   });
+  expect(reads).not.toContain(board.blob);
   await pod.fetch(board.blob, {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -887,6 +1054,11 @@ it.each([
   expect(await status(parts[1] as string)).toBe(200);
   if (["replaced", "during restore"].includes(condition))
     expect(await (await pod.fetch(board.blob)).text()).toBe(replacement);
+  if (condition === "unrecorded" || condition === "without a version") {
+    const unchecked = await trash();
+    expect(unchecked[0]?.boardIssue).toBe("unchecked");
+    expect((await deleteForever(client, DRIVE, unchecked)).done).toEqual([]);
+  }
   expect(await trash()).toHaveLength(1);
 });
 
@@ -991,6 +1163,84 @@ it("honours the choice to restore before a 30-day purge can start", async () => 
   expect(await status(board.blob)).toBe(200);
   expect((await restoreItems(client, DRIVE, await trash())).failed).toEqual([]);
   expect((await boards.read(board.id)).scene).toEqual(board.scene);
+});
+
+it.each([
+  "refused",
+  "offline",
+  "earlier reservation",
+])("allows an explicit permanent deletion after a restore left the destination empty (%s)", async (failure) => {
+  const { boards, board, trash, client, refusing, status, parts, server, pod } = await setup();
+  await boards.remove(board);
+  const stale = await trash();
+  let offline = false;
+  refusing.when = (method, url) => {
+    if (method === "PUT" && url === board.id) {
+      offline = failure === "offline";
+      return offline ? 503 : 403;
+    }
+    return offline && 503;
+  };
+  expect((await restoreItems(client, DRIVE, stale)).failed).toHaveLength(1);
+  refusing.when = () => false;
+  if (failure === "earlier reservation") {
+    const url = `${DRIVE}.trash/index.ttl`;
+    const current = await client.readRdf(url);
+    if (!current || !stale[0]) throw new Error("Expected a board in Trash");
+    const index = trashIndexFrom(current.dataset);
+    const record = index.record(stale[0].url);
+    expect(record.restoredLocation).toBe(board.id);
+    record.leaseOwner = undefined;
+    record.leaseUntil = undefined;
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+  }
+  expect(await status(board.id)).toBe(404);
+  server.now = Date.now() + 31 * 86400000;
+  expect((await purgeExpired(client, DRIVE, { now: new Date(server.now) })).done).toEqual([]);
+  expect((await deleteForever(client, DRIVE, stale)).done).toEqual([]);
+  const entries = await trash();
+  expect(entries).toHaveLength(1);
+  expect((await deleteForever(client, DRIVE, entries)).failed).toEqual([]);
+  for (const url of parts) expect(await status(url)).toBe(404);
+  expect(await trash()).toEqual([]);
+});
+
+it("keeps a board reserved while its restore is still running", async () => {
+  const sent = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const renewed = Promise.withResolvers<void>();
+  let pending = false;
+  const { boards, board, trash, client, refusing, status } = await setup(
+    async (url, method, response) => {
+      if (method === "PUT" && url.endsWith("/whiteboards/plan.ttl") && response.status === 403) {
+        pending = true;
+        sent.resolve();
+        await finish.promise;
+      }
+      if (pending && method === "PUT" && url === `${DRIVE}.trash/index.ttl`) renewed.resolve();
+      return response;
+    },
+  );
+  await boards.remove(board);
+  refusing.when = (method, url) => method === "PUT" && url === board.id;
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const attempt = restoreItems(client, DRIVE, await trash());
+  try {
+    await sent.promise;
+    await vi.advanceTimersByTimeAsync(15000);
+    await renewed.promise;
+    expect((await trash())[0]?.boardRestore).toBeUndefined();
+  } finally {
+    finish.resolve();
+  }
+  expect((await attempt).failed).toHaveLength(1);
+  expect((await trash())[0]?.boardRestore).toBeTruthy();
+  expect(await status(board.blob)).toBe(200);
 });
 
 it("can finish removing a board after interruption while removing comments", async () => {
@@ -1157,6 +1407,44 @@ it("keeps the recovery file if only the content request reports it missing", asy
   expect(await status(url)).toBe(200);
 });
 
+it("keeps every board file when a recorded version is withdrawn during the final check", async () => {
+  let withdraw: (() => Promise<void>) | undefined;
+  const { boards, board, client, pod, status, parts, trash } = await setup(
+    async (url, method, response) => {
+      if (withdraw && method === "HEAD" && url.endsWith("/plan.excalidraw")) {
+        await withdraw();
+        withdraw = undefined;
+      }
+      return response;
+    },
+  );
+  await boards.remove(board);
+  const entries = await trash();
+  const url = `${DRIVE}.trash/index.ttl`;
+  const current = await client.readRdf(url);
+  const entry = entries[0];
+  if (!current || !entry) throw new Error("Expected a board in Trash");
+  const index = trashIndexFrom(current.dataset);
+  const drawing = JSON.stringify([board.blob, (await client.stat(board.blob)).etag]);
+  expect(index.record(entry.url).sourceVersions.delete(drawing)).toBe(true);
+  withdraw = async () => {
+    expect(
+      (
+        await pod.fetch(url, {
+          method: "PUT",
+          headers: { "content-type": "text/turtle" },
+          body: await serializeTrashIndex(index),
+        })
+      ).ok,
+    ).toBe(true);
+  };
+  expect((await deleteForever(client, DRIVE, entries)).failed).toMatchObject([
+    { error: { kind: "conflict", status: 409 } },
+  ]);
+  expect(withdraw).toBeUndefined();
+  for (const file of [entry.url, ...parts]) expect(await status(file)).toBe(200);
+});
+
 it("respects a deletion claimed between reading and updating the Trash index", async () => {
   let replacement: string | undefined;
   let indexReads = 0;
@@ -1307,7 +1595,7 @@ it("completes a permanent deletion in the registered folder after an interruptio
   await pod.fetch(`${folder}question.json`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: comment,
   });
   const captured = await boards.versions.capture(board);
   await pod.fetch(board.id, { method: "DELETE" });

@@ -174,6 +174,26 @@ it("leaves comments in the folder beside the board, and clears them away", async
   await remarks.clear([...found.map(({ name }) => name), "gone.json"]);
   expect(await remarks.list()).toEqual(all());
 });
+it("clears only the comment versions that were read into the board", async () => {
+  const { fetch } = pod();
+  await putFolder(fetch as Fetch);
+  const personal = `${FOLDER}personal.json`;
+  const body = JSON.stringify({ notes: "Keep these words" });
+  const put = (url: string) =>
+    fetch(url, { method: "PUT", body, headers: { "content-type": "application/json" } });
+  await put(personal);
+  const remarks = new BoardRemarks(FOLDER, fetch as Fetch);
+  await remarks.post(question);
+  const {
+    remarks: [found],
+  } = (await remarks.list()) as Waiting;
+  if (!found) throw new Error("Expected a comment");
+  const replaced = `${FOLDER}${found.name}`;
+  await put(replaced);
+  await remarks.clear([found.name, ...remarks.useless()]);
+  for (const file of [personal, replaced]) expect(await (await fetch(file)).text()).toBe(body);
+});
+
 it("ignores what is no comment, and waits for one that is out of reach", async () => {
   const { fetch } = pod();
   await putFolder(fetch as Fetch);
