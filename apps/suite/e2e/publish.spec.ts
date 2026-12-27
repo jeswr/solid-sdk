@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import AxeBuilder from "@axe-core/playwright";
@@ -274,6 +275,39 @@ test("changes the look, adds and orders pages, and deletes them", async ({ page 
   await expect(site(page, "Sites")).toBeVisible();
   await expect(page.getByText("Deleted “The little field journal”")).toBeVisible();
   await expect(page.getByRole("link", { name: "The little field journal" })).toHaveCount(0);
+});
+
+test("the first key after choosing Heading goes into the heading", async ({ page }) => {
+  await createSite(page, "Day trips");
+  await button(page, "New post").click();
+  await title(page).fill("Walks");
+  await text(page).click();
+  await button(page, /^Text style/).click();
+  const heading = page.getByRole("menuitem", { name: "Heading", exact: true });
+  await heading.focus();
+  // The first letter arrives before any timer or animation frame can return focus.
+  await page.clock.install();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("P");
+  await page.clock.resume();
+  await page.keyboard.type("lans");
+  await expect(text(page).getByRole("heading")).toHaveText("Plans");
+  await expect(text(page)).toBeFocused();
+  await saved(page);
+  await open(page);
+  await expect(text(page).getByRole("heading")).toHaveText("Plans");
+  const style = button(page, /^Text style/);
+  await style.click();
+  await page.keyboard.press("Escape");
+  await expect(style).toBeFocused();
+  await text(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await style.click();
+  await page.getByRole("menuitem", { name: "Subheading", exact: true }).click();
+  await page.keyboard.type("Dates");
+  await expect(text(page).getByRole("heading", { level: 3 })).toHaveText("Dates");
 });
 
 test("writes with the toolbar, links, pasted Markdown and pasted pages", async ({ page }) => {
