@@ -74,7 +74,14 @@ export async function deleteDocument(
         throw new DocumentReplacedError();
     } else if (document.etag !== expected.etag) throw new DocumentReplacedError();
   }
-  const items = companion ? [document, companion] : [document];
+  // Drive moves the snapshot first. If that move failed or the address is
+  // occupied again, the folder may now contain someone else's pictures and
+  // edits. Drive invokes this guard again before deleting each source.
+  const beforeDelete = async () => {
+    const snapshot = await podFetch(session)(url, { method: "HEAD", cache: "no-store" });
+    if (snapshot.status !== 404 || session.active?.() === false) throw new DocumentReplacedError();
+  };
+  const items = companion ? [document, { ...companion, beforeDelete }] : [document];
   if (items.length > 1) await compactDocumentLog(client, layout.updateLog, podFetch(session));
   // Trash lists what an app made by its title; the files keep their own names.
   const named = title
