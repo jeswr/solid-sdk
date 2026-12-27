@@ -199,7 +199,10 @@ const carrots = "2026-12-21 carrots|2";
 const onion = "2026-12-21 onion|1";
 const addition = [amount(meal, 2), tick(carrots), tick(onion)];
 
-it.each(["empty", "refused"])("keeps a saved Undo when another tab's earlier read finishes %s", async (late) => {
+it.each([
+  "empty",
+  "refused",
+])("keeps a saved Undo when another tab's earlier read finishes %s", async (late) => {
   const { store, now } = pod();
   const [one, two] = [start(store), start(store)];
   const read = Promise.withResolvers<ShoppingListData>();
@@ -218,7 +221,11 @@ it.each(["empty", "refused"])("keeps a saved Undo when another tab's earlier rea
   expect(two.getSnapshot().list).toEqual(EMPTY_SHOPPING_LIST);
 });
 
-it.each(["each", "together", "device"])("undoes two saved servings edits newest first (%s)", async (when) => {
+it.each([
+  "each",
+  "together",
+  "device",
+])("undoes two saved servings edits newest first (%s)", async (when) => {
   const { store } = pod();
   if (when === "device") delete store.shoppingListUrl;
   const state = start(store);

@@ -304,7 +304,9 @@ test("a saved amount mapping still checks new debit and credit labels after relo
   await add.press("Enter");
   await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
   await page.goto("/money/transactions?q=Market%20stall");
-  await expect(page.locator(".mon-tx").filter({ hasText: "Market stall" })).toContainText("-£15.00");
+  await expect(page.locator(".mon-tx").filter({ hasText: "Market stall" })).toContainText(
+    "-£15.00",
+  );
 });
 
 test("a repeated Debit label does not silently turn the first card repayment into spending", async ({

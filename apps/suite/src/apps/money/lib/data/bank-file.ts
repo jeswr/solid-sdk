@@ -369,8 +369,11 @@ export async function readBankFile(
       const { marker, ...saved } = before.options.columns;
       const guess = mapping.options.columns;
       // A marker that no longer fits doesn't invalidate the person's other columns.
-      if ((saved.amount !== guess.amount || saved.description !== guess.description) &&
-        (matched || (marker !== undefined && readable(text, { ...before.options, columns: saved }) === "yes"))) {
+      if (
+        (saved.amount !== guess.amount || saved.description !== guess.description) &&
+        (matched ||
+          (marker !== undefined && readable(text, { ...before.options, columns: saved }) === "yes"))
+      ) {
         mapping = { ...mapping, ...directionMapping(mapping.rows, before.options) };
         named = true;
       }

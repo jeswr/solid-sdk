@@ -14,7 +14,7 @@ import {
   money,
 } from "../budget";
 import { type Category, categoryTree, MoneyIoError, monthKeys, type Transaction } from "../model";
-import { putBudget, readBudget, validateBudget } from "../model/budget";
+import { dropEmptyAssignments, putBudget, readBudget, validateBudget } from "../model/budget";
 import { loadCategories, reparent } from "./categories";
 import { ensureContainer, type MoneyClient, moneyRoot, storeOf } from "./container";
 import { allTransactions } from "./ledger";
@@ -124,6 +124,17 @@ export async function saveBudgetAssignments(
       return readBudget(latest.document, latest.url, month);
     },
   );
+}
+
+/**
+ * Takes a category that is going out of a month where it has nothing set. That changes the month's
+ * version, so an Undo prepared before it can't give the category money again.
+ */
+export async function forgetEmptyAssignments(client: MoneyClient, month: string, id: string) {
+  const store = storeOf(client);
+  const loaded = await store.read(`budgets/${month}.ttl`);
+  dropEmptyAssignments(loaded.document, loaded.url, id);
+  await store.write(loaded.url, loaded.document, loaded.condition);
 }
 
 /** A month's budgets with these amounts in place of the ones they change. */

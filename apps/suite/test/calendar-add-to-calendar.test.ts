@@ -547,7 +547,9 @@ it("compares the New York clock and names each skipped day when viewed in London
   await vi.waitFor(() => expect(button("Add event")).toBeTruthy());
   await click(button("Add event"));
   await vi.waitFor(() => expect(panel().textContent).toContain("different schedule"));
-  const [before, after] = [...panel().querySelectorAll(".cal-add-review p")].map((p) => p.textContent);
+  const [before, after] = [...panel().querySelectorAll(".cal-add-review p")].map(
+    (p) => p.textContent,
+  );
   expect.soft(before).toMatch(/0?9:00.*America\/New_York/);
   expect.soft(after).toMatch(/0?9:00.*America\/New_York/);
   expect.soft(before).toMatch(/15 Jan|Jan 15/);

@@ -291,7 +291,11 @@ describe("set aside from money ready to assign", () => {
     expect((await loadBudgetHistory(client))[0]?.assignments).toEqual([row(9000)]);
   });
 
-  it.each([undefined, 0, 1750])("rejects Undo if a merge wins between its category check and PUT, destination held %s", async (held) => {
+  it.each([
+    undefined,
+    0,
+    1750,
+  ])("rejects Undo if a merge wins between its category check and PUT, destination held %s", async (held) => {
     const { client, seen, snapshot } = await setup();
     const goal = { ...row(5000), start: "2026-12", end: "2026-12" };
     await saveBudgetAssignments(client, month, [row(5000)], []);
@@ -343,7 +347,8 @@ describe("set aside from money ready to assign", () => {
         ),
       );
     const before = await loadBudgetHistory(client);
-    expect(before[1]?.assignments).toEqual([row(0)]);
+    // A merge takes the emptied row along, so that the month has another version.
+    expect(before[1]?.assignments).toEqual(change === "merged" ? [] : [row(0)]);
     if (change === "merged") expect(before[0]?.assignments).toContainEqual(row(5000, bus));
     await expect(undo()).rejects.toMatchObject({ status: 412 });
     expect(await loadBudgetHistory(client)).toEqual(before);

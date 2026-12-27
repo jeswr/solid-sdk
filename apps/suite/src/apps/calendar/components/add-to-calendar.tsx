@@ -6,6 +6,7 @@ import { Button, Popover, PopoverContent, PopoverTrigger, toast } from "@jeswr/s
 import { CalendarPlus, Check, Download } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
 import type { PodSession } from "@/lib/session/pod-session";
 import type { CalendarEvent } from "../lib/model";
@@ -25,7 +26,13 @@ import {
 } from "../state/add-to-calendar";
 import { mayStillLoad } from "../state/first-calendar";
 import { CalendarPrivacyError, createCalendar, discoverCalendars } from "../state/repository";
-import { type CalendarInfo, eventDateRange, PALETTE, recurrenceSummary } from "../state/view";
+import {
+  type CalendarInfo,
+  eventDateRange,
+  localDate,
+  PALETTE,
+  recurrenceSummary,
+} from "../state/view";
 import "./add-to-calendar.css";
 
 export type { CalendarEntry } from "../state/add-to-calendar";
@@ -41,14 +48,24 @@ type State =
 
 const plural = (count: number) => (count === 1 ? "event" : `${count} events`);
 
+/** A repeating event keeps the clock of its own zone, so its times and days are told in it. */
 function Schedule({ event }: { event: CalendarEvent }) {
   const rule = event.recurrence;
+  const timeZone = rule && event.timeZone;
+  const day = new Intl.DateTimeFormat(dateLocale(), {
+    day: "numeric",
+    month: "short",
+    ...(timeZone && { timeZone }),
+  });
+  const skipped = rule?.exceptDate?.map((date) =>
+    day.format(typeof date === "string" ? localDate(date) : date),
+  );
   return (
     <>
-      {eventDateRange(event)}
+      {eventDateRange(event, timeZone)}
       {rule && <> · {recurrenceSummary(rule)}</>}
-      {rule && event.timeZone && <> · {event.timeZone}</>}
-      {rule?.exceptDate?.length ? <> · {rule.exceptDate.length} skipped</> : null}
+      {timeZone && <> · {timeZone}</>}
+      {skipped?.length ? <> · not on {skipped.join(", ")}</> : null}
     </>
   );
 }

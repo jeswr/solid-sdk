@@ -45,6 +45,8 @@ type Queued = ShoppingListOperation & {
   recipe?: boolean;
   /** Undo must not replace a later change to the servings. */
   expected?: number | null;
+  /** On the receipt of a later Add: the receipt of the one before it, which its Undo brings back. */
+  previous?: unknown;
 };
 
 /** Quick ticks go to the pod together. */
@@ -78,8 +80,13 @@ const settles = (change: ShoppingListOperation) =>
     : change.op === "setAmount"
       ? `amount ${change.key}`
       : undefined;
-const plain = ({ id: _, recipe: _recipe, expected: _expected, ...change }: Queued) =>
-  change as ShoppingListOperation;
+const plain = ({
+  id: _,
+  recipe: _recipe,
+  expected: _expected,
+  previous: _previous,
+  ...change
+}: Queued) => change as ShoppingListOperation;
 const operations = (stored: unknown) =>
   parseShoppingListOperations(stored).filter(
     (change): change is Queued => "id" in change && typeof change.id === "string",
@@ -88,6 +95,20 @@ const applies = (list: ShoppingListData, change: Queued) =>
   change.op !== "setAmount" ||
   change.expected === undefined ||
   (list.amounts[change.key] ?? null) === change.expected;
+/** The changes that still fit, each looked at after the ones before it. */
+function fitting(list: ShoppingListData, changes: readonly Queued[]) {
+  let now = list;
+  return changes.filter((change) => {
+    if (!applies(now, change)) return false;
+    try {
+      now = applyShoppingListOperations(now, [plain(change)]);
+    } catch {
+      // Too long a list is for the pod, or for `shown`, to decide about.
+    }
+    return true;
+  });
+}
+const receiptBefore = (change: Queued | undefined) => operations([change?.previous])[0];
 
 /** A receipt for each field still owned by an Add. A later edit to that
  * field retires its receipt, including when a second tab sends the queue. */
@@ -101,14 +122,20 @@ function receipts(before: ShoppingListData, changes: Queued[], earlier: Queued[]
     if (change.recipe && byField.get(field)?.id === change.id) continue;
     const previous = applied.get(field);
     applied.set(field, change);
+    const older = byField.get(field);
     byField.delete(field);
-    if (!change.recipe) continue;
+    if (!change.recipe) {
+      const back = receiptBefore(change);
+      if (back) byField.set(field, back);
+      continue;
+    }
     const [undo] = undoRecipeChange(before, change, previous);
     if (undo)
       byField.set(field, {
         ...undo,
         id: change.id,
         ...(change.op === "setAmount" && { expected: change.amount }),
+        ...(older && { previous: older }),
       });
   }
   return [...byField.values()];
@@ -163,7 +190,7 @@ export function createShoppingState(
   /** Changes that no longer fit are left out of the picture; the pod decides about them. */
   const shown = (changes: Queued[]) => {
     const list = copy ?? EMPTY_SHOPPING_LIST;
-    const applicable = changes.filter((change) => applies(list, change));
+    const applicable = fitting(list, changes);
     try {
       return applyShoppingListOperations(list, applicable);
     } catch {
@@ -249,7 +276,7 @@ export function createShoppingState(
             changes.some((change) => change.recipe || change.expected !== undefined)
               ? (before) => {
                   prior = before;
-                  applied = changes.filter((change) => applies(before, change));
+                  applied = fitting(before, changes);
                   return applied.map(plain);
                 }
               : changes.map(plain),
@@ -292,10 +319,19 @@ export function createShoppingState(
   async function refresh(): Promise<void> {
     if (place === "device" || !alive || sending) return;
     const [read, before] = [++reads, saves];
+    const kept = JSON.stringify(storedCopy());
+    // Another tab saved while this one was reading, so what comes back may be older than its copy.
+    const overtaken = () => {
+      if (JSON.stringify(storedCopy()) === kept) return false;
+      copy = parseCopy(storedCopy());
+      emit();
+      return true;
+    };
     try {
       const list = await store.readShoppingList();
       // What was just saved is newer than what was being read.
       if (!alive || read !== reads || before !== saves) return;
+      if (overtaken()) return refresh();
       takeCopy(list);
       if (queue().length) schedule(0);
     } catch (error) {
@@ -303,6 +339,7 @@ export function createShoppingState(
       failed = true;
       // Without the right to read it there is nothing to show either.
       if (error instanceof StorageError && error.code === "forbidden") {
+        if (overtaken()) return refresh();
         copy = undefined;
         removeDevice(copyKey);
       }
@@ -336,7 +373,12 @@ export function createShoppingState(
     putQueue([
       ...queue().filter(
         (earlier) =>
-          recipeId || earlier.recipe || !settled.has(settles(earlier)) || !settles(earlier),
+          recipeId ||
+          earlier.recipe ||
+          // An Undo looks for the amount that the one before it leaves.
+          next.some((change) => "expected" in change && settles(change) === settles(earlier)) ||
+          !settled.has(settles(earlier)) ||
+          !settles(earlier),
       ),
       ...batch,
     ]);
@@ -345,10 +387,14 @@ export function createShoppingState(
     return true;
   }
   function reverse(id: string) {
-    const later = new Set(queue().map(settles));
+    const later = new Map(queue().map((item) => [settles(item), item]));
     // The storage event for the saved list may not have reached this tab yet.
     // Check the amount on the actual pod version when sending.
-    const undo = recent().filter((item) => item.id === id && !later.has(settles(item)));
+    // The Undo of a later Add may still be waiting, and hold the receipt that comes after it.
+    const undo = [
+      ...recent().filter((item) => !later.has(settles(item))),
+      ...[...later.values()].flatMap((item) => receiptBefore(item) ?? []),
+    ].filter((item) => item.id === id);
     return !undo.length || change(undo);
   }
   /** Cancel by batch ID until sent. Once sent, reverse only confirmed changes. */

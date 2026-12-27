@@ -632,11 +632,8 @@ it.each([
   });
   await mergeCategory(f.session, f.id("Food"), f.id("Fun"));
   const after = await loadBudgetHistory(f.session);
-  expect(after[1]?.assignments[0]?.amount.minor).toBe(0);
+  expect(after[1]).toEqual({ month: "2026-12", assignments: [] });
   fireEvent.click(undo);
-  expect(state.budgets.find(({ month }) => month === "2026-12")?.assignments[0]?.amount.minor).toBe(
-    0,
-  );
   await settled();
   expect(await loadBudgetHistory(f.session)).toEqual(after);
 });
@@ -822,15 +819,23 @@ it("turns money in and out round in the preview, and remembers it for the accoun
 
 it("checks debit and credit when the amount is matched by hand", async () => {
   await open(() => <ImportScreen />);
-  await choose("Date,Description,How much?,Type\n2026-12-01,Market,15,Debit\n2026-12-02,Pay,3,Credit\n");
+  await choose(
+    "Date,Description,How much?,Type\n2026-12-01,Market,15,Debit\n2026-12-02,Pay,3,Credit\n",
+  );
   press("Continue");
   await screen.findByRole("heading", { name: "Map columns" });
   await pick("Amount column", "How much?");
-  expect(screen.getByRole("combobox", { name: "Column that says debit or credit" }).textContent).toBe("Type");
+  expect(
+    screen.getByRole("combobox", { name: "Column that says debit or credit" }).textContent,
+  ).toBe("Type");
   press("Preview transactions");
   await shows("2 of 2 transactions selected");
-  expect(screen.getByRole("region", { name: "Selected totals" }).textContent).toContain("Net change-£12.00");
-  expect(screen.getByRole("button", { name: "Import 2 transactions" }).matches(":disabled")).toBe(true);
+  expect(screen.getByRole("region", { name: "Selected totals" }).textContent).toContain(
+    "Net change-£12.00",
+  );
+  expect(screen.getByRole("button", { name: "Import 2 transactions" }).matches(":disabled")).toBe(
+    true,
+  );
   fireEvent.click(screen.getByRole("checkbox", { name: "Money in and out look right" }));
   press("Import 2 transactions");
   await shows("Money now has -£12.00 in Main.");
@@ -1783,7 +1788,9 @@ it("shows the amount set aside twice after reconnecting and lets the person put 
   await settled();
   expect(ready()).not.toContain("Over-assigned");
   expect(ready()).toContain("Ready to assign£0.00");
-  expect((await loadBudgetHistory(f.session)).map(({ assignments }) => assignments[0]?.amount.minor)).toEqual([10000, 0]);
+  expect(
+    (await loadBudgetHistory(f.session)).map(({ assignments }) => assignments[0]?.amount.minor),
+  ).toEqual([10000, 0]);
 });
 
 it("reviews overspending and unfunded targets together, without double-counting a category", async () => {

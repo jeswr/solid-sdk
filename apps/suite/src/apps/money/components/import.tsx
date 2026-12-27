@@ -464,7 +464,9 @@ export function ImportScreen() {
               options.columns.debit,
               options.columns.credit,
             ].flatMap((column) =>
-              column === undefined ? [] : [mapping.headers[columnAt(mapping.headers, column)]?.trim() ?? ""],
+              column === undefined
+                ? []
+                : [mapping.headers[columnAt(mapping.headers, column)]?.trim() ?? ""],
             ),
           ),
         ].filter(Boolean)
@@ -494,10 +496,14 @@ export function ImportScreen() {
       if (mapping) {
         const checked = directionMapping(mapping.rows, { ...rest, columns });
         const marker = checked.options.columns.marker;
-        setUnclear(checked.doubted ?? (marker === undefined ? undefined : mapping.headers[columnAt(mapping.headers, marker)]));
+        setUnclear(
+          checked.doubted ??
+            (marker === undefined ? undefined : mapping.headers[columnAt(mapping.headers, marker)]),
+        );
         setSigns({ bySign: marker === undefined });
         // Keep an explicit choice made in the column picker.
-        if (columns.marker === undefined && !options.unmarked) return changeOptions(checked.options);
+        if (columns.marker === undefined && !options.unmarked)
+          return changeOptions(checked.options);
       }
     }
     if (key === "amount" && value === "none") delete columns.marker;

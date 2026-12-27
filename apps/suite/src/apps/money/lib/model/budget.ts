@@ -76,6 +76,21 @@ export function readBudget(document: MoneyDocument, url: string, month: string):
   return assignments;
 }
 
+/** Takes out what a category was given when that is nothing. */
+export function dropEmptyAssignments(document: MoneyDocument, url: string, categoryId: string) {
+  const root = nodeOf(document, `${url}#budget`);
+  const empty = [...root.assignments].filter((id) => {
+    const row = readAllocation(document, nodeOf(document, id));
+    return row.categoryId === categoryId && row.amount.minor === 0;
+  });
+  for (const id of empty) {
+    root.assignments.delete(id);
+    const { amountNode } = nodeOf(document, id);
+    for (const subject of [amountNode, DataFactory.namedNode(id)])
+      for (const quad of [...document.dataset.match(subject)]) document.dataset.delete(quad);
+  }
+}
+
 /** Upsert by category/currency, retaining existing node identities and unmentioned memberships. */
 export function putBudget(
   document: MoneyDocument,

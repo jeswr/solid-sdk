@@ -98,10 +98,13 @@ function BudgetReview({
   groups,
   currency,
   month,
+  overAssigned,
 }: {
   groups: readonly Group<BudgetRow>[];
   currency: string;
   month: string;
+  /** Then every amount set this month is one that could be lowered. */
+  overAssigned: boolean;
 }) {
   const say = (minor: number) => amountText(decimal(currency, minor), currency);
   const entries = groups.flatMap(({ rows }) =>
@@ -111,6 +114,9 @@ function BudgetReview({
       const notes = [
         ...(available < 0 ? [`${say(-available)} over`] : []),
         ...(needed ? [`${say(needed)} to target`] : []),
+        ...(overAssigned && envelope && envelope.assigned > 0
+          ? [`${say(envelope.assigned)} assigned`]
+          : []),
       ];
       return notes.length ? [{ category, notes }] : [];
     }),
@@ -633,7 +639,12 @@ export function BudgetScreen() {
                     {!withheld && budget.availableToBudget < 0 ? (
                       <p className="mon-warning">
                         <TriangleAlert size={16} aria-hidden="true" />
-                        Over-assigned: you've planned more than has come in. Lower some amounts.
+                        Over-assigned by{" "}
+                        {amountText(
+                          decimal(budget.currency, -budget.availableToBudget),
+                          budget.currency,
+                        )}
+                        , more than has come in. Lower some amounts to put money back.
                       </p>
                     ) : (
                       <p className="mon-hint">
@@ -660,6 +671,7 @@ export function BudgetScreen() {
                       groups={groups}
                       month={month}
                       currency={budget.currency}
+                      overAssigned={budget.availableToBudget < 0}
                     />
                   )}
                 </div>

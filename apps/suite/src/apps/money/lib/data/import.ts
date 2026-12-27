@@ -115,11 +115,20 @@ export const columnAt = (headers: readonly string[], column: Column) =>
  * Compare any previous direction choice with this fresh reading before reusing it. */
 export function directionMapping(rows: readonly string[][], options: CsvOptions) {
   const headers = rows[0] as string[];
-  const { flip, unmarked, columns: { marker: previous, ...columns }, ...format } = options;
+  const {
+    flip,
+    unmarked,
+    columns: { marker: previous, ...columns },
+    ...format
+  } = options;
   const amount = options.hasHeader === false ? -1 : columnAt(headers, columns.amount ?? -1);
-  const { marker, unclear, tells = false, twoWay = false, doubted = unclear } = directions(
-    rows, amount, columnAt(headers, columns.description),
-  );
+  const {
+    marker,
+    unclear,
+    tells = false,
+    twoWay = false,
+    doubted = unclear,
+  } = directions(rows, amount, columnAt(headers, columns.description));
   const next: CsvOptions = {
     ...format,
     columns: { ...columns, ...(marker !== undefined && { marker }) },
