@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
@@ -295,6 +296,8 @@ function guardIsShapeDerived(
     return constraint.maxInclusive !== undefined && guards.maxInclusive === constraint.maxInclusive;
   if (guard === "minLength")
     return constraint.minLength !== undefined && guards.minLength === constraint.minLength;
+  if (guard === "maxLength")
+    return constraint.maxLength !== undefined && guards.maxLength === constraint.maxLength;
   if (guard === "nonBlank") return guards.nonBlank === true && constraint.pattern === "\\S";
   if (guard === "stringPattern")
     return (
@@ -325,6 +328,7 @@ function requiredShapeGuards(c: ShapeConstraint): ManifestFieldGuards {
   const stringValue =
     c.kind === "iri" || (c.datatype !== undefined && literalMapper(c.datatype).jsType === "string");
   if (c.minLength !== undefined && stringValue) required.minLength = c.minLength;
+  if (c.maxLength !== undefined) required.maxLength = c.maxLength;
   if (stringValue && c.pattern === "\\S") {
     required.nonBlank = true;
   }
@@ -645,7 +649,7 @@ function assertConjunctionCoversSources(c: ShapeConstraint): void {
       if (bound !== undefined && !((c[key] ?? Number.NEGATIVE_INFINITY) >= bound))
         fail(source, key);
     }
-    for (const key of ["maxCount", "maxInclusive"] as const) {
+    for (const key of ["maxCount", "maxInclusive", "maxLength"] as const) {
       const bound = source[key];
       if (bound !== undefined && !((c[key] ?? Number.POSITIVE_INFINITY) <= bound))
         fail(source, key);
