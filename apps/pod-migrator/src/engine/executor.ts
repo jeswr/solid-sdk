@@ -53,6 +53,10 @@ import type {
  */
 const LARGEST_REQUEST = 100_000_000;
 
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Only for metadata. Settle every in-flight read before propagating a failure,
 // then consume successes in plan order. No file contents or writes enter this queue.
 async function* readMetadata<T, V>(items: T[], read: (item: T) => Promise<V>) {
@@ -227,24 +231,33 @@ export async function executeMigration(
     await state.journal?.put(row);
     receipts.set(sourceUrl, row);
   }
-  async function verifyContent(url: string) {
-    const copy = copies.get(url);
-    if (!copy) return;
-    return download(async () => {
-      const response = requireRepresentation(
-        await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
-      );
-      if (!finalFileType(response.headers.get("content-type"), copy.contentType))
-        throw new TypeError("Content type verification failed");
-      await readResourceBytes(response, url, { expectedHash: copy.hash });
-      // Some servers expose the version only on HEAD. The caller must
-      // still compare it with the version recorded before verification.
-      return (
-        response.headers.get("etag") ??
-        requireOk(await state.target.http.head(url, { signal: opts.signal })).headers.get("etag") ??
-        undefined
-      );
-    }, opts.signal);
+  async function verifyContent(entry: (typeof active)[number], opening = false) {
+    const { sourceUrl, targetUrl: url, kind } = entry.state.resource;
+    if (kind === "container") return;
+    const copy = copies.get(url) as { hash: string; contentType: string };
+    try {
+      const tag = await download(async () => {
+        const response = requireRepresentation(
+          await state.target.http.get(url, { accept: copy.contentType, signal: opts.signal }),
+        );
+        if (!finalFileType(response.headers.get("content-type"), copy.contentType))
+          throw new TypeError("Content type verification failed");
+        await readResourceBytes(response, url, { expectedHash: copy.hash });
+        // Some servers expose the version only on HEAD.
+        return (
+          response.headers.get("etag") ??
+          requireOk(await state.target.http.head(url, { signal: opts.signal })).headers.get("etag")
+        );
+      }, opts.signal);
+      // A matching hash cannot establish ownership of a later version.
+      const expected = entry.state.match ? entry.state.targetEtag : receipts.get(sourceUrl)?.etag;
+      if ((opening && !strongTag(expected)) || (expected && tag !== expected))
+        return new SourceChanged(reasons.targetChanged, "Target changed after write");
+    } catch (error) {
+      opts.signal?.throwIfAborted();
+      if (pauseFor(error)) throw error;
+      return new SourceChanged(reasons.unchecked, messageOf(error));
+    }
   }
   const written = new Map<string, EffectivePolicy>();
   const oldLinks: string[] = [];
@@ -253,12 +266,14 @@ export async function executeMigration(
   const problems: MigrationResult["failed"] = [];
   function omit(entry: (typeof active)[number], reason: string, error: unknown) {
     const { sourceUrl, targetUrl } = entry.state.resource;
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     entry.skipped = true;
     waiting.delete(targetUrl);
     if (copies.delete(targetUrl)) {
       outdated.add(targetUrl);
-      if (reason !== reasons.targetChanged) stillPrivate.add(targetUrl);
+      if (reason === reasons.targetChanged || reason === reasons.unchecked)
+        stillPrivate.delete(targetUrl);
+      else stillPrivate.add(targetUrl);
     }
     omitted.add(sourceUrl);
     problems.push({ url: targetUrl, error: message });
@@ -1119,14 +1134,8 @@ export async function executeMigration(
         }
         // Do not open a changed file to anyone, even before the final check.
         if (entry.opens) {
-          const tag = await verifyContent(current);
-          if (entry.state.resource.kind === "resource") {
-            const expected = entry.shareOnly
-              ? entry.state.targetEtag
-              : receipts.get(entry.state.resource.sourceUrl)?.etag;
-            if (!strongTag(expected) || expected !== tag)
-              throw new TypeError("Target changed before sharing");
-          }
+          const problem = await verifyContent(entry, true);
+          if (problem) throw problem;
           await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
           await checkCurrentCopy(entry);
         }
@@ -1177,9 +1186,9 @@ export async function executeMigration(
       current = entry.state.resource.targetUrl;
       if (outdated.has(current)) continue;
       const expected = written.get(current);
-      const [actual, etag] = await Promise.all([
+      const [actual, problem] = await Promise.all([
         expected ? readWrittenAccess(current, opts.signal) : undefined,
-        verifyContent(current),
+        verifyContent(entry),
       ]);
       if (expected) {
         if (!actual || !samePermissions(expected, actual.policy))
@@ -1190,17 +1199,11 @@ export async function executeMigration(
       if (entry.state.resource.kind === "container" && current !== state.target.root)
         folders.push(current);
       try {
+        if (problem) throw problem;
         await checkCurrentCopy(entry);
       } catch (error) {
         if (!(error instanceof SourceChanged)) throw error;
         omit(entry, error.reason, error);
-        continue;
-      }
-      // A matching hash or graph verifies the result, but cannot establish
-      // ownership of a new version. Keep only validators from our writes.
-      const saved = receipts.get(entry.state.resource.sourceUrl);
-      if (etag && saved?.etag && etag !== saved.etag) {
-        omit(entry, reasons.targetChanged, new TypeError("Target changed after write"));
         continue;
       }
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
@@ -1272,7 +1275,7 @@ export async function executeMigration(
     } else {
       const pause = pauseFor(error);
       if (pause) result.paused = pause.reason;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       const affected = error instanceof ResourceReadError ? error.resourceUrl : current;
       const url =
         resources.find((entry) => entry.state.resource.sourceUrl === affected)?.state.resource

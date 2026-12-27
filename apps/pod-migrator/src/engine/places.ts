@@ -19,6 +19,7 @@ export const reasons = {
   ruleChanged: "The sharing rules in the old pod changed during the move",
   unreviewed: "We couldn’t check the old file when you chose to replace this copy",
   targetChanged: "The file in the new pod changed after you made the plan",
+  unchecked: "We couldn’t check this copy in the new pod",
   tooBig: "It is too big for the room that is left, or for the new service",
   full: "The new pod is full",
   cancelled: "You stopped the move before this file arrived",

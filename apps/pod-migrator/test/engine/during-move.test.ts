@@ -9,6 +9,62 @@ import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 import { RdfNode } from "./rdf-node.js";
 
 it.each([
+  403,
+  404,
+  410,
+  500,
+  502,
+  "changed",
+  "after grant",
+] as const)("checks the healthy sibling when a copy cannot be read back (%s)", async (status) => {
+  const { source, target } = await pods("acp", "wac");
+  const from = `${source.root}a`,
+    to = `${target.root}a`,
+    other = `${target.root}z`;
+  for (const url of [from, `${source.root}z`]) {
+    source.store(url, "shared");
+    source.setAcl(url, await acl(source, url, policy(grant())));
+  }
+  const rows = new Map<string, MoveRow>();
+  const sides = {
+    source: source.side(),
+    target: target.side(),
+    leaving: true,
+    journal: {
+      previous: rows,
+      async put(row: MoveRow) {
+        rows.set(row.sourceUrl, row);
+      },
+    },
+  };
+  const plan = await planMigration(sides);
+  const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
+    ...sides,
+    onProgress({ phase, current }) {
+      if (current !== to || phase !== (status === "after grant" ? "grant" : "copy")) return;
+      if (status === "changed") target.store(to, "edited");
+      else target.denied.set(`GET ${to}`, status === "after grant" ? 500 : status);
+    },
+  });
+  expect(result.verified).toBe(false);
+  expect(rows.get(from)?.stage).not.toBe("verified");
+  if (status !== "after grant") expect(await target.permissions(to)).toEqual(new Set());
+  if (status === 502) {
+    expect(result.paused).toBe("busy");
+    expect(result.skipped.some((s) => s.url === from)).toBe(false);
+    return;
+  }
+  expect(result.paused).toBeUndefined();
+  expect(result.copied).toEqual([other]);
+  expect(result.skipped).toContainEqual({
+    url: from,
+    reason: expect.stringMatching(/new pod|check this copy/),
+  });
+  expect(await target.permissions(other)).toEqual(new Set(["read"]));
+  expect(rows.get(`${source.root}z`)?.stage).toBe("verified");
+});
+
+it.each([
   "strong",
   "weak",
 ] as const)("rejects a changed media type after upload with an unchanged %s tag", async (tag) => {
