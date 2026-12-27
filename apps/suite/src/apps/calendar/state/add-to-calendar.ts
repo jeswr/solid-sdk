@@ -5,7 +5,13 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { encodeRef } from "../../../lib/refs";
 import { registerOpenCopy } from "../../../lib/session/open-copies";
-import { type CalendarEvent, calendarIO, exportICal, ruleFromICal } from "../lib/model";
+import {
+  type CalendarEvent,
+  calendarIO,
+  expandEvent,
+  exportICal,
+  ruleFromICal,
+} from "../lib/model";
 import type { CalendarAccount } from "./repository";
 import { versionOf } from "./undo-change";
 import { addDays, type CalendarInfo, dateKey, localDate } from "./view";
@@ -101,6 +107,12 @@ export interface AddedEntry {
   outcome: "added" | "updated" | "unchanged";
   calendar: CalendarInfo;
   start: CalendarEvent["start"];
+  /** Only when Calendar kept a different schedule. Open an occurrence it actually has. */
+  different?: {
+    saved: CalendarEvent;
+    /** Without the earlier offer the person must decide whether to replace the dates. */
+    review?: { offered: CalendarEvent; version: string | null };
+  };
 }
 const COMPARED = ["name", "start", "end", "location", "description"] as const;
 type Compared = (typeof COMPARED)[number];
@@ -125,6 +137,14 @@ function series({ recurrence: rule, timeZone }: CalendarEvent) {
 }
 const same = (a: CalendarEvent, b: CalendarEvent) =>
   COMPARED.every((key) => equal(a, b, key)) && series(a) === series(b);
+const sameSchedule = (a: CalendarEvent, b: CalendarEvent) =>
+  equal(a, b, "start") && equal(a, b, "end") && series(a) === series(b);
+const scheduleOf = ({ start, end, recurrence, timeZone }: CalendarEvent) => ({
+  start,
+  end,
+  recurrence,
+  timeZone,
+});
 
 /**
  * An invitation can supply its own previous version. Manual adds cannot. Keep only enough to
@@ -140,6 +160,15 @@ function offers(key: string): Map<string, Offered> {
   } catch {
     return new Map();
   }
+}
+/** A partial or damaged device record is no evidence of a personal edit. */
+function knownOffer(value: Offered | undefined): Offered | undefined {
+  if (!value) return undefined;
+  const fields = [value.start, value.end];
+  if (value.series !== undefined) fields.push(value.series);
+  return fields.every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))
+    ? value
+    : undefined;
 }
 function fingerprints(key: string, event: CalendarEvent): Offered {
   const digest = (field: Compared | "series", value: unknown) =>
@@ -163,6 +192,22 @@ function remember(key: string, name: string, event: CalendarEvent) {
   }
 }
 
+/** A write finishing after sign-out must not put this account's history back. */
+function openHistory(account: CalendarAccount) {
+  const key = historyKey(account);
+  let live = true;
+  const close = registerOpenCopy(account.webId, async () => {
+    live = false;
+  });
+  return {
+    key,
+    close,
+    record(name: string, event: CalendarEvent) {
+      if (live) remember(key, name, event);
+    },
+  };
+}
+
 /** Without a known previous value, any difference could be the person's own edit. */
 function keepChanges(
   mine: CalendarEvent,
@@ -177,12 +222,7 @@ function keepChanges(
   // Exceptions and weekdays refer to this start and zone. Preserve a personal schedule together,
   // including the choice to stop repeating. A source change can still update the other fields.
   if (current.start !== was?.start || current.end !== was?.end || current.series !== was?.series)
-    Object.assign(kept, {
-      start: mine.start,
-      end: mine.end,
-      recurrence: mine.recurrence,
-      timeZone: mine.timeZone,
-    });
+    Object.assign(kept, scheduleOf(mine));
   return kept;
 }
 
@@ -238,11 +278,7 @@ export async function addEntries(
   entries: readonly CalendarEntry[],
 ): Promise<AddResult> {
   const io = calendarIO(account.fetch, account.storageUrl);
-  const key = historyKey(account);
-  let live = true;
-  const close = registerOpenCopy(account.webId, async () => {
-    live = false;
-  });
+  const { key, close, record } = openHistory(account);
   try {
     const existing = await entryDocuments(io, calendars);
     async function add(
@@ -265,9 +301,18 @@ export async function addEntries(
       const item = await io.loadEvent(found.url);
       if (!item || item.data.uid !== entry.source)
         throw new TypeError("The earlier event could not be identified");
-      const was = entry.was ? fingerprints(key, entryEvent(entry.was)) : offers(key).get(name);
+      const was = entry.was
+        ? fingerprints(key, entryEvent(entry.was))
+        : knownOffer(offers(key).get(name));
       const event = keepChanges(item.data, fingerprints(key, item.data), was, offered);
-      const placed = { ...found, start: event.start };
+      const placed: Omit<AddedEntry, "outcome"> = { ...found, start: event.start };
+      if (!sameSchedule(event, offered)) {
+        placed.different = { saved: item.data };
+        if (!was) {
+          placed.different.review = { offered, version: item.etag };
+          return { ...placed, outcome: "unchanged" };
+        }
+      }
       if (same(item.data, event)) return { ...placed, outcome: "unchanged" };
       await io.saveEvent(found.url, { ...item.data, ...event }, { etag: item.etag as string });
       return { ...placed, outcome: "updated" };
@@ -281,12 +326,38 @@ export async function addEntries(
         const added = await add(entry, name, offered);
         if (added) {
           result.entries.push(added);
-          if (live) remember(key, name, offered);
+          if (!added.different?.review) record(name, offered);
         }
       } catch {
         result.failed.push(entry.name);
       }
     return result;
+  } finally {
+    close();
+  }
+}
+
+/** Replace just the dates the person reviewed, over exactly the version they saw.
+ * saveEvent rechecks the document before its conditional PUT. Never recreate a removed entry. */
+export async function updateSchedule(
+  account: CalendarAccount,
+  entry: AddedEntry,
+): Promise<AddedEntry> {
+  const { different, url, calendar } = entry;
+  if (!different?.review) throw new EntryChangedError();
+  const { offered, version } = different.review;
+  if (!version || version.startsWith("W/") || version === "*")
+    throw new EntryChangedError("Calendar can't verify this version. Your dates haven't changed.");
+  const { close, record } = openHistory(account);
+  try {
+    const io = calendarIO(account.fetch, account.storageUrl);
+    const next = { ...different.saved, ...scheduleOf(offered) };
+    await io.saveEvent(url, next, { etag: version });
+    record(entryDocumentName(offered.uid as string), offered);
+    return { url, calendar, start: next.start, outcome: "updated" };
+  } catch (error) {
+    if ((error as { status?: number }).status === 412) throw new EntryChangedError();
+    throw error;
   } finally {
     close();
   }
@@ -312,8 +383,8 @@ export async function removeEntry(
 }
 
 export class EntryChangedError extends Error {
-  constructor() {
-    super("An event changed in Calendar. We kept it.");
+  constructor(message = "An event changed in Calendar. We kept it.") {
+    super(message);
   }
 }
 
@@ -342,6 +413,8 @@ export async function removeAdded(
 }
 
 export function resultMessage({ entries }: AddResult): string {
+  const different = entries.find((entry) => entry.different?.review);
+  if (different) return `${different.calendar.title} has a different schedule.`;
   const { length } = entries;
   const things = length === 1 ? "" : `${length} events `;
   const titles = [...new Set(entries.map((entry) => entry.calendar.title))].join(" and ");
@@ -352,11 +425,34 @@ export function resultMessage({ entries }: AddResult): string {
   return `${things ? `${things}updated` : "Updated"} in ${titles}`;
 }
 
+/** A person can keep a different time, drop a date, or shorten a series. If the
+ * picked day doesn't exist there, omit "at" to open the saved event itself. */
+function savedTime(entry: AddedEntry, openAt: Date) {
+  if (!entry.different) return whole(openAt);
+  const { saved } = entry.different;
+  if (!saved.recurrence || typeof saved.start === "string") return undefined;
+  const day = dateKey(openAt);
+  try {
+    const dates = expandEvent(
+      saved,
+      localDate(day),
+      localDate(addDays(day, 1)),
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      { maxDates: 25_000 },
+    );
+    const at = dates.find(({ start }) => dateKey(start) === day)?.start;
+    return at instanceof Date ? at : undefined;
+  } catch {
+    // The saved series can exceed the expansion budget. Its own document still opens.
+    return undefined;
+  }
+}
+
 /** Open one series at the picked occurrence, otherwise the earliest entry in its first week. */
 export function addedHref(entries: readonly AddedEntry[], openAt?: Date): string {
   const [first] = [...entries].sort((a, b) => (dateKey(a.start) < dateKey(b.start) ? -1 : 1));
   if (!first) return "/calendar";
-  const at = openAt && entries.length === 1 ? whole(openAt) : undefined;
+  const at = openAt && entries.length === 1 ? savedTime(first, openAt) : undefined;
   const params = new URLSearchParams({
     d: dateKey(at ?? first.start),
     event: encodeRef(first.url),
