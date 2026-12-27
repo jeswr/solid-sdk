@@ -1054,6 +1054,33 @@ it("moves focus to the neighbouring board when a menu action removes its card", 
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open B" }));
 });
 
+it("lets the menu and Undo return focus before focusing the right board", async () => {
+  // A browser will not focus a card while the menu still has the rest of the page inert.
+  const focus = HTMLElement.prototype.focus;
+  const respectInert = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions,
+  ) {
+    if (!this.closest("[inert]")) focus.call(this, options);
+  });
+  onTestFinished(() => void respectInert.mockRestore());
+  pod.list.mockResolvedValueOnce([stored("A", emptyScene()), stored("B", emptyScene())]);
+  render(<WhiteboardApp />);
+  const menu = await screen.findByRole("button", { name: "Actions for A" });
+  menu.focus();
+  await act(async () => void fireEvent.keyDown(menu, { key: "Enter" }));
+  expect(menu.closest("[inert]")).not.toBeNull();
+  await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open B" }));
+  const notice = (await screen.findByText("Deleted “A”")).closest(
+    "[data-sonner-toast]",
+  ) as HTMLElement;
+  const undo = within(notice).getByRole("button", { name: "Undo" });
+  await act(async () => undo.focus());
+  await act(async () => void fireEvent.click(undo));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open A" }));
+});
+
 it("makes a local comment available to copy even when the board cannot be opened", async () => {
   const writeText = vi.fn().mockRejectedValue(new Error("Clipboard unavailable"));
   const previous = Object.getOwnPropertyDescriptor(window.navigator, "clipboard");
