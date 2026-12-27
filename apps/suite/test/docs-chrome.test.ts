@@ -949,3 +949,15 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
   view.unmount();
 });
+
+it("gives a selected page break its own line on screen while print adds no ink", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const printed = css.match(/\.docs-page-break\s*\{[^{}]*break-after:\s*page;[^{}]*\}/u)?.[0];
+  expect(printed).toContain("visibility: hidden");
+  const shown = css.match(/\.docs-page-scale\[data-pages\] \.docs-page-break\s*\{[^{}]+\}/u)?.[0];
+  expect(shown).toContain("break-after: column");
+  expect(shown).not.toMatch(/height:\s*0/);
+  expect(css).not.toMatch(
+    /\.docs-page-scale\[data-pages\] \.docs-page-break::before\s*\{[^{}]*position:\s*absolute/u,
+  );
+});

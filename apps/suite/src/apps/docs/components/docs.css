@@ -2224,19 +2224,12 @@
     bottom: 0;
     height: var(--docs-sheet-bottom);
   }
-  /* What print does, so that the breaks agree. */
+  /* Keep the label in flow so the separator has a visible selection
+     outline. Only print collapses the label. */
   .docs-page-scale[data-pages] .docs-page-break {
-    position: relative;
-    height: 0;
-    margin-top: 0;
+    margin-block: 0;
+    justify-content: flex-end;
     break-after: column;
-  }
-  .docs-page-scale[data-pages] .docs-page-break::before {
-    position: absolute;
-    right: 0;
-    top: 0;
-    font-size: 11px;
-    opacity: 0.7;
   }
   .docs-page-scale[data-pages] .docs-page-break::after {
     display: none;
