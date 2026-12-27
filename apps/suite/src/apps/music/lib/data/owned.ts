@@ -26,6 +26,7 @@ import {
   type MusicNode,
   MusicWriteError,
   nameKey,
+  putConfirmed,
   Store,
   saveMusic,
   Track,
@@ -113,24 +114,30 @@ export async function createMusicBinary(
   fetch: typeof globalThis.fetch,
   storage: string,
   url: string,
-  bytes: ArrayBuffer,
+  bytes: ArrayBuffer | Blob,
   type: string,
+  needed: (urls: readonly string[]) => Promise<void> = async () => {},
 ): Promise<boolean> {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  // This includes repairs and artwork. Another tab may still be finishing a deletion.
+  await needed([url]);
   const response = await scoped(url, {
     method: "PUT",
     headers: { "Content-Type": type, "If-None-Match": "*" },
     body: bytes,
   });
-  if (response.ok) return true;
+  if (putConfirmed(response.status)) return true;
   if (response.status === 412) {
     const existing = await scoped(url);
-    if (existing.ok) {
+    if (existing.status === 200) {
       const saved = await existing.arrayBuffer();
-      if (saved.byteLength === bytes.byteLength) {
+      if (saved.byteLength === (bytes instanceof Blob ? bytes.size : bytes.byteLength)) {
         const [actual, expected] = await Promise.all([
           crypto.subtle.digest("SHA-256", saved),
-          crypto.subtle.digest("SHA-256", bytes),
+          crypto.subtle.digest(
+            "SHA-256",
+            bytes instanceof Blob ? await bytes.arrayBuffer() : bytes,
+          ),
         ]);
         const digest = new Uint8Array(expected);
         if (new Uint8Array(actual).every((byte, i) => byte === digest[i])) return false;

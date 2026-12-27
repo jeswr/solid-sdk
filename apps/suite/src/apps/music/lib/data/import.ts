@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Bringing files into the library, one or thousands. A file that can't be added never holds up
  * the others, and songs join the library in groups while the rest is still on its way.
@@ -109,6 +110,13 @@ export function importProblem(error: unknown): ImportProblem {
 
 const nameOf = (path: string) => path.split("/").at(-1) as string;
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+const pictureUrl = (base: string, type: CoverImage["type"]) =>
+  `${base}-cover.${{ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[type]}`;
+async function coverFor(file: MusicFile, bytes: ArrayBuffer) {
+  return (await extractAudioCover(bytes)) ?? file.cover?.();
+}
+const wordsType = "text/plain;charset=utf-8";
+const wordsBytes = (text: string) => new TextEncoder().encode(text).buffer;
 async function fileId(bytes: ArrayBuffer): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0"))
@@ -171,6 +179,28 @@ export async function importMusic(
   let done = 0;
   let stopped: Omit<ImportFailure, "file"> | undefined;
   let provisioned: Promise<void> | undefined;
+  const prepare = () => (provisioned ??= provision(fetch, storage, owner));
+  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  /** Only an exact, content-addressed match can be repaired with these bytes. */
+  async function storeAgain(found: readonly FoundFile[], justVerified: boolean) {
+    let repaired = false;
+    for (const { url, type, read } of found) {
+      const reply = await scoped(url, { method: "HEAD", cache: "no-cache" }).catch(
+        (error: unknown) => {
+          // A byte-for-byte match was just seen. A lost HEAD reply alone doesn't undo that.
+          if (justVerified) return undefined;
+          throw error;
+        },
+      );
+      if (!reply || reply.status === 200) continue;
+      if (reply.status !== 404 && reply.status !== 410)
+        throw new MusicWriteError(reply.status, reply.headers.get("etag"));
+      await prepare();
+      await createMusicBinary(fetch, storage, url, await read(), type, needed);
+      repaired = true;
+    }
+    return repaired;
+  }
   let waiting: Uploaded[] = [];
   let saving: Promise<void> = Promise.resolve();
   let committedAt = Date.now();
@@ -217,9 +247,15 @@ export async function importMusic(
         for (const [place, result] of linked.entries()) {
           const song = songs[place] as Uploaded;
           if (typeof result === "string") {
-            added.push(result);
             // Until now nothing in the library named these, so another device may have deleted them.
-            await storeAgain(fetch, storage, song.found).catch((error) => fail(song.file, error));
+            try {
+              await storeAgain(song.found, true);
+            } catch (error) {
+              fail(song.file, error);
+              song.claim.reject(error);
+              continue;
+            }
+            added.push(result);
             song.claim.resolve(result);
           } else {
             refused.push(song);
@@ -254,25 +290,51 @@ export async function importMusic(
     const base = `${musicRoot(storage)}files/${bytes ? await fileId(bytes) : ""}`;
     const contentUrl = file.url ?? `${base}.${ending}`;
     const known = index.song(contentUrl, details);
-    if (known?.contentUrl) {
-      const claim = claims.get(known.id);
-      if (!claim) existing.push(known.id);
-      else
-        doubles.push(
-          claim.promise.then(
-            (id) => existing.push(id),
-            (error) => fail(file, error),
-          ),
-        );
+    const pending = known && claims.get(known.id);
+    if (pending) {
+      doubles.push(
+        pending.promise.then(
+          (id) => existing.push(id),
+          (error) => fail(file, error),
+        ),
+      );
+      return;
+    }
+    if (known?.contentUrl && (!bytes || known.contentUrl !== contentUrl)) {
+      existing.push(known.id);
       return;
     }
     const targetId = known?.id ?? ownedId(storage, contentUrl);
     // From here on another copy of this song in the same folder is a double.
-    index.claim(targetId, { contentUrl, details });
+    if (!known?.contentUrl) index.claim(targetId, { contentUrl, details });
     const claim = Promise.withResolvers<string>();
     claim.promise.catch(() => {});
     claims.set(targetId, claim);
     try {
+      if (known?.contentUrl && bytes) {
+        // Linking the song may have succeeded even though putting its file back failed.
+        const linked: FoundFile[] = [{ url: contentUrl, type: file.type, read: async () => bytes }];
+        const image = known.albumId && index.albumById(known.albumId)?.imageUrl;
+        if (image?.startsWith(`${base}-cover.`)) {
+          const cover = await coverFor(file, bytes);
+          if (cover && pictureUrl(base, cover.type) === image) {
+            const read = async () => cover.bytes.buffer;
+            linked.push({ url: image, type: cover.type, read });
+          }
+        }
+        if (lyrics !== undefined && known.lyricsUrl === `${base}.lrc`) {
+          const text = lyrics;
+          linked.push({
+            url: known.lyricsUrl,
+            type: wordsType,
+            read: async () => wordsBytes(text),
+          });
+        }
+        const repaired = await storeAgain(linked, false);
+        (repaired ? added : existing).push(known.id);
+        claim.resolve(known.id);
+        return;
+      }
       const stored = await store();
       tooLarge = 0;
       // Asked for only now: a group can have left while this file was on its way.
@@ -287,8 +349,7 @@ export async function importMusic(
     )
       flush();
     async function store() {
-      provisioned ??= provision(fetch, storage, owner);
-      await provisioned;
+      await prepare();
       const written: string[] = [];
       const found: FoundFile[] = [];
       const write = async (
@@ -297,8 +358,7 @@ export async function importMusic(
         type: string,
         read: FoundFile["read"] = async () => body,
       ) => {
-        await needed([url]);
-        if (await createMusicBinary(fetch, storage, url, body, type)) written.push(url);
+        if (await createMusicBinary(fetch, storage, url, body, type, needed)) written.push(url);
         else found.push({ url, type, read });
       };
       const album = known?.albumId ?? `${details.albumArtist}\u0000${details.album}`;
@@ -311,20 +371,14 @@ export async function importMusic(
       if (wanted) covered.add(album);
       try {
         if (bytes) await write(contentUrl, bytes, file.type, () => file.read());
-        const cover = wanted
-          ? ((await extractAudioCover(bytes)) ?? (await file.cover?.()))
-          : undefined;
+        const cover = wanted ? await coverFor(file, bytes) : undefined;
         if (cover) {
-          coverUrl = `${base}-cover.${{ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[cover.type]}`;
+          coverUrl = pictureUrl(base, cover.type);
           await write(coverUrl, cover.bytes.buffer, cover.type);
         } else if (wanted) covered.delete(album);
         if (bytes && lyrics !== undefined && !known?.lyricsUrl) {
           lyricsUrl = `${base}.lrc`;
-          await write(
-            lyricsUrl,
-            new TextEncoder().encode(lyrics).buffer as ArrayBuffer,
-            "text/plain;charset=utf-8",
-          );
+          await write(lyricsUrl, wordsBytes(lyrics), wordsType);
         }
       } catch (error) {
         if (wanted) covered.delete(album);
@@ -340,6 +394,9 @@ export async function importMusic(
   }
 
   // Tags are read a folder at a time, because the songs of an album explain each other.
+  const order = new Map(files.map((file, index) => [file, index]));
+  const asChosen = (a: { file: MusicFile }, b: { file: MusicFile }) =>
+    (order.get(a.file) as number) - (order.get(b.file) as number);
   const byFolder = Map.groupBy(files, ({ path }) => albumFolder(path));
   for (const group of byFolder.values()) {
     const tagged: { file: MusicFile; metadata: Awaited<ReturnType<typeof readTags>> }[] = [];
@@ -356,7 +413,7 @@ export async function importMusic(
       },
       UPLOADS_AT_ONCE,
     );
-    tagged.sort((a, b) => group.indexOf(a.file) - group.indexOf(b.file));
+    tagged.sort(asChosen);
     const details = songDetails(
       tagged.map(({ file, metadata }) => ({ path: file.path, metadata })),
     );
@@ -379,30 +436,14 @@ export async function importMusic(
   flush();
   await saving;
   await Promise.all(doubles);
+  // Concurrent reads and repairs can finish in either order. Retry in the order chosen.
+  failed.sort(asChosen);
   return { added, existing, failed, left };
 }
 
 /** The folder of an album, whose discs can have folders of their own. */
 function albumFolder(path: string): string {
   return folderOf(path).replace(/(^|\/)(?:disc|disk|cd)\s*\d+[^/]*\/$/iu, "$1");
-}
-
-/** Stores those of these files that are no longer there. */
-async function storeAgain(
-  fetch: typeof globalThis.fetch,
-  storage: string,
-  found: readonly FoundFile[],
-): Promise<void> {
-  const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
-  for (const { url, type, read } of found) {
-    // Without an answer there is no reason to think that it has gone.
-    const status = await scoped(url, { method: "HEAD", cache: "no-cache" }).then(
-      (response) => response.status,
-      () => 0,
-    );
-    if (status === 404 || status === 410)
-      await createMusicBinary(fetch, storage, url, await read(), type);
-  }
 }
 
 /** Delete files that nothing in the library uses. Any doubt keeps them: they only take space. */

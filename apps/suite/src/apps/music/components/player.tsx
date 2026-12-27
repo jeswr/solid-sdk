@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6 (redesign: shared player, full-screen view, sleep timer)
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   Button,
@@ -54,9 +55,10 @@ import { currentLineAt } from "../lib/lyrics";
 import { artistHref, songHref } from "../lib/navigation";
 import { atQueueEnd } from "../lib/queue";
 import { songs } from "../lib/words";
+import { MAX_TRACKS } from "../playback/memory";
 import type { SleepTimer } from "../playback/player";
 import { useMusic } from "../state/music-context";
-import { useElapsed, usePlayer, usePlayerFailure } from "../state/player-context";
+import { useElapsed, usePlayer, usePlayerFailure, useQueueSync } from "../state/player-context";
 import { Artwork } from "./artwork";
 import { useDrawnAround } from "./drawn";
 import { Like } from "./like";
@@ -359,6 +361,86 @@ function Sleep() {
   );
 }
 
+/** Also shown outside the queue when saving needs a decision or a retry. */
+function QueueStatus({ detail = false }: { detail?: boolean }) {
+  const { resume, notice } = useQueueSync();
+  const { current, queue } = usePlayer();
+  const music = useMusic();
+  if (!resume) return null;
+  const { status, other } = notice;
+  const normal = status === "saved" || status === "saving" || status === "empty";
+  if (normal && !detail) return null;
+  const saved = other?.queue;
+  // The choice buttons disappear. Leave the keyboard in the player, or on the
+  // current song inside its open queue, without moving it away from a new focus.
+  const choose = (apply: typeof resume.takeSaved) => {
+    const dialog = document.activeElement?.closest('[role="dialog"]');
+    apply(notice);
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const next =
+        dialog?.querySelector<HTMLButtonElement>(
+          '.mus-queue [aria-current="true"] .mus-queue-song',
+        ) ??
+        document.querySelector<HTMLButtonElement>(".mus-player-cover") ??
+        document.querySelector<HTMLElement>(".mus-content h1");
+      next?.focus();
+    });
+  };
+  const title =
+    saved &&
+    music.snapshot?.library.tracks.find((track) => track.id === saved.tracks[saved.index])?.title;
+  const shared = queue.entries.some((entry) => entry.track.shared);
+  const message = {
+    saved: "Queue and position saved privately in your pod.",
+    saving: "Saving your queue and position…",
+    empty: "Play to save your queue and position privately in your pod.",
+    unavailable: "Couldn’t sync your queue and position with your pod. Check your connection.",
+    denied:
+      "You don’t have access to the saved queue. Check that you’re signed in to the right account.",
+    full: "Your pod is full. Free up some space to save your queue and position.",
+    private:
+      "Couldn’t confirm that your queue is private. Check sharing in your pod before trying again.",
+    invalid: "Music can’t read the saved queue safely. It hasn’t been replaced.",
+    missing: "The song saved on another device isn’t in this library. Check for new songs.",
+    changed: saved
+      ? `Another device saved ${title ? `“${title}” at ${time(saved.elapsed)}` : "a different queue"}. Using it here will pause playback.`
+      : "Another device cleared the queue. Clear it here too?",
+  }[status];
+  return (
+    <div className={`mus-queue-status${detail ? "" : " mus-queue-alert"}`}>
+      <p role={normal ? undefined : "status"}>
+        {normal && current?.shared ? "Shared songs stay on this device." : message}
+        {detail && !current?.shared && shared ? " Shared songs are left out." : ""}
+        {detail && queue.entries.length > MAX_TRACKS
+          ? ` Up to ${MAX_TRACKS} songs are saved, including the current one.`
+          : ""}
+      </p>
+      {status === "changed" && (
+        <Button variant="outline" onClick={() => choose(resume.takeSaved)}>
+          {saved ? "Use saved queue" : "Clear here too"}
+        </Button>
+      )}
+      {(status === "changed" || (status === "missing" && current)) && !current?.shared && (
+        <Button variant="outline" onClick={() => choose(resume.keepHere)}>
+          {current ? "Save this queue instead" : "Keep the queue closed"}
+        </Button>
+      )}
+      {status !== "changed" && status !== "saving" && (
+        <Button
+          variant={normal ? "ghost" : "outline"}
+          onClick={() => {
+            if (status === "missing") void music.refresh();
+            resume.refresh();
+          }}
+        >
+          {normal ? "Check for changes" : "Check again"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function QueueList() {
   const player = usePlayer();
   const { entries, currentId } = player.queue;
@@ -399,6 +481,7 @@ function QueueList() {
       </p>
       {entries.length ? (
         <>
+          <QueueStatus detail />
           <div className="mus-queue-head">
             <span className="mus-muted">
               {entries.length - playing - 1
@@ -481,9 +564,9 @@ function QueueList() {
                   <button
                     type="button"
                     className="mus-queue-song"
-                    aria-label={`Play ${track.title}`}
                     onClick={() => player.jump(entry.id)}
                   >
+                    <span className="mus-sr-only">Play </span>
                     <Artwork
                       name={track.albumTitle}
                       identity={track.albumId}
@@ -782,6 +865,7 @@ export function MusicPlayer() {
       <p role="status" className="mus-sr-only">
         {current && player.active ? `Now playing: ${current.title}, ${current.artist}` : ""}
       </p>
+      <QueueStatus />
       {current ? (
         <section ref={bar} className="mus-player" aria-label="Music player">
           <div className="mus-player-identity">

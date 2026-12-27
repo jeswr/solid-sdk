@@ -442,6 +442,15 @@ export function createDemoPod(options: DemoPodOptions): DemoPod {
       };
       if (known?.includes("*") || known?.includes(resource.etag)) return respond(304, headers);
       const asset = assetOf(resource.body);
+      // Music moves the stored recipe to Trash and back. Rendering every song in an
+      // album just to turn each WAV back into the same recipe can take minutes.
+      if (asset && "song" in asset && !head && given.get("x-solid-demo-copy") === "stored") {
+        return respond(
+          200,
+          { ...headers, "content-length": String(resource.body.byteLength) },
+          new Uint8Array(resource.body),
+        );
+      }
       if (asset) return respond(200, headers, head ? undefined : assetStream(asset));
       const body = new Uint8Array(resource.body);
       const part = head ? null : /^bytes=(\d+)-(\d*)$/.exec(given.get("range") ?? "");

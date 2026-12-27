@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /**
  * Mounted once around every app, so music carries on from one to the next. It costs a page
@@ -50,7 +51,7 @@ export function MusicPlayback({ children }: { children: ReactNode }) {
     () =>
       onBeforeSignOut(async (account) => {
         // Stopping first, or the player would write the queue down again as it closes.
-        if (store.player?.session.webId === account.webId) store.player.clear();
+        if (store.player?.session.webId === account.webId) store.player.signOut();
         queueMemory(account).clear();
         announceSignOut(account);
       }),

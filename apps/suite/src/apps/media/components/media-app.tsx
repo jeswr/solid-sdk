@@ -6,9 +6,12 @@ import {
   createMediaRepository,
   type MediaEntry,
   type MediaList,
+  type MediaListFile,
   MediaPrivacyError,
   type MediaRecord,
   type MediaRepository,
+  mediaImportKey,
+  type SharedMediaTitle,
 } from "@jeswr/solid-media-log";
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { BarChart3, CalendarDays, FileUp, Library, List, ListPlus, Plus } from "lucide-react";
@@ -41,6 +44,9 @@ import { readKind } from "../lib/diary";
 import { itemFor, itemHref } from "../lib/links";
 import { collections, LISTS_HREF, listHref } from "../lib/lists";
 import { type MediaFiles, mediaFiles } from "../lib/pod-files";
+import { checkMember } from "../lib/shared/access";
+import { SHARED_PATH, sharedListIn } from "../lib/shared/address";
+import { entryOf } from "../lib/shared/contents";
 import {
   againEntry,
   isOpen,
@@ -58,22 +64,32 @@ import { MediaContext, type MediaContextValue } from "../state/media-context";
 import { MediaStore } from "../state/media-store";
 import { reviewDraftsFor } from "../state/review-drafts";
 import { useMediaSearchItems } from "../state/use-search-items";
+import { useSharing } from "../state/use-sharing";
 import { AddDialog, type AddOutcome, DetailsDialog, FinishDialog } from "./dialogs";
 import { DiaryView } from "./diary-view";
-import { KIND_ICONS } from "./fields";
+import { KIND_ICONS, storageProblem } from "./fields";
 import { Front } from "./front";
 import { ItemView } from "./item-view";
 import { useKeyboardRoom } from "./keyboard-room";
 import { listActions } from "./list-actions";
 import { AddToListDialog, ListDetailsDialog } from "./list-dialogs";
+import { endingProblem } from "./list-sharing";
 import { ListPage, ListsView } from "./lists-view";
 import { MediaImportDialog } from "./media-import";
 import { usePagePosition } from "./page-position";
+import { IncompleteLink, SharedEntry } from "./shared-entry";
+import { SharedList } from "./shared-list";
 import { UnsavedReviews } from "./unsaved-reviews";
 import { YearView } from "./year-view";
 
 // Reads the Photos library, which nobody needs until they choose a cover.
 const CoverDialog = lazy(async () => ({ default: (await import("./cover-dialog")).CoverDialog }));
+
+// Most visits share nothing, and it brings the suite's share dialog along.
+const ShareList = lazy(async () => ({ default: (await import("./share-list")).ShareList }));
+const ReceivedLists = lazy(async () => ({
+  default: (await import("./received-lists")).ReceivedLists,
+}));
 
 const accountOf = ({ mode, webId, storageUrl }: PodSession) =>
   `${mode}\u0000${webId}\u0000${storageUrl}`;
@@ -98,7 +114,9 @@ async function openRepository(session: PodSession): Promise<MediaRepository> {
 }
 async function openFiles(session: PodSession): Promise<MediaFiles> {
   const { storage } = await openPodClient(session);
-  return mediaFiles(storage, privateContainerCheck(session, "Media"));
+  return mediaFiles(storage, privateContainerCheck(session, "Media"), (url) =>
+    checkMember(session, url, storage),
+  );
 }
 /** Where the sidebar, with its "Add item", is a closed drawer. */
 const compactQuery = "(max-width: 1023px)";
@@ -208,16 +226,17 @@ function Sidebar({
 function plainError(error: unknown, fallback: string): string {
   return error instanceof TypeError || error instanceof MediaPrivacyError
     ? error.message
-    : fallback;
+    : (storageProblem(error) ?? fallback);
 }
 type OpenDialog =
   | { name: "add"; title?: string; list?: MediaList }
   | { name: "list"; list?: MediaList }
   | { name: "lists"; records: readonly MediaRecord[] }
+  | { name: "share"; list: MediaList; records: readonly MediaRecord[]; folder: string }
   | { name: "finish" | "again" | "details" | "cover"; id: string }
   | null;
 
-const PAGES = ["item", "year", "diary", "lists", "list"] as const;
+const PAGES = ["item", "year", "diary", "lists", "list", "shared"] as const;
 
 function Tracker({ session }: { session: PodSession }) {
   const [attempt, setAttempt] = useState(0);
@@ -364,6 +383,54 @@ function Tracker({ session }: { session: PodSession }) {
     state.loading || state.error || state.incomplete ? undefined : state.records,
     lists.lists,
   );
+  const settled =
+    !offline &&
+    !state.loading &&
+    !state.error &&
+    !state.incomplete &&
+    !state.saving &&
+    !state.importJob?.running &&
+    lists.loaded &&
+    !lists.unavailable &&
+    !lists.unsupported &&
+    !lists.saving;
+  const sharing = useSharing(
+    session,
+    settled ? { lists: lists.lists, records: state.records } : undefined,
+  );
+  const share = async (list: MediaList) => {
+    if (!settled) {
+      toast.error("Wait until your library has loaded and your changes are saved, then try again.");
+      return;
+    }
+    try {
+      const records = store.getSnapshot().records;
+      const folder = await sharing.store.prepare(list, records);
+      setDialog({ name: "share", list, records, folder });
+    } catch (error) {
+      toast.error(plainError(error, `Couldn't check access to '${list.data.title}'. Try again.`));
+    }
+  };
+  const stopSharing = async (list: MediaList) => {
+    try {
+      await sharing.store.end(list.url);
+      toast.success(`'${list.data.title}' is no longer shared`);
+      return true;
+    } catch {
+      const { closed } = sharing.store.getSnapshot()[list.url] ?? {};
+      toast.error(endingProblem(list.data.title, closed));
+      return false;
+    }
+  };
+  /** What the person chose in the share dialog, looked at once it closes. */
+  const settleSharing = async ({ url, data: { title } }: MediaList) => {
+    try {
+      if ((await sharing.settle(url)) === undefined)
+        toast.error(`Couldn't check who can open '${title}'. Its page shows it once that's known.`);
+    } catch {
+      toast.error(endingProblem(title, sharing.store.getSnapshot()[url]?.closed));
+    }
+  };
   const update: MediaContextValue["update"] = (record, patch) => {
     void change(record, patch).catch((error: unknown) =>
       toast.error(plainError(error, `Couldn't save ${record.data.title}. Try again.`)),
@@ -472,10 +539,11 @@ function Tracker({ session }: { session: PodSession }) {
     entries: MediaEntry[],
     already: number,
     own: ReadonlySet<MediaEntry> | undefined,
+    files: readonly MediaListFile[],
   ) => {
-    router.replace("/media");
+    router.replace(entries.length ? "/media" : LISTS_HREF);
     void store
-      .importEntries(entries, already, own)
+      .importEntries(entries, already, own, files.length ? { files, store: listStore } : undefined)
       .then((job) => {
         if (job.error === "incomplete-library") {
           toast.error(
@@ -483,17 +551,26 @@ function Tracker({ session }: { session: PodSession }) {
           );
           return;
         }
+        const progress = job.lists;
         const message = [
           job.cancelled && "Import cancelled.",
           job.error === "owner-only" &&
             "Some items weren't saved because your pod couldn't confirm that only you can see them.",
-          `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
+          entries.length > 0 && `Added ${job.imported} ${job.imported === 1 ? "item" : "items"}.`,
           job.skipped > 0 && `${job.skipped} already on your shelf.`,
           job.failed > 0 && `${job.failed} couldn't be saved.`,
+          files.length > 0 && job.failed > 0 && "No lists were added. Try the same files again.",
+          progress &&
+            progress.added > 0 &&
+            `Added ${progress.added} ${progress.added === 1 ? "list" : "lists"}.`,
+          progress && progress.skipped > 0 && `${progress.skipped} already in your lists.`,
+          progress &&
+            progress.failed.length > 0 &&
+            `Couldn't save ${progress.failed.length === 1 ? `'${progress.failed[0]}'` : `${progress.failed.length} lists`}. Try the same files again.`,
         ]
           .filter(Boolean)
           .join(" ");
-        if (job.failed) toast.error(message);
+        if (job.failed || progress?.failed.length) toast.error(message);
         else toast.success(message);
       })
       .catch(() => toast.error("Couldn't start this import. Try again."));
@@ -504,6 +581,36 @@ function Tracker({ session }: { session: PodSession }) {
       ...(page === "shelf" && filters.query ? { title: filters.query } : {}),
     });
   const canAdd = !state.loading && !offline;
+  const shelf = {
+    records: state.records,
+    ready: canAdd && !state.error && !state.importJob?.running,
+    async add(item: SharedMediaTitle, status: "want" | "finished") {
+      const record = await store.save(entryOf(item, status));
+      toast.success(
+        status === "want"
+          ? `Added ${item.title} to what you want to try`
+          : `Added ${item.title} as finished`,
+        {
+          action: {
+            label: status === "want" ? "Open" : "Rate it",
+            onClick: () => router.push(itemHref(latest(record))),
+          },
+        },
+      );
+    },
+    async addAll(items: readonly SharedMediaTitle[]) {
+      // The same work can be on a list twice.
+      const entries = new Map(
+        items.map((item) => [mediaImportKey(entryOf(item)), entryOf(item)] as const),
+      );
+      const job = await store.importEntries([...entries.values()]).catch(() => undefined);
+      const added = job?.imported ?? 0;
+      if (added)
+        toast.success(`Added ${added} ${added === 1 ? "title" : "titles"} to what you want to try`);
+      if (!job || job.failed || job.error)
+        toast.error("Some titles couldn't be added. Try again for the ones that are left.");
+    },
+  };
   const context: MediaContextValue = {
     records: state.records,
     webId: session.webId,
@@ -527,6 +634,10 @@ function Tracker({ session }: { session: PodSession }) {
     listActions: onLists,
     addToLists: (records) => setDialog({ name: "lists", records }),
     addForList: (list, title) => setDialog({ name: "add", title, list }),
+    shared: sharing.shared,
+    checkSharing: (list) => sharing.store.checkBeforeDelete(list.url),
+    share,
+    stopSharing,
     shelfAddress: shelfAddress.current,
   };
   /** They are listed under "?". One letter does what the page's own button does. */
@@ -547,6 +658,13 @@ function Tracker({ session }: { session: PodSession }) {
   if (shown && isOpen(shown.data))
     shortcuts.push(["f", "Mark as finished", () => context.finish(shown), canAdd]);
   const job = state.importJob;
+  const listsDone = job?.lists && job.lists.added + job.lists.skipped + job.lists.failed.length;
+  const sharedFolder = sharedListIn(params.get("list"));
+  const toLists = (
+    <Button asChild variant="outline">
+      <Link href={LISTS_HREF}>Go to your lists</Link>
+    </Button>
+  );
   const addButton = (className?: string) =>
     // Small screens have a round button within thumb's reach instead.
     compact ? undefined : (
@@ -597,12 +715,14 @@ function Tracker({ session }: { session: PodSession }) {
               <p>
                 {job.checking
                   ? "Checking your library for duplicates…"
-                  : `Added ${job.imported} of ${job.total}`}
+                  : job.lists
+                    ? `Saving lists… ${listsDone} of ${job.lists.total}`
+                    : `Added ${job.imported} of ${job.total}`}
               </p>
               <progress
                 aria-label="Import"
-                max={job.total}
-                {...(job.checking ? {} : { value: job.processed })}
+                max={job.lists?.total ?? (job.total || 1)}
+                {...(job.checking ? {} : { value: listsDone ?? job.processed })}
               />
               <Button size="sm" variant="ghost" onClick={() => store.cancelImport()}>
                 Cancel import
@@ -614,7 +734,27 @@ function Tracker({ session }: { session: PodSession }) {
               Some of your library couldn't be read yet. Refresh to try again.
             </p>
           )}
-          {state.loading ? (
+          {sharing.problem && (page === "list" || page === "lists") && (
+            <div className="media-notice" role="status">
+              <p>Couldn't check your shared lists. Other people may still see an older copy.</p>
+              <Button size="sm" variant="outline" disabled={!settled} onClick={sharing.retry}>
+                Check sharing again
+              </Button>
+            </div>
+          )}
+          {page === "shared" ? (
+            sharedFolder ? (
+              <SharedList
+                key={sharedFolder}
+                session={session}
+                folder={sharedFolder}
+                shelf={shelf}
+                back={toLists}
+              />
+            ) : (
+              <IncompleteLink action={toLists} />
+            )
+          ) : state.loading ? (
             <>
               {page === "shelf" && <AppHeading>Media</AppHeading>}
               <LoadingSkeleton preset="grid" label="Loading your shelf" />
@@ -678,7 +818,11 @@ function Tracker({ session }: { session: PodSession }) {
                 />
               )}
               {page === "lists" && (state.records.length > 0 || !state.error) && (
-                <ListsView onNew={() => setDialog({ name: "list" })} onRetry={retry} />
+                <ListsView onNew={() => setDialog({ name: "list" })} onRetry={retry}>
+                  <Suspense>
+                    <ReceivedLists session={session} />
+                  </Suspense>
+                </ListsView>
               )}
               {page === "list" && (state.records.length > 0 || !state.error) && (
                 <ListPage
@@ -751,7 +895,7 @@ function Tracker({ session }: { session: PodSession }) {
             <span className="sr-only">New list</span>
           </button>
         )}
-        {compact && !["item", "lists", "list"].includes(page) && (
+        {compact && !["item", "lists", "list", "shared"].includes(page) && (
           <button type="button" className="media-add" onClick={add} disabled={!canAdd}>
             <Plus size={24} aria-hidden="true" />
             <span className="sr-only">Add item</span>
@@ -788,6 +932,20 @@ function Tracker({ session }: { session: PodSession }) {
       {dialog?.name === "lists" && (
         <AddToListDialog chosen={dialog.records} onClose={() => setDialog(null)} />
       )}
+      {dialog?.name === "share" && (
+        <Suspense>
+          <ShareList
+            session={session}
+            folder={dialog.folder}
+            list={dialog.list}
+            records={dialog.records}
+            onClose={() => {
+              setDialog(null);
+              void settleSharing(dialog.list);
+            }}
+          />
+        </Suspense>
+      )}
       {dialog?.name === "finish" && chosen && (
         <FinishDialog record={chosen} onClose={() => setDialog(null)} />
       )}
@@ -812,6 +970,7 @@ function Tracker({ session }: { session: PodSession }) {
       {importing && !state.loading && (
         <MediaImportDialog
           records={state.records}
+          lists={lists.loaded && !lists.unavailable && !lists.unsupported ? lists.lists : undefined}
           offline={offline || !!job?.running}
           onClose={() => router.replace(shelfAddress.current)}
           onImport={runImport}
@@ -821,6 +980,10 @@ function Tracker({ session }: { session: PodSession }) {
   );
 }
 export function MediaApp() {
+  const pathname = useRoutePathname();
+  // Someone without an account can open a link to a shared list, and nothing else.
+  const [inside, setInside] = useState(pathname !== SHARED_PATH);
+  if (!inside && pathname === SHARED_PATH) return <SharedEntry onAccount={() => setInside(true)} />;
   return (
     <AppSessionGuard>
       <PodSessionProvider>

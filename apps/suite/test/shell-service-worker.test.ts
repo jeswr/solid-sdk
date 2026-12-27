@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -773,6 +774,23 @@ describe("a part of a video", () => {
     const given = { body: four(), size: 100, type: "video/mp4" };
     const { play } = await watching(() => given, context);
     expect((await play())?.headers.get("content-range")).toBe("bytes 8-11/100");
+  });
+  it("serves recording ranges only to a player, without a network or cache copy", async () => {
+    const context = scope({ ...shellRoutes, ...assets });
+    new Function("self", serviceWorkerSource("v2"))(context.sw);
+    const given = { body: four(), size: 100, type: "audio/wav" };
+    const { play, untouched } = await watching(() => given, context);
+    const request = new Request(`${origin}/media-part/abc`, { headers: { range: "bytes=8-" } });
+    expect(await play(request)).toBeUndefined();
+    Object.defineProperty(request, "destination", { value: "audio" });
+    const response = await play(request);
+    expect(response?.status).toBe(206);
+    expect(response?.headers.get("content-type")).toBe("audio/wav");
+    expect(response?.headers.get("content-range")).toBe("bytes 8-11/100");
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+    given.type = "audio/wav, text/html";
+    expect((await play(request))?.status).toBe(504);
+    expect(untouched()).toBe(true);
   });
   it("is refused without a page to ask or a place to start", async () => {
     const { play, page } = await watching(() => null);

@@ -3,7 +3,8 @@
 // next, in an empty pod on a real server.
 
 import type { Page } from "@playwright/test";
-import { expect, settled, test } from "./people";
+import { expect, newContext, settled, signedIn, test } from "./people";
+import { copiedLink } from "./two-people";
 
 test("Media logs a film that was on the list, moves a book on, and keeps a goal", async ({
   page,
@@ -171,4 +172,69 @@ test("Media keeps what is next in order, and starting takes it out until it is u
   await page.goto("/media?kind=game");
   await at("Hollow Keep", 1, 3);
   await at("Paper Boats", 2, 3);
+});
+
+test("Media gives a list to someone and to anyone with the link, and takes it back", async ({
+  page,
+  browser,
+}) => {
+  test.slow();
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  await shelve(page, ["Winter Signal"]);
+  await page.goto("/media/lists");
+  await main.getByRole("button", { name: "New list" }).first().click();
+  await dialog.getByLabel("Name").fill("For the long weekend");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await main.getByRole("combobox", { name: "Add a title to this list" }).fill("Winter Signal");
+  await page.getByRole("option", { name: /^Winter Signal/ }).click();
+  await expect(main.getByText("Added Winter Signal")).toBeVisible();
+  await settled(page);
+
+  const bob = await signedIn(browser, "Bob");
+  await main.getByRole("button", { name: "Share list" }).click();
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(bob.person.webId);
+  await picker.press("Enter");
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: bob.person.name })).toBeVisible();
+  const link = await copiedLink(page, dialog);
+  const sharing = main.getByRole("region", { name: "Sharing", exact: true });
+  await expect(sharing).toContainText("Shared with 1 person");
+
+  // Bob keeps a title from it. Without an account nothing of it is shown yet.
+  const theirs = await bob.context.newPage();
+  await theirs.goto(link);
+  await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
+  await expect(
+    theirs.getByRole("heading", { level: 1, name: "For the long weekend" }),
+  ).toBeVisible();
+  await theirs.getByRole("button", { name: "Want to watch: Winter Signal" }).click();
+  await expect(theirs.getByRole("link", { name: /Winter Signal, on your shelf/ })).toBeVisible();
+  await settled(theirs);
+  await bob.close();
+  const context = await newContext(browser);
+  const visitor = await context.newPage();
+  await visitor.goto(link);
+  await expect(visitor.getByText("This list is private")).toBeVisible();
+
+  await sharing.getByRole("button", { name: "Manage access" }).click();
+  await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
+  await page.getByRole("option", { name: /^Anyone with the link/ }).click();
+  await settled(page);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await visitor.reload();
+  await expect(visitor.getByText("Winter Signal", { exact: true }).first()).toBeVisible();
+  await expect(visitor.getByRole("link", { name: "Sign in to keep titles" })).toBeVisible();
+
+  // A list that others can open is deleted only after asking, and closes for them with it.
+  await main.getByRole("button", { name: "Delete list" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("can't open it any more");
+  await ask.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("'For the long weekend' is no longer shared")).toBeVisible();
+  await expect(page.getByText("Deleted 'For the long weekend'")).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByText(/no longer shared|is private/)).toBeVisible();
+  await context.close();
 });

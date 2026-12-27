@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Deleting songs asks nothing, and can be undone until their files go.
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
 import { act, h, key, mount } from "./drive-ui-dom";
@@ -16,7 +17,7 @@ import {
   listPlaylists,
   type MusicPlaylist,
 } from "../src/apps/music/lib/data/playlists";
-import { loadMusic, Track } from "../src/apps/music/lib/model";
+import { Album, loadMusic, saveMusic, Track } from "../src/apps/music/lib/model";
 import { albumHref } from "../src/apps/music/lib/navigation";
 import { type DeletedSongs, MusicProvider, useMusic } from "../src/apps/music/state/music-context";
 import { PlayerProvider } from "../src/apps/music/state/player-context";
@@ -85,6 +86,28 @@ afterEach(() => {
 });
 
 describe("undoing a deletion", () => {
+  it("protects all the demo song addresses before the first file write", async () => {
+    const pod = createDemoPod({ root });
+    const pending = new Set<string>();
+    let files = 0;
+    const fetch: Http = async (input, init) => {
+      const url = String(input);
+      if (method(init) === "PUT" && url.endsWith(".wav")) {
+        expect(pending.delete(url)).toBe(true);
+        files++;
+      }
+      return pod.fetch(input, init);
+    };
+    await ensureSample(
+      { mode: "demo", fetch, storageUrl: root, webId },
+      new Date(),
+      async (urls) => {
+        for (const url of urls) pending.add(url);
+      },
+    );
+    expect(files).toBe(40);
+    expect(pending.size).toBe(0);
+  });
   it("puts an album back exactly: its songs, artist, cover, likes and places in playlists", async () => {
     const { pod, load } = await pods();
     const tracks = await songsOn(load, "Soft Horizons");
@@ -306,6 +329,22 @@ describe("the files of deleted songs", () => {
     expect(await files.take(other)).toBeUndefined();
     expect(localStorage.length).toBe(0);
   });
+  it("remembers failed picture cleanups and waits for another tab's Undo before removing a shared picture", async () => {
+    const remove = vi
+      .fn(async (_files: readonly string[]) => [] as string[])
+      .mockRejectedValueOnce(new Error("offline"));
+    const files = deletedFiles(account, remove);
+    const second = deletedFiles(account, remove);
+    const id = files.keep(["song", "picture"]);
+    await second.discard([]);
+    await second.discard(["old", "picture"]);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(["old"]);
+    await files.takeUp();
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenLastCalledWith(["old"]);
+    expect(await files.take(id)).toEqual(["song", "picture"]);
+    expect(localStorage.length).toBe(0);
+  });
   it("are named again when the pod can't delete them now", async () => {
     const { pod, load } = await pods();
     const [song] = await songsOn(load, "Soft Horizons");
@@ -442,6 +481,49 @@ describe("in Music", () => {
     const now = (await load()).tracks.find(({ contentUrl }) => contentUrl === own?.contentUrl);
     expect(now).toBeTruthy();
     expect((await pod.fetch(own?.contentUrl as string, { method: "HEAD" })).status).toBe(200);
+  });
+
+  it("keeps the album picture that Undo still needs when another album replaces the same picture", async () => {
+    const { pod, load } = await pods();
+    const before = await load();
+    const albums = before.albums.filter((album) => album.tracks.length).slice(0, 2);
+    const first = albums[0] as (typeof albums)[number];
+    const second = albums[1] as (typeof albums)[number];
+    const url = `${musicRoot(root)}files/shared-cover.jpg`;
+    await pod.fetch(url, {
+      method: "PUT",
+      body: "original",
+      headers: { "Content-Type": "image/jpeg" },
+    });
+    for (const album of albums) {
+      const doc = await loadMusic(pod.fetch, album.id.split("#")[0] as string);
+      new Album(album.id, doc.dataset).imageUrl = url;
+      await saveMusic(pod.fetch, root, doc.url, doc.dataset, { ifMatch: doc.etag as string });
+    }
+    await open(null, pod.fetch);
+    let deleted: DeletedSongs | undefined;
+    await act(async () => {
+      deleted = await music.removeTracks(first.tracks.map((track) => track.id));
+      expect(deleted?.albums).toContain(first.id);
+      deleted?.offered(() => {});
+    });
+    await act(async () => {
+      const saved = await music.editAlbum(second.id, {
+        title: second.title,
+        artist: second.artist,
+        year: second.year,
+        cover: new Blob(["new"], { type: "image/jpeg" }),
+      });
+      expect(saved).toBe(second.id);
+    });
+    expect(await (await pod.fetch(url)).text()).toBe("original");
+    await act(async () => {
+      await deleted?.undo();
+    });
+    const after = await load();
+    expect(after.albums.find((album) => album.id === first.id)?.imageUrl).toBe(url);
+    expect(after.albums.find((album) => album.id === second.id)?.imageUrl).not.toBe(url);
+    expect(await (await pod.fetch(url)).text()).toBe("original");
   });
   it("keeps the files when putting the songs back fails, for another try", async () => {
     const { pod, load } = await pods();
