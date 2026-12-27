@@ -1,6 +1,13 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
-/** One record for each edit that still needs to reach the pod. */
+/**
+ * 1. Keep a sent edit intact. Append later edits to the same record, including Undo,
+ *    after it and wait for its result.
+ * 2. Settle only the edit whose write or fresh read confirmed its result.
+ * 3. Before deleting a trip, wait for earlier writes to its bookings to be confirmed.
+ * 4. Delete only unchanged booking files shown at Delete, even after a refresh or
+ *    offline replay. Report the other files and leave them for review.
+ */
 import {
   includes,
   type Reservation,
@@ -604,6 +611,7 @@ export function offlineStore(
 export type Target = Pick<
   TripsState,
   | "getSnapshot"
+  | "finished"
   | "version"
   | "resolveId"
   | "edit"
@@ -743,6 +751,20 @@ export interface Replayed {
   /** Changes that the pod didn't take. They are kept, for the next time Trips opens. */
   failed: Operation[];
 }
+
+/** A move writes its destination before it unlinks the source. A whole-trip removal
+ * can include that unlink, so the original links still determine which writes it needs. */
+function recordsOf(op: Operation) {
+  if (op.kind === "delete trip") return [op.id, ...op.trip.reservations];
+  if (op.kind === "put") return [op.id, op.item.id, ...(op.replaces ?? []).map(({ id }) => id)];
+  if (op.kind === "take off") return [op.id, op.item.id];
+  return [op.id];
+}
+const overlaps = (before: Operation, after: Operation) => {
+  const affected = new Set(recordsOf(before));
+  return recordsOf(after).some((id) => affected.has(id));
+};
+
 /** Saves the changes kept, each once, over what the pod holds now. */
 export async function replay(
   kept: KeptChanges,
@@ -757,18 +779,25 @@ export async function replay(
     list.push(op);
   };
   while (!signal.aborted) {
+    // A view with pending writes is optimistic. It cannot confirm any queued edit.
+    if (state.getSnapshot().saving) {
+      await state.finished();
+      continue;
+    }
     const changes = kept.read();
     if (!changes) break;
     const ops = changes.waiting.filter((op) => !passed.has(keyOf(op)));
     const [op] = ops;
     if (!op) break;
     const latest = state.getSnapshot();
+    const earlier = changes.waiting.slice(0, changes.waiting.indexOf(op));
     // An incomplete list is no evidence of deletion. A booking also depends on its trip
     // having been created. Keep the whole addition together after a refusal.
     if (
       latest.incomplete ||
       latest.outdated ||
       latest.notice?.skipped ||
+      (op.kind === "delete trip" && earlier.some((other) => overlaps(other, op))) ||
       result.failed.some((failed) => failed.kind === "new trip" && failed.id === op.id)
     ) {
       pass(result.failed, op);
@@ -815,7 +844,14 @@ export async function replay(
     else if (stands !== "ready") {
       if (stands === "gone") result.gone.push(op);
       passed.add(keyOf(op));
-      if (stands !== "gone" || !(options?.retainMissing || missingFile(op, latest, state.owns)))
+      if (
+        stands !== "gone" ||
+        !(
+          options?.retainMissing ||
+          missingFile(op, latest, state.owns) ||
+          ops.some((other) => other.kind === "delete trip" && overlaps(op, other))
+        )
+      )
         kept.settle(sent);
     } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
       pass(result.failed, op);

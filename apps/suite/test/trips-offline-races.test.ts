@@ -292,3 +292,37 @@ it("keeps the unseen file out of automatic cleanup even when Delete must be retr
     { count: 1, unused: [{ id: t.room.id }] },
   ]);
 });
+
+it("does not send Delete while a booking edit is refused, even with an older view of the trip", async () => {
+  const t = await twoTabs();
+  const older = t.disconnected(t.state.getSnapshot());
+  await t.offline.editBooking(t.room.id, { ...stay, notes: "Use side entrance" });
+  await older.removeTrip(t.a).saved;
+  t.wire.refuse = (method, url) =>
+    method === "PUT" && url === documentOf(t.room.id)
+      ? new Response(null, { status: 403 })
+      : undefined;
+  t.calls.length = 0;
+  await (await t.reopen()).send();
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.a)}`);
+  expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  t.wire.refuse = undefined;
+  const again = await t.reopen();
+  expect((await again.send()).both).toMatchObject([{ kind: "delete trip", id: t.a }]);
+  expect((await t.store.load()).reservations).toMatchObject([{ notes: "Use side entrance" }]);
+});
+
+it("keeps a move and Delete waiting together when the destination is gone", async () => {
+  const t = await twoTabs();
+  t.offline.move(t.room.id, t.a, t.b);
+  await t.offline.finished();
+  await t.offline.removeTrip(t.a).saved;
+  await t.state.removeTrip(t.b).saved;
+  t.calls.length = 0;
+  for (let retry = 0; retry < 2; retry++) {
+    const next = await t.reopen();
+    expect((await next.send()).gone).toMatchObject([{ kind: "put", id: t.b }]);
+    expect((await t.store.load()).trips).toMatchObject([{ id: t.a, reservations: [t.room.id] }]);
+    expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+  }
+});
