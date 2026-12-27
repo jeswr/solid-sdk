@@ -72,7 +72,7 @@ export function recoverySheet(id: string, rows: string[][], snapshot: Snapshot) 
     cellData,
     rowCount: rows.length + 1,
     columnCount: 3,
-    columnData: { 0: { w: 150 }, 1: { w: 80 }, 2: { w: 360 } },
+    columnData: { 0: { w: 96 }, 1: { w: 60 }, 2: { w: 360 } },
   };
   return {
     ...snapshot,

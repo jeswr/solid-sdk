@@ -866,6 +866,15 @@ it.each([
   await after.destroy();
 });
 
+it("leaves space for the recovered words beside their address on a phone", () => {
+  const book = recoverySheet("local", [["Data", "A1", "Words kept here"]], snapshot());
+  const { local } = book.sheets as unknown as {
+    local: { columnData: { 0: { w: number }; 1: { w: number } } };
+  };
+  // Keep at least 150 px for the text after the row numbers and scrollbar.
+  expect(375 - 56 - local.columnData[0].w - local.columnData[1].w).toBeGreaterThanOrEqual(150);
+});
+
 it("keeps the original references and literal words when a row or column is removed", () => {
   const local = new Doc();
   const merged = new Doc();

@@ -210,6 +210,11 @@ test("a copy keeps an uploaded tab when its layout still needs saving after relo
     return (engine.snapshot().sheetOrder as string[])[1];
   });
   expect(imported).toBeTruthy();
+  await page
+    .getByTestId("univer-container")
+    .getByText("Recovered sheet 1", { exact: true })
+    .click();
+  await expect.poll(() => page.evaluate(() => window.__sheetsEngine?.exportCsv())).toBe(csv);
   await accessible(page, info, "recovery-import");
   await keep.click();
   await expect(page).not.toHaveURL(original);
