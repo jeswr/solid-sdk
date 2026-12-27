@@ -208,11 +208,11 @@ export function createTripsState(
   }
   /** A booking we created for this trip stays ours to share with it only for as long
    * as it stays on it. Someone else may have put it back after it left. */
-  const addedHere = new Map<string, string>();
+  const addedHere = new Map<string, { trip: string; file: Reservation }>();
   function confirm(snapshot: TripSnapshot) {
     confirmed = snapshot;
     snapshot.trips.forEach(rememberSharing);
-    for (const [id, on] of addedHere)
+    for (const [id, { trip: on }] of addedHere)
       if (!confirmed.trips.some((trip) => trip.id === on && trip.reservations.includes(id)))
         addedHere.delete(id);
   }
@@ -517,7 +517,7 @@ export function createTripsState(
     ),
   });
   const addedTo = (id: string, tripId?: string) => {
-    const on = addedHere.get(actual(id));
+    const on = addedHere.get(actual(id))?.trip;
     return on !== undefined && (tripId === undefined || actual(on) === actual(tripId));
   };
   const saveLinked = (trip: Trip, links: readonly Reservation[]) =>
@@ -566,7 +566,7 @@ export function createTripsState(
       }
       const saved = await saveLinked(onto(trip, [...link, ...added]), link);
       for (const [at, item] of create.entries()) moved(item.id, added[at]?.id as string);
-      for (const { id } of written) addedHere.set(id, saved.id);
+      for (const file of written) addedHere.set(file.id, { trip: saved.id, file });
       return {
         ...snapshot,
         trips: snapshot.trips.map((entry) => (entry.id === saved.id ? saved : entry)),
@@ -1330,15 +1330,15 @@ export function createTripsState(
             const original = known.find((file) => is(item, file.id));
             // Undo can recreate a shown booking at a new address and version here.
             // Otherwise, automatic cleanup is limited to the version the owner saw.
-            const privateFile =
-              original?.etag === item.etag &&
-              original?.modified === item.modified &&
-              privateTrip &&
-              !isShared(store.readers?.(item.id));
+            const created = addedHere.get(item.id);
+            const sameVersion =
+              original?.etag === item.etag && original?.modified === item.modified;
+            const privateFile = privateTrip && !isShared(store.readers?.(item.id));
             if (
               !original ||
               !sameBooking(original, item) ||
-              (!addedTo(item.id, trip.id) && !privateFile)
+              (!sameVersion && created?.file !== item) ||
+              (created?.trip !== trip.id && !privateFile)
             ) {
               offered.push(item);
               continue;

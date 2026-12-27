@@ -368,3 +368,18 @@ it("keeps the booking for review if the owner declines the move before deleting 
   expect((await t.store.load()).reservations).toMatchObject([{ id: t.room.id }]);
   expect(retry.both).toMatchObject([{ kind: "delete trip", id: t.a }]);
 });
+
+it("keeps a file rewritten elsewhere with identical details during refresh", async () => {
+  const t = await twoTabs();
+  expect(t.state.added(t.room.id, t.a)).toBe(true);
+  const newer = await t.store.updateReservation(t.room, stay);
+  expect(newer.etag).not.toBe(t.room.etag);
+  const remove = vi.spyOn(t.store, "removeReservation");
+  const refresh = t.state.refresh();
+  const deletion = t.state.removeTrip(t.a);
+  await refresh;
+  expect(await deletion.saved).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+  expect((await t.store.load()).reservations).toMatchObject([{ id: t.room.id }]);
+  expect(t.state.getSnapshot().retained).toMatchObject([{ count: 1, unused: [{ id: t.room.id }] }]);
+});
