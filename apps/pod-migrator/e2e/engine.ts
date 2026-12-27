@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { reportItem } from "@jeswr/pod-access";
@@ -99,6 +100,8 @@ export async function planMigration({ onProgress }: { onProgress?: (progress: un
 export function finalizePlan(plan: unknown, resolutions: unknown) {
   return { plan, resolutions };
 }
+
+export const finalizePlanInSteps = finalizePlan;
 
 export async function executeMigration(
   _plan: unknown,

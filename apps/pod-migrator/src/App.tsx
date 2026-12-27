@@ -1,13 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { ErrorBoundary, ThemeProvider, ThemeToggle } from "@jeswr/app-shell";
-import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   addRegistrations,
   addToProfile,
-  arrived,
+  arrivalCheck,
   missingFromProfile,
   movedRegistrations,
   newAddress,
@@ -15,18 +15,43 @@ import {
   readOldAccount,
 } from "./auth/account.js";
 import type { PodConnection } from "./auth/connections.js";
+import { deadline } from "./browser.js";
+import { PlanBlock } from "./engine/blocked.js";
 import {
   createPodHttp,
   executeMigration,
   finalizePlan,
+  finalizePlanInSteps,
   type MigrationPlan,
   type MigrationResult,
+  type OptionId,
   type PodSide,
   type Progress,
   planMigration,
   type Resolutions,
 } from "./engine/index.js";
-import { isLeftOut, leftUnshared, RAN_OUT, reasons, withPlaces } from "./engine/places.js";
+import { InventoryLimitError, MAX_ITEMS } from "./engine/inventory-limit.js";
+import {
+  isLeftOut,
+  leftUnshared,
+  notCopied,
+  RAN_OUT,
+  RUN_RECORD,
+  reasons,
+  withPlaces,
+} from "./engine/places.js";
+import { type PauseReason, pauseFor } from "./engine/retry.js";
+import { assertDisjoint, checkedDestination } from "./engine/target-url.js";
+import {
+  accountPair,
+  listMoves,
+  MissingChoices,
+  openMove,
+  type PreparedMove,
+  RecordConflict,
+  removeMove,
+  type SavedMove,
+} from "./history.js";
 import {
   type AccountOutcome,
   AccountResult,
@@ -37,20 +62,35 @@ import {
   TooBig,
 } from "./ui/AfterMove.js";
 import { ConnectionCard } from "./ui/ConnectionCard.js";
-import { files, inside, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
+import { files, onPodSpaces, peopleLeftBehind, staysBehind } from "./ui/leaving.js";
 import { type AccountOffer, NewAccountChoices } from "./ui/NewAccount.js";
 import { OldPodChoice } from "./ui/OldPod.js";
 import { PlanReport } from "./ui/Report.js";
-import { copyName, podPath } from "./ui/report-words.js";
+import { blockedStart, copyName, podPath } from "./ui/report-words.js";
 import { WhatMoves } from "./ui/WhatMoves.js";
+import { keepAwake } from "./ui/wake.js";
 
 export type { MigrationPlan, OptionId, ReportKind, Resolutions } from "./engine/index.js";
 
 const steps = ["Your old pod", "Your new pod", "Options", "Check the plan", "Moving", "Result"];
+const pauseWords: Record<PauseReason, string> = {
+  storage: "This browser couldn’t save the move. Make room for site data, then continue.",
+  network: "The connection was lost. Check your internet connection, then continue.",
+  signin: "Sign in again to the same accounts, then continue.",
+  busy: "The pod asked us to wait. Try again in a little while.",
+  quota: "The new pod is full. Make room, then continue.",
+};
 const phaseLabels: Record<Progress["phase"], string> = {
   crawl: "Finding your files",
   "read-access": "Reading who can open what",
+  inventory: "Finding files in your new pod",
+  "check-target": "Checking your new pod",
+  compare: "Comparing files in both pods",
+  preflight: "Checking who can still open your files",
   plan: "Preparing your plan",
+  review: "Checking your choices",
+  prove: "Checking who can open each copy",
+  read: "Reading your files",
   lock: "Making your new folders, private at first",
   copy: "Copying your files",
   grant: "Setting who can open what",
@@ -61,6 +101,7 @@ const orderKey = "pod-migrator:swapped:v1";
 
 interface RunReport {
   version: 1;
+  recorded?: true;
   status: "running" | "finished" | "interrupted";
   source: { root: string; webId: string };
   target: { root: string; webId: string };
@@ -106,8 +147,17 @@ function readPreviousRun(): RunReport | null {
         !result.skipped.every(
           (entry) => typeof entry?.url === "string" && typeof entry.reason === "string",
         ) ||
-        ![result.oldLinks, result.stillPrivate, result.sharingLeft].every(
-          (urls) => urls === undefined || Array.isArray(urls),
+        ![
+          result.oldLinks,
+          result.stillPrivate,
+          result.sharingLeft,
+          result.folders,
+          result.cleanup,
+          result.unshared,
+        ].every(
+          (urls) =>
+            urls === undefined ||
+            (Array.isArray(urls) && urls.every((url) => typeof url === "string")),
         ) ||
         !Array.isArray(result.log) ||
         !result.log.every(
@@ -128,7 +178,24 @@ function readPreviousRun(): RunReport | null {
 
 function saveReport(report: RunReport): boolean {
   try {
-    sessionStorage.setItem(journalKey, JSON.stringify(report));
+    // A short tab summary for the previous-report panel. Durable resumption
+    // never depends on this cache. Never put rule bodies or a large plan here.
+    const { plan, result } = report;
+    if (
+      plan.resources.length > 100 ||
+      (result && result.skipped.length + result.copied.length > 100)
+    ) {
+      sessionStorage.removeItem(journalKey);
+      return true;
+    }
+    const summary = JSON.stringify({
+      ...report,
+      plan: { ...plan, report: [], agents: [] },
+      resolutions: {},
+      result: result && { ...result, log: [] },
+    });
+    if (summary.length <= 64 * 1024) sessionStorage.setItem(journalKey, summary);
+    else sessionStorage.removeItem(journalKey);
     return true;
   } catch {
     return false;
@@ -191,9 +258,33 @@ function ProgressView({
   );
 }
 
+// A file left out of the count can still be in the new pod, for example
+// when a post-upload check failed or the old file changed in the meantime.
+const uncertainCopies = new Set<string>([
+  reasons.unchecked,
+  reasons.changed,
+  reasons.targetChanged,
+  reasons.links,
+  reasons.missing,
+  reasons.ruleChanged,
+  reasons.refused,
+  reasons.unreviewed,
+]);
+
 /** What became of every file, whichever way the run ended. */
 function outcome({ plan, target }: RunReport, result: MigrationResult) {
-  const failed = result.failed[0]?.url;
+  const first = result.paused && !result.stopped ? undefined : result.failed[0]?.url;
+  const affected = plan?.resources?.find(
+    ({ sourceUrl, targetUrl }) => first === targetUrl || first === sourceUrl,
+  );
+  // If no file made it, the detailed report also includes the first read error.
+  // It still counts as a file left out, once, with its own reason.
+  const failed = result.skipped.some(
+    ({ url, reason }) =>
+      url === affected?.sourceUrl && !RAN_OUT.includes(reason) && reason !== reasons.already,
+  )
+    ? undefined
+    : first;
   const stoppedAt = plan?.resources?.find(
     ({ sourceUrl, targetUrl }) => failed === targetUrl || failed === sourceUrl,
   )?.sourceUrl;
@@ -201,6 +292,7 @@ function outcome({ plan, target }: RunReport, result: MigrationResult) {
   const there = new Set(result.copied);
   const halted = plan?.resources?.find(({ sourceUrl }) => sourceUrl === stoppedAt);
   return {
+    uncertain: result.skipped.some(({ reason }) => uncertainCopies.has(reason)),
     /** One when the run stopped at a file, which then did not arrive. */
     unfinished: Number(halted?.kind === "resource" && !there.has(halted.targetUrl)),
     /** Copies that could not keep their name, so that they can be found. */
@@ -234,13 +326,20 @@ function resultTitle(
   if (!result || !after) return "The move was interrupted";
   if (result.cancelled) return "You stopped the move";
   if (result.stopped === "quota") return "Your new pod is full";
-  if (result.failed.length) return "The move stopped before the end";
+  if (result.paused) return "The move is paused";
+  if (after.failed) return "The move stopped before the end";
+  if (result.cleanup) return "Check your new pod";
+  if (result.unshared?.length) return "Sharing is not finished";
+  if (!result.verified && (after.uncertain || result.copied.length || after.already.length))
+    return "Some copies need checking";
   const behind = after.leftOut.length + after.tooBig.length;
   if (result.copied.length)
     return behind ? `Copied, except ${files(behind)}` : "Your move is finished";
-  return after.already.length && !behind
-    ? "Everything is in your new pod already"
-    : "No files were copied";
+  if (after.already.length)
+    return behind ? `${files(behind)} left out` : "Everything is in your new pod already";
+  if (result.verified && result.folders?.length && !behind)
+    return `${result.folders.length.toLocaleString()} ${result.folders.length === 1 ? "folder" : "folders"} checked`;
+  return "No files were copied";
 }
 
 function ResultView({ report }: { report: RunReport }) {
@@ -259,7 +358,12 @@ function ResultView({ report }: { report: RunReport }) {
           The last step may still have been done, so some files may be in the new pod already. Your
           old pod still has everything. Make a new plan to go on: it finds the files that arrived.
         </p>
-      ) : result.stopped === "quota" ? null : result.cancelled || result.failed.length > 0 ? (
+      ) : result.stopped === "quota" ? null : result.paused ? (
+        <p role="status">
+          {pauseWords[result.paused]} Your old pod is unchanged. We’ll check what arrived before
+          continuing.
+        </p>
+      ) : result.cancelled || after.failed ? (
         <p>
           <strong>{files(result.copied.length)} arrived.</strong>{" "}
           {after.notTried.length > 0
@@ -270,9 +374,11 @@ function ResultView({ report }: { report: RunReport }) {
         </p>
       ) : (
         <p>
-          {inPlace
-            ? "Your old pod still has everything. Here is what is in the new one."
-            : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
+          {after.uncertain || result.cleanup
+            ? "We left your old pod unchanged. Check the files listed below."
+            : inPlace || result.folders?.length
+              ? "Your old pod still has everything. Here is what is in the new one."
+              : "Everything was left out, so your files are in the old pod only. Do not delete the old pod."}
         </p>
       )}
       {result && after && (
@@ -280,8 +386,13 @@ function ResultView({ report }: { report: RunReport }) {
           {behind > 0 && (
             <section className="notice error" aria-label="What stayed behind">
               <p>
-                <strong>{files(behind)} stayed only in your old pod.</strong> The list is below.
-                Keep your old pod until you have everything you need.
+                <strong>
+                  {files(behind)}{" "}
+                  {after.uncertain || result.cleanup
+                    ? "left out of the count."
+                    : "stayed only in your old pod."}
+                </strong>{" "}
+                The list is below. Keep your old pod until you have everything you need.
               </p>
             </section>
           )}
@@ -331,17 +442,24 @@ function ResultView({ report }: { report: RunReport }) {
           {result.stopped !== "quota" && after.tooBig.length > 0 && (
             <TooBig count={after.tooBig.length} />
           )}
-          {!(result.stopped === "quota" && result.failed.length === 1) && (
-            <p className={`notice ${result.verified ? "success" : "error"}`}>
-              <strong>
-                {result.verified ? "The copies are checked" : "The copies are not checked"}
-              </strong>
-              <br />
-              {result.verified
-                ? "Each file arrived whole, and is open to the people your plan names."
-                : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
-            </p>
-          )}
+          {(inPlace || !result.verified) &&
+            !(result.stopped === "quota" && result.failed.length === 1) && (
+              <p className={`notice ${result.verified ? "success" : "error"}`}>
+                <strong>
+                  {result.verified ? "The copies are checked" : "The copies are not checked"}
+                </strong>
+                <br />
+                {result.verified
+                  ? "Each copy matches the old file with any link changes you chose."
+                  : result.skipped.some(({ reason }) => reason === reasons.links)
+                    ? "Some links still point to the earlier copies. See the files left out below."
+                    : result.skipped.some(({ reason }) => reason === reasons.changed)
+                      ? "An old file changed during the move. Its copy may be out of date. Keep your old pod and check the files listed below."
+                      : after.uncertain
+                        ? "We couldn’t check every copy. Keep your old pod and check the files listed below."
+                        : "The check at the end did not run or did not finish. Keep your old pod until a new move has finished."}
+              </p>
+            )}
           {report.leaving && result.verified && inPlace && (
             <NextSteps
               oldWebId={report.source.webId}
@@ -370,6 +488,19 @@ function ResultView({ report }: { report: RunReport }) {
             <StillPrivate urls={result.stillPrivate} root={report.target.root} />
           )}
           {result.oldLinks && <OldLinks urls={result.oldLinks} />}
+          {result.cleanup && (
+            <FileList
+              open
+              title="Check these names in your new pod"
+              entries={result.cleanup.map((url) => ({
+                url,
+                reason: url.endsWith("/")
+                  ? "An empty folder may still be here"
+                  : "An empty file may still be here",
+              }))}
+              root={report.target.root}
+            />
+          )}
           <FileList
             open
             title="Files that were left out"
@@ -391,12 +522,13 @@ function ResultView({ report }: { report: RunReport }) {
               <time>{entry.at}</time> {entry.message}
             </li>
           ))}
-          {result?.log.map((entry) => (
+          {result?.log.slice(-100).map((entry) => (
             <li key={`engine-${entry.at}-${entry.level}-${entry.message}`}>
               <time>{entry.at}</time> [{entry.level}] {entry.message}
             </li>
           ))}
         </ul>
+        {result && result.log.length > 100 && <p>The saved report has the full list.</p>}
       </details>
       <button type="button" className="primary" onClick={() => downloadReport(report)}>
         Save this report
@@ -517,8 +649,15 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   const [progress, setProgress] = useState<Progress | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pausedPlan, setPausedPlan] = useState(false);
   const [report, setReport] = useState<RunReport | null>(null);
   const [previous, setPrevious] = useState(readPreviousRun);
+  const [moves, setMoves] = useState<SavedMove[]>([]);
+  const [saved, setSaved] = useState<SavedMove | null>(null);
+  const prepared = useRef<PreparedMove | null>(null);
+  const continuing = useRef<Pick<SavedMove, "id" | "options" | "pair"> | undefined>(undefined);
+  const retryReview = useRef(false);
+  const [priorAnswers, setPriorAnswers] = useState<Resolutions>({});
   const [accepted, setAccepted] = useState(false);
   // A run that an account change ended, until its last request has settled.
   const [stopping, setStopping] = useState(false);
@@ -592,12 +731,58 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setAccountChoice({ registrations: true, profile: false });
   }, []);
 
+  const pair = useMemo(
+    () => (source && target ? accountPair(source, target) : null),
+    [source, target],
+  );
+  useEffect(() => {
+    if (!pair || busy || stopping || step >= 3) return;
+    let watching = true;
+    void listMoves(pair).then(
+      (found) => {
+        if (watching) setMoves(found);
+      },
+      () => {
+        if (watching) setMoves([]);
+      },
+    );
+    return () => {
+      watching = false;
+    };
+  }, [pair, busy, stopping, step]);
+
+  async function forget(move: SavedMove) {
+    if (!pair || pair.key !== move.pair) return;
+    try {
+      await removeMove(pair, move);
+      setMoves((last) => last.filter((item) => item.id !== move.id));
+      setSaved(null);
+      setPrevious(null);
+      sessionStorage.removeItem(journalKey);
+      sessionStorage.removeItem(RUN_RECORD);
+    } catch (error) {
+      setError(
+        error instanceof RecordConflict
+          ? error.message
+          : "The move record couldn’t be removed. Try again.",
+      );
+    }
+  }
+
   // Invalidate reviewed decisions whenever credentials, storage, or direction change.
   useEffect(() => {
     generation.current++;
     operation.current?.abort();
     operation.current = null;
+    prepared.current = null;
+    // The report stays on screen through another sign-in. Keep its move
+    // identity too. Only the same account pair can reopen its saved choices.
+    retryReview.current = false;
+    setPriorAnswers({});
+    setSaved(null);
+    setMoves([]);
     setPlan(null);
+    setPausedPlan(false);
     setResolutions({});
     setAccepted(false);
     setStopping(running.current);
@@ -608,54 +793,68 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     );
     setBusy(null);
     setCancelling(false);
-    setTargetContainer(target?.root ?? "");
+    setTargetContainer("");
     resetChoices(source);
     setStep((current) =>
       current === 5 ? current : source ? (target ? Math.min(current, 2) : Math.min(current, 1)) : 0,
     );
   }, [source, target, resetChoices]);
 
-  let destination: string | null = null;
-  let destinationError: string | null = null;
-  if (target && targetContainer.trim()) {
+  const { destination, destinationError } = useMemo(() => {
+    if (!target) return { destination: null };
     try {
-      destination = assertWithinPodScope(target.root, targetContainer.trim());
-      const url = new URL(destination);
-      if (!url.pathname.endsWith("/") || url.hash || url.search) throw new Error("Not a container");
-      if (source) {
-        // Overlapping trees can cause recursive copies or modify the source.
-        const overlaps = (a: string, b: string) => {
-          try {
-            assertWithinPodScope(a, b);
-            return true;
-          } catch {
-            return false;
-          }
-        };
-        if (overlaps(source.root, destination) || overlaps(destination, source.root))
-          throw new Error("Overlapping pods");
-      }
+      if (source) assertDisjoint(source.root, target.root);
     } catch {
-      destination = null;
-      destinationError =
-        "Give the address of a folder in your new pod, with / at the end. It can’t be inside the old pod.";
+      return { destination: null, destinationError: "Choose two separate pods." };
     }
-  }
-  const questions = plan?.report.filter((item) => !isLeftOut(item, leftOut)) ?? [];
-  const unresolved = questions.filter(
-    (item) =>
-      item.severity === "needs-decision" &&
-      !item.options.some((option) => option.id === resolutions[item.id]),
-  ).length;
-  const aborted = questions.some((item) => resolutions[item.id] === "abort");
+    try {
+      const name = targetContainer.trim();
+      // Accept a pasted address from a previous move. A typed name is always one path segment.
+      let address = name || target.root;
+      if (name && !/^https?:\/\//i.test(name)) {
+        if (/[\\/?#]|%[a-f\d]{2}/i.test(name)) throw new TypeError("Use one folder name");
+        address = `${target.root}${encodeURIComponent(name)}/`;
+      }
+      return { destination: checkedDestination(target.root, address) };
+    } catch {
+      return {
+        destination: null,
+        destinationError: "Choose another folder name. Try a short name without slashes.",
+      };
+    }
+  }, [target, source, targetContainer]);
+  const questions = useMemo(() => {
+    const exclusions = new Set(leftOut);
+    return plan?.report.filter((item) => !isLeftOut(item, exclusions)) ?? [];
+  }, [plan, leftOut]);
+  const { unresolved, aborted } = useMemo(
+    () => ({
+      unresolved: questions.filter(
+        (item) =>
+          item.severity === "needs-decision" &&
+          !item.options.some((option) => option.id === resolutions[item.id]),
+      ).length,
+      aborted: questions.some((item) => resolutions[item.id] === "abort"),
+    }),
+    [questions, resolutions],
+  );
   const behind = useMemo(
     () => (plan && target ? staysBehind(plan, resolutions, leftOut, target.root) : []),
     [plan, resolutions, leftOut, target],
   );
-  const nothingLeft =
-    plan !== null &&
-    plan.resources.length > 0 &&
-    plan.resources.filter((resource) => resource.kind === "resource").length <= behind.length;
+  const excluded = useMemo(
+    () => (plan && target ? notCopied(plan, resolutions, leftOut, target.root) : new Set<string>()),
+    [plan, target, resolutions, leftOut],
+  );
+  const nothingLeft = useMemo(
+    () =>
+      plan !== null &&
+      plan.resources.length > 0 &&
+      !plan.resources.some(
+        (resource) => resource.targetUrl !== target?.root && !excluded.has(resource.sourceUrl),
+      ),
+    [plan, excluded, target],
+  );
   const ready = Boolean(
     plan &&
       source &&
@@ -670,17 +869,21 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   );
 
   /** People have to be told only when the old pod, and with it their way in, goes away. */
-  const people = plan && source && leaving ? peopleLeftBehind(plan, source.ownerWebId) : [];
+  const people = useMemo(
+    () => (plan && source && leaving ? peopleLeftBehind(plan, source.ownerWebId) : []),
+    [plan, source, leaving],
+  );
   const offer = useMemo<AccountOffer | null>(() => {
     if (!plan || !oldAccount) return null;
     const { name, photo, registrations } = oldAccount;
     const placed = withPlaces(plan, resolutions);
-    const newPhoto = photo && !inside(photo, leftOut) ? newAddress(placed, photo) : undefined;
+    const omitted = (url: string) => excluded.has(url.split("#", 1)[0] as string);
+    const newPhoto = photo && !omitted(photo) ? newAddress(placed, photo) : undefined;
     return {
-      registrations: movedRegistrations(placed, registrations, (url) => inside(url, leftOut)),
+      registrations: movedRegistrations(placed, registrations, omitted),
       profile: { ...(name ? { name } : {}), ...(newPhoto ? { photo: newPhoto } : {}) },
     };
-  }, [plan, oldAccount, leftOut, resolutions]);
+  }, [plan, oldAccount, excluded, resolutions]);
 
   function invalidateOptions(): void {
     setPlan(null);
@@ -689,38 +892,76 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     setError(null);
   }
 
-  async function prepare(): Promise<void> {
-    if (!source || !target || !destination || operation.current) return;
+  async function prepare(resuming = false, selected?: SavedMove): Promise<void> {
+    const resume = resuming ? (selected ?? continuing.current) : undefined;
+    if (!source || !target || !pair || operation.current || (resume && resume.pair !== pair.key))
+      return;
+    if (!resuming || selected) retryReview.current = false;
+    continuing.current = resume;
+    const place = resume?.options.destination ?? destination;
+    if (!place) return;
+    const settings = resume?.options ?? {
+      destination: place,
+      leaving,
+      rewriteIris,
+      rewriteWebId: leaving && rewriteWebId,
+    };
+    if (resume) {
+      setLeaving(settings.leaving);
+      setRewriteIris(settings.rewriteIris);
+      setRewriteWebId(settings.rewriteWebId);
+      setTargetContainer(place === target.root ? "" : place);
+    }
+    prepared.current = null;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
     setBusy("planning");
+    setPausedPlan(false);
     setAccepted(false);
     setStep(3);
     setPlan(null);
-    setLeftOut([]);
+    if (!resuming) setLeftOut([]);
     setOldAccount(null);
     setProgress(null);
     setError(null);
     setCancelling(false);
     const last = readPreviousRun();
+    const release = keepAwake();
     const goesOn =
+      !last?.recorded &&
       last?.source.root === source.root &&
       last.source.webId === source.ownerWebId &&
       last.target.root === target.root &&
       last.target.webId === target.ownerWebId;
     try {
+      const move = await openMove(pair, settings, resume?.id);
+      controller.signal.throwIfAborted();
+      const restoring = move.prior && !move.prior.done;
+      if (restoring) {
+        continuing.current = move.prior;
+        setLeftOut([...new Set([...move.excluded, ...(resuming && !selected ? leftOut : [])])]);
+        if (!retryReview.current) setAccountChoice(move.choices.account);
+      }
+      let painted: Progress["phase"] | undefined;
+      let paint = 0;
       const next = await planMigration({
         source,
         target,
-        targetContainer: destination,
-        rewriteIris,
-        rewriteWebId: leaving && rewriteWebId,
-        leaving,
+        targetContainer: place,
+        rewriteIris: settings.rewriteIris,
+        rewriteWebId: settings.rewriteWebId,
+        leaving: settings.leaving,
+        journal: move.journal,
         unshared: goesOn ? leftUnshared() : [],
         signal: controller.signal,
         onProgress: (value) => {
-          if (generation.current === current) setProgress(value);
+          if (generation.current !== current) return;
+          if (painted !== value.phase || performance.now() >= paint || value.done === value.total) {
+            setProgress(value);
+            painted = value.phase;
+            paint = performance.now() + 80;
+          }
         },
       });
       if (generation.current !== current) return;
@@ -735,27 +976,55 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         return;
       }
       setOldAccount(account);
+      prepared.current = move;
       setPlan(next);
-      setResolutions(
-        Object.fromEntries(
-          next.report
-            .filter(
-              (item) =>
-                item.severity === "info" &&
-                item.options.some((option) => option.id === item.recommended),
-            )
-            .map((item) => [item.id, item.recommended]),
-        ),
-      );
-    } catch {
+      const answers: Record<string, OptionId> = {},
+        prior: Record<string, OptionId> = {};
+      for (const item of next.report) {
+        if (item.severity === "info") {
+          if (item.options.some((o) => o.id === item.recommended))
+            answers[item.id] = item.recommended;
+          continue;
+        }
+        const draft = retryReview.current ? resolutions[item.id] : undefined;
+        const choice =
+          draft ?? (restoring ? move.choices.answers.get(item.resourceUrl)?.[item.id] : undefined);
+        if (!choice || !item.options.some((o) => o.id === choice)) continue;
+        // Never apply a past replacement or permission grant to a fresh
+        // version. Show the earlier answer and ask the person again.
+        if (
+          item.kind === "protected-target" ||
+          item.kind === "finish" ||
+          choice === "overwrite" ||
+          choice === "expand" ||
+          (item.kind === "not-shared" && choice === "per-resource")
+        )
+          prior[item.id] = choice;
+        else answers[item.id] = choice;
+      }
+      setPriorAnswers(prior);
+      setResolutions(answers);
+      retryReview.current = false;
+    } catch (error) {
       if (generation.current === current) {
+        const pause = pauseFor(error);
         if (controller.signal.aborted) setStep(2);
-        else
+        else if (error instanceof MissingChoices || (resume && pause?.reason === "storage")) {
+          setError(new MissingChoices().message);
+        } else if (pause || error instanceof RecordConflict) {
+          setPausedPlan(true);
+          setError(pause ? pauseWords[pause.reason] : (error as RecordConflict).message);
+        } else
           setError(
-            "The plan could not be made. Check that both accounts are still signed in, then try again.",
+            error instanceof InventoryLimitError
+              ? error.message
+              : error instanceof PlanBlock
+                ? blockedStart(error, source.root, target.root)
+                : "The plan could not be made. Check that both accounts are still signed in, then try again.",
           );
       }
     } finally {
+      release();
       if (generation.current === current) {
         operation.current = null;
         setBusy(null);
@@ -770,7 +1039,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     to: PodSide,
     signal: AbortSignal,
   ): Promise<OldAccount | null> {
-    const limited = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+    const { signal: limited, dispose } = deadline(20_000, signal);
     try {
       const old = await readOldAccount(sourceConnection, from, limited);
       const missing = await missingFromProfile(targetConnection, to, limited).catch(() => ({
@@ -784,6 +1053,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       };
     } catch {
       return null;
+    } finally {
+      dispose();
     }
   }
 
@@ -794,14 +1065,15 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     to: PodSide,
     signal: AbortSignal,
   ): Promise<AccountOutcome | undefined> {
-    if (!offer || result.cancelled) return undefined;
+    if (!offer || result.cancelled || !result.verified) return undefined;
+    const arrived = arrivalCheck(reviewed, result);
     const entries = accountChoice.registrations
-      ? offer.registrations.filter((entry) => arrived(reviewed, result, entry.location))
+      ? offer.registrations.filter((entry) => arrived(entry.location))
       : [];
     const { name, photo } = offer.profile;
     const profile = {
       ...(name ? { name } : {}),
-      ...(photo && arrived(reviewed, result, photo) ? { photo } : {}),
+      ...(photo && arrived(photo) ? { photo } : {}),
     };
     const changeProfile = accountChoice.profile && Object.keys(profile).length > 0;
     if (!entries.length && !changeProfile) return undefined;
@@ -834,28 +1106,51 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
   }
 
   async function start(): Promise<void> {
-    if (!ready || !plan || !source || !target || operation.current) return;
-    let executable: ReturnType<typeof finalizePlan>;
-    try {
-      executable = finalizePlan(plan, resolutions, leftOut);
-    } catch {
-      setError(
-        "With these answers some files would be open to more people than before, so nothing was copied. Go back to the options and choose a new, empty folder in your new pod.",
-      );
-      return;
-    }
+    const move = prepared.current;
+    if (!ready || !plan || !source || !target || !pair || !move || operation.current) return;
     const controller = new AbortController();
     const current = ++generation.current;
     operation.current = controller;
     running.current = true;
+    const release = keepAwake();
     setBusy("running");
     setStep(4);
-    setProgress(null);
+    setProgress({ phase: "review", done: 0, total: plan.resources.length });
     setError(null);
     setCancelling(false);
-    setPrevious(null);
+    let executable: ReturnType<typeof finalizePlan>;
+    try {
+      executable =
+        plan.resources.length < 32 && plan.report.length < 32
+          ? finalizePlan(plan, resolutions, leftOut)
+          : await finalizePlanInSteps(plan, resolutions, leftOut, {
+              signal: controller.signal,
+              onProgress: (value) => {
+                if (generation.current === current) setProgress(value);
+              },
+            });
+      controller.signal.throwIfAborted();
+    } catch (error) {
+      release();
+      running.current = false;
+      setStopping(false);
+      if (generation.current === current) {
+        operation.current = null;
+        setBusy(null);
+        setStep(3);
+        setCancelling(false);
+        if (!controller.signal.aborted)
+          setError(
+            error instanceof InventoryLimitError
+              ? error.message
+              : blockedStart(error, source.root, target.root),
+          );
+      }
+      return;
+    }
     let journal: RunReport = {
       version: 1,
+      recorded: true,
       status: "running",
       source: { root: source.root, webId: source.ownerWebId },
       target: { root: target.root, webId: target.ownerWebId },
@@ -871,28 +1166,81 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
     const persist = () => {
       if (!saveReport(journal)) setStorageWarning(true);
     };
-    persist();
+    let entered = false;
+    const omitted = new Set(leftOut);
     try {
-      const result = await executeMigration(executable, {
-        source,
-        target,
-        signal: controller.signal,
-        onProgress: (value) => {
-          if (generation.current !== current) return;
-          if (journal.progress?.phase !== value.phase)
-            journal.log.push({ at: new Date().toISOString(), message: phaseLabels[value.phase] });
-          journal = { ...journal, progress: value };
-          persist();
-          setProgress(value);
-        },
-      });
-      journal = { ...journal, status: "finished", result };
-      persist();
-      if (generation.current === current) {
-        const account = await setUpAccount(executable.plan, result, target, controller.signal);
-        if (account) journal = { ...journal, account };
+      const answers = new Map<string, Record<string, OptionId>>();
+      for (const item of questions) {
+        const choice = resolutions[item.id];
+        if (item.severity !== "needs-decision" || !choice) continue;
+        const values = answers.get(item.resourceUrl) ?? {};
+        values[item.id] = choice;
+        answers.set(item.resourceUrl, values);
       }
-    } catch {
+      // A temporarily missing file or rule may return on the next Continue.
+      if (move.prior && !move.prior.done)
+        for (const [url, before] of move.choices.answers)
+          answers.set(url, { ...before, ...answers.get(url) });
+      // A file deliberately skipped in a clash stays excluded even if the
+      // clash disappears and there is no longer a question to answer.
+      for (const resource of plan.resources)
+        if (resource.targetUrl !== target.root && excluded.has(resource.sourceUrl))
+          omitted.add(resource.sourceUrl);
+      const finished = await move.run(
+        [...omitted],
+        async () => {
+          controller.signal.throwIfAborted();
+          entered = true;
+          continuing.current = { id: move.id, options: move.options, pair: pair.key };
+          setPrevious(null);
+          setSaved(null);
+          persist();
+          const phases = new Set<Progress["phase"]>();
+          let paint = 0;
+          const result = await executeMigration(executable, {
+            source,
+            target,
+            signal: controller.signal,
+            onProgress: (value) => {
+              if (generation.current !== current) return;
+              journal.progress = value;
+              const first = !phases.has(value.phase);
+              if (first) {
+                phases.add(value.phase);
+                journal.log.push({
+                  at: new Date().toISOString(),
+                  message: phaseLabels[value.phase],
+                });
+                persist();
+              }
+              if (first || performance.now() >= paint || value.done === value.total) {
+                setProgress(value);
+                paint = performance.now() + 80;
+              }
+            },
+          });
+          journal = { ...journal, status: "finished", result };
+          if (generation.current === current) {
+            const account = await setUpAccount(executable.plan, result, target, controller.signal);
+            if (account) journal = { ...journal, account };
+          }
+          return result.verified && !result.unshared?.length;
+        },
+        { answers, account: accountChoice },
+      );
+      if (generation.current === current) setSaved(finished);
+    } catch (error) {
+      if (!entered) {
+        if (generation.current === current && !controller.signal.aborted) {
+          retryReview.current = true;
+          setLeftOut([...omitted]);
+          setError(error instanceof RecordConflict ? error.message : pauseWords.storage);
+          setPlan(null);
+          setPausedPlan(true);
+        }
+        return;
+      }
+      if (pauseFor(error)?.reason === "storage") setError(pauseWords.storage);
       journal = {
         ...journal,
         status: "interrupted",
@@ -908,13 +1256,15 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
       };
     } finally {
       // Keep the record even when an account change ended the run: it lists what was written.
-      persist();
+      release();
+      if (entered) persist();
       running.current = false;
       setStopping(false);
-      if (generation.current !== current) setPrevious(journal);
-      else {
-        setReport(journal);
-        setStep(5);
+      if (generation.current !== current) {
+        if (entered) setPrevious(journal);
+      } else {
+        if (entered) setReport(journal);
+        setStep(entered ? 5 : 3);
         setBusy(null);
         setCancelling(false);
         operation.current = null;
@@ -1011,6 +1361,39 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               Waiting for the last step to finish…
             </p>
           )}
+          {step < 3 &&
+            pair &&
+            !stopping &&
+            moves
+              .filter((move) => move.pair === pair.key)
+              .map((move) => (
+                <section className="notice" key={move.id} aria-label="Saved move">
+                  <p>
+                    {move.unavailable
+                      ? new MissingChoices().message
+                      : move.done
+                        ? "This browser remembers the files you moved."
+                        : "You have a move to finish."}{" "}
+                    {move.options.destination}
+                  </p>
+                  {move.done || move.unavailable ? (
+                    <button type="button" onClick={() => void forget(move)}>
+                      Remove move record
+                    </button>
+                  ) : (
+                    <>
+                      <p>We’ll check what arrived and show a new plan first.</p>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void prepare(true, move)}
+                      >
+                        Continue
+                      </button>
+                    </>
+                  )}
+                </section>
+              ))}
           {step < 3 && (
             <p className="section-description">
               {step === 0
@@ -1072,6 +1455,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           {step === 2 && (
             <>
               <section className="options-panel" aria-label="Options">
+                <p className="muted">
+                  This app can check up to {MAX_ITEMS.toLocaleString()} files and folders in each
+                  pod, including the new copies.
+                </p>
                 <OldPodChoice
                   leaving={leaving}
                   suggested={source !== null && onPodSpaces(source.root, source.ownerWebId)}
@@ -1085,7 +1472,8 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                 <label className="field">
                   Folder in your new pod{" "}
                   <input
-                    type="url"
+                    type="text"
+                    placeholder="For example, Family photos"
                     value={targetContainer}
                     aria-describedby="destination-help"
                     onChange={(event) => {
@@ -1095,8 +1483,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   />
                 </label>
                 <p className="muted" id="destination-help">
-                  Defaults to the top of your new pod. To keep everything together, add a new folder
-                  name ending in /, and it will be created.
+                  Leave this blank for the top of your new pod. Or type a folder name. We’ll make
+                  the folder if it’s missing.
+                  {destination && (
+                    <output aria-label="Where your files will go">{destination}</output>
+                  )}
                 </p>
                 {destinationError && (
                   <p className="notice error" role="alert">
@@ -1115,11 +1506,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   <span>
                     <strong>Update links inside your data</strong>
                     <small>
-                      Links that lead to the old pod will lead to the same thing in the new pod.
-                      This covers linked data, the format Solid apps use. Other files, such as
-                      photos, PDFs and web pages, and signed files are copied exactly as they are.
-                      Where a link changes, comments that a file’s author typed between the data are
-                      lost.
+                      Solid apps use links between records. This is called linked data. Links to the
+                      old pod will point to the copies in your new pod. Other files, such as photos,
+                      PDFs and web pages, and signed files are copied exactly as they are. Where a
+                      link changes, comments that a file’s author typed between the data are lost.
                     </small>
                   </span>
                 </label>
@@ -1167,6 +1557,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
           )}
           {step === 3 && (
             <>
+              {pausedPlan && !busy && (
+                <button type="button" className="primary" onClick={() => void prepare(true)}>
+                  Continue
+                </button>
+              )}
               {busy === "planning" && (
                 <>
                   <ProgressView progress={progress} cancelling={cancelling} />
@@ -1206,6 +1601,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                   )}
                   <PlanReport
                     plan={{ ...plan, report: questions }}
+                    priorAnswers={priorAnswers}
                     people={people}
                     sourceRoot={source?.root ?? ""}
                     targetRoot={target?.root}
@@ -1221,7 +1617,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                       offer={offer}
                       choice={accountChoice}
                       root={target.root}
-                      onChange={setAccountChoice}
+                      onChange={(next) => {
+                        setAccepted(false);
+                        setAccountChoice(next);
+                      }}
                     />
                   )}
                   <details>
@@ -1250,7 +1649,11 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
                     ) : (
                       <>
                         {(behind.length > 0 || !unresolved) && (
-                          <BeforeStart {...{ plan, behind, leaving }} root={source?.root ?? ""} />
+                          <BeforeStart
+                            plan={withPlaces(plan, resolutions)}
+                            {...{ behind, leaving }}
+                            root={source?.root ?? ""}
+                          />
                         )}
                         <p>
                           {unresolved
@@ -1303,7 +1706,7 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
               <p>Keep this tab open until the move is finished.</p>
               <ProgressView progress={progress} cancelling={cancelling} settingUp={settingUp} />
               <ol className="run-phases">
-                {(["lock", "copy", "grant", "verify"] as const).map((phase) => (
+                {(["read", "lock", "copy", "grant", "verify"] as const).map((phase) => (
                   <li key={phase} aria-current={progress?.phase === phase ? "step" : undefined}>
                     {phaseLabels[phase]}
                   </li>
@@ -1321,13 +1724,46 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
             <>
               <ResultView report={report} />
               <div className="actions">
+                {(report.result?.paused ||
+                  report.result?.stopped ||
+                  report.result?.cancelled ||
+                  !report.result?.verified ||
+                  report.result.unshared?.length ||
+                  report.status === "interrupted") && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!busy || stopping}
+                    onClick={() => {
+                      if (
+                        !source ||
+                        !target ||
+                        report.source.root !== source.root ||
+                        report.source.webId !== source.ownerWebId ||
+                        report.target.root !== target.root ||
+                        report.target.webId !== target.ownerWebId
+                      ) {
+                        setStep(0);
+                        return;
+                      }
+                      void prepare(true, saved ?? undefined);
+                    }}
+                  >
+                    Continue
+                  </button>
+                )}
+                {saved?.done && (
+                  <button type="button" onClick={() => void forget(saved)}>
+                    Remove move record
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setPlan(null);
                     setReport(null);
                     setResolutions({});
-                    setTargetContainer(target?.root ?? "");
+                    setTargetContainer("");
                     resetChoices(source);
                     setStep(0);
                   }}
