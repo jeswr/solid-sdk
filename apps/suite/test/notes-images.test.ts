@@ -14,6 +14,7 @@ import {
 import { planKeepImport } from "../src/apps/notes/lib/keep";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { keepFocus } from "../src/shell/focus-keeper";
 import { setPickerHost } from "../src/shell/pickers/pick";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -310,6 +311,31 @@ it.each([
   await click(button("Remove image"));
   expect(mocks.editor?.getHTML()).not.toContain("<img");
   await ui.unmount();
+});
+
+it("leaves the list where it was when the shell gives focus back to the note", async () => {
+  const s = await fixture();
+  const opener = document.createElement("button");
+  opener.textContent = "Birds";
+  document.body.append(opener);
+  mocks.context.opener = { current: opener };
+  const previous = globalThis.location;
+  vi.stubGlobal("location", window.location);
+  const stop = keepFocus();
+  try {
+    opener.focus();
+    const focus = vi.spyOn(opener, "focus");
+    const view = await mount(h(NoteDialog, { note: s.note }));
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy());
+    await view.unmount();
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(focus).not.toHaveBeenCalledWith();
+  } finally {
+    stop();
+    opener.remove();
+    vi.stubGlobal("location", previous);
+  }
 });
 
 it("opens this phone's pictures directly when editing an existing note", async () => {

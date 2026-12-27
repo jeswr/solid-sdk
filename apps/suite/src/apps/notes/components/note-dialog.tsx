@@ -495,14 +495,6 @@ export function NoteDialog({ note }: { note: StoredNote }) {
             (event.currentTarget as HTMLElement).focus();
           else titleInput.current?.focus();
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          requestAnimationFrame(() => {
-            const target = opener.current;
-            if (target?.isConnected) target.focus();
-            else document.getElementById("main-content")?.focus();
-          });
-        }}
       >
         <DialogTitle className="sr-only">{viewOnly ? "View note" : "Edit note"}</DialogTitle>
         <DialogDescription className="sr-only">
