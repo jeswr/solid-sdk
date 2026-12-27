@@ -774,6 +774,65 @@ describe("a part of a video", () => {
     const given = { body: four(), size: 100, type: "video/mp4" };
     const { play } = await watching(() => given, context);
     expect((await play())?.headers.get("content-range")).toBe("bytes 8-11/100");
+    const probe = await play(ask("/media-part/abc", { range: "bytes=0-1" }));
+    expect(probe?.status).toBe(206);
+    expect(probe?.headers.get("content-range")).toBe("bytes 0-1/100");
+    expect(probe?.headers.get("content-length")).toBe("2");
+    expect([...new Uint8Array(await (probe as Response).arrayBuffer())]).toEqual([1, 2]);
+  });
+  it.each([
+    [0, 1, [1, 2]],
+    [8, 8, [1]],
+    [8, 10, [1, 2, 3]],
+    [96, 99, [1, 2, 3, 4]],
+    [96, 120, [1, 2, 3, 4]],
+  ] as const)("passes the inclusive end of %i-%i and clips even an older page's answer", async (start, end, wanted) => {
+    const { play, page, untouched } = await watching(() => ({
+      body: four(),
+      size: 100,
+      type: "video/mp4",
+    }));
+    const result = await play(ask("/media-part/abc", { range: `bytes=${start}-${end}` }));
+    expect(page.postMessage.mock.calls[0]?.[0]).toEqual({
+      type: MEDIA_PART,
+      id: "abc",
+      start,
+      end,
+    });
+    expect(result?.status).toBe(206);
+    expect(Object.fromEntries(result?.headers ?? [])).toEqual({
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+      "content-length": String(wanted.length),
+      "content-range": `bytes ${start}-${start + wanted.length - 1}/100`,
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff",
+    });
+    expect([...new Uint8Array(await (result as Response).arrayBuffer())]).toEqual(wanted);
+    expect(untouched()).toBe(true);
+  });
+  it("never passes on a signed request or one with an invalid range", async () => {
+    const { play, page, untouched } = await watching(() => null);
+    for (const range of [
+      "bytes=0-1,8-9",
+      "bytes=7-1",
+      "bytes=3-4x",
+      "bytes=1--",
+      "bytes=0-9007199254740992",
+    ])
+      expect((await play(ask("/media-part/abc", { range })))?.status).toBe(404);
+    for (const name of ["authorization", "dpop"])
+      expect(
+        await play(ask("/media-part/abc", { range: "bytes=0-1", [name]: "secret" })),
+      ).toBeUndefined();
+    expect(page.postMessage).not.toHaveBeenCalled();
+    expect(untouched()).toBe(true);
+  });
+  it("rejects a missing or impossible file length", async () => {
+    for (const size of [undefined, "12", 11, 12.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const { play } = await watching(() => ({ size, body: four(), type: "video/mp4" }));
+      expect((await play())?.status).toBe(504);
+    }
   });
   it("serves recording ranges only to a player, without a network or cache copy", async () => {
     const context = scope({ ...shellRoutes, ...assets });

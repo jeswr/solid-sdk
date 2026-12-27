@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { expect, type Page, test } from "@playwright/test";
 import { tinyVideo } from "../../test/fixtures/photos-tiny-video";
 import { seedDemoSession } from "../demo-session";
@@ -53,6 +54,57 @@ test("a long video plays to its end while it loads, part by part", async ({ page
   // The address alone is worth nothing: outside the player there is no such page.
   const src = (await video.getAttribute("src")) as string;
   expect(await page.evaluate(async (url) => (await fetch(url)).status, src)).toBe(404);
+});
+
+// Chromium opens ranges without an end. Ask the page the additional questions that
+// WebKit sends on the same private port, then play the real worker's stream.
+test("the player can probe two bytes, read the end and still play from the start", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "vendor", { value: "Apple Computer, Inc." });
+  });
+  const video = await openLongVideo(page, async () => {
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  });
+  await expect(video).toHaveAttribute("src", /^\/media-part\/[\da-f-]{36}$/);
+  const file = tinyVideo(5 * 2 ** 20);
+  const ask = (start: number, end: number) =>
+    video.evaluate(
+      async (node: HTMLVideoElement, { start, end }) => {
+        const id = node.src.split("/").at(-1);
+        const { port1, port2 } = new MessageChannel();
+        const received = new Promise((resolve) => {
+          port1.onmessage = ({ data }) => {
+            port1.close();
+            resolve(data && { ...data, body: [...new Uint8Array(data.body)] });
+          };
+        });
+        navigator.serviceWorker.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "media-part", id, start, end },
+            ports: [port2],
+          }),
+        );
+        return received;
+      },
+      { start, end },
+    );
+  const last = file.length - 1;
+  for (const [start, end] of [
+    [0, 1],
+    [last, last],
+    [last - 7, last],
+    [0, 1],
+  ] as const) {
+    expect(await ask(start, end)).toEqual({
+      body: [...file.subarray(start, end + 1)],
+      size: file.length,
+      type: "video/webm",
+    });
+  }
+  expect(await played(video)).toBeCloseTo(2, 0);
+  await expect(video).toHaveAttribute("src", /^\/media-part\/[\da-f-]{36}$/);
 });
 
 test.describe("without the offline worker", () => {

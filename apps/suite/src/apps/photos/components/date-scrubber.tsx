@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   type KeyboardEvent,
   type PointerEvent,
   type RefObject,
-  useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -25,11 +27,16 @@ interface ScrubberProps {
 export function DateScrubber(props: ScrubberProps) {
   return props.flow.height < props.viewport.height * SCREENS ? null : <Rail {...props} />;
 }
-/** The exact scroll position, which only the rail needs; the photos follow it in larger steps. */
-function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
-  const [top, setTop] = useState(viewport.top);
+const LEAD = 80;
+/** Keep the thumb in step with the scroll, but only redraw the labels when the month changes. */
+function useRail({ scroller, grid, viewport, flow }: ScrubberProps, reach: number, drift: number) {
+  const rail = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
+  const [section, setSection] = useState(() =>
+    sectionAt(flow, Math.max(0, viewport.top * drift + LEAD)),
+  );
   const [moving, setMoving] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const parent = scroller.current;
     if (!parent) return;
     const page = parent === document.scrollingElement;
@@ -38,9 +45,12 @@ function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
     let still: ReturnType<typeof setTimeout>;
     const measure = () => {
       frame = 0;
-      if (!grid.current) return;
+      if (!grid.current || !rail.current || !thumb.current) return;
       const origin = page ? 0 : parent.getBoundingClientRect().top;
-      setTop(origin - grid.current.getBoundingClientRect().top);
+      const top = origin - grid.current.getBoundingClientRect().top;
+      const at = Math.min(1, Math.max(0, top / reach));
+      thumb.current.style.transform = `translateY(${at * rail.current.clientHeight}px)`;
+      setSection(sectionAt(flow, Math.max(0, top * drift + LEAD)));
     };
     const scrolled = () => {
       frame ||= requestAnimationFrame(measure);
@@ -55,24 +65,39 @@ function useScrollTop({ scroller, grid, viewport }: ScrubberProps) {
       clearTimeout(still);
       target.removeEventListener("scroll", scrolled);
     };
-  }, [scroller, grid]);
-  return { top, moving };
+  }, [scroller, grid, flow, drift, reach]);
+  return { rail, thumb, current: Math.min(section, flow.sections.length - 1), moving };
 }
 function Rail(props: ScrubberProps) {
   const { flow, viewport, scroller, grid, label } = props;
-  const { top, moving } = useScrollTop(props);
-  const rail = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const reach = flow.height - viewport.height;
   /**
    * The month being looked at sits near the top of the window at first and at its foot at the
    * end, so that the last months can be reached though they never scroll to the top.
    */
-  const lead = 80;
-  const drift = 1 + Math.max(0, viewport.height - lead * 1.5) / reach;
-  const current = sectionAt(flow, Math.max(0, top * drift + lead));
+  const drift = 1 + Math.max(0, viewport.height - LEAD * 1.5) / reach;
+  const { rail, thumb, current, moving } = useRail(props, reach, drift);
   const startOf = (section: FlowSection) =>
-    Math.min(reach, Math.max(0, (section.top + 4 - lead) / drift + 1));
+    Math.min(reach, Math.max(0, (section.top + 4 - LEAD) / drift + 1));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the layout and the window's height move the years, not each scroll
+  const years = useMemo(() => {
+    // A year is marked where it begins, unless the one before it would be underneath.
+    let marked = -1;
+    let year = "";
+    return flow.sections.flatMap((section) => {
+      const name = section.newest.slice(0, 4);
+      const at = startOf(section) / reach;
+      if (!/^\d{4}$/.test(name) || name === year || at - marked < 0.045) return [];
+      year = name;
+      marked = at;
+      return [
+        <span key={name} className="pho-scrub-year" style={{ top: `${at * 100}%` }}>
+          {name}
+        </span>,
+      ];
+    });
+  }, [flow, viewport.height]);
   const go = (y: number) => {
     const parent = scroller.current;
     if (!parent || !grid.current) return;
@@ -104,19 +129,7 @@ function Rail(props: ScrubberProps) {
     const last = next === flow.sections.length - 1;
     go(last ? reach : startOf(flow.sections[next] as FlowSection));
   };
-  // A year is marked where it begins, unless the one before it would be underneath.
-  let marked = -1;
-  let year = "";
-  const years = flow.sections.flatMap((section) => {
-    const name = section.newest.slice(0, 4);
-    const at = startOf(section) / reach;
-    if (!/^\d{4}$/.test(name) || name === year || at - marked < 0.045) return [];
-    year = name;
-    marked = at;
-    return [{ name, at }];
-  });
-  const section = flow.sections[current] as FlowSection;
-  const at = Math.min(1, Math.max(0, top / reach));
+  const month = label(flow.sections[current] as FlowSection);
   return (
     <div
       className="pho-scrub"
@@ -134,7 +147,7 @@ function Rail(props: ScrubberProps) {
         aria-valuemin={1}
         aria-valuemax={flow.sections.length}
         aria-valuenow={current + 1}
-        aria-valuetext={label(section)}
+        aria-valuetext={month}
         onKeyDown={key}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -147,13 +160,9 @@ function Rail(props: ScrubberProps) {
         onPointerUp={() => setDragging(false)}
         onPointerCancel={() => setDragging(false)}
       >
-        {years.map(({ name, at: place }) => (
-          <span key={name} className="pho-scrub-year" style={{ top: `${place * 100}%` }}>
-            {name}
-          </span>
-        ))}
-        <span className="pho-scrub-thumb" style={{ top: `${at * 100}%` }}>
-          <span>{label(section)}</span>
+        {years}
+        <span ref={thumb} className="pho-scrub-thumb">
+          <span>{month}</span>
         </span>
       </div>
     </div>

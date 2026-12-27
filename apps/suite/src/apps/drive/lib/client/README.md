@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 Drive binds destructive requests to the resource or policy validator approved at
 selection/preflight, or to a receipt of its own successful conditional write.
@@ -11,6 +12,23 @@ step disarms its compensation before further bookkeeping.
 
 Trash index writes also retain their initial validator through refusal. Conflicts
 surface as persistence warnings rather than silently rebasing the same write.
+
+Rename, Move, Copy, Trash and Restore follow a file's advertised `describedby`
+link only to its own `.meta` on this pod. Community Solid Server identifies its
+virtual description with the `DescriptionResource` type and authorizes it through
+the file. Drive stops if a description has a separate access document, cannot be
+read, or includes data that cannot safely go in an insert, such as blank nodes.
+It never guesses a description address on a server that advertises none.
+
+The server supplies no validator for this virtual document. Drive inserts the
+relocated user statements with an N3 Patch conditioned on the new file's own
+generated facts, including its modification time. The file and access checks
+run before the patch. Drive reads the file and description back because editing
+the description can change the file's ETag. A move checks both descriptions
+again before deleting the original. A partial Restore compares the notes as
+well as the bytes. If recovery needs another private copy, the notes are saved
+as Turtle alongside the file. Rollback cannot overwrite another writer's notes
+or use a later read to authorize deleting a changed file.
 
 A child PUT or DELETE can change a container's membership validator. Standard LDP
 provides no atomic receipt for that parent change. Drive never adopts a later

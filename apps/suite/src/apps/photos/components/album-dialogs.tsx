@@ -26,6 +26,30 @@ import { PhotoGrid } from "./photo-grid";
 
 const items = (count: number) => (count === 1 ? "1 item" : `${count} items`);
 
+type AlbumWrite<T> = (failed: (reason: string) => void) => Promise<T>;
+
+/** Keep the dialog open with its draft. Report the refusal once, when Retry is possible. */
+function useAlbumSave() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function submit<T>(work: AlbumWrite<T>) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    let reason = "Please try again.";
+    try {
+      const result = await work((why) => {
+        reason = why;
+      });
+      if (!result) setError(reason);
+      return result;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, setError, submit };
+}
+
 /** Put photos in an album, or make an album for them. `onDone` gets the album's address. */
 export function AlbumDialog({
   refs,
@@ -49,8 +73,7 @@ export function AlbumDialog({
   const field = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const { busy, error, setError, submit } = useAlbumSave();
   const albums = useMemo(
     () =>
       (open && !createOnly ? recentAlbums(photos.albums, photos.photos) : []).filter(
@@ -65,22 +88,16 @@ export function AlbumDialog({
     }
     setCreating(false);
     setName("");
-    setError(false);
-  }, [open, sharing]);
+    setError(undefined);
+  }, [open, sharing, setError]);
   const naming = createOnly || creating || !albums.length;
   // The button that was pressed is gone, so the only field takes its place.
   useLayoutEffect(() => {
     if (creating || error) field.current?.focus();
   }, [creating, error]);
-  async function save(work: () => Promise<string | undefined>, saved: string) {
-    setBusy(true);
-    setError(false);
-    const url = await work();
-    setBusy(false);
-    if (!url) {
-      setError(true);
-      return;
-    }
+  async function save(work: AlbumWrite<string | undefined>, saved: string) {
+    const url = await submit(work);
+    if (!url) return;
     if (!createOnly)
       toast(saved, {
         action: { label: "Open", onClick: () => router.push(`/photos/a/${encodeRef(url)}`) },
@@ -122,7 +139,10 @@ export function AlbumDialog({
             onSubmit={(event) => {
               event.preventDefault();
               if (busy) return;
-              void save(() => photos.newAlbum(name.trim(), refs), `Added to ${name.trim()}`);
+              void save(
+                (failed) => photos.newAlbum(name.trim(), refs, failed),
+                `Added to ${name.trim()}`,
+              );
             }}
           >
             <label className="pho-field" htmlFor="pho-album-name">
@@ -139,7 +159,7 @@ export function AlbumDialog({
                 onChange={(event) => setName(event.target.value)}
               />
             </label>
-            {error && <p role="alert">Couldn't save the album. Please try again.</p>}
+            {error && <p role="alert">Couldn't save the album. {error}</p>}
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
                 Cancel
@@ -151,7 +171,7 @@ export function AlbumDialog({
           </form>
         ) : (
           <>
-            {error && <p role="alert">Couldn't save the album. Please try again.</p>}
+            {error && <p role="alert">Couldn't save the album. {error}</p>}
             <ul className="pho-album-list">
               <li>
                 <button type="button" disabled={busy} onClick={() => setCreating(true)}>
@@ -171,11 +191,12 @@ export function AlbumDialog({
                       disabled={busy || has}
                       onClick={() => {
                         void save(
-                          async () =>
+                          async (failed) =>
                             (await photos.editAlbum(
                               album.url,
                               (value) => changeMembers(value, refs, true),
                               "",
+                              failed,
                             ))
                               ? album.url
                               : undefined,
@@ -269,8 +290,7 @@ export function AlbumDetailsDialog({
   const focus = useDialogFocus();
   const [name, setName] = useState(album.name);
   const [description, setDescription] = useState(album.description ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const { busy, error, submit } = useAlbumSave();
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="pho-dialog" {...focus}>
@@ -279,21 +299,21 @@ export function AlbumDetailsDialog({
           <DialogDescription className="sr-only">Its name and description</DialogDescription>
         </DialogHeader>
         <form
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault();
-            setBusy(true);
-            setError(false);
-            void photos
-              .editAlbum(album.url, ({ description: _, ...value }) => ({
-                ...value,
-                name: name.trim(),
-                ...(description.trim() ? { description: description.trim() } : {}),
-              }))
-              .then((ok) => {
-                setBusy(false);
-                if (ok) onClose();
-                else setError(true);
-              });
+            const saved = await submit((failed) =>
+              photos.editAlbum(
+                album.url,
+                ({ description: _, ...value }) => ({
+                  ...value,
+                  name: name.trim(),
+                  ...(description.trim() ? { description: description.trim() } : {}),
+                }),
+                "Album saved",
+                failed,
+              ),
+            );
+            if (saved) onClose();
           }}
         >
           <label className="pho-field" htmlFor="pho-edit-album">
@@ -303,7 +323,7 @@ export function AlbumDetailsDialog({
               value={name}
               required
               maxLength={100}
-              disabled={busy}
+              readOnly={busy}
               onChange={(event) => setName(event.target.value)}
             />
           </label>
@@ -314,11 +334,11 @@ export function AlbumDetailsDialog({
               value={description}
               maxLength={1000}
               rows={3}
-              disabled={busy}
+              readOnly={busy}
               onChange={(event) => setDescription(event.target.value)}
             />
           </label>
-          {error && <p role="alert">Couldn't save the album. Please try again.</p>}
+          {error && <p role="alert">Couldn't save the album. {error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
