@@ -148,6 +148,35 @@ it("shows and takes lengths in the person's own way", () => {
   expect(marginPreset(marginsOf(12.7, 13))).toBeUndefined();
 });
 
+it("accepts the Egyptian Arabic margin example and decimal lengths in all the supported units", () => {
+  const cm = unitFor("EG");
+  const example = formatLength(20, cm, "ar-EG");
+  expect(example).toBe("٢");
+  expect(parseLength(example, cm)).toBe(20);
+  expect(parseLength(" ١٫٢٧ cm ", cm)).toBe(12.7);
+  expect(parseLength("١٢٫٧ mm", cm)).toBe(12.7);
+  expect(parseLength("٫٥ in", cm)).toBe(12.7);
+  expect(parseLength('٠٫٥"', cm)).toBe(12.7);
+  expect(parseLength("٢", unitFor("US"))).toBe(50.8);
+});
+
+it.each([
+  "fa-IR",
+  "bn-BD",
+  "hi-IN-u-nu-deva",
+  "zh-u-nu-hanidec",
+  "en-u-nu-mathbold",
+])("reads custom margins as displayed in %s", (locale) => {
+  const cm = unitFor("GB");
+  for (const length of [0, 2.4, 12.7, 25.4, 38.6, 95.1])
+    expect(parseLength(formatLength(length, cm, locale), cm)).toBe(length);
+});
+
+it("keeps grouping, repeated separators and non-decimal characters out of margins", () => {
+  for (const wrong of ["٢٬٠٠٠", "١٫٥٫٣", "١.٢٫٣", "٢e٣", "-١", "٫", "²", "½", "٢ ٣", "٢ px"])
+    expect(parseLength(wrong, unitFor("EG"))).toBeUndefined();
+});
+
 /** How a tab from before there were paper settings reads, changes and saves page setup. */
 const OLD_KEYS = ["header", "footer", "numbers", "total"] as const;
 const oldRead = (doc: Doc) =>

@@ -131,6 +131,38 @@ test("viewing a blank sheet and cancelling page setup keeps the document a draft
   await expect(page).toHaveURL(/\/docs\/new/);
 });
 
+test.describe("Egyptian Arabic number formatting", () => {
+  test.use({ locale: "ar-EG" });
+  test("saves custom margins using the digits in the page setup example", async ({
+    page,
+  }, info) => {
+    await page.keyboard.insertText("Travel notes");
+    await expect(page).toHaveURL(/\/docs\/d\//);
+    await setup(page);
+    const dialog = layout(page);
+    await choose(page, dialog.getByRole("combobox", { name: "Margins" }), "Your own");
+    const left = dialog.getByLabel("Left (cm)", { exact: true });
+    const top = dialog.getByLabel("Top (cm)", { exact: true });
+    await left.fill("٢٫٣٫٤");
+    await expect(left).toHaveAccessibleDescription(/such as ٢\./);
+    await left.fill("٢");
+    await top.fill("١٫٢٧");
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await page.screenshot({ path: `e2e/screenshots/docs-margin-ar-${info.project.name}.png` });
+    expect(seriousViolations(await new AxeBuilder({ page }).analyze())).toEqual([]);
+    await dialog.getByRole("button", { name: "Save", exact: true }).press("Enter");
+    await expect(body(page)).toBeFocused();
+    await expect(page.locator(".docs-save")).toContainText("Saved to your pod", {
+      timeout: 15_000,
+    });
+    await page.reload();
+    await expect(body(page)).toContainText("Travel notes");
+    await setup(page);
+    await expect(left).toHaveValue("٢");
+    await expect(top).toHaveValue("١٫٢٧");
+  });
+});
+
 test.describe("On a touch screen", () => {
   test.use({ hasTouch: true });
   test("page setup keeps Cancel and Save within reach when entering custom margins", async ({

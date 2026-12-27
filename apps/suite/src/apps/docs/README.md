@@ -32,7 +32,9 @@ access to the document or its update log. See the
 ## Pages and footnotes
 
 File > Page setup sets paper size, orientation, margins, header, footer and page
-numbers. A new document uses Letter or A4 according to the browser's region.
+numbers. Custom margins accept the digits and decimal mark shown in the
+dialog, as well as a decimal point or comma. A new document uses Letter or A4
+according to the browser's region.
 The first edit records the choice. Opening a saved document never adds paper
 settings. Files without them retain their continuous view and print defaults.
 On browsers that support wrapped CSS columns, the View menu switches between
