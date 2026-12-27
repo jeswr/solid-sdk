@@ -57,6 +57,14 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A missing or unreadable copy cannot be opened or counted. A folder
+ * failure can affect the whole branch and must stop the permission proof. */
+function checkTargetHead(head: Response, url: string) {
+  if (!url.endsWith("/") && refusedFile(head.status))
+    throw new SourceChanged(reasons.unchecked, new PodResponseError(head.status).message);
+  return requireOk(head, url);
+}
+
 // Only for metadata. Settle every in-flight read before propagating a failure,
 // then consume successes in plan order. No file contents or writes enter this queue.
 async function* readMetadata<T, V>(items: T[], read: (item: T) => Promise<V>) {
@@ -185,12 +193,13 @@ export async function executeMigration(
       );
       if (sourceVersion && versionOf(head) !== sourceVersion) throw new SourceChanged();
       // A tag can identify the same bytes after a metadata-only edit.
-      // Some servers advertise different types on HEAD and GET. If HEAD
-      // disagrees, check the representation that actually supplies the file.
+      // Some servers omit the type on HEAD or return a different type.
+      // In either case check the representation that supplies the file.
       const type = head.headers.get("content-type");
       if (
         strongTag(sourceVersion) &&
-        (!type || extractMediaType(type) === extractMediaType(expected.contentType))
+        type &&
+        extractMediaType(type) === extractMediaType(expected.contentType)
       )
         return;
       const copy = await readCopy(entry);
@@ -252,11 +261,11 @@ export async function executeMigration(
       // A matching hash cannot establish ownership of a later version.
       const expected = entry.state.match ? entry.state.targetEtag : receipts.get(sourceUrl)?.etag;
       if ((opening && !strongTag(expected)) || (expected && tag !== expected))
-        return new SourceChanged(reasons.targetChanged, "Target changed after write");
+        throw new SourceChanged(reasons.targetChanged, "Target changed after write");
     } catch (error) {
       opts.signal?.throwIfAborted();
-      if (pauseFor(error)) throw error;
-      return new SourceChanged(reasons.unchecked, messageOf(error));
+      if (pauseFor(error) || error instanceof SourceChanged) throw error;
+      throw new SourceChanged(reasons.unchecked, messageOf(error));
     }
   }
   const written = new Map<string, EffectivePolicy>();
@@ -429,7 +438,7 @@ export async function executeMigration(
       state.target.http.head(url, { signal }),
       readAccess(state.target, url, state.targetSystem, signal, acl, true),
     ]);
-    if (aclLink(requireOk(head, url), url, state.target.root) !== acl)
+    if (aclLink(checkTargetHead(head, url), url, state.target.root) !== acl)
       throw new TypeError("Target access document changed after write");
     return document;
   }
@@ -445,11 +454,10 @@ export async function executeMigration(
     // A server may change its advertisement once the new resource exists.
     async function rediscover(acl: string) {
       await assertSpecificAccess(url, acl, targetInventory);
-      const head = await state.target.http.head(url);
+      const head = checkTargetHead(await state.target.http.head(url), url);
       const advertised = aclLink(head, url, state.target.root);
       if (advertised) await assertSpecificAccess(url, advertised, targetInventory);
       if (advertised !== acl) throw new TypeError("Target access document changed before write");
-      requireOk(head);
       // A lock also changes access. A competing creation must keep its rules
       // even if the later conditional content upload would have failed.
       if (locking?.etag && head.headers.get("etag") !== locking.etag)
@@ -1134,8 +1142,7 @@ export async function executeMigration(
         }
         // Do not open a changed file to anyone, even before the final check.
         if (entry.opens) {
-          const problem = await verifyContent(entry, true);
-          if (problem) throw problem;
+          await verifyContent(entry, true);
           await checkGroups(entry.state.sourceEffective, entry.state.sourceMembers);
           await checkCurrentCopy(entry);
         }
@@ -1185,27 +1192,24 @@ export async function executeMigration(
       checkCancel();
       current = entry.state.resource.targetUrl;
       if (outdated.has(current)) continue;
-      const expected = written.get(current);
-      const [actual, problem] = await Promise.all([
-        expected ? readWrittenAccess(current, opts.signal) : undefined,
-        verifyContent(entry),
-      ]);
-      if (expected) {
-        if (!actual || !samePermissions(expected, actual.policy))
-          throw new TypeError("Access verification failed");
-        if (actual.etag && actual.etag !== aclEtags.get(current))
-          throw new TypeError("Target access document changed after write");
-      }
-      if (entry.state.resource.kind === "container" && current !== state.target.root)
-        folders.push(current);
       try {
-        if (problem) throw problem;
+        const expected = written.get(current);
+        if (expected) {
+          const actual = await readWrittenAccess(current, opts.signal);
+          if (!actual || !samePermissions(expected, actual.policy))
+            throw new TypeError("Access verification failed");
+          if (actual.etag && actual.etag !== aclEtags.get(current))
+            throw new TypeError("Target access document changed after write");
+        }
+        await verifyContent(entry);
         await checkCurrentCopy(entry);
       } catch (error) {
         if (!(error instanceof SourceChanged)) throw error;
         omit(entry, error.reason, error);
         continue;
       }
+      if (entry.state.resource.kind === "container" && current !== state.target.root)
+        folders.push(current);
       if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
       progress("verify", index + 1, checked.length, current);
     }

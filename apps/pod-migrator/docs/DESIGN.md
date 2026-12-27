@@ -218,8 +218,8 @@ and dot segments. The check for dot segments runs before URL parsing can collaps
    Read back each selected file, including earlier matches, with its media type in `Accept`.
    Compare its SHA-256 and type to the result of the final choices. A remaining temporary
    parameter fails verification, including on zero-byte files. Check the current source
-   version and available type. With a weak or missing validator, reread the source and
-   compare the input and rewritten output. Repeat these checks after recording a grant
+   version and type. With a weak or missing validator or a missing or conflicting type
+   on HEAD, reread the source and compare the input and rewritten output. Repeat these checks after recording a grant
    intent, before sharing and on a retry. Drift after upload and a file-specific read-back
    failure both prevent verification. Remove that item from the counts and continue checking
    the others. Its copy may still be present. A persistent service outage pauses the move.

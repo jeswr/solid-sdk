@@ -16,6 +16,10 @@ it.each([
   502,
   "changed",
   "after grant",
+  "removed after copy",
+  "removed after grant",
+  "refused after copy",
+  "refused after grant",
 ] as const)("checks the healthy sibling when a copy cannot be read back (%s)", async (status) => {
   const { source, target } = await pods("acp", "wac");
   const from = `${source.root}a`,
@@ -38,17 +42,24 @@ it.each([
     },
   };
   const plan = await planMigration(sides);
+  const afterGrant = String(status).endsWith("after grant");
   const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
     ...sides,
     onProgress({ phase, current }) {
-      if (current !== to || phase !== (status === "after grant" ? "grant" : "copy")) return;
+      if (current !== to || phase !== (afterGrant ? "grant" : "copy")) return;
       if (status === "changed") target.store(to, "edited");
+      else if (status === "removed after copy" || status === "removed after grant") {
+        target.data.delete(to);
+        target.access.delete(target.acl(to));
+      } else if (status === "refused after copy" || status === "refused after grant")
+        target.denied.set(`HEAD ${to}`, 403);
       else target.denied.set(`GET ${to}`, status === "after grant" ? 500 : status);
     },
   });
   expect(result.verified).toBe(false);
   expect(rows.get(from)?.stage).not.toBe("verified");
-  if (status !== "after grant") expect(await target.permissions(to)).toEqual(new Set());
+  if (!afterGrant) expect(await target.permissions(to)).toEqual(new Set());
+  if (String(status).startsWith("removed")) expect(target.data.has(to)).toBe(false);
   if (status === 502) {
     expect(result.paused).toBe("busy");
     expect(result.skipped.some((s) => s.url === from)).toBe(false);
@@ -67,6 +78,7 @@ it.each([
 it.each([
   "strong",
   "weak",
+  "strong, type missing from HEAD",
 ] as const)("rejects a changed media type after upload with an unchanged %s tag", async (tag) => {
   const { source, target } = await pods("acp", "wac");
   const from = `${source.root}file`,
@@ -77,6 +89,17 @@ it.each([
   if (!file) throw new Error("Missing source");
   if (tag === "weak") file.etag = 'W/"same"';
   const sides = { source: source.side(), target: target.side() };
+  if (tag === "strong, type missing from HEAD") {
+    const { http } = sides.source;
+    sides.source.http = {
+      ...http,
+      async head(url, init) {
+        const head = await http.head(url, init);
+        if (url === from) head.headers.delete("content-type");
+        return head;
+      },
+    };
+  }
   const plan = await planMigration(sides);
   const result = await executeMigration(finalizePlan(plan, resolve(plan)), {
     ...sides,

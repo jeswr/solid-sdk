@@ -112,7 +112,8 @@ The app reads, validates and copies one file at a time. It checks the old file�
 and the new file’s rules just before uploading. Before sharing and again at the end,
 it checks the old file and compares the copy’s type and SHA-256 digest with what the
 current choices produce, including link and WebID updates. This includes files that
-matched during planning. Without a strong version tag the app reads the old file again.
+matched during planning. The app reads the old file again if its version tag is weak
+or missing, or if it cannot confirm the file type from the headers.
 If a version tag disappears after review, the app leaves that file alone.
 
 “Verified” applies to the copies checked in that run. If a file changes or a copy cannot
