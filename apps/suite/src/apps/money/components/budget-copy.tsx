@@ -80,7 +80,7 @@ export function useBudgetCopy(month: string, assigned: readonly Allocation[], wi
   const [copied, setCopied] = useState<Copied>();
   const copy = async (rows: readonly Allocation[]) => {
     if (withheld || saving || assigned.some((row) => row.amount.minor !== 0)) return;
-    if (await write(rows, assigned, "copy")) {
+    if ((await write(rows, assigned, "copy")) === "written") {
       setCopied({ month, rows });
       focusMoneyHeading();
     }
@@ -106,7 +106,7 @@ export function useBudgetCopy(month: string, assigned: readonly Allocation[], wi
       categoryId,
       amount: money(amount.currency, 0),
     }));
-    if (await write(zero, untouched, "undo")) {
+    if ((await write(zero, untouched, "undo")) !== "failed") {
       setCopied(undefined);
       focusMoneyHeading();
     }

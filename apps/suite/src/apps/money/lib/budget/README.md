@@ -18,8 +18,9 @@ verified 2026-10-26. Unsupported codes, including historical currencies, fail cl
 
 `targetProgress` in `./targets` works in whole minor units. Monthly targets set aside
 the same amount each month. For a deadline, the remaining balance is the target less
-signed rollover. Divide this by the months left including this one, round up to a minor
-unit and subtract the current assignment. The next month uses the actual rollover, so
+signed rollover. Divide any shortfall by the months left including this one, round up
+to a minor unit and subtract the current assignment. If rollover already covers the target,
+the full surplus counts against money moved out. The next month uses the actual rollover, so
 pennies from rounding count towards the goal. Yearly targets use this calculation in
 successive twelve-month periods starting in the chosen month. Current spending counts
 once through the next rollover. The amount offered is at most the positive ready pool.

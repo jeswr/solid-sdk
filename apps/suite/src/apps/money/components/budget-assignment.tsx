@@ -20,15 +20,17 @@ export function useSaveAssignments(month: string) {
     expected: readonly Allocation[],
     action: "edit" | "undo" | "copy" = "edit",
   ) => {
+    let receipt: Awaited<ReturnType<typeof saveBudgetAssignments>>;
     const write = mutate(
-      () =>
-        saveBudgetAssignments(
+      async () => {
+        receipt = await saveBudgetAssignments(
           session,
           month,
           changes,
           expected,
-          action === "copy" ? "unchanged" : false,
-        ),
+          action === "copy" ? "unchanged" : action === "undo" ? "undo" : false,
+        );
+      },
       // Keep the Undo action while it is pending so a failed write can be retried.
       action === "undo"
         ? undefined
@@ -38,7 +40,9 @@ export function useSaveAssignments(month: string) {
           }),
     );
     const release = warnBeforeLeaving(undefined, { save: () => write });
-    return write.finally(release);
+    return write
+      .finally(release)
+      .then((success) => (success ? (receipt ?? "unchanged") : "failed"));
   };
 }
 
@@ -52,11 +56,13 @@ export function AssignmentInput({
   currency,
   month,
   assigned,
+  canRestore,
 }: {
   category: Category;
   currency: string;
   month: string;
   assigned: number;
+  canRestore: boolean;
 }) {
   const { budgets, budgetProblem, saving } = useMoney();
   const write = useSaveAssignments(month);
@@ -112,12 +118,13 @@ export function AssignmentInput({
     if (amount.minor === assigned) return;
     const after = { categoryId: category.id, amount };
     const attempt = ++editGeneration.current;
-    const success = await write([after], expected);
+    const result = await write([after], expected);
     if (attempt !== editGeneration.current) return;
-    if (success) {
+    if (result === "written") {
       const before = expected[0] ?? { categoryId: category.id, amount: money(currency, 0) };
       setLast({ before, after });
-    } else {
+    } else if (result === "unchanged") setLast(undefined);
+    else {
       setFailed(typed);
       setError("Couldn't save this assignment. Review the refreshed amount and try again.");
     }
@@ -176,7 +183,7 @@ export function AssignmentInput({
           </Button>
         </div>
       )}
-      {last && last.after.amount.minor === assigned && !unsaved && (
+      {canRestore && last && last.after.amount.minor === assigned && !unsaved && (
         <Button
           variant="ghost"
           size="sm"

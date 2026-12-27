@@ -703,12 +703,12 @@ export async function restoreRecords(
   );
 }
 /** Saves a changed document over the version it was read at; a lost answer is looked up. */
-export function saveDocument(
+export async function saveDocument(
   store: MoneyStore,
   loaded: Awaited<ReturnType<MoneyStore["read"]>>,
   isDone: (document: MoneyDocument) => boolean,
 ): Promise<void> {
-  return reconcileMutation(
+  await reconcileMutation(
     loaded,
     (value) => isDone(value.document),
     () => store.write(loaded.url, loaded.document, loaded.condition),

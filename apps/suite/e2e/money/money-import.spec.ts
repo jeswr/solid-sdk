@@ -246,6 +246,34 @@ test("a plus on every row still shows debits and credits separately before confi
   await fits(page);
 });
 
+test("a switch from signed amounts to debit and credit labels needs confirmation", async ({
+  page,
+}) => {
+  await openMoney(page, "/money/import");
+  const add = page.getByRole("button", { name: "Import 2 transactions", exact: true });
+  for (const lines of [
+    "2026-09-15,Shop,-15,Debit\n2026-09-16,Return,+3,Debit",
+    "2026-10-15,Book market,15,Debit\n2026-10-16,Pay,3,Credit",
+  ]) {
+    await choose(page, "Import into account", "Current account · GBP");
+    await take(page, `Date,Description,Amount (GBP),Type\n${lines}\n`);
+    await next(page).click();
+    await expect(list(page).getByText("-£15.00", { exact: true })).toBeVisible();
+    await expect(list(page).getByText("+£3.00", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Selected totals" })).toContainText(
+      "Net change-£12.00",
+    );
+    await expect(add).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Money in and out look right" }).press("Space");
+    await add.press("Enter");
+    await expect(page.getByRole("heading", { name: "Done", exact: true })).toBeVisible();
+    await page.reload();
+  }
+  await page.goto("/money/transactions?q=Book%20market");
+  await expect(page.locator(".mon-tx").filter({ hasText: "Book market" })).toContainText("-£15.00");
+  await fits(page);
+});
+
 test("a repeated Debit label does not silently turn the first card repayment into spending", async ({
   page,
 }) => {
