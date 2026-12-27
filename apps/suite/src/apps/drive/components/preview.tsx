@@ -426,18 +426,21 @@ export function PreviewBody({
         <h2>Can't preview this file</h2>
         {loaded.status === "blob" && (
           <p>
-            This browser can't show the picture. It may be a kind this browser doesn't know, or the
-            file may be damaged. Download it to open it in another app.
+            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+              ? "This device can't show the picture. The file may be damaged or in an unsupported format. Save it to try another app."
+              : "This browser can't show the picture. It may be a kind this browser doesn't know, or the file may be damaged. Download it to open it in another app."}
           </p>
         )}
         {/\.(docx?|xlsx?|pptx?|docm|xlsm|pptm)$/i.test(item.name) && (
           <p>
-            Only readable DOCX, XLSX and PPTX files up to 8 MB support local preview. Download this
-            file to open it in another app.
+            Only readable DOCX, XLSX and PPTX files up to 8 MB support local preview.{" "}
+            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? "Save" : "Download"} this file to
+            open it in another app.
           </p>
         )}
         <Button onClick={() => void actions.download(item)}>
-          <Download aria-hidden="true" size={16} /> Download
+          <Download aria-hidden="true" size={16} />{" "}
+          {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? "Save" : "Download"}
         </Button>
       </div>
     );

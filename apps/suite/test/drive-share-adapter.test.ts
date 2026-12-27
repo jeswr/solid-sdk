@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 import type { GrantSnapshot } from "@jeswr/pod-access/roles";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -140,6 +141,47 @@ it("loads through Drive's adapter by default and writes only from the shown snap
   const shown = adapter.snapshot(FILE)?.state;
   await adapter.repair(FILE);
   expect(apply.mock.lastCall?.[2]).toBe(shown);
+});
+
+it("retries a removal or a repair without announcing a second change to an unchanged folder", async () => {
+  const onChanged = vi.fn();
+  const shown = snapshot();
+  load.mockResolvedValue(shown);
+  const adapter = new DriveSharingAdapter(session, {
+    apply: async (_transport, current) => current,
+    onChanged,
+  });
+  await adapter.load(FILE, signal());
+  await adapter.setPerson(FILE, CAROL, null, { narrowOnly: true, signal: signal() });
+  await adapter.setPerson(FILE, BOB, "viewer", { signal: signal() });
+  await adapter.repair(FILE);
+  expect(adapter.snapshot(FILE)).toBe(shown);
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(adapter.saving).toBe(false);
+});
+
+it("stops a folder's follow-up writes when the dialog times out", async () => {
+  const controller = new AbortController();
+  const base = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  const adapter = new DriveSharingAdapter(
+    { ...session, fetch: base },
+    {
+      async apply(transport, current, _selection, signal) {
+        expect(signal).toBe(controller.signal);
+        await transport.fetch(FILE, { signal: new AbortController().signal });
+        controller.abort();
+        await transport.fetch(FILE, { method: "PUT" });
+        return current;
+      },
+    },
+  );
+  await adapter.load(FILE, signal());
+  await expect(
+    adapter.setPerson(FILE, CAROL, "viewer", { signal: controller.signal }),
+  ).rejects.toBeInstanceOf(DriveShareError);
+  expect(base).toHaveBeenCalledOnce();
+  expect(base.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(adapter.saving).toBe(false);
 });
 
 it("uses an app's own load and apply, and reports snapshots, changes and partial scopes", async () => {

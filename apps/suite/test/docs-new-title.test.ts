@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
@@ -67,6 +68,34 @@ async function client(
     return runtime;
   };
 }
+
+it("finishes the Drive placement once after Back during the first save, without navigating", async () => {
+  let release = () => {};
+  const asked = vi.fn();
+  const create = await client({
+    asked,
+    wait: new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  });
+  const writer = create();
+  await writer.open();
+  const place = vi.fn();
+  const navigate = vi.fn();
+  writer.onFirstSave = place;
+  writer.onCreated = navigate;
+  writer.stageTitle("A trip together");
+  append(writer, "Keep this");
+  const saving = writer.flush();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 5000 });
+  writer.release();
+  release();
+  await saving;
+  await vi.waitFor(() => expect(place).toHaveBeenCalledOnce());
+  expect(place).toHaveBeenCalledWith(writer.stored?.url, "A trip together");
+  expect(navigate).not.toHaveBeenCalled();
+  expect(writer.stored?.data.body).toContain("Keep this");
+});
 
 // Typing a title while a new document was still being created left the earlier spelling in the
 // draft's cache. The next visit then asked the person to choose between their own two titles.

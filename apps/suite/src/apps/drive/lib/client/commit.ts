@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
 export const unconfirmedIdentityMessage =
   "This item's version or access discovery could not be confirmed. Refresh and confirm again.";
@@ -45,10 +46,15 @@ export function confirmationOptions(captured: {
       };
 }
 
+/** The access link advertised by an ancestor. Its membership can change independently. */
+export type AccessLink = Pick<ResourceAssertion, "url" | "verifyHeaders">;
+
 export interface PolicyIdentity {
   readonly url: string;
   /** null pins the absence of an own ACL. */
   readonly etag: string | null;
+  /** Folders that must still name the captured access documents. */
+  readonly inheritedFrom?: readonly AccessLink[];
   /** Discovery captured with this policy document, when present. */
   readonly verifyHeaders?: (headers: Headers) => undefined;
 }
@@ -108,6 +114,24 @@ export interface CommitEffects {
   readonly onCommit?: () => void;
 }
 
+const CHECKED_AT_ONCE = 8;
+/** Do this for several at once. All begun have ended before the first that failed is thrown. */
+export async function settleTogether<T, R>(
+  items: readonly T[],
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const done: R[] = [];
+  for (let at = 0; at < items.length; at += CHECKED_AT_ONCE) {
+    // A transport can throw before it returns its promise. Still drain the entire batch.
+    const some = items.slice(at, at + CHECKED_AT_ONCE).map(async (item) => work(item));
+    for (const result of await Promise.allSettled(some)) {
+      if (result.status === "rejected") throw result.reason;
+      done.push(result.value);
+    }
+  }
+  return done;
+}
+
 /** No access discovery, cleanup or persistence may intervene after the identity checks.
  * The step resolves only once its mutation is confirmed; ambiguous deletes keep their undo.
  */
@@ -117,12 +141,23 @@ export async function commitIrreversible<T>(
       readonly step: () => Promise<T>;
       /** Data only: the helper owns the final HTTP checks, with no hydration callbacks. */
       readonly finalIdentities?: readonly HttpIdentity[];
+      readonly links?: readonly (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
+      /** The target itself, asked after all the others have answered. */
+      readonly target?: HttpIdentity | undefined;
+      /** What must be asked after the target. */
+      readonly afterTarget?: readonly HttpIdentity[];
     },
 ): Promise<T> {
   for (const recheck of options.rechecks ?? []) await recheck();
   for (const check of options.identityChecks ?? []) await check();
-  for (const identity of options.finalIdentities ?? [])
-    await checkIdentity(
+  // The checks of one group don't depend on each other. Asked together, each is also nearer to the
+  // write it is for than when they were asked in turn.
+  // Absence is checked last among the guards. A nearer ACL installed while the governing
+  // policy or a survivor was being checked must be found. The target's conditional HEAD
+  // (and for an ACL write, the protected resource) still immediately precedes the mutation.
+  const others = options.finalIdentities ?? [];
+  const confirm = (identity: HttpIdentity) =>
+    checkIdentity(
       identity.http,
       identity.url,
       identity.etag,
@@ -130,6 +165,26 @@ export async function commitIrreversible<T>(
       identity.allowMissing,
       identity.verifyHeaders,
     );
+  await settleTogether(
+    others.filter(({ etag }) => etag !== null),
+    confirm,
+  );
+  // An absent ACL is meaningful only at the address the parent still advertises.
+  // Our own child writes may have advanced the parent's membership in the meantime.
+  await settleTogether(options.links ?? [], async (link) => {
+    const response = await link.http(link.url, {
+      method: "HEAD",
+      cache: "no-store",
+    });
+    if (!response.ok) throw link.error(response.status, link.url);
+    link.verifyHeaders(response.headers);
+  });
+  await settleTogether(
+    others.filter(({ etag }) => etag === null),
+    confirm,
+  );
+  if (options.target) await confirm(options.target);
+  await settleTogether(options.afterTarget ?? [], confirm);
   const result = await options.step();
   for (const compensation of options.disarm ?? []) compensation.disarm();
   for (const compensation of options.arm ?? []) compensation.arm();
@@ -141,7 +196,7 @@ export async function commitIrreversible<T>(
  * Callers can process the response, but cannot insert work before sending it.
  * Its If-Match also supplies the final target check, so the two cannot diverge.
  */
-export function commitHttp<T>(
+export async function commitHttp<T>(
   options: CommitChecks &
     CommitEffects & {
       readonly http: typeof fetch;
@@ -159,17 +214,57 @@ export function commitHttp<T>(
 ): Promise<T> {
   const headers = new Headers(options.init.headers);
   const etag = headers.get("if-match");
-  if (!etag && headers.get("if-none-match") !== "*")
-    return Promise.reject(options.error(428, options.url));
+  if (!etag && headers.get("if-none-match") !== "*") throw options.error(428, options.url);
   const init = { ...options.init, headers };
+  return commitIrreversible({
+    ...options,
+    ...finalPolicyChecks(options),
+    target: etag
+      ? {
+          http: options.http,
+          url: options.url,
+          etag,
+          error: options.error,
+          verifyHeaders: options.verifyHeaders,
+          ...(options.allowMissing ? { allowMissing: true } : {}),
+        }
+      : undefined,
+    afterTarget: (options.resourceGuards ?? []).map((identity) => ({
+      ...identity,
+      http: options.http,
+      error: options.error,
+    })),
+    step: async () => options.response(await options.http(options.url, init)),
+  });
+}
+
+/** Conditional HTTP writes and N3 description inserts need the same access proofs,
+ * including the links along each inherited path and any missing nearer policies. */
+export function finalPolicyChecks(
+  options: Pick<HttpIdentity, "http" | "error"> &
+    Pick<CommitChecks, "policyGuards"> & {
+      readonly finalIdentities?: readonly (HttpIdentity & ResourceAssertion)[];
+    },
+): {
+  links: (AccessLink & Pick<HttpIdentity, "http" | "error">)[];
+  finalIdentities: HttpIdentity[];
+} {
   const policies = new Map<string, PolicyIdentity>();
+  const links = new Map<string, Set<AccessLink["verifyHeaders"]>>();
   for (const identity of options.policyGuards ?? []) {
-    const key = JSON.stringify([identity.url, identity.etag]);
-    const previous = policies.get(key);
+    for (const link of identity.inheritedFrom ?? []) {
+      const checks = links.get(link.url) ?? new Set();
+      checks.add(link.verifyHeaders);
+      links.set(link.url, checks);
+    }
+    const previous = policies.get(identity.url);
+    // A single policy cannot have two validators, or be both present and absent.
+    // Checking both in turn could accept a replacement between the responses.
+    if (previous && previous.etag !== identity.etag) throw options.error(412, identity.url);
     // Deduplicate HTTP checks, never captured assertions. A supplemental guard
     // cannot erase discovery captured earlier for the same content validator.
     policies.set(
-      key,
+      identity.url,
       previous
         ? {
             ...identity,
@@ -185,8 +280,15 @@ export function commitHttp<T>(
         : identity,
     );
   }
-  return commitIrreversible({
-    ...options,
+  return {
+    links: [...links].map(([url, checks]) => ({
+      url,
+      http: options.http,
+      error: options.error,
+      verifyHeaders: (headers) => {
+        for (const check of checks) check(headers);
+      },
+    })),
     finalIdentities: [
       ...[...policies.values()].map((identity) => ({
         ...identity,
@@ -194,26 +296,8 @@ export function commitHttp<T>(
         error: options.error,
       })),
       ...(options.finalIdentities ?? []),
-      ...(etag
-        ? [
-            {
-              http: options.http,
-              url: options.url,
-              etag,
-              error: options.error,
-              verifyHeaders: options.verifyHeaders,
-              ...(options.allowMissing ? { allowMissing: true } : {}),
-            },
-          ]
-        : []),
-      ...(options.resourceGuards ?? []).map((identity) => ({
-        ...identity,
-        http: options.http,
-        error: options.error,
-      })),
     ],
-    step: async () => options.response(await options.http(options.url, init)),
-  });
+  };
 }
 
 /**
@@ -253,7 +337,10 @@ export async function checkIdentity(
     etag === null ? { "if-none-match": "*" } : { "if-match": etag },
   );
   if (etag === null) {
-    if (response.status === 404 || response.status === 410) return;
+    if (response.status === 404 || response.status === 410) {
+      verifyHeaders?.(response.headers);
+      return;
+    }
     throw error(response.ok || response.status === 304 ? 412 : response.status, url);
   }
   if (allowMissing && (response.status === 404 || response.status === 410)) return;

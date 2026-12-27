@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -122,6 +123,17 @@ export interface ShareDialogProps {
   /** AUTHORED-BY Claude Opus 5.6: list groups with access for removal, without adding any. */
   groupsRemoveOnly?: boolean;
   notice?: ReactNode;
+  /** An app can also change who can open related items. Keep the choice next to the
+   * people controls, and use the same save guard and read-back for a partial retry. */
+  peopleScope?:
+    | {
+        disabled: boolean;
+        render: (
+          busy: boolean,
+          retry: (work: (signal: AbortSignal) => Promise<void>) => void,
+        ) => ReactNode;
+      }
+    | undefined;
   /** `run` gets a signal the dialog aborts when it stops waiting (timeout or close). */
   additionalAction?: { label: string; run: (signal?: AbortSignal) => Promise<void> };
   onPeopleAdded?: (count: number) => void;
@@ -293,6 +305,7 @@ function SharingContent({
   useProfile,
   mobile,
   notice,
+  peopleScope,
   additionalAction,
   onSaved,
   selfWebId: suppliedSelf,
@@ -504,7 +517,7 @@ function SharingContent({
   );
   const behind = people.filter((person) => state?.behind?.people.includes(person.webId));
   const readOnly = !online || state?.readOnly || !state?.canManage;
-  const disabled = !!readOnly || !!saving || blocked;
+  const disabled = !!readOnly || !!saving || blocked || !!peopleScope?.disabled;
   const grants = sharingGrantPolicy(state);
   const grantsDisabled = disabled || grants.disabled;
   const warning =
@@ -571,6 +584,7 @@ function SharingContent({
   ) {
     if (
       guard.busy() ||
+      peopleScope?.disabled ||
       !alive.current ||
       !navigator.onLine ||
       !online ||
@@ -685,6 +699,12 @@ function SharingContent({
       person.webId,
       (signal) => adapter.setPerson(url, person.webId, null, { signal }),
       (loaded) => {
+        // Restoring the folder role on every related item could grant new access. Those
+        // roles need an explicit choice, and a person may still have link or group access.
+        if (peopleScope)
+          return loaded.people.some((entry) => entry.webId === person.webId)
+            ? "This person still has access. Check sharing again."
+            : `Removed ${person.name ?? person.webId} from the folder’s people list.`;
         toasts.current.push(
           toast(`Removed access for ${person.name ?? person.webId}`, {
             duration: 8000,
@@ -987,6 +1007,10 @@ function SharingContent({
         </p>
       )}
       {(error || warning) && <p role="alert">{error || warning}</p>}
+      {peopleScope?.render(
+        !!readOnly || !!saving || blocked,
+        (work) => void act("additional", work),
+      )}
       <InsideNotices
         entries={inside.entries}
         onContinue={(walk, before) => void inside.start(walk, before)}

@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { oneAtATime } from "@/lib/one-at-a-time";
@@ -95,13 +97,23 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       drawn = now;
       render((n) => n + 1);
     };
+    // Capture the starting folder before Back or a move to another draft changes the URL.
+    const folder = !resource && new URL(window.location.href).searchParams.get("folder");
+    if (folder)
+      next.onFirstSave = (url, title) => {
+        const place = () => {
+          void import("../../drive/state/place-new").then(
+            ({ placeNewDocument }) => placeNewDocument(session, folder, url, title),
+            () => {
+              toast.error("Your document is saved. Couldn't open Drive to add it to the folder.", {
+                action: { label: "Try again", onClick: place },
+              });
+            },
+          );
+        };
+        place();
+      };
     next.onCreated = (url) => {
-      // Started from a Drive folder, which shows it from now on.
-      const folder = new URL(window.location.href).searchParams.get("folder");
-      if (folder)
-        void import("../../drive/state/place-new").then(({ placeNewDocument }) =>
-          placeNewDocument(session, folder, url),
-        );
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
     void next.open(resource, recovering && request.repair).then(

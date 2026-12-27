@@ -287,17 +287,192 @@ it.each([
 
 it("preserves the description through Trash and Restore", async () => {
   const f = await fixture();
+  const writes: string[] = [];
+  f.before(async (url, method, init) => {
+    if (url.startsWith(`${DRIVE}.trash/`) && method === "PUT" && init?.body) writes.push(url);
+    if (method === "PATCH") {
+      const file = url.slice(0, -5);
+      expect(f.calls.at(-2)).toEqual({ url: file, method: "HEAD" });
+      if (file !== original) {
+        expect(writes.slice(-2)).toEqual([new URL(".access.json", file).href, file]);
+        expect((await f.anonymous(file)).status).toBe(403);
+      }
+    }
+    return undefined;
+  });
   const result = await trashItems(f.client, DRIVE, [await f.client.stat(original)], {
     webId: OWNER,
   });
   expect(result.failed).toEqual([]);
   const [entry] = result.done;
   if (!entry) throw new Error("The move produced no receipt");
+  expect(entry.etag).toBe((await f.client.stat(entry.url)).etag);
+  expect(f.calls.filter(({ url, method }) => url === entry.url && method === "PUT")).toHaveLength(
+    2,
+  );
   expect(isomorphicGraph(f.data.get(entry.url) as Store, extras(entry.url))).toBe(true);
   expect((await f.anonymous(entry.url)).status).toBe(403);
   expect((await restoreItems(f.client, DRIVE, [entry])).failed).toEqual([]);
   expect(isomorphicGraph(f.data.get(original) as Store, extras(original))).toBe(true);
   expect(f.data.has(entry.url)).toBe(false);
+  expect(f.patches).toEqual([entry.url, original]);
+});
+
+it.each([
+  "redirected parent ACL",
+  "new own ACL",
+  "refused insert",
+  "lost acknowledgement",
+  "changed notes",
+])("keeps the original when a staged Trash description has a %s", async (failure) => {
+  // An edit of just the notes need not change the PUT validator.
+  const f = await fixture(false);
+  let destination = "";
+  let reads = 0;
+  let injected = false;
+  f.before(async (url, method) => {
+    if (!url.startsWith(`${DRIVE}.trash/`)) return;
+    if (url.endsWith("/secret.meta")) {
+      destination = url.slice(0, -5);
+      if (method === "GET" && ++reads === 2) {
+        // The insert has been built and the access walk has already passed.
+        if (failure === "redirected parent ACL") {
+          f.endpoints.set(PRIVATE, `${PRIVATE}new.policy`);
+          injected = true;
+        }
+        if (failure === "new own ACL") {
+          f.policies.set(`${original}.policy`, await aclBody(original, true));
+          injected = true;
+        }
+      }
+      if (method === "PATCH" && failure === "refused insert") {
+        injected = true;
+        return new Response(null, { status: 403 });
+      }
+      if (method === "PATCH" && failure === "lost acknowledgement") {
+        injected = true;
+        f.loseAcknowledgement();
+      }
+    }
+    if (
+      failure === "changed notes" &&
+      !injected &&
+      f.patches.length &&
+      url.endsWith("/index.ttl") &&
+      method === "GET"
+    ) {
+      injected = true;
+      f.data.set(destination, extras(destination, "Newer notes"));
+    }
+    return undefined;
+  });
+  const result = await trashItems(f.client, DRIVE, [await f.client.stat(original)], {
+    webId: OWNER,
+  });
+  expect(injected).toBe(true);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(1);
+  await f.assertOriginal();
+  if (failure === "lost acknowledgement" || failure === "changed notes") {
+    expect(f.patches).toEqual([destination]);
+    expect(f.calls).not.toContainEqual({ url: destination, method: "DELETE" });
+    expect((await f.anonymous(destination)).status).toBe(403);
+    expect(
+      isomorphicGraph(
+        f.data.get(destination) as Store,
+        extras(destination, failure === "changed notes" ? "Newer notes" : title),
+      ),
+    ).toBe(true);
+  } else {
+    expect(f.patches).toEqual([]);
+    if (failure === "refused insert") expect(f.pod.has(destination)).toBe(false);
+    else expect(f.calls).not.toContainEqual({ url: `${destination}.meta`, method: "PATCH" });
+  }
+});
+
+it.each([
+  "unchanged",
+  "edited notes",
+  "advanced file version",
+])("cancelling after the staged insert only removes an owned copy (%s)", async (state) => {
+  const f = await fixture(state === "advanced file version");
+  const trash = `${DRIVE}.trash/`;
+  await f.client.prepareTrash(trash, { kind: "owner-only", webId: OWNER });
+  const to = `${trash}${crypto.randomUUID()}/secret`;
+  const stop = new AbortController();
+  const moved = f.client.move(
+    original,
+    to,
+    { kind: "preserve-source" },
+    {
+      privateOwner: OWNER,
+      watch: {
+        signal: stop.signal,
+        onProgress: ({ done }) => {
+          if (!done) return;
+          if (state === "edited notes") f.data.set(to, extras(to, "Edited"));
+          stop.abort();
+        },
+      },
+    },
+  );
+  if (state === "unchanged") {
+    await expect(moved).rejects.toMatchObject({ name: "AbortError" });
+    expect(f.pod.has(to)).toBe(false);
+    expect(f.data.has(to)).toBe(false);
+  } else {
+    const failure = (await moved.catch((error: unknown) => error)) as DrivePartialFailureError;
+    expect(failure).toBeInstanceOf(DrivePartialFailureError);
+    if (state === "edited notes") {
+      // The edited copy no longer certifies the original graph. Keep both the
+      // edited version and a separate, private backup of what we tried to move.
+      const [retained, file, notes] = failure.retainedDestinations;
+      expect(failure.retainedDestinations).toHaveLength(3);
+      expect(retained).toBe(to);
+      if (!file || !notes) throw new Error("Missing private file or description backup");
+      expect(file.startsWith(`${ROOT}.drive-recovery-`)).toBe(true);
+      expect(notes).toBe(new URL("1-secret-description.ttl", file).href);
+      for (const url of [file, notes]) expect((await f.anonymous(url)).status).toBe(403);
+      expect(await (await f.pod.fetch(file)).text()).toBe("secret contents");
+      const graph = await parseRdf(await (await f.pod.fetch(notes)).text(), "text/turtle");
+      expect(isomorphicGraph(graph, extras(original))).toBe(true);
+    } else expect(failure.retainedDestinations).toEqual([to]);
+    expect(f.calls).not.toContainEqual({ url: to, method: "DELETE" });
+    expect((await f.anonymous(to)).status).toBe(403);
+    expect(
+      isomorphicGraph(
+        f.data.get(to) as Store,
+        extras(to, state === "edited notes" ? "Edited" : title),
+      ),
+    ).toBe(true);
+  }
+  expect(stop.signal.aborted).toBe(true);
+  expect(f.patches).toEqual([to]);
+  await f.assertOriginal();
+});
+
+it("rolls back a refused Restore insert and can retry from the intact private copy", async () => {
+  const f = await fixture();
+  const { done } = await trashItems(f.client, DRIVE, [await f.client.stat(original)], {
+    webId: OWNER,
+  });
+  const entry = done[0];
+  if (!entry) throw new Error("Missing described Trash copy");
+  f.before(async (url, method) =>
+    url === `${original}.meta` && method === "PATCH"
+      ? new Response(null, { status: 403 })
+      : undefined,
+  );
+  const result = await restoreItems(f.client, DRIVE, [entry]);
+  expect(result.failed).toHaveLength(1);
+  expect(result.done).toEqual([]);
+  expect(f.calls).toContainEqual({ url: `${original}.meta`, method: "PATCH" });
+  expect(f.pod.has(original)).toBe(false);
+  expect((await f.anonymous(entry.url)).status).toBe(403);
+  expect(isomorphicGraph(f.data.get(entry.url) as Store, extras(entry.url))).toBe(true);
+  f.before(async () => undefined);
+  expect((await restoreItems(f.client, DRIVE, [entry])).failed).toEqual([]);
+  expect(isomorphicGraph(f.data.get(original) as Store, extras(original))).toBe(true);
 });
 
 it("does not write server-maintained facts when there is no user data", async () => {

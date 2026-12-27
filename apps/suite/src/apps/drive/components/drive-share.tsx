@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -7,7 +8,12 @@
  * and contents access differ, and the notes its snapshots carry.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ShareDialog, type ShareKind, wacShareCapabilities } from "../../../shell/share";
+import {
+  ShareDialog,
+  type ShareDialogProps,
+  type ShareKind,
+  wacShareCapabilities,
+} from "../../../shell/share";
 import { clearInside } from "../../../shell/share/inside-access";
 import {
   InsideNotices,
@@ -21,14 +27,14 @@ import {
   profileOf,
 } from "../../home/lib/permissions/public-profile";
 import type { DriveItem } from "../lib/client/client";
+import { shareLink } from "../lib/files/urls";
 import {
-  type applySharing,
   CONTENTS_DIFFER,
   type loadSharing,
   type SharingSession,
   type SharingSnapshot,
 } from "../lib/sharing/adapter";
-import { DriveSharingAdapter } from "../lib/sharing/share-adapter";
+import { DriveSharingAdapter, type DriveSharingAdapterOptions } from "../lib/sharing/share-adapter";
 import { ScopedSharing } from "./share-scoped";
 
 export const SCOPES_DIFFER =
@@ -48,7 +54,8 @@ export interface DriveShareDialogProps {
   onCloseAutoFocus?: (event: Event) => void;
   disabledReason?: string | undefined;
   load?: typeof loadSharing;
-  apply?: typeof applySharing;
+  apply?: NonNullable<DriveSharingAdapterOptions["apply"]>;
+  peopleScope?: ShareDialogProps["peopleScope"];
   /**
    * Open the scope-aware editor for a Drive folder whose own and contents access differ.
    * Off for an item whose sharing an app coordinates (a Docs document's companions, a Sheets
@@ -148,8 +155,9 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       name={item.name}
       kind={props.kind ?? (folder ? "folder" : "file")}
       adapter={adapter}
+      peopleScope={snapshot?.canManage ? props.peopleScope : undefined}
       caps={wacShareCapabilities}
-      suiteHref={new URL(link, window.location.href).href}
+      suiteHref={shareLink(link)}
       // Group grants cover every target of the loaded snapshot, so they wait for one.
       groupSession={snapshot ? session : undefined}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
@@ -157,6 +165,9 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       // grant is written by the shell's GroupSharing, which reports it here (sst-c92e).
       onSaved={({ change }) => {
         if (change === "group") latest.current.onSaved();
+        // A retry changes only the missed documents. The folder adapter has no
+        // second write to clear its earlier partial result.
+        if (change === "additional" && props.peopleScope) setAnnouncement("");
       }}
       selfWebId={session.webId}
       {...(item.url === profileOf(session.webId) ? { restrictWarning: CLOSE_PROFILE } : {})}
@@ -168,7 +179,9 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
           {props.collabNote && <p>{props.collabNote}</p>}
           {disabledReason && <p role="status">{disabledReason}</p>}
           {snapshot?.notice && <p role="note">{snapshot.notice}</p>}
-          {snapshot && (snapshot.contentsDiffer || folder) && <p role="note">{CONTENTS_DIFFER}</p>}
+          {snapshot && (snapshot.contentsDiffer || folder) && !props.peopleScope && (
+            <p role="note">{CONTENTS_DIFFER}</p>
+          )}
           {snapshot && snapshot.state.link !== "none" && holdsProfile(item.url, session.webId) && (
             <p role="note">{PROFILE_STAYS_PUBLIC}</p>
           )}

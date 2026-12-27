@@ -229,6 +229,9 @@ export class DocumentPersistence {
   private bytes = 0;
   notify = () => {};
   onCreated: (url: string) => void = () => {};
+  /** Work belonging to this creation, even if the editor closes during the save.
+   * Unlike navigation, it must survive release and mustn't run on reopening a promoted draft. */
+  onFirstSave?: (url: string, title: string) => void;
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
@@ -1773,6 +1776,7 @@ export class DocumentPersistence {
           await this.persistFullState();
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
+          this.onFirstSave?.(stored.url, title);
           this.onCreated(stored.url);
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;

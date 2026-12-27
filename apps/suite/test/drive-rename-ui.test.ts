@@ -3,12 +3,17 @@
 /** Renaming in the listing, folders a scan can't read, and pasted copies. */
 import { Fragment } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type DriveClient, DriveError } from "../src/apps/drive/lib/client/client";
+import {
+  type DriveClient,
+  DriveError,
+  DrivePartialFailureError,
+} from "../src/apps/drive/lib/client/client";
+import { DriveDeletePendingError } from "../src/apps/drive/lib/client/deletion";
 import { DriveDescriptionError } from "../src/apps/drive/lib/client/file-description";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
-  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn(), copy: vi.fn() },
+  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn(), copy: vi.fn(), recheckDeletions: vi.fn() },
   toast: Object.assign(vi.fn(), {
     loading: vi.fn(),
     dismiss: vi.fn(),
@@ -290,6 +295,44 @@ describe("renaming in the listing", () => {
     await key(input(), "Enter");
     await vi.waitFor(() => expect(rename.mock.calls[1]?.[2]).toBe("C.txt"));
     expect(input()).toBeNull();
+  });
+
+  it("reports the private recovery location if copying a description only partly succeeded", async () => {
+    const recovery = `${ROOT}.drive-recovery-1/1-A.txt-description.ttl`;
+    const failure = new DriveDescriptionError();
+    rename.mockRejectedValueOnce(
+      new DrivePartialFailureError(A.url, [], [A.url], [recovery], failure),
+    );
+    await mount(tree([A]));
+    await start(A);
+    await type("C.txt");
+    await key(input(), "Enter");
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        `${failure.message} Private recovery copies: ${recovery}`,
+      ),
+    );
+    expect(input()).toBeNull();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+  });
+
+  it("offers to recheck a pending deletion without restarting the rename", async () => {
+    rename.mockRejectedValueOnce(new DriveDeletePendingError(A.url));
+    await mount(tree([A]));
+    await start(A);
+    await type("C.txt");
+    await key(input(), "Enter");
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith("Still deleting on the server", {
+        action: { label: "Retry", onClick: expect.any(Function) },
+      }),
+    );
+    mocks.client.recheckDeletions.mockResolvedValueOnce([]);
+    await act(async () => mocks.toast.error.mock.calls.at(-1)?.[1].action.onClick());
+    expect(mocks.client.recheckDeletions).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(input()).toBeNull();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
   });
 
   it("asks before a file's type changes", async () => {

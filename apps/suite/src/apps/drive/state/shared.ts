@@ -7,6 +7,7 @@ import { isAnnouncedLocation } from "@/lib/shared/announced";
 import { clearHiddenSharedForAccount } from "@/lib/shared/hidden";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { nameOf } from "../lib/files/paths";
 import { resolveContentType } from "../lib/files/resolve-content-type";
 import { useDrive } from "./drive-context";
 import type { DrivePreferences } from "./prefs";
@@ -45,10 +46,20 @@ export function useRecordSharedOpen() {
         // Reached from an announced row: keep that provenance on the record.
         ...(isAnnouncedLocation(globalThis.location?.search) ? { announced: true } : {}),
       };
-      updatePrefs((current) => ({
-        ...current,
-        openedShared: latestShared([...current.openedShared, entry]),
-      }));
+      updatePrefs((current) => {
+        // A document opened again as a plain file keeps the title it was opened under.
+        const known =
+          item.name === nameOf(item.url)
+            ? current.openedShared.findLast(({ url }) => url === item.url)?.name
+            : undefined;
+        return {
+          ...current,
+          openedShared: latestShared([
+            ...current.openedShared,
+            known === undefined ? entry : { ...entry, name: known },
+          ]),
+        };
+      });
     },
     [session, updatePrefs],
   );

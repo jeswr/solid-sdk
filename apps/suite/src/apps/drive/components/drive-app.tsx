@@ -14,6 +14,7 @@ import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { Info } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { DEMO_ROOT } from "@/lib/demo-pod/constants";
 import { useRoutePathname } from "@/lib/route-params";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { AppSession } from "@/shell/app-session";
@@ -40,6 +41,7 @@ import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
 import { DownloadDock } from "./download-dock";
 import { OfflineItems } from "./offline-items";
+import { PlacementOffers } from "./placement-offers";
 import { PreviewDialog } from "./preview";
 import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
@@ -79,6 +81,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
   useUndoOfLeaving(client);
+  const demo = session.mode === "demo" && session.storageUrl === DEMO_ROOT;
   const [survey, setSurvey] = useState<TreeSurvey>();
   const [usageFailed, setUsageFailed] = useState(false);
   const surveyed = useMemo(() => ({ survey, failed: usageFailed }), [survey, usageFailed]);
@@ -123,7 +126,14 @@ function DriveChrome({ children }: { children: ReactNode }) {
     const measure = () => {
       const request = ++generation;
       // Reads every folder, so this is also what makes them all there to look around offline.
-      void surveyTree(listingsOf(client).reading(client), driveRoot).then(
+      const walk = surveyTree(listingsOf(client).reading(client), driveRoot);
+      const measurement = demo
+        ? walk.then(async (found) => {
+            const { demoDriveUsage } = await import("../demo/usage");
+            return { ...found, bytes: await demoDriveUsage(driveRoot) };
+          })
+        : walk;
+      void measurement.then(
         (found) => {
           if (!live || request !== generation) return;
           setSurvey(found);
@@ -148,7 +158,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [client, driveRoot, changes, usageAttempt]);
+  }, [client, driveRoot, changes, usageAttempt, demo]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -201,7 +211,8 @@ function DriveChrome({ children }: { children: ReactNode }) {
       sidebar={
         <DriveSidebar
           usage={survey?.bytes}
-          usagePartial={survey?.partial === true}
+          usagePartial={!demo && survey?.partial === true}
+          demoSamples={demo}
           usageFailed={usageFailed}
           onRetryUsage={() => setUsageAttempt((attempt) => attempt + 1)}
           newMenuOpen={newOpen}
@@ -261,6 +272,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
         <UploadDock />
       </div>
       <DriveDialogs />
+      <PlacementOffers session={session} />
       <PreviewDialog />
     </AppFrame>
   );

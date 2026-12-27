@@ -106,7 +106,7 @@ export function FolderView({ url }: { url?: string }) {
     folder && ownFolder && !isRoot && !(driveRoot && folder.startsWith(driveRoot))
       ? keeperOf(folder, session.storageUrl)
       : undefined;
-  const items = useTitledItems(listing.status === "ready" ? listing.items : undefined);
+  const items = useTitledItems(listing.status === "ready" ? listing.items : undefined, folder);
   const recordOpen = useRecordSharedOpen();
   useEffect(() => {
     if (folder && listing.status === "ready")
