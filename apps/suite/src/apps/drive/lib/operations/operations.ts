@@ -1376,7 +1376,7 @@ async function restoreMissing(
   }
 }
 
-/** A slot identity belongs to the copy, separate from its source at the old URL. */
+/** Earlier records identify only the source. Compare a copy only with a version recorded for its slot. */
 function checkRecoveryVersion(record: TrashRecord, etag: string) {
   const prefix = `[${JSON.stringify(record.value)},`;
   for (const version of record.sourceVersions)
@@ -1545,14 +1545,6 @@ async function restoreEntriesUnlocked(
         // A resumed folder merge can already have moved some children.
         if (!restoredLocation || !entry.original.endsWith("/"))
           checkRecoveryVersion(record, current.etag);
-        // A listing cannot supply a missing snapshot version. Keep the
-        // existing partial recovery path for an unsettled transfer intent.
-        if (
-          entry.original.endsWith(".ttl") &&
-          !(status === "partial" && record.leaseOwner) &&
-          !record.sourceVersions.has(JSON.stringify([entry.url, current.etag]))
-        )
-          throw new DriveError("missing-validator", 409, entry.url);
         if (entry.etag === undefined || !entry.verifyHeaders)
           source = { ...discoveryOptions(current), ...entry, etag: current.etag };
       }
