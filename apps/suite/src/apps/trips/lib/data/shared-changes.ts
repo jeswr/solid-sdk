@@ -14,7 +14,6 @@ import {
 } from "@jeswr/solid-trips";
 import {
   apply,
-  differences,
   keptChanges,
   type OfflineChanges,
   type Operation,
@@ -43,9 +42,9 @@ class Pause extends Error {
 function merge(now: Trip, changes: OfflineChanges, mine: boolean) {
   let latest = records(now);
   let changed = false;
-  for (const op of differences(changes.base, changes.now)) {
+  for (const op of changes.waiting) {
     if (!belongs(op, now.id)) throw new Pause("missing");
-    const status = standing(op, changes.base, latest);
+    const status = standing(op, latest);
     if (status === "done") continue;
     if (status === "gone") throw new Pause("missing");
     if (status === "both" && !mine) throw new Pause("conflict");
@@ -114,7 +113,7 @@ export function sharedChanges(
         );
         // A successful change has always run the callback. The next read might fail.
         remember(accepted);
-        for (const op of differences(waiting.base, waiting.now)) changes.settle(op);
+        for (const op of waiting.waiting) changes.settle(op);
       } catch (cause) {
         signal?.throwIfAborted();
         if (cause instanceof Pause) changes.pause(cause.reason);

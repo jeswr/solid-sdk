@@ -33,6 +33,7 @@ import {
   queued,
   type Records,
   replay,
+  waitingBookings,
 } from "../lib/data/offline-changes";
 import { tripChangesKey } from "../lib/data/offline-key";
 import { openTrips } from "../lib/data/open";
@@ -106,7 +107,7 @@ export function TripsProvider({
   const uploads = useMemo(() => ticketUploads(session.webId, session.storageUrl), [session]);
   useEffect(() => {
     void uploads
-      .tidy(() => namedTickets(changes.read()?.now ?? { reservations: [] }))
+      .tidy(() => namedTickets({ reservations: waitingBookings(changes.read()) }))
       .catch(() => {});
     return () => uploads.close();
   }, [uploads, changes]);

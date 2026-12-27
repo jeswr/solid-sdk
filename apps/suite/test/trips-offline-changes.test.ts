@@ -154,7 +154,7 @@ it("takes changes to an item among the notes, where lists were kept at first", (
 
 describe("how a change stands against the pod", () => {
   const only = (now: Records) => differences(base, now)[0] as ReturnType<typeof differences>[0];
-  const stands = (now: Records, latest: Records) => standing(only(now), base, latest);
+  const stands = (now: Records, latest: Records) => standing(only(now), latest);
   const none: Records = { trips: [], reservations: [] };
   it("is ready where nothing else changed there, and done where the pod has it", () => {
     for (const now of [
@@ -229,7 +229,9 @@ describe("what is kept on the device", () => {
   it("lays the changes over the trips as last read", () => {
     expect(over(undefined, base)).toBe(base);
     const now = withTrip({ name: "Oporto" });
-    expect(over({ base, now, at: 1 }, withTrip({ notes: "Else" })).trips[0]).toMatchObject({
+    expect(
+      over({ waiting: differences(base, now), at: 1 }, withTrip({ notes: "Else" })).trips[0],
+    ).toMatchObject({
       name: "Oporto",
       notes: "Else",
     });
@@ -539,21 +541,21 @@ describe("saving the changes once the pod answers", () => {
   it("recognises a new record that was saved at another address", () => {
     const made = { ...porto, id: at("server"), created: "2027-01-01T10:00:00.000Z" };
     const op = { kind: "new trip", id: at("mine"), trip: { ...made, id: at("mine") } } as const;
-    expect(savedElsewhere(op, base, { ...base, trips: [porto, made] })).toBe(at("server"));
+    expect(savedElsewhere(op, { ...base, trips: [porto, made] })).toBe(at("server"));
     const tea = { ...lunch, id: "mine", title: "Tea" };
     const put = { kind: "put", id: porto.id, item: tea, create: true } as const;
     const latest = {
       ...withTrip({ reservations: [lunch.id, "theirs"] }),
       reservations: [lunch, { ...tea, id: "theirs" }],
     };
-    expect(savedElsewhere(put, base, latest)).toBe("theirs");
+    expect(savedElsewhere(put, latest)).toBe("theirs");
     const kept = keptChanges(device, "k");
     kept.add(base, {
       ...withTrip({ reservations: [lunch.id, "mine"] }),
       reservations: [lunch, tea],
     });
     kept.readdress("mine", "theirs");
-    expect(kept.read()?.now.trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
+    expect(over(kept.read(), base).trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
   });
 });
 
@@ -590,7 +592,7 @@ it("keeps offline changes if a partial read misses the trip", async () => {
   );
   const result = await replay(kept, state, never);
   expect(result.failed).toHaveLength(1);
-  expect(kept.read()?.now.trips[0]?.notes).toBe("Keep this");
+  expect(over(kept.read(), base).trips[0]?.notes).toBe("Keep this");
 });
 
 it("recognises an online creation when the confirmation never came back", async () => {
@@ -620,7 +622,7 @@ it("recognises an online creation when the confirmation never came back", async 
   state.add({ ...lisbon, name: "Coastal path" });
   await state.finished();
   const latest = await store.load();
-  expect(kept.read()?.now.trips[0]?.created).toBe(latest.trips[0]?.created);
+  expect(over(kept.read(), snapshot).trips[0]?.created).toBe(latest.trips[0]?.created);
   const reopened = createTripsState({ ...store, saveTrip: save }, latest, vi.fn());
   expect(await replay(kept, reopened, never)).toEqual(nothing);
   expect(save).toHaveBeenCalledTimes(1);
@@ -632,10 +634,13 @@ it("does not attach a booking to an unrelated trip created at the same time", ()
   const created = "2027-01-01T08:00:00.000Z";
   const item = { ...porto, created, id: at("mine") };
   expect(
-    savedElsewhere({ kind: "new trip", id: item.id, trip: item }, base, {
-      ...base,
-      trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
-    }),
+    savedElsewhere(
+      { kind: "new trip", id: item.id, trip: item },
+      {
+        ...base,
+        trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
+      },
+    ),
   ).toBeUndefined();
 });
 
@@ -677,7 +682,7 @@ it("waits for consent when a copy has no usable record of the previous audience"
   });
   expect(result.wider).toHaveLength(1);
   expect(t.trip(t.id).name).toBe("Lisbon");
-  expect(t.kept.read()?.now.trips[0]?.name).toBe("Books and cafés");
+  expect(over(t.kept.read(), t.state.getSnapshot()).trips[0]?.name).toBe("Books and cafés");
 });
 
 it.each([
@@ -706,7 +711,9 @@ it.each([
   reply.resolve();
   await first;
   await t.settle();
-  expect(t.kept.read()?.now.trips.find(({ id }) => id === original)?.name).toBe("Trail with lunch");
+  expect(
+    over(t.kept.read(), t.state.getSnapshot()).trips.find(({ id }) => id === original)?.name,
+  ).toBe("Trail with lunch");
   expect(await t.back()).toEqual(nothing);
   const saved = (await t.store.load()).trips.filter(({ id }) => id !== t.id);
   expect(saved).toHaveLength(1);
@@ -831,4 +838,227 @@ it.each([
   expect(!!stored.find((trip) => trip.id === other)?.archived).toBe(refused);
   expect(result.failed).toHaveLength(refused ? 1 : 0);
   expect(queued(t.kept.read())).toHaveLength(refused ? 1 : 0);
+});
+
+describe("the information a waiting edit needs", () => {
+  const other = { ...porto, id: at("unrelated"), name: "Private itinerary", reservations: [] };
+  const loaded = {
+    trips: [porto, other],
+    reservations: [{ ...lunch, reservationNumber: "TABLE-SECRET" }],
+  };
+  const readers = {
+    [porto.id]: { people: ["seen"], editors: [], link: false },
+    [lunch.id]: { people: ["other reader"], editors: [], link: false },
+    [other.id]: { people: ["former editor"], editors: [], link: false },
+  };
+  const renamed = withTrip({ name: "Oporto" }, loaded);
+  const edit = { kind: "field", id: porto.id, field: "name", from: "Porto", to: "Oporto" };
+  it("persists a rename and its audience alone, including after a second edit settles", () => {
+    const kept = keptChanges(device, "k");
+    kept.add(loaded, renamed, 1, readers);
+    const verify = () => {
+      const text = memory.get("k") as string;
+      expect(text).not.toMatch(
+        /TABLE-SECRET|Bring cash|Charger|Private itinerary|other reader|former editor|lunch/,
+      );
+      expect(JSON.parse(text)).toMatchObject({
+        waiting: [edit],
+        readers: { [porto.id]: readers[porto.id] },
+      });
+      expect(over(kept.read(), loaded)).toEqual(renamed);
+    };
+    verify();
+    const changed = { ...renamed, reservations: [{ ...lunch, title: "Brunch" }] };
+    kept.add(renamed, changed, 2, readers);
+    expect(memory.get("k")).toContain("TABLE-SECRET");
+    const [booking] = differences(renamed, changed);
+    assert.isDefined(booking);
+    kept.settle(booking);
+    verify();
+  });
+  it("migrates a legacy queue on read without losing its time, pause, or pending values", () => {
+    const kept = keptChanges(device, "k");
+    memory.set(
+      "k",
+      JSON.stringify({ at: 1, base: loaded, now: renamed, paused: "access", readers }),
+    );
+    const pending = kept.read();
+    expect(pending).toMatchObject({ at: 1, paused: "access" });
+    expect(over(pending, loaded)).toEqual(renamed);
+    expect(memory.get("k")).not.toMatch(
+      /TABLE-SECRET|Bring cash|Private itinerary|other reader|former editor/,
+    );
+    expect(JSON.parse(memory.get("k") as string).waiting).toEqual([edit]);
+  });
+  it("composes edits from separate tabs and rebases later typing on the exact settled value", () => {
+    const kept = keptChanges(device, "k");
+    kept.add(loaded, renamed);
+    kept.add(loaded, withTrip({ name: "Douro" }, loaded));
+    expect(queued(kept.read())).toHaveLength(1);
+    const [original] = differences(loaded, renamed);
+    assert.isDefined(original);
+    kept.settle(original);
+    expect(over(kept.read(), renamed).trips[0]?.name).toBe("Douro");
+    expect(JSON.parse(memory.get("k") as string).waiting).toEqual([
+      { ...edit, from: "Oporto", to: "Douro" },
+    ]);
+    kept.add(withTrip({ name: "Douro" }, loaded), renamed);
+    expect(kept.read()).toBeUndefined();
+  });
+});
+
+describe("composing and settling individual edits", () => {
+  it("keeps the first value of a booking until the last edit is acknowledged", () => {
+    const kept = keptChanges(device, "k");
+    const brunch = { ...base, reservations: [{ ...lunch, title: "Brunch" }] };
+    const tea = { ...base, reservations: [{ ...lunch, title: "Tea" }] };
+    kept.add(base, brunch);
+    kept.add(brunch, tea);
+    expect(kept.read()?.waiting).toEqual(differences(base, tea));
+    const [sent] = differences(base, brunch);
+    assert.isDefined(sent);
+    kept.settle(sent);
+    expect(kept.read()?.waiting).toEqual(differences(brunch, tea));
+    kept.add(tea, brunch);
+    expect(kept.read()).toBeUndefined();
+  });
+  it("keeps a new booking and later edits together when moving before its first save", async () => {
+    const live = await tripsPod();
+    const from = await live.make("Start", []);
+    const to = await live.make("End", []);
+    const saved = live.state.getSnapshot();
+    const kept = keptChanges(device, "k");
+    const store = offlineStore(live.session.storageUrl, saved, (a, b) => kept.add(a, b));
+    const state = createTripsState(store, saved, vi.fn());
+    state.addBooking(from, stay);
+    await state.finished();
+    const [item] = state.getSnapshot().reservations;
+    assert.isDefined(item);
+    state.editBooking(item.id, { ...stay, title: "Later check-in" });
+    state.move(item.id, from, to);
+    await state.finished();
+    expect(kept.read()?.waiting).toMatchObject([
+      { kind: "put", create: true, id: to, item: { title: "Later check-in" } },
+    ]);
+    expect(await replay(kept, live.state, never)).toEqual(nothing);
+    expect(live.trip(from).reservations).toEqual([]);
+    expect(live.booking("Later check-in", to)).toBeDefined();
+  });
+  it("keeps only the later change to a newly saved booking, even if the server chose its address", () => {
+    const kept = keptChanges(device, "k");
+    const blank = { ...withTrip({ reservations: [] }), reservations: [] };
+    kept.add(blank, base);
+    const [sent] = differences(blank, base);
+    assert.isDefined(sent);
+    kept.add(base, { ...base, reservations: [{ ...lunch, title: "Tea" }] });
+    kept.settle(sent);
+    kept.readdress(lunch.id, at("accepted"));
+    const id = at("accepted");
+    expect(kept.read()?.waiting).toEqual([
+      { kind: "booking", id, from: { ...lunch, id }, to: { ...lunch, id, title: "Tea" } },
+    ]);
+  });
+  it("distinguishes removing a checked item, re-adding it and ticking it again", () => {
+    const kept = keptChanges(device, "k");
+    const removed = withTrip({ checklist: "- [ ] Passport" });
+    const unticked = withTrip({ checklist: "- [ ] Passport\n- [ ] Charger" });
+    kept.add(base, removed);
+    const [sent] = differences(base, removed);
+    assert.isDefined(sent);
+    kept.add(removed, unticked);
+    expect(kept.read()?.waiting).toEqual(differences(base, unticked));
+    kept.settle(sent);
+    expect(kept.read()?.waiting).toEqual(differences(removed, unticked));
+    kept.add(unticked, base);
+    expect(kept.read()?.waiting).toEqual(differences(removed, base));
+    kept.add(base, removed);
+    expect(kept.read()).toBeUndefined();
+    kept.add(removed, base);
+    const [adding] = differences(removed, base);
+    assert.isDefined(adding);
+    kept.add(base, unticked);
+    kept.settle(adding);
+    expect(kept.read()?.waiting).toEqual(differences(base, unticked));
+    kept.add(unticked, removed);
+    expect(kept.read()?.waiting).toEqual(differences(base, removed));
+  });
+  it("compares a delete with the original trip after unrelated tabs and earlier offline changes", () => {
+    const kept = keptChanges(device, "k");
+    const tea = { ...lunch, id: at("tea"), title: "Tea" };
+    const edited = {
+      ...withTrip({
+        name: "Later",
+        checklist: "- [x] Passport\n- [ ] Bag",
+        reservations: [tea.id],
+      }),
+      reservations: [lunch, tea],
+    };
+    kept.add(base, edited);
+    kept.add(edited, { ...edited, trips: [] });
+    const waiting = kept.read()?.waiting;
+    expect(waiting).toHaveLength(1);
+    const [deletion] = waiting ?? [];
+    assert.isDefined(deletion);
+    expect(standing(deletion, base)).toBe("ready");
+    expect(standing(deletion, edited)).toBe("both");
+    expect(memory.get("k")).not.toMatch(/Later|Bag|Tea/);
+    const fresh = { ...porto, name: "A plan", id: at("new"), reservations: [] };
+    const empty = { trips: [], reservations: [] };
+    kept.add(empty, { ...empty, trips: [fresh] });
+    kept.add({ ...empty, trips: [fresh] }, empty);
+    expect(kept.read()?.waiting).toEqual(waiting);
+  });
+  it("doesn't treat a pre-existing matching trip or booking as a successful retry", () => {
+    const fresh = {
+      ...porto,
+      id: at("another"),
+      created: "2027-01-01T12:00:00Z",
+      reservations: [],
+    };
+    const old = { ...porto, created: fresh.created };
+    const other = { ...lunch, id: at("another-lunch") };
+    const before = { ...base, trips: [old] };
+    const [added, put] = differences(before, {
+      trips: [{ ...old, reservations: [lunch.id, other.id] }, fresh],
+      reservations: [lunch, other],
+    });
+    assert.isDefined(added);
+    assert.isDefined(put);
+    expect(savedElsewhere(added, before)).toBeUndefined();
+    expect(savedElsewhere(put, before)).toBeUndefined();
+  });
+  it("keeps a legacy booking edit and excludes a version-only change", () => {
+    const seat = { ...lunch, id: at("seat"), title: "Private seat" };
+    const before = { ...base, reservations: [lunch, seat] };
+    const now = {
+      ...base,
+      reservations: [
+        { ...lunch, title: "Tea" },
+        { ...seat, etag: "2" },
+      ],
+    };
+    memory.set("k", JSON.stringify({ base: before, now, waiting: [`booking ${lunch.id}`], at: 1 }));
+    expect(keptChanges(device, "k").read()?.waiting).toEqual(differences(before, now));
+    expect(memory.get("k")).not.toContain("Private seat");
+  });
+  it("reads the only copy even if the browser refuses to rewrite a legacy queue", () => {
+    const now = withTrip({ name: "Oporto" });
+    const raw = JSON.stringify({ base, now, at: 32 });
+    const kept = keptChanges(
+      () => ({
+        getItem: () => raw,
+        setItem: () => {
+          throw new Error("blocked");
+        },
+        removeItem: vi.fn(),
+      }),
+      "k",
+    );
+    expect(over(kept.read(), base)).toEqual(now);
+    memory.set("k", JSON.stringify({ base, now: base, at: 1 }));
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+    expect(memory.size).toBe(0);
+    memory.set("k", JSON.stringify({ waiting: ["old list"], at: 1 }));
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+  });
 });

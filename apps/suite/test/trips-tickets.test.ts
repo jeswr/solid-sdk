@@ -3,12 +3,7 @@
 import { createRequire } from "node:module";
 import type { Reservation, Trip } from "@jeswr/solid-trips";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  changeText,
-  differences,
-  keptChanges,
-  replay,
-} from "../src/apps/trips/lib/data/offline-changes";
+import { changeText, keptChanges, replay } from "../src/apps/trips/lib/data/offline-changes";
 import {
   TICKET_UPLOADS_PREFIX,
   ticketsWait,
@@ -460,7 +455,7 @@ it("replays the owner's offline ticket without restoring an editor whose booking
   const held = edit.changes.read();
   assert.isDefined(held);
   expect(held.paused).toBe("access");
-  expect(differences(held.base, held.now).map(changeText).join(" ")).toContain("WAIT42");
+  expect(held.waiting.map(changeText).join(" ")).toContain("WAIT42");
   const now = await kit.store.load();
   expect(now.trips[0]?.reservations).toEqual([hotel.id]);
   const room = now.reservations.find((item) => item.id === hotel.id);

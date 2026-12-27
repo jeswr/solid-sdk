@@ -591,3 +591,28 @@ it("can count Trips and Places changes without loading either app's model", asyn
     localStorage.clear();
   }
 });
+
+it.each([
+  "sign out",
+  "clear copies",
+])("compacts old trip edits on %s, even with no saved copy", (how) => {
+  const trip = { id: "it", name: "Faro", notes: "Private directions", reservations: [] };
+  const base = { trips: [trip], reservations: [{ id: "other", reservationNumber: "PRIVATE42" }] };
+  const now = { ...base, trips: [{ ...trip, name: "New name" }] };
+  const key = tripChangesKey(alice.webId, alice.storageUrl);
+  const theirs = tripChangesKey(bob.webId, bob.storageUrl);
+  const raw = JSON.stringify({ base, now, waiting: ["field it name"], at: 32 });
+  for (const name of [key, key + "\u0000shared", theirs]) localStorage.setItem(name, raw);
+  if (how === "sign out") purgeDeviceKeys(alice);
+  else clearCopiedKeys([alice.webId]);
+  for (const name of [key, key + "\u0000shared"]) {
+    const kept = localStorage.getItem(name) as string;
+    expect(kept).not.toMatch(/PRIVATE42|directions/);
+    expect(JSON.parse(kept)).toEqual({
+      at: 32,
+      waiting: [{ kind: "field", id: trip.id, field: "name", from: "Faro", to: "New name" }],
+    });
+  }
+  expect(localStorage.getItem(theirs)).toBe(raw);
+  expect(countUnsavedKeys([alice.webId]).trips).toBe(2);
+});
