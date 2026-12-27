@@ -44,6 +44,7 @@ import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
 import { DownloadDock } from "./download-dock";
 import { OfflineItems } from "./offline-items";
+import { PlacementOffers } from "./placement-offers";
 import { PreviewDialog } from "./preview";
 import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
@@ -83,6 +84,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
   const { session, client, driveRoot, rootError, retryRoot, changes, invalidate } = useDrive();
   const ui = useDriveUi();
   useUndoOfLeaving(client);
+  const demo = session.mode === "demo" && session.storageUrl === DEMO_ROOT;
   const [survey, setSurvey] = useState<TreeSurvey>();
   const [usageFailed, setUsageFailed] = useState(false);
   const surveyed = useMemo(() => ({ survey, failed: usageFailed }), [survey, usageFailed]);
@@ -214,7 +216,8 @@ function DriveChrome({ children }: { children: ReactNode }) {
       sidebar={
         <DriveSidebar
           usage={survey?.bytes}
-          usagePartial={survey?.partial === true}
+          usagePartial={!demo && survey?.partial === true}
+          demoSamples={demo}
           usageFailed={usageFailed}
           onRetryUsage={() => setUsageAttempt((attempt) => attempt + 1)}
           newMenuOpen={newOpen}
@@ -274,6 +277,7 @@ function DriveChrome({ children }: { children: ReactNode }) {
         <UploadDock />
       </div>
       <DriveDialogs />
+      <PlacementOffers session={session} />
       <PreviewDialog />
     </AppFrame>
   );

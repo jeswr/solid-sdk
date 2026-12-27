@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import {
   clearDeleted,
@@ -102,14 +103,16 @@ function byDocument<T>(items: Iterable<T>, iriOf: (item: T) => string): Map<stri
 async function takeOut(
   store: HealthStore,
   readings: readonly Measurement[],
+  checkDestination?: () => Promise<void>,
 ): Promise<DeletedReadings[]> {
   const removed: DeletedReadings[] = [];
   for (const [path, group] of byDocument(readings, ({ iri }) => iri)) {
     let taken = emptyHealthDocument();
     let present: Measurement[] = [];
-    await changeShard(store, path, (document) => {
+    await changeShard(store, path, async (document) => {
       const states = group.map((reading) => compareReading(document, reading));
       if (states.includes("changed")) throw new ReadingChangedError();
+      await checkDestination?.();
       const found = group.filter((_, index) => states[index] === "same");
       // An earlier attempt that took them landed, and only its answer was lost.
       if (!found.length) return false;
@@ -122,31 +125,53 @@ async function takeOut(
   }
   return removed;
 }
-/** Removes copies an unfinished move left behind, whatever they say now. */
-async function dropCopies(store: HealthStore, iris: Iterable<string>): Promise<void> {
-  for (const [path, group] of byDocument(iris, (iri) => iri))
-    await changeShard(store, path, (document) => {
-      const present = group.filter((iri) => document.observation(iri).types.size > 0);
-      for (const iri of present) dropReading(document, iri, emptyHealthDocument());
-      return present.length > 0;
-    });
+/** If an answer is lost, either the attempted or the last confirmed value may be there. */
+export type ReadingCopies = Map<
+  string,
+  { attempted: Measurement; previous: Measurement | undefined }
+>;
+async function findCopies(store: HealthStore, copies: ReadingCopies) {
+  const found = new Map<string, Measurement>();
+  for (const [path, group] of byDocument(copies.values(), ({ attempted }) => attempted.iri)) {
+    const shard = await readShard(store, path);
+    if (!shard) continue;
+    for (const { attempted, previous } of group) {
+      const state = compareReading(shard.document, attempted);
+      if (state === "gone") continue;
+      if (state === "same") found.set(attempted.iri, attempted);
+      else if (previous && compareReading(shard.document, previous) === "same")
+        found.set(attempted.iri, previous);
+      else throw new ReadingChangedError();
+    }
+  }
+  return found;
+}
+/** Check both halves again before removing the originals, even on a conditional retry. */
+async function checkDestination(store: HealthStore, moves: ReadingChange[]) {
+  for (const [path, group] of byDocument(moves, ({ to }) => to.iri)) {
+    const shard = await readShard(store, path);
+    if (!shard || group.some(({ to }) => compareReading(shard.document, to) !== "same"))
+      throw new ReadingChangedError();
+  }
 }
 /**
  * Saves changed readings, both halves of a blood pressure reading in one write. A reading that
  * moves to another month is saved there first and only then removed from where it was, so it is
- * never lost. `copies` remembers what an attempt saved elsewhere: pass the same set again when
- * retrying, whatever the edit says by then, and nothing is left twice.
+ * never lost. Pass the same map on a retry. Only an exact copy we wrote can be replaced or removed.
  */
 export async function editReadings(
   store: HealthStore,
   changes: readonly ReadingChange[],
-  copies: Set<string> = new Set(),
+  copies: ReadingCopies = new Map(),
 ): Promise<void> {
   const moves = changes.filter(({ from, to }) => from.iri !== to.iri);
+  const saved = new Set(changes.map(({ to }) => to.iri));
+  const verified = await findCopies(store, copies);
+  const obsolete = [...verified.values()].filter(({ iri }) => !saved.has(iri));
   const originals = new Map<string, HealthDocument>();
   // An original that changed meanwhile stands, so what was copied from it goes.
   const withdraw = async () => {
-    await dropCopies(store, copies);
+    await takeOut(store, [...verified.values()]);
     copies.clear();
   };
   for (const { from } of moves) {
@@ -161,8 +186,11 @@ export async function editReadings(
     takeReading(shard.document, from.iri, taken);
     originals.set(from.iri, taken);
   }
-  for (const [path, group] of byDocument(changes, ({ to }) => to.iri))
-    await changeShard(store, path, (document) => {
+  for (const [path, group] of byDocument(changes, ({ to }) => to.iri)) {
+    const written: Measurement[] = [];
+    await changeShard(store, path, async (document) => {
+      // A refused PUT retries this callback with a fresh document. It gave us no claim on it.
+      written.length = 0;
       let changed = false;
       for (const { from, to } of group) {
         const there = compareReading(document, to);
@@ -173,31 +201,38 @@ export async function editReadings(
         } else {
           const original = originals.get(from.iri);
           // Never over a reading that this edit didn't put there itself.
-          if (!original || (there === "changed" && !copies.has(to.iri)))
+          const previous = verified.get(to.iri);
+          if (
+            !original ||
+            (there === "changed" && (!previous || compareReading(document, previous) !== "same"))
+          )
             throw new ReadingChangedError();
           takeReading(document, to.iri, emptyHealthDocument());
           placeReading(document, original, from.iri, to.iri);
-          copies.add(to.iri);
+          written.push(to);
         }
         editReading(document, to);
         changed = true;
       }
+      if (!changed) await store.confirm(path, undefined);
       return changed;
+    }).finally(() => {
+      for (const attempted of written)
+        copies.set(attempted.iri, { attempted, previous: verified.get(attempted.iri) });
     });
+    for (const reading of written) verified.set(reading.iri, reading);
+  }
   try {
     await takeOut(
       store,
       moves.map(({ from }) => from),
+      () => checkDestination(store, moves),
     );
   } catch (error) {
     if (error instanceof ReadingChangedError) await withdraw();
     throw error;
   }
-  const saved = new Set(changes.map(({ to }) => to.iri));
-  await dropCopies(
-    store,
-    [...copies].filter((iri) => !saved.has(iri)),
-  );
+  await takeOut(store, obsolete);
   copies.clear();
 }
 /** What was stored about readings that were deleted together, to put back as it was. */

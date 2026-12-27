@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { createRequire } from "node:module";
 import type AxeBuilder from "@axe-core/playwright";
@@ -61,12 +62,14 @@ const fields = {
   text: "Water Thursday?",
 };
 let client: MailClient;
+let reconnect: () => MailClient;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.session.mode = "demo";
   mocks.params = new URLSearchParams();
   const pod = createDemoPod({ root: "https://mail.example/" });
-  client = new MailClient(pod.fetch, pod.root, `${pod.root}profile/card#me`, "demo");
+  reconnect = () => new MailClient(pod.fetch, pod.root, `${pod.root}profile/card#me`, "demo");
+  client = reconnect();
 });
 afterEach(() => vi.restoreAllMocks());
 function button(host: HTMLElement, text: string) {
@@ -111,6 +114,105 @@ async function editing() {
   mocks.params.set("draft", encodeRef(saved.iri));
   return { saved, draft, view: await mount(h(ComposePage)) };
 }
+
+it("retains an edited draft and its original version after sign-in is renewed", async () => {
+  const { view, saved } = await editing();
+  await fill(view.host, "Message", "Keep my sentence");
+  await fill(view.host, "To", "alex@example.org");
+  client = reconnect();
+  await client.saveDraft("personal", { ...fields, text: "Remote edit" }, saved);
+  await view.render(h(ComposePage));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
+  expect(control(view.host, "Message").value).toBe("Keep my sentence");
+  expect(control(view.host, "To").value).toBe("alex@example.org");
+  await click(button(view.host, "Save draft"));
+  await vi.waitFor(() => expect(view.host.querySelector('[role="alert"]')).not.toBeNull());
+  expect((await client.draft(saved.iri)).text).toBe("Remote edit");
+  expect(button(view.host, "Send").disabled).toBe(true);
+  await click(button(view.host, "Save as a new draft"));
+  await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalledOnce());
+  const url = new URL(mocks.router.replace.mock.lastCall?.[0] as string, "https://suite.example");
+  const copy = await client.draft(decodeRef(url.searchParams.get("draft") ?? ""));
+  expect(copy).toMatchObject({ text: "Keep my sentence", to: ["alex@example.org"] });
+  expect((await client.draft(saved.iri)).text).toBe("Remote edit");
+  await view.unmount();
+});
+
+it.each([
+  "not-found",
+  "no-validator",
+  "conflict",
+] as const)("offers a separate draft on %s without attaching anyone else's files", async (code) => {
+  const first = await client.saveDraft("personal", fields);
+  const withFile = await client.attachToDraft(first, new File(["mine"], "my-file.txt"));
+  mocks.params.set("draft", encodeRef(first.iri));
+  const view = await mount(h(ComposePage));
+  await fill(view.host, "Message", "Unsaved draft words");
+  const persist = vi.spyOn(client, "saveDraft").mockRejectedValueOnce(new MailError(code, 412));
+  await click(button(view.host, "Save draft"));
+  expect(view.host.textContent).toContain("Attach files again");
+  expect(control(view.host, "Message").value).toBe("Unsaved draft words");
+  expect(button(view.host, "Send").disabled).toBe(true);
+  const remove = vi.spyOn(client, "discardDraft");
+  await click(button(view.host, "Discard"));
+  await click(dialogButton("Discard"));
+  expect(remove).not.toHaveBeenCalled();
+  expect((await client.draft(first.iri)).etag).toBe(withFile.etag);
+  expect(persist).toHaveBeenCalledOnce();
+  await view.unmount();
+});
+
+it("explains leftover files after a completed discard and does not ask to discard again", async () => {
+  const { view } = await editing();
+  vi.spyOn(client, "discardDraft").mockResolvedValue("leftovers");
+  await click(button(view.host, "Discard"));
+  await click(dialogButton("Discard"));
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    expect.stringContaining("may still be in your storage"),
+  );
+  expect(mocks.toast).not.toHaveBeenCalledWith("Draft discarded");
+  expect(mocks.router.push).toHaveBeenCalledWith("/mail/drafts");
+  await view.unmount();
+});
+
+it("distinguishes an unreadable draft from a deleted one", async () => {
+  const saved = await client.saveDraft("personal", fields);
+  mocks.params.set("draft", encodeRef(saved.iri));
+  vi.spyOn(client, "draft").mockRejectedValueOnce(new MailError("http", 500));
+  const view = await mount(h(ComposePage));
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Can't reach your storage",
+  );
+  expect(view.host.textContent).not.toContain("isn't here any more");
+  await view.unmount();
+});
+
+it.each([
+  "send",
+  "discard",
+] as const)("a late %s cannot redirect another page or leave a View link", async (action) => {
+  const { view, saved } = await editing();
+  const wait = deferred<void>();
+  const sent = vi.spyOn(client, "sendDemo").mockImplementation(async () => {
+    await wait.promise;
+    return { iri: saved.iri, thread: "https://mail.example/private" };
+  });
+  const discarded = vi
+    .spyOn(client, "discardDraft")
+    .mockReturnValue(wait.promise.then(() => undefined));
+  if (action === "send") {
+    await click(button(view.host, "Send"));
+    expect(sent).toHaveBeenCalledOnce();
+  } else {
+    await click(button(view.host, "Discard"));
+    await click(dialogButton("Discard"));
+    expect(discarded).toHaveBeenCalledOnce();
+  }
+  await view.unmount();
+  await act(() => wait.resolve());
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
 
 it.each([
   "demo",
@@ -718,7 +820,7 @@ it("keeps Bcc out of the way until it is asked for, and sends to nobody else but
   await act(() => button(view.host, "Save draft").click());
   await vi.waitFor(() => expect(mocks.router.replace).toHaveBeenCalled());
   const url = new URL(mocks.router.replace.mock.lastCall?.[0] as string, "https://suite.example");
-  const draft = await client.draft(decodeRef(url.searchParams.get("draft")!)!);
+  const draft = await client.draft(decodeRef(url.searchParams.get("draft") ?? ""));
   expect(draft).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
   await view.unmount();
 });

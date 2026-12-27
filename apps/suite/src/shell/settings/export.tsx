@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sampleUrls } from "../../lib/demo-pod/assets";
 import { getDemoPod } from "../../lib/demo-pod/open";
 import { companionApps } from "../../welcome/apps";
@@ -27,12 +28,27 @@ const readable = [
 ] as const;
 
 export function ExportSettings() {
-  const { active } = useAccounts();
-  if (!active) return <p>Sign in to export your pod.</p>;
+  const { active, status, sessionVersion, isActiveAccount } = useAccounts();
+  if (
+    !active ||
+    status === "expired" ||
+    status === "signed-out" ||
+    (status === "ready" && !isActiveAccount(active.id, sessionVersion))
+  )
+    return <p>Sign in to export your pod.</p>;
+  // A brief loading state can keep a job. A new login for the same account
+  // must never inherit its open stream, file handle or ZIP download.
+  const key = JSON.stringify([
+    active.id,
+    active.webId,
+    active.storageUrl,
+    active.kind,
+    sessionVersion,
+  ]);
   return (
     <>
       <MoveSettings />
-      <AccountExportSettings key={`${active.id}:${active.storageUrl}`} />
+      <AccountExportSettings key={key} />
       <ReadableExports />
     </>
   );
@@ -67,7 +83,11 @@ function MoveSettings() {
         <Button variant="outline" asChild>
           <a href={migrator?.href} target="_blank" rel="noopener noreferrer">
             Open Pod Migrator
-            <span className="suite-sr-only"> (opens in a new tab)</span>
+            <span className="suite-sr-only">
+              {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+                ? " (opens outside Solid Suite)"
+                : " (opens in a new tab)"}
+            </span>
           </a>
         </Button>
       </div>
@@ -87,12 +107,13 @@ function AccountExportSettings() {
   const activeId = accounts.active?.id;
   const storageUrl = accounts.active?.storageUrl;
   const webId = accounts.active?.webId;
+  const sessionVersion = accounts.sessionVersion;
   const demo = accounts.active?.kind === "demo";
   const waiting = useRef(new Set<() => void>());
   useEffect(() => {
     if (accounts.status === "ready") for (const resume of waiting.current) resume();
   }, [accounts.status]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeId || !storageUrl || !webId) {
       setJob(undefined);
       return;
@@ -100,8 +121,11 @@ function AccountExportSettings() {
     const controller = new AbortController();
     const sameAccount = () =>
       latest.current.active?.id === activeId &&
+      latest.current.active.webId === webId &&
       latest.current.active.storageUrl === storageUrl &&
-      (latest.current.status !== "ready" || latest.current.isActiveAccount(activeId));
+      latest.current.sessionVersion === sessionVersion &&
+      (latest.current.status === "loading" ||
+        latest.current.isActiveAccount(activeId, sessionVersion));
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const signal = init?.signal
         ? AbortSignal.any([init.signal, controller.signal])
@@ -123,8 +147,8 @@ function AccountExportSettings() {
         });
       }
       if (!sameAccount()) throw new Error("Account changed");
-      const response = await latest.current.fetch(input, init);
-      if (controller.signal.aborted || !sameAccount()) {
+      const response = await latest.current.fetch(input, { ...init, signal });
+      if (signal.aborted || !sameAccount()) {
         void response.body?.cancel().catch(() => {});
         throw new Error("Account changed");
       }
@@ -157,7 +181,7 @@ function AccountExportSettings() {
       controller.abort();
       next.dispose();
     };
-  }, [activeId, storageUrl, webId, demo]);
+  }, [activeId, storageUrl, webId, demo, sessionVersion]);
   const state = useSyncExternalStore(
     job?.subscribe ?? (() => () => {}),
     job?.snapshot ?? (() => empty),

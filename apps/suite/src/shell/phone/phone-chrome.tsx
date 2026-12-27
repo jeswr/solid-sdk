@@ -13,7 +13,7 @@ import { leaveByBack } from "@/shell/lib/leave-warning";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { startPageFor } from "@/shell/settings/start-page";
 import { useShellNavigate } from "@/shell/shell-link";
-import { backStep, closeTopLayer, topLayer } from "./back";
+import { backStep, closeTopLayer, whenIgnored } from "./back";
 import { watchEdgeSwipe } from "./edge-swipe";
 import { trackKeyboard } from "./keyboard";
 import { LeaveDialog } from "./leave-dialog";
@@ -95,7 +95,7 @@ export function PhoneChrome() {
           const layer = closeTopLayer();
           if (layer) {
             // A question that Escape cannot dismiss would swallow every press: leave instead.
-            setTimeout(() => topLayer() === layer && leave(), 400);
+            whenIgnored(layer, leave);
             return;
           }
           goBack(canGoBack, leave);

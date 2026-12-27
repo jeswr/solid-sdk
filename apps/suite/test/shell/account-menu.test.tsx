@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
@@ -108,6 +109,20 @@ it("resets the demo only once confirmed, and once at a time", async () => {
   expect(screen.getByRole("button", { name: "Reset demo" })).toHaveProperty("disabled", true);
   fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
   expect(screen.getByRole("alertdialog")).toBeDefined();
+});
+
+it("counts an unfinished link before sign-out, only for its own account", () => {
+  sessionStorage.setItem(
+    "suite.bookmarks.quick.v1:https://bob.example/#me\u0000https://bob.example/",
+    "[]",
+  );
+  expect(unsavedDrafts([demoAccount])).toBeUndefined();
+  sessionStorage.setItem(
+    `suite.bookmarks.quick.v1:${demoAccount.webId}\u0000${demoAccount.storageUrl}`,
+    "[]",
+  );
+  expect(unsavedDrafts([demoAccount])).toBe("Bookmarks");
+  sessionStorage.clear();
 });
 
 it("asks before a sign-out that would delete work only this device has", async () => {

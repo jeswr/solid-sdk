@@ -1,9 +1,15 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
-import { DriveDeletePendingError, deletionControl } from "../src/apps/drive/lib/client/deletion";
+import {
+  DriveDeletePendingError,
+  deletionControl,
+  rethrowPendingDeletion,
+} from "../src/apps/drive/lib/client/deletion";
 import { deletionLedger } from "../src/apps/drive/lib/client/protection-ledger";
+import { bridgeServerGaps } from "../src/apps/drive/lib/client/server-gaps";
 import { DRIVE, OWNER, PRIVATE, ROOT, wacPod } from "./drive-wac-pod";
 
 const { IDBFactory } = createRequire(
@@ -11,6 +17,61 @@ const { IDBFactory } = createRequire(
 )("fake-indexeddb") as { IDBFactory: new () => IDBFactory };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("retires a guard on a failed preflight without claiming the server is deleting", async () => {
+  const source = `${PRIVATE}preflight`;
+  const failure = new TypeError("Connection lost before DELETE");
+  const http = vi.fn<typeof fetch>(async () => {
+    throw failure;
+  });
+  const control = deletionControl(http, (status) => new Error(String(status)));
+  await expect(control.remove(source, '"1"', undefined, { verifyHeaders: () => {} })).rejects.toBe(
+    failure,
+  );
+  expect(http.mock.calls.map(([, init]) => init?.method)).toEqual(["HEAD"]);
+  expect(await deletionLedger(http).keys()).toEqual([]);
+  expect(() => rethrowPendingDeletion(failure)).not.toThrow();
+});
+
+it.each([
+  ['W/"one"', 'W/"two"'],
+  ['W/"one"', '"two"'],
+  ['"one"', 'W/"two"'],
+  ['"one"', "*"],
+  ['"one"', '"one", "two"'],
+])("keeps both guards for an accepted DELETE when %s becomes %s", async (before, after) => {
+  const source = `${PRIVATE}file`;
+  const recovery = `${PRIVATE}saved`;
+  let accepted = false;
+  let removed = false;
+  const writes: (string | null)[] = [];
+  const http = bridgeServerGaps(async (_input, init) => {
+    if (init?.method === "DELETE") {
+      const condition = new Headers(init.headers).get("if-match");
+      writes.push(condition);
+      // A pod with weak versions only accepts the unconditional retry.
+      if (condition && before.startsWith("W/")) return new Response(null, { status: 412 });
+      accepted = true;
+      return new Response(null, { status: 202 });
+    }
+    if (removed) return new Response(null, { status: 404 });
+    return new Response(null, { headers: { etag: accepted ? after : before } });
+  });
+  const tag = (await http(source, { method: "HEAD" })).headers.get("etag");
+  if (!tag) throw new Error("Missing source version");
+  const control = deletionControl(http, (status) => new Error(String(status)));
+  await expect(
+    control.remove(source, tag, recovery, { verifyHeaders: () => undefined }),
+  ).rejects.toBeInstanceOf(DriveDeletePendingError);
+  expect(accepted).toBe(true);
+  expect(writes).toEqual(before.startsWith("W/") ? ['"one"', null] : ['"one"']);
+  expect(await control.recheck(ROOT)).toEqual([source]);
+  for (const endpoint of [source, recovery])
+    await expect(control.guard(endpoint)).rejects.toBeInstanceOf(DriveDeletePendingError);
+  removed = true;
+  expect(await control.recheck(ROOT)).toEqual([]);
+  expect(await deletionLedger(http).keys()).toEqual([]);
+});
 
 it("pending source and recovery requirements survive module reload and transport recreation", async () => {
   vi.stubGlobal("indexedDB", new IDBFactory());

@@ -17,13 +17,14 @@ and the rest of the [@jeswr Solid app suite](https://github.com/jeswr).
 > and per-data-class consent through `requestAccess` / `listGrants` / `revokeGrant` /
 > `resolveClass` are implemented. Class resolution merges SAI registrations and Solid Type
 > Indexes, then checks candidates with bounded SHACL member sampling. The built-in
-> `pim:Storage` class gives whole-pod access; offline write queues remain a follow-up.
+> `pim:Storage` class gives whole-pod access. Offline saving is available for the extension’s own
+> save form. Requests from websites are never queued.
 
 ## Saving a page
 
 A signed-in person can save the page they are on from the toolbar popup, the side panel, the
 right-click menu (page, link or selected text) or **Alt+Shift+S**. Each opens a short form to
-check first; nothing is written until **Save** is pressed.
+review. The extension writes to the pod only after the person chooses **Save**.
 
 | Saved as | When offered | Written by | Shown in the Suite |
 |---|---|---|---|
@@ -31,23 +32,108 @@ check first; nothing is written until **Save** is pressed.
 | Recipe | The page has a schema.org `Recipe` in JSON-LD | `@jeswr/solid-recipe` | Recipes |
 | Event | The page has a schema.org `Event` in JSON-LD | the Suite calendar's repository and model | Calendar |
 
-Events go to the Calendar, not to `@jeswr/solid-events`, because that package describes
-events a person hosts and invites others to. Folder, format, Type Index entry and the check that
-the folder is private are the packages' own. The form says when the page is already saved,
-which is best effort: it reads at most 2,000 entries, 8 seconds at a time and remembering what it
-has read, skips pods whose server chooses its own folder addresses, and never blocks a first save.
+The packages choose the folder and format, register the folder in the Type Index and check
+its privacy. The form looks for an existing copy while the person types. It reads up to 2,000
+entries per folder, 8 seconds at a time, and remembers what it has read. This check skips pods
+whose server chooses its own folder addresses. A first save can start before the check finishes.
+
+An existing bookmark opens as **Edit bookmark**. What the person has typed stays in the form.
+They can load the saved text instead. Text selected on the page joins the note. **Save changes**
+writes only the changed fields, using the package's `update` with `If-Match` on the version the
+form showed. If the bookmark changed elsewhere, the form loads the latest version, keeps the
+person's edits and explains which would replace newer text. Before moving edits that could carry
+private notes or tags to another account, the form asks for confirmation. Escape keeps the original
+account and edits. A saved recipe or event opens in the Suite itself, with another copy as the
+second choice. The bookmark link opens the list.
+
+**Remove bookmark** first keeps a complete copy in session storage. It deletes only the
+version shown, using `If-Match`. **Undo** checks the folder's privacy and creates an empty file
+at the same address with `If-None-Match: *`. It checks that the file itself is private and empty,
+then restores the original document with `If-Match`. A failure leaves Undo available.
+
+The Tags field offers the person's own tags, most used first, from the bookmarks that check has
+read. They are in session storage only and go when the account signs out.
+
+Closing the toolbar popup while typing can happen with a single click. For a verified account,
+the extension keeps a recovery copy of edited fields in browser session memory. Reopen the
+popup or side panel and choose **Continue saving** or **Discard**. A draft stays out of view
+while its original window is open. Each window has its own copy, identified by Chrome's document ID.
+If the copy cannot be kept, the form says to keep it open. No draft triggers a pod write.
+
 **Undo** deletes the new resource with `If-Match`, so one that has changed since is left alone, and
 leads back to the same form with its edits. When the account's session has ended, the form keeps
 what was typed and offers **Sign in and save**.
 
+The toolbar popup closes when the provider's window opens, so the worker follows the sign-in
+(`sign-in-progress.ts`). A sign-in from the popup says which page it will go on to save, and then
+opens the save window for it; the person can untick that. After **Sign in and save** the window has
+what was typed. With nothing to save, the popup opens to say who is signed in. If the sign-in fails
+or is closed, the next popup says why and keeps the address and the half-filled form. While it is
+under way, the popup offers **Show window** and **Cancel**. A kept form belongs to its original
+WebID. Signing in to a different account leaves that form waiting and hides the page title.
+Each **Continue saving** or **Discard** applies to the draft that was shown. An interrupted edit keeps
+the original bookmark version. A form that stays open resumes the save only when the worker
+confirms the same WebID. Chrome keeps these drafts in memory in session storage. Signing out or
+removing an account clears its drafts in storage and in open forms.
+
 The form always says who can see the save. A calendar may be shared, so its readers are read from
-the pod (the calendar and its events folder) when the form opens and again at the save, which stops
-if more people can see it than the form said. Only a calendar nobody else can see is chosen for the
-person; otherwise they pick. "My calendar" is created only when the pod has no calendar, not when
-one could not be loaded.
+the pod when the form opens and again at the save. This checks the calendar, its events folder
+and the rules a new event would inherit. Saving stops if those rules are unclear or more people
+can see the event than the form said. The form can preselect a private calendar. For any
+other calendar the person must choose. When the audience grows or the chosen calendar disappears,
+the form waits for a new decision. Creating "My calendar" requires a complete, empty list.
 
 When a write leaves without a usable answer, or the worker stops, the form says that the save can't
 be confirmed and looks in the pod before offering to save again.
+
+While offline, an account whose token expires can still be selected in the extension's own save
+form. Websites get no expired credentials or identity from that session. When the connection
+returns, the worker retries renewal. A refusal ends the session even if the connection drops
+as the reply arrives or the requesting tab closes. The worker records pending sign-outs by
+profile ID so it can finish them on wake if storage was interrupted. The same guard applies
+when the first database write during sign-out or account removal fails. In that case removal
+still reports an error and can be retried. Signing in again after expiry can resume the person's work.
+
+When nothing left the computer, because it is offline or the pod gave no answer before any write,
+the save is kept in `chrome.storage.local` and sent when the connection returns, the extension next
+runs, or the popup, side panel or save window opens. All three list what is waiting, where each
+page can be saved now or removed.
+
+- At most 50 pages and 1 MB for each account, 200 KB a page. Past that the form says there is no
+  room and keeps nothing. The same page saved twice waits once, with the later edits.
+- A page is sent only with the account it was saved with. It is deleted when that account signs out
+  or is removed. If browser storage fails, the worker hides that account's unfinished saves and
+  retries cleanup on wake. If the session ends by itself they stay, under "Sign in to save these".
+- One page is sent at a time. An existing copy waits for a decision. After a lost reply, the
+  worker checks that the saved copy has the person's edits before removing it from the queue.
+- An event goes only to the calendar it was saved to, and only while no more people can see it than
+  the form said. Copies for two calendars wait separately. An event keeps its moment if the computer
+  changes time zone.
+- A refusal, such as a full pod, stays in the list with its reason and is not tried again by itself.
+
+While the form is open, the worker finds the pod, checks the folder and its readers and, for
+events, lists the calendars. `recent.ts` keeps up to 96 answers totalling at most 4 MB in memory
+for up to 60 seconds, per account and sign-in key. A write clears what it may have changed.
+A failed save, sign-out or worker restart clears the cache.
+
+For bookmarks, the earlier access check can only authorise an empty file. Before sending any
+text the worker checks the file and folder again in parallel. It also checks the chosen calendar's
+readers at save time. For recipes it checks the folder before even making the empty file.
+
+Listing the bookmark or recipe folder in the person's Type Index happens after the form says that
+the page is saved, because it only helps other apps find the folder. It gets 25 seconds, less than
+the 30 Chrome gives an idle worker. If it fails or is cut short the save stands, **Undo** still
+works, and the next save of that kind tries again. A first calendar is still listed before its event
+is saved.
+
+`test/save-recent.test.ts` measures batches of network replies between pressing Save and getting
+the result. It finishes the form's initial reads before counting. The local pod fixture takes
+5 rounds for a first bookmark, 6 for a recipe and 17 for an event that creates the first calendar.
+The next saves take 3, 4 and 2 rounds respectively. If Save comes before any form reads, a first
+bookmark and a first recipe each take 6 rounds. Events wait for the calendar list.
+`e2e/tests/save.spec.ts` also reports elapsed time in Chromium against the local server. Only the
+round counts have test limits. To print the counts locally, run
+`EXTENSION_SAVE_ROUNDS=1 pnpm exec vitest run --maxWorkers=1 --coverage.enabled=false --reporter=verbose --silent=false test/save-recent.test.ts`.
 
 How it stays safe (`src/background/save/`):
 
@@ -57,6 +143,9 @@ How it stays safe (`src/background/save/`):
   see one.
 - `details.ts` treats all of that as hostile text: bounded, stripped of control and
   direction-override characters, never rendered as HTML, never fetched.
+- `queue.ts` keeps and sends the saves that wait for a connection.
+- `edit.ts` changes, removes and restores only files directly in the account's `bookmarks/` folder
+  that hold a bookmark, whatever address a message names.
 - `address.ts` accepts only http(s) addresses without a user name or password. It drops
   campaign parameters (`utm_*`, `gclid`, `fbclid` and similar) and `#:~:text=`, nothing else.
 - `worker.ts` accepts messages only from the popup, side panel and save window, in a top frame,
@@ -638,13 +727,24 @@ in light/dark themes. `surfaces-a11y.spec.ts` runs axe with colour contrast and 
 on the popup and side panel sign-in forms, profile switcher and consent window at 375, 768
 and 1280 pixels in both themes.
 
+For focused browser checks after a build, set `EXTENSION_E2E_SIZES=1`. Run each project separately
+to give the scenario a fresh local pod at each width.
+
+```bash
+for size in 1280-light 375-light; do
+  EXTENSION_E2E_SIZES=1 pnpm exec playwright test --config e2e/playwright.config.ts \
+    --project="$size" --workers=1 --trace off e2e/tests/save.spec.ts
+done
+```
+
 The store screenshots and promotional pictures in `docs/store-listing/`, and the toolbar icons,
 come from `e2e/tests/screenshots.spec.ts`, which uses the two seeded demo accounts and is skipped
 in a normal run. To regenerate them after a change to the UI or to `src/icons/mark.svg`:
 
 ```bash
 pnpm run build
-CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts screenshots.spec.ts
+CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts \
+  --workers=1 --trace off screenshots.spec.ts
 ```
 
 ## What it costs an ordinary page

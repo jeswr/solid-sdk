@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * What Drive needs from a server and many servers leave out, supplied by reading again.
  *
@@ -24,15 +25,24 @@
  *   Community Solid Server 7 does so for every file whose media type has a hyphen in it, changed or
  *   not. The version is then compared here. Writes always keep their condition.
  */
-import { parseRdf } from "@jeswr/fetch-rdf";
+import { fetchRdf } from "@jeswr/fetch-rdf";
 import { Container } from "@solid/object";
 import { DataFactory, type Store } from "n3";
 import { parentOf } from "../files/paths";
 import { containerData, isomorphicGraph } from "./rdf";
-import { storedValidator } from "./read-back";
+import { RDF_READ_BACK_LIMIT, storedValidator } from "./read-back";
 
 type Fetch = typeof globalThis.fetch;
+/** A guarded mutation must check the target through the same access view that
+ * captured it. Retrying without a server condition needs the entire check again. */
+export const verifyCheckedWrite = Symbol("verifyCheckedWrite");
+export type CheckedInit = RequestInit & {
+  [verifyCheckedWrite]?: (retry: boolean) => Promise<void>;
+};
 const CHECKED = '"drive-checked:';
+// Server tags are opaque. A literal strong tag starting with our marker
+// must keep its server-side precondition, including after a 412.
+const LITERAL = '"drive-literal:';
 const PARENTS = "x-solid-drive-parent-validators";
 
 /** Whether this ETag stands for a weak one, which the server cannot check a write against. */
@@ -45,11 +55,19 @@ const strongForm = (etag: string) => `"${etag.slice(CHECKED.length)}`;
 function tagOf(headers: Headers): string | null {
   const etag = headers.get("etag");
   const weak = /^W\/"([\x21\x23-\x7e\x80-\xff]*)"$/.exec(etag ?? "");
-  return weak ? `${CHECKED}${weak[1]}"` : etag;
+  if (weak) return `${CHECKED}${weak[1]}"`;
+  return etag?.startsWith(CHECKED) || etag?.startsWith(LITERAL)
+    ? `${LITERAL}${etag.slice(1)}`
+    : etag;
 }
 
 /** An ETag's value, the same for its weak and its strong form. */
-const valueIn = (etag: string) => (isCheckedTag(etag) ? strongForm(etag) : etag);
+const valueIn = (etag: string) =>
+  isCheckedTag(etag)
+    ? strongForm(etag)
+    : etag.startsWith(LITERAL)
+      ? `"${etag.slice(LITERAL.length)}`
+      : etag;
 
 /** The same response with other headers. Its address and its stream stay as they were. */
 function withHeaders(response: Response, changes: Record<string, string>): Response {
@@ -85,6 +103,15 @@ interface Listing {
   readonly etag: string;
   readonly members: ReadonlySet<string>;
   readonly data: Store;
+}
+
+/** A range can have the same strong tag as the entire file. It cannot
+ * authorize replacing that file or stand in for a full folder listing. */
+function fullRead(response: Response): Response {
+  if (!response.ok || (response.status === 200 && !response.headers.has("content-range")))
+    return response;
+  void response.body?.cancel().catch(() => {});
+  return new Response(null, { status: 502 });
 }
 
 const bridges = new WeakMap<Fetch, Fetch>();
@@ -137,15 +164,15 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
   };
 
   const readListing = async (folder: string): Promise<Listing | undefined> => {
-    const response = await fetch(folder, {
-      cache: "no-store",
-      headers: { accept: "text/turtle" },
+    const { response, dataset } = await fetchRdf(folder, {
+      maxBytes: RDF_READ_BACK_LIMIT,
+      fetch: (input, init) =>
+        fetch(input, { ...init, cache: "no-store", headers: { accept: "text/turtle" } }).then(
+          fullRead,
+        ),
     });
-    const etag = response.ok && shownTag(folder, response.headers);
+    const etag = shownTag(folder, response.headers);
     if (!etag) return undefined;
-    const dataset = await parseRdf(await response.text(), response.headers.get("content-type"), {
-      baseIRI: folder,
-    });
     const listing = {
       etag,
       members: new Set([...new Container(folder, dataset, DataFactory).contains].map((m) => m.id)),
@@ -179,9 +206,20 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
   const checkedWrite = async (
     url: string,
     etag: string,
-    init: RequestInit & { headers: Headers },
+    init: CheckedInit & { headers: Headers },
   ): Promise<Response> => {
-    const refusal = async (): Promise<Response | undefined> => {
+    const refusal = async (retry: boolean): Promise<Response | undefined> => {
+      const verify = init[verifyCheckedWrite];
+      if (verify) {
+        try {
+          await verify(retry);
+          return;
+        } catch {
+          // Neither failure is an ambiguous DELETE. No write was sent, or
+          // the conditional attempt was definitively refused.
+          return new Response(null, { status: retry ? 412 : 424 });
+        }
+      }
       const asked = fetch(url, { method: "HEAD", cache: "no-store" });
       // No answer to this check says nothing about a deletion, which has not been sent: that must
       // not pass for a deletion whose own answer was lost.
@@ -198,7 +236,7 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
         ? undefined
         : new Response(null, { status: 412 });
     };
-    const changed = await refusal();
+    const changed = await refusal(false);
     if (changed) return changed;
     const { origin } = new URL(url);
     if (!weakOnly.has(origin)) {
@@ -206,7 +244,7 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
       const response = await fetch(url, init);
       if (response.status !== 412) return response;
       // Either the file changed just now, or this server never matches a weak ETag.
-      const since = await refusal();
+      const since = await refusal(true);
       if (since) return since;
       weakOnly.add(origin);
     }
@@ -221,6 +259,10 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
     const headers = new Headers(init?.headers ?? request?.headers);
     const ifMatch = headers.get("if-match");
     const checked = isCheckedTag(ifMatch);
+    if (ifMatch?.startsWith(LITERAL)) {
+      headers.set("if-match", valueIn(ifMatch));
+      init = { ...init, headers };
+    }
     if (method === "GET" || method === "HEAD") {
       // What a write is compared with later is read before this check, which may be the last one:
       // nothing comes between that and the write.
@@ -243,8 +285,16 @@ export function bridgeServerGaps(fetch: Fetch): Fetch {
         compare = true;
         response = await fetch(input, { ...init, headers });
       }
+      if (method === "GET" && !headers.has("range")) response = fullRead(response);
       learn(url, response.headers);
-      if (compare && response.ok && shownTag(url, response.headers) !== ifMatch) {
+      // A 304 on If-Match proves nothing here. A later unconditional weak
+      // response cannot verify a strong capture, even under its first name.
+      if (
+        compare &&
+        response.ok &&
+        ((!checked && isCheckedTag(tagOf(response.headers))) ||
+          shownTag(url, response.headers) !== ifMatch)
+      ) {
         await response.body?.cancel();
         return new Response(null, { status: 412 });
       }

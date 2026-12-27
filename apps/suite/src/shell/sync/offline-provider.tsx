@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -53,6 +54,7 @@ import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences } from "../settings/preferences";
 import { ConnectionContext, useConnectionState } from "./connection-state";
+import { useCombinedOutbox } from "./edit-context";
 import { offlineHint } from "./offline-words";
 import { useOutboxSession } from "./outbox-session";
 import { rememberPage } from "./service-worker";
@@ -83,6 +85,12 @@ function connectivity(): Connectivity {
 const subscribeShell = (onChange: () => void) => connectivity().subscribe(onChange);
 const shellState = () => connectivity().getState();
 const shellConnection = { subscribe: subscribeShell, getSnapshot: shellState };
+// A remembered sign-in can read saved copies, but cannot authorize a write yet.
+const checkingConnection = {
+  subscribe: subscribeShell,
+  getSnapshot: (): "offline" | "reconnecting" =>
+    shellState() === "offline" ? "offline" : "reconnecting",
+};
 
 /** Test override. Authenticated sessions use the WebID-scoped SDK adapter. */
 export type OutboxFactory = (accountId: string) => Outbox;
@@ -444,16 +452,17 @@ export function OfflineProvider({
   pageTitle?: string;
   children: ReactNode;
 }) {
-  const { active } = useAccounts();
+  const { active, unverified } = useAccounts();
   const factory = useContext(OutboxFactoryContext);
   const session = useOutboxSession();
   const accountId = active?.id;
-  const outbox = useMemo(() => {
+  const base = useMemo(() => {
     if (!accountId) return null;
     if (factory) return factory(accountId);
     if (active.kind === "demo") return localOutboxFactory(accountId);
     return session?.adapter ?? null;
   }, [factory, accountId, active?.kind, session?.adapter]);
+  const outbox = useCombinedOutbox(base);
   const discards = useDeferredDiscards(outbox);
   const value = useMemo(() => ({ outbox, discards }), [outbox, discards]);
   const pathname = usePathname();
@@ -461,7 +470,7 @@ export function OfflineProvider({
   // A title named for an earlier path never labels the page now open.
   const title = pageTitle ?? (named?.pathname === pathname ? named.title : undefined);
   return (
-    <ConnectionContext.Provider value={shellConnection}>
+    <ConnectionContext.Provider value={unverified ? checkingConnection : shellConnection}>
       <OfflineContext.Provider value={value}>
         <PageTitleContext.Provider value={setNamed}>
           <OfflineEffects {...(title !== undefined ? { pageTitle: title } : {})} outbox={outbox} />

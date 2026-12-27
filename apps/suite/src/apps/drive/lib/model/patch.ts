@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { serialize } from "@jeswr/rdf-serialize";
-import type { BlankNode } from "@rdfjs/types";
+import type { BlankNode, Quad } from "@rdfjs/types";
 import {
   NamedNodeAs,
   NamedNodeFrom,
@@ -29,7 +29,15 @@ class SolidPatch extends TermWrapper {
 }
 
 export async function driveRootPatch(rootUrl: string): Promise<string> {
-  const { blankNode, defaultGraph, quad } = DataFactory;
+  return insertPatch([], buildDriveRootMarker(rootUrl));
+}
+
+/** Insert existing RDF only if the supplied facts are still true. */
+export async function insertPatch(
+  conditions: readonly Quad[],
+  additions: readonly Quad[],
+): Promise<string> {
+  const { blankNode } = DataFactory;
   const where = blankNode("where");
   const inserts = blankNode("inserts");
   const dataset = new Store();
@@ -37,19 +45,14 @@ export async function driveRootPatch(rootUrl: string): Promise<string> {
   patch.types.add(`${SOLID.ns}InsertDeletePatch`);
   patch.where = where;
   patch.inserts = inserts;
-  // The marker builder owns the inserted triples; only their graph is changed here.
-  dataset.addQuads(
-    buildDriveRootMarker(rootUrl).map((q) => quad(q.subject, q.predicate, q.object, inserts)),
+  // n3.Writer emits labelled graphs as TriG. Substitute just the envelope's
+  // two references in one pass so a literal like "_:inserts" stays a literal.
+  const [document, test, extra] = await Promise.all([
+    serialize([...dataset]),
+    serialize([...conditions]),
+    serialize([...additions]),
+  ]);
+  return document.replace(/_:(where|inserts)\b/g, (_, name) =>
+    ["{", name === "where" ? test : extra, "}"].join("\n"),
   );
-  // n3.Writer emits labelled graphs as TriG, even with format text/n3. Serialize
-  // every triple with Writer (via serialize), then inline the two formula graphs
-  // at their fixed blank-node references. No RDF terms or patch triples are text-built.
-  let document = await serialize(dataset.getQuads(null, null, null, defaultGraph()));
-  for (const graph of [where, inserts]) {
-    const formula = await serialize(
-      dataset.getQuads(null, null, null, graph).map((q) => quad(q.subject, q.predicate, q.object)),
-    );
-    document = document.replaceAll(`_:${graph.value}`, () => ["{", formula, "}"].join("\n"));
-  }
-  return document;
 }

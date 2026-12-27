@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import type { Editor } from "@tiptap/react";
 import { Parser, Store } from "n3";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { buildDocument, parseDocument } from "../src/apps/docs/lib/model/document";
 import type { StoredDocument } from "../src/apps/docs/lib/model/store";
 import { NoteConflictError, NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
@@ -736,6 +736,54 @@ it("retains the edited note and cached document validator if updating the conver
   expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get("if-match")).toBe(first.etag);
   expect(move).toHaveBeenCalledTimes(2);
   expect(mocks.push).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "card",
+  "editor",
+  "empty trash",
+])("refuses permanent deletion if the connection drops before confirmation (%s)", async (surface) => {
+  const trashed = { ...note(), location: "trashed" as const };
+  const remove = vi.fn(async () => {});
+  mocks.context.mutations = { deleteForever: remove };
+  (mocks.context.store as Record<string, unknown>).deleteForever = remove;
+  mocks.context.notes = [trashed];
+  const resource = { data: [trashed], loading: false };
+  Object.assign(mocks.context, { active: resource, archived: resource, trashed: resource });
+  const control = surface === "empty trash" ? "Empty trash" : "Delete forever";
+  await mount(
+    surface === "editor"
+      ? h(NoteDialog, { note: trashed })
+      : surface === "card"
+        ? h(NoteCard, { note: trashed })
+        : h(NotesGrid, { view: "trashed" }),
+  );
+  const open = button(control);
+  await click(open);
+  const confirm = document.querySelector<HTMLButtonElement>(
+    ".notes-confirm-actions button:last-child",
+  );
+  if (!confirm) throw new Error("Missing confirmation");
+  expect(confirm.disabled).toBe(false);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  onTestFinished(() => online.mockRestore());
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(confirm.disabled).toBe(true);
+  if (surface === "card") expect(open.getAttribute("aria-disabled")).toBe("true");
+  else expect(open.disabled).toBe(true);
+  expect(document.querySelector(".notes-confirm [role=status]")?.textContent).toContain(
+    "Reconnect",
+  );
+  await click(confirm);
+  expect(remove).not.toHaveBeenCalled();
+  online.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(confirm.disabled).toBe(false);
+  expect(remove).not.toHaveBeenCalled();
 });
 
 it.each([

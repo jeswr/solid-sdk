@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
 "use client";
+import { toast } from "@jeswr/suite-ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { oneAtATime } from "@/lib/one-at-a-time";
@@ -9,6 +11,7 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { watchLive } from "@/lib/session/watch-live";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { takeDestination } from "../../drive/state/document-destination";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
 import { startPollMerge } from "../lib/editor/poll-merge";
@@ -45,9 +48,7 @@ function shown(runtime: DocumentPersistence): readonly unknown[] {
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const { SUITE_TEST_CAPS: caps } = useSuiteEnvironment();
-  const query = useSearchParams();
-  const draft = query.get("draft");
-  const folder = query.get("folder");
+  const draft = useSearchParams().get("draft");
   const current = useRef<DocumentPersistence | null>(null);
   const [runtime, setRuntime] = useState<DocumentPersistence | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -98,13 +99,27 @@ export function useDocument(session: PodSession, resource: string | undefined) {
       drawn = now;
       render((n) => n + 1);
     };
+    if (!resource)
+      next.onFirstSave = (url, title) => {
+        const folder = takeDestination(session, next.draftId);
+        if (!folder) return;
+        const place = () => {
+          void import("../../drive/state/place-new").then(
+            ({ placeNewDocument }) => placeNewDocument(session, folder, url, title),
+            () => {
+              toast.error("Your document is saved. Couldn't open Drive to add it to the folder.", {
+                action: { label: "Try again", onClick: place },
+              });
+            },
+          );
+        };
+        place();
+      };
     next.onCreated = (url) => {
       if (current.current === next) router.replace(`/docs/d/${encodeRef(url)}`);
     };
     const repair = recovering && request.repair;
-    const opening =
-      !resource && folder ? next.open(undefined, repair, folder) : next.open(resource, repair);
-    void opening.then(
+    void next.open(resource, repair).then(
       () => {
         if (current.current === next) {
           next.online = next.online && navigator.onLine;
@@ -115,7 +130,7 @@ export function useDocument(session: PodSession, resource: string | undefined) {
         if (current.current === next) setError(cause);
       },
     );
-  }, [session, resource, router, recovery, draft, folder, caps]);
+  }, [session, resource, router, recovery, draft, caps]);
   // Other people's changes, as they are saved, where the document can't be edited live. A reader
   // follows the document itself, which is written a moment after its writer pauses.
   const stored = runtime?.session === session ? runtime.stored?.url : undefined;

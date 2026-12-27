@@ -19,7 +19,7 @@ import { readResource, subjectOf } from "@/apps/home/lib/model/rdf";
 import { containerExists } from "@/lib/existing-container";
 import { serverConfirmsStorage } from "@/lib/session/server-storage";
 import type { PodSession } from "@/lib/session/types";
-import { strongETag } from "@/lib/strong-etag";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { refusalMessage, wacView } from "@/lib/wac-view";
 import { canHaveInbox, inboxChanged } from "./inbox-change";
 import { storageField as STORAGE } from "./profile-storage";
@@ -74,7 +74,7 @@ async function profileOf(session: PodSession, purpose: Purpose = "notices") {
     named,
     needsStorage,
     async name(value: string, field = FIELD) {
-      if (!strongETag(etag)) throw new InboxSetupError("profile");
+      if (!isStrongEtag(etag)) throw new InboxSetupError("profile");
       const saved = await saveFormEdits(
         url,
         dataset,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
@@ -334,6 +335,24 @@ it.each([
   expect(mocks.context.move).toHaveBeenCalledTimes(2);
   expect(checkbox("Alpha").checked).toBe(true);
   expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
+});
+
+it("blocks confirmation of permanent bulk deletion if the connection drops", async () => {
+  mocks.context.notes = [saved("Discarded", "trashed")];
+  await mount(render("trashed"));
+  await click(checkbox("Discarded"));
+  await click(button("Delete forever", toolbar()));
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  const remove = button("Delete forever", dialog);
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event("offline"));
+  });
+  expect(remove.disabled).toBe(true);
+  await click(remove);
+  expect(mocks.context.mutations.deleteForever).not.toHaveBeenCalled();
+  await click(button("Cancel", dialog));
+  expect(checkbox("Discarded").checked).toBe(true);
 });
 
 it("offers restore and confirmed permanent deletion only in Trash", async () => {

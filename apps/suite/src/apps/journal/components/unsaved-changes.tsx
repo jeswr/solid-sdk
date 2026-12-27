@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
 import { type EntryData, exportMarkdown } from "@jeswr/solid-journal";
 import { Button, SafeMarkdown } from "@jeswr/suite-ui";
+import { draftHasWords } from "../lib/drafts";
 import { useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
 
@@ -29,7 +31,9 @@ export function UnsavedChanges({ edit: write }: { edit: (failed: FailedEdit) => 
     edit.existing !== undefined &&
     !entries.some((entry) => entry.url === edit.existing?.url);
   const stored = failed.every(
-    (edit) => !edit.data || (edit.draft !== undefined && drafts.stored(edit.draft)),
+    (edit) =>
+      !edit.data ||
+      (edit.draft !== undefined && draftHasWords(drafts.stored(edit.draft), edit.data)),
   );
   const photos = failed.some((edit) => edit.photos?.length);
   return (

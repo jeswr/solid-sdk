@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /** Sharing as Music's pages see it: what is shared, how far the copying is, and its dialogs. */
 import {
@@ -52,7 +53,7 @@ export function SharingProvider({
   session: PodSession;
   children: ReactNode;
 }) {
-  const { snapshot, saving, error, lastingFetch } = useMusic();
+  const { snapshot, saving, error, lastingFetch, needed } = useMusic();
   const [own] = useState(createSharingHold);
   const hold = (useContext(PlaybackContext)?.sharing ?? own) as SharingHold<SharingKeeper>;
   /** What was still copying when Music closed goes on here. */
@@ -60,6 +61,7 @@ export function SharingProvider({
     hold.find(session) ??
     createSharingKeeper(session, hold, {
       fetch: lastingFetch,
+      needed,
       async audience(folder) {
         const { webId, storageUrl, mode } = session;
         const [{ VerifiedWacSharingAdapter }, { audienceOf }] = await Promise.all([

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -38,6 +39,7 @@ import {
   OWNER,
   PRIVATE,
   PUBLIC,
+  policyTag,
   ROOT,
   turtle,
   WacFields,
@@ -870,7 +872,7 @@ it.each(
     if (target.endsWith(".policy")) {
       const body = await aclBody(PRIVATE, true);
       s.f.policies.set(target, body);
-      replacementEtag = JSON.stringify(body);
+      replacementEtag = policyTag(body);
     } else {
       const current = await s.f.pod.fetch(target);
       await s.f.pod.fetch(target, { method: "PUT", body: await current.text() });
@@ -882,7 +884,7 @@ it.each(
   if (["Upload payload", "Keep both payload", "unconditional creation payload"].includes(step))
     expect(s.mutations.some(({ url, method }) => url === s.target && method === "PUT")).toBe(true);
   const current = s.target.endsWith(".policy")
-    ? JSON.stringify(s.f.policies.get(s.target))
+    ? policyTag(s.f.policies.get(s.target))
     : (await s.f.pod.fetch(s.target, { method: "HEAD" })).headers.get("etag");
   expect(current).toBe(replacementEtag);
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
@@ -10,6 +11,7 @@ import {
   editReadings,
   type ReadingChange,
   ReadingChangedError,
+  type ReadingCopies,
   restoreReadings,
 } from "../lib/data/readings";
 import type { Measurement } from "../lib/model";
@@ -24,7 +26,7 @@ export interface ReadingActions {
   readingEdits: readonly ReadingEdit[];
   /** The newest change that a read starting now is sure to include. */
   readingReadGeneration(): number;
-  editReading(changes: readonly ReadingChange[], copies: Set<string>): Promise<void>;
+  editReading(changes: readonly ReadingChange[], copies: ReadingCopies): Promise<void>;
   /** Deletes at once, with an Undo. `name` is what the message calls the reading. */
   removeReading(readings: readonly Measurement[], name: string): Promise<void>;
 }
@@ -77,7 +79,7 @@ export function useReadingEdits(
     [mutate, forget],
   );
   const editReading = useCallback(
-    (changes: readonly ReadingChange[], copies: Set<string>) =>
+    (changes: readonly ReadingChange[], copies: ReadingCopies) =>
       apply(
         new Set(changes.map(({ from }) => from.iri)),
         changes.map(({ to }) => to),

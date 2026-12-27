@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -225,7 +226,8 @@ it("says beside Share who can open the document, and again after sharing changed
 });
 
 it("opens the suite's share dialog from the header and File menu for the main resource", async () => {
-  render(<Harness />);
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null));
+  render(<Harness session={{ ...session, fetch: send }} />);
   expect(sharing.disabledReason).toBe("Checking sharing permissions…");
   await enabled();
   await act(() => header().focus());
@@ -236,8 +238,16 @@ it("opens the suite's share dialog from the header and File menu for the main re
   expect(screen.getByRole("radio", { name: "Commenter" })).toBeTruthy();
   makePublic();
   await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
+  const transport = vi.mocked(applySharing).mock.calls[0]?.[0];
+  if (!transport) throw new Error("Missing document sharing transport");
+  expect(transport.fetch).not.toBe(send);
+  await transport.fetch(resource, { method: "HEAD" });
+  expect(send).toHaveBeenCalledExactlyOnceWith(resource, {
+    method: "HEAD",
+    signal: expect.any(AbortSignal),
+  });
   expect(applySharing).toHaveBeenCalledWith(
-    session,
+    { ...session, fetch: transport.fetch },
     expect.objectContaining({ resource }),
     expect.objectContaining({ link: "viewer", public: "viewer" }),
   );

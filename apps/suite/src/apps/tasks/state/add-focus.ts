@@ -13,6 +13,8 @@ export function openAddTask(sectionId?: string): void {
   if (!focusAddTask(sectionId)) window.dispatchEvent(new Event("tasks:quick-add"));
 }
 export function isEditing(target: EventTarget | null): boolean {
+  // The sign-in dialog may have opened before focus has moved off the page.
+  if (document.querySelector('[role="alertdialog"]')) return true;
   return (
     target instanceof HTMLElement &&
     Boolean(

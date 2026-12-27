@@ -13,6 +13,7 @@ const run = (...args) => {
   });
   if (status !== 0) process.exit(status ?? 1);
 };
-run("node_modules/next/dist/bin/next", "build", "--webpack");
+// The heap `pnpm run build` has: the default ran out on a CI machine.
+run("--max-old-space-size=6144", "node_modules/next/dist/bin/next", "build", "--webpack");
 // The script policy that production pages carry.
 run("scripts/web-csp.mjs");

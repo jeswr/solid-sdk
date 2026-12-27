@@ -36,6 +36,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import { type ChosenMusic, chosenMusic } from "../lib/data/chosen";
 import type { ImportProblem, MusicFile } from "../lib/data/import";
 import { type DriveAudio, drivePath } from "../lib/data/owned";
@@ -131,6 +132,11 @@ export function addedSummary({ added, existing, failed, left, unsupported }: Add
 /** Holds the dialogs, takes files dropped anywhere on Music, and says how an addition goes. */
 export function AddMusicProvider({ children }: { children: ReactNode }) {
   const music = useMusic();
+  const accounts = useOptionalAccounts();
+  // Leaving Music is fine. A result or a Details action can outlive the account.
+  const active = () =>
+    !accounts ||
+    (accounts.active && accounts.isActiveAccount(accounts.active.id, accounts.sessionVersion));
   const [source, setSource] = useState<Source>();
   const from = useRef<HTMLElement | null>(null);
   const router = useRouter();
@@ -159,11 +165,12 @@ export function AddMusicProvider({ children }: { children: ReactNode }) {
     if (showResult) value.open("files", null);
   }, [showResult, value]);
   async function add(chosen: ChosenMusic) {
-    if (music.adding) return;
+    if (music.adding || !active()) return;
     const result = await music.addFiles(chosen.files, chosen.unsupported);
-    if (mounted.current && shown.current) return;
+    if (!active() || (mounted.current && shown.current)) return;
     // The dialog was closed meanwhile, or never opened.
     const details = () => {
+      if (!active()) return;
       if (mounted.current) return value.open("files", null);
       music.showWhenOpened();
       router.push("/music");
@@ -309,8 +316,9 @@ function Course({ add, again }: AddChosen & { again: ReactNode }) {
         />
         <p className="mus-muted mus-truncate">{adding.name || "Reading song details…"}</p>
         <p className="mus-muted">
-          You can close this window and use the rest of the suite. Keep this tab open until the
-          songs are added.
+          {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+            ? "You can use the rest of the suite. Keep the app open until the songs are added."
+            : "You can close this window and use the rest of the suite. Keep this tab open until the songs are added."}
         </p>
         <DialogFooter>
           <Button variant="outline" disabled={adding.stopping} onClick={stopAdding}>

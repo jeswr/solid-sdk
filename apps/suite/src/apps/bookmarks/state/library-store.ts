@@ -11,6 +11,7 @@ import {
   type StoredBookmark,
 } from "@jeswr/solid-bookmark/pod";
 import { StorageError } from "@jeswr/storage-client";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { type BookmarkItem, cleanTags } from "../lib/library";
 import { createUndoWindow } from "./undo-window";
 
@@ -148,9 +149,12 @@ export function createLibraryStore(
   /** Some pods, such as Community Solid Server, give no version for a write: ask for it before
    * the next change, and only build on it while the bookmark is still as it was written. */
   const versioned = async (record: StoredBookmark): Promise<StoredBookmark> => {
-    if (record.etag) return record;
+    if (isStrongEtag(record.etag)) return record;
     const fresh = await read(record.url);
-    if (fresh && content(fresh.data) === content(record.data)) return fresh;
+    if (fresh && content(fresh.data) === content(record.data)) {
+      if (!isStrongEtag(fresh.etag)) throw new Error("Couldn't check the bookmark's version.");
+      return fresh;
+    }
     throw new StorageError("precondition-failed", {
       url: record.url,
       method: "GET",

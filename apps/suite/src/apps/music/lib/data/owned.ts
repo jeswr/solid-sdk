@@ -10,6 +10,7 @@ import {
   podScopedUrl,
 } from "@jeswr/guarded-fetch";
 import { listContainer } from "@/apps/drive/lib/model/drive";
+import { isStrongEtag } from "@/lib/strong-etag";
 import {
   type SongDetails,
   songDetails,
@@ -26,6 +27,7 @@ import {
   type MusicNode,
   MusicWriteError,
   nameKey,
+  putConfirmed,
   Store,
   saveMusic,
   Track,
@@ -108,34 +110,64 @@ export async function listDriveAudio(
   return files.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Compare the streamed copy without buffering an unbounded response or
+ * making a second full in-memory copy of a large file from Trash. */
+export async function matchesMusicBinary(
+  body: ReadableStream<Uint8Array> | null,
+  bytes: ArrayBuffer | Blob,
+): Promise<boolean> {
+  if (!body) return false;
+  const size = bytes instanceof Blob ? bytes.size : bytes.byteLength;
+  const reader = body.getReader();
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return offset === size;
+      const end = offset + value.length;
+      if (end > size) return false;
+      const part = bytes.slice(offset, end);
+      const [actual, expected] = await Promise.all([
+        crypto.subtle.digest("SHA-256", new Uint8Array(value)),
+        crypto.subtle.digest("SHA-256", part instanceof Blob ? await part.arrayBuffer() : part),
+      ]);
+      const digest = new Uint8Array(expected);
+      if (new Uint8Array(actual).some((byte, i) => byte !== digest[i])) return false;
+      offset = end;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 /** Create-only binary writes; an identical completed upload is safe to retry. */
 export async function createMusicBinary(
   fetch: typeof globalThis.fetch,
   storage: string,
   url: string,
-  bytes: ArrayBuffer,
+  bytes: ArrayBuffer | Blob,
   type: string,
+  needed: (urls: readonly string[]) => Promise<void> = async () => {},
+  created?: (etag: string) => void,
 ): Promise<boolean> {
   const scoped = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  // This includes repairs and artwork. Another tab may still be finishing a deletion.
+  await needed([url]);
   const response = await scoped(url, {
     method: "PUT",
     headers: { "Content-Type": type, "If-None-Match": "*" },
     body: bytes,
   });
-  if (response.ok) return true;
+  if (putConfirmed(response.status)) {
+    const version = response.headers.get("etag");
+    // A later HEAD could name someone else's upload. Keep an unversioned
+    // file for a retry rather than scheduling an unconditional cleanup.
+    if (isStrongEtag(version)) created?.(version);
+    return true;
+  }
   if (response.status === 412) {
     const existing = await scoped(url);
-    if (existing.ok) {
-      const saved = await existing.arrayBuffer();
-      if (saved.byteLength === bytes.byteLength) {
-        const [actual, expected] = await Promise.all([
-          crypto.subtle.digest("SHA-256", saved),
-          crypto.subtle.digest("SHA-256", bytes),
-        ]);
-        const digest = new Uint8Array(expected);
-        if (new Uint8Array(actual).every((byte, i) => byte === digest[i])) return false;
-      }
-    }
+    if (existing.status === 200 && (await matchesMusicBinary(existing.body, bytes))) return false;
   }
   throw new MusicWriteError(response.status, response.headers.get("etag"));
 }

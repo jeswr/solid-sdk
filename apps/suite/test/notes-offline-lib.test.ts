@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -484,6 +485,33 @@ describe("capture queue", () => {
       }),
     ).toEqual({ created: 0, failed: 0, stopped: true });
     expect(listQueuedCaptures(localStorage, WEBID)[0]?.error).toBeUndefined();
+  });
+
+  it.each([
+    "saved",
+    "failed",
+  ])("respects a later choice of storage while earlier captures are being sent (%s)", async (outcome) => {
+    const first = enqueueCapture(localStorage, capture("aaaaaaaa-1", "1", "First"));
+    const second = enqueueCapture(localStorage, capture("bbbbbbbb-2", "2", "Second"));
+    const other = "https://elsewhere.example/";
+    const create = vi.fn(async () => {
+      // A browser without tab locks can change both destinations during the first PUT.
+      enqueueCapture(localStorage, { ...first, podRoot: other });
+      enqueueCapture(localStorage, { ...second, podRoot: other });
+      if (outcome === "failed") throw new Error("Refused");
+    });
+    await drainCaptureQueue({
+      storage: localStorage,
+      webId: WEBID,
+      podRoot: POD,
+      create,
+      unreachable: () => false,
+    });
+    expect(create).toHaveBeenCalledOnce();
+    expect(listQueuedCaptures(localStorage, WEBID)).toEqual([
+      { ...first, podRoot: other },
+      { ...second, podRoot: other },
+    ]);
   });
 
   it("never creates a capture discarded while the drain runs", async () => {

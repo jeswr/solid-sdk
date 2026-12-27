@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 import { TooltipProvider } from "@jeswr/suite-ui";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -7,6 +8,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentList } from "../src/apps/docs/components/document-list";
+import { readListed } from "../src/apps/docs/lib/list-cache";
 import {
   buildDocument,
   DocsStore,
@@ -14,6 +16,7 @@ import {
   serializeTurtle,
 } from "../src/apps/docs/lib/model";
 import type { PodSession } from "../src/lib/session/pod-session";
+import * as search from "../src/shell/search/search-context";
 import { OFFLINE_PAGE } from "../src/shell/sync/offline-words";
 
 const state = vi.hoisted(() => ({
@@ -223,6 +226,55 @@ function button(label: string) {
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
 }
+
+it.each([
+  true,
+  false,
+])("never offers titles from the previous storage to search (same WebID %s)", async (same) => {
+  const offered = vi.spyOn(search, "useAppSearchItems");
+  const other = {
+    ...session,
+    webId: same ? session.webId : "https://second.test/#person",
+    storageUrl: "https://second.test/",
+  };
+  state.store.list
+    .mockResolvedValueOnce([entry("My private plan")])
+    .mockReturnValueOnce(deferred<DocumentEntry[]>().promise);
+  const { root, host } = await mount();
+  try {
+    expect(host.textContent).toContain("My private plan");
+    offered.mockClear();
+    await act(async () =>
+      root.render(
+        createElement(TooltipProvider, null, createElement(DocumentList, { session: other })),
+      ),
+    );
+    expect(offered).toHaveBeenCalled();
+    expect(offered.mock.calls.flatMap(([, , items]) => items ?? [])).toEqual([]);
+    expect(host.textContent).not.toContain("My private plan");
+  } finally {
+    offered.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+it("does not let the old list replace the saved titles after a faster refresh", async () => {
+  const old = deferred<DocumentEntry[]>();
+  const newer = { ...entry("Latest title"), name: "plan.ttl" };
+  state.store.list.mockReturnValueOnce(old.promise).mockResolvedValueOnce([newer]);
+  const { root, host } = await mount();
+  try {
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await act(async () => old.resolve([{ ...newer, title: "Old title" }]));
+    expect(host.textContent).toContain("Latest title");
+    expect(readListed(session)).toEqual([newer]);
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.removeItem(
+      `suite.docs.list.v1.${JSON.stringify([session.webId, session.storageUrl])}`,
+    );
+  }
+});
 
 it.each([
   401, 403,

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import {
   buildNanopublications,
   classifyNanopublications,
@@ -8,6 +9,7 @@ import {
   type Nanopublications,
   pkgId,
   purposeFilter,
+  removePrivateCopy,
 } from "@jeswr/pkg-memory";
 import { safeHttpIri, safeIri, serialize } from "@jeswr/rdf-serialize";
 import { buildMemory } from "@jeswr/solid-memory/memory";
@@ -23,7 +25,8 @@ import {
   memoryContext,
   values,
 } from "./memory-context.js";
-import { withPodReadLimits } from "./pod-operation.js";
+import { MEMORY_REMOVAL_UNCONFIRMED } from "./output.js";
+import { withPodReadLimits, withPodWriteLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 import { AUDITED_READ_HINTS, defineTool, type PodTool, toolText } from "./tool.js";
 
@@ -189,8 +192,8 @@ export function createMemoryTools(
           conversationId: z.string().min(1).optional(),
         }),
         async handler({ text, fact, quote, hedged, about, conversationId }) {
-          return withPodReadLimits(async () => {
-            const { store, output, client } = memoryContext(pod, readOnly, clientSnapshot);
+          return withPodWriteLimits(async () => {
+            const { store, client } = memoryContext(pod, readOnly, clientSnapshot);
             const batch = crypto.randomUUID();
             const id = pkgId("np", batch, "memory");
             const date = new Date();
@@ -239,8 +242,8 @@ export function createMemoryTools(
             );
             addClientMetadata(value, client, conversationId);
             await store.writeDefaultPolicy();
+            // put verifies the saved bytes through this call's authorized port.
             await store.put(value);
-            await output.read(store.url(id));
             return toolText(JSON.stringify({ id, epistemic }));
           });
         },
@@ -340,12 +343,8 @@ export function createMemoryTools(
         },
         inputSchema: z.object({ id: z.string(), mode: z.enum(["retract", "delete"]) }),
         async handler({ id, mode }) {
-          return withPodReadLimits(async () => {
-            const { store, port, reads, output, client } = memoryContext(
-              pod,
-              readOnly,
-              clientSnapshot,
-            );
+          return withPodWriteLimits(async () => {
+            const { store, port, reads, client } = memoryContext(pod, readOnly, clientSnapshot);
             const original = await store.get(id);
             const np = original.nanopubs[0] as Nanopublication;
             if (mode === "delete") {
@@ -358,7 +357,11 @@ export function createMemoryTools(
               const etag = reads.get(url)?.etag;
               if (!etag || !/^"[^"\r\n]*"$/.test(etag))
                 throw new Error("Strong ETag required for deletion");
-              await port.delete(url, { ifMatch: etag });
+              try {
+                await removePrivateCopy(port, url, etag);
+              } catch {
+                throw new Error(MEMORY_REMOVAL_UNCONFIRMED);
+              }
               return toolText(JSON.stringify({ id, mode }));
             }
             const revision = await store.retract(id, {
@@ -366,7 +369,6 @@ export function createMemoryTools(
               clientId: client.clientId,
             });
             const replacement = revision.nanopubs[0] as Nanopublication;
-            await output.read(store.url(replacement.id));
             return toolText(JSON.stringify({ id: replacement.id, mode }));
           });
         },

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { serialize } from "@jeswr/rdf-serialize";
 import { Authorization } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -58,6 +59,8 @@ describe("narrow chat ACL capability", () => {
 
   it.each([
     [{ acr: [`${TARGET}.acr`], auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNSUPPORTED],
+    [{ acl: `${TARGET}.acr`, auxiliaryResources: [`${TARGET}.acr`] }, CHAT_ACP_UNSUPPORTED],
+    [{ acl: `${TARGET}?ext=acr`, auxiliaryResources: [`${TARGET}?ext=acr`] }, CHAT_ACP_UNSUPPORTED],
     [{ acr: [], auxiliaryResources: [] }, "Chat protection unavailable"],
     [{}, "Chat protection unavailable"],
   ])("names ACP only when an access-control resource was advertised: %j", async (metadata, message) => {
@@ -76,6 +79,8 @@ describe("narrow chat ACL capability", () => {
   it.each([
     {},
     { acl: ACL },
+    { acl: ACL, aclError: true, auxiliaryResources: [ACL] },
+    { acl: ACL, acr: [`${TARGET}.acr`], auxiliaryResources: [ACL, `${TARGET}.acr`] },
     { acl: TARGET, auxiliaryResources: [TARGET] },
     { acl: `${ROOT}private/chats/.meta`, auxiliaryResources: [`${ROOT}private/chats/.meta`] },
     { acl: `${ROOT}private/chats/.acl?x`, auxiliaryResources: [`${ROOT}private/chats/.acl?x`] },

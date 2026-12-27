@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { extractMediaType, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
@@ -9,6 +10,7 @@ import type { DatasetCore, Quad } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { listedSize } from "@/lib/listed-size";
 import { mapConcurrent } from "@/lib/parallel";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { type KeptDocument, KeptDocuments, type Listed } from "./kept.js";
 import { MailboxDataset } from "./mailbox.js";
 import { serialiseToTurtle } from "./serialise.js";
@@ -64,7 +66,7 @@ function failure(status: number): MailError {
   );
 }
 /** Whether two versions of a message say the same. Its triples have no blank nodes to match up. */
-function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
+export function sameTriples(one: DatasetCore, other: DatasetCore): boolean {
   return one.size === other.size && [...one].every((triple) => other.has(triple));
 }
 /** Says that the storage can't be reached, instead of the browser's own "Failed to fetch". */
@@ -269,13 +271,14 @@ export class MailStore {
     etag: string | null,
     exists: boolean,
   ): Promise<string | null> {
-    if (exists && (!etag || etag.startsWith("W/") || etag === "*"))
+    if (exists && !isStrongEtag(etag))
       throw new MailError(this.spare?.offline() ? "http" : "no-validator", 0);
     const headers = new Headers({ "content-type": contentType });
     headers.set(exists ? "if-match" : "if-none-match", exists ? String(etag) : "*");
     const response = await this.writeFetch(url, { method: "PUT", headers, body });
     if (!response.ok) throw failure(response.status);
-    return response.headers.get("etag");
+    const version = response.headers.get("etag");
+    return isStrongEtag(version) ? version : null;
   }
   async save(loaded: LoadedMail, dataset: DatasetCore = loaded.mailbox): Promise<void> {
     try {
@@ -317,7 +320,9 @@ export class MailStore {
     for (let attempt = 1; loaded.etag === null && attempt <= 2; attempt++) {
       const stored = await this.read(loaded.url).catch(() => undefined);
       if (!stored) continue;
-      if (sameTriples(stored.mailbox, loaded.mailbox)) loaded.etag = stored.etag;
+      if (!sameTriples(stored.mailbox, loaded.mailbox)) return;
+      if (!isStrongEtag(stored.etag)) continue;
+      loaded.etag = stored.etag;
       return;
     }
     if (loaded.etag === null) this.unconfirmed.set(loaded.url, loaded.mailbox);

@@ -1,5 +1,6 @@
 /* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY Codex GPT-6 */
 /* Note colours are tints of suite hue tokens over the surface, so one rule set
    serves light and dark themes (the tokens flip with the theme). */
 [data-note-colour] {
@@ -1583,6 +1584,12 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
     position: absolute;
     inset-block: -11px;
     inset-inline: -16px -12px;
+  }
+  /* The label extends the touch area. A direct press on the checkbox
+     must still reach the control itself. */
+  .notes-editor ul[data-type="taskList"] > li > label > input {
+    position: relative;
+    z-index: 1;
   }
   .notes-task-handle {
     inset-inline: auto 0;

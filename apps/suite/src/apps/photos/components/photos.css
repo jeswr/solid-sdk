@@ -196,6 +196,10 @@
   color: var(--foreground-muted);
   background: var(--surface-2);
 }
+.pho-image > img:not([src]),
+.pho-image > img[src] + .pho-image-placeholder {
+  display: none;
+}
 .pho-grid {
   position: relative;
   /* Rows are placed by the layout, so nothing here may change the page's height. */
@@ -274,6 +278,8 @@
 }
 .pho-tile {
   position: absolute;
+  /* Every tile already has its final dimensions, even before the picture arrives. */
+  contain: strict;
   top: 0;
   left: 0;
   background: var(--surface-2);
@@ -497,6 +503,7 @@
 }
 .pho-scrub-thumb {
   position: absolute;
+  top: 0;
   inset-inline-end: 0;
   width: 28px;
   height: 3px;

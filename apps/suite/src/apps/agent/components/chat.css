@@ -1,5 +1,6 @@
 /* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
 /* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
 /* AUTHORED-BY GPT-6.3 Astra */
 .agent-app .agent-chat {
   display: grid;
@@ -531,6 +532,7 @@
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
 }
+/* An off-screen status aligned to the end of the grid adds a pixel of horizontal scroll. */
 .agent-app .agent-composer > small:not(.sr-only) {
   justify-self: end;
   color: var(--foreground-muted);

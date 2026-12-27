@@ -21,6 +21,7 @@ import {
 } from "../src/apps/drive/state/documents";
 import type { DriveContextValue } from "../src/apps/drive/state/drive-context";
 import { leavingOf } from "../src/apps/drive/state/leaving";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -102,40 +103,33 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-it("offers Share for the document itself when filing it in a shared folder, and waits for a choice", async () => {
+it("offers a document filed in a shared folder to the folder's people, and waits for a choice", async () => {
+  const folder = `${DRIVE}Lisbon/`;
   await act(async () => {
     await actions.place(
       [{ url: BRIEF, name: "Harbour Map brief", kind: "file", app: "docs" }],
-      `${DRIVE}Lisbon/`,
+      folder,
     );
   });
-  await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(
-      "2 other people can open Lisbon",
-      expect.objectContaining({ action: expect.objectContaining({ label: "Share…" }) }),
-    ),
-  );
-  expect(ui.dialog).toBeUndefined();
-  const action = vi
-    .mocked(toast)
-    .mock.calls.find(([text]) => text === "2 other people can open Lisbon")?.[1]
-    ?.action as unknown as {
-    onClick: () => void;
-  };
-  await act(async () => action.onClick());
-  expect(ui.dialog).toMatchObject({ kind: "share", item: { url: BRIEF } });
+  const offer = currentPlacement(drive.session);
+  expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour Map brief" }] });
+  expect(offer?.audience?.people).toHaveLength(2);
+  expect(offer?.retry).toBeUndefined();
+  if (offer) closePlacement(offer);
 });
 
-it("also warns when a new spreadsheet opens straight from the folder", async () => {
+it("offers a new spreadsheet made straight from a shared folder", async () => {
+  const folder = `${DRIVE}Work/`;
   await act(async () => {
-    await actions.createDocument("sheets", `${DRIVE}Work/`);
+    await actions.createDocument("sheets", folder);
   });
-  await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(
-      "1 other person can open Work",
-      expect.objectContaining({ description: expect.stringContaining("Share") }),
-    ),
-  );
+  const offer = currentPlacement(drive.session);
+  expect(offer).toMatchObject({
+    folder,
+    documents: [{ app: "sheets", name: "Untitled spreadsheet" }],
+  });
+  expect(offer?.audience?.people).toHaveLength(1);
+  if (offer) closePlacement(offer);
 });
 
 // These used to reach the file: a rename took its ending away, and with it the document's place.

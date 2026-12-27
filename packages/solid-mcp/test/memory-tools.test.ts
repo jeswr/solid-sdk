@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_CONTENT_BYTES } from "../src/content.js";
 import type { MemoryClientInfo } from "../src/memory-tools.js";
 import { POLICY_MISSING } from "../src/output.js";
+import { POD_READ_TIMEOUT_MS, podOperationFetch } from "../src/pod-operation.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
 import { createPodToolRegistry } from "../src/tools.js";
@@ -497,6 +498,46 @@ describe("memory recall", () => {
 });
 
 describe("memory forget", () => {
+  it("does not use an alias to authorize deletion of the requested memory", async () => {
+    const pod = podFixture();
+    const run = registry(pod);
+    const saved = json(await run("memory_remember", remember));
+    const url = new NanopubStore(pod).url(saved.id);
+    const read = pod.read;
+    const before = await read(url);
+    const alias = `${ROOT}private/pkg/other.trig`;
+    pod.read = async (target, options) =>
+      target === url || target === alias ? { ...before, url: alias } : read(target, options);
+    const remove = vi.spyOn(pod, "delete");
+    expect((await run("memory_forget", { id: saved.id, mode: "delete" })).isError).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(await read(url)).toEqual(before);
+  });
+
+  it.each([
+    "queued",
+    "unreadable",
+    "failed",
+  ])("does not report a %s deletion as complete", async (failure) => {
+    const pod = podFixture();
+    const run = registry(pod);
+    const saved = json(await run("memory_remember", remember));
+    const url = new NanopubStore(pod).url(saved.id);
+    const read = pod.read;
+    const before = await read(url);
+    pod.delete = vi.fn(async () => {
+      if (failure === "failed") throw new Error("PRIVATE backend failure");
+      if (failure === "unreadable")
+        pod.read = async () => {
+          throw { status: 403 };
+        };
+    });
+    const result = await run("memory_forget", { id: saved.id, mode: "delete" });
+    expect(result.isError).toBe(true);
+    expect(text(result)).not.toContain("PRIVATE");
+    expect(pod.delete).toHaveBeenCalledExactlyOnceWith(url, { ifMatch: before.etag });
+    expect(await read(url)).toEqual(before);
+  });
   it.each([
     false,
     true,
@@ -827,6 +868,294 @@ describe("memory security boundaries", () => {
 });
 
 describe("additional memory boundary regressions", () => {
+  it("refuses an ACL advertised at the memory lock URL before creation", async () => {
+    const pod = podFixture();
+    const lock = `${new NanopubStore(pod).container}.write-lock`;
+    pod.head = async () => ({ acl: lock });
+    const write = vi.spyOn(pod, "write");
+    expect((await registry(pod)("memory_remember", remember)).isError).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("does not read unrelated children to check a container or re-read verified data", async () => {
+    const pod = podFixture();
+    const run = registry(pod);
+    const store = new NanopubStore(pod);
+    const first = json(await run("memory_remember", remember));
+    const other = `${ROOT}private/other`;
+    await pod.write(other, new Uint8Array(), "text/plain", {});
+    const read = vi.spyOn(pod, "read");
+    const write = vi.spyOn(pod, "write");
+    const second = json(await run("memory_remember", remember));
+    const forUrl = (url: string) => read.mock.calls.filter(([target]) => target === url);
+    expect(forUrl(other)).toHaveLength(0);
+    expect(forUrl(store.url(first.id))).toHaveLength(2);
+    expect(forUrl(store.url(second.id))).toHaveLength(1);
+    expect(write.mock.calls.map(([url]) => url)).toEqual([
+      `${store.container}.write-lock`,
+      memoryAclUrl(ROOT, store.url(second.id)),
+      store.url(second.id),
+    ]);
+  });
+
+  it.each([
+    "refused",
+    "lost",
+  ])("says the memory was saved when lock release was %s", async (failure) => {
+    const pod = podFixture();
+    const store = new NanopubStore(pod);
+    const lock = `${store.container}.write-lock`;
+    const remove = pod.delete;
+    pod.delete = async (url, condition) => {
+      if (url !== lock) return remove(url, condition);
+      if (failure === "lost") await remove(url, condition);
+      throw new Error("private detail");
+    };
+    const run = registry(pod);
+    const result = await run("memory_remember", remember);
+    expect((await store.list()).nanopubs).toHaveLength(1);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("was saved");
+    expect(text(result)).toContain("memory write lock");
+    expect(text(result)).not.toContain("private detail");
+    if (failure === "refused") {
+      const retry = await run("memory_remember", remember);
+      expect(text(retry)).toContain("memory write lock");
+      expect(text(retry)).not.toContain("was saved");
+      expect((await store.list()).nanopubs).toHaveLength(1);
+    }
+  });
+
+  it("does not report a saved memory if both the write and lock release fail", async () => {
+    const pod = podFixture();
+    const write = pod.write;
+    pod.write = (url, ...args) =>
+      url.endsWith(".trig") ? Promise.reject(new Error("HTTP 403")) : write(url, ...args);
+    pod.delete = async () => {
+      throw new Error("private detail");
+    };
+    const result = await registry(pod)("memory_remember", remember);
+    expect(result.isError).toBe(true);
+    expect(text(result)).not.toContain("was saved");
+    expect((await new NanopubStore(pod).list()).nanopubs).toHaveLength(0);
+  });
+
+  it("keeps the saved outcome when the pod stalls during lock release", async () => {
+    const pod = podFixture();
+    const store = new NanopubStore(pod);
+    const remove = pod.delete;
+    let releasing!: () => void;
+    const started = new Promise<void>((resolve) => {
+      releasing = resolve;
+    });
+    pod.delete = (url, condition) => {
+      if (!url.endsWith(".write-lock")) return remove(url, condition);
+      releasing();
+      return new Promise(() => {});
+    };
+    vi.useFakeTimers();
+    try {
+      const result = registry(pod)("memory_remember", remember);
+      await started;
+      await vi.advanceTimersByTimeAsync(POD_READ_TIMEOUT_MS + 1);
+      const reply = await result;
+      expect((await store.list()).nanopubs).toHaveLength(1);
+      expect(reply.isError).toBe(true);
+      expect(text(reply)).toContain("was saved");
+      expect(text(reply)).toContain("memory write lock");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    403, 503,
+  ])("checks for its own lock only on an ambiguous lock PUT (%i)", async (code) => {
+    const pod = podFixture();
+    const store = new NanopubStore(pod);
+    const lock = `${store.container}.write-lock`;
+    const write = pod.write;
+    const remove = vi.spyOn(pod, "delete");
+    pod.write = async (url, ...args) => {
+      if (url !== lock) return write(url, ...args);
+      if (code === 503) await write(url, ...args);
+      throw Object.assign(new Error(`HTTP ${code}`), { status: code });
+    };
+    const result = await registry(pod)("memory_remember", remember);
+    expect(result.isError).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(code === 503 ? 1 : 0);
+    expect((await store.list()).nanopubs).toHaveLength(0);
+    await expect(pod.read(lock)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it.each([
+    "changed",
+    "short",
+    "alias",
+    "unreadable",
+    "weak",
+    "type",
+    "lost",
+    "lost and changed",
+    "busy",
+  ])("never takes over another memory lock or writes a fact after a failed receipt (%s)", async (failure) => {
+    const pod = podFixture();
+    const lock = `${new NanopubStore(pod).container}.write-lock`;
+    const read = pod.read;
+    const write = pod.write;
+    const remove = vi.spyOn(pod, "delete");
+    let facts = 0;
+    let own: string | undefined;
+    pod.write = async (url, body, type, condition) => {
+      if (url.endsWith(".trig")) facts++;
+      if (url !== lock) return write(url, body, type, condition);
+      if (failure === "busy") await write(lock, new Uint8Array(32), type, {});
+      own = (await write(url, body, type, condition)).etag;
+      if (failure.includes("changed")) await write(lock, new Uint8Array(32), type, {});
+      if (failure === "short") await write(lock, new Uint8Array(31), type, {});
+      if (failure.startsWith("lost")) throw new Error("lost reply");
+      return {};
+    };
+    pod.read = async (url, options) => {
+      const result = await read(url, options);
+      if (url === lock) {
+        if (failure === "alias") return { ...result, url: `${ROOT}other` };
+        if (failure === "unreadable") throw new Error("Read failed");
+        if (failure === "weak") return { ...result, etag: 'W/"read"' };
+        if (failure === "type") return { ...result, contentType: "text/plain" };
+      }
+      return result;
+    };
+    const result = await registry(pod)("memory_remember", remember);
+    expect(result.isError).toBe(true);
+    if (["alias", "unreadable", "weak", "lost and changed", "busy"].includes(failure))
+      expect(text(result)).toContain("memory write lock");
+    expect(facts).toBe(0);
+    if (failure === "lost") {
+      expect(remove).toHaveBeenCalledExactlyOnceWith(lock, { ifMatch: own });
+      await expect(read(lock)).rejects.toMatchObject({ status: 404 });
+    } else {
+      expect(remove).not.toHaveBeenCalled();
+      expect((await read(lock)).body).toBeDefined();
+    }
+  });
+
+  it("stops at the overall deadline for a memory write even if individual reads finish", async () => {
+    const pod = podFixture();
+    const head = pod.head;
+    if (!head) throw new Error("Missing HEAD");
+    pod.head = async (url) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      return head(url);
+    };
+    const write = vi.spyOn(pod, "write");
+    vi.useFakeTimers();
+    try {
+      const result = registry(pod)("memory_remember", remember);
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect((await result).isError).toBe(true);
+      const calls = write.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(write.mock.calls).toHaveLength(calls);
+      expect(write.mock.calls.some(([url]) => url.endsWith(".trig"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    undefined,
+    'W/"created"',
+  ])("can remember twice when a PUT returns %s and only GET has a strong validator", async (etag) => {
+    const pod = podFixture();
+    const lock = `${new NanopubStore(pod).container}.write-lock`;
+    const write = pod.write;
+    const markers: Uint8Array[] = [];
+    const read = pod.read;
+    pod.read = async (url, options) => {
+      const value = await read(url, options);
+      return url === lock && etag
+        ? { ...value, contentType: "Application/Octet-Stream; charset=binary" }
+        : value;
+    };
+    pod.write = async (url, body, type, condition) => {
+      if (url === lock) markers.push(body);
+      await write(url, body, type, condition);
+      return { etag };
+    };
+    const run = registry(pod);
+    for (const text of ["first", "second"]) {
+      json(await run("memory_remember", { text }));
+      await expect(pod.read(lock)).rejects.toMatchObject({ status: 404 });
+    }
+    expect(markers[0]).toHaveLength(32);
+    expect(markers[1]).not.toEqual(markers[0]);
+  });
+
+  it("allows a slow pod making progress to finish a memory write", async () => {
+    const pod = podFixture();
+    const head = pod.head;
+    if (!head) throw new Error("Missing HEAD");
+    let calls = 0;
+    pod.head = async (url) => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return head(url);
+    };
+    vi.useFakeTimers();
+    try {
+      const result = registry(pod)("memory_remember", remember);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(json(await result).id).toMatch(/^urn:uuid:/);
+      expect(calls * 500).toBeGreaterThan(POD_READ_TIMEOUT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("can conditionally release an owned lock after the pod deadline", async () => {
+    const pod = podFixture();
+    const lock = `${new NanopubStore(pod).container}.write-lock`;
+    const remove = pod.delete;
+    const sent = vi.fn(async () => new Response(null, { status: 204 }));
+    pod.delete = async (url, condition) => {
+      await podOperationFetch(sent)(url, { method: "DELETE" });
+      await remove(url, condition);
+    };
+    const head = pod.head;
+    if (!head) throw new Error("Missing HEAD");
+    let reportStall!: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      reportStall = resolve;
+    });
+    pod.head = async (url) => {
+      if (url.endsWith(".trig")) {
+        reportStall();
+        await podOperationFetch(async (_input, init) => {
+          return new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+          );
+        })(url, { method: "HEAD" });
+      }
+      return head(url);
+    };
+    vi.useFakeTimers();
+    try {
+      const run = registry(pod);
+      const result = run("memory_remember", remember);
+      await stalled;
+      expect((await pod.read(lock)).etag).toBeDefined();
+      await vi.advanceTimersByTimeAsync(POD_READ_TIMEOUT_MS + 1);
+      expect((await result).isError).toBe(true);
+      expect(sent).toHaveBeenCalledOnce();
+      await expect(pod.read(lock)).rejects.toMatchObject({ status: 404 });
+      pod.head = head;
+      json(await run("memory_remember", remember));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("works through legacy fetch configuration with conditional private writes", async () => {
     const backing = podFixture();
     const requests: { url: string; method: string }[] = [];

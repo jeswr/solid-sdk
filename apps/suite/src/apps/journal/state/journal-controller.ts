@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 import {
@@ -5,8 +6,12 @@ import {
   type JournalEntry,
   JournalPrivacyError,
   type JournalStore,
+  serializeEntry,
 } from "@jeswr/solid-journal";
 import { createUndoWindow } from "@/apps/bookmarks/state/undo-window";
+import { strongVersion } from "@/lib/session/edit-scope";
+import { isWaitingEntry } from "../offline/entry";
+import type { EditableJournal } from "../offline/session";
 
 type Edit = {
   id: number;
@@ -91,7 +96,7 @@ export class JournalController {
     importing: null,
   };
   constructor(
-    private store: JournalStore,
+    private store: JournalStore & Partial<Pick<EditableJournal, "stage">>,
     private onFailure: () => void,
   ) {}
   getSnapshot = () => this.snapshot;
@@ -277,19 +282,38 @@ export class JournalController {
             throw Object.assign(new Error("Resolve the conflicting entry before saving."), {
               code: "precondition-failed",
             });
-          if (current && !current.etag) current = await this.store.read(current.url);
+          if (current && !isWaitingEntry(current) && !strongVersion(current.etag)) {
+            // CSS can omit the PUT validator. A later read may already be
+            // somebody else's edit, even while our next save is queued.
+            const fresh = await this.store.read(current.url);
+            if (
+              (await serializeEntry(current.url, current)) !==
+              (await serializeEntry(current.url, fresh))
+            )
+              throw Object.assign(new Error("This entry changed after it was saved."), {
+                code: "precondition-failed",
+              });
+            current = fresh;
+          }
         }
+        if (current?.etag && !isWaitingEntry(current) && !strongVersion(current.etag))
+          throw new Error("Your pod didn't give a version for this entry. Try again later.");
         if (edit.data) {
           const uploaded: string[] = [];
           edit.photos ??= [];
-          while (edit.photos.length) {
+          // The words and all photos must reach durable storage in one change.
+          const waiting = await this.store.stage?.(edit.data, current, edit.photos);
+          // A second edit can start before the first one has allocated its photo names.
+          if (waiting?.images && edit.photos.length)
+            uploaded.push(...waiting.images.slice(-edit.photos.length));
+          while (!waiting && edit.photos.length) {
             const photo = edit.photos[0] as Blob;
             const image = await this.store.attach(photo);
             uploaded.push(image);
             edit.data = { ...edit.data, images: [...(edit.data.images ?? []), image] };
             edit.photos = edit.photos.slice(1);
           }
-          const result = await this.store.save(edit.data, current);
+          const result = waiting ?? (await this.store.save(edit.data, current));
           if (current?.etag) {
             const chain = this.confirmed.get(edit.key) ?? new Map<string, JournalEntry>();
             chain.set(current.etag, result);

@@ -15,7 +15,7 @@ import { AclResource } from "@solid/object";
 import { DataFactory, Store, Writer } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { keepStorageListed } from "@/lib/shared/profile-storage";
-import { strongETag } from "@/lib/strong-etag";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { httpUrl, parseResource, readResource, serializeTurtle } from "../model/rdf";
 import { changeAcp, isAcr } from "./acp-rules";
 import { isGroupsFolderGrant } from "./groups-folder";
@@ -911,7 +911,7 @@ export async function copyUndo(
   );
   const intended = await parseResource(body, "text/turtle", source);
   if (
-    !strongETag(saved.etag) ||
+    !isStrongEtag(saved.etag) ||
     accessSystem(saved.dataset, source, saved.headers) !== "wac" ||
     !isomorphic([...intended], [...saved.dataset])
   )
@@ -985,7 +985,7 @@ export async function applyRevoke(
         const current = await readResource(http, url);
         const system = accessSystem(current.dataset, url, current.headers);
         if (system !== (isAcr(url) ? "acp" : "wac")) throw new UnsupportedAccessError();
-        if (!strongETag(current.etag)) throw new AclConflictError();
+        if (!isStrongEtag(current.etag)) throw new AclConflictError();
         const inverse = plan.restore?.find((r) => r.source === url);
         if (inverse?.copy) {
           const { resource, etag, body } = inverse.copy;

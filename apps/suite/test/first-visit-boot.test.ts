@@ -60,6 +60,7 @@ it("keeps public links, callbacks, fragment links and unknown paths out of the s
     "/forms/f?form=demo",
     "/forms/f/",
     "/events/view",
+    "/media/shared?list=aHR0cHM6Ly9wb2QuZXhhbXBsZS8",
     "/recipes/view/",
     "/share",
     "/unlisted",

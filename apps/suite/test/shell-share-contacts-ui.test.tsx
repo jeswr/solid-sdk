@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -267,6 +268,37 @@ it("tells someone whose access was saved although the answer was lost", async ()
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: /Remove Bo Lind/ })).toBeNull(),
   );
+});
+
+it.each([
+  "role",
+  "expiry",
+  "inherited",
+  "pending",
+])("doesn't send an invitation on a different or unconfirmed grant after a lost answer (%s)", async (difference) => {
+  const dialog = shareWithBo();
+  await dialog.pick();
+  fireEvent.change(note(), { target: { value: "For Sunday" } });
+  const load = vi.spyOn(dialog.adapter, "load").mockResolvedValue({
+    canManage: true,
+    general: { mode: "restricted" },
+    people: [
+      { webId: ME, role: "owner" },
+      {
+        webId: BO,
+        role: difference === "role" ? "editor" : "viewer",
+        ...(difference === "expiry" ? { expires: new Date(0) } : {}),
+        ...(difference === "inherited" ? { inherited: { from: url, fromName: "Parent" } } : {}),
+      },
+    ],
+    pendingAccess: difference === "pending",
+  });
+  vi.spyOn(dialog.adapter, "setPerson").mockRejectedValueOnce(new Error("Connection lost"));
+  dialog.add();
+  await screen.findByRole("alert");
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(tellShared).not.toHaveBeenCalled();
+  expect(note().value).toBe("For Sunday");
 });
 
 it("tells nobody whose access wasn't saved", async () => {

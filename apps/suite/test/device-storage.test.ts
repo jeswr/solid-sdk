@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // @vitest-environment jsdom
+
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -29,6 +31,7 @@ import {
   onDiscardUnsaved,
   purgeDeviceKeys,
 } from "../src/lib/session/device-storage";
+import { editNamespace } from "../src/lib/session/edit-scope";
 import { closeOpenCopies, registerOpenCopy, signedOutHere } from "../src/lib/session/open-copies";
 import { ACCOUNTS_KEY, serializeAccounts } from "../src/shell/lib/accounts-store";
 import { clearSavedCopies } from "../src/shell/lib/settings-offline";
@@ -199,9 +202,12 @@ describe("purging and counting", () => {
     const link = ({ webId, storageUrl }: typeof alice) =>
       `suite.bookmarks.unsent.v1:${webId}\u0000${storageUrl}`;
     sessionStorage.setItem(link(alice), "[]");
+    const draft = ({ webId, storageUrl }: typeof alice) =>
+      `suite.bookmarks.quick.v1:${webId}\u0000${storageUrl}`;
+    for (const account of [alice, bob]) sessionStorage.setItem(draft(account), "[]");
     purgeDeviceKeys(alice);
     expect(Object.keys(localStorage).sort()).toEqual([...elsewhere].sort());
-    expect(Object.keys(sessionStorage)).toEqual([typing(bob)]);
+    expect(Object.keys(sessionStorage)).toEqual([typing(bob), draft(bob)]);
   });
 
   it("removes the event an account was writing", () => {
@@ -483,6 +489,188 @@ describe("database copies", () => {
     [IDBValidKey, unknown][]
   >;
 
+  it("limits the number of documents read at once when clearing saved copies", async () => {
+    for (let i = 0; i < 64; i++) await add(docs(alice.webId, `many-${i}`), empty);
+    const open = factory.open.bind(factory);
+    let active = 0;
+    let high = 0;
+    vi.spyOn(factory, "open").mockImplementation((name, version) => {
+      const request = open(name, version);
+      high = Math.max(high, ++active);
+      const done = () => {
+        active--;
+      };
+      request.addEventListener("success", done);
+      request.addEventListener("error", done);
+      return request;
+    });
+    const result = await settleCopies([alice], { remove: true, factory });
+    expect(result.failed).toBeUndefined();
+    expect(await left()).toEqual([]);
+    expect(high).toBeGreaterThan(0);
+    expect(high).toBeLessThanOrEqual(8);
+    expect(active).toBe(0);
+  });
+
+  it("keeps same-id drafts separate when counting and discarding only one pod's edits", async () => {
+    const draft = (pod: string) =>
+      `suite.docs.draft:${JSON.stringify([alice.webId, "one", editNamespace(pod)])}`;
+    const first = draft(alice.storageUrl);
+    const second = draft("https://elsewhere.example/");
+    await add(first, pending);
+    await add(second, pending);
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ documents: 1 });
+    expect(await settleCopies(undefined, { remove: false, factory })).toMatchObject({
+      documents: 2,
+    });
+    expect(await discardCopies([alice], factory)).toBe(true);
+    expect(await left()).toEqual([second]);
+  });
+
+  it.each([
+    "draftStorage",
+    "creating",
+    "promoted",
+  ])("counts and discards an older draft only for its %s pod", async (key) => {
+    const name = `suite.docs.draft:${JSON.stringify([alice.webId, "older"])}`;
+    const url = `${alice.storageUrl}docs/one.ttl`;
+    const value =
+      key === "draftStorage"
+        ? editNamespace(alice.storageUrl)
+        : key === "creating"
+          ? JSON.stringify({ url })
+          : url;
+    await add(name, {
+      updates: [],
+      custom: [
+        ["pending", 1],
+        [key, value],
+      ],
+    });
+    const second = { ...alice, storageUrl: `${alice.storageUrl}other/` };
+    expect
+      .soft(await settleCopies([second], { remove: true, factory }))
+      .toMatchObject({ documents: 0 });
+    expect
+      .soft(await settleCopies([], { pods: [alice], remove: false, factory }))
+      .toMatchObject({ documents: 1 });
+    expect(await discardCopies([second], factory)).toBe(true);
+    expect(await left()).toEqual([name]);
+    expect(await discardCopies([], factory, () => true, [alice])).toBe(true);
+    expect(await left()).toEqual([]);
+  });
+
+  it("keeps a draft with conflicting pod assignments and reports incomplete cleanup", async () => {
+    const name = `suite.docs.draft:${JSON.stringify([alice.webId, "mixed"])}`;
+    await add(name, {
+      custom: [
+        ["pending", 1],
+        ["draftStorage", editNamespace(alice.storageUrl)],
+        ["creating", JSON.stringify({ url: `${alice.storageUrl}second/docs/a.ttl` })],
+      ],
+    });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ failed: true });
+    expect(await discardCopies([alice], factory)).toBe(false);
+    expect(await left()).toEqual([name]);
+  });
+
+  it("checks the destination again after waiting for another tab to claim a draft", async () => {
+    const name = `suite.docs.draft:${JSON.stringify([alice.webId, "claimed"])}`;
+    await add(name, pending);
+    const request = async (key: string, work: () => Promise<boolean>) => {
+      expect(key).toBe(name);
+      const db = await create(name);
+      const tx = db.transaction("custom", "readwrite");
+      tx.objectStore("custom").put(editNamespace(`${alice.storageUrl}other/`), "draftStorage");
+      db.close();
+      return work();
+    };
+    vi.stubGlobal("navigator", { locks: { request } });
+    try {
+      expect(await discardCopies([alice], factory)).toBe(true);
+      expect(await left()).toEqual([name]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("signs out only the chosen Photos pod, including uploads left on this device", async () => {
+    const other = { ...alice, storageUrl: `${alice.storageUrl}other/` };
+    const library = (root: string) => `suite.photos.library:${JSON.stringify([alice.webId, root])}`;
+    const uploads = (root: string) => `suite.photos.uploads:${JSON.stringify([alice.webId, root])}`;
+    for (const { storageUrl } of [alice, other]) {
+      await add(library(storageUrl));
+      await add(uploads(storageUrl), { files: [["photo", "file"]] });
+    }
+    expect
+      .soft(await settleCopies([], { remove: true, pods: [alice], factory }))
+      .toMatchObject({ photos: 1 });
+    expect
+      .soft(await left())
+      .toEqual(
+        [library(other.storageUrl), uploads(alice.storageUrl), uploads(other.storageUrl)].sort(),
+      );
+    expect(await discardCopies([alice], factory)).toBe(true);
+    expect(await left()).toEqual([library(other.storageUrl), uploads(other.storageUrl)].sort());
+  });
+
+  it("keeps edits through sign-out and discards only the selected person's pod", async () => {
+    const queue = (webId: string, pod: string) =>
+      `solid-offline-outbox:${editNamespace(pod)}:${encodeURIComponent(webId)}`;
+    const current = queue(alice.webId, alice.storageUrl);
+    const otherPod = queue(alice.webId, "https://elsewhere.example/");
+    const otherPerson = queue(bob.webId, alice.storageUrl);
+    const chat = `solid-offline-outbox:chat-x:${encodeURIComponent(alice.webId)}`;
+    for (const name of [current, otherPod, otherPerson, chat])
+      await add(name, { items: [[1, "local"]] });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ queued: 1 });
+    expect(await settleCopies(undefined, { remove: false, factory })).toMatchObject({ queued: 3 });
+    expect(await left()).toContain(current);
+    expect(await discardCopies([alice], factory)).toBe(true);
+    expect(await left()).toEqual([otherPod, otherPerson, chat].sort());
+  });
+
+  it("checks the account again inside both queue locks before discarding", async () => {
+    const name = `solid-offline-outbox:${editNamespace(alice.storageUrl)}:${encodeURIComponent(alice.webId)}`;
+    await add(name, { items: [[1, "local"]] });
+    const entered: string[] = [];
+    let leftDevice = true;
+    const request = async (key: string, work: () => Promise<boolean>) => {
+      entered.push(key);
+      if (entered.length === 2) leftDevice = false;
+      return work();
+    };
+    vi.stubGlobal("navigator", { locks: { request } });
+    try {
+      expect(await discardCopies([alice], factory, () => leftDevice)).toBe(false);
+      expect(entered[0]).toBe(name);
+      expect(entered).toHaveLength(2);
+      expect(await left()).toEqual([name]);
+      expect(await discardCopies([alice], factory)).toBe(true);
+      expect(await left()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps an unreadable edit queue and reports failure if explicit deletion fails", async () => {
+    const name = `solid-offline-outbox:${editNamespace(alice.storageUrl)}:${encodeURIComponent(alice.webId)}`;
+    await add(name, { items: [[1, "local"]] });
+    const read = vi.spyOn(factory, "open").mockImplementationOnce(() => {
+      throw new Error("Blocked");
+    });
+    expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({ queued: 1 });
+    read.mockRestore();
+    const remove = vi.spyOn(factory, "deleteDatabase").mockImplementationOnce(() => {
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => request.onerror?.(new Event("error")));
+      return request;
+    });
+    expect(await discardCopies([alice], factory)).toBe(false);
+    remove.mockRestore();
+    expect(await left()).toEqual([name]);
+  });
+
   it("deletes copies with nothing unsaved and counts a document with edits once", async () => {
     const document = "https://alice.example/docs/b";
     const kept = [
@@ -524,6 +712,81 @@ describe("database copies", () => {
       queued: 2,
     });
     expect(await left()).toHaveLength(2);
+  });
+
+  it.each([
+    "document",
+    "upload",
+  ])("keeps a %s saved by another tab after counting", async (kind) => {
+    const upload = kind === "upload";
+    const name = upload
+      ? `suite.photos.uploads:${JSON.stringify([alice.webId, alice.storageUrl])}`
+      : docs(alice.webId, "late");
+    const held = await create(name, upload ? { files: [] } : empty);
+    held.onversionchange = () => held.close();
+    await settleCopies([alice], {
+      remove: true,
+      factory,
+      counted() {
+        const store = upload ? "files" : "custom";
+        held
+          .transaction(store, "readwrite")
+          .objectStore(store)
+          .put(1, upload ? "photo" : "pending");
+      },
+    });
+    held.close();
+    expect(await left()).toEqual([name]);
+    expect(await settleCopies([alice], { remove: false, factory })).toMatchObject(
+      upload ? { photos: 1 } : { documents: 1 },
+    );
+  });
+
+  it("does not leave a destructive request behind when a draft stays open", async () => {
+    const name = docs(alice.webId, "held");
+    const held = await create(name, empty);
+    try {
+      expect(await settleCopies([alice], { remove: true, factory })).toMatchObject({
+        failed: true,
+      });
+      held.transaction("custom", "readwrite").objectStore("custom").put(1, "pending");
+    } finally {
+      held.close();
+    }
+    // An open request queues behind any outstanding deletion.
+    const reopened = await create(name);
+    reopened.close();
+    expect(await settleCopies([alice], { remove: false, factory })).toMatchObject({ documents: 1 });
+  });
+
+  it("leaves a saved mirror if another pod claimed it while signing out", async () => {
+    const name = `suite.docs.draft:${JSON.stringify([alice.webId, "moved"])}`;
+    const held = await create(name, empty);
+    held.onversionchange = () => held.close();
+    await settleCopies([alice], {
+      remove: true,
+      factory,
+      counted() {
+        held
+          .transaction("custom", "readwrite")
+          .objectStore("custom")
+          .put(editNamespace("https://elsewhere.example/"), "draftStorage");
+      },
+    });
+    held.close();
+    expect(await left()).toEqual([name]);
+  });
+
+  it("cannot discard a draft once the returning account has taken it up again", async () => {
+    const name = docs(alice.webId, "back");
+    const held = await create(name, pending);
+    let away = true;
+    held.onversionchange = () => {
+      away = false;
+      held.close();
+    };
+    expect(await discardCopies([alice], factory, () => away)).toBe(false);
+    expect(await left()).toEqual([name]);
   });
 
   it("reports a browser that cannot list databases, and a copy that stays open", async () => {

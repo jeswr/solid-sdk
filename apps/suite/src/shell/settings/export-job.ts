@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 
 import {
@@ -165,7 +166,7 @@ export function createTakeoutJob(
         publish({
           phase: "error",
           error:
-            "This browser holds downloads in memory and the estimate exceeds the 1 GiB limit. Choose folders or apps for a smaller export.",
+            "The estimated download is too large to hold in memory. The limit is 1 GiB. Choose folders or apps for a smaller export.",
         });
         return;
       }
@@ -253,7 +254,7 @@ export function createTakeoutJob(
             ...(pickerCancelled ? { plan } : {}),
             error:
               error instanceof RangeError && error.message === "memory-limit"
-                ? "The export reached this browser's 1 GiB memory limit. Choose folders or apps for a smaller export."
+                ? "The export reached the 1 GiB memory limit. Choose folders or apps for a smaller export."
                 : pickerCancelled
                   ? "No file was selected. Start export to try again."
                   : "Export failed. Try again.",

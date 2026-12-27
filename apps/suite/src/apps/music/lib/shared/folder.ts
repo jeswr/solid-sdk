@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Requests to one shared folder of the owner's. */
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { listContainer } from "../../../drive/lib/model/drive";
-import { loadMusic, MusicWriteError, saveMusic } from "../model";
+import { deletionConfirmed } from "../data/library";
+import { loadMusic, MusicWriteError, putConfirmed, saveMusic } from "../model";
 import { LIST_FILE, sharedFile } from "./address";
 import { fingerprintOf, readList, type SharedList, writeList } from "./list";
 
@@ -103,12 +105,13 @@ export function openFolder(fetch: typeof globalThis.fetch, url: string) {
         body,
         ...(signal ? { signal } : {}),
       });
-      if (!response.ok) throw new MusicWriteError(response.status, response.headers.get("etag"));
+      if (!putConfirmed(response.status))
+        throw new MusicWriteError(response.status, response.headers.get("etag"));
     },
     /** Resolves once the server says that it is gone. */
     async remove(target: string): Promise<void> {
       const response = await scoped(target, { method: "DELETE" });
-      if (!response.ok && !goneStatus(response.status))
+      if (!deletionConfirmed(response.status) && !goneStatus(response.status))
         throw new MusicWriteError(response.status, response.headers.get("etag"));
     },
   };

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { beforeEach, expect, it, vi } from "vitest";
@@ -100,7 +101,7 @@ async function setup(
   const listed = () =>
     [...view.host.querySelectorAll(".hlt-entry strong")].map((item) => item.textContent);
   await eventually(() => expect(listed()).not.toEqual([]));
-  return { stored, listed, store, host: view.host };
+  return { stored, listed, store, pod, host: view.host };
 }
 async function eventually(assert: () => unknown) {
   await vi.waitFor(
@@ -174,8 +175,12 @@ it("corrects a reading in the form it was added with, and shows it once througho
   await submit();
   await eventually(() => expect(held).toBe(true));
   expect(listed()).toEqual(["71.5 kg"]);
+  const locked = ["#hlt-value", "#hlt-note", "#hlt-unit"].every((selector) =>
+    document.querySelector(selector)?.closest("[inert], :disabled"),
+  );
   await act(async () => release.resolve());
   await eventually(() => expect(dialog()).toBeNull());
+  expect(locked).toBe(true);
   await eventually(async () =>
     expect(await stored("weight")).toEqual([{ ...before, value: 71.5 }]),
   );
@@ -440,6 +445,31 @@ it("asks before Escape or Cancel throws away a half-filled measurement", async (
   await eventually(() => expect(dialog()).toBeNull());
   expect(asked()).toBeNull();
   expect(leavingNeedsWarning()).toBe(false);
+});
+
+it("keeps typed values and the other device's edit when a new measurement's reply was lost", async () => {
+  let lose = true;
+  const { stored, store, pod } = await setup("weight", [{}], async (init, url) => {
+    if (lose && init?.method === "PUT" && url.includes("/observations/") && url.endsWith(".ttl")) {
+      lose = false;
+      await pod.fetch(url, init);
+      throw new TypeError("Lost reply");
+    }
+    return undefined;
+  });
+  await addWeight();
+  await fill("#hlt-value", "75");
+  await fill("#hlt-note", "After lunch");
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("Couldn't save"));
+  const added = (await stored("weight")).find(({ value }) => value === 75) as Measurement;
+  expect(added.note).toBe("After lunch");
+  await writeSamples(store, [{ ...added, value: 70 }], OWNER, () => {});
+  await submit();
+  await eventually(() => expect(dialog()?.textContent).toContain("changed on your pod"));
+  expect(value("#hlt-note")).toBe("After lunch");
+  expect(value("#hlt-value")).toBe("75");
+  expect((await stored("weight")).map(({ value }) => value).sort()).toEqual([70, 73.2]);
 });
 
 it("reads a comma as the decimal point, and grouped digits in steps", async () => {

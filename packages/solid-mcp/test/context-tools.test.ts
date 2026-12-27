@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
 import { ownerOnlyWacAcl } from "@jeswr/pkg-memory";
@@ -942,6 +943,82 @@ describe("context write-authority verification", () => {
 });
 
 describe("owner-only shared-context setup", () => {
+  it("does not send private text when effective permissions contradict the installed ACL", async () => {
+    const pod = await contextFixture(false);
+    await pod.delete(CONTEXT);
+    const head = pod.head as NonNullable<PodPort["head"]>;
+    pod.head = async (url) => ({
+      ...(await head(url)),
+      ...(url === CONTEXT ? { wacAllow: 'user="write", public="read"' } : {}),
+    });
+    const write = vi.spyOn(pod, "write");
+    expect(await setupSharedContext(pod, { webId: OWNER, initialText: MARKDOWN })).toEqual({
+      status: "error",
+      reason: "setup_failed",
+    });
+    expect(write.mock.calls.some(([url]) => url === CONTEXT)).toBe(false);
+  });
+
+  it.each([
+    "shared",
+    "header",
+    "no receipt",
+    "other edit",
+    "queued",
+    "denied",
+    "lost reply",
+  ])("checks private reads on a newly created WAC document and confirms any cleanup (%s)", async (kind) => {
+    const pod = await contextFixture(false);
+    await pod.delete(CONTEXT);
+    const original = pod.write;
+    const acl = `${CONTEXT}.acl`;
+    let etag: string | undefined;
+    pod.write = async (url, bytes, type, cond) => {
+      const result = await original(url, bytes, type, cond);
+      if (url !== CONTEXT) return result;
+      etag = result.etag;
+      if (kind === "header") {
+        const read = pod.read;
+        pod.read = async (target, options) => ({
+          ...(await read(target, options)),
+          ...(target === CONTEXT ? { wacAllow: 'public="read"' } : {}),
+        });
+      } else {
+        const exposed = ownerOnlyWacAcl(CONTEXT, OWNER, acl);
+        const rule = "urn:example:reader";
+        link(exposed, rule, RDF_TYPE, `${ACL}Authorization`);
+        link(exposed, rule, `${ACL}accessTo`, CONTEXT);
+        link(exposed, rule, `${ACL}agentClass`, "http://xmlns.com/foaf/0.1/Agent");
+        link(exposed, rule, `${ACL}mode`, `${ACL}Read`);
+        await original(acl, encode(serializeBoundedTurtle(exposed)), "text/turtle", {});
+      }
+      if (kind === "no receipt") return {};
+      if (kind === "lost reply") throw new Error("private backend detail");
+      if (kind === "other edit") await original(url, encode("other"), type, {});
+      return result;
+    };
+    const remove = vi.spyOn(pod, "delete");
+    if (kind === "denied") remove.mockRejectedValue({ status: 403 });
+    if (kind === "queued") remove.mockResolvedValue(undefined);
+    const result = await setupSharedContext(pod, { webId: OWNER, initialText: MARKDOWN });
+    const removed = kind === "shared" || kind === "header";
+    expect(result).toMatchObject({
+      status: "error",
+      reason: "setup_failed",
+      setup: expect.stringMatching(
+        removed ? /others may have read.*removed/i : /others may have read.*check/i,
+      ),
+    });
+    if (kind === "no receipt" || kind === "lost reply") expect(remove).not.toHaveBeenCalled();
+    else expect(remove).toHaveBeenCalledExactlyOnceWith(CONTEXT, { ifMatch: etag });
+    if (removed) await expect(pod.read(CONTEXT)).rejects.toMatchObject({ status: 404 });
+    else
+      expect(new TextDecoder().decode((await pod.read(CONTEXT)).body)).toBe(
+        kind === "other edit" ? "other" : MARKDOWN,
+      );
+    await expect(pod.read(INDEX)).rejects.toMatchObject({ status: 404 });
+  });
+
   it.each([
     ['user="write",user="CONTROL",extension="value"', "already_exists"],
     ['user="write control",broken', "error"],

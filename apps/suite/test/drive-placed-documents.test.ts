@@ -60,6 +60,7 @@ import { DEMO_ROOT, DEMO_WEBID } from "@/lib/demo-pod/seed";
 import { buildDemoStory } from "@/lib/demo-pod/story";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
+import { closePlacement, currentPlacement } from "../src/apps/drive/state/placement-offers";
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -352,40 +353,18 @@ describe("what Drive's menu does to a document", () => {
     expect(appOfDocument(await createDocument(session, "slides"), DEMO_ROOT)).toBe("slides");
   });
 
-  it("says that the two people with folder access still need the document shared separately", async () => {
+  it("offers the two people with folder access the new document, once, sharing nothing itself", async () => {
     const { session } = await story();
-    toast.mockClear();
     const folder = at("drive/Harbour%20Map/");
-    await placeNewDocument(session, encodeRef(folder), BRIEF);
-    await vi.waitFor(() =>
-      expect(toast).toHaveBeenCalledWith(
-        "2 other people can open Harbour Map",
-        expect.objectContaining({
-          description: expect.stringMatching(/doesn't share the document.*Share/),
-        }),
-      ),
-    );
-    // Reopening or retrying the same link does not prompt twice.
-    toast.mockClear();
-    await placeNewDocument(session, encodeRef(folder), BRIEF);
-    expect(toast).not.toHaveBeenCalled();
-  });
-
-  it("offers to open Share on the new document without changing its access", async () => {
-    const { session } = await story();
-    const review = vi.fn();
-    toast.mockClear();
-    await placeNewDocument(session, encodeRef(at("drive/Harbour%20Map/")), BRIEF, review);
-    await vi.waitFor(() =>
-      expect(toast).toHaveBeenCalledWith(
-        "2 other people can open Harbour Map",
-        expect.objectContaining({
-          description: expect.stringContaining("doesn't share the document"),
-          action: { label: "Share…", onClick: review },
-        }),
-      ),
-    );
-    expect(review).not.toHaveBeenCalled();
+    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    const offer = currentPlacement(session);
+    expect(offer).toMatchObject({ folder, documents: [{ url: BRIEF, name: "Harbour map brief" }] });
+    expect(offer?.audience?.people).toHaveLength(2);
+    expect(offer?.retry).toBeUndefined();
+    if (offer) closePlacement(offer);
+    // Reopening or retrying the same link does not ask twice.
+    await placeNewDocument(session, encodeRef(folder), BRIEF, "Harbour map brief");
+    expect(currentPlacement(session)).toBeUndefined();
   });
 
   it("puts a new document into the folder it was started in, and into no other place", async () => {

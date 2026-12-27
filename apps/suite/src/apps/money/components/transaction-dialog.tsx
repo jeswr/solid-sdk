@@ -84,10 +84,7 @@ const entrySchema = (
           path: ["description"],
           message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
         });
-    })
-    .transform((input) =>
-      input.kind === "out" && !input.description ? { ...input, description: "Expense" } : input,
-    );
+    });
 type Entry = z.infer<ReturnType<typeof entrySchema>>;
 
 /** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
@@ -133,6 +130,7 @@ export function TransactionDialog({
   const chosenCategory = useRef(false);
   const drafts = useCategoryDrafts();
   const another = useRef(false);
+  const [pickedAccount, setPickedAccount] = useState(false);
   const asOpened = useRef<Entry | null>(null);
   const [split, setSplit] = useState<SplitLine[]>();
   const splitAsOpened = useRef<SplitLine[] | undefined>(undefined);
@@ -174,6 +172,7 @@ export function TransactionDialog({
     ++generation.current;
     if (open) {
       operation.current = null;
+      setPickedAccount(false);
       chosenCategory.current = Boolean(transaction?.category);
       another.current = false;
       const start: Entry = {
@@ -211,8 +210,10 @@ export function TransactionDialog({
             row.currency === transaction.currency &&
             (isOpen(row) || row.id === transaction.account),
         );
-  /** The chosen account was closed elsewhere meanwhile, so the one that is left is on offer. */
-  const stranded = !transaction && accounts.length === 1 && from?.closed;
+  // A refresh can leave a single alternative. Never silently assign it, and keep the
+  // picker mounted after a choice so keyboard focus has somewhere to return to.
+  const stranded = !transaction && (!from || !isOpen(from));
+  const showAccount = accounts.length > 1 || (accounts.length === 1 && (stranded || pickedAccount));
   const describe = (name: string) => {
     setValue("description", name, { shouldValidate: Boolean(errors.description) });
     // A name used before brings its category, until the person picks one.
@@ -540,12 +541,17 @@ export function TransactionDialog({
           </>
         )}
         <div className="mon-two-fields">
-          {kind !== "transfer" && (accounts.length > 1 || stranded) && (
+          {kind !== "transfer" && showAccount && (
             <MoneySelect
               label="Account"
               disabled={drafts.editing || isSubmitting}
-              value={watch("account") ?? ""}
-              onChange={(value) => setValue("account", value)}
+              placeholder="Choose an account"
+              value={stranded ? "" : (watch("account") ?? "")}
+              invalid={Boolean(errors.account)}
+              onChange={(value) => {
+                setPickedAccount(true);
+                setValue("account", value, { shouldValidate: Boolean(errors.account) });
+              }}
               options={accounts.map((row) => ({ value: row.id, label: row.label }))}
             />
           )}
@@ -576,7 +582,13 @@ export function TransactionDialog({
               another.current = false;
             }}
           >
-            {transaction ? "Save changes" : kind === "transfer" ? "Move money" : "Add transaction"}
+            {isSubmitting
+              ? "Saving…"
+              : transaction
+                ? "Save changes"
+                : kind === "transfer"
+                  ? "Move money"
+                  : "Add transaction"}
           </Button>
           {!transaction && kind !== "transfer" && (
             <Button

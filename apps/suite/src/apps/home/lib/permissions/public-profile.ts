@@ -11,7 +11,7 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { AclResource } from "@solid/object";
 import { DataFactory, Store } from "n3";
-import { strongETag } from "@/lib/strong-etag";
+import { isStrongEtag } from "@/lib/strong-etag";
 import { viewedTransport } from "../../../../lib/wac-view";
 import { readResource, serializeTurtle } from "../model/rdf";
 import { editableAcp } from "./acp-rules";
@@ -216,7 +216,7 @@ async function documentOf(http: typeof globalThis.fetch, place: string) {
   if (!head.ok || !url) throw new Error("The access rules couldn't be found");
   try {
     const { dataset, etag, headers } = await readResource(http, url);
-    if (!strongETag(etag)) throw new Error("The access rules have no version");
+    if (!isStrongEtag(etag)) throw new Error("The access rules have no version");
     return { url, dataset, etag, system: accessSystem(dataset, url, headers) };
   } catch (error) {
     if (error instanceof RdfFetchError && error.status === 404) return { url };

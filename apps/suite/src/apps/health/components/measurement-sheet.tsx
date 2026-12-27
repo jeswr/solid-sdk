@@ -30,7 +30,7 @@ import {
   startsAsleep,
   valueIn,
 } from "../lib/data/metrics";
-import { changesTo } from "../lib/data/readings";
+import { changesTo, ReadingChangedError, type ReadingCopies } from "../lib/data/readings";
 import { isToCome, shift } from "../lib/diary-time";
 import { splitOf as sizeSplit, type Units, unitOf, units } from "../lib/display-units";
 import { measuredNumber, readingText, wholeNumber } from "../lib/format";
@@ -361,7 +361,7 @@ export function MeasurementSheet({
   // The amount that Health last filled in, which is converted when another unit is picked.
   const filled = useRef<Amount>(undefined);
   // What an unfinished move to another month saved there, so a retry leaves nothing twice.
-  const copies = useRef(new Set<string>());
+  const copies = useRef<ReadingCopies>(new Map());
   const parts = editing?.length ?? 2;
   const kept = editing?.[0]?.at.getTime();
   const resolver = useMemo(() => zodResolver(schema(parts, kept)), [parts, kept]);
@@ -371,6 +371,7 @@ export function MeasurementSheet({
   });
   const selected = form.watch("metric");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   // Switching metrics resets the number fields but keeps the time and note.
   const [openedAt, setOpenedAt] = useState<string>();
   const fields = form.watch();
@@ -415,9 +416,10 @@ export function MeasurementSheet({
   );
   useEffect(() => {
     generation.current++;
+    setSaving(false);
     if (metric) {
       operationId.current = crypto.randomUUID();
-      copies.current = new Set();
+      copies.current = new Map();
       shownIn.current = units();
       filled.current = editing?.[0];
       const defaults = initial(metric, editing, shownIn.current);
@@ -463,7 +465,7 @@ export function MeasurementSheet({
     <Sheet
       open={metric !== null}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !saving) close();
       }}
     >
       <SheetContent
@@ -473,7 +475,7 @@ export function MeasurementSheet({
           trigger.current = openedBy();
           // The phone keyboard can open on the number straight away, including
           // when the sheet first mounts before useSheetSide's effect.
-          if (!chosen && !phoneSheet().matches) return;
+          if (!chosen && !phoneSheet().matches && !matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
           document.getElementById("hlt-value")?.focus();
         }}
@@ -495,6 +497,7 @@ export function MeasurementSheet({
           className="hlt-form"
           onSubmit={form.handleSubmit(async (values) => {
             const request = generation.current;
+            setSaving(true);
             setError("");
             try {
               if (!asking) {
@@ -541,16 +544,20 @@ export function MeasurementSheet({
                 return;
               }
               setError(
-                copies.current.size
-                  ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
-                  : editing
-                    ? "Couldn't save this change. If the reading changed elsewhere, close this form and open it again. Otherwise check your connection and try again."
-                    : "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
+                reason instanceof ReadingChangedError
+                  ? "This reading changed elsewhere. Check the saved readings before making more changes."
+                  : copies.current.size
+                    ? "The change wasn't finished, so this reading may be listed twice. Save again to finish it."
+                    : editing
+                      ? "Couldn't save this change. If the reading changed elsewhere, close this form and open it again. Otherwise check your connection and try again."
+                      : "Couldn't save this measurement. Check your connection and try again. Your storage must allow private Health records.",
               );
+            } finally {
+              if (request === generation.current) setSaving(false);
             }
           })}
         >
-          <fieldset className="hlt-form-fields" disabled={form.formState.isSubmitting}>
+          <fieldset className="hlt-form-fields" disabled={saving}>
             {!editing && (
               <>
                 <label htmlFor="hlt-metric">Metric</label>
@@ -695,10 +702,10 @@ export function MeasurementSheet({
             </p>
           )}
           <div className="hlt-form-actions">
-            <Button type="button" variant="outline" onClick={close}>
+            <Button type="button" variant="outline" disabled={saving} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button type="submit" disabled={form.formState.isSubmitting} aria-live="polite">
               {form.formState.isSubmitting
                 ? "Saving…"
                 : asking

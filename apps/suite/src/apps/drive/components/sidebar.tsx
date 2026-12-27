@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
+  formatBytes,
   PodMeter,
   toast,
 } from "@jeswr/suite-ui";
@@ -38,8 +39,8 @@ import { ExtensionSessionError } from "../../../lib/session/extension-pod-sessio
 import { usePodSessionState } from "../../../lib/session/pod-session";
 import { type DriveItem, nameOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
-import { formatFileSize } from "../lib/files";
 import { hrefFor } from "../lib/files/urls";
+import { startInFolder } from "../state/document-destination";
 import { DRIVE_ITEMS_TYPE, takeDragItems } from "../state/drag-items";
 import { useDrive } from "../state/drive-context";
 import { changeSaved, resolveShortcut, useSavedItems } from "../state/saved-items";
@@ -69,6 +70,31 @@ const NEW_DOCUMENTS = [
   { app: "sheets", label: "Spreadsheet" },
   { app: "slides", label: "Presentation" },
 ] as const;
+
+/** Mounted afresh each time the menu opens. Reloading Docs keeps the chosen draft. */
+function NewDocument({ folder }: { folder: string | undefined }) {
+  const { session } = useDrive();
+  const [id] = useState(() => crypto.randomUUID());
+  const start = (sameTab: boolean) => {
+    if (folder && !startInFolder(session, id, folder, sameTab))
+      toast.error(
+        "Couldn't remember this folder. After saving in Docs, add the document from Drive.",
+      );
+  };
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        href={folder ? `/docs/new?draft=${id}` : "/docs/new"}
+        onClick={(event) => start(!event.metaKey && !event.ctrlKey && !event.shiftKey)}
+        onAuxClick={(event) => {
+          if (event.button === 1) start(false);
+        }}
+      >
+        <SmallAppIcon app="docs" size={20} /> Document
+      </Link>
+    </DropdownMenuItem>
+  );
+}
 
 export function NewMenu({
   fab = false,
@@ -117,15 +143,7 @@ export function NewMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Docs saves a document once something is written, and puts it in this folder then. */}
-        <DropdownMenuItem asChild>
-          <Link
-            href={
-              ui.currentFolder ? `/docs/new?folder=${encodeRef(ui.currentFolder)}` : "/docs/new"
-            }
-          >
-            <SmallAppIcon app="docs" size={20} /> Document
-          </Link>
-        </DropdownMenuItem>
+        <NewDocument folder={ui.currentFolder} />
         {NEW_DOCUMENTS.map(({ app, label }) => (
           <DropdownMenuItem
             key={app}
@@ -142,6 +160,7 @@ export function NewMenu({
 export function DriveSidebar({
   usage,
   usagePartial = false,
+  demoSamples = false,
   usageFailed,
   onRetryUsage,
   newMenuOpen,
@@ -150,6 +169,7 @@ export function DriveSidebar({
   usage: number | undefined;
   /** Some folders were not counted, so there is more than `usage`. */
   usagePartial?: boolean;
+  demoSamples?: boolean;
   usageFailed?: boolean;
   onRetryUsage?: () => void;
   newMenuOpen?: boolean;
@@ -320,9 +340,9 @@ export function DriveSidebar({
             <>
               <p>
                 {usagePartial ? "More than " : ""}
-                <strong>{formatFileSize(Math.max(0, Math.round(usage)))}</strong> in My Drive
+                <strong>{formatBytes(usage)}</strong> in My Drive
               </p>
-              {session.mode === "demo" && <p>Sample files don't use storage.</p>}
+              {demoSamples && <p>Sample files don't use storage.</p>}
               <Link href="/settings/storage">See all your storage</Link>
             </>
           )}

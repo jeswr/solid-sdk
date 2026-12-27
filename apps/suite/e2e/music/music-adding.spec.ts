@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { DEMO_ROOT } from "../../src/lib/demo-pod/constants";
 import { seedDemoSession } from "../demo-session";
 
 test.use({ locale: "en" });
@@ -142,6 +144,205 @@ test("music goes on by itself, past a song that can't be played", async ({ page 
     "playing",
   );
   await expect(page.locator("audio")).toHaveCount(1);
+});
+
+test("the next song takes over and a long recording seeks by range", async ({ page }) => {
+  const [artist, album] = ["Eli Example", "Live by the river"];
+  const root = await folder({
+    "1.wav": song({ title: "River Intro", artist, album, track: 1 }, 6),
+    "2.wav": song({ title: "River Song", artist, album, track: 2 }, 30),
+    "3.wav": song({ title: "River Concert", artist, album, track: 3 }, 1100),
+  });
+  const dialog = await add(page, root);
+  await expect(dialog.getByRole("status")).toContainText("Added 3 songs");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.goto("/music/albums");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await page.getByRole("list", { name: "Albums" }).getByRole("link", { name: album }).click();
+  await page.locator(".mus-content").getByRole("button", { name: "Play", exact: true }).click();
+  const row = (title: string) => page.locator(".mus-row", { hasText: title });
+  const audio = page.locator("audio");
+  await expect(row("River Intro")).toHaveAttribute("data-state", "playing");
+  await audio.evaluate((element) => element.setAttribute("data-first", ""));
+  await expect(row("River Song")).toHaveAttribute("data-state", "playing", { timeout: 15_000 });
+  // The already decoded song takes over. There is still only one player on the page.
+  await expect(audio).toHaveCount(1);
+  await expect(audio).not.toHaveAttribute("data-first", "");
+  const parts: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/media-part/"))
+      parts.push(request.headers().range ?? "");
+  });
+  await page
+    .getByRole("region", { name: "Music player" })
+    .getByRole("button", { name: "Next song", exact: true })
+    .filter({ visible: true })
+    .click();
+  await expect(row("River Concert")).toHaveAttribute("data-state", "playing");
+  await expect(audio).toHaveAttribute("src", /^\/media-part\/[\da-f-]{36}$/);
+  await expect.poll(() => audio.evaluate((node: HTMLAudioElement) => node.duration)).toBe(1100);
+  await audio.evaluate((node: HTMLAudioElement) => {
+    node.currentTime = 1097;
+  });
+  await expect
+    .poll(() => audio.evaluate((node: HTMLAudioElement) => node.currentTime))
+    .toBeGreaterThan(1097);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.every((range) => range.startsWith("bytes="))).toBe(true);
+  // The address cannot be opened by a script.
+  expect(
+    await audio.evaluate(async (node: HTMLAudioElement) => (await fetch(node.src)).status),
+  ).toBe(404);
+});
+
+test("the private pod queue resumes paused on a fresh device, and closing it travels too", async ({
+  page,
+}) => {
+  const [artist, album] = ["Vera Example", "Overnight"];
+  const root = await folder({
+    "1.wav": song({ title: "First Light", artist, album, track: 1 }, 60),
+    "2.wav": song({ title: "Back to Sea", artist, album, track: 2 }, 70),
+    "3.wav": song({ title: "The Seafront", artist, album, track: 3 }, 80),
+  });
+  const dialog = await add(page, root);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.goto("/music/albums");
+  await page.getByRole("list", { name: "Albums" }).getByRole("link", { name: album }).click();
+  await page.locator(".mus-content").getByRole("button", { name: "Play", exact: true }).click();
+  const player = page.getByRole("region", { name: "Music player", exact: true });
+  const expand = () => player.getByRole("button", { name: "Expand player", exact: true }).click();
+  const now = page.getByRole("dialog", { name: "Now playing", exact: true });
+  const openQueue = () => now.getByRole("button", { name: "Queue", exact: true }).click();
+  const slider = now.getByRole("slider", { name: "Seek" });
+  const list = now.getByRole("list", { name: "Songs in the queue" });
+  const saved = now.getByText("Queue and position saved privately in your pod.");
+  await expand();
+  await now.getByRole("button", { name: "Next song", exact: true }).click();
+  await expect(page.locator(".mus-row", { hasText: "Back to Sea" })).toHaveAttribute(
+    "data-state",
+    "playing",
+  );
+  await now.getByRole("button", { name: "Pause", exact: true }).click();
+  await slider.press("Home");
+  await slider.press("PageUp");
+  await expect(slider).toHaveAttribute("aria-valuenow", "10");
+  await openQueue();
+  await expect(saved).toBeVisible();
+  const titles = ["First Light", "Back to Sea", "The Seafront"];
+  await expect(list.locator("strong")).toHaveText(titles);
+  // This context keeps its demo pod but the new page has no queue in local storage.
+  await page.addInitScript(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("music:queue:1:")) localStorage.removeItem(key);
+  });
+  await page.reload();
+  await expect(player).toContainText("Back to Sea");
+  await expect(page.locator("audio")).not.toHaveAttribute("src", /.+/);
+  await expand();
+  await expect(now.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect(slider).toHaveAttribute("aria-valuenow", "10");
+  await openQueue();
+  await expect(list.locator("strong")).toHaveText(titles);
+  await expect(list.getByRole("listitem").nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(list.getByRole("button", { name: /Play Back to Sea Vera Example/ })).toBeVisible();
+  const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  expect(axe.violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await now.getByRole("button", { name: "Play", exact: true }).click();
+  await expect
+    .poll(() => page.locator("audio").evaluate((audio: HTMLAudioElement) => audio.currentTime))
+    .toBeGreaterThan(10);
+  await now.getByRole("button", { name: "Clear queue", exact: true }).click();
+  await now.getByRole("button", { name: "Close player", exact: true }).click();
+  await expect(player).toHaveCount(0);
+  const closed = () =>
+    page.evaluate(() => {
+      const key = Object.keys(localStorage).find((key) => key.startsWith("music:queue:1:"));
+      const record = key && JSON.parse(localStorage.getItem(key) ?? "null");
+      return Boolean(record && record.queue === null && !record.pending);
+    });
+  await expect.poll(closed).toBe(true);
+  await page.reload();
+  // Acknowledgement on an empty device also comes from the pod.
+  await expect.poll(closed).toBe(true);
+  await expect(player).toHaveCount(0);
+});
+
+test("another device's queue waits for a choice while this player is in use", async ({ page }) => {
+  const [artist, album] = ["Sol Example", "Shorelines"];
+  const root = await folder({
+    "1.wav": song({ title: "Daybreak", artist, album, track: 1 }, 60),
+    "2.wav": song({ title: "The Jetty", artist, album, track: 2 }, 70),
+  });
+  const dialog = await add(page, root);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.goto("/music/albums");
+  await page.getByRole("list", { name: "Albums" }).getByRole("link", { name: album }).click();
+  await page.locator(".mus-content").getByRole("button", { name: "Play", exact: true }).click();
+  const player = page.getByRole("region", { name: "Music player", exact: true });
+  await expect(player).toContainText("Daybreak");
+  await player
+    .getByRole("button", { name: "Pause", exact: true })
+    .filter({ visible: true })
+    .click();
+  const paused = player
+    .getByRole("button", { name: "Play", exact: true })
+    .filter({ visible: true });
+  await expect(paused).toBeVisible();
+  const address = `${DEMO_ROOT}music/playback/queue.json`;
+  const committed = () =>
+    page.evaluate(async (url) => {
+      const response = await window.__suiteDemoPod?.fetch(url);
+      if (!response?.ok) return undefined;
+      const result = await response.json();
+      const key = Object.keys(localStorage).find((key) => key.startsWith("music:queue:1:"));
+      const local = key && JSON.parse(localStorage.getItem(key) ?? "null");
+      return local && !local.pending && local.id === result.id ? result.queue.index : undefined;
+    }, address);
+  const offer = page.getByRole("status").filter({ hasText: "Another device saved" });
+  const elsewhere = async () => {
+    await expect.poll(committed).toBe(0);
+    await page.evaluate(async (url) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Missing demo pod");
+      const before = await pod.fetch(url);
+      const previous = await before.json();
+      const version = before.headers.get("etag");
+      if (!version) throw new Error("No queue version");
+      const other = {
+        ...previous,
+        id: crypto.randomUUID(),
+        queue: { ...previous.queue, index: 1, elapsed: 23 },
+      };
+      const response = await pod.fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "If-Match": version },
+        body: JSON.stringify(other),
+      });
+      if (!response.ok) throw new Error("Could not save on the second device");
+      window.dispatchEvent(new Event("focus"));
+    }, address);
+    await expect(offer).toContainText("The Jetty");
+    await expect(offer).toContainText("0:23");
+    await expect(player).toContainText("Daybreak");
+    await expect(paused).toBeVisible();
+  };
+  await elsewhere();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Save this queue instead" }).press("Enter");
+  await expect(offer).toHaveCount(0);
+  await expect(player.getByRole("button", { name: "Expand player" })).toBeFocused();
+  await elsewhere();
+  await page.getByRole("button", { name: "Use saved queue" }).press("Space");
+  await expect(offer).toHaveCount(0);
+  await expect(player).toContainText("The Jetty");
+  await expect(paused).toBeVisible();
+  await expect.poll(committed).toBe(1);
+  await expect(player.getByRole("button", { name: "Expand player" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("dialog", { name: "Now playing" }).getByRole("slider", { name: "Seek" }),
+  ).toHaveAttribute("aria-valuenow", "23");
 });
 
 test("two albums that are really one are joined by giving them the same title", async ({

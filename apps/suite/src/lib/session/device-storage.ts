@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
@@ -127,6 +128,8 @@ const byJson: Owns = (rest, { webId }) => {
 /** `[webId, storageUrl]` */
 const byJsonAccount: Owns = (rest, { webId, storageUrl }) =>
   rest === JSON.stringify([webId, storageUrl]);
+const byDriveAccount: Owns = (rest, { webId, storageUrl }) =>
+  rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`);
 /** Slides: `<kind>:<webId>:<storage>` */
 const byKindAndWebId: Owns = (rest, account, value) =>
   byWebId(rest.slice(rest.indexOf(":") + 1), account, value);
@@ -270,12 +273,10 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   // Where other people's notes opened here are.
   { prefix: "suite.notes.opened.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   { prefix: "suite.notes.purged.", owns: byWebId, shared: true, atSignOut: "delete" },
-  {
-    prefix: "suite.drive.upload-job.",
-    owns: (rest, { webId, storageUrl }) =>
-      rest.startsWith(`${JSON.stringify([storageUrl, webId])}.`),
-    atSignOut: "delete",
-  },
+  { prefix: "suite.drive.upload-job.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.folder-draft.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.new-document.", owns: byDriveAccount, atSignOut: "delete" },
+  { prefix: "suite.drive.share-retry.", owns: byDriveAccount, atSignOut: "delete" },
   { prefix: "music:queue:1:", owns: byJsonAccount, atSignOut: "delete" },
   // Only announces a sign-out to other tabs, and is removed at once.
   {
@@ -326,6 +327,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   },
   // Other people's recipes opened here (`lib/other-pods/opened-items.ts`).
   { prefix: "recipes:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
+  // Other people's lists opened in Media, in the same way.
+  { prefix: "media:opened:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Starred places, without visits or journeys.
   {
     prefix: SAVED_PLACES_PREFIX,
@@ -353,6 +356,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
   { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  // The quick box keeps unfinished typing separate from links already submitted.
+  { prefix: "suite.bookmarks.quick.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
   // New event forms and unsent replies, including a guest's separate replies to individual dates.
   {
     prefix: "events:form:",
@@ -590,6 +595,7 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
       ["suite.connectors.v2:", byJson, "what was imported, so an import never repeats it"],
       ["suite.app-folder.kept:", byJson, "folders the person chose to keep sharing"],
       [ENDINGS_PREFIX, byJsonAccount, "shared lists still to be closed and deleted"],
+      ["media:closing:", byJsonAccount, "Media list folders that still need to be closed"],
       [FILES_PREFIX, byJsonAccount, "files of deleted songs, still to be deleted"],
       ["suite.private-container.seal-pending:", byJson, "folders still to be made private"],
       [GET_STARTED_PREFIX, byWebId, "that Home's first steps were dismissed"],

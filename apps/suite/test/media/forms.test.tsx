@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
 import { type MediaRecord, serializeMediaCsv } from "@jeswr/solid-media-log";
 import { StorageError } from "@jeswr/storage-client";
@@ -76,6 +77,94 @@ const type = (label: string, value: string) =>
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("a form with something in it", () => {
+  it("protects every field while a save is pending and lets me edit again on failure", async () => {
+    const write = Promise.withResolvers<void>();
+    const change = vi.fn(() => write.promise);
+    const close = vi.fn();
+    render(within(context(pod(), { change }), <DetailsDialog record={record()} onClose={close} />));
+    const times = screen.getByLabelText<HTMLInputElement>("Times finished before");
+    fireEvent.input(times, { target: { value: "4" } });
+    press("Save");
+    await waitFor(() => expect(change).toHaveBeenCalledOnce());
+    const protectedWhileSaving = times.readOnly || times.matches(":disabled");
+    write.reject(new Error("Offline"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(close).not.toHaveBeenCalled();
+    expect(times.value).toBe("4");
+    expect(times.readOnly || times.matches(":disabled")).toBe(false);
+    expect(protectedWhileSaving).toBe(true);
+  });
+  it("holds a review when the same item changes during Add and asks before replacing it", async () => {
+    const opening = record({ status: "in-progress", review: "Shown to me" });
+    const fresh = record({ status: "in-progress", review: "From another phone" });
+    const value = context(pod(), { records: [opening] });
+    const close = vi.fn();
+    const add = (
+      <AddDialog
+        initialKind="film"
+        initialTitle={opening.data.title}
+        onClose={close}
+        onSave={savedRecord}
+      />
+    );
+    const view = render(within(value, add));
+    type("Review", "My review");
+    view.rerender(within({ ...value, records: [fresh] }, add));
+    press("Add");
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("changed somewhere else"),
+    );
+    expect(value.change).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Review").value).toBe("My review");
+    press("Add");
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(value.change).toHaveBeenCalledWith(
+      fresh,
+      expect.objectContaining({ review: "My review" }),
+    );
+  });
+  it("does not send a newer date or review unseen when finishing a title", async () => {
+    const item = record({ status: "in-progress", review: "First" });
+    const fresh = record({ ...item.data, rating: 2, review: "A later view" });
+    const value = context();
+    const close = vi.fn();
+    const form = (current: MediaRecord) =>
+      within(value, <FinishDialog record={current} onClose={close} />);
+    const view = render(form(item));
+    type("Review", "My thoughts");
+    view.rerender(form(fresh));
+    press("Save");
+    expect((await screen.findByRole("alert")).textContent).toContain("changed somewhere else");
+    expect(value.change).not.toHaveBeenCalled();
+    press("Save");
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const patch = vi.mocked(value.change).mock.calls[0]?.[1];
+    expect(patch).toMatchObject({ review: "My thoughts" });
+    expect(patch).not.toHaveProperty("rating");
+  });
+  it("keeps newer details that were left alone and checks a second change on retry", async () => {
+    const item = record({ creator: "First" });
+    const value = context();
+    const close = vi.fn();
+    const form = (current: MediaRecord) =>
+      within(value, <DetailsDialog record={current} onClose={close} />);
+    const view = render(form(item));
+    type("Title", "My title");
+    for (const title of ["Updated", "Updated again"]) {
+      view.rerender(form(record({ title, creator: "Other" })));
+      press("Save");
+      expect((await screen.findByRole("alert")).textContent).toContain("changed somewhere else");
+      expect(value.change).not.toHaveBeenCalled();
+      expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("My title");
+    }
+    press("Save");
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const patch = vi.mocked(value.change).mock.calls[0]?.[1];
+    expect(patch).toMatchObject({ title: "My title" });
+    expect(patch).not.toHaveProperty("creator");
+  });
   // A tap beside the form used to throw a half-written review away.
   it("asks before Escape discards it, and closes at once when nothing was entered", () => {
     const close = vi.fn();
@@ -357,7 +446,15 @@ it("says how many rows of an old export match changed items, and skips them unle
   const other = record({ title: "Letters", kind: "book" }, "2");
   const shelf = [{ ...old, data: { ...old.data, rating: 5 } }];
   const onImport = vi.fn();
-  render(<MediaImportDialog records={shelf} offline={false} onClose={noop} onImport={onImport} />);
+  render(
+    <MediaImportDialog
+      lists={[]}
+      records={shelf}
+      offline={false}
+      onClose={noop}
+      onImport={onImport}
+    />,
+  );
   const file = new File([], "media.csv");
   const bytes = new TextEncoder().encode(serializeMediaCsv([old.data, other.data]));
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
@@ -565,6 +662,7 @@ it("leaves a series that is under way alone when Netflix only suggests its end",
   const run = vi.fn();
   render(
     <MediaImportDialog
+      lists={[]}
       records={[
         record({ title: "Harbour Days", kind: "tv", year: undefined, status: "in-progress" }),
       ]}
@@ -588,7 +686,7 @@ it("asks whether a series from Netflix that was left a while ago is finished", a
   render(
     within(
       context(),
-      <MediaImportDialog records={[]} offline={false} onClose={noop} onImport={run} />,
+      <MediaImportDialog records={[]} lists={[]} offline={false} onClose={noop} onImport={run} />,
     ),
   );
   const text = "Title,Date\nTide,12/20/26\nHarbour Days: Season 1: One,3/9/26";

@@ -62,7 +62,7 @@ import { DocumentVersionStore } from "../lib/model/versions";
 import { CollaborativeProvider, documentServices, type Services } from "./collaboration";
 import { copyDocument } from "./copy";
 import { documentScopedFetch } from "./document-fetch";
-import { draftMirrorName, withDraftLock } from "./drafts";
+import { draftLock, draftMirrorName, withDraftLock } from "./drafts";
 import { baseExtensions } from "./extensions";
 import { hasUnconfirmedLocalState, loadPersistedLocalState } from "./local-state";
 import { updateMirrorMetadata } from "./mirror-metadata";
@@ -225,8 +225,6 @@ export class DocumentPersistence {
   private opened = false;
   /** The address this document was opened by; it may be in the pod of whoever shared it. */
   private address: string | undefined;
-  /** The folder belongs to this draft even after the editor is closed. */
-  private driveFolder: string | undefined;
   private needsFullState = false;
   private providerError: Error | undefined;
   private updates = 0;
@@ -234,8 +232,9 @@ export class DocumentPersistence {
   private bytes = 0;
   notify = () => {};
   onCreated: (url: string) => void = () => {};
-  /** Only the mounted editor knows whether it can open sharing. */
-  shareFromFolder: (() => void) | undefined;
+  /** Work belonging to this creation, even if the editor closes during the save.
+   * Unlike navigation, it must survive release and mustn't run on reopening a promoted draft. */
+  onFirstSave?: (url: string, title: string) => void;
   constructor(
     readonly session: PodSession,
     readonly draftId: string = crypto.randomUUID(),
@@ -303,9 +302,9 @@ export class DocumentPersistence {
     // Test doubles of the copy may have no database.
     void mirror._db?.then(
       (database) =>
-        database?.addEventListener("versionchange", ({ newVersion }) => {
-          if (newVersion === null) this.copyDeleted();
-        }),
+        // Discarding first asks this connection to close, with an upgrade it then gives up
+        // (`closeWriters`). The deletion that follows is never announced to a closed connection.
+        database?.addEventListener("versionchange", () => this.copyDeleted()),
       () => {},
     );
     const save = mirror._storeUpdate;
@@ -939,7 +938,7 @@ export class DocumentPersistence {
   }
   /** Signing out closes this document before it looks at the copies on the device. */
   private closed = () => {};
-  async open(url?: string, recover = false, folder?: string): Promise<void> {
+  async open(url?: string, recover = false): Promise<void> {
     this.assertActive();
     this.address = url;
     this.closed();
@@ -956,9 +955,11 @@ export class DocumentPersistence {
     let pending: unknown;
     let cached: { webId: string; document: StoredDocument } | undefined;
     if (!recover || !url) {
-      this.local = this.createMirror(
-        url ? this.accountMirror(url) : draftMirrorName(this.session.webId, this.draftId),
-      );
+      const mirror = url
+        ? this.accountMirror(url)
+        : await draftMirrorName(this.session.webId, this.draftId, this.session.storageUrl, recover);
+      this.assertActive();
+      this.local = this.createMirror(mirror);
       await this.local.whenSynced;
       this.assertActive();
       if (url && !(await this.local.get("nextMirror"))) {
@@ -1002,10 +1003,6 @@ export class DocumentPersistence {
         pending = await this.readPending();
       }
       if (!url) {
-        const kept: unknown = await this.local.get("driveFolder");
-        // An empty choice is final too. A later link can't put this draft in a shared folder.
-        this.driveFolder = typeof kept === "string" ? kept : (folder ?? "");
-        if (typeof kept !== "string") await this.local.set("driveFolder", this.driveFolder);
         const creating = await this.metadata<StoredDocument>("creating");
         this.assertActive();
         if (creating) {
@@ -1671,7 +1668,7 @@ export class DocumentPersistence {
     this.tail = (
       this.creation === "created"
         ? write()
-        : withDraftLock(draftMirrorName(this.session.webId, this.draftId), write)
+        : withDraftLock(draftLock(this.session.webId, this.draftId), write)
     ).finally(() => {
       this.tail = undefined;
     });
@@ -1801,22 +1798,8 @@ export class DocumentPersistence {
           await this.persistFullState();
           this.creation = "created";
           await this.linkMirror(stored.url, this.local.name);
+          this.onFirstSave?.(stored.url, title);
           this.onCreated(stored.url);
-          // release() drops the navigation callback, but this write still belongs
-          // to the first save. Reopening an already promoted draft never repeats it.
-          if (this.driveFolder && this.session.active?.() !== false) {
-            try {
-              const { placeNewDocument } = await import("../../drive/state/place-new");
-              await placeNewDocument(
-                this.session,
-                this.driveFolder,
-                stored.url,
-                this.folderAction(stored.url),
-              );
-            } catch (error) {
-              toastFailure(error, "Your document is saved, but couldn't be added to the folder.");
-            }
-          }
           if (stored.data.body !== snapshot.body || stored.data.title !== title) {
             writingSnapshot = true;
             this.stored = await this.store.save(
@@ -2126,20 +2109,10 @@ export class DocumentPersistence {
       this.asking = false;
     }
   }
-  private folderAction(url: string) {
-    if (!this.shareFromFolder) return undefined;
-    // Permissions and even the open document may change before the notice is clicked.
-    return () => {
-      if (this.session.active?.() === false) return;
-      if (this.stored?.url === url && this.shareFromFolder) this.shareFromFolder();
-      else toast("Open the document and choose Share.");
-    };
-  }
   /** Release the editor while pending writes retain their reconnect/retry owner. */
   release() {
     this.collaboration?.leave();
     this.onCreated = () => {};
-    this.shareFromFolder = undefined;
     this.notify = () => {
       if (
         !this.opened ||
@@ -2175,7 +2148,6 @@ export class DocumentPersistence {
     this.backgroundCleanup = undefined;
     this.notify = () => {};
     this.onCreated = () => {};
-    this.shareFromFolder = undefined;
     if (this.timer) clearTimeout(this.timer);
     this.destroyed = (async () => {
       // An incomplete open must never allocate resources after this teardown.

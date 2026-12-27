@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // Every app that keeps something of yours (Ask and Agent are in assistant.spec.ts; Home and Insights do not), starting from an empty pod on a real server: create something through the screens,
 // reload, and find it again. The demo pod hides most of what a real server does differently, so
 // these are the tests that say an app works for a person with their own pod.
@@ -281,7 +282,10 @@ test("Notes sends a note queued offline to the storage it was written for, and n
 test("Notes keeps what was imported from Google Keep", async ({ page }) => {
   await page.goto("/notes");
   await sidebar(page);
-  await button(page, "More").click();
+  await page
+    .getByRole("navigation", { name: "Notes folders" })
+    .getByRole("button", { name: "More", exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Import from Keep", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Import from Google Keep", exact: true });
   const note = (value: object) =>

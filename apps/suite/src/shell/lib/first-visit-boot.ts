@@ -59,7 +59,7 @@ const apps = [
  */
 export const APP_VISIT_BOOT_SCRIPT = `(function(){try{
 var p=location.pathname,q=location.search;
-if(location.hash||!/^\\/(${apps.join("|")})(\\/|$)/.test(p)||/^\\/(forms\\/f|events\\/view|recipes\\/view)\\/?$/.test(p))return;
+if(location.hash||!/^\\/(${apps.join("|")})(\\/|$)/.test(p)||/^\\/(forms\\/f|events\\/view|media\\/shared|recipes\\/view)\\/?$/.test(p))return;
 var params=new URLSearchParams(q);
 if(params.has("code")||params.has("state")||params.has("error"))return;
 var value=localStorage.getItem(${JSON.stringify(ACCOUNTS_KEY)});

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
@@ -38,6 +39,7 @@ import {
 } from "./verify";
 
 export interface SharingSession {
+  active?(): boolean;
   readonly fetch: typeof globalThis.fetch;
   readonly storageUrl: string;
   readonly webId: string;
@@ -410,9 +412,13 @@ export async function applySharing(
   if (snapshot.state.link !== "none" && generalChoice(selection) === "none")
     await keepProfile(session, snapshot.resource);
   let writing = false;
-  const fetch: typeof globalThis.fetch = (input, init) => {
-    if (init?.method === "PUT") writing = true;
-    return session.fetch(input, init);
+  let uncertain = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method !== "PUT") return session.fetch(input, init);
+    writing = true;
+    const response = await session.fetch(input, init);
+    uncertain = response.status >= 500 || response.status === 408;
+    return response;
   };
   const mutation = { ...options({ ...session, fetch }, snapshot.resource), webId: session.webId };
   let failure: unknown;
@@ -430,6 +436,13 @@ export async function applySharing(
       throw new SharingConflictError(
         await loadSharing(session, snapshot.resource).catch(() => undefined),
       );
+    // A proxy error can arrive after the pod accepted the change. Only
+    // report a refusal if a fresh read still shows the previous access.
+    if (uncertain) {
+      const fresh = await loadSharing(session, snapshot.resource).catch(() => undefined);
+      if (!fresh || unmet(fresh.state, snapshot.state).length)
+        throw new SharingRefreshError(failure, false);
+    }
     throw saveError(failure, writing);
   }
   // From here on part of the selection may already be stored, so every failure is reported

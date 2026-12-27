@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -45,6 +46,7 @@ import { editorActions } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { copyDocument } from "../editor/copy";
 import { documentImageConsent, documentScopedFetch } from "../editor/document-fetch";
+import { UnassignedDraftError } from "../editor/drafts";
 import type { DownloadFormat } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
@@ -157,6 +159,17 @@ export function DocumentEditor({
     () => (resource ? accessRequestProps(session, resource, capabilities) : undefined),
     [session, resource, capabilities],
   );
+  if (!resource && error instanceof UnassignedDraftError)
+    return (
+      <AppFrame app="docs" flush sidebar={<DocsSidebar />}>
+        <DocsError title="Save this draft to your current pod?">
+          <p>This older draft is on this device. It has no pod selected.</p>
+          <p>Resuming will save it to {session.storageUrl} when you’re online.</p>
+          <Button onClick={recover}>Resume and save here</Button>
+          <Link href="/docs">Back to documents</Link>
+        </DocsError>
+      </AppFrame>
+    );
   if (error) {
     const grant = resource && sharedLinkGrant(session, resource, error);
     const forbidden = error instanceof Error && "status" in error && error.status === 403;
@@ -338,15 +351,6 @@ function HydratedEditor({
     runtime.readOnly,
     runtime.collaboration?.mode === "live",
   );
-  useEffect(() => {
-    runtime.shareFromFolder = () => {
-      if (sharing.disabledReason) toast(sharing.disabledReason);
-      else sharing.open();
-    };
-    return () => {
-      runtime.shareFromFolder = undefined;
-    };
-  }, [runtime, sharing]);
   // What the controls show. An unchanged value leaves them, and this component, alone.
   const [formatting, setFormatting] = useState("");
   const [mac, setMac] = useState(false);
