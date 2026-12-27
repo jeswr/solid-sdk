@@ -8,16 +8,22 @@ import { DatasetWrapper, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, type Store } from "n3";
 import { type Deck, normaliseLineEndings, type Slide, type SlideObject } from "./deck.js";
 import { entities } from "./generated/model.js";
+import { DeckProperties, properties } from "./properties.js";
 
 export { entities } from "./generated/model.js";
 export const PRESENTATION_CLASS = "http://schema.org/PresentationDigitalDocument";
 
 /** Repeated children cannot be composite projections. Each is still a generated entity. */
 export function buildDeck(resource: string, input: Deck): Store {
-  return prepareDeck(resource, input).store;
+  return prepareDeck(resource, input, properties(input), true).store;
 }
 /** Keep the projection validated by the builder for repository receipts. */
-export function prepareDeck(resource: string, input: Deck) {
+export function prepareDeck(
+  resource: string,
+  input: Deck,
+  retained?: DeckProperties,
+  keepLabels = false,
+) {
   const deck = normaliseLineEndings(input);
   const urls = deck.slides.map((slide) => `${resource}#slide-${encodeURIComponent(slide.id)}`);
   if (new Set(urls).size !== urls.length) throw new TypeError("Slide identifiers must be unique");
@@ -40,6 +46,7 @@ export function prepareDeck(resource: string, input: Deck) {
       ]);
     });
   });
+  retained?.write(resource, store, keepLabels);
   const projected = parseDeck(resource, store);
   if (!projected) throw new TypeError("Invalid presentation");
   // Generated accessors can omit invalid optional values. Refuse an edit that would silently
@@ -67,6 +74,8 @@ function parseObjects(
   slide: string,
   urls: readonly string[],
   dataset: DatasetCore,
+  retained: DeckProperties,
+  target: string,
 ): SlideObject[] | undefined {
   const start = objectUrl(slide, "");
   const objects: (SlideObject & { position: number })[] = [];
@@ -74,7 +83,9 @@ function parseObjects(
     const object = url.startsWith(start) && entities.SlideObject.parse(url, dataset);
     if (!object) return undefined;
     try {
-      objects.push({ ...object, id: decodeURIComponent(url.slice(start.length)) });
+      const id = decodeURIComponent(url.slice(start.length));
+      retained.read(dataset, entities.SlideObject, url, objectUrl(target, id));
+      objects.push({ ...object, id });
     } catch {
       return undefined;
     }
@@ -84,22 +95,32 @@ function parseObjects(
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id))
     .map(({ position: _, ...object }) => object);
 }
-function parseDeckAt(resource: string, dataset: DatasetCore): Deck | undefined {
+function parseDeckAt(resource: string, dataset: DatasetCore, target = resource): Deck | undefined {
   const presentation = entities.Presentation.parse(resource, dataset);
   if (!presentation) return undefined;
   const { slideUrls = [], ...fields } = presentation;
+  const retained = new DeckProperties(target);
+  retained.read(
+    dataset,
+    entities.Presentation,
+    entities.Presentation.subject(resource),
+    entities.Presentation.subject(target),
+  );
   const slides: Slide[] = [];
   for (const url of slideUrls) {
     if (!url.startsWith(`${resource}#slide-`)) return undefined;
     const parsed = entities.Slide.parse(url, dataset);
     if (!parsed) return undefined;
     const { objectUrls = [], ...slide } = parsed;
-    const objects = parseObjects(url, objectUrls, dataset);
-    if (!objects) return undefined;
     try {
+      const id = decodeURIComponent(url.slice(`${resource}#slide-`.length));
+      const address = `${target}#slide-${encodeURIComponent(id)}`;
+      retained.read(dataset, entities.Slide, url, address);
+      const objects = parseObjects(url, objectUrls, dataset, retained, address);
+      if (!objects) return undefined;
       slides.push({
         ...slide,
-        id: decodeURIComponent(url.slice(`${resource}#slide-`.length)),
+        id,
         ...(objects.length ? { objects } : {}),
       });
     } catch {
@@ -108,7 +129,7 @@ function parseDeckAt(resource: string, dataset: DatasetCore): Deck | undefined {
   }
   slides.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   if (new Set(slides.map((slide) => slide.id)).size !== slides.length) return undefined;
-  return { ...fields, slides };
+  return retained.attach({ ...fields, slides });
 }
 class DeckDataset extends DatasetWrapper {
   presentations(): string[] {
@@ -138,10 +159,10 @@ export function parseDeck(resource: string, dataset: DatasetCore): Deck | undefi
   const subjects = new Set(new DeckDataset(dataset, DataFactory).presentations());
   if (subjects.has(own) || subjects.size !== 1) return parseDeckAt(resource, dataset);
   const original = documentOf([...subjects][0] as string);
-  return original ? parseDeckAt(original, dataset) : undefined;
+  return original ? parseDeckAt(original, dataset, resource) : undefined;
 }
 export async function serializeDeck(resource: string, deck: Deck): Promise<string> {
-  return serialize([...buildDeck(resource, deck)]);
+  return serialize([...prepareDeck(resource, deck, properties(deck)).store]);
 }
 export async function parseDeckDocument(
   resource: string,
