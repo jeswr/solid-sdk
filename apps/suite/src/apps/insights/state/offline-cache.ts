@@ -8,13 +8,21 @@ import { startOfHistory } from "../lib/history";
 import { measure } from "../lib/measures";
 import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
-import type { LastRead } from "./store";
+import { isNewerRead, type LastRead } from "./store";
 
 type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
   hidden?: true;
   values: [string, number][];
 };
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
+interface SavedRead {
+  key: string;
+  timeZone: string;
+  now: number;
+  startedAt?: number;
+  year?: true;
+  sources: SavedSource[];
+}
 
 function restore(source: SavedSource, start: string, end: string): Source {
   const { id, status, droppedPoints } = source;
@@ -82,26 +90,44 @@ function restore(source: SavedSource, start: string, end: string): Source {
  */
 export class InsightsCopy {
   private readonly key: string;
+  private generation = 0;
   constructor(
     session: Pick<PodSession, "webId" | "storageUrl">,
     private readonly timeZone: string,
   ) {
     this.key = insightsCacheKey(session);
   }
+  cancel() {
+    ++this.generation;
+  }
   clear() {
+    this.cancel();
     try {
       localStorage.removeItem(this.key);
     } catch {
       // The browser may deny access to device storage altogether.
     }
   }
-  read(): LastRead | undefined {
+  private stored(): SavedRead | undefined {
     try {
       const text = localStorage.getItem(this.key);
       if (!text || text.length > MAX_CACHE_CHARS) return;
       const saved = JSON.parse(text);
-      if (saved.key !== this.key || saved.timeZone !== this.timeZone || !Number.isFinite(saved.now))
-        return;
+      if (
+        saved.key === this.key &&
+        Number.isFinite(saved.now) &&
+        (saved.startedAt === undefined || Number.isFinite(saved.startedAt))
+      )
+        return saved;
+    } catch {
+      // A damaged entry can be replaced by a fresh read.
+    }
+    return undefined;
+  }
+  read(): LastRead | undefined {
+    try {
+      const saved = this.stored();
+      if (!saved || saved.timeZone !== this.timeZone) return;
       const now = new Date(saved.now);
       const end = calendarDay(now, this.timeZone);
       const year = saved.year === true;
@@ -112,12 +138,34 @@ export class InsightsCopy {
         seen.add(s.id);
         return restore(s, start, end);
       });
-      return { now, sources, ...(year && { year: true }) };
+      const { startedAt } = saved;
+      return {
+        now,
+        sources,
+        ...(year && { year: true }),
+        ...(startedAt !== undefined && { startedAt }),
+      };
     } catch {
       return undefined;
     }
   }
-  save({ sources, now, year }: LastRead): boolean {
+  /** Serialize only the comparison and write, never a pod read. Clearing or signing out
+   * invalidates a write that is still waiting for another tab to release the lock. */
+  async update(read: LastRead) {
+    const generation = this.generation;
+    const write = () => generation === this.generation && this.save(read);
+    try {
+      const locks = globalThis.navigator?.locks;
+      return locks ? await locks.request(this.key, write) : write();
+    } catch {
+      return false;
+    }
+  }
+  save({ sources, now, startedAt, year }: LastRead): boolean {
+    // The store captured now before starting the refresh. Allow changes to the same read
+    // (hiding a measure), but never let an older tab replace a newer one or clear it on error.
+    const current = this.stored();
+    if (current && isNewerRead(current, now, startedAt)) return false;
     try {
       const kept = sources.map(({ id, status, series, droppedPoints }) => ({
         id,
@@ -143,6 +191,7 @@ export class InsightsCopy {
         key: this.key,
         timeZone: this.timeZone,
         now: now.getTime(),
+        startedAt,
         year,
         sources: kept,
       });

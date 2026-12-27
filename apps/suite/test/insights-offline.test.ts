@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Source } from "@/apps/insights/lib/sources";
 import { InsightsCopy } from "@/apps/insights/state/offline-cache";
 import { insightsCacheKey } from "@/apps/insights/state/offline-cache-key";
+import { createInsightsStore, type LastRead } from "@/apps/insights/state/store";
 import { MAX_CACHE_CHARS } from "@/lib/offline/read-cache";
 import { clearCopiedKeys, clearOfflineCopies, purgeDeviceKeys } from "@/lib/session/device-storage";
 
@@ -62,6 +63,109 @@ const stored = () => localStorage.getItem(key) as string;
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it.each([
+  1000, 0,
+])("reopens the newer weight offline when an earlier tab finishes last (clock difference %d ms)", async (gap) => {
+  const session = {
+    ...owner,
+    mode: "demo" as const,
+    displayName: "Alice",
+    fetch: vi.fn(),
+    reset: async () => {},
+    subscribe: () => () => {},
+  };
+  const weight = (value: number): Source[] => [
+    {
+      ...health,
+      series: health.series
+        .filter((s) => s.id === "health.weight")
+        .map((s) => ({ ...s, points: [{ at: "2026-11-10", value }] })),
+    },
+  ];
+  let last: LastRead | undefined;
+  const startTime = vi
+    .fn()
+    .mockReturnValueOnce(now.getTime())
+    .mockReturnValue(now.getTime() + 0.5);
+  const tab = (started: Date, load: () => Promise<Source[]>) => {
+    const copy = cache();
+    return createInsightsStore(
+      session,
+      "Europe/London",
+      { seed: async () => {}, now: () => started, ...(gap === 0 && { startTime }), load },
+      undefined,
+      (read) => {
+        last = read;
+        copy.save(read);
+      },
+    );
+  };
+  const held = Promise.withResolvers<Source[]>();
+  const load = vi.fn(() => held.promise);
+  const oldTab = tab(now, load);
+  const older = oldTab.refresh();
+  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  const later = new Date(now.getTime() + gap);
+  await tab(later, async () => weight(75)).refresh();
+  const savedWeight = () => cache().read()?.sources[0]?.series[0]?.points[0]?.value;
+  expect(savedWeight()).toBe(75);
+  held.resolve(weight(90));
+  await older;
+  expect(savedWeight()).toBe(75);
+  expect(cache().read()?.now).toEqual(later);
+  // Returning from another app can restore the old tab's in-memory read before going offline.
+  const reopened = createInsightsStore(session, "Europe/London", undefined, last);
+  expect(reopened.getSnapshot().sources[0]?.series[0]?.points[0]?.value).toBe(90);
+  reopened.connection(false, cache().read());
+  expect(reopened.getSnapshot().sources[0]?.series[0]?.points[0]?.value).toBe(75);
+});
+
+it("rejects an older result before it can replace or clear a newer copy for the same key", () => {
+  const earlier = new Date(now.getTime() - 1);
+  const otherTab = cache("Asia/Tokyo");
+  expect(cache().save(snapshot)).toBe(true);
+  const fresh = stored();
+  expect(otherTab.save({ now: earlier, sources: [] })).toBe(false);
+  expect(stored()).toBe(fresh);
+  expect(
+    cache().save({ now: earlier, sources: [{ ...money, id: "x".repeat(MAX_CACHE_CHARS) }] }),
+  ).toBe(false);
+  expect(stored()).toBe(fresh);
+});
+
+it("checks the latest read inside the lock and drops queued updates when a copy is cleared", async () => {
+  const first = cache();
+  const second = cache();
+  const held = Promise.withResolvers<void>();
+  const lock = navigator.locks.request(key, () => held.promise);
+  const queued = first.update(snapshot);
+  const newer = { ...snapshot, now: new Date(now.getTime() + 1) };
+  expect(second.save(newer)).toBe(true);
+  held.resolve();
+  await lock;
+  expect(await queued).toBe(false);
+  expect(cache().read()?.now).toEqual(newer.now);
+  const late = second.update(newer);
+  second.clear();
+  expect(await late).toBe(false);
+  expect(stored()).toBeNull();
+});
+
+it("checks order without Web Locks and does not claim a save when locking fails", async () => {
+  const copy = cache();
+  const locks = navigator.locks;
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  try {
+    expect(await copy.update(snapshot)).toBe(true);
+    expect(await cache().update({ ...snapshot, now: new Date(now.getTime() - 1) })).toBe(false);
+  } finally {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+  }
+  vi.spyOn(navigator.locks, "request").mockRejectedValueOnce(new Error("Blocked"));
+  expect(await copy.update({ now, sources: [] })).toBe(false);
+  expect(cache().read()?.sources).toHaveLength(2);
 });
 
 it("persists only daily numbers, never record text, raw observations, access errors or URLs of records", () => {
@@ -206,6 +310,7 @@ it("rejects a damaged, oversized or mislabelled copy as a whole", () => {
     valid.replace("health.weight", "health.steps"),
     valid.replace('["2026-11-10",2000]', '["2026-11-10",2000],["2026-11-10",4000]'),
     valid.replace(String(now.getTime()), '"date"'),
+    valid.replace('"now":', '"startedAt":"late","now":'),
     valid.replace("2026-11-10", "1998-01-01"),
   ]) {
     expect(bad).not.toBe(valid);

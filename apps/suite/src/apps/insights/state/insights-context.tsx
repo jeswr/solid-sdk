@@ -61,7 +61,7 @@ export function InsightsProvider({
           return;
         }
         if (account) lastReads.set(account, { ...read, timeZone, key });
-        if (enabled.current) copy.save(read);
+        if (enabled.current) void copy.update(read);
       },
     );
   }, [session, timeZone, account, copy]);
@@ -74,6 +74,7 @@ export function InsightsProvider({
     if (online && keep !== null) void store.refresh();
     const unregister = registerOpenCopy(session.webId, async () => {
       enabled.current = false;
+      copy.cancel();
       store.connection(false);
       if (account) lastReads.delete(account);
     });
@@ -103,6 +104,7 @@ export function InsightsProvider({
       clearTimeout(timer);
       unsubscribe();
       unregister();
+      copy.cancel();
       store.cancel();
     };
   }, [session, store, connection, timeZone, copy, keep, account]);
