@@ -972,6 +972,10 @@ async function runTrash(
         for (const entry of [...result.done, ...partial]) {
           const record = transferRecord(index, entry.url);
           record.status = partial.includes(entry) ? "partial" : "complete";
+          // Discovery by the other half must retain the versions returned by
+          // the move, even when the selected rows came from a later listing.
+          if (record.pairedWith && entry.etag)
+            record.sourceVersions.add(JSON.stringify([entry.url, entry.etag]));
           record.leaseOwner = undefined;
           record.leaseUntil = undefined;
         }
@@ -1336,6 +1340,14 @@ async function restoreMissing(
   }
 }
 
+/** A slot identity belongs to the copy, separate from its source at the old URL. */
+function checkRecoveryVersion(record: TrashRecord, etag: string) {
+  const prefix = `[${JSON.stringify(record.value)},`;
+  for (const version of record.sourceVersions)
+    if (version.startsWith(prefix) && version !== JSON.stringify([record.value, etag]))
+      throw new DriveError("conflict", 412, record.value);
+}
+
 export async function restoreItems(
   client: DriveClient,
   driveRoot: string,
@@ -1393,7 +1405,7 @@ async function restoreItemsUnlocked(
             throw new DriveError("invalid-trash-record", 409, entry.url);
           pairings.set(entry.url, partner.url);
           pairings.set(partner.url, entry.url);
-          selected.set(partner.url, partner);
+          if (!selected.has(partner.url)) selected.set(partner.url, partner);
         }
       }
       entries = [...selected.values()];
@@ -1467,6 +1479,7 @@ async function restoreEntriesUnlocked(
       const slot = slotOf(driveRoot, entry);
       validateOriginal(client, driveRoot, entry);
       let restoredLocation: string | undefined;
+      let paired: TrashRecord | undefined;
       const status = await requireTrashEntry(
         client,
         driveRoot,
@@ -1475,8 +1488,24 @@ async function restoreEntriesUnlocked(
         undefined,
         (record) => {
           restoredLocation = record.restoredLocation;
+          if (record.pairedWith) paired = record;
         },
       );
+      // Check both halves before writing either destination. A discovery read
+      // can supply a missing partner, never replace the selection's validator.
+      let source = entry;
+      if (paired) {
+        const current = await client.stat(entry.url, confirmationOptions(entry));
+        if (!current.etag || current.etag.startsWith("W/"))
+          throw new DriveError("missing-validator", 409, entry.url);
+        if (entry.etag !== undefined && entry.etag !== current.etag)
+          throw new DriveError("conflict", 412, entry.url);
+        // A resumed folder merge can already have moved some children.
+        if (!restoredLocation || !entry.original.endsWith("/"))
+          checkRecoveryVersion(paired, current.etag);
+        if (entry.etag === undefined)
+          source = { ...entry, etag: current.etag, ...discoveryOptions(current) };
+      }
       if (restoredLocation === undefined)
         await recoveryStatus(client, driveRoot, entry, (record) => {
           restoredLocation = record.restoredLocation;
@@ -1525,6 +1554,8 @@ async function restoreEntriesUnlocked(
           : entry.original);
       return {
         entry,
+        source,
+        guards: [] as ResourceIdentity[],
         slot,
         status,
         merge,
@@ -1549,6 +1580,14 @@ async function restoreEntriesUnlocked(
     const companion = plans.find(
       (other) => !("error" in other) && other.entry.url === pairings.get(plan.entry.url),
     );
+    // The snapshot must still be the same one while its assets are moving,
+    // through the last conditional removal in the companion tree.
+    if (companion && !("error" in companion))
+      companion.guards.push({
+        url: plan.source.url,
+        etag: plan.source.etag as string,
+        ...discoveryOptions(plan.source),
+      });
     if (
       plan.target === plan.entry.original &&
       (!companion || "error" in companion || companion.target === tree)
@@ -1614,14 +1653,14 @@ async function restoreEntriesUnlocked(
     const outcome: typeof result = { done: [], failed: [] };
     try {
       if ("error" in plan) throw plan.error;
-      const { slot, status, target } = plan;
+      const { slot, status, target, source } = plan;
       const renamed = target !== entry.original;
-      if (entry.etag !== undefined) {
+      if (source.etag !== undefined) {
         const current = await client.stat(
           entry.url,
-          confirmationOptions(entry) as { ifMatch: string },
+          confirmationOptions(source) as { ifMatch: string },
         );
-        if (current.etag !== entry.etag) throw new DriveError("conflict", 412, entry.url);
+        if (current.etag !== source.etag) throw new DriveError("conflict", 412, entry.url);
       }
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
@@ -1642,9 +1681,9 @@ async function restoreEntriesUnlocked(
           entry.url,
           target,
           settled,
-          entry.etag,
-          [],
-          entry.verifyHeaders,
+          source.etag,
+          plan.guards,
+          source.verifyHeaders,
         );
         if (remaining.length) throw new TrashRestorePartialError(remaining);
         await removeRecoveryMarker(client, driveRoot, entry);
@@ -1674,7 +1713,7 @@ async function restoreEntriesUnlocked(
         try {
           await client.remove(entry.url, {
             ifMatch: etag,
-            ...discoveryOptions({ verifyHeaders: entry.verifyHeaders ?? verifyHeaders }),
+            ...discoveryOptions({ verifyHeaders: source.verifyHeaders ?? verifyHeaders }),
             commit: {
               survivors: [{ url: target, etag: written.etag, ...discoveryOptions(current) }],
               identityChecks: [
@@ -1697,7 +1736,7 @@ async function restoreEntriesUnlocked(
           entry.url,
           target,
           { kind: "preserve-source" },
-          confirmationOptions(entry),
+          { ...confirmationOptions(source), sourceGuards: plan.guards },
         );
       // The client verifies original or owner-only ACLs on missing ancestors first.
       await removeRecoveryMarker(client, driveRoot, entry);

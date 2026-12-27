@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 import { SolidUpdateStore } from "@jeswr/y-solid";
@@ -38,7 +39,7 @@ class Annotation extends TermWrapper {
     OptionalAs.object(this, `${OA}hasSource`, value, NamedNodeFrom.string);
   }
 }
-async function fixture(extra = "", link = false) {
+async function fixture(extra = "", link = false, ordinary = false) {
   const image = `${TREE}assets/chart.png`;
   const body = `<p>Plan</p><img src="${image}"><img src="https://external.test/chart.png">${extra}`;
   const first = parseDocument(
@@ -87,7 +88,11 @@ async function fixture(extra = "", link = false) {
   const pod = createDemoPod({
     root: ROOT,
     seed: [
-      { path: "docs/plan.ttl", body: await serializeTurtle(snapshot), contentType: "text/turtle" },
+      {
+        path: "docs/plan.ttl",
+        body: await serializeTurtle(ordinary ? new Store() : snapshot),
+        contentType: "text/turtle",
+      },
       { path: "docs/plan/assets/chart.png", body: "image", contentType: "image/png" },
       {
         path: "docs/plan/comments/root.ttl",
@@ -248,12 +253,9 @@ it("rejects a lone selected snapshot whose trash index is missing", async () => 
   for (const entry of trash.done) expect((await pod.fetch(entry.url)).ok).toBe(true);
 });
 it("restores Turtle without a Docs document as an ordinary Drive resource", async () => {
-  const { pod, client, trash } = await fixture();
-  await pod.fetch(trash.done[0]?.url as string, {
-    method: "PUT",
-    headers: { "content-type": "text/turtle" },
-    body: await serializeTurtle(new Store()),
-  });
+  // The empty Turtle is the original, so the same version is selected and restored.
+  const { pod, client, trash } = await fixture("", false, true);
+  expect(await (await pod.fetch(trash.done[0]?.url as string)).text()).toBe("");
   await pod.fetch(URL, { method: "PUT", body: "replacement" });
   expect((await restoreItems(client, DRIVE, trash.done)).failed).toEqual([]);
   expect(await (await pod.fetch(TARGET)).text()).toBe("");
