@@ -111,7 +111,8 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
 - In **Animate**, choose which objects enter together and whether to show text
   point by point. **Present** steps through the occupied clicks in both directions.
   Markdown keeps the original click numbers. PowerPoint keeps groups with a common
-  entrance together and exports members with separate entrances individually.
+  entrance together. Objects with different entrances stay separate in PowerPoint
+  so each can appear on cue. Slides groups them again when you import the file.
 - Paste a range of cells to make an editable table. **Insert** (under **File**
   on phones) also offers a movable table and **Chart from Sheets**. Paste or
   choose a chart picture, preview it and describe it for readers. This inserts

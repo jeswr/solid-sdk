@@ -36,6 +36,7 @@ import {
   slideRegions,
   TITLE_SIZE,
 } from "./design";
+import { groupsOf } from "./groups";
 import { lookName } from "./look";
 import {
   flips,
@@ -58,6 +59,7 @@ import {
   CELL_Y,
   CODE_SCALE,
   columnShares,
+  groupNote,
   INDENT,
   isPptxTable,
   LINE_HEIGHT,
@@ -451,26 +453,28 @@ function groupXml(id: number, members: readonly PlacedShape[], emu: number): str
     .replace("<a:ext", "<a:chExt");
   return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${outer.replace("</a:xfrm>", `${inner}</a:xfrm>`)}</p:grpSpPr>${members.map(({ xml }) => xml).join("")}</p:grpSp>`;
 }
-/**
- * Puts neighbours of one group inside a group of the file's. PowerPoint can only bring in a group
- * as a whole, so one whose members come in differently is left as separate shapes.
- */
+const sameEntrance = (a: SlideObject, b: SlideObject) =>
+  a.entranceClick === b.entranceClick && entranceOf(a) === entranceOf(b);
+/** PowerPoint can only bring in a group as a whole. Mark the members when each needs
+ * its own target, so they can be grouped again without changing their entrances. */
 function grouped(placed: readonly PlacedShape[], emu: number, nextId: () => number): PlacedShape[] {
   const found: PlacedShape[] = [];
   for (let at = 0; at < placed.length; ) {
     const first = placed[at] as PlacedShape;
-    const { group, entranceClick } = first.object;
+    const { group } = first.object;
     let end = at + 1;
     while (group !== undefined && placed[end]?.object.group === group) end++;
     const members = placed.slice(at, end);
-    const together = members.every(
-      ({ object }) =>
-        object.entranceClick === entranceClick && entranceOf(object) === entranceOf(first.object),
-    );
-    if (members.length > 1 && together) {
+    if (members.length === 1) found.push(first);
+    else if (members.every(({ object }) => sameEntrance(object, first.object))) {
       const id = nextId();
       found.push({ id, object: first.object, xml: groupXml(id, members, emu) });
-    } else found.push(...members);
+    } else {
+      for (const [index, member] of members.entries()) {
+        const note = `<a:ext uri="${groupNote(first.id, index)}"/>`;
+        found.push({ ...member, xml: member.xml.replace("</a:extLst>", `${note}</a:extLst>`) });
+      }
+    }
     at = end;
   }
   return found;
@@ -988,5 +992,11 @@ export function pptxExportWarning(deck: Deck, skippedImages: number): string | u
   };
   if (deck.slides.some((slide) => slide.objects?.some(asText)))
     parts.push("PowerPoint shows some tables as text in columns.");
+  const separated = ({ objects = [] }: Slide) =>
+    groupsOf(objects).some((group) =>
+      group.some((object) => !sameEntrance(group[0] as SlideObject, object)),
+    );
+  if (deck.slides.some(separated))
+    parts.push("PowerPoint separates grouped objects with different entrances.");
   return parts.length ? parts.join(" ") : undefined;
 }

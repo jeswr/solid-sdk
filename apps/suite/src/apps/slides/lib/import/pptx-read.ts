@@ -34,6 +34,7 @@ import {
   type BlockNote,
   blockNote,
   OWN_PICTURE_NOTE,
+  readGroupNote,
   readPlacedNote,
   TABLE_SCALE,
 } from "../pptx-text";
@@ -937,7 +938,7 @@ class PresentationReader {
     /** What each shape of the file became: the orders given out while it was read. */
     type Span = { from: number; to: number };
     const spans = new Map<string, Span>();
-    const groups: (Span & { group: string })[] = [];
+    const groups: (Span & { group: string; first?: number })[] = [];
     const within = ({ from, to }: Span, at: number) => at >= from && at < to;
     const walk = (parent: Element | undefined, space: Space, inGroup = false) => {
       for (const child of parent?.children ?? []) {
@@ -1004,9 +1005,28 @@ class PresentationReader {
         }
         const id = identity(child)?.getAttribute("id");
         if (id) spans.set(id, { from, to: order });
+        // Keep native groups authoritative. For separate animation targets, join only
+        // adjacent, individually marked members in order. A copy starts its own group.
+        if (!inGroup && order === from + 1 && child.localName !== "grpSp") {
+          const mark = notesOf(child).map(readGroupNote).find(Boolean);
+          if (mark) {
+            const last = groups.at(-1);
+            if (!mark.index)
+              groups.push({ from, to: order, group: crypto.randomUUID(), first: mark.first });
+            else if (
+              last?.first === mark.first &&
+              last.to === from &&
+              from - last.from === mark.index
+            )
+              last.to = order;
+            else note("group");
+          }
+        }
       }
     };
     walk(kid(root, "cSld", "spTree"), SLIDE);
+    if (groups.some((group) => group.first !== undefined && group.to === group.from + 1))
+      note("group");
     if (all(kid(root, "cSld", "bg"), "blip").length) note("background");
     if (all(root, "transition").some((effect) => effect.children.length)) note("transition");
     if ([...relations.values()].some(({ type }) => type === "comments")) note("comment");

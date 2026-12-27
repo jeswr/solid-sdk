@@ -47,6 +47,12 @@ export type BlockNote =
 export const blockNote = (name: BlockNote) => `solid-slides:${name}`;
 /** The same for something placed on a slide: PowerPoint keeps the size its text was fitted to. */
 export const placedNote = (textSize: number) => `solid-slides:placed-${textSize}`;
+/** Neighbours that need separate PowerPoint animation targets. Local to this slide. */
+export const groupNote = (first: number, index: number) => `solid-slides:group-${first}-${index}`;
+export function readGroupNote(uri: string) {
+  const match = /^solid-slides:group-(\d{1,10})-(\d{1,10})$/.exec(uri);
+  if (match) return { first: Number(match[1]), index: Number(match[2]) };
+}
 /** Beside it, on the slide's own picture once that was moved from where its layout puts it. */
 export const OWN_PICTURE_NOTE = "solid-slides:own-picture";
 export const readPlacedNote = (uri: string): number | undefined => {
