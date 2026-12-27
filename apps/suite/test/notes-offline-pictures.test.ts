@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildNote,
@@ -55,6 +56,26 @@ it("keeps a picture for its account only, until it is sent", async () => {
   expect(await createPictureStore("https://b.example/#me").read(id)).toBeUndefined();
   await pictures.tidy([id]);
   expect(await pictures.read(id)).toBeUndefined();
+});
+
+it("keeps a file on discard as long as another draft or a queued note needs the same id", async () => {
+  const pictures = createPictureStore(WEBID);
+  const draft = await pictures.keep(png("draft"));
+  const waiting = await pictures.keep(png("queued"));
+  const gone = await pictures.keep(png("gone"));
+  queue({ pictures: [{ id: waiting }] });
+  localStorage.setItem(
+    "notes-capture-draft:tab",
+    JSON.stringify({ webId: WEBID, images: [{ picture: draft }] }),
+  );
+  await pictures.tidy([draft, waiting, gone]);
+  expect(await (await pictures.read(draft))?.text()).toBe("draft");
+  expect(await (await pictures.read(waiting))?.text()).toBe("queued");
+  expect(await pictures.read(gone)).toBeUndefined();
+  localStorage.clear();
+  await pictures.tidy([draft, waiting]);
+  expect(await pictures.read(draft)).toBeUndefined();
+  expect(await pictures.read(waiting)).toBeUndefined();
 });
 
 it("clears pictures no note names, but not one a page may still be writing", async () => {
@@ -263,6 +284,9 @@ describe("a draft whose page closed while it was being saved", () => {
   });
 
   it("is known by its identity wherever the note went, and with nothing written is in no note", () => {
+    const other = draft({ noteId: "ijklmnop" });
+    expect(noteOfDraft(other, [written(other)])).toBeUndefined();
+    expect(noteOfDraft(other, [{ ...written(other), instanceId: undefined }])).toBeUndefined();
     const named = draft({ noteId: "abcdefgh", body: "Edited since" });
     expect(noteOfDraft(named, [written(draft(), "trashed")])?.url).toBe(url);
     expect(noteOfDraft({ ...named, noteId: "ijklmnop" }, [written(draft())])).toBeUndefined();

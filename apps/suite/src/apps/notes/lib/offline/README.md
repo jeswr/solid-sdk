@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 
 # Notes offline
 
@@ -56,7 +57,8 @@ after it, holds the note with this identity (an earlier attempt whose answer was
 or another tab), that note is adopted even if it was edited since; any other resource
 moves on to the next suffix. After 20 names (`MAX_CAPTURE_NAMES`) it gives up with an
 error that is not a network failure, so the note is marked failed instead of retried for ever. A note already in the pod is shown once, even before its
-queue entry is removed.
+queue entry is removed. Notes checks active notes, Archive and Trash for the same capture
+ID before replaying a save. This keeps a lost reply from bringing back a moved note.
 
 An unreachable pod (only fetch's own rejection counts) stops the drain and leaves every
 note waiting, however long the outage lasts; the drain is tried again with a backoff, on
@@ -87,6 +89,10 @@ the draft or queued note holds its id. When the note is sent, each picture is up
 its address recorded before the next one, so a send that stops half-way uploads none of them
 twice. A picture that can no longer be read from the device is left out and the person is told.
 Adding a picture to an open note still needs a connection.
+
+A recording keeps its file ID through retries, including retries from the device queue.
+If a previous attempt left a file there, Notes checks its format and bytes before using it.
+Discarding a draft removes its local recordings unless another draft or queued note needs them.
 
 A server that cuts off a picture it finds too large looks like one that can't be reached. When a
 note's picture gets no answer, a small request says which it is: if the pod answers that, the

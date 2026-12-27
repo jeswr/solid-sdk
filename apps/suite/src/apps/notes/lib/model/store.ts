@@ -187,10 +187,10 @@ export class NotesStore {
     });
   }
 
-  async uploadImage(file: Blob): Promise<string> {
+  async uploadImage(file: Blob, recordingId?: string): Promise<string> {
     await this.ensureContainers();
     if (file.type.startsWith("audio/"))
-      return uploadRecording(file, notesMediaContainer(this.podRoot), this.fetchImpl);
+      return uploadRecording(file, notesMediaContainer(this.podRoot), this.fetchImpl, recordingId);
     return uploadPodImage(file, notesMediaContainer(this.podRoot), async (input, init) => {
       // The shared uploader otherwise turns every status into the same "Upload failed".
       const response = await this.fetchImpl(input, init);
@@ -270,6 +270,18 @@ export class NotesStore {
     });
   }
 
+  private async filesIn(container: string) {
+    try {
+      const { dataset } = await readRdf(container, this.fetchImpl);
+      return containedResources(dataset, container).filter(
+        (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
+      );
+    } catch (error) {
+      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+      return undefined;
+    }
+  }
+
   /** `tell` hears what was left out, for a list that is shown. */
   private async readFolder(
     location: NoteLocation,
@@ -278,18 +290,11 @@ export class NotesStore {
     this.known ??= this.loadCopies();
     const known = await this.known;
     const container = this.containers[location];
-    let listing: ReturnType<typeof containedResources>;
-    try {
-      const { dataset } = await readRdf(container, this.fetchImpl);
-      listing = containedResources(dataset, container);
-    } catch (error) {
-      if (!(error instanceof RdfFetchError && error.status === 404)) throw error;
+    const children = await this.filesIn(container);
+    if (!children) {
       tell?.([]);
       return [];
     }
-    const children = listing.filter(
-      (resource) => isDirectChild(resource.id, container) && !resource.isContainer,
-    );
     const settled = Date.now() - SETTLED_MS;
     const fresh: NoteCopy[] = [];
     const missed: string[] = [];
@@ -469,6 +474,23 @@ export class NotesStore {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw new RangeError("Invalid capture key");
     await this.ensureContainers();
     const stem = `${toSlug(input.title) || "note"}-${key.replaceAll("-", "").slice(0, 12).toLowerCase()}`;
+    // A move keeps the original filename, sometimes with a further suffix.
+    // The original address may be free again even though the note still exists.
+    // Read only possible matches and always check the full identity.
+    const folders = await Promise.all(
+      Object.values(this.containers).map(
+        async (container) =>
+          (await this.filesIn(container))?.filter(
+            ({ id }) =>
+              id.startsWith(container + stem) &&
+              /^(?:-\d+)*\.ttl$/.test(id.slice(container.length + stem.length)),
+          ) ?? [],
+      ),
+    );
+    for (const { id } of folders.flat()) {
+      const existing = await this.read(id);
+      if (existing?.instanceId === key) return existing;
+    }
     for (let suffix = 1; suffix <= MAX_CAPTURE_NAMES; suffix++) {
       const url = `${this.containers.active}${stem}${suffix === 1 ? "" : `-${suffix}`}.ttl`;
       const dataset = buildNote(url, {

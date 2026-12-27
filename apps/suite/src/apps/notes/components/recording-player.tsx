@@ -4,6 +4,7 @@
 import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { mediaBlobUrl } from "@jeswr/suite-ui/blob-url";
 import {
+  type Editor,
   type EditorEvents,
   type NodeViewProps,
   NodeViewWrapper,
@@ -16,12 +17,23 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
 } from "react";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
-import { clock, readLabel, readRecording, recordingLabel, spokenLength } from "../lib/recordings";
+import { accessDenied, NO_ACCESS } from "../lib/model/errors";
+import {
+  clock,
+  readLabel,
+  readRecording,
+  recordingExtension,
+  recordingLabel,
+  spokenLength,
+} from "../lib/recordings";
+import { imagesHtml } from "../lib/ui/capture";
 import { downloadBlob } from "../lib/ui/download";
+import type { RestoreBody } from "../state/use-note-draft";
 
 let playing: HTMLAudioElement | undefined;
 /** A delayed response must not talk over a later Play or into the microphone. */
@@ -166,7 +178,9 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
               label={`Save the file of ${name}`}
               variant="ghost"
               onClick={() => {
-                if (file.current) downloadBlob(`${name}.${src.split(".").pop()}`, file.current);
+                if (!file.current) return;
+                const ending = recordingExtension(file.current.type);
+                downloadBlob(ending ? `${name}.${ending}` : name, file.current);
               }}
             >
               <Download size={18} aria-hidden="true" />
@@ -244,6 +258,13 @@ function Track({ src, label, fetchImpl, preview, children }: PlayerProps) {
   );
 }
 
+/** An unresolved name stays beside the recording, including when Close is pressed. */
+export function reviewRecordingName(editor: Editor | null) {
+  const field = editor?.view.dom.querySelector<HTMLInputElement>("[data-name-conflict] input");
+  field?.focus();
+  return !!field;
+}
+
 /** A recording in the text of a note, which whoever may change the note can name and take out. */
 function RecordingInNote({
   node,
@@ -253,10 +274,12 @@ function RecordingInNote({
   getPos,
   selected,
   fetchImpl,
-}: NodeViewProps & { fetchImpl: typeof fetch }) {
+  restoreBody,
+}: NodeViewProps & { fetchImpl: typeof fetch; restoreBody: RestoreBody | undefined }) {
   const label = String(node.attrs.alt ?? "");
-  const { name, seconds } = readLabel(label);
-  const [naming, setNaming] = useState<string>();
+  const { name } = readLabel(label);
+  const [naming, setNaming] = useState<{ start: string; value: string }>();
+  const explanation = useId();
   const rename = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const editable = editor.isEditable;
@@ -267,23 +290,31 @@ function RecordingInNote({
       field.current?.select();
     }
   }, [isNaming]);
-  const done = (keep: boolean, returnFocus = true) => {
-    if (naming === undefined) return;
+  // The node can be refreshed while the field is open. Only a change from
+  // what the person started with is theirs, even when the saved name changed.
+  const wanted = naming && recordingLabel(naming.value);
+  const changed = isNaming && wanted !== recordingLabel(naming.start) && wanted !== name;
+  const conflict = changed && naming.start !== name;
+  const done = (keep: boolean, returnFocus = true, replace = false) => {
+    if (!naming) return true;
+    if (keep && changed) {
+      if (!editor.isEditable || editor.isDestroyed) return false;
+      const pos = getPos();
+      const current = pos === undefined ? null : editor.state.doc.nodeAt(pos);
+      if (!current || current.attrs.src !== node.attrs.src) return false;
+      const latest = readLabel(String(current.attrs.alt ?? ""));
+      if (latest.name !== name || (conflict && !replace)) return false;
+      updateAttributes({ alt: recordingLabel(naming.value, latest.seconds) });
+    }
     setNaming(undefined);
-    const next = recordingLabel(naming, seconds);
-    if (keep && editor.isEditable && next !== label) updateAttributes({ alt: next });
     if (returnFocus) requestAnimationFrame(() => rename.current?.focus());
+    return true;
   };
   const leaveName = (event: FocusEvent<HTMLElement>) => {
     if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) done(true, false);
   };
   // Back can remove the whole editor without moving focus out of the name field first.
-  const changed = isNaming && recordingLabel(naming, seconds) !== label;
-  const saveName = useEffectEvent(() => {
-    if (editor.isDestroyed || !editor.isEditable) return false;
-    done(true, false);
-    return true;
-  });
+  const saveName = useEffectEvent(() => done(true, false));
   useEffect(() => {
     if (!changed) return;
     const save = () => saveName();
@@ -307,7 +338,7 @@ function RecordingInNote({
               ref={rename}
               label={`Rename ${name}`}
               variant="ghost"
-              onClick={() => setNaming(name)}
+              onClick={() => setNaming({ start: name, value: name })}
             >
               <Pencil size={16} aria-hidden="true" />
             </IconButton>
@@ -328,7 +359,20 @@ function RecordingInNote({
                   return copies;
                 };
                 const before = count();
+                const original = editor.getHTML();
                 deleteNode();
+                const without = editor.getHTML();
+                const restore = (body: string) => {
+                  if (body === without) return original;
+                  // The editor's gap no longer belongs to this version. Preserve
+                  // all later edits and avoid duplicating an already restored file.
+                  const src = String(node.attrs.src);
+                  const parsed = new window.DOMParser().parseFromString(body, "text/html");
+                  const copies = [...parsed.images].filter(
+                    (image) => image.getAttribute("src") === src,
+                  );
+                  return copies.length >= before ? body : body + imagesHtml([{ src, alt: label }]);
+                };
                 editor.commands.focus();
                 let gap = pos;
                 const follow = ({
@@ -348,10 +392,20 @@ function RecordingInNote({
                   onAutoClose: release,
                   action: {
                     label: "Undo",
-                    onClick: () => {
+                    onClick: async () => {
                       release();
-                      if (!editor.isDestroyed && editor.isEditable && count() < before)
-                        editor.commands.insertContentAt(gap, node.toJSON());
+                      if (!editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected) {
+                        if (count() < before) editor.commands.insertContentAt(gap, node.toJSON());
+                        return;
+                      }
+                      try {
+                        if (!restoreBody) throw new Error("The note has closed");
+                        await restoreBody(restore);
+                      } catch (error) {
+                        toast.error(
+                          accessDenied(error) ? NO_ACCESS : "Couldn't restore the recording.",
+                        );
+                      }
                     },
                   },
                 });
@@ -363,14 +417,24 @@ function RecordingInNote({
         )}
       </RecordingPlayer>
       {isNaming && (
-        <span className="notes-voice-rename" data-undo-scope="native">
+        <span
+          className="notes-voice-rename"
+          data-undo-scope="native"
+          data-name-conflict={conflict || undefined}
+        >
+          {conflict && (
+            <span role="alert" id={explanation}>
+              Someone else named this recording “{name}”. Which name would you like to keep?
+            </span>
+          )}
           <Input
             ref={field}
             aria-label="Name of the recording"
-            value={naming}
+            aria-describedby={conflict ? explanation : undefined}
+            value={naming.value}
             maxLength={120}
             onBlur={leaveName}
-            onChange={(event) => setNaming(event.target.value)}
+            onChange={(event) => setNaming({ ...naming, value: event.target.value })}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || !["Enter", "Escape"].includes(event.key)) return;
               event.preventDefault();
@@ -378,6 +442,11 @@ function RecordingInNote({
               done(event.key === "Enter");
             }}
           />
+          {conflict && (
+            <Button variant="outline" onClick={() => done(false)} onBlur={leaveName}>
+              Use saved name
+            </Button>
+          )}
           <Button
             variant="outline"
             onMouseDown={(event) => {
@@ -385,10 +454,10 @@ function RecordingInNote({
               if (document.documentElement.hasAttribute("data-phone-keyboard"))
                 event.preventDefault();
             }}
-            onClick={() => done(true)}
+            onClick={() => done(true, true, conflict)}
             onBlur={leaveName}
           >
-            Save name
+            {conflict ? "Keep my name" : "Save name"}
           </Button>
         </span>
       )}
@@ -396,9 +465,11 @@ function RecordingInNote({
   );
 }
 
-export function recordingNodeView(fetchImpl: typeof fetch) {
+export function recordingNodeView(fetchImpl: typeof fetch, restoreBody?: RestoreBody) {
   return ReactNodeViewRenderer(
-    (props: NodeViewProps) => <RecordingInNote {...props} fetchImpl={fetchImpl} />,
+    (props: NodeViewProps) => (
+      <RecordingInNote {...props} fetchImpl={fetchImpl} restoreBody={restoreBody} />
+    ),
     {
       // Another recording in the same place is another player.
       update: ({ oldNode, newNode, updateProps }) => {

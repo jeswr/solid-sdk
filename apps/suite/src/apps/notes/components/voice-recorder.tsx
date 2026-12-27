@@ -32,12 +32,16 @@ const never = () => () => {};
 export const useCanRecord = () => useSyncExternalStore(never, canRecordVoice, () => false);
 
 export interface Recorded {
+  /** The same file can reach storage from the preview or later from the device queue. */
+  id: string;
   file: File;
   /** Its name and length, as they stand in the note. */
   label: string;
 }
 /** What the box or the note around it does with a recording that is not in the note yet. */
 export interface RecordingControl {
+  /** Drop this recording before discarding its whole draft. */
+  cancel: () => void;
   /** Stop, and put what there is in the note without waiting for the person to listen. */
   settle: () => Promise<void> | undefined;
   /** Stop, and lead the person to it. False when there is nothing that could be lost. */
@@ -85,7 +89,7 @@ export function VoiceRecorderPanel({
   /** How long it was, taken before the recorder lets go of it. */
   const length = useRef(0);
   /** Where the recording goes once it is whole, when nobody waits to listen to it. */
-  const straight = useRef<((recorded?: Recorded) => void) | undefined>(undefined);
+  const straight = useRef<((result: Recorded | Error) => void) | undefined>(undefined);
   const settled = useRef<Promise<void> | undefined>(undefined);
   const [recorder] = useState(
     () =>
@@ -95,14 +99,14 @@ export function VoiceRecorderPanel({
             DEFAULT_NAME,
             Math.max(1, Math.round(length.current / 1000)),
           );
-          const recorded = { file, label };
+          const recorded = { id: crypto.randomUUID(), file, label };
           latest.current.taken = recorded;
           setTaken(recorded);
           straight.current?.(recorded);
         },
         (message) => {
-          straight.current?.();
           setProblem(message);
+          straight.current?.(new Error(message));
         },
         "notes",
         keepOnLeave
@@ -119,6 +123,12 @@ export function VoiceRecorderPanel({
     length.current = recorder.elapsed();
     recorder.send();
   }, [recorder]);
+  const cancel = useCallback(() => {
+    // Unmount normally keeps the recording. An explicit discard must win.
+    settled.current = Promise.resolve();
+    straight.current = undefined;
+    recorder.cancel();
+  }, [recorder]);
   const settle = useCallback(() => {
     if (settled.current) return settled.current;
     const now = recorder.snapshot().phase;
@@ -126,16 +136,21 @@ export function VoiceRecorderPanel({
     else if (now === "idle" || now === "asking") recorder.cancel();
     else
       settled.current = new Promise((resolve, reject) => {
-        straight.current = (recorded) =>
-          recorded ? latest.current.onKeep(recorded).then(resolve, reject) : resolve();
+        straight.current = (result) =>
+          result instanceof Error
+            ? reject(result)
+            : latest.current.onKeep(result).then(resolve, reject);
         if (now !== "sending") stop();
       });
     const pending = settled.current;
+    if (pending) setKeeping(true);
     void pending?.catch((error) => {
       if (settled.current !== pending) return;
       settled.current = undefined;
       straight.current = undefined;
-      report(error);
+      // An empty recording has its own explanation and retry button.
+      if (latest.current.taken) report(error);
+      else setKeeping(false);
     });
     return pending;
   }, [recorder, stop, report]);
@@ -148,6 +163,7 @@ export function VoiceRecorderPanel({
   );
   useLayoutEffect(() => {
     control.current = {
+      cancel,
       settle,
       hold: () => {
         const now = recorder.snapshot().phase;
@@ -161,7 +177,7 @@ export function VoiceRecorderPanel({
         return true;
       },
     };
-  }, [control, recorder, settle, stop, toMain]);
+  }, [control, recorder, cancel, settle, stop, toMain]);
   const start = useCallback(() => {
     setProblem(undefined);
     setNote(undefined);
@@ -200,7 +216,7 @@ export function VoiceRecorderPanel({
     if (view !== "idle" && view !== "sending") toMain();
   }, [view, toMain]);
   const keep = async (put: (recorded: Recorded) => Promise<void>) => {
-    if (!taken || keeping) return;
+    if (!taken || settled.current) return;
     setKeeping(true);
     setFailed(undefined);
     settled.current = put(taken);
@@ -212,8 +228,8 @@ export function VoiceRecorderPanel({
     }
   };
   const discard = () => {
-    settled.current = Promise.resolve();
-    recorder.cancel();
+    if (settled.current) return;
+    cancel();
     onClose();
   };
   const going = phase === "recording";

@@ -165,6 +165,7 @@ it.each([
     });
     await act(() => mocks.toast.error.mock.lastCall?.[1].action.onClick());
     expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]?.[4]).not.toBe(create.mock.calls[0]?.[4]);
     expect(create).toHaveBeenLastCalledWith(
       {
         title: "Edited after navigation",
@@ -251,12 +252,16 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
     expect.any(String),
   );
   expect(localStorage.getItem("notes-capture-draft:older")).not.toBeNull();
+  expect(JSON.parse(localStorage.getItem("notes-capture-draft:older") as string).noteId).toBe(
+    create.mock.calls[0]?.[4],
+  );
   await close(first.host);
   // Once the bar is free, the orphan whose recovery failed is offered in it,
   // and the reset after the successful capture does not wipe it.
   expect(first.host.querySelector("textarea")?.value).toBe("[X] Keep <this>\nand <that>");
   // Navigation's plain-text fallback saves unsupported syntax.
   await first.unmount();
+  expect(create.mock.lastCall?.[4]).toBe(create.mock.calls[0]?.[4]);
   expect(create).toHaveBeenLastCalledWith(
     { title: "[X] Keep <this>", body: "<p>and &lt;that&gt;</p>", labels: [] },
     false,
@@ -335,6 +340,7 @@ it("retries from the toast even when no capture bar is mounted", async () => {
   create.mockResolvedValue({} as StoredNote);
   await act(() => onClick());
   expect(create).toHaveBeenCalledTimes(3);
+  expect(new Set(create.mock.calls.map((call) => call[4])).size).toBe(1);
   expect(create).toHaveBeenLastCalledWith(
     { title: "Retry me later", body: "", labels: [] },
     false,
@@ -643,7 +649,9 @@ it.each([
   ["another word", { body: "<p>Breads</p>" }],
   ["another label", { labels: [] }],
   ["only in Trash", { location: "trashed" }],
-  ["another identity", { body: "<p>Breads</p>", instanceId: "other" }],
+  ["another identity", { instanceId: "other" }],
+  ["another word and identity", { body: "<p>Breads</p>", instanceId: "other" }],
+  ["same words without an identity", {}],
 ] satisfies [
   string,
   Partial<StoredNote>,
@@ -684,6 +692,35 @@ it("knows a cut-off note by its identity, and gives it the pin and colour it mis
   // Chosen on another device meanwhile.
   const chosen = { pinned: [stored.url], colours: { [stored.url]: "green" } };
   expect(change(chosen)).toEqual(chosen);
+  await ui.unmount();
+});
+
+it.each([
+  [false, "default", "yellow"],
+  [true, "yellow", "default"],
+] as const)("keeps a pin and colour changed during recovery (originally pinned %s)", async (pinned, colour, chosen) => {
+  const { ui, key, answer, open } = await cutOff({ noteId: "sent-once", pinned, colour });
+  await click(
+    ui.host.querySelector(`[aria-label="${pinned ? "Unpin" : "Pin"} note"]`) as HTMLButtonElement,
+  );
+  await click(ui.host.querySelector('[aria-label="Note colour"]') as HTMLButtonElement);
+  await click(document.querySelector(`input[value="${chosen}"]`) as HTMLInputElement);
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({
+    pinned: !pinned,
+    colour: chosen,
+  });
+  await answer({ ...stored, instanceId: "sent-once" });
+  expect(open()).toBe(false);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(mocks.context.updatePrefs).toHaveBeenCalledOnce();
+  const change = (mocks.context.updatePrefs as ReturnType<typeof vi.fn>).mock.lastCall?.[0];
+  expect(change({ pinned: pinned ? [stored.url] : [], colours: { [stored.url]: colour } })).toEqual(
+    {
+      pinned: pinned ? [] : [stored.url],
+      colours: { [stored.url]: chosen },
+    },
+  );
   await ui.unmount();
 });
 

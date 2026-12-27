@@ -116,19 +116,38 @@ export interface NoteImageCleanupResult {
   readonly denied?: true;
 }
 
+// Only formats the Notes uploaders write. A media folder can also contain unrelated
+// files, and a server may describe a WebM video with the same ending as a voice note.
+const UPLOAD_TYPES = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["svg", "image/svg+xml"],
+  ["webm", "audio/webm"],
+  ["m4a", "audio/mp4"],
+  ["ogg", "audio/ogg"],
+]);
+const uploadType = (url: string) =>
+  UPLOAD_TYPES.get(url.slice(url.lastIndexOf(".") + 1).toLowerCase());
+const matchesUpload = (url: string, head: Response) =>
+  head.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === uploadType(url);
+const hasVersion = (etag: string | null) => etag && !/^W\//i.test(etag);
+
 function mediaFile(url: string, podRoot: string): boolean {
   return (
     noteImageSource(url, podRoot) === url &&
     isDirectChild(url, notesMediaContainer(podRoot)) &&
-    !/\.(acl|acr)$/i.test(decodeURIComponent(url))
+    uploadType(url) !== undefined
   );
 }
 
 /** Any document whose current or restorable HTML may reference Notes media. */
 export interface ImageReferencingDocument {
   readonly url: string;
+  readonly title?: string | undefined;
   readonly body: string;
-  readonly revisions: readonly { readonly body: string }[];
+  readonly revisions: readonly { readonly title?: string | undefined; readonly body: string }[];
 }
 
 /**
@@ -149,20 +168,24 @@ export function planUnusedNoteImages(
   const loose: string[] = [...texts];
   for (const note of notes) {
     if (!note) throw new Error("A note could not be read. Image cleanup stopped.");
-    for (const body of [note.body, ...note.revisions.map((revision) => revision.body)]) {
+    for (const { title, body } of [note, ...note.revisions]) {
       const html = new window.DOMParser().parseFromString(body, "text/html");
-      for (const image of html.querySelectorAll("img[src]")) {
-        const src = image.getAttribute("src") as string;
-        try {
-          // Protect relative, entity-escaped and percent-encoded references too,
-          // even when the current editor would refuse to render that spelling.
-          const url = new URL(src, note.url);
-          url.search = "";
-          url.hash = "";
-          referenced.add(decodeURIComponent(url.href));
-        } catch {
-          // A malformed src cannot name a resource, but it may still spell a file name.
-          loose.push(src);
+      // Plain text, pasted links and smart chips can all be the last reference.
+      loose.push(body, html.body.textContent, title ?? "");
+      for (const attr of ["src", "href"]) {
+        for (const element of html.querySelectorAll(`[${attr}]`)) {
+          const src = element.getAttribute(attr) as string;
+          try {
+            // Protect relative, entity-escaped and percent-encoded references too,
+            // even when the current editor would refuse to render that spelling.
+            const url = new URL(src, note.url);
+            url.search = "";
+            url.hash = "";
+            referenced.add(decodeURIComponent(url.href));
+          } catch {
+            // A malformed src cannot name a resource, but it may still spell a file name.
+            loose.push(src);
+          }
         }
       }
     }
@@ -308,7 +331,12 @@ export class NoteImageCleanup {
           const document = parseDocument(url, (await readRdf(url, this.http)).dataset);
           // RDF that is not a document has no HTML body to reference an image from.
           if (document) {
-            notes.push({ url, body: document.body, revisions: document.revisions });
+            notes.push({
+              url,
+              title: document.title,
+              body: document.body,
+              revisions: document.revisions,
+            });
             read.add(url);
           }
           continue;
@@ -497,6 +525,11 @@ export class NoteImageCleanup {
             : "An image could not be checked. Try scanning again.",
           head,
         );
+      const etag = head.headers.get("etag");
+      // Ignore unrelated files before checking their size. A file lacking
+      // both a type and a strong version is counted but never offered.
+      if ((head.headers.has("content-type") || hasVersion(etag)) && !matchesUpload(url, head))
+        continue;
       const age = this.age(head);
       // Fail closed: just-uploaded images may belong to a note that is not saved yet.
       if (age === undefined || age < IMAGE_GRACE_MS) {
@@ -507,7 +540,7 @@ export class NoteImageCleanup {
       const bytes = Number(length);
       if (length === null || !/^\d+$/.test(length) || !Number.isSafeInteger(bytes))
         throw new Error("An image's size could not be checked");
-      old.push({ url, bytes, etag: head.headers.get("etag") });
+      old.push({ url, bytes, etag });
     }
     // Reading the whole pod takes a while, so only for images that could be offered.
     const free = new Set(
@@ -521,7 +554,7 @@ export class NoteImageCleanup {
     const found = old.filter(({ url }) => free.has(url));
     // Delete is conditional on a strong validator. Without one that image's delete would
     // fail after the user confirmed, so it is kept and reported; the others are still offered.
-    const images = found.filter(({ etag }) => etag && !/^W\//i.test(etag));
+    const images = found.filter(({ etag }) => hasVersion(etag));
     const unversioned = found.length - images.length;
     return {
       images,
@@ -589,7 +622,7 @@ export class NoteImageCleanup {
         const head = await this.http(image.url, { method: "HEAD" });
         if (head.status === 403) result.denied = true;
         const age = head.ok ? this.age(head) : undefined;
-        if (age === undefined || age < IMAGE_GRACE_MS) {
+        if (age === undefined || age < IMAGE_GRACE_MS || !matchesUpload(image.url, head)) {
           result.kept++;
           continue;
         }

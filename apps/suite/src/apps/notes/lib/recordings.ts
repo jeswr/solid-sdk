@@ -59,21 +59,59 @@ export function readLabel(label: string): { name: string; seconds?: number } {
 }
 
 const essence = (type: string | null) => type?.split(";")[0]?.trim().toLowerCase() ?? "";
+const discardReply = (response: Response) => {
+  void response.body?.cancel().catch(() => {});
+};
+
+/** A device copy has an ID without a suffix. Servers can also use media type aliases. */
+export function recordingExtension(type: string | null) {
+  const mime = essence(type);
+  if (!SOUND.test(mime)) return undefined;
+  if (mime.endsWith("webm")) return "webm";
+  return /(?:mp4|m4a)$/.test(mime) ? "m4a" : "ogg";
+}
 
 /** Stores a recording as a new file of the owner's, beside the pictures of notes. */
-export async function uploadRecording(file: Blob, container: string, http: typeof fetch) {
+export async function uploadRecording(
+  file: Blob,
+  container: string,
+  http: typeof fetch,
+  id: string = crypto.randomUUID(),
+) {
   const type = essence(file.type);
   const ending = ENDINGS.get(type);
   if (!ending || !file.size || file.size > MAX_RECORDING_BYTES) throw new Error("Not a recording");
-  const src = `${container}${crypto.randomUUID()}.${ending}`;
-  const { ok, status } = await http(src, {
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new RangeError("Invalid recording ID");
+  const src = `${container}${id}.${ending}`;
+  const response = await http(src, {
     method: "PUT",
     redirect: "error",
     headers: { "content-type": type, "if-none-match": "*" },
     body: file,
   });
-  if (!ok) throw Object.assign(new Error("Upload failed"), { status });
-  return src;
+  discardReply(response);
+  if (response.ok) return src;
+  let status = response.status;
+  if (status === 412) {
+    // A lost reply may be the only thing missing. Never overwrite another
+    // file or attach it to a note on the strength of a matching name alone.
+    const existing = await http(src, { redirect: "error" });
+    if (
+      existing.status === 200 &&
+      recordingExtension(existing.headers.get("content-type")) === ending
+    ) {
+      const copy = await readCappedBlob(existing, file.size);
+      if (copy.size === file.size) {
+        const bytes = new Uint8Array(await copy.arrayBuffer());
+        const original = new Uint8Array(await file.arrayBuffer());
+        if (bytes.every((value, index) => value === original[index])) return src;
+      }
+    } else {
+      discardReply(existing);
+      if (!existing.ok) status = existing.status;
+    }
+  }
+  throw Object.assign(new Error("Upload failed"), { status });
 }
 
 /** The bytes to play, or why there are none. Rejects when the pod gives no useful answer. */
@@ -84,9 +122,9 @@ export async function readRecording(
 ): Promise<Blob | "gone" | "not-sound"> {
   const response = await http(src, { signal, redirect: "error" });
   const type = essence(response.headers.get("content-type"));
-  const sound = SOUND.test(type);
+  const sound = recordingExtension(type);
   if (!response.ok || !sound) {
-    void response.body?.cancel().catch(() => {});
+    discardReply(response);
     if (response.status === 404 || response.status === 410) return "gone";
     if (response.ok) return "not-sound";
     throw Object.assign(new Error("Recording unavailable"), { status: response.status });

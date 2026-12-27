@@ -56,7 +56,22 @@ const MAYBE_SAVED =
 const UNKNOWN_STORAGE =
   "This text was kept without the storage it was for. Save it to the storage you have open, or discard it.";
 const CHECKING = "Checking whether this note was already saved…";
+const createProblem = (error: unknown) =>
+  (error as { status?: number } | null)?.status === 403
+    ? "You don't have access. Your note has been kept."
+    : "Couldn't create your note. Your text has been kept.";
 const captureRetry = "notes-capture-retry";
+interface CaptureUploads {
+  pending: Set<Promise<void>>;
+  receive?: (image: CaptureImage, old?: CaptureImage) => void;
+  discarded?: boolean;
+}
+// A recovered draft can leave the screen without being submitted. Keep its uploads
+// available to the next box in this tab, but only if it opens the exact saved draft.
+const waitingForFiles = new Map<
+  string,
+  { version: { current: string | null }; uploads: CaptureUploads }
+>();
 /** Whether the kept draft is still the text a failed save stored; unreadable storage counts as unchanged. */
 function keptUnchanged(key: string, kept: string | null) {
   try {
@@ -82,15 +97,16 @@ export function CaptureBar({ label }: { label?: string }) {
   const removalNotice = useId();
   // Uploads finish outside a redraw, even after this box has gone; they add to the latest list.
   const latestImages = useRef(images);
-  const keepImages = (next: readonly CaptureImage[]) => {
+  const keepImages = useCallback((next: readonly CaptureImage[]) => {
     latestImages.current = next;
     setImages(next);
-  };
-  const uploads = useRef(new Set<Promise<void>>());
+  }, []);
+  const uploads = useRef<CaptureUploads>({ pending: new Set() });
   const [uploading, setUploading] = useState(0);
   const canRecord = useCanRecord();
   const [recording, setRecording] = useState(false);
   const recorder = useRef<RecordingControl | null>(null);
+  const nameRecording = useRef(false);
   const [dropping, setDropping] = useState(false);
   /** The drawing being made, or the one of these images being changed. */
   const [drawing, setDrawing] = useState<OpenDrawing<CaptureImage>>();
@@ -126,6 +142,7 @@ export function CaptureBar({ label }: { label?: string }) {
   const recovery = useRef<string | null>(null);
   const captureSnapshot = useRef<string | null>(null);
   const persistTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(false);
   const captureText = expanded
     ? JSON.stringify({
         webId: session.webId,
@@ -149,6 +166,7 @@ export function CaptureBar({ label }: { label?: string }) {
     const text = captureSnapshot.current;
     if (text === null) return false;
     try {
+      if (!mounted.current && localStorage.getItem(captureKey) !== recovery.current) return false;
       // An upload may finish during Close, before React has painted its result.
       const written = {
         ...JSON.parse(text),
@@ -170,14 +188,35 @@ export function CaptureBar({ label }: { label?: string }) {
       return false;
     }
   }, [captureKey]);
+  const receiveFile = useCallback(
+    (image: CaptureImage, old?: CaptureImage) => {
+      const current = latestImages.current;
+      const replace =
+        old &&
+        (current.includes(old)
+          ? old
+          : current.find((item) =>
+              old.picture ? item.picture === old.picture : item.src === old.src,
+            ));
+      keepImages(
+        replace ? current.map((item) => (item === replace ? image : item)) : [...current, image],
+      );
+      // Copy first. An older persisted drawing may still be the only durable version.
+      if (persistCapture() && old?.picture) void onDevice.tidy([old.picture]);
+    },
+    [keepImages, onDevice, persistCapture],
+  );
   const submitted = useRef(false);
-  const mounted = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   const opening = useRef<HTMLInputElement>(null);
   /** Closed with the keyboard, which goes back to the closed box once the pod has the note. */
   const byKey = useRef(false);
   const latestClose = useRef(() => {});
   const reset = () => {
+    nameRecording.current = false;
+    uploads.current.discarded = true;
+    uploads.current = { pending: new Set() };
+    setUploading(0);
     cutOff.current = undefined;
     setExpanded(false);
     setTitle("");
@@ -198,25 +237,39 @@ export function CaptureBar({ label }: { label?: string }) {
       // stored and the bar open (a collapsed bar never holds text) until the
       // user picks Save anyway or Discard.
       persistCapture();
+      if (!mounted.current) {
+        const group = uploads.current;
+        const recordingDone = recording && recorder.current?.settle();
+        if (recordingDone) group.pending.add(recordingDone);
+        if (group.pending.size) {
+          const leaving = { version: recovery, uploads: group };
+          waitingForFiles.set(captureKey, leaving);
+          void Promise.allSettled(group.pending).then(() => {
+            if (recordingDone) group.pending.delete(recordingDone);
+            if (waitingForFiles.get(captureKey) === leaving) waitingForFiles.delete(captureKey);
+          });
+        }
+      }
       return;
     }
     // What was recorded until now belongs to this note, whether or not it was listened to.
     const recorded = recording && recorder.current?.settle();
-    if (recorded) uploads.current.add(recorded);
-    const waited = uploads.current.size > 0;
+    const { pending } = uploads.current;
+    if (recorded) pending.add(recorded);
+    const waited = pending.size > 0;
     if (waited) {
       // An image on its way belongs to this note: wait for it, holding the text here meanwhile.
       submitted.current = true;
       submitting.add(captureKey);
       persistCapture();
       if (mounted.current) setBusy(true);
-      const results = await Promise.allSettled(uploads.current);
-      if (recorded) uploads.current.delete(recorded);
+      const results = await Promise.allSettled(pending);
+      if (recorded) pending.delete(recorded);
       submitting.delete(captureKey);
       submitted.current = false;
       if (mounted.current) setBusy(false);
       if (recorded && results.some((result) => result.status === "rejected")) {
-        // Both storage and the device failed. Leave the preview and the typed text for another try.
+        // The microphone or the save failed. Leave the problem and text here for another try.
         persistCapture();
         if (mounted.current) return;
       }
@@ -248,27 +301,29 @@ export function CaptureBar({ label }: { label?: string }) {
       try {
         await create(saved, pinned, colour, kept, creating.current);
       } catch (error) {
+        // A gateway can report a failure after storage accepted the note.
+        // Retrying the same words must still name the original note.
+        const message = createProblem(error);
+        const attempt: CaptureDraft = {
+          webId: session.webId,
+          podRoot: session.storageUrl,
+          title,
+          body,
+          items,
+          ...(pictures.length ? { images: [...pictures] } : {}),
+          labels,
+          pinned,
+          colour,
+          error: message,
+          tabId,
+          updatedAt: Date.now(),
+          submitting: false,
+          noteId: creating.current,
+        };
+        cutOff.current = attempt;
         creating.current = undefined;
-        const message =
-          (error as { status?: number } | null)?.status === 403
-            ? "You don't have access. Your note has been kept."
-            : "Couldn't create your note. Your text has been kept.";
         try {
-          const text = JSON.stringify({
-            webId: session.webId,
-            podRoot: session.storageUrl,
-            title,
-            body,
-            items,
-            ...(pictures.length ? { images: pictures } : {}),
-            labels,
-            pinned,
-            colour,
-            error: message,
-            tabId,
-            updatedAt: Date.now(),
-            submitting: false,
-          });
+          const text = JSON.stringify(attempt);
           localStorage.setItem(captureKey, text);
           recovery.current = text;
         } catch {
@@ -403,11 +458,19 @@ export function CaptureBar({ label }: { label?: string }) {
           const own = drafts.find((draft) => draft.key === captureKey);
           if (own) setAside(own);
           // Copy before removing an orphan so the restored form remains durable.
-          const flagged = Boolean(saved.submitting || saved.maybeSaved || saved.noteId);
-          cutOff.current = flagged && !unknown(saved) ? saved : undefined;
+          const flagged = Boolean(
+            saved.submitting || saved.maybeSaved || (saved.noteId && !saved.error),
+          );
+          cutOff.current = (flagged || saved.noteId) && !unknown(saved) ? saved : undefined;
           const hold = flagged || unknown(saved);
           const text = JSON.stringify({ ...saved, tabId, submitting: false, maybeSaved: flagged });
           localStorage.setItem(captureKey, text);
+          const waiting = waitingForFiles.get(newest.key);
+          if (waiting && waiting.version.current === newest.text) {
+            uploads.current = waiting.uploads;
+            uploads.current.receive = receiveFile;
+            waitingForFiles.delete(newest.key);
+          }
           if (newest.key !== captureKey) removeExact(newest.key, newest.text);
           recovery.current = text;
           setTitle(saved.title);
@@ -439,7 +502,6 @@ export function CaptureBar({ label }: { label?: string }) {
           submitting.add(orphan.key);
           // Cut off as well, it is sent under the same name the next time, and never twice.
           const noteId = orphan.saved.noteId ?? crypto.randomUUID();
-          const unsent = orphan.text;
           try {
             const text = JSON.stringify({ ...orphan.saved, noteId });
             localStorage.setItem(orphan.key, text);
@@ -450,10 +512,12 @@ export function CaptureBar({ label }: { label?: string }) {
           void createNote
             .current({ ...input, labels }, pinned, colour, kept, noteId)
             .then(() => removeExact(orphan.key, orphan.text))
-            .catch(() => {
-              // Keep failed recoveries for the next mount. The pod has answered, so nothing is in doubt.
+            .catch((error) => {
               if (localStorage.getItem(orphan.key) === orphan.text)
-                localStorage.setItem(orphan.key, unsent);
+                localStorage.setItem(
+                  orphan.key,
+                  JSON.stringify({ ...orphan.saved, noteId, error: createProblem(error) }),
+                );
             })
             .catch(() => {})
             .finally(() => {
@@ -488,7 +552,7 @@ export function CaptureBar({ label }: { label?: string }) {
       window.removeEventListener(DRAFT_SETTLED, settled);
       window.removeEventListener(captureRetry, retry);
     };
-  }, [session.webId, session.storageUrl, captureKey, tabId]);
+  }, [session.webId, session.storageUrl, captureKey, tabId, receiveFile]);
   useEffect(() => {
     if (captureText === null) return;
     persistTimer.current = setTimeout(persistCapture, 200);
@@ -521,22 +585,27 @@ export function CaptureBar({ label }: { label?: string }) {
   // Use the latest words when a list arrives. Typing must never itself trigger a match.
   const checkDrafts = useEffectEvent((inPod: NonNullable<typeof active.data>) => {
     if (!inPod.length) return;
-    const settle = (draft: CaptureDraft) => {
+    const settle = (draft: CaptureDraft, pin = draft.pinned, tint = draft.colour) => {
       const note = noteOfDraft(draft, inPod);
-      // The page closed before it could give the new note its pin and colour.
+      // Fill in missing preferences. Only explicit edits during the check
+      // replace choices already made on another device.
       if (
         note &&
         draft.noteId &&
-        note.instanceId === draft.noteId &&
-        (draft.pinned || draft.colour !== "default")
+        (pin || tint !== "default" || pin !== draft.pinned || tint !== draft.colour)
       )
         updatePrefs((prefs) => ({
           ...prefs,
           pinned:
-            draft.pinned && !prefs.pinned.includes(note.url)
+            pin && !prefs.pinned.includes(note.url)
               ? [...prefs.pinned, note.url]
-              : prefs.pinned,
-          colours: { [note.url]: draft.colour, ...prefs.colours },
+              : !pin && draft.pinned
+                ? prefs.pinned.filter((url) => url !== note.url)
+                : prefs.pinned,
+          colours:
+            tint === draft.colour
+              ? { [note.url]: tint, ...prefs.colours }
+              : { ...prefs.colours, [note.url]: tint },
         }));
       return !!note;
     };
@@ -556,12 +625,12 @@ export function CaptureBar({ label }: { label?: string }) {
       if (
         !maybeSaved ||
         !last ||
-        uploading ||
+        uploads.current.pending.size ||
         recording ||
         drawing ||
         !sameWords(last, { title, body, items, images: latestImages.current, labels }) ||
         localStorage.getItem(captureKey) !== recovery.current ||
-        !settle(last)
+        !settle(last, pinned, colour)
       )
         return;
       localStorage.removeItem(captureKey);
@@ -593,6 +662,18 @@ export function CaptureBar({ label }: { label?: string }) {
     field?.focus();
     field?.setSelectionRange(field.value.length, field.value.length);
   }, [expanded]);
+  useLayoutEffect(() => {
+    if (recording || !nameRecording.current) return;
+    nameRecording.current = false;
+    // An upload may take long enough for the person to have moved on to the text.
+    if (busy || document.activeElement !== document.body) return;
+    const fields = root.current?.querySelectorAll<HTMLInputElement>(
+      ".notes-capture-recording input",
+    );
+    const name = fields?.[fields.length - 1];
+    name?.focus();
+    name?.select();
+  }, [recording, busy]);
   useEffect(() => {
     if (expanded || busy || !byKey.current) return;
     byKey.current = false;
@@ -670,26 +751,27 @@ export function CaptureBar({ label }: { label?: string }) {
     file: File,
     about: Pick<CaptureImage, "alt" | "voice">,
     old?: CaptureImage,
+    recordingId?: string,
   ): Promise<boolean> => {
+    // The next note gets its own set. A late upload from a discarded draft
+    // must never add a file, start a local copy or close a new recorder.
+    const group = uploads.current;
+    if (group.discarded) return Promise.resolve(false);
     setExpanded(true);
     if (!about.voice) setUploading((count) => count + 1);
     const add = (entry: Pick<CaptureImage, "src" | "picture">) => {
-      const image = { ...entry, ...about };
-      const { current } = latestImages;
-      keepImages(
-        old && current.includes(old)
-          ? current.map((item) => (item === old ? image : item))
-          : [...current, image],
-      );
-      // Copy first. An older persisted drawing may still be the only durable version.
-      const durable = persistCapture();
-      if (durable && old?.picture) void onDevice.tidy([old.picture]);
+      if (group.discarded) {
+        if (entry.picture) void onDevice.tidy([entry.picture]);
+        return false;
+      }
+      (group.receive ?? receiveFile)({ ...entry, ...about }, old);
       return true;
     };
     const keep = async () => {
       try {
-        return add({ src: "", picture: await onDevice.keep(file) });
+        return add({ src: "", picture: await onDevice.keep(file, recordingId) });
       } catch (error) {
+        if (group.discarded) return false;
         if (about.voice) {
           // A recording cannot be chosen again. Keep a way to save it even after navigation.
           toast.error(
@@ -708,9 +790,10 @@ export function CaptureBar({ label }: { label?: string }) {
     // Without an answer from the pod the image stays on this device and goes with the note.
     const added =
       connection === "online"
-        ? store.uploadImage(file).then(
+        ? store.uploadImage(file, recordingId).then(
             (src) => add({ src }),
             (error) => {
+              if (group.discarded) return false;
               if (isNetworkFailure(error)) return keep();
               if (about.voice) {
                 if (error?.status === 403)
@@ -728,11 +811,11 @@ export function CaptureBar({ label }: { label?: string }) {
           )
         : keep();
     const finished = () => {
-      uploads.current.delete(upload);
-      if (!about.voice) setUploading((count) => count - 1);
+      group.pending.delete(upload);
+      if (!about.voice && !group.discarded) setUploading((count) => count - 1);
     };
     const upload = added.then(finished, finished);
-    uploads.current.add(upload);
+    group.pending.add(upload);
     return added;
   };
   const addImages = (files: Iterable<File>) => {
@@ -930,9 +1013,11 @@ export function CaptureBar({ label }: { label?: string }) {
           {recording && (
             <VoiceRecorderPanel
               key={`${session.webId} ${session.storageUrl}`}
-              onKeep={async ({ file, label }) => {
-                await addFile(file, { alt: label, voice: true });
-                setRecording(false);
+              onKeep={async ({ file, label, id }) => {
+                if (await addFile(file, { alt: label, voice: true }, undefined, id)) {
+                  nameRecording.current = !submitted.current;
+                  setRecording(false);
+                }
               }}
               onClose={() => setRecording(false)}
               control={recorder}
@@ -1086,12 +1171,15 @@ export function CaptureBar({ label }: { label?: string }) {
                     variant="ghost"
                     disabled={busy}
                     onClick={() => {
+                      if (recording) recorder.current?.cancel();
                       try {
                         if (localStorage.getItem(captureKey) === recovery.current)
                           localStorage.removeItem(captureKey);
                       } catch {
                         // Nothing stored to discard.
                       }
+                      const { kept } = splitImages(latestImages.current);
+                      if (kept.length) void onDevice.tidy(kept.map(({ id }) => id));
                       captureSnapshot.current = null;
                       clearTimeout(persistTimer.current);
                       reset();

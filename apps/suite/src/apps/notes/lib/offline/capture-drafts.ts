@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** New notes still being written, as the box for them keeps them on this device: one per tab. */
 import { z } from "zod";
 import { NoteColour } from "../model/prefs";
@@ -98,18 +99,16 @@ type DraftWords = Pick<CaptureDraft, "title" | "body" | "labels"> & {
 export const sameWords = (a: DraftWords, b: DraftWords): boolean => wordsOf(a) === wordsOf(b);
 
 /**
- * The note in the pod that a draft became before the page closed: the one its create was naming,
- * or one with exactly its words, labels and pictures. Nothing else will do, since the draft is
- * dropped for it: a picture that only this device has is in no note yet, and the same words in
- * Trash are about to go.
+ * Only the note with the draft's identity can settle it. Older drafts without an identity
+ * can match by their exact words, labels and pictures outside Trash, provided every file
+ * has already reached storage.
  */
 export function noteOfDraft(
   draft: CaptureDraft,
   notes: readonly StoredNote[],
 ): StoredNote | undefined {
-  const named =
-    draft.noteId !== undefined && notes.find(({ instanceId }) => instanceId === draft.noteId);
-  if (named) return named;
+  if (draft.noteId !== undefined)
+    return notes.find(({ instanceId }) => instanceId === draft.noteId);
   const { sent, kept } = splitImages(draft.images ?? []);
   const written = recoveredNote(draft.title, draft.body, draft.items, sent);
   if (kept.length || !written) return undefined;

@@ -33,7 +33,9 @@ test("record, listen, rename and reopen a voice note", async ({ page }) => {
   await button(page, "Play Voice note").click();
   await button(page, "Pause Voice note").click();
   await button(page, "Add to note").click();
-  await page.getByRole("textbox", { name: "Name of the recording" }).fill("Morning birds");
+  const firstName = page.getByRole("textbox", { name: "Name of the recording" });
+  await expect(firstName).toBeFocused();
+  await firstName.fill("Morning birds");
   await page.getByRole("textbox", { name: "Note title" }).fill("Garden");
   await page.getByRole("textbox", { name: "Note text" }).fill("By the apple tree");
   await button(page, "Close").click();
@@ -73,6 +75,35 @@ test("record, listen, rename and reopen a voice note", async ({ page }) => {
   await openNote(page, "Garden");
   await expect(button(dialog, "Play Blackbird")).toBeInViewport();
   await expect(dialog.getByRole("slider", { name: "Position in Blackbird" })).toBeDisabled();
+});
+
+test("Undo restores a recording after Close and keeps the note's words", async ({ page }) => {
+  await page.goto("/notes");
+  await button(page, "Record").click();
+  await page.getByRole("textbox", { name: "Note title" }).fill("River walk");
+  await page.getByRole("textbox", { name: "Note text" }).fill("Downstream");
+  await enough(page);
+  await button(page, "Close").click();
+  const saved = card(page, "River walk");
+  await expect(saved).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  const dialog = await openNote(page, "River walk");
+  await button(dialog, "Remove Voice note").click();
+  await button(dialog, "Close").click();
+  await expect(dialog).toBeHidden();
+  await expect(saved).not.toContainText("Recording");
+  await button(
+    page.locator("[data-sonner-toast]").filter({ hasText: "Recording removed" }),
+    "Undo",
+  ).click();
+  await expect(saved).toContainText("Recording");
+  await expect(saved).toHaveAttribute("aria-busy", "false");
+  await historySettled(page);
+  await page.reload();
+  const reopened = await openNote(page, "River walk");
+  await expect(reopened.getByRole("textbox", { name: "Note body" })).toContainText("Downstream");
+  await button(reopened, "Play Voice note").click();
+  await expect(button(reopened, "Pause Voice note")).toBeVisible();
 });
 
 test("Back keeps a recording name typed with the phone keyboard open", async ({ page }) => {
