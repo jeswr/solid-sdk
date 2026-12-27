@@ -242,6 +242,15 @@ function MessageCard({
               others={replyTargets(message)}
               sender={mine ? undefined : sender}
               subject={message.subject}
+              message={{
+                owner: session.webId,
+                body: () =>
+                  message.quoted.segments
+                    .filter((s) => s.kind === "body")
+                    .map((s) => s.text)
+                    .join("")
+                    .trim(),
+              }}
               thread={thread}
               details={
                 <dl className="mail-details">

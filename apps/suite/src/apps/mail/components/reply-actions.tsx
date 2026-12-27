@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -13,6 +14,7 @@ import { Ellipsis, Forward, Reply, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { eventFromMail } from "@/lib/calendar-mail";
 import { encodeRef } from "@/lib/refs";
 import { CREATE_PARAM } from "@/shell/lib/registry";
 import type { ReplyMode } from "../lib/client";
@@ -40,6 +42,7 @@ export function ReplyActions({
   others,
   sender,
   subject,
+  message,
   thread,
   details,
 }: {
@@ -47,6 +50,7 @@ export function ReplyActions({
   others: number;
   sender?: { name: string; address?: string } | undefined;
   subject: string;
+  message: { owner: string; body: () => string };
   /** The conversation it is in. */
   thread: string;
   details: ReactNode;
@@ -57,9 +61,15 @@ export function ReplyActions({
   const known = email?.includes("@") ? email : undefined;
   const [open, setOpen] = useState(false);
   const contact = useContactPage(known, open);
-  const start = (page: string, name: "title" | "name", more = {}) => {
+  const task = () => {
     const { title, description } = takenFrom(subject, thread);
-    router.push(`${page}?${new URLSearchParams({ ...more, [name]: title, description })}`);
+    router.push(
+      `/tasks/inbox?${new URLSearchParams({ [CREATE_PARAM]: "task", title, description })}`,
+    );
+  };
+  const event = () => {
+    const { title, description } = takenFrom(subject, thread);
+    router.push(eventFromMail(message.owner, title, description, message.body(), known));
   };
   return (
     <>
@@ -97,14 +107,8 @@ export function ReplyActions({
             <DropdownMenuItem onSelect={() => setShown(!shown)}>
               {shown ? "Hide details" : "Show details"}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => start("/tasks/inbox", "title", { [CREATE_PARAM]: "task" })}
-            >
-              Add to Tasks
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => start("/calendar/e/new", "name")}>
-              Create event
-            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={task}>Add to Tasks</DropdownMenuItem>
+            <DropdownMenuItem onSelect={event}>Create event</DropdownMenuItem>
             {known && (
               <>
                 {contact ? (

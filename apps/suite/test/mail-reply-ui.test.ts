@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
@@ -108,14 +109,28 @@ async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string
 it("links Reply, Reply all and Forward to a prefilled compose", async () => {
   expect(replyHref(first, "all")).toBe(`/mail/compose?reply=${encodeRef(first)}&mode=all`);
   const many = await mount(
-    h(ReplyActions, { iri: first, others: 2, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 2,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   const links = [...many.host.querySelectorAll("a")].map((a) => a.textContent);
   expect(links).toEqual(["Reply", "Reply all", "Forward"]);
   expect(many.host.querySelector("nav")?.getAttribute("aria-label")).toBe("Answer this message");
   await many.unmount();
   const one = await mount(
-    h(ReplyActions, { iri: first, others: 1, subject: "Garden rota", thread, details: null }),
+    h(ReplyActions, {
+      iri: first,
+      others: 1,
+      subject: "Garden rota",
+      message: { owner: "alice", body: () => "" },
+      thread,
+      details: null,
+    }),
   );
   expect([...one.host.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
     "Reply",

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 "use client";
@@ -9,6 +10,10 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   Input,
   LoadingSkeleton,
   Popover,
@@ -40,6 +45,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type EmailEvent, emailSource, eventMail } from "@/lib/calendar-mail";
 import { dateLocale } from "@/lib/dates";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import {
@@ -73,6 +79,7 @@ import {
   withSourceCalendar,
 } from "../state/editing";
 import { FIRST_CALENDAR, FIRST_CHOICE, NOT_LOADED } from "../state/first-calendar";
+import { GuestError, guestAddresses, guestInvitation } from "../state/guest-email";
 import { inviteHref, inviteNote } from "../state/invite";
 import { suggestedText } from "../state/new-event";
 import { placeOf, type ReturnPlace, savedEventOf } from "../state/return-focus";
@@ -112,6 +119,8 @@ const Editing = createContext<
       consumeDraft: () => void;
       lastCalendar: string;
       remember: (calendar: string) => void;
+      guestsFor: (url: string) => readonly string[];
+      inviteGuests: (url: string, event: CalendarEvent, addresses: string[]) => void;
     }
   | undefined
 >(undefined);
@@ -134,6 +143,9 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
   const [quick, setQuick] = useState<Quick>();
   const [draft, setDraft] = useState<CalendarEvent>();
   const [lastCalendar, setLast] = useState("");
+  // This provider lives only for this visit and is keyed by the account and storage.
+  const guests = useRef(new Map<string, string[]>());
+  const [invitation, setInvitation] = useState<string>();
   const key = `suite:calendar:last:${session.webId}`;
   useEffect(() => {
     try {
@@ -154,6 +166,15 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
         consumeDraft: () => setDraft(undefined),
         lastCalendar,
         remember,
+        guestsFor: (url) => guests.current.get(url) ?? [],
+        inviteGuests: (url, event, addresses) => {
+          if (addresses.length) {
+            guests.current.set(url, addresses);
+            setInvitation(guestInvitation(event, addresses));
+          } else {
+            guests.current.delete(url);
+          }
+        },
         openQuick: (start, end, anchor) => {
           const visible =
             calendars.status === "ready"
@@ -174,6 +195,28 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      <Dialog
+        open={Boolean(invitation)}
+        onOpenChange={(open) => {
+          if (!open) setInvitation(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>Email your guests?</DialogTitle>
+          <DialogDescription>
+            Send the invitation in your email app. It includes the title, time and place. Your notes
+            stay here.
+          </DialogDescription>
+          <Button asChild>
+            <a href={invitation} onClick={() => setInvitation(undefined)}>
+              Email guests
+            </a>
+          </Button>
+          <Button variant="outline" onClick={() => setInvitation(undefined)}>
+            Not now
+          </Button>
+        </DialogContent>
+      </Dialog>
       {quick && (
         <QuickCreate
           key={String(quick.data.start)}
@@ -564,6 +607,8 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const start = params.get("start");
   const end = params.get("end");
   const cal = params.get("cal");
+  const mailId = params.get("mail");
+  const mail = eventRef === "new" ? eventMail(mailId, session.webId) : undefined;
   const suggested = params.get("name") ?? "";
   const about = params.get("description") ?? "";
   const date =
@@ -578,13 +623,17 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     setLoaded(undefined);
     try {
       if (eventRef === "new") {
+        if (mailId && !mail) {
+          setError("Open the email in Mail again to start this event.");
+          return;
+        }
         const visible = calendars.calendars.filter((c) => !prefs.hidden.includes(c.url));
         const first = visible.find((c) => c.url === editing?.lastCalendar) ?? visible[0];
         const convert = (s: string): CalendarDate => (s.length === 10 ? s : new Date(s));
         const usual = newEventTimes(date);
         const begin = start ? convert(start) : usual.start;
         const data = editing?.draft ?? {
-          ...suggestedText(params),
+          ...(mail ? { name: mail.name, description: mail.description } : suggestedText(params)),
           start: begin,
           end: end
             ? convert(end)
@@ -629,7 +678,19 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
     return () => {
       live = false;
     };
-  }, [eventRef, session, calendars.status, opening, start, end, cal, suggested, about, date]);
+  }, [
+    eventRef,
+    session,
+    calendars.status,
+    opening,
+    start,
+    end,
+    cal,
+    suggested,
+    about,
+    mailId,
+    date,
+  ]);
   return (
     <>
       <div className="cal-editor-background">
@@ -638,7 +699,12 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
       {calendars.status === "error" ? null : error ? (
         <div role="alert">{error}</div>
       ) : loaded ? (
-        <EventEditor key={`${eventRef}:${loaded.etag}`} item={loaded} occurrence={occurrence} />
+        <EventEditor
+          key={`${eventRef}:${loaded.etag}:${mailId}`}
+          item={loaded}
+          occurrence={occurrence}
+          mail={mail}
+        />
       ) : (
         <LoadingSkeleton label="Loading event" />
       )}
@@ -648,7 +714,9 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
 function EventEditor({
   item,
   occurrence,
+  mail,
 }: {
+  mail: EmailEvent | undefined;
   item: StoredItem<CalendarEvent>;
   occurrence: string | null;
 }) {
@@ -681,8 +749,21 @@ function EventEditor({
       };
     }
   });
-  const initial = snapshot.data;
+  const [savedEmail] = useState(() => {
+    if (!item.url || calendarHolding(known, item.url)?.shared) return;
+    return emailSource(snapshot.data.description ?? "", window.location.origin);
+  });
+  const initial = savedEmail ? { ...snapshot.data, description: savedEmail.source } : snapshot.data;
   const [own, setOwn] = useState(initial);
+  const hasEmail = Boolean(mail || savedEmail);
+  const originalText = mail?.message ?? savedEmail?.text ?? "";
+  const [message, setMessage] = useState(originalText);
+  const [initialGuests] = useState(
+    () => mail?.guest ?? editing?.guestsFor(item.url).join(", ") ?? "",
+  );
+  const [guests, setGuests] = useState(initialGuests);
+  const guestField = useRef<HTMLInputElement>(null);
+  const [guestWrong, setGuestWrong] = useState(false);
   // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
   const initialWhen = () =>
     readWhen(
@@ -742,6 +823,8 @@ function EventEditor({
   // A calendar the field picked by itself is not an edit (#616 F5).
   const autoCalendar = useRef<string | undefined>(undefined);
   const dirty =
+    message !== originalText ||
+    guests !== initialGuests ||
     JSON.stringify({
       data:
         own.inCalendar && own.inCalendar === autoCalendar.current
@@ -813,6 +896,9 @@ function EventEditor({
     if (ruleError) throw new Error(ruleError);
     const result = {
       ...data,
+      ...(hasEmail
+        ? { description: [message.trim(), data.description].filter(Boolean).join("\n\n") }
+        : {}),
       name: data.name.trim(),
       start: begin,
       end: finish,
@@ -841,6 +927,7 @@ function EventEditor({
         return;
       }
       const edited = assembled();
+      const addresses = guestAddresses(guests);
       setBusy(true);
       setScope(undefined);
       setError("");
@@ -852,10 +939,12 @@ function EventEditor({
         mode,
         zone,
       );
-      await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
+      const url = await applySeriesPlan({ plan, source, mode, target, mutations, replacement });
       // A new event never starts in someone else's calendar by itself.
       if (!target.shared) editing?.remember(target.url);
-      const invite = item.url ? undefined : inviteHref(edited, target, session.storageUrl);
+      editing?.inviteGuests(url, edited, addresses);
+      const invite =
+        item.url || addresses.length ? undefined : inviteHref(edited, target, session.storageUrl);
       const note = inviteNote(edited);
       setSavedEvent({
         ...savedEventOf(edited, target.url),
@@ -889,9 +978,14 @@ function EventEditor({
       return;
     }
     try {
-      if (action === "save") assembled();
+      if (action === "save") {
+        guestAddresses(guests);
+        assembled();
+      }
     } catch (failure) {
       setError((failure as Error).message);
+      setGuestWrong(failure instanceof GuestError);
+      if (failure instanceof GuestError) guestField.current?.focus();
       const wrong = failure instanceof EndError;
       setEndWrong(wrong);
       if (wrong) endDate.current?.focus();
@@ -920,6 +1014,18 @@ function EventEditor({
     <Button type="button" variant="destructive" disabled={busy} onClick={() => request("delete")}>
       Delete
     </Button>
+  );
+  const email = hasEmail && emailSource(data.description ?? "", window.location.origin);
+  const description = (
+    <label className="cal-field" htmlFor="cal-event-description">
+      Description
+      <Textarea
+        dir="auto"
+        id="cal-event-description"
+        value={data.description ?? ""}
+        onChange={(e) => setOwn({ ...own, description: e.target.value })}
+      />
+    </label>
   );
   const form = (
     <div className="cal-form">
@@ -993,6 +1099,31 @@ function EventEditor({
             setOwn({ ...own, inCalendar });
           }}
         />
+        <div className="cal-field">
+          <label htmlFor="cal-guests">
+            Guests
+            <Input
+              id="cal-guests"
+              ref={guestField}
+              autoComplete="off"
+              inputMode="email"
+              dir="ltr"
+              placeholder="name@example.org"
+              value={guests}
+              aria-invalid={guestWrong}
+              aria-describedby={guestWrong ? ERROR_ID : "cal-guests-hint"}
+              onChange={(e) => {
+                if (guestWrong) setError("");
+                setGuestWrong(false);
+                setGuests(e.target.value);
+              }}
+            />
+          </label>
+          <p className="cal-muted" id="cal-guests-hint">
+            Separate emails with commas. Invite after saving. Addresses stay here until you leave
+            Calendar.
+          </p>
+        </div>
         <label className="cal-field" htmlFor="cal-event-location">
           Location
           <Input
@@ -1002,15 +1133,35 @@ function EventEditor({
             onChange={(e) => setData({ ...data, location: e.target.value })}
           />
         </label>
-        <label className="cal-field" htmlFor="cal-event-description">
-          Description
-          <Textarea
-            dir="auto"
-            id="cal-event-description"
-            value={data.description ?? ""}
-            onChange={(e) => setOwn({ ...own, description: e.target.value })}
-          />
-        </label>
+        {hasEmail ? (
+          <div className="cal-field">
+            <p id="cal-email-hint" className="cal-muted">
+              Anyone who can see the event can read this text and see the link.{" "}
+              {mail?.truncated && "Only the start of the email is here."}
+            </p>
+            <label htmlFor="cal-email">
+              Email text
+              <Textarea
+                id="cal-email"
+                dir="auto"
+                value={message}
+                aria-describedby="cal-email-hint"
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </label>
+            {email && (
+              <a href={email.link} target="_blank" rel="noopener noreferrer">
+                Open the email
+              </a>
+            )}
+            <details>
+              <summary>Edit email link</summary>
+              {description}
+            </details>
+          </div>
+        ) : (
+          description
+        )}
         <details
           className="cal-options"
           open={options}
@@ -1087,7 +1238,7 @@ function EventEditor({
           >
             <SheetTitle>{item.url ? "Edit event" : "New event"}</SheetTitle>
             <SheetDescription className="sr-only">
-              Title, dates, calendar, place, description, repeat and reminders.
+              Title, dates, calendar, guests, place, description, repeat and reminders.
             </SheetDescription>
             {form}
             <div className="cal-editor-end">

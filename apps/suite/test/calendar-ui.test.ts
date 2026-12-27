@@ -6,6 +6,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import "./helpers/british-dates";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { eventFromMail } from "../src/lib/calendar-mail";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
@@ -720,6 +721,86 @@ const submitForm = (host: HTMLElement) =>
       .querySelector("form")
       ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+it("explains how to recover a draft when a private email link is reopened in another tab", async () => {
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { mail: "another-tab" };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/open the email.*again/i);
+  expect(document.querySelector(".cal-editor-page")).toBeNull();
+});
+
+it("shows a named link when turning a message into an event, even when editing it again", async () => {
+  await withoutCalendars();
+  const account = mocks.session as PodSession;
+  const thread = `${window.location.origin}/mail/t/YWJj`;
+  const line = `From this email: ${thread}`;
+  const href = eventFromMail(account.webId, "Re: Lunch", line, "At noon?", "hi@example.org");
+  const { pathname, searchParams } = new URL(href, window.location.origin);
+  mocks.path = pathname;
+  mocks.extra = { start: "2026-11-01", end: "2026-11-02", ...Object.fromEntries(searchParams) };
+  const mounted = await mount(
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }),
+  );
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(editor.querySelector<HTMLInputElement>("#cal-event-title")?.value).toBe("Lunch");
+  expect(editor.querySelector<HTMLInputElement>("#cal-guests")?.value).toBe("hi@example.org");
+  expect(editor.querySelector<HTMLTextAreaElement>("#cal-email")?.value).toBe("At noon?");
+  expect(editor.querySelector("a")?.textContent).toBe("Open the email");
+  await changeField(editor.querySelector("#cal-guests") as HTMLInputElement, "");
+  await submitForm(editor);
+  await settle();
+  const [created] = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
+    new Date("2026-11-01"),
+    new Date("2026-11-02"),
+  );
+  if (!created) throw new Error("Missing event");
+  expect(created.data.description).toBe(`At noon?\n\n${line}`);
+  expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+  mocks.path = `/calendar/e/${encodeRef(created.url)}`;
+  mocks.extra = {};
+  await mounted.render(
+    h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(created.url) }) }),
+  );
+  await settle();
+  const again = document.querySelector(".cal-editor-page") as HTMLElement;
+  expect(again.querySelector("a")?.getAttribute("href")).toBe(thread);
+  expect(again.querySelector<HTMLTextAreaElement>("#cal-email")?.value).toBe("At noon?");
+  expect(again.querySelector("details")?.open).toBe(false);
+  expect(again.querySelector<HTMLTextAreaElement>("#cal-event-description")?.value).toBe(line);
+});
+
+it("saves one event with guests to email and keeps the addresses off the calendar", async () => {
+  const editor = await newFirstEvent();
+  const account = mocks.session as PodSession;
+  const field = editor.querySelector<HTMLInputElement>("#cal-guests");
+  expect(field).toBeTruthy();
+  if (!field) throw new Error("No guest field");
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "Trip");
+  await changeField(field, "unfinished@");
+  await submitForm(editor);
+  expect(document.activeElement).toBe(field);
+  expect(editor.querySelector('[role="alert"]')?.textContent).toMatch(/email address/i);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  await changeField(field, "first@example.org,other@example.org");
+  await submitForm(editor);
+  await settle();
+  const action = document.querySelector<HTMLAnchorElement>('a[href^="mailto:"]');
+  expect(action?.textContent).toContain("Email guests");
+  const mail = new URL(action?.href ?? "");
+  expect(mail.searchParams.get("bcc")).toBe("first@example.org,other@example.org");
+  expect(mail.searchParams.get("subject")).toContain("Trip");
+  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/my-calendar/`,
+    new Date("2026-11-01"),
+    new Date("2026-11-02"),
+  );
+  expect(events.map((e) => e.data.name)).toEqual(["Trip"]);
+  expect(JSON.stringify(events)).not.toContain("first@example.org");
+});
+
 it("saves the first event of an empty account in a new My calendar, made once", async () => {
   const editor = await newFirstEvent();
   const account = mocks.session as PodSession;
