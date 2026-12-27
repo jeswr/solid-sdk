@@ -51,6 +51,26 @@ describe("calendar_list", () => {
     ).toBe("every 2 months on the 2nd Tue, Mon, the last Fri, the 1st Tue");
   });
 
+  it("names the last Friday on every occurrence through the closing time", async () => {
+    await seed.event(pod, "personal", "review", {
+      name: "Review",
+      start: at("2027-01-29T09:00:00Z"),
+      timeZone: "Europe/London",
+      recurrence: { frequency: "MONTHLY", byDay: ["-1FR"], until: at("2027-02-26T09:00:00Z") },
+    });
+    const { call } = await connect(pod.port);
+    const { events } = await call("calendar_list", {
+      from: "2027-01-01",
+      to: "2027-03-31",
+      ...LONDON,
+    });
+    const repeats = "every month on the last Fri until Fri 26 Feb 2027";
+    expect(events).toMatchObject([
+      { start: "2027-01-29T09:00:00+00:00", repeats },
+      { start: "2027-02-26T09:00:00+00:00", repeats },
+    ]);
+  });
+
   it("answers what is on tomorrow, in order, with all-day events first", async () => {
     await seed.event(pod, "personal", "late", {
       name: "Dinner",
