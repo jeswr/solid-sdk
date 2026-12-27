@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /**
  * Events that repeat. One document holds them all: it says when the first date is, how it repeats
  * (an iCalendar rule), by which time zone's clock, and which days are left out. Every date is known
@@ -220,13 +221,17 @@ function dateAt(
   const zone = event.timeZone as string;
   const first = wallOf(+startDate, zone);
   const start = wall === first ? startDate : new Date(instantOf(wall, zone));
+  let deadline = rsvpDeadline;
+  if (rsvpDeadline && wall !== first) {
+    const due = instantOf(wall - first + wallOf(+rsvpDeadline, zone), zone);
+    // A missing local time can jump past the meeting. Keep the first date's lead time then.
+    deadline = new Date(due > +start ? +start - (+startDate - +rsvpDeadline) : due);
+  }
   return {
     day,
     start,
     ...(endDate && { end: new Date(+start + +endDate - +startDate) }),
-    ...(rsvpDeadline && {
-      deadline: new Date(instantOf(wall - first + wallOf(+rsvpDeadline, zone), zone)),
-    }),
+    ...(deadline && { deadline }),
   };
 }
 

@@ -57,7 +57,9 @@ as an `xsd:date` and given in the data as midnight UTC of that day, so a reply t
   `nextDate` gives the one that is on or comes next.
   `lastDate` finds the last date, leaving out those called off unless given `{ skipped: true }`.
   `currentDate` gives the event as it is on its next date, or on its last. `onDate` gives the event as it is on a given date. Each date keeps the
-  clock time, the length and the reply deadline of the first. A time that the clocks skip moves on by as much as they do; one that comes twice is the first.
+  clock time, the length and the reply deadline of the first. The first start and deadline keep their exact instants.
+  Later dates move a missing time forward by the clock change and use the first occurrence of a repeated time.
+  If that would put a deadline after the start, the deadline keeps its original lead time instead.
 - A month without the day (the 31st) has no date. `COUNT` includes dates that are skipped.
 - No event is followed for more than 20,000 dates, or past the year 9998.
 - A reply with `onDate` is about that date, and one without is about every date. `repliesOn(replies, day)` gives those that count for a

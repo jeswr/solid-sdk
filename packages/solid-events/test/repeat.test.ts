@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { describe, expect, it } from "vitest";
 import {
   currentDate,
@@ -197,6 +198,24 @@ describe("rules", () => {
 });
 
 describe("clock changes", () => {
+  it("keeps the exact first reply deadline in the second occurrence of an autumn hour", () => {
+    const due = from("2027-11-07T07:30:00Z", "FREQ=DAILY;COUNT=2", {
+      timeZone: "America/New_York",
+      rsvpDeadline: at("2027-11-07T06:15:00.125Z"),
+    });
+    expect(eventDates(due)[0]?.deadline).toEqual(due.rsvpDeadline);
+  });
+  it("keeps the original lead time when the spring jump would put a cutoff after the start", () => {
+    const due = from("2027-03-13T08:15:00Z", "FREQ=DAILY;COUNT=3", {
+      timeZone: "America/New_York",
+      rsvpDeadline: at("2027-03-13T07:45:00Z"),
+    });
+    expect(eventDates(due).map(({ deadline }) => deadline)).toEqual([
+      at("2027-03-13T07:45:00Z"),
+      at("2027-03-14T06:45:00Z"),
+      at("2027-03-15T06:45:00Z"),
+    ]);
+  });
   it("keeps the time on the clock in spring and in autumn", () => {
     expect(starts(from("2027-03-21T19:00:00Z", "FREQ=WEEKLY;COUNT=2"))).toEqual([
       "2027-03-21T19:00Z",
