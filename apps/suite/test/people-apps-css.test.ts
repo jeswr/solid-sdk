@@ -15,6 +15,11 @@ const rules = (sheet: string, selector: string) =>
     .map(([, , body]) => body)
     .join("\n");
 
+it("leaves the width of the font size field for the digits, including half points", () => {
+  const docs = css("docs/components/docs.css");
+  expect(rules(docs, ".docs-font-size input")).toContain("padding-inline: 2px");
+});
+
 it("stretches a mail's link over its whole row, under the checkbox and the star", () => {
   const mail = css("mail/components/mail.css");
   expect(rules(mail, ".mail-row")).toContain("position: relative");
