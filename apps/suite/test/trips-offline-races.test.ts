@@ -278,3 +278,17 @@ it.each([
     expect(sender.edits.read()).toBeUndefined();
   }
 });
+
+it("keeps the unseen file out of automatic cleanup even when Delete must be retried", async () => {
+  const t = await twoTabs();
+  const partial = { trips: t.state.getSnapshot().trips, reservations: [] };
+  await t.disconnected(partial).removeTrip(t.a).saved;
+  vi.spyOn(t.store, "deleteTrip").mockRejectedValueOnce(new Error("Refused"));
+  expect((await (await t.reopen()).send()).failed).toHaveLength(1);
+  const next = await t.reopen();
+  await next.send();
+  expect((await t.store.load()).reservations).toMatchObject([{ id: t.room.id }]);
+  expect(next.state.getSnapshot().retained).toMatchObject([
+    { count: 1, unused: [{ id: t.room.id }] },
+  ]);
+});

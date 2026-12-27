@@ -442,20 +442,11 @@ export function keptChanges(device: Device, key: string) {
     },
     /** Another tab can undo a deletion while the request is on the wire. It must know
      * that simply removing the edit can no longer cancel the request. */
-    sending(op: Removal, latest: Records) {
+    sending(op: Removal, _latest: Records) {
       const kept = read();
       const current = kept?.waiting.find((other) => keyOf(other) === keyOf(op));
       if (!kept || !current || restoring(current)) return;
-      const trip = byId(latest.trips, op.id);
-      const sent: Removal =
-        op.kind === "delete trip" && trip
-          ? {
-              ...op,
-              sending: true,
-              trip,
-              bookings: latest.reservations.filter((item) => trip.reservations.includes(item.id)),
-            }
-          : { ...op, sending: true };
+      const sent: Removal = { ...op, sending: true };
       if (
         write({
           ...kept,
@@ -658,7 +649,7 @@ export async function send(
     if (!kept || !sent) return false;
     const undo =
       op.kind === "delete trip"
-        ? state.removeTrip(op.id, previousReaders(sent.readers, op.id))
+        ? state.removeTrip(op.id, previousReaders(sent.readers, op.id), op.bookings)
         : state.removeBooking(op.item.id, op.id, true);
     const removed = await undo.saved;
     if (signal.aborted) return false;

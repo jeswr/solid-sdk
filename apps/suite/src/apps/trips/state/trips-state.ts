@@ -1261,12 +1261,16 @@ export function createTripsState(
      * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
      * Returns the way back, which gives the trip and those bookings new documents.
      */
-    removeTrip(id: string, earlier?: SeenAudience): Removal {
+    removeTrip(id: string, earlier?: SeenAudience, shownFiles?: readonly Reservation[]): Removal {
       if (earlier && wasSharedWithOthers(earlier)) shared.add(actual(id));
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
-      const unchanged = asSeen([{ id }, ...bookings]);
+      // Inline details live in the document being deleted. Separate files can stay
+      // behind for review, even if this read is the first time we can see them.
+      const unchanged = asSeen([{ id }, ...bookings.filter((item) => isInline(id, item.id))]);
+      const checkRetry = asSeen(bookings);
+      const known = shownFiles ?? bookings;
       const operation: Pending = {
         of: { what: tripName(id), act: "delete" },
         about: () => [id, ...bookings.map((item) => item.id)],
@@ -1277,8 +1281,11 @@ export function createTripsState(
           ...snapshot,
           trips: snapshot.trips.filter((trip) => !is(trip, id)),
         }),
-        again: async (snapshot) =>
-          snapshot.trips.some((trip) => is(trip, id)) ? operation.persist(snapshot) : snapshot,
+        again: async (snapshot) => {
+          if (!snapshot.trips.some((trip) => is(trip, id))) return snapshot;
+          checkRetry();
+          return operation.persist(snapshot);
+        },
         persist: async (snapshot) => {
           const trip = snapshot.trips.find((entry) => entry.id === actual(id));
           if (!trip) throw missing(id, "Trip no longer exists");
@@ -1307,9 +1314,18 @@ export function createTripsState(
           const removed: Reservation[] = [];
           for (const item of free) {
             if (deletion.undone) break;
+            const original = known.find((file) => is(item, file.id));
+            // Undo can recreate a shown booking at a new address and version here.
+            // Otherwise, automatic cleanup is limited to the version the owner saw.
+            const privateFile =
+              original?.etag === item.etag &&
+              original?.modified === item.modified &&
+              privateTrip &&
+              !isShared(store.readers?.(item.id));
             if (
-              !addedTo(item.id, trip.id) &&
-              (!privateTrip || isShared(store.readers?.(item.id)))
+              !original ||
+              !sameBooking(original, item) ||
+              (!addedTo(item.id, trip.id) && !privateFile)
             ) {
               offered.push(item);
               continue;
