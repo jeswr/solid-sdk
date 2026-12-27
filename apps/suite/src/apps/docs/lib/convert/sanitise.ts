@@ -145,6 +145,16 @@ export function sanitiseImport(html: string, skipped: SkippedItem[] = []): strin
         if (!allowedTags.includes(tagName)) reportSkipped(skipped, "Unsupported HTML");
         const style = sanitiseStyles(attribs.style ?? "");
         delete attribs.style;
+        // The editor restores this pair on links, including the ones in
+        // imported Word notes. Strip it without reporting lost formatting.
+        if (
+          tagName === "a" &&
+          attribs.target === "_blank" &&
+          attribs.rel === "noopener noreferrer"
+        ) {
+          delete attribs.target;
+          delete attribs.rel;
+        }
         for (const key of Object.keys(attribs)) {
           if (!(allowedAttributes[tagName] ?? []).includes(key)) {
             delete attribs[key];

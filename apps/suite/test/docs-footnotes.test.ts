@@ -199,6 +199,25 @@ describe("signs and notes", () => {
     ]);
     expect(normaliseNote([{ type: "image" }])).toEqual(EMPTY_NOTE);
   });
+  it("reads pictures and text inside an unfamiliar inline wrapper in order", () => {
+    const address = "https://pod.example/diagram";
+    const note = normaliseNote([
+      p(
+        t("See "),
+        {
+          type: "inlineGroup",
+          content: [
+            { type: "image", attrs: { alt: "Diagram", src: address } },
+            { type: "marker" },
+            t(" for directions"),
+          ],
+        },
+        t("."),
+      ),
+    ]);
+    expect(note.map(jsonWords)).toEqual(["See Diagram for directions."]);
+    expect(note[0]?.content?.[1]).toMatchObject(t("Diagram", link(address)));
+  });
   it("shares notes beside the text and reads the ones that signs name", () => {
     const shared = new Doc();
     writeFootnotes(shared, { a: [p(t("One"))], b: [p(t("Two"))] });
@@ -473,6 +492,34 @@ describe("Markdown", () => {
     const markdown = exportMarkdown(withFootnotes(result.json, saved));
     expect(markdown).toContain("[^1]: [Drawing a plan](https://pod.example/plan.png)");
     expect(read(importMarkdown(markdown, "again.md", "editable").json)).toEqual(read(result.json));
+    const bytes = await Packer.toArrayBuffer(await toDocx(result.json, upload as never));
+    const word = Object.assign(new File([bytes], "plan.docx"), { arrayBuffer: async () => bytes });
+    const reopened = await convertImport(word, session, upload, () => {});
+    expect(read(reopened.json)).toEqual(read(result.json));
+    expect(reopened.html).toContain('href="https://pod.example/plan.png"');
+    expect(reopened.skipped.map(({ label }) => label)).toEqual([
+      "Some formatting may differ from the original",
+    ]);
+  });
+
+  it("recognises the link protections written by the editor and reports other attributes", () => {
+    const source =
+      '<p><a href="https://pod.example/plan.png" target="_blank" rel="noopener noreferrer">Plan</a></p>';
+    const { json, skipped } = importHtml(source);
+    expect(skipped).toEqual([]);
+    expect(json.content?.[0]?.content?.[0]?.marks?.[0]?.attrs).toMatchObject({
+      href: "https://pod.example/plan.png",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    for (const changed of [
+      source.replace("noopener noreferrer", "opener"),
+      source.replace("_blank", "preview"),
+    ]) {
+      const other = importHtml(changed);
+      expect(other.skipped).toEqual([{ label: "Unsupported attributes", count: 2 }]);
+      expect(other.json).toEqual(json);
+    }
   });
 
   it("keeps pictures in place among the words of a note and counts each link once", () => {

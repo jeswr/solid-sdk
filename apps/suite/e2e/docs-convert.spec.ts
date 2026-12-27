@@ -76,6 +76,66 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await audit(page);
 });
 
+test("keeps a footnote picture linked and its number shared through Word", async ({
+  page,
+  baseURL,
+}, info) => {
+  test.slow();
+  const picture = new URL("/route-map.png", baseURL).href;
+  let requests = 0;
+  await page.route(picture, (route) => {
+    requests++;
+    return route.abort();
+  });
+  await upload(page, {
+    name: "Journey.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(
+      `First[^a]: here. Again[^a]: there. Later[^b].\n\n[^a]: ![Route map](${picture})\n\n[^b]: Timetable`,
+    ),
+  });
+  const summary = page.getByRole("dialog", { name: "Document imported", exact: true });
+  await expect(summary.getByRole("list", { name: "Imported in another form" })).toHaveText(
+    "Footnote pictures kept as links (1)",
+  );
+  await audit(page);
+  await page.screenshot({ path: `e2e/screenshots/docs-note-import-${info.project.name}.png` });
+
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  const signs = body.locator('[role="doc-noteref"]');
+  const first = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  async function openAndCheckNotes() {
+    await expect(summary).toBeVisible();
+    await summary.getByRole("button", { name: "Open document", exact: true }).click();
+    await expect(body).toContainText(": here");
+    await expect(body).toContainText(": there");
+    await expect(signs).toHaveCount(3);
+    for (const [i, number] of ["1", "1", "2"].entries())
+      await expect(signs.nth(i)).toHaveAttribute("data-number", number);
+    await expect(first).toHaveText("Route map");
+    await expect(first.locator("a")).toHaveAttribute("href", picture);
+    await expect(page.getByRole("textbox", { name: "Footnote 2", exact: true })).toHaveText(
+      "Timetable",
+    );
+  }
+  await openAndCheckNotes();
+  const result = await readDownload(page, "Microsoft Word (.docx)");
+  await upload(page, {
+    name: result.name,
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: result.bytes,
+  });
+  await openAndCheckNotes();
+  await signs.nth(1).click();
+  await expect(first).toBeFocused();
+  await first.press("Control+End");
+  await page.keyboard.insertText(" updated");
+  for (const i of [0, 1])
+    await expect(signs.nth(i)).toHaveAccessibleName("Footnote 1: Route map updated");
+  expect(requests).toBe(0);
+  await page.screenshot({ path: `e2e/screenshots/docs-note-edit-${info.project.name}.png` });
+});
+
 test("DOCX download contains the editor's heading, numbering, task, table and image relationship", async ({
   page,
 }) => {
