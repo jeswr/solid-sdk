@@ -123,6 +123,26 @@ it("uses only private grants when restoring an earlier archive", async () => {
   expect(await visible()).toEqual([false, false, false, false]);
 });
 
+it("checks the same private folders when discovery sends a Request", async () => {
+  const { boards, board, visible } = await shared((fetch) => fetch);
+  const open = clients.openPodClient;
+  const requests = vi
+    .spyOn(clients, "openPodClient")
+    .mockImplementation(async (session, options) => {
+      const transport = options?.send ?? session.fetch;
+      return open(session, { send: (input, init) => transport(new Request(input), init) });
+    });
+  try {
+    const warning = vi.fn();
+    await boards.remove(await boards.read(board.id), warning);
+    expect(requests).toHaveBeenCalled();
+    expect(warning).not.toHaveBeenCalled();
+    expect(await visible()).toEqual([false, false, false, false]);
+  } finally {
+    requests.mockRestore();
+  }
+});
+
 it("offers to check sharing again after a failed pod discovery", async () => {
   const { boards, board, visible } = await shared((fetch) => fetch);
   const warning = vi.fn();

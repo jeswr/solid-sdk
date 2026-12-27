@@ -128,6 +128,19 @@ describe("earlier versions of a board", () => {
     await pod.remove(board);
     for (const url of kept) await expect(storage.head(url)).rejects.toThrow();
   });
+  it("leave other files in place and remove only the recorded empty folder", async () => {
+    const versions = pod.versions.folderOf(board) as string;
+    const comments = remarksOf(board.id);
+    for (const folder of [versions, comments])
+      await storage.create(pod.container, null, { exactUrl: folder, kind: "container" });
+    const file = await storage.create(versions, "my words", {
+      name: "notes.txt",
+      contentType: "text/plain",
+    });
+    await pod.remove(board);
+    expect(await (await storage.read(file.url)).text()).toBe("my words");
+    await expect(storage.head(comments)).rejects.toMatchObject({ code: "not-found" });
+  });
   it("aren't used up by opening the board again and again", async () => {
     const start = 1e12;
     await pod.versions.saved(board, drawing("a"), ANA, start);

@@ -1518,8 +1518,8 @@ async function restoreEntriesUnlocked(
         // A resumed folder merge can already have moved some children.
         if (!restoredLocation || !entry.original.endsWith("/"))
           checkRecoveryVersion(record, current.etag);
-        if (entry.etag === undefined)
-          source = { ...entry, etag: current.etag, ...discoveryOptions(current) };
+        if (entry.etag === undefined || !entry.verifyHeaders)
+          source = { ...discoveryOptions(current), ...entry, etag: current.etag };
       }
       if (restoredLocation === undefined)
         await recoveryStatus(client, driveRoot, entry, (record) => {

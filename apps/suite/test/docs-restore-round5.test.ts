@@ -143,6 +143,59 @@ it.each([
   expect(await (await pod.fetch(URL)).text()).toBe("replacement");
   expect(await listTrash(client, DRIVE)).toEqual([]);
 });
+it("restores both captured versions from a saved selection when the name is in use", async () => {
+  const { pod, client, trash } = await fixture();
+  await pod.fetch(URL, { method: "PUT", body: "replacement" });
+  // A stored selection retains version strings. Endpoint checks come from reading the snapshot.
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  expect(selected.every((entry) => entry.etag)).toBe(true);
+  expect((await restoreItems(client, DRIVE, selected)).failed).toEqual([]);
+  expect((await readSnapshot(client))?.updateLog).toBe(`${MOVED}updates/`);
+  expect(await (await pod.fetch(`${MOVED}assets/chart.png`)).text()).toBe("image");
+  expect(await (await pod.fetch(URL)).text()).toBe("replacement");
+  expect(await listTrash(client, DRIVE)).toEqual([]);
+});
+it("keeps a saved pair in Trash when either selected version has changed", async () => {
+  const { pod, client, trash } = await fixture();
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  const snapshot = selected.find((entry) => entry.original === URL);
+  if (!snapshot) throw new Error("Expected a document snapshot");
+  await pod.fetch(snapshot.url, {
+    method: "PUT",
+    body: await serializeTurtle(buildDocument(URL, { title: "Other" })),
+    headers: { "content-type": "text/turtle" },
+  });
+  const result = await restoreItems(client, DRIVE, selected);
+  expect(result.done).toEqual([]);
+  expect(result.failed).toHaveLength(2);
+  expect(pod.has(TREE)).toBe(false);
+  expect(pod.has(URL)).toBe(false);
+  for (const entry of selected) expect(pod.has(entry.url)).toBe(true);
+});
+it("keeps the selected version of a single saved snapshot when the original name is taken", async () => {
+  const pod = createDemoPod({
+    root: ROOT,
+    seed: [
+      {
+        path: "docs/plan.ttl",
+        body: await serializeTurtle(buildDocument(URL, { title: "Plan" })),
+        contentType: "text/turtle",
+      },
+    ],
+  });
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch });
+  const trash = await deleteDocument(URL, {
+    storageUrl: ROOT,
+    webId: `${ROOT}profile#me`,
+    fetch: pod.fetch,
+  } as PodSession);
+  expect(trash.done).toHaveLength(1);
+  const selected = trash.done.map(({ verifyHeaders: _verify, ...entry }) => entry);
+  await pod.fetch(URL, { method: "PUT", body: "replacement" });
+  expect((await restoreItems(client, DRIVE, selected)).failed).toEqual([]);
+  expect((await readSnapshot(client))?.title).toBe("Plan");
+  expect(await (await pod.fetch(URL)).text()).toBe("replacement");
+});
 it("relocates XmlText link marks without changing their labels or other marks", async () => {
   const { pod, client, trash } = await fixture("", true);
   await pod.fetch(URL, { method: "PUT", body: "replacement" });

@@ -335,6 +335,80 @@ it.each([
   expect(await trash()).toHaveLength(1);
 });
 
+it.each([
+  "sharing",
+  "permanent removal",
+])("applies a folder receipt only to its recorded predecessor during %s", async (step) => {
+  let selected = "";
+  let withdraw: (() => Promise<void>) | undefined;
+  const { boards, board, client, pod, trash, share, refusing, status } = await setup(
+    async (url, method, response) => {
+      if (url === selected && method === "DELETE") await withdraw?.();
+      return response;
+    },
+  );
+  const sharing = step === "sharing";
+  const folder = sharing ? remarksOf(board.id) : (boards.versions.folderOf(board) as string);
+  if (sharing) await share();
+  selected = sharing ? `${folder}.acl` : folder;
+  const indexUrl = `${DRIVE}.trash/index.ttl`;
+  const read = async () => {
+    const file = await client.readRdf(indexUrl);
+    if (!file) throw new Error("Expected the Trash index");
+    const index = trashIndexFrom(file.dataset);
+    const record = [...index.records].find((item) => item.originalLocation === board.descriptor);
+    if (!record) throw new Error("Expected a board in Trash");
+    return { index, versions: record.sourceVersions };
+  };
+  withdraw = async () => {
+    const { index, versions } = await read();
+    const previous = [...versions].find((part) => JSON.parse(part)[0] === folder);
+    if (!previous) throw new Error("Expected the recorded folder");
+    versions.delete(previous);
+    await pod.fetch(indexUrl, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: await serializeTrashIndex(index),
+    });
+    withdraw = undefined;
+  };
+  await boards.remove(await boards.read(board.id));
+  if (!sharing) refusing.when = (method, url) => method === "DELETE" && url === folder;
+  expect((await deleteForever(client, DRIVE, await trash())).failed).toHaveLength(1);
+  expect(withdraw).toBeUndefined();
+  expect([...(await read()).versions].some((part) => JSON.parse(part)[0] === folder)).toBe(false);
+  expect(await status(folder)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
+it.each([
+  "refused",
+  "no receipt",
+])("retains the recovery copy when closing comments is unconfirmed (%s)", async (reason) => {
+  const { boards, board, trash, client, share, status, refusing } = await setup(
+    (url, method, response) => {
+      if (method === "DELETE" && url.endsWith(".comments/.acl"))
+        response.headers.delete("x-solid-drive-parent-validators");
+      return response;
+    },
+  );
+  await share();
+  const folder = remarksOf(board.id);
+  refusing.when = (method, url) =>
+    reason === "refused" && method === "DELETE" && url === `${folder}.acl`;
+  const warn = vi.fn();
+  await boards.remove(await boards.read(board.id), warn);
+  if (reason === "refused") {
+    expect(warn).toHaveBeenCalledOnce();
+    refusing.when = () => false;
+    expect(await warn.mock.calls[0]?.[0]()).toBe("closed");
+  }
+  expect((await deleteForever(client, DRIVE, await trash())).failed).toHaveLength(1);
+  expect(await status(folder)).toBe(200);
+  expect(await status(board.blob)).toBe(200);
+  expect(await trash()).toHaveLength(1);
+});
+
 it("resumes a changed history folder only from receipts for its own removals", async () => {
   const { boards, board, client, trash, refusing, status } = await setup();
   const folder = boards.versions.folderOf(board) as string;
@@ -1317,7 +1391,7 @@ it("requires a precise drawing version to resume removing the drawing", async ()
   const captured = await boards.versions.capture(board);
   await pod.fetch(board.id, { method: "DELETE" });
   const warn = vi.fn();
-  await boards.closeTrashed?.(board.id, warn, board.blob, "*");
+  await boards.closeTrashed?.(board.id, warn, board.blob, "*", captured);
   expect(warn).toHaveBeenCalledWith(expect.any(Function), "left");
   for (const url of parts) expect(await status(url)).toBe(200);
   await boards.closeTrashed?.(board.id, warn, board.blob, board.etag, captured);
