@@ -7,7 +7,13 @@ import { PUBLIC_ENV } from "./origins.ts";
 const run = (...args) => {
   const { status } = spawnSync(process.execPath, args, {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
-    env: { ...process.env, ...PUBLIC_ENV, SUITE_LIVE_BUILD: "1" },
+    env: {
+      ...process.env,
+      ...PUBLIC_ENV,
+      SUITE_LIVE_BUILD: "1",
+      // As in the package's own build: the default heap is too small for the whole suite.
+      NODE_OPTIONS: `--max-old-space-size=6144 ${process.env.NODE_OPTIONS ?? ""}`.trim(),
+    },
     stdio: "inherit",
   });
   if (status !== 0) process.exit(status ?? 1);
