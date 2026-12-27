@@ -992,6 +992,26 @@ export function BoardEditor({
     const { width, height } = size;
     const [left, top] = [e.x * view.zoom + view.x, e.y * view.zoom + view.y];
     const [w, h] = [e.width * view.zoom, e.height * view.zoom];
+    if (phone && width && root.current) {
+      // The branching handles extend 22 px beyond the shape, with a 14 px touch target radius.
+      const margin = drawingMargins(root.current);
+      const gap = 36;
+      const room = {
+        width: width - margin.left - margin.right,
+        height: height - margin.top - margin.bottom,
+      };
+      if (
+        left < margin.left + gap ||
+        top < margin.top + gap ||
+        left + w + gap > width - margin.right ||
+        top + h + gap > height - margin.bottom
+      )
+        setView((v) => {
+          const next = centreOn(v, e, room);
+          return { ...next, x: next.x + margin.left, y: next.y + margin.top };
+        });
+      return;
+    }
     if (width && (left < covered || top < 0 || left + w > width || top + h > height))
       setView((v) => centreOn(v, e, size, covered));
   };

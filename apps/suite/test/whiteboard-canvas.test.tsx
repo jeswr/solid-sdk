@@ -121,6 +121,31 @@ it.each([
   }
 });
 
+it("keeps the next flowchart handle above both rows of phone controls", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
+  const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(788);
+  try {
+    open();
+    key("r");
+    key("Enter");
+    const toolsTop = 619;
+    Object.defineProperty(document.querySelector(".wb-quick"), "offsetTop", { value: toolsTop });
+    key("ArrowDown", { code: "ArrowDown", ctrlKey: true });
+    fireEvent.keyDown(box(), { key: "Escape" });
+    const view = canvas().querySelector(".wb-svg > g")?.getAttribute("transform") ?? "";
+    const [, top, zoom] = (view.match(/-?[\d.]+/g) ?? []).map(Number);
+    const handle = canvas().querySelector('[data-grow="s"] circle');
+    expect(handle).not.toBeNull();
+    const y = Number(handle?.getAttribute("cy")) + Number(handle?.getAttribute("r"));
+    expect(Number(top) + Number(zoom) * y).toBeLessThan(toolsTop);
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+    vi.stubGlobal("matchMedia", window.matchMedia);
+  }
+});
+
 it("keeps half-typed text when the page goes away or the board is left", () => {
   // Typing used to sit in a dialog, and was lost unless it was saved there.
   const { kept, unmount } = open();

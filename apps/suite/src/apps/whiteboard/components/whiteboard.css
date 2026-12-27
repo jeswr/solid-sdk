@@ -1600,9 +1600,9 @@
   }
   .wb-toolbar {
     top: auto;
-    bottom: calc(8px + env(safe-area-inset-bottom));
+    bottom: calc(6px + env(safe-area-inset-bottom));
     max-width: none;
-    padding: 4px;
+    padding: 3px 4px;
   }
   .wb-toolbar[data-draw] {
     display: grid;
@@ -1631,7 +1631,7 @@
   }
   .wb-quick {
     left: 8px;
-    bottom: calc(117px + env(safe-area-inset-bottom));
+    bottom: calc(113px + env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
     padding: 3px;
