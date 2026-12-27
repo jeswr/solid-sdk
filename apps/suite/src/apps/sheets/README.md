@@ -247,6 +247,7 @@ cells already reached the log. The log lacks the original tab name. Sign-out kee
 those cells until a layout accounts for them. Checkpoints record tabs seen in
 the layout separately from the cells in the log. Saving an unrelated cell leaves
 the import recoverable, while deliberately removed tabs stay out of the grid.
+For older checkpoints without `layoutSheets`, the keys in `sheets` count as recorded tabs.
 The saved copy must include the sheets and their cells before the local edits can be cleared.
 A workbook the account can no longer read at all shows an error,
 and its edits stay on the device until it can.

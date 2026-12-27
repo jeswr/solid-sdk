@@ -744,6 +744,31 @@ it.each([
   await viewer.destroy();
 });
 
+it("keeps a tab removed under an older checkpoint out of a viewer's recovered sheets", async () => {
+  const here = await shared((book) => ({ ...snapshot(undefined, true), id: book.id as string }));
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const { sheets, stateVector } = writer.checkpoint();
+  expect(sheets.other).toBeDefined();
+  const saved = {
+    ...snapshot(),
+    id: opened.snapshot.id as string,
+    collaboration: { sheets, stateVector },
+  };
+  await service.save(opened.container, saved, opened.version);
+  await writer.destroy();
+
+  here.access.writes = false;
+  const next = await here.visit();
+  const viewer = await here.collaborate(next.service, next.opened.snapshot, true);
+  try {
+    expect(viewer.recoveredSnapshot).toBeUndefined();
+    expect(viewer.unsent).toBe(false);
+  } finally {
+    await viewer.destroy();
+  }
+});
+
 it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {
   const { here, imported } = await strandedSheet((book) => {
     const data = (book.sheets as Record<string, Snapshot>).data as Snapshot;

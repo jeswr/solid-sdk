@@ -140,13 +140,15 @@ export class WorkbookCollaboration {
   private recordedSheets = new Set<string>();
   private readonly addedHere = new Set<string>();
 
-  /** The checkpoint axes cover the entire log, even imports that never got a tab. */
+  /** Older checkpoints used the axes as their only record of removed tabs. */
   savedLayout(snapshot: Snapshot) {
     if (snapshot.id !== this.instanceId) return;
-    const tabs = (snapshot.collaboration as { layoutSheets?: unknown } | undefined)?.layoutSheets;
+    const saved = snapshot.collaboration as { layoutSheets?: unknown; sheets?: object } | undefined;
+    const tabs = saved?.layoutSheets;
     this.recordedSheets = new Set([
       ...(snapshot as unknown as IWorkbookData).sheetOrder,
       ...(Array.isArray(tabs) ? tabs : []),
+      ...(tabs === undefined ? Object.keys(saved?.sheets ?? {}) : []),
     ]);
   }
 
