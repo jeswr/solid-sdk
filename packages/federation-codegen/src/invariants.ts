@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import {
@@ -47,6 +48,7 @@ function checkedTerm(term: ConstraintTerm, c: ShapeConstraint): ConstraintTerm {
     ...(c.maxCount !== undefined ? { maxCount: c.maxCount } : {}),
     guards: {
       ...(c.minLength !== undefined ? { minLength: c.minLength } : {}),
+      ...(c.maxLength !== undefined ? { maxLength: c.maxLength } : {}),
       ...(c.minInclusive !== undefined ? { minInclusive: c.minInclusive } : {}),
       ...(c.maxInclusive !== undefined ? { maxInclusive: c.maxInclusive } : {}),
       ...(c.pattern === "\\S" ? { nonBlank: true } : {}),

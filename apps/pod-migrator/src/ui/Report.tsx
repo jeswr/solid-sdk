@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import type { MigrationPlan, OptionId, Resolutions } from "../App.js";
+import { groupBy } from "../group-by.js";
 import { files, staysBehind } from "./leaving.js";
 import {
   copyName,
@@ -14,11 +16,11 @@ import {
   widerTop,
 } from "./report-words.js";
 
-type Item = MigrationPlan["report"][number];
+type Item = MigrationPlan["report"][number] & { prior?: OptionId };
 const PAGE = 100;
 
 const grouped = (items: readonly Item[], key: (item: Item) => string) => [
-  ...Map.groupBy(items, key).values(),
+  ...groupBy(items, key).values(),
 ];
 const isFolder = (item: Item) => item.kind === "target-exists" && item.resourceUrl.endsWith("/");
 /** Items about the same thing that offer the same options are one question. */
@@ -27,7 +29,29 @@ const questionKey = (item: Item) =>
     ...[item.kind, item.recommended, item.options.map((option) => option.id), isFolder(item)],
     // Who gets access must never hide behind another group's name.
     ...[item.group?.url, item.group?.members],
+    item.unchangedCopy,
+    item.prior,
   ]);
+
+function Dates({ item }: { item: Item }) {
+  if (!item.dates) return null;
+  const { source, target } = item.dates;
+  const when = (date?: string) =>
+    date ? <time dateTime={date}>{new Date(date).toLocaleString()}</time> : "date unknown";
+  return (
+    <p className="muted">
+      Old pod · {when(source)}
+      <br />
+      New pod · {when(target)}
+      {source && target && source !== target && (
+        <>
+          <br />
+          The {source > target ? "old" : "new"} pod’s version is newer.
+        </>
+      )}
+    </p>
+  );
+}
 
 function places(items: readonly Item[], root: string): string {
   const urls = items.flatMap((item) => item.affected ?? [item.resourceUrl]);
@@ -88,6 +112,7 @@ function ItemList({
             return (
               <li key={item.id}>
                 {!item.affected && <span className="report-path">{path}</span>}
+                {items.length > 1 && <Dates item={item} />}
                 {renamed && <p className="muted">Name of the copy: {renamed}</p>}
                 {item.affected && <Affected urls={item.affected} root={root} />}
                 <details className="source-rule">
@@ -152,6 +177,12 @@ function Question({
         <span className="report-path">{where}</span>
         {waiting > 0 && <span className="badge attention">Your choice needed</span>}
       </div>
+      {first.prior && (
+        <p className="muted">
+          Last time you chose “{optionWords(first.kind, first.prior, isFolder(first)).label}”. Check
+          this choice again.
+        </p>
+      )}
       {first.group && (
         <p className="report-group-members">
           Group: {first.group.url}
@@ -167,7 +198,20 @@ function Question({
         </p>
       )}
       {first.kind === "target-exists" && first.recommended === "overwrite" && (
-        <p className="notice">{emptyFile}</p>
+        <p className="notice">
+          {first.unchangedCopy
+            ? items.length === 1
+              ? "This copy hasn’t changed since your last move."
+              : "These copies haven’t changed since your last move."
+            : emptyFile}
+        </p>
+      )}
+      {items.length === 1 ? (
+        <Dates item={first} />
+      ) : (
+        first.dates && (
+          <p className="muted">See the dates for each file under “Choose one by one”.</p>
+        )
       )}
       <fieldset className="report-options">
         <legend>
@@ -175,7 +219,8 @@ function Question({
         </legend>
         {first.options.map((option) => {
           const { label, effect } = optionWords(first.kind, option.id, isFolder(first));
-          const fills = option.id === "overwrite" && option.id === first.recommended;
+          const fills =
+            option.id === "overwrite" && option.id === first.recommended && !first.unchangedCopy;
           return (
             <label className="radio-option" key={option.id}>
               <input
@@ -244,6 +289,7 @@ function Suggestions({
     ...Object.fromEntries(open.map((item) => [item.id, item.recommended])),
   };
   const behind = staysBehind(plan, followed, leftOut, targetRoot);
+  const replacements = open.filter((item) => item.recommended === "overwrite");
   return (
     <section className="notice suggestions" aria-label="Suggested answers">
       <p>
@@ -258,6 +304,12 @@ function Suggestions({
               )}${behind.length > 3 ? ` and ${(behind.length - 3).toLocaleString()} more` : ""}. No file is open to more people than it was.`}{" "}
         You can still change each answer.
       </p>
+      {replacements.length > 0 && (
+        <p>
+          <strong>These suggestions replace {files(replacements.length)} in your new pod.</strong>{" "}
+          {places(replacements, root)}
+        </p>
+      )}
       <button type="button" className="primary" onClick={() => onChange(followed)}>
         Use all suggestions
       </button>
@@ -267,6 +319,7 @@ function Suggestions({
 
 export function PlanReport({
   plan,
+  priorAnswers,
   sourceRoot,
   targetRoot = "",
   leftOut = [],
@@ -274,6 +327,7 @@ export function PlanReport({
   onChange,
   people = [],
 }: {
+  priorAnswers?: Resolutions;
   targetRoot?: string;
   /** What the person left out before the questions. */
   leftOut?: readonly string[];
@@ -284,7 +338,9 @@ export function PlanReport({
   resolutions: Resolutions;
   onChange: (values: Resolutions) => void;
 }) {
-  const questions = plan.report.filter((item) => item.severity === "needs-decision");
+  const questions = plan.report
+    .filter((item) => item.severity === "needs-decision")
+    .map((item) => ({ ...item, prior: priorAnswers?.[item.id] }));
   const notes = plan.report.filter((item) => item.severity === "info");
   const open = questions.filter((item) => !resolutions[item.id] && item.recommended !== "abort");
   return (

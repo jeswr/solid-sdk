@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY GPT-6.1 Sol
 import { publicFetch as pristinePublicFetch } from "@jeswr/app-session";
 import type { SessionContextValue } from "@jeswr/app-session/react";
 import type { PodAuth } from "@jeswr/pod-auth";
+import { deadline } from "../browser.js";
 import { detectAccessSystem } from "../engine/access.js";
 import { createPodHttp } from "../engine/pod-http.js";
 import type { AccessSystem, PodSide } from "../engine/types.js";
@@ -165,7 +167,7 @@ export class PodConnection {
       root,
       fetch: (input, init) => authenticatedFetch(input, { ...init, credentials: "omit" }),
     });
-    const signal = AbortSignal.timeout(10_000);
+    const { signal, dispose } = deadline(10_000);
     let implementation = detectImplementation(root, null);
     let accessSystem: AccessSystem = "unknown";
     try {
@@ -186,6 +188,8 @@ export class PodConnection {
     } catch {
       // Missing CORS exposure, errors and redirects supply no header evidence.
       // Storage host evidence is retained; the engine still checks permissions.
+    } finally {
+      dispose();
     }
     if (generation !== this.generation || this.session?.webId !== webId) return;
     this.publish({ ...this.state, status: "connected", root, implementation, accessSystem });

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -17,6 +18,20 @@
  * emitted. rdf-serialize instead escapes the lexical input and preserves identity;
  * the composite graph-walk validates lexical safety and follows the exact linked term.
  */
+
+/** SHACL counts Unicode code points. Stop as soon as the answer is known, even for long literals. */
+export function withinLengthBounds(value: string, min = 0, max = Infinity): boolean {
+  // Each code point occupies one or two UTF-16 code units.
+  if (value.length < min || value.length > 2 * max) return false;
+  if (min === 0 && value.length <= max) return true;
+  let count = 0;
+  for (const _ of value) {
+    count += 1;
+    if (count > max) return false;
+    if (count >= min && value.length <= max) return true;
+  }
+  return count >= min;
+}
 
 /** True when an IRI contains bytes unsafe in a Turtle IRIREF. */
 export function hasForbiddenIriCharacters(value: string): boolean {

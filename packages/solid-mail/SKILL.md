@@ -3,10 +3,11 @@ name: solid-mail
 description: Use when reading or writing mail RDF through @jeswr/solid-mail, maintaining its generated Message, Thread, Folder and Attachment wrappers, or changing its mail profile and compatibility facade.
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Generated mail model
 
-The four entity models are generated from a Concord release pinned in
+The five entity models are generated from a Concord release pinned in
 `codegen/concord.json` and from `codegen/codegen.config.json` by
 `@jeswr/federation-codegen`, then interpreted by `@jeswr/model-runtime`.
 Change the model in Concord and pull the release. Read those packages' local
@@ -14,7 +15,7 @@ skills before changing the config. Never edit `src/generated/`, `codegen/concord
 or `codegen/shapes.ttl`; regenerate with `pnpm run codegen --update-lock` after reviewing
 an intentional input change. The drift test compares every artifact byte for byte.
 
-`Message`, `Thread`, `Folder` and `Attachment` are minimal subclasses of generated
+`Message`, `Thread`, `Folder`, `Attachment` and `MailSettings` are minimal subclasses of generated
 wrappers. Their constructors retain `(term, dataset, factory)` and fields are live.
 `src/wrapper.ts` adapts optional declaration types so explicit `undefined` clears
 scalar fields even for consumers using `exactOptionalPropertyTypes`.
@@ -23,17 +24,22 @@ types by matching their `rdf:type` quads, without requiring complete records, an
 skips a subject the generated wrapper refuses.
 SIOC Thread is an extra write type, never a read alias. Attachment wrapping adds
 no type; its subject is the binary IRI.
+Use one settings document per account, with its URL as the subject.
+`createSettings(url)` marks it as `mail:MailSettings`. The generated signature
+accessor enforces the 2,000-code-point limit. Keep `snoozedUntil` independent of read state.
 
 `src/vocab.ts` is the single source of the pod-mail IRIs, especially
 `http://schema.org/`; `pod-connectors/mail/constants` re-exports it (sst-yfi.2) and
 its parity test lives there. Never add a dependency on pod-connectors. No mail sector profile exists.
 The README records the narrower datatype/cardinality constraints.
 `src/iri.ts` applies the scheme policy on top of the generated accessors: address
-fields (`sender`, `to`, `cc`, `bcc`) admit `mailto:` and http(s) IRIs, every other
+fields (`sender`, `to`, `replyTo`, `cc`, `bcc`) admit `mailto:` and http(s) IRIs, every other
 IRI field http(s) only, never with credentials. Other schemes (`javascript:`,
 `data:`, `file:`, `urn:`) read as absent and throw `TypeError` on write. Do not
 narrow address fields to HTTP only: `mailto:` recipients must survive. Subject IRIs
 are not scheme-checked.
+Use `MailProfile.replyTo` for reply addresses. Preserve the legacy message links
+`Predicates.inReplyTo` (`schema:replyToUrl`) and `Predicates.replyTo` (`sioc:reply_of`).
 Config disables text sanitization explicitly to preserve decoded text and inert
 HTML, including control characters. Rendering/sanitization stays with consumers.
 

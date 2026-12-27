@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 // Where each item of the old pod goes in the new one, and which names cannot go anywhere.
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
@@ -57,6 +58,29 @@ export function targetUrlFor(url: string, sourceRoot: string, destination: strin
 const RESERVED = /\.(?:acl|acr|meta)\/?$/i;
 export const isReservedName = (url: string): boolean =>
   RESERVED.test(decodeURIComponent(new URL(url).pathname));
+
+/** Reject dot segments before URL parsing can silently choose a different folder. */
+export function checkedDestination(root: string, input: string): string {
+  if (/(^|\/)(?:\.|%2e){1,2}(?:\/|$)|[?#\t\r\n]/i.test(input))
+    throw new TypeError("Ambiguous folder address");
+  const url = podUrl(root, input);
+  if (!url.endsWith("/")) throw new TypeError("Target container must end with a slash");
+  if (url !== root && isReservedName(url)) throw new TypeError("Reserved folder name");
+  return url;
+}
+
+/** Writing anywhere in an overlapping tree risks changing the source itself. */
+export function assertDisjoint(source: string, target: string): void {
+  const oldPod = new URL(source);
+  const newPod = new URL(target);
+  const oldPath = decodeURIComponent(oldPod.pathname).normalize();
+  const newPath = decodeURIComponent(newPod.pathname).normalize();
+  if (
+    oldPod.origin === newPod.origin &&
+    (oldPath.startsWith(newPath) || newPath.startsWith(oldPath))
+  )
+    throw new TypeError("Source and target pods must be disjoint");
+}
 
 /**
  * Lets the shared inventory list a person's own files with such endings, which it takes for a

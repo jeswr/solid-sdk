@@ -1,19 +1,19 @@
-# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/mail 1.0.0, without its rule classes. Do not edit.
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/mail 1.1.0, without its rule classes. Do not edit.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
 <https://jeswr.org/ns/profiles/mail> a owl:Ontology;
-    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.0.0>;
-    owl:versionInfo "1.0.0";
-    owl:priorVersion <https://jeswr.org/ns/profiles/mail/0.1.0>;
-    owl:incompatibleWith <https://jeswr.org/ns/profiles/mail/0.1.0>;
+    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.1.0>;
+    owl:versionInfo "1.1.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/mail/1.0.0>;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/mail/1.0.0>;
     <http://purl.org/dc/terms/title> "Mailbox"@en;
-    <http://purl.org/dc/terms/description> "Email kept in a person’s Solid pod: messages, the conversations and folders they belong to, and their attachments. The terms come from schema.org, SIOC and Dublin Core. This says which of them a file that follows this profile has, and in what form."@en;
+    <http://purl.org/dc/terms/description> "Email in a Solid pod, including messages, conversations, folders, attachments and settings for each account. This profile uses terms from schema.org, SIOC and Dublin Core and defines how to record a snooze time, reply addresses and an email signature."@en;
     <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
-    <http://purl.org/dc/terms/bibliographicCitation> "Mailbox. Version 1.0.0. https://jeswr.org/ns/profiles/mail";
-    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Mailbox. Version 1.1.0. https://jeswr.org/ns/profiles/mail";
+    <http://purl.org/dc/terms/issued> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
-    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/modified> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
     <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
     <http://purl.org/vocab/vann/preferredNamespacePrefix> "mail";
     <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/mail#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
@@ -73,11 +73,53 @@
     rdfs:label "sender"@en.
 <http://schema.org/toRecipient> a owl:ObjectProperty;
     rdfs:label "to recipient"@en.
+<https://jeswr.org/ns/profiles/mail#MailSettings> a owl:Class;
+    <http://purl.org/dc/terms/created> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "Mail settings"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Preferences for composing mail from one account, kept in a separate document for that account."@en;
+    <http://purl.org/dc/terms/provenance> "mailbox#1".
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
 <http://schema.org/contentSize> a owl:DatatypeProperty;
     rdfs:label "content size"@en.
 <http://schema.org/encodingFormat> a owl:DatatypeProperty;
     rdfs:label "encoding format"@en.
 <http://schema.org/name> a owl:DatatypeProperty;
     rdfs:label "name"@en.
+<https://jeswr.org/ns/profiles/mail#replyTo> a owl:ObjectProperty;
+    <http://purl.org/dc/terms/created> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "reply to"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail>;
+    <http://www.w3.org/2004/02/skos/core#definition> "An address or contact to which the sender asks that replies to this message be sent."@en;
+    <http://purl.org/dc/terms/provenance> "mailbox#1";
+    rdfs:domain <http://schema.org/EmailMessage>;
+    rdfs:range owl:Thing.
+<https://jeswr.org/ns/profiles/mail#signature> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "signature"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The text the account holder adds at the end of an outgoing message."@en;
+    <http://purl.org/dc/terms/provenance> "mailbox#1";
+    rdfs:domain <https://jeswr.org/ns/profiles/mail#MailSettings>;
+    rdfs:range <https://jeswr.org/ns/profiles/mail#SignatureText>.
+<https://jeswr.org/ns/profiles/mail#SignatureText> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "signature text"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail>;
+    <http://www.w3.org/2004/02/skos/core#definition> "Plain text of up to 2,000 characters for the end of an email."@en;
+    <http://purl.org/dc/terms/provenance> "mailbox#1";
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#maxLength> "2000"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ])
+].
+<https://jeswr.org/ns/profiles/mail#snoozedUntil> a owl:DatatypeProperty, owl:FunctionalProperty;
+    <http://purl.org/dc/terms/created> "2026-12-25"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "snoozed until"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail>;
+    <http://www.w3.org/2004/02/skos/core#definition> "The time when a snoozed message should return to the inbox."@en;
+    <http://purl.org/dc/terms/provenance> "mailbox#1";
+    rdfs:domain <http://schema.org/EmailMessage>;
+    rdfs:range <http://www.w3.org/2001/XMLSchema#dateTime>.
 <http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
-<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.
