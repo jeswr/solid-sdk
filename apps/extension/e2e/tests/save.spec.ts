@@ -635,6 +635,7 @@ test('an account a website signs in to is never where a save goes by default', a
     window.getByText(`Saves to the pod of Alex Wilder (${account}). Only you can see it.`),
   ).toBeVisible();
 
+  await window.getByLabel('Title').fill('Private title');
   await window.getByText('Description and note').click();
   await window.getByLabel('Note', { exact: true }).fill('Private note');
   await window.getByRole('button', { name: 'Save bookmark' }).click();
@@ -643,15 +644,31 @@ test('an account a website signs in to is never where a save goes by default', a
   await expect(edit.getByRole('heading', { name: 'Edit bookmark' })).toBeVisible(SLOW);
   const note = edit.getByLabel('Note', { exact: true });
   await expect(note).toHaveValue('Private note');
-  await note.fill('Private note with my edit');
   const destination = edit.getByLabel('Save to');
   const original = await destination.inputValue();
   const other = await destination
     .locator('option')
     .filter({ hasText: 'added by a website' })
     .textContent();
-  await destination.selectOption({ label: other! });
   const question = edit.getByRole('dialog', { name: 'Take your edits to another account?' });
+  const title = edit.getByLabel('Title');
+  await expect(title).toHaveValue('Private title');
+  await title.press('Control+a');
+  await title.press('Backspace');
+  await expect(title).toHaveValue('');
+  await title.press('Control+z');
+  await expect(title).toHaveValue('Private title');
+  await title.press('End');
+  await title.press('Backspace');
+  await destination.selectOption({ label: other! });
+  await expect(question.getByRole('button', { name: 'Keep editing here' })).toBeFocused();
+  await edit.keyboard.press('Escape');
+  await expect(destination).toHaveValue(original);
+  await expect(title).toHaveValue('Private titl');
+
+  await title.fill('Private title');
+  await note.fill('Private note with my edit');
+  await destination.selectOption({ label: other! });
   await expect(question.getByRole('button', { name: 'Keep editing here' })).toBeFocused();
   await expect(question).toContainText('added by a website');
   for (const theme of ['light', 'dark'] as const) {

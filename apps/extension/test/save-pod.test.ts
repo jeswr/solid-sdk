@@ -142,6 +142,40 @@ describe('podFetch: where the token may go', () => {
     expect(transport.mock.calls.every(([url]) => String(url).startsWith(POD))).toBe(true);
   });
 
+  it.each([
+    'manual',
+    'error',
+  ] as const)('never probes or signs a redirected exact read (%s)', async (redirect) => {
+    const other = `${ORIGIN}/another-pod/page.ttl`;
+    const transport = vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.redirect === 'follow') return redirectProbe(other);
+      return url === other ? new Response(null, { status: 404 }) : opaqueRedirect();
+    });
+    const read = podFetch(options(transport), allowed);
+    await expect(read(`${POD}page.ttl`, { method: 'HEAD', redirect })).rejects.toThrow(/redirect/i);
+    expect(transport.mock.calls.map(([url]) => url)).toEqual([`${POD}page.ttl`]);
+  });
+
+  it.each([
+    'alias',
+    'followed',
+  ])('rejects a different response on an exact version check (%s)', async (kind) => {
+    const cancel = vi.fn();
+    const response = Object.defineProperties(
+      new Response(new ReadableStream({ cancel }), { status: 404 }),
+      {
+        url: { value: kind === 'alias' ? `${POD}elsewhere` : `${POD}here` },
+        redirected: { value: kind === 'followed' },
+      },
+    );
+    const read = podFetch(
+      options(async () => response),
+      allowed,
+    );
+    await expect(read(`${POD}here`, { redirect: 'error' })).rejects.toThrow(/redirect/i);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('stops once the account has signed out, and refuses an oversized body', async () => {
     const gone = podFetch(
       {

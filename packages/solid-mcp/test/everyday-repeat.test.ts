@@ -5,6 +5,7 @@ import { parseTask } from "@jeswr/solid-task-model";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Parser, Store } from "n3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { limitChange } from "../src/everyday/reader.js";
 import { nextDue, type TaskRule } from "../src/everyday/task-repeat.js";
 import type { PodPort } from "../src/pod-port.js";
 import { connect, type EverydayPod, everydayPod, seed, url } from "./everyday-pod.js";
@@ -12,6 +13,7 @@ import { connect, type EverydayPod, everydayPod, seed, url } from "./everyday-po
 const ID = "tasks/projects/home/bins.ttl";
 const FOLDER = "tasks/projects/home/";
 const NOW = new Date("2027-01-05T08:00:00Z");
+const WEEKLY = 's:frequency "WEEKLY"';
 let pod: EverydayPod;
 
 beforeEach(async () => {
@@ -53,9 +55,65 @@ const refused = async (port: PodPort) =>
   });
 
 describe("completing a repeating task", () => {
+  it.each([
+    ["stalled step", 6_000, 5_000],
+    ["whole operation", 4_000, 30_000],
+  ] as const)("stops at the default limit for a %s and never sends a late mutation", async (_where, step, limit) => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const remove = vi.fn<PodPort["delete"]>(async () => {});
+    const run = limitChange(
+      {
+        ...pod.port,
+        delete: remove,
+        async head() {
+          await new Promise((resolve) => setTimeout(resolve, step));
+          return { exists: true };
+        },
+      },
+      "tasks_list",
+      async (port, target: string) => {
+        for (let i = 0; i < 8; i++) await port.head?.(target);
+        await port.delete(target);
+      },
+    );
+    const pending = expect(run(url(ID))).rejects.toThrow(/too long/);
+    await vi.advanceTimersByTimeAsync(limit + 1);
+    await pending;
+    await vi.advanceTimersByTimeAsync(step);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("allows both halves of a slow completion to finish while the pod keeps answering", async () => {
+    await bins(WEEKLY);
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let start!: () => void;
+    const writing = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let writes = 0;
+    const result = complete({
+      ...pod.port,
+      async write(...args) {
+        writes++;
+        start();
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        return pod.port.write(...args);
+      },
+    });
+    const outcome = result.catch((error: unknown) => error);
+    await writing;
+    await vi.advanceTimersByTimeAsync(6_100);
+    expect(await outcome).toMatchObject({ updated: { done: false, due: "2027-01-12" } });
+    expect(writes).toBe(2);
+    expect(tasks()).toHaveLength(2);
+    expect((await read(tasks().find((path) => path !== ID) as string)).data?.state).toBe("closed");
+  });
+
   it("keeps the finished one and moves the task to its next date", async () => {
     await bins(
-      's:frequency "WEEKLY"',
+      WEEKLY,
       's:hasReminder [ a s:Reminder; s:triggerTime "2027-01-04T19:00:00Z"^^xsd:dateTime ];',
     );
     const { updated, hint } = await complete();

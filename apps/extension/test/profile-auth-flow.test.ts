@@ -143,6 +143,65 @@ describe('profile-owned auth credentials', () => {
     expect(storage.get('solid:session')).toEqual({ accessToken: 'fixture-legacy-unchanged' });
   });
 
+  it('answers one token endpoint nonce challenge during sign-in with the same key and code', async () => {
+    const provider = fetchMock.getMockImplementation()!;
+    const sent: RequestInit[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === TOKEN && init) {
+        sent.push(init);
+        if (sent.length === 1)
+          return Response.json(
+            { error: 'use_dpop_nonce' },
+            {
+              status: 400,
+              headers: { 'DPoP-Nonce': 'provider-challenge' },
+            },
+          );
+      }
+      return provider(url, init);
+    });
+    const { keyPair, session } = await initiateLogin({ webId: WEBID, clientId: CLIENT });
+    expect(session.accessToken).toBe('fixture-access');
+    expect(sent).toHaveLength(2);
+    expect(String(sent[1].body)).toBe(String(sent[0].body));
+    const proofs = await Promise.all(
+      sent.map((init) => {
+        expect(init.redirect).toBe('error');
+        return jose.jwtVerify(new Headers(init.headers).get('dpop') ?? '', keyPair.publicKey);
+      }),
+    );
+    expect(proofs[0].payload.nonce).toBeUndefined();
+    expect(proofs[1].payload.nonce).toBe('provider-challenge');
+    expect(proofs[1].payload.jti).not.toBe(proofs[0].payload.jti);
+  });
+
+  it.each([
+    'denied',
+    'repeated',
+    'cancelled',
+  ])('stops a %s authorization-code challenge', async (mode) => {
+    const provider = fetchMock.getMockImplementation()!;
+    const controller = new AbortController();
+    let calls = 0;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) !== TOKEN) return provider(url, init);
+      calls++;
+      if (mode === 'cancelled') controller.abort();
+      return Response.json(
+        { error: mode === 'denied' ? 'invalid_grant' : 'use_dpop_nonce' },
+        {
+          status: 401,
+          headers: { 'DPoP-Nonce': 'challenge' },
+        },
+      );
+    });
+    await expect(
+      initiateLogin({ webId: WEBID, clientId: CLIENT, signal: controller.signal }),
+    ).rejects.toThrow(mode === 'cancelled' ? /cancelled/ : /Token exchange failed/);
+    expect(calls).toBe(mode === 'repeated' ? 2 : 1);
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === JWKS)).toBe(false);
+  });
+
   it.each([
     { access_token: ' ' },
     { refresh_token: '' },
@@ -343,6 +402,28 @@ describe('profile-owned auth credentials', () => {
       }),
     );
     await expect(refreshSession(session, keyPair)).rejects.toThrow('Token refresh failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['rate limit', () => new Response('Try later', { status: 429 }), true],
+    ['provider maintenance', () => Response.json({ message: 'offline' }, { status: 503 }), true],
+    ['unreadable JSON', () => new Response('{', { status: 503 }), false],
+    [
+      'denied challenge',
+      () =>
+        new Response(null, {
+          status: 429,
+          headers: { 'WWW-Authenticate': 'DPoP error="invalid_token"' },
+        }),
+      false,
+    ],
+  ] as const)('handles a refresh during a %s without an immediate retry', async (_, reply, defer) => {
+    const { session, keyPair } = await profileCredentials();
+    fetchMock.mockResolvedValueOnce(reply());
+    const pending = refreshSession(session, keyPair);
+    if (defer) await expect(pending).resolves.toBeNull();
+    else await expect(pending).rejects.toThrow('Token refresh failed');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

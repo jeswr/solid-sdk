@@ -589,6 +589,14 @@ it('takes back only a form for a page that can be saved, as text', () => {
       title: 'Mine',
     },
   );
+  const resume = (bookmarkSources: unknown) =>
+    typedSave({ draft, typed: { kind: 'bookmark', values, bookmarkSources } })?.typed
+      ?.bookmarkSources;
+  expect(resume(['note', 'description'])).toEqual(['note', 'description']);
+  expect(resume([])).toEqual([]);
+  expect(resume(['note', 'private words'])).toBeUndefined();
+  expect(resume(['note', 'note', 'note', 'note', 'note'])).toBeUndefined();
+  expect(resume('title')).toBeUndefined();
   expect(typedSave({ draft, typed: { kind: 'other', values } })).toBeUndefined();
   expect(
     typedSave({ draft: { ...draft, url: 'javascript:1' }, typed: { kind: 'bookmark', values } }),
@@ -597,6 +605,90 @@ it('takes back only a form for a page that can be saved, as text', () => {
 
 describe('finding the provider’s window', () => {
   const tab = (extra = {}) => ({ windowId: 3, url: 'https://pods.example/login', ...extra });
+  it('recognises a provider redirect before the tab appears, only for this attempt', async () => {
+    let look!: (tab: unknown) => Promise<void>;
+    Object.assign(chrome, {
+      tabs: { onCreated: { addListener: (listener: typeof look) => (look = listener) } },
+    });
+    Object.assign(chrome.windows, { get: async () => ({ type: 'popup' }) });
+    const found = vi.fn();
+    const url = 'https://pods.example/.oidc/auth?state=one-time-state';
+    const other = watchProviderWindow(vi.fn(), url);
+    const otherHash = new URL(other.url).hash;
+    other.stop();
+    const watch = watchProviderWindow(found, url);
+    const { hash } = new URL(watch.url);
+    expect(hash).toBeTruthy();
+    expect(hash).not.toContain('one-time-state');
+    expect(otherHash).not.toBe(hash);
+    const redirected = 'https://pods.example/.account/';
+    await look(tab({ url: redirected }));
+    await look(tab({ url: redirected + otherHash }));
+    await look(tab({ url: `https://elsewhere.example/${hash}` }));
+    await look(tab({ url: redirected + hash, openerTabId: 2 }));
+    expect(found).not.toHaveBeenCalled();
+    await look(tab({ url: redirected + hash }));
+    expect(found).toHaveBeenCalledWith(3);
+    watch.close();
+    expect(chrome.windows.remove).toHaveBeenCalledWith(3);
+    watch.stop();
+  });
+
+  it('finds only a newly opened popup after the provider has replaced its first page', async () => {
+    let look!: (tab: unknown) => Promise<void>;
+    let updated!: (id: number, change: { status: string }, tab: unknown) => Promise<void>;
+    const removeListener = vi.fn();
+    const sendMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Navigating'))
+      .mockResolvedValue(false);
+    Object.assign(chrome, {
+      tabs: {
+        onCreated: { addListener: (listener: typeof look) => (look = listener) },
+        onUpdated: {
+          addListener: (listener: typeof updated) => (updated = listener),
+          removeListener,
+        },
+        sendMessage,
+      },
+    });
+    Object.assign(chrome.windows, {
+      get: async (id: number) => ({ type: id === 4 ? 'normal' : 'popup' }),
+    });
+    const found = vi.fn();
+    const watch = watchProviderWindow(found, 'https://pods.example/oauth?state=for-this-attempt');
+    const next = tab({ id: 22, status: 'loading' });
+    const done = { status: 'complete' };
+    await updated(22, done, next);
+    await look(tab({ id: 33, windowId: 4 }));
+    await look(tab({ id: 44, openerTabId: 2 }));
+    await look(tab({ id: 55, url: 'https://other.example/' }));
+    expect(sendMessage).not.toHaveBeenCalled();
+    await look(next);
+    await updated(22, { status: 'loading' }, next);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    await look(tab({ id: 66, windowId: 6, status: 'complete' }));
+    expect(found).not.toHaveBeenCalled();
+    sendMessage.mockResolvedValue(true);
+    await updated(66, done, tab({ id: 66, windowId: 6 }));
+    expect(found).not.toHaveBeenCalled();
+    await updated(22, done, next);
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      22,
+      {
+        type: 'SOLID_PROVIDER_WINDOW',
+        origin: 'https://pods.example',
+        marker: new URL(watch.url).hash,
+      },
+      { frameId: 0 },
+    );
+    expect(found.mock.calls).toEqual([[3]]);
+    watch.close();
+    expect(chrome.windows.remove).toHaveBeenCalledWith(3);
+    watch.stop();
+    expect(removeListener).toHaveBeenCalledWith(updated);
+  });
+
   it.each([
     ['popup', tab(), true],
     ['normal', tab(), false],

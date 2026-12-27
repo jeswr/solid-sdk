@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /** What the extension's own surfaces and the worker say to each other about a sign-in. */
-import type { PageDraft, SavedBookmark, SaveKind } from './save';
+import type { BookmarkChanges, PageDraft, SavedBookmark, SaveKind } from './save';
 
 /** What the person had put in the save form, field by field. */
 export interface TypedSave {
@@ -9,6 +9,8 @@ export interface TypedSave {
   readonly values: Partial<Record<SaveKind, Readonly<Record<string, string>>>>;
   /** The version that was being edited, so a late reply cannot turn an edit into a copy. */
   readonly bookmark?: SavedBookmark;
+  /** Fields that can still contain private words from an earlier version. */
+  readonly bookmarkSources?: readonly (keyof BookmarkChanges)[];
 }
 
 /** A recovery copy for one open document. Only Chrome identifies the document. */

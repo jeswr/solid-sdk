@@ -279,7 +279,7 @@ export async function initiateLogin(options: InitiateLoginOptions): Promise<{
     state: signIn.state,
     sendsIssuer: config.authorization_response_iss_parameter_supported === true,
   });
-  const credentials = await redeemCode(code, signIn, account?.webId);
+  const credentials = await redeemCode(code, signIn, account?.webId, options.signal);
   if (options.signal?.aborted) throw new Error(CANCELLED);
   // The issuer of a requested account was read from that account's own profile. An account that
   // only the provider named has to be checked before the caller can store a session for it.
@@ -318,7 +318,7 @@ async function openProvider(
     };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      chrome.identity.launchWebAuthFlow({ url: authUrl.href, interactive: true }, (url) => {
+      chrome.identity.launchWebAuthFlow({ url: watch.url, interactive: true }, (url) => {
         watch.stop();
         signal?.removeEventListener('abort', cancel);
         if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
@@ -365,39 +365,52 @@ async function redeemCode(
   code: string,
   { config, clientId, redirectUri, codeVerifier, nonce }: SignIn,
   webId: string | undefined,
+  signal?: AbortSignal,
 ): Promise<{ session: StoredSession; keyPair: CryptoKeyPair }> {
   // Generate the keypair EARLY (needed to sign the token-exchange DPoP proof itself), but do
   // return it only after the exchange succeeds. The worker commits it with its token set;
   // a failed login never overwrites any existing profile's key.
   const keyPair = await generateDpopKeyPair();
-  const dpopProof = await createDpopProof({
-    keyPair,
-    htm: 'POST',
-    htu: config.token_endpoint,
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+    client_id: clientId,
+    code_verifier: codeVerifier,
   });
-
-  const init = {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: dpopProof },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      client_id: clientId,
-      code_verifier: codeVerifier,
-    }),
+  const exchange = async (proofNonce?: string) => {
+    const proof = await createDpopProof({
+      keyPair,
+      htm: 'POST',
+      htu: config.token_endpoint,
+      nonce: proofNonce,
+    });
+    if (signal?.aborted) throw new Error(CANCELLED);
+    const requestedAt = Date.now();
+    return boundedRequest(
+      config.token_endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: proof },
+        body,
+        redirect: 'error',
+      },
+      async (response) => {
+        if (!response.ok) {
+          const challenge = !proofNonce && (await requestedNonce(response));
+          if (challenge) return { challenge };
+          throw new Error(`Token exchange failed (${response.status}).`);
+        }
+        const tokens = await providerJson<TokenReply & { id_token: string }>(response);
+        return { tokens, requestedAt };
+      },
+    );
   };
-  const requestedAt = Date.now();
-  const tokens = await boundedRequest(
-    config.token_endpoint,
-    { ...init, redirect: 'error' },
-    async (response) => {
-      if (!response.ok) {
-        throw new Error(`Token exchange failed (${response.status}).`);
-      }
-      return providerJson<TokenReply & { id_token: string }>(response);
-    },
-  );
+  const first = await exchange();
+  if (signal?.aborted) throw new Error(CANCELLED);
+  const { tokens, requestedAt } = first.challenge ? await exchange(first.challenge) : first;
+  if (!tokens) throw new Error(UNUSABLE_TOKEN);
+  if (signal?.aborted) throw new Error(CANCELLED);
   const expiresAt = tokenExpiry(tokens, requestedAt);
   if (!expiresAt) throw new Error(UNUSABLE_TOKEN);
 
@@ -430,20 +443,42 @@ async function redeemCode(
 export class RefreshRefused extends Error {}
 
 /** A provider can send the next nonce on any reply, including an explicit denial. */
-async function nonceChallenge(response: Response): Promise<boolean> {
+async function requestedNonce(response: Response): Promise<string | undefined> {
+  if (response.status !== 400 && response.status !== 401) return;
+  const nonce = response.headers.get('dpop-nonce');
+  if (!nonce) return;
   const challenge = response.headers.get('www-authenticate') ?? '';
   const error = /\berror\s*=\s*"?([^",\s]+)/i.exec(challenge)?.[1];
-  if (error && error !== 'use_dpop_nonce') return false;
+  if (error && error !== 'use_dpop_nonce') return;
   try {
     const body = (await providerText(response)).trim();
     // Some providers give the challenge in the headers alone.
-    return !body || JSON.parse(body)?.error === 'use_dpop_nonce';
+    if (!body || JSON.parse(body)?.error === 'use_dpop_nonce') return nonce;
+  } catch {
+    return;
+  }
+}
+
+/** A busy server may have no OAuth response at all. An explicit refusal still wins. */
+async function providerBusy(response: Response): Promise<boolean> {
+  if (response.status !== 429 && response.status !== 503) return false;
+  if (response.headers.has('www-authenticate')) return false;
+  try {
+    const body = (await providerText(response)).trim();
+    if (!body || (!body.startsWith('{') && !response.headers.get('content-type')?.includes('json')))
+      return true;
+    const reply = JSON.parse(body);
+    return (
+      reply?.error === 'temporarily_unavailable' ||
+      reply?.error === 'server_error' ||
+      (reply?.error === undefined && !reply?.access_token && !reply?.refresh_token)
+    );
   } catch {
     return false;
   }
 }
 
-/** Null means the browser lost its connection before the provider answered. */
+/** Null defers renewal during an outage, without returning any credentials. */
 export async function refreshSession(
   session: StoredSession,
   keyPair: CryptoKeyPair,
@@ -481,8 +516,7 @@ export async function refreshSession(
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }).catch((error: unknown) => {
       signal?.throwIfAborted();
-      // Only a failed transport can defer refresh. A provider response is conclusive
-      // even if the browser happens to be offline by the time it is read.
+      // A lost first attempt while offline can wait for reconnect.
       if (!nonce && error instanceof TypeError && globalThis.navigator?.onLine === false)
         return null;
       throw error;
@@ -491,11 +525,10 @@ export async function refreshSession(
 
   let response = await grant();
   if (!response) return null;
-  if (response.status === 400 || response.status === 401) {
-    const nonce = response.headers.get('dpop-nonce');
-    if (nonce && (await nonceChallenge(response))) response = await grant(nonce);
-  }
+  const nonce = await requestedNonce(response);
+  if (nonce) response = await grant(nonce);
   if (!response?.ok) {
+    if (response && (await providerBusy(response))) return null;
     throw new RefreshRefused(`Token refresh failed (${response?.status}).`);
   }
 

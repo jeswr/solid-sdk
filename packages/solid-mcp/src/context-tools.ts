@@ -20,6 +20,7 @@ import { MAX_CONTENT_BYTES } from "./content.js";
 import {
   advertisesAcp,
   confirmAcpPrivate,
+  confirmContextWac,
   protectContextResource,
   verifyContextAcl,
 } from "./context-access.js";
@@ -30,7 +31,7 @@ import {
 } from "./context-discovery.js";
 import { strongWriteEtag } from "./generic-mutation.js";
 import { status } from "./memory-context.js";
-import { withPodReadLimits } from "./pod-operation.js";
+import { podStep, withPodReadLimits, withPodWriteLimits } from "./pod-operation.js";
 import type { PodPort, PodReadResult } from "./pod-port.js";
 import { defineTool, type PodTool, READ_HINTS, toolText } from "./tool.js";
 
@@ -191,10 +192,11 @@ class ContextWrites {
 
   constructor(private readonly pod: PodPort) {}
 
-  private async check(url: string) {
+  private async check(url: string, acp = true) {
     const raw = await this.pod.read(url, { redirect: "error" });
     if (raw.isContainer || (raw.url && raw.url !== url)) throw new Error("acl_unverifiable");
-    await confirmAcpPrivate(this.pod, url, raw.wacAllow);
+    if (acp) await confirmAcpPrivate(this.pod, url, raw.wacAllow);
+    else await confirmContextWac(this.pod, url, false, undefined, raw);
     return raw;
   }
 
@@ -202,25 +204,34 @@ class ContextWrites {
     url: string,
     body: Uint8Array,
     type: string,
-    ifMatch: string,
+    ifMatch: string | undefined,
     created: boolean,
   ) {
+    const reservation = this.pending;
     this.pending = { url, created, sent: true };
     let result: { etag?: string };
     try {
-      result = await this.pod.write(url, body, type, { ifMatch });
+      result = await this.pod.write(url, body, type, ifMatch ? { ifMatch } : { ifNoneMatch: "*" });
     } catch (error) {
-      if (status(error) !== 412) throw error;
+      const code = status(error);
+      if (code !== 412) {
+        // The server explicitly refused the body. Only our empty reservation
+        // may need cleanup. A timeout or lost reply remains unconfirmed.
+        if (code && [400, 401, 403, 404, 405, 409, 413, 415, 422, 429].includes(code))
+          this.pending = reservation;
+        throw error;
+      }
       this.pending = undefined;
       // Losing a reservation is not an idempotent replay of a create.
-      if (created) throw new Error("Context reservation changed");
+      if (created && ifMatch) throw new Error("Context reservation changed");
       throw error;
     }
     this.pending.etag = result.etag;
-    const saved = await this.check(url);
+    // WAC creates directly. ACP fills or updates an exact existing version.
+    const saved = await this.check(url, ifMatch !== undefined);
+    this.pending = undefined;
     if (type === "text/markdown" && !Buffer.from(body).equals(saved.body))
       throw new Error("Context changed during setup");
-    this.pending = undefined;
     return result;
   }
 
@@ -231,7 +242,10 @@ class ContextWrites {
     container: boolean,
   ): Promise<{ etag?: string; verified?: boolean }> {
     const acp = await protectContextResource(this.pod, url, container);
-    if (!acp) return this.pod.write(url, body, type, { ifNoneMatch: "*" });
+    if (!acp) {
+      if (container) return this.pod.write(url, body, type, { ifNoneMatch: "*" });
+      return { ...(await this.fill(url, body, type, undefined, true)), verified: true };
+    }
     // Inheritance for a future child does not prove the permissions the server
     // gives the actual file. Reserve it without any owner data first.
     let made: { etag?: string };
@@ -308,80 +322,80 @@ export async function setupSharedContext(
     const port: PodPort = {
       root: pod.root,
       webId: options.webId,
-      read: (url, opts) => pod.read(url, opts),
-      list: (url) => pod.list(url),
+      read: (url, opts) => podStep(() => pod.read(url, opts)),
+      list: (url) => podStep(() => pod.list(url)),
       write: (url, body, type, cond) => {
         // An injected port may finish a check after the transport deadline.
         if (finished) throw new Error("Context setup ended");
-        return pod.write(url, body, type, cond);
+        return podStep(() => pod.write(url, body, type, cond), true);
       },
       delete: (url, cond) => pod.delete(url, cond),
       head: pod.head
-        ? (url) => {
-            if (!pod.head) throw new Error("WAC protection unavailable");
-            return pod.head(url);
-          }
+        ? (url) =>
+            podStep(() => {
+              if (!pod.head) throw new Error("WAC protection unavailable");
+              return pod.head(url);
+            })
         : undefined,
-      audience: async (url, owner) => (await pod.audience?.(url, owner)) ?? "unverifiable",
+      audience: (url, owner) =>
+        podStep(async () => (await pod.audience?.(url, owner)) ?? "unverifiable"),
     };
     const url = sharedContextUrl(port.root);
     const setup = new ContextWrites(port);
     writes = setup;
     const index = contextTypeIndex(port, setup);
-    // Setup is a fixed sequence of operations. Give each the same bounded transport
-    // and deadline as a read, including all access checks for that operation. A slow
-    // discovery or container creation must never start the next write after timeout.
-    const registration = await withPodReadLimits(() => index.discover());
-    if (registration && registration !== url)
-      return { status: "error", reason: "foreign_registration" };
-    const readIfPresent = async (target: string) => {
-      try {
-        const raw = await port.read(target, { redirect: "error" });
-        if (raw.url && raw.url !== target) throw new Error("redirect refused");
-        return raw;
-      } catch (error) {
-        if (status(error) !== 404) throw error;
-        return undefined;
-      }
-    };
-    let existing = await withPodReadLimits(() => readIfPresent(url));
-    if (existing?.isContainer) throw new Error("redirect refused");
-    const bytes = existing
-      ? undefined
-      : new TextEncoder().encode(options.initialText ?? "# Shared context\n");
-    if (bytes) {
-      if (bytes.byteLength > MAX_CONTENT_BYTES) throw new Error("Context exceeds bounded limit");
-      // Protect ancestors before creation too: some Solid servers create them implicitly.
-      for (const path of ["agent/", "agent/context/"]) {
-        const target = new URL(path, port.root).href;
-        await withPodReadLimits(async () => {
-          if (await readIfPresent(target)) return;
+    // Each access check can take a round trip. Bound both the wait for the next
+    // answer and the entire setup, including registration of a verified document.
+    return await withPodWriteLimits<SharedContextSetupResult>(async () => {
+      const registration = await index.discover();
+      if (registration && registration !== url)
+        return { status: "error", reason: "foreign_registration" };
+      const readIfPresent = async (target: string) => {
+        try {
+          const raw = await port.read(target, { redirect: "error" });
+          if (raw.url && raw.url !== target) throw new Error("redirect refused");
+          return raw;
+        } catch (error) {
+          if (status(error) !== 404) throw error;
+          return undefined;
+        }
+      };
+      let existing = await readIfPresent(url);
+      if (existing?.isContainer) throw new Error("redirect refused");
+      const bytes = existing
+        ? undefined
+        : new TextEncoder().encode(options.initialText ?? "# Shared context\n");
+      let verified = false;
+      if (bytes) {
+        if (bytes.byteLength > MAX_CONTENT_BYTES) throw new Error("Context exceeds bounded limit");
+        // Protect ancestors before creation too: some Solid servers create them implicitly.
+        for (const path of ["agent/", "agent/context/"]) {
+          const target = new URL(path, port.root).href;
+          if (await readIfPresent(target)) continue;
           try {
             await setup.create(target, new Uint8Array(), "text/turtle", true);
           } catch (error) {
             if (status(error) !== 412) throw error;
           }
-        });
-      }
-    }
-    await withPodReadLimits(async () => {
-      if (bytes) {
+        }
         try {
           const created = await setup.create(url, bytes, "text/markdown", false);
-          if (created.verified) return;
+          verified = created.verified === true;
         } catch (error) {
           if (status(error) !== 412) throw error;
           existing = await port.read(url, { redirect: "error" });
         }
       }
-      // Never register an existing or raced-in document without verified owner-only writes.
-      const saved = await port.read(url, { redirect: "error" });
-      if ((saved.url && saved.url !== url) || saved.isContainer)
-        throw new Error("acl_unverifiable");
-      if (!(await verifyContextAcl(port, url, saved))) throw new Error("acl_unverifiable");
+      if (!verified) {
+        // Never register an existing or raced-in document without verified owner-only writes.
+        const saved = existing ?? (await port.read(url, { redirect: "error" }));
+        if ((saved.url && saved.url !== url) || saved.isContainer)
+          throw new Error("acl_unverifiable");
+        if (!(await verifyContextAcl(port, url, saved))) throw new Error("acl_unverifiable");
+      }
+      if (!registration) await index.register(url);
+      return { status: existing ? "already_exists" : "created", url, registered: true };
     });
-    if (!registration) await withPodReadLimits(() => index.register(url));
-    return { status: existing ? "already_exists" : "created", url, registered: true };
   } catch (error) {
     finished = true;
     const warning = await writes?.cleanup();

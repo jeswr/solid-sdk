@@ -99,6 +99,81 @@ describe("who can see what is written", () => {
   });
 
   it.each([
+    "reply lost",
+    "sharing changed",
+    "refused",
+  ])("does not say the list still has the old name after an uncertain contact rename (%s)", async (failure) => {
+    const index = "contacts/people.ttl";
+    const { call } = await connect({
+      ...pod.port,
+      async write(target, ...args) {
+        if (target !== url(index)) return pod.port.write(target, ...args);
+        if (failure === "refused") throw new Error("HTTP 403");
+        const result = await pod.port.write(target, ...args);
+        if (failure === "reply lost") throw new Error("HTTP 502");
+        await pod.share(index, "public");
+        return result;
+      },
+    });
+    const { updated, hint } = await call("contacts_update", { id: CAROL, name: "Avery Lee" });
+    expect(updated.name).toBe("Avery Lee");
+    expect((await pod.text(index)).includes("Avery Lee")).toBe(failure !== "refused");
+    expect(hint).toMatch(/check/i);
+    expect(hint).not.toContain("still shows the old name");
+    if (failure === "sharing changed") expect(hint).toMatch(/shar|private/);
+  });
+
+  it.each([
+    "reply lost",
+    "sharing changed",
+    "refused",
+    "no version",
+    "cleanup refused",
+  ])("keeps contact details and the address book consistent on a list failure (%s)", async (failure) => {
+    const listed = failure === "reply lost" || failure === "sharing changed";
+    const index = "contacts/people.ttl";
+    let person = "";
+    const remove = vi.fn<PodPort["delete"]>(async (target, condition) => {
+      if (failure === "cleanup refused") throw new Error("HTTP 403");
+      return pod.port.delete(target, condition);
+    });
+    const { refuse } = await connect({
+      ...pod.port,
+      delete: remove,
+      async write(target, ...args) {
+        if (target === url(index)) {
+          if (!listed) throw new Error("HTTP 403");
+          const result = await pod.port.write(target, ...args);
+          if (failure === "reply lost") throw new Error("HTTP 502");
+          await pod.share(index, "public");
+          return result;
+        }
+        const receipt = await pod.port.write(target, ...args);
+        if (target.startsWith(url("contacts/people/"))) {
+          person = target;
+          if (failure === "no version") return {};
+        }
+        return receipt;
+      },
+    });
+    const message = await refuse("contacts_add", { name: "Avery Lee", notes: "Meet on Fridays" });
+    expect(person).toBeTruthy();
+    expect((await pod.text(index)).includes("Avery Lee")).toBe(listed);
+    if (failure === "refused") {
+      await expect(pod.port.read(person)).rejects.toMatchObject({ status: 404 });
+      expect(remove).toHaveBeenCalledOnce();
+    } else {
+      expect(new TextDecoder().decode((await pod.port.read(person)).body)).toContain(
+        "Meet on Fridays",
+      );
+      expect(remove).toHaveBeenCalledTimes(failure === "cleanup refused" ? 1 : 0);
+      expect(message).toContain("contact");
+      expect(message).toMatch(/check/i);
+      if (failure === "sharing changed") expect(message).toMatch(/shar|private/);
+    }
+  });
+
+  it.each([
     ["note", NOTE, "Trip", "notes/.trash/"],
     ["contact", CAROL, "Carol Smith", "contacts/.trash/"],
   ])("a %s shared on its own is left to the app", async (type, id, title, trash) => {
@@ -414,6 +489,206 @@ describe("words found in the pod", () => {
 });
 
 describe("when the pod misbehaves", () => {
+  it.each([
+    ["link", LINK, "bookmarks/other.ttl", "A"],
+    ["event", EVENT, "calendar/personal/other.ttl", "Dentist"],
+    ["note", NOTE, "notes/other.ttl", "Trip"],
+  ])("does not remove a different %s with the same title after a redirect", async (type, id, other, title) => {
+    await seed.bookmark(pod, "other", { title: "A", url: "https://b.example/" });
+    await seed.event(pod, "personal", "other", {
+      name: "Dentist",
+      start: new Date("2027-01-07T12:00:00Z"),
+    });
+    await seed.note(pod, "notes/other.ttl", "Trip", "<p>Different plans</p>");
+    const before = await snapshot();
+    const { refuse } = await connect({
+      ...pod.port,
+      async read(target, options) {
+        if (target === url(id)) return { ...(await pod.port.read(url(other))), url: url(other) };
+        return pod.port.read(target, options);
+      },
+    });
+    const reply = await refuse("item_remove", { type, id, title });
+    expect(pod.paths()).toContain(other);
+    expect(await snapshot()).toEqual(before);
+    expect(reply).toMatch(/redirect|different address/i);
+  });
+
+  it("does not redirect an edit after a conflict", async () => {
+    const other = "notes/other.ttl";
+    await seed.note(pod, other, "Trip", "<p>Different plans</p>");
+    const before = await snapshot();
+    let retried = false;
+    const { refuse } = await connect({
+      ...pod.port,
+      async read(target, options) {
+        if (retried && target === url(NOTE))
+          return { ...(await pod.port.read(url(other))), url: url(other) };
+        return pod.port.read(target, options);
+      },
+      async write(target, ...rest) {
+        if (target === url(NOTE)) {
+          retried = true;
+          throw { status: 412 };
+        }
+        return pod.port.write(target, ...rest);
+      },
+    });
+    expect(await refuse("notes_update", { id: NOTE, append: "Private" })).toMatch(
+      /redirect|different address/i,
+    );
+    expect(retried).toBe(true);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("sends no private edit when sharing changes during write discovery", async () => {
+    const write = vi.fn(pod.port.write);
+    let checks = 0;
+    const { refuse } = await connect({
+      ...pod.port,
+      write,
+      async head(target) {
+        if (target === url(NOTE) && ++checks === 2) await pod.share("notes/", "public");
+        return (await pod.port.head?.(target)) ?? {};
+      },
+    });
+    const message = await refuse("notes_update", { id: NOTE, append: "Private" });
+    expect(checks).toBeGreaterThanOrEqual(2);
+    expect(write).not.toHaveBeenCalled();
+    expect(message).toMatch(/nothing was saved/);
+    expect(await pod.text(NOTE)).not.toContain("Private");
+  });
+
+  it.each([
+    ["notes_add", { title: "Secret" }],
+    ["notes_update", { id: NOTE, append: "Secret" }],
+  ] as const)("warns if %s became public while the save reply was lost", async (name, input) => {
+    const remove = vi.fn(pod.port.delete);
+    const { refuse } = await connect({
+      ...pod.port,
+      async write(target, ...rest) {
+        await pod.port.write(target, ...rest);
+        await pod.share("notes/", "public");
+        throw new Error("HTTP 502");
+      },
+      delete: remove,
+    });
+    const message = await refuse(name, input);
+    expect(message).toMatch(/others may have read/i);
+    expect(message).toContain("notes_search");
+    expect(remove).not.toHaveBeenCalled();
+    expect(JSON.stringify(await snapshot())).toContain("Secret");
+  });
+
+  it.each([
+    "queued",
+    "changed",
+    "unreadable",
+    "alias",
+  ])("keeps the original when the new Trash copy is %s", async (failure) => {
+    const trash = url("notes/.trash/trip.ttl");
+    const remove = vi.fn(pod.port.delete);
+    const original = await pod.text(NOTE);
+    let made = false;
+    const { refuse } = await connect({
+      ...pod.port,
+      delete: remove,
+      async write(target, body, type, condition) {
+        if (target !== trash) return pod.port.write(target, body, type, condition);
+        made = true;
+        if (failure !== "queued") {
+          await pod.port.write(target, body, type, condition);
+          if (failure === "changed")
+            await seed.note(pod, "notes/.trash/trip.ttl", "Other", "Other");
+        }
+        return {};
+      },
+      async read(target, options) {
+        if (made && target === trash && failure === "unreadable") throw { status: 403 };
+        const read = await pod.port.read(target, options);
+        if (made && target === trash && failure === "alias") return { ...read, url: url(NOTE) };
+        return read;
+      },
+    });
+    expect(await refuse("item_remove", { type: "note", id: NOTE, title: "Trip" })).toMatch(
+      /confirm.*copy.*original/i,
+    );
+    expect(made).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(await pod.text(NOTE)).toBe(original);
+  });
+
+  it.each([
+    "queued",
+    "unreadable",
+    "changed",
+  ])("does not claim removal or discard the Trash copy when the DELETE is %s", async (failure) => {
+    const trash = "notes/.trash/trip.ttl";
+    const remove = vi.fn<PodPort["delete"]>(async (target) => {
+      if (target === url(NOTE) && failure === "changed") await pod.put(NOTE, "changed");
+    });
+    const { refuse } = await connect({
+      ...pod.port,
+      delete: remove,
+      async head(target) {
+        if (target === url(NOTE) && remove.mock.calls.length && failure === "unreadable")
+          throw { status: 403 };
+        return (await pod.port.head?.(target)) ?? {};
+      },
+    });
+    expect(await refuse("item_remove", { type: "note", id: NOTE, title: "Trip" })).toMatch(
+      /did not confirm/i,
+    );
+    expect(remove).toHaveBeenCalledOnce();
+    expect(pod.paths()).toContain(NOTE);
+    expect(await pod.text(trash)).toContain("Socks");
+  });
+
+  it.each([
+    "missing",
+    "weak",
+  ])("keeps a restored note with the same words after a %s PUT validator", async (kind) => {
+    const remove = vi.fn(pod.port.delete);
+    let replacement: string | undefined;
+    const { refuse } = await connect({
+      ...pod.port,
+      async write(target, body, type, cond) {
+        const created = await pod.port.write(target, body, type, cond);
+        if (!created.etag) throw new Error("Missing fixture version");
+        const restored = await pod.port.write(target, body, type, { ifMatch: created.etag });
+        if (!restored.etag || restored.etag === created.etag)
+          throw new Error("Missing restored version");
+        replacement = restored.etag;
+        await pod.share("notes/", "public");
+        return kind === "weak" ? { etag: 'W/"created"' } : {};
+      },
+      delete: remove,
+    });
+    const message = await refuse("notes_add", { title: "Secret" });
+    expect(replacement).toBeDefined();
+    expect(remove).not.toHaveBeenCalled();
+    expect(message).toMatch(/could not be removed.*Others may have read/);
+    expect(pod.paths().some((path) => path.startsWith("notes/secret"))).toBe(true);
+  });
+
+  it("does not claim a private note was removed while a cleanup request is queued", async () => {
+    const remove = vi.fn<PodPort["delete"]>(async () => {});
+    const { refuse } = await connect({
+      ...pod.port,
+      async write(target, body, type, cond) {
+        const receipt = await pod.port.write(target, body, type, cond);
+        await pod.share("notes/", "public");
+        return receipt;
+      },
+      delete: remove,
+    });
+    const message = await refuse("notes_add", { title: "Secret" });
+    expect(message).not.toMatch(/was removed again/);
+    expect(message).toMatch(/others may have read/i);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(pod.paths().some((path) => path.startsWith("notes/secret"))).toBe(true);
+  });
+
   const during =
     (step: "write" | "delete", act: (target: string) => Promise<"go on" | "answer lost">) =>
     (port: PodPort): PodPort => ({
@@ -446,6 +721,57 @@ describe("when the pod misbehaves", () => {
     const result = await call("item_remove", { type: "note", id: NOTE, title: "Trip" });
     expect(result).toMatchObject({ removed: "Trip", inTrash: true });
     expect(pod.paths()).toContain("notes/.trash/trip.ttl");
+  });
+
+  it("never adopts the Trash readback version to undo a copy after a conflict", async () => {
+    const trash = "notes/.trash/trip.ttl";
+    const remove = vi.fn<PodPort["delete"]>(async (target, cond) => {
+      if (target === url(NOTE)) await pod.put(NOTE, `${await pod.text(NOTE)}\n# newer`);
+      await pod.port.delete(target, cond);
+    });
+    const { refuse } = await connect({
+      ...pod.port,
+      async write(target, body, type, cond) {
+        const created = await pod.port.write(target, body, type, cond);
+        if (target !== url(trash)) return created;
+        if (!created.etag) throw new Error("Missing fixture version");
+        await pod.port.write(target, body, type, { ifMatch: created.etag });
+        return {};
+      },
+      delete: remove,
+    });
+    const message = await refuse("item_remove", { type: "note", id: NOTE, title: "Trip" });
+    expect(remove).toHaveBeenCalledOnce();
+    expect(message).toMatch(/half made.*notes_search/);
+    expect(message).not.toMatch(/original is unchanged/);
+    expect(await pod.text(NOTE)).toContain("# newer");
+    expect(await pod.text(trash)).toContain("Socks");
+  });
+
+  it.each([
+    202,
+    408,
+    502,
+    503,
+    504,
+    undefined,
+  ])("keeps Trash if a DELETE finishes after the first check (status %s)", async (status) => {
+    let finish: (() => Promise<void>) | undefined;
+    const { refuse } = await connect({
+      ...pod.port,
+      async delete(target, cond) {
+        if (target !== url(NOTE)) return pod.port.delete(target, cond);
+        finish = () => pod.port.delete(target, cond);
+        throw Object.assign(new Error("Unconfirmed"), { status });
+      },
+    });
+    const message = await refuse("item_remove", { type: "note", id: NOTE, title: "Trip" });
+    expect(finish).toBeDefined();
+    await finish?.();
+    expect(pod.paths()).not.toContain(NOTE);
+    expect(pod.paths()).toContain("notes/.trash/trip.ttl");
+    expect(await pod.text("notes/.trash/trip.ttl")).toContain("Socks");
+    expect(message).toMatch(/did not confirm/i);
   });
 
   it.each([

@@ -45,6 +45,8 @@ export interface SavePodOptions {
   readonly signal: AbortSignal;
   /** Rejects once the account's session was replaced, signed out or removed. */
   readonly current: () => Promise<void>;
+  /** Pick credentials before signing. The live check belongs to that exact request. */
+  readonly forRequest?: () => Promise<Pick<SavePodOptions, 'session' | 'current'>>;
   /** A storage this worker already found for the same session. */
   readonly storageUrl?: string;
   readonly transport?: typeof fetch;
@@ -106,7 +108,7 @@ export function podFetch(
   options: Omit<SavePodOptions, 'podOrigins' | 'storageUrl'>,
   allowedOrigins: ReadonlySet<string>,
 ): typeof fetch {
-  const { session, webId, signal, current } = options;
+  const { webId, signal } = options;
   const transport = options.transport ?? ((input, init) => fetch(input, init));
   const profile = webId.split('#')[0];
   const nonces = new Map<string, string>();
@@ -119,7 +121,7 @@ export function podFetch(
     // The public profile can live elsewhere; it is the only thing read from another origin,
     // and `authenticatedFetch` attaches no token there.
     if (!owned && !(read && url === profile)) throw new TypeError('Outside this pod');
-    if (!safePathUrl(url) || isTokenEndpoint(url, session.tokenEndpoint))
+    if (!safePathUrl(url) || isTokenEndpoint(url, options.session.tokenEndpoint))
       throw new TypeError('Address refused');
     let body: Uint8Array<ArrayBuffer> | null = null;
     if (!read && request.body !== null) {
@@ -131,6 +133,9 @@ export function podFetch(
       request.signal,
       AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     ]);
+    bounded.throwIfAborted();
+    const { session, current } = options.forRequest ? await options.forRequest() : options;
+    bounded.throwIfAborted();
     const result = await authenticatedFetch(
       { ...session, allowedOrigins },
       {
@@ -147,16 +152,31 @@ export function podFetch(
           await current();
         },
         // Access checks and conditional writes need what the pod holds now, not a cached copy.
-        fetchImpl: (hop, hopInit) =>
-          transport(hop, { ...hopInit, cache: 'no-store', credentials: 'omit' }).catch((cause) => {
+        fetchImpl: async (hop, hopInit) => {
+          const response = await transport(hop, {
+            ...hopInit,
+            cache: 'no-store',
+            credentials: 'omit',
+          }).catch((cause) => {
             signal.throwIfAborted();
             throw new NoAnswerError('No answer', { cause });
-          }),
+          });
+          // Refuse before the redirect helper probes or signs a second address.
+          // Another resource's ETag or 404 cannot stand in for this one.
+          if (
+            (!read || request.redirect !== 'follow') &&
+            (response.type === 'opaqueredirect' ||
+              response.redirected ||
+              (response.url && response.url.split('#')[0] !== url))
+          ) {
+            void response.body?.cancel().catch(() => {});
+            throw new TypeError('Redirect refused');
+          }
+          return response;
+        },
       },
     );
     if (result.nonce) nonces.set(new URL(result.url).origin, result.nonce);
-    if (request.redirect !== 'follow' && result.url !== url)
-      throw new TypeError('Redirect refused');
     return result.response;
   };
 }

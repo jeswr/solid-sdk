@@ -362,6 +362,81 @@ it.each([
   expect(await memory.read(LOG())).toEqual(log);
 });
 
+it("refuses a sensitive read on a read-only server before touching the log", async () => {
+  const { pod, fetch } = fixture();
+  await expect(
+    auditSpecialRead(pod, true, "urn:client", "Personalisation", [
+      "https://w3id.org/dpv/pd#MedicalHealth",
+    ]),
+  ).rejects.toThrow(/requires a writable server/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  "ACL",
+  "log",
+])("keeps an existing audit %s with an unexpected media type", async (kind) => {
+  const { memory, audit, writes } = fixture();
+  await audit();
+  const target = kind === "ACL" ? policy(LOG()) : LOG();
+  const before = await memory.read(target);
+  await memory.write(target, before.body, "text/plain", {});
+  const count = writes().length;
+  await expect(audit()).rejects.toThrow(kind === "ACL" ? /protection unavailable/ : /media type/);
+  expect(writes()).toHaveLength(count);
+  expect((await memory.read(target)).contentType).toBe("text/plain");
+});
+
+it("refuses a sensitive read if the pod acknowledged the log update but kept the old entry", async () => {
+  const { pod, audit, memory } = fixture();
+  await audit();
+  const before = await memory.read(LOG());
+  const write = pod.write;
+  pod.write = async (url, ...rest) => (url === LOG() ? { etag: before.etag } : write(url, ...rest));
+  await expect(audit()).rejects.toThrow("Audit entry not persisted");
+  expect(await memory.read(LOG())).toEqual(before);
+});
+
+it.each(["prior log", "verification", "ACL"])("rejects an alias during audit %s", async (phase) => {
+  const { pod, audit, memory, writes } = fixture();
+  await audit();
+  const before = await memory.read(LOG());
+  const read = pod.read;
+  const target = phase === "ACL" ? policy(LOG()) : LOG();
+  const alias = `${ROOT}private/pkg/unrelated.ttl`;
+  let hits = 0;
+  pod.read = async (url, options) => {
+    if (url === alias || (url === target && ++hits === (phase === "verification" ? 2 : 1))) {
+      // Two distinct documents can both be at the same revision number.
+      const copy = await memory.read(target);
+      return { ...copy, url: alias, body: phase === "prior log" ? new Uint8Array() : copy.body };
+    }
+    return read(url, options);
+  };
+  const priorWrites = writes().filter((url) => url === target);
+  await expect(audit()).rejects.toThrow();
+  if (phase !== "verification") {
+    expect(writes().filter((url) => url === target)).toEqual(priorWrites);
+    expect(await memory.read(LOG())).toEqual(before);
+  }
+});
+
+it.each([
+  undefined,
+  'W/"unchanged"',
+])("reuses identical audit ACLs without a strong validator (%s)", async (etag) => {
+  const { pod, audit, writes } = fixture();
+  await audit();
+  const read = pod.read;
+  pod.read = async (target, options) => ({
+    ...(await read(target, options)),
+    ...(target.startsWith(`${ROOT}private/pkg/permissions/`) ? { etag } : {}),
+  });
+  const start = writes().length;
+  await audit();
+  expect(writes().slice(start)).toEqual([LOG()]);
+});
+
 it("conditionally replaces dedicated audit ACLs and creates missing ACLs only once", async () => {
   const { memory, pod, audit, fetch } = fixture();
   await sharedAcl(memory, FIRST, "dedicated");

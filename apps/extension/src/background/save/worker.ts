@@ -724,6 +724,11 @@ function watchWrites(
     writes.sent = true;
     try {
       const response = await send(input, init);
+      // Calendar writes use fetch directly. A queued operation is not a receipt.
+      if (response.ok && ![200, 201, 204, 205].includes(response.status)) {
+        void response.body?.cancel().catch(() => {});
+        throw new SaveError('unconfirmed');
+      }
       // 501 and 507 say that nothing was stored; other server errors can follow a stored write.
       if (response.status >= 500 && response.status !== 501 && response.status !== 507)
         writes.unanswered = true;
@@ -771,7 +776,7 @@ export function typedSave({
   typed: unknown;
 }): HeldSave | undefined {
   const page = draft as PageDraft | undefined;
-  const { kind, values, bookmark } = (typed ?? {}) as TypedSave;
+  const { kind, values, bookmark, bookmarkSources } = (typed ?? {}) as TypedSave;
   if (!page || savableAddress(page.url) !== page.url || !KINDS.has(kind) || !values)
     return undefined;
   const text = (fields: unknown) =>
@@ -785,6 +790,11 @@ export function typedSave({
     typed: {
       kind,
       ...(bookmark ? { bookmark } : {}),
+      ...(Array.isArray(bookmarkSources) &&
+        bookmarkSources.length <= 4 &&
+        bookmarkSources.every((field) =>
+          ['title', 'description', 'note', 'tags'].includes(field),
+        ) && { bookmarkSources }),
       values: {
         bookmark: text(values.bookmark),
         recipe: text(values.recipe),

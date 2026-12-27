@@ -18,6 +18,8 @@ export interface WacDiscoveryOptions {
   privateWacAllow?: (header: string) => boolean;
   /** Keep an outer deadline aware of outstanding writes until privacy is confirmed. */
   beginPrivateWrite?: () => (() => void) | undefined;
+  /** Skip identical ACL writes. The rules and governing association are still rechecked. */
+  reuseOwnerOnlyAcl?: boolean;
 }
 
 /** Resolve only the port's advertised WAC capability, including for absent resources. */
@@ -168,10 +170,20 @@ export function validateOwnerOnlyWacAcl(
 const encode = (value: string) => new TextEncoder().encode(value);
 const decode = (value: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(value);
 const strong = (etag: string) => /^"[\x21\x23-\x7E\x80-\xFF]*"(?![\s\S])/u.test(etag);
-// A port without a header parser can still recognize CSS's single user field.
-// Other formats require the caller's parser, including every public field.
-const userOnly = (header: string) =>
-  /^[ \t]*user[ \t]*=[ \t]*"[a-z \t]*"[ \t]*(?![\s\S])/u.test(header);
+// Recognize a single user field with an optional, explicitly empty public field.
+// Reject duplicate or unknown fields even when the first one looked safe.
+function userOnly(header: string) {
+  const fields = header.split(",", 3);
+  return (
+    fields.some((field) => /^[ \t]*user[ \t]*=[ \t]*"[a-z \t]*"[ \t]*(?![\s\S])/u.test(field)) &&
+    (fields.length === 1 ||
+      (fields.length === 2 &&
+        fields.some((field) => /^[ \t]*public[ \t]*=[ \t]*"[ \t]*"[ \t]*(?![\s\S])/u.test(field))))
+  );
+}
+
+const sameRules = (actual: DatasetCore, expected: DatasetCore) =>
+  actual.size === expected.size && [...expected].every((quad) => actual.has(quad));
 
 /** Require both the exact rules we installed and the same governing association. */
 export async function confirmWacProtection(
@@ -203,8 +215,7 @@ export async function confirmWacProtection(
     )
       throw unavailable();
     const actual = await parseRdf(decode(raw.body), "text/turtle", { baseIRI: acl });
-    if (actual.size !== expected.size || [...expected].some((quad) => !actual.has(quad)))
-      throw unavailable();
+    if (!sameRules(actual, expected)) throw unavailable();
   } catch {
     throw unavailable();
   }
@@ -231,7 +242,7 @@ export async function removePrivateCopy(
   if (!strong(ifMatch)) throw unavailable();
   await pod.delete(url, { ifMatch });
   try {
-    await pod.read(url);
+    await pod.read(url, { redirect: "error" });
   } catch (error) {
     if (podStatus(error) === 404) return;
   }
@@ -254,7 +265,7 @@ export async function writeWithWac(
     } catch (error) {
       // A lost response may already have committed the data.
       const status = podStatus(error);
-      if (!status || status >= 500) {
+      if (!status || status < 300 || status === 408 || status >= 500) {
         try {
           await confirm();
         } catch {
@@ -296,23 +307,23 @@ async function aclCondition(
   existing: Awaited<ReturnType<typeof optional>>,
   target: string,
   aclUrl: string,
-): Promise<PodConditions> {
+  reusable?: DatasetCore,
+): Promise<PodConditions | undefined> {
   if (!existing) return { ifNoneMatch: "*" };
-  if (!existing.etag || !strong(existing.etag))
-    throw new Error("A strong ETag is required to replace a resource");
   if (
     (existing.url !== undefined && existing.url !== aclUrl) ||
     existing.contentType.split(";")[0]?.trim().toLowerCase() !== "text/turtle"
   )
     throw unavailable();
   try {
-    validateDedicatedWacAcl(
-      await parseRdf(decode(existing.body), "text/turtle", { baseIRI: aclUrl }),
-      target,
-    );
+    const dataset = await parseRdf(decode(existing.body), "text/turtle", { baseIRI: aclUrl });
+    if (reusable && sameRules(dataset, reusable)) return undefined;
+    validateDedicatedWacAcl(dataset, target);
   } catch {
     throw unavailable();
   }
+  if (!existing.etag || !strong(existing.etag))
+    throw new Error("A strong ETag is required to replace a resource");
   return { ifMatch: existing.etag };
 }
 
@@ -326,9 +337,15 @@ export async function protectOwnerOnlyResource(
 ) {
   const aclUrl = protection?.aclUrl ?? (await discoverWacAcl(pod, target, options));
   const existing = protection ? protection.existing : await optional(pod, aclUrl);
-  const condition = await aclCondition(existing, target, aclUrl);
   const dataset = ownerOnlyWacAcl(target, pod.webId, aclUrl, inherit);
-  await pod.write(aclUrl, encode(await serialize([...dataset])), "text/turtle", condition);
+  const condition = await aclCondition(
+    existing,
+    target,
+    aclUrl,
+    options.reuseOwnerOnlyAcl ? dataset : undefined,
+  );
+  if (condition)
+    await pod.write(aclUrl, encode(await serialize([...dataset])), "text/turtle", condition);
   // A successful write to an old ACL says nothing about the target if its
   // governing association changed during provisioning.
   const confirm = () => confirmWacProtection(pod, target, aclUrl, dataset, options);

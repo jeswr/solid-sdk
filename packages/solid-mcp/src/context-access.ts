@@ -328,6 +328,29 @@ function validatePrivateAcl(dataset: Store, target: string, owner: string, inher
       throw new Error("Shared ACL audience");
 }
 
+/** A newly provisioned document needs private reads as well as owner-only writes.
+ * Check the target's actual association and both sources of effective permissions. */
+export async function confirmContextWac(
+  pod: PodPort,
+  target: string,
+  inherit: boolean,
+  expected?: string,
+  saved?: PodReadResult,
+): Promise<void> {
+  const metadata = await pod.head?.(target);
+  if (
+    !metadata ||
+    (saved && metadata.exists === false) ||
+    [metadata.wacAllow, saved?.wacAllow].some(
+      (header) => header !== undefined && parseWacAllow(header)?.public.length !== 0,
+    )
+  )
+    throw new Error("acl_unverifiable");
+  const acl = await discoverWacAcl({ root: pod.root, head: async () => metadata }, target);
+  if (expected && expected !== acl) throw new Error("acl_unverifiable");
+  validatePrivateAcl((await aclDataset(pod, acl)).dataset, target, pod.webId, inherit);
+}
+
 /**
  * Same typed owner-only ACL writer as NanopubStore, with conditional replacement only.
  * On ACP nothing is written: rules add up from the folders above, so rules of `target`'s own could
@@ -368,7 +391,7 @@ export async function protectContextResource(
       /* A dedicated orphan ACL may be tightened before private content is created. */
     }
     if (alreadyPrivate) {
-      if ((await discoverWacAcl(pod, target)) !== acl) throw new Error("acl_unverifiable");
+      await confirmContextWac(pod, target, inherit, acl);
       return false;
     }
     if (!existing.raw.etag || !/^"[\x21\x23-\x7E\x80-\xFF]*"$/.test(existing.raw.etag))
@@ -382,8 +405,6 @@ export async function protectContextResource(
     existing ? { ifMatch: existing.raw.etag } : { ifNoneMatch: "*" },
   );
   // Confirm the actual association and effective rules, rather than trusting a successful PUT.
-  const confirmed = await discoverWacAcl(pod, target);
-  if (confirmed !== acl) throw new Error("acl_unverifiable");
-  validatePrivateAcl((await aclDataset(pod, acl)).dataset, target, pod.webId, inherit);
+  await confirmContextWac(pod, target, inherit, acl);
   return false;
 }

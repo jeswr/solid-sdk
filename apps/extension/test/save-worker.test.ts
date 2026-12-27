@@ -264,6 +264,155 @@ describe('drafts', () => {
 });
 
 describe('saving and undoing', () => {
+  it.each([
+    'bookmark',
+    'recipe',
+  ])('fills a %s when only the empty file read has a strong version', async (kind) => {
+    const send = pod.fetch;
+    vi.spyOn(pod, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.method !== 'GET') response.headers.delete('etag');
+      return response;
+    });
+    const reply = await commit({
+      kind,
+      recipe: { name: 'A story', ingredients: ['beans'], instructions: ['Heat.'] },
+    });
+    expect(reply).toMatchObject({ ok: true, undoId: expect.any(String) });
+    const [file] = pod.documents().filter((url) => url.includes(`/${kind}s/`));
+    expect(pod.files.get(file)?.body).toContain('A story');
+  });
+
+  it('leaves a different empty bookmark alone when it replaced the one from the POST', async () => {
+    const send = pod.fetch;
+    let file = '';
+    vi.spyOn(pod, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.method === 'POST') {
+        file = response.headers.get('location') ?? '';
+        pod.put(file, '');
+      }
+      return response;
+    });
+    expect((await commit()).error).toContain('version');
+    expect(pod.files.get(file)?.body).toBe('');
+    expect(
+      pod.requests.filter(({ method, url }) => url === file && ['PUT', 'DELETE'].includes(method)),
+    ).toEqual([]);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('cleans up only its own empty bookmark after a refused fill (replaced = %s)', async (replaced) => {
+    let file = '';
+    pod.intercept = ({ method, url }) => {
+      if (method === 'PUT' && url.includes('/bookmarks/') && url.endsWith('.ttl')) {
+        file = url;
+        if (replaced) pod.put(file, '');
+        return new Response(null, { status: 403 });
+      }
+    };
+    expect((await commit()).error).toContain('refused');
+    expect(file).not.toBe('');
+    expect(pod.files.has(file)).toBe(replaced);
+    expect(pod.requests.filter(({ method }) => method === 'DELETE')).toHaveLength(replaced ? 0 : 1);
+  });
+
+  it('does not let a wildcard on a new bookmark turn the fill into an unconditional overwrite', async () => {
+    const send = pod.fetch;
+    let file = '';
+    vi.spyOn(pod, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === file && request.method === 'PUT' && !request.headers.has('if-match')) {
+        pod.put(file, await request.text());
+        return new Response(null, { status: 204 });
+      }
+      const response = await send(request);
+      if (request.method === 'POST') file = response.headers.get('location') ?? '';
+      if (request.url === file && request.method === 'GET') {
+        response.headers.set('etag', '*');
+        if (pod.files.get(file)?.body === '') pod.put(file, 'Another writer');
+      }
+      return response;
+    });
+    const reply = await commit();
+    expect(pod.files.get(file)?.body).toBe('Another writer');
+    expect(reply.error).toContain('version');
+  });
+
+  it.each([
+    ['bookmark', ''],
+    ['bookmark', 'W/"weak"'],
+    ['bookmark', '*'],
+    ['bookmark', '"1", "2"'],
+    ['recipe', ''],
+    ['recipe', 'W/"weak"'],
+  ])('explains why a %s reservation without a safe version (%s) cannot be filled', async (kind, etag) => {
+    const send = pod.fetch;
+    let file = '';
+    vi.spyOn(pod, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const response = await send(request);
+      if (request.method === 'POST') file = response.headers.get('location') ?? '';
+      else if (request.url !== file) return response;
+      if (etag) response.headers.set('etag', etag);
+      else response.headers.delete('etag');
+      return response;
+    });
+    const reply = await commit({
+      kind,
+      recipe: { name: 'A story', ingredients: ['beans'], instructions: ['Heat.'] },
+    });
+    expect(file).toContain(`/${kind}s/`);
+    expect(pod.files.get(file)?.body).toBe('');
+    expect(
+      pod.requests.filter(({ method, url }) => url === file && ['PUT', 'DELETE'].includes(method)),
+    ).toEqual([]);
+    expect(reply).toEqual({
+      error:
+        'Your pod didn’t give the new file a usable version. Your entry wasn’t sent. An empty file may remain.',
+    });
+  });
+
+  it('keeps an event unconfirmed when the pod only queued the PUT', async () => {
+    pod.intercept = ({ method, url }) =>
+      method === 'PUT' && url.includes('/calendar/my-calendar/') && url.endsWith('.ttl')
+        ? new Response(null, { status: 202 })
+        : undefined;
+    const reply = await commit({
+      kind: 'event',
+      allDay: true,
+      start: '2027-03-04',
+      end: '',
+      calendarUrl: '',
+    });
+    expect(pod.documents().filter((url) => url.includes('/calendar/my-calendar/'))).toEqual([]);
+    expect(reply).toEqual({ error: UNCONFIRMED, unconfirmed: true });
+  });
+
+  it.each([
+    'still there',
+    'unreadable',
+  ])('does not claim Undo succeeded when the saved file is %s', async (stage) => {
+    const saved = await commit();
+    const [url] = pod.documents().filter((url) => url.includes('/bookmarks/'));
+    pod.intercept = (request) => {
+      if (request.url !== url) return;
+      if (request.method === 'DELETE') return new Response(null, { status: 204 });
+      if (stage === 'unreadable' && request.method === 'HEAD')
+        return new Response(null, { status: 403 });
+    };
+    const undo = { type: 'SOLID_SAVE_UNDO', undoId: saved.undoId as string } as const;
+    expect(await ask(undo)).toHaveProperty('error');
+    expect(pod.files.has(url)).toBe(true);
+    pod.intercept = undefined;
+    expect(await ask(undo)).toEqual({ ok: true });
+    expect(pod.files.has(url)).toBe(false);
+  });
+
   it('saves, undoes once, and tells no page about either', async () => {
     const saved = await commit();
     expect(saved).toMatchObject({ ok: true, openUrl: expect.stringContaining('/bookmarks') });

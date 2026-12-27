@@ -5,6 +5,8 @@
  * import. It never sends more requests at a time than its caller does.
  */
 import { snapshotFetchInput } from "@jeswr/guarded-fetch";
+import { isCompletedPut, ResourceWriteError } from "../pod/resource.js";
+import { IntegrationAuthError } from "./errors.js";
 import { isStrongEtag } from "./pod-writer-policy.js";
 
 const TRIES = 5;
@@ -38,6 +40,8 @@ function sleep(ms: number, stop: AbortSignal): Promise<void> {
 }
 
 const discard = (response: Response | undefined) => void response?.body?.cancel().catch(() => {});
+
+class WrongResource extends Error {}
 
 export type SteadyFetch = typeof fetch & {
   /**
@@ -110,6 +114,7 @@ export function createSteadyFetch(
       const request = input instanceof Request ? input : undefined;
       const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
       const reads = method === "GET" || method === "HEAD";
+      const redirect = init?.redirect ?? request?.redirect ?? "follow";
       const own = init && "signal" in init ? init.signal : request?.signal;
       const stop = AbortSignal.any([...(own ? [own] : []), ...(signal ? [signal] : [])]);
       const headers = new Headers(init?.headers ?? request?.headers);
@@ -131,19 +136,22 @@ export function createSteadyFetch(
         !(init?.body instanceof ReadableStream) &&
         !(init?.body instanceof FormData);
 
-      /** Whether a PUT that was answered with 503 can only have left things as they were. */
+      /** The condition still holds now. A slow first PUT can still arrive after this HEAD. */
       async function notCarriedOut(): Promise<boolean> {
         const head = await steady(url, {
           method: "HEAD",
           redirect: "error",
           cache: "no-cache",
           signal: stop,
+        }).catch((error) => {
+          if (error instanceof WrongResource) return undefined;
+          throw error;
         });
+        if (!head) return false;
         discard(head);
-        if (head.redirected || (head.url && head.url !== url)) return false;
         return creates
           ? head.status === 404 || head.status === 410
-          : head.ok && head.headers.get("etag") === expected;
+          : head.status === 200 && head.headers.get("etag") === expected;
       }
 
       let unsure: Response | undefined;
@@ -153,13 +161,43 @@ export function createSteadyFetch(
         for (let attempt = 1; ; attempt++) {
           stop.throwIfAborted();
           mayHaveStored = method === "PUT";
-          const response = await transport(input, init);
+          let response: Response;
+          try {
+            response = await transport(input, init);
+          } catch (error) {
+            // Credential acquisition can fail before dispatch. Keep that
+            // refusal unless an earlier attempt might have reached the pod.
+            if (!unsure && error instanceof IntegrationAuthError) mayHaveStored = false;
+            throw error;
+          }
+          pending = response;
+          // Host transports can follow a redirect internally. Another document's
+          // version or 404 cannot authorize cleanup or prove this file is gone.
+          if (
+            (method !== "GET" || redirect !== "follow") &&
+            (response.redirected ||
+              (response.url && response.url.split("#", 1)[0] !== url.split("#", 1)[0]))
+          )
+            throw new WrongResource("The pod replied for another resource.");
           if (unsure && response.status === 412) {
             discard(response);
             return unsure;
           }
-          pending = response;
-          mayHaveStored &&= response.status >= 500 || response.status === 408;
+          // A queued replacement may still expose the previous, private
+          // version to every confirmation HEAD. It cannot advance the import.
+          // The storage adapter uses 205 for a completed replacement.
+          // Keep the stricter receipt check for permission to clean up a creation.
+          if (
+            mayHaveStored &&
+            response.ok &&
+            response.status !== 205 &&
+            !isCompletedPut(response.status)
+          )
+            throw new ResourceWriteError(url, response.status);
+          // A refusal settles this attempt only. A previous 503 can still
+          // expose the same bytes until a successful retry takes its place.
+          mayHaveStored &&=
+            response.status >= 500 || response.status === 408 || (!!unsure && !response.ok);
           const busy = response.status === 429 || response.status === 503;
           const probe = response.status === 503 && !reads;
           if (
@@ -173,11 +211,11 @@ export function createSteadyFetch(
             discard(unsure);
             return response;
           }
-          mayHaveStored = false;
           if (probe) {
             discard(unsure);
             unsure = response;
           } else discard(response);
+          mayHaveStored = !!unsure;
           pending = undefined;
           stop.throwIfAborted();
           if (check) await recheck(check, stop);

@@ -246,6 +246,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     touched = !!typed;
     if (typed?.bookmark) bookmark.fill(typed.bookmark);
     for (const each of kinds) Object.assign(values[each], typed?.values[each]);
+    if (typed?.bookmarkSources) bookmark.restoreSources(typed.bookmarkSources);
     const noted = !!draft.note || !!typed?.values.bookmark?.note;
 
     const title = heading('');
@@ -259,11 +260,15 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
     const recovery = h('p', { className: 'form-hint', role: 'status' });
     let edited = !!typed;
     let revision = 0;
-    const snapshot = (): TypedSave => ({
-      kind,
-      values,
-      ...(bookmark.saved ? { bookmark: bookmark.saved } : {}),
-    });
+    const snapshot = (): TypedSave => {
+      const sources = bookmark.sources;
+      return {
+        kind,
+        values,
+        ...(bookmark.saved ? { bookmark: bookmark.saved } : {}),
+        ...(sources && { bookmarkSources: sources }),
+      };
+    };
     function remember(): void {
       if (!edited || !chrome.runtime.getContexts || view !== generation || saving) return;
       const webId = accounts.find((account) => account.id === profileId)?.webId;
@@ -781,11 +786,9 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
       if (reply.changed || reply.unconfirmed) {
         const there = await reread();
         if (view !== generation) return;
-        if (there === false) {
-          removed();
-          return;
-        }
-        if (reply.unconfirmed && there === undefined && reply.undoId) {
+        // A changed page URL also disappears from the list of matches.
+        // Only the worker can confirm deletion at the original file address.
+        if (reply.unconfirmed && !there && reply.undoId) {
           restore = putBack(reply.undoId);
           message =
             'We couldn’t confirm the removal. Undo can put the bookmark back if it was removed.';
@@ -793,7 +796,7 @@ export function mountSaveForm(root: HTMLElement, options: SaveFormOptions): Save
           message = reply.changed
             ? there
               ? 'This bookmark changed somewhere else, so it wasn’t removed. The newest version is loaded.'
-              : 'This bookmark changed somewhere else. We couldn’t load the newest version.'
+              : 'This bookmark changed or moved. We couldn’t load the newest version.'
             : there
               ? 'This bookmark is still in your pod. Try removing it again.'
               : 'We couldn’t confirm that the bookmark was removed. Check your pod.';

@@ -274,8 +274,12 @@ assistant adds appears in the Tasks app.
   not repeat must be when it is.
 - **Imported calendars** (`integrations/`, from Google) are listed with `imported: true` and never
   changed, because the next import would undo it.
-- **Limits.** One call reads at most 2,000 resources in 5 seconds; `searchLimits` overrides both. A
-  repeating event stops the search for its dates after 25,000, and the answer says it is incomplete.
+- **Limits.** A search reads up to 2,000 resources in 5 seconds. A task update shares the resource
+  limit across all steps. It stops after 5 seconds without a response or 30 seconds in total, so it
+  can save a completed task and advance the next due date. Set `searchLimits.maxResources` and
+  `searchLimits.maxTimeMs` to change the limits. An explicit time limit applies to the whole
+  update, including retries. A repeating event stops the search for its dates after
+  25,000, and the answer says it is incomplete.
   `bookmarks_add` still saves when the folder is too large to check for a copy, and says so.
 - **Not offered:** new calendars, task lists or labels for contacts, moving a task to another list,
   invitations, setting reminders, sharing, editing documents, and items in other people's pods.
@@ -378,6 +382,8 @@ document bytes are preserved; a different registration stops setup without mutat
 A successful rerun performs no writes. Strong ETags protect existing ACL/index updates;
 unsafe or shared ACLs refuse replacement. The CLI subcommand explicitly enables setup
 writes and reports to stderr; regular stdio remains read-only by default.
+Setup allows 5 seconds without a response and 30 seconds overall. On a timeout,
+check the saved document and its sharing settings before trying again.
 Setup preserves existing index and preferences permissions, including public Read
 grants on WAC. If setup returns `pointer_acl_untrusted`, check those permissions
 before running it again. If access changes during setup, a newly created file may
@@ -657,6 +663,13 @@ storage fail closed with `Memory protection unavailable`. Existing ACLs must be
 proven dedicated to the exact target before replacement; shared or unscoped rules,
 including legacy `acl:defaultForNew` scopes, refuse the write. ACL mutations use
 strong read ETags with `If-Match`, or `If-None-Match: *` when absent.
+
+Memory writes allow 5 seconds without a response and 30 seconds overall. A lock
+check or release has its own 5-second limit. When a lock PUT returns no strong
+ETag, the writer must read back its unique marker and a strong ETag from the
+exact lock URL. If it cannot confirm ownership, it leaves the lock in place.
+If the tool says the change was saved but the lock could not be released,
+check the lock before adding more memories. Repeating the write can create a duplicate.
 
 Recall evaluates the owner-editable `private/pkg/mcp-policy.ttl` for this client on
 every call. Health and finance are denied by default. Permitted facts are returned; if any

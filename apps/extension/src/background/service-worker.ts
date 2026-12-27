@@ -460,6 +460,13 @@ function sameCredentials(a: StoredSession, b: StoredSession): boolean {
     a.issuer === b.issuer
   );
 }
+
+/** The refresh window only applies to sessions that can actually renew. */
+function needsRefresh(session: StoredSession): boolean {
+  const remaining = session.expiresAt - Date.now();
+  return remaining <= 0 || (!!session.refreshToken && remaining < EXPIRY_BUFFER_MS);
+}
+
 async function usableProfiles(store: Awaited<ReturnType<typeof getProfiles>>) {
   const list = await store.list();
   return {
@@ -505,7 +512,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
         const ctx = await cancellable(refreshSignal, () => store.session(id));
         refreshSignal.throwIfAborted();
         if (!ctx || sessionBlocked(id) || generation !== credentialChanges.get(id)) return null;
-        if (ctx.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
+        if (!needsRefresh(ctx.session)) {
           refreshHandoffs.delete(id);
           return ctx.session;
         }
@@ -522,7 +529,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
           // Waiters may detach at any time. Give the provider's actual answer a chance
           // to settle even when the last one closes as the response arrives.
           const updated =
-            rotated && rotated.expiresAt >= Date.now() + EXPIRY_BUFFER_MS
+            rotated && !needsRefresh(rotated)
               ? rotated
               : await refreshSession(rotated ?? ctx.session, ctx.keyPair, refreshSignal);
           refreshSignal.throwIfAborted();
@@ -581,7 +588,7 @@ async function refreshOnce(id: string, signal: AbortSignal): Promise<StoredSessi
                 // A toolbar update may await this refresh; schedule its guarded repaint.
                 void updateDefaultIconAndBroadcast().catch(() => {});
               }
-            } else if (current && current.session.expiresAt >= Date.now() + EXPIRY_BUFFER_MS) {
+            } else if (current && !needsRefresh(current.session)) {
               return current.session;
             }
             return null;
@@ -610,6 +617,16 @@ function sessionLive({ session, profileId }: SessionContext): boolean {
   );
 }
 
+function sameSignIn(a: StoredSession, b: StoredSession): boolean {
+  return (
+    a.dpopJkt === b.dpopJkt &&
+    a.webId === b.webId &&
+    a.issuer === b.issuer &&
+    a.clientId === b.clientId &&
+    a.tokenEndpoint === b.tokenEndpoint
+  );
+}
+
 /** Recheck captured credentials after asynchronous work, including key replacement on re-login. */
 async function checkProfileSession(ctx: SessionContext, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
@@ -620,8 +637,7 @@ async function checkProfileSession(ctx: SessionContext, signal: AbortSignal): Pr
     !sessionLive(ctx) ||
     !current ||
     !sessionLive({ ...current, profileId: ctx.profileId }) ||
-    current.session.dpopJkt !== ctx.session.dpopJkt ||
-    current.session.webId !== ctx.session.webId
+    !sameSignIn(current.session, ctx.session)
   )
     throw new Error('Profile session changed.');
 }
@@ -664,7 +680,7 @@ async function ensureSession(
   let ctx = await cancellable(signal, () => store.session(id));
   signal.throwIfAborted();
   if (!ctx || sessionBlocked(id)) return null;
-  if (ctx.session.expiresAt < Date.now() + EXPIRY_BUFFER_MS) {
+  if (needsRefresh(ctx.session)) {
     if (!(await refreshOnce(id, signal))) return null;
     signal.throwIfAborted();
     ctx = await cancellable(signal, () => store.session(id));
@@ -2862,6 +2878,7 @@ const saves = new SaveWorker({
         savePods.set(profileId, known);
       }
       try {
+        let active = ctx;
         const pod = await openSavePod({
           session,
           webId,
@@ -2869,6 +2886,22 @@ const saves = new SaveWorker({
           podOrigins: await podOriginsFor(ctx.session, profileId, signal),
           signal,
           current: () => checkProfileSession(ctx, signal),
+          // A slow reservation or access check can outlive the initial token.
+          // Renew only before a new request, never by replaying a write. Leave
+          // time for signing without rotating short-lived tokens on every read.
+          forRequest: async () => {
+            if (active.session.expiresAt <= Date.now() + 1_000) {
+              const renewed = await ensureSession(profileId, signal);
+              if (!renewed || !sameSignIn(renewed.session, ctx.session))
+                throw new Error('Profile session changed.');
+              active = renewed;
+            }
+            const signed = active;
+            return {
+              session: { ...session, accessToken: signed.session.accessToken },
+              current: () => checkProfileSession(signed, signal),
+            };
+          },
           storageUrl: known.storageUrl,
         });
         signal.throwIfAborted();

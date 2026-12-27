@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountSaveForm } from '../src/save/save-form';
 import type { SaveCheckResponse, SavedBookmark, SaveRequest } from '../src/shared/save';
+import type { LocalDraftRequest } from '../src/shared/sign-in';
 import { expectAccessible } from './permission-a11y';
 
 const HTML = '<img src=x onerror=alert(1)>';
@@ -17,7 +18,7 @@ const account = (id: string) => ({
 });
 let root: HTMLElement;
 let mounted: ReturnType<typeof mountSaveForm> | undefined;
-let sent: SaveRequest[];
+let sent: (SaveRequest | LocalDraftRequest)[];
 let draft: Record<string, unknown>;
 let accounts: ReturnType<typeof account>[];
 let bookmark: SavedBookmark;
@@ -57,7 +58,7 @@ beforeEach(() => {
   };
   vi.stubGlobal('chrome', {
     runtime: {
-      sendMessage: (message: SaveRequest, reply: (value: unknown) => void) => {
+      sendMessage: (message: SaveRequest | LocalDraftRequest, reply: (value: unknown) => void) => {
         sent.push(message);
         if (message.type === 'SOLID_SAVE_DRAFT')
           reply({
@@ -385,6 +386,22 @@ describe('a page that is already a bookmark', () => {
     expect(field('title').value).toBe('Theirs');
   });
 
+  it.each([
+    'changed',
+    'unconfirmed',
+  ])('never takes a missing page match as proof that a %s deletion succeeded', async (reason) => {
+    await show();
+    type('note', 'My edits');
+    answers.SOLID_SAVE_REMOVE = { error: 'x', [reason]: true, undoId: 'copy' };
+    // A concurrent edit of the page URL also removes it from these results.
+    answers.SOLID_SAVE_CHECK = { ok: true, checked: true };
+    await press('Remove bookmark');
+    expect(heading()).not.toBe('Bookmark removed');
+    expect(field('note').value).toBe('My edits');
+    expect(alertText()).toContain(reason === 'changed' ? 'changed' : 'couldn’t confirm');
+    if (reason === 'unconfirmed') expect(document.activeElement).toBe(button('Undo'));
+  });
+
   it('keeps Undo and unsaved edits when neither removal nor its check got an answer', async () => {
     await show();
     type('note', 'This is still mine');
@@ -502,6 +519,80 @@ describe('a page that is already a bookmark', () => {
       expect(field('account').value).toBe('1');
       expect(field('note').value).toBe('My note with an extra line');
       expect(count('SOLID_SAVE_CHECK')).toBe(1);
+    });
+
+    const editTitle = (value: string, inputType: string, data: string | null = null) => {
+      const title = field('title');
+      title.value = value;
+      title.dispatchEvent(new InputEvent('input', { inputType, data }));
+    };
+
+    const reopen = async () => {
+      const saved = last('SOLID_SAVE_LOCAL_DRAFT');
+      if (saved?.type !== 'SOLID_SAVE_LOCAL_DRAFT' || !saved.form)
+        throw new Error('Missing recovery copy');
+      answers.typed = structuredClone(saved.form.typed);
+      mounted?.dispose();
+      await show();
+    };
+
+    it.each([
+      'deleted',
+      'cleared',
+    ])('asks before moving a recovered edit after its source was %s', async (how) => {
+      Object.assign(chrome.runtime, { getContexts: vi.fn() });
+      await show();
+      type('note', 'My note with an edit');
+      answers.SOLID_SAVE_UPDATE = { changed: true };
+      answers.SOLID_SAVE_CHECK =
+        how === 'deleted' ? { checked: true } : found({ note: '', etag: '"2"' });
+      await press('Save changes');
+      type('note', 'My note with an edit and another line');
+      await reopen();
+      expect(field('note').value).toBe('My note with an edit and another line');
+      type('account', '2');
+      expect(root.querySelector('dialog')?.open).toBe(true);
+      expect(field('account').value).toBe('1');
+      await press('Keep editing here');
+      expect(field('note').value).toBe('My note with an edit and another line');
+      expect(count('SOLID_SAVE_COMMIT')).toBe(0);
+    });
+
+    it('does not warn about a recovered title typed from scratch', async () => {
+      Object.assign(chrome.runtime, { getContexts: vi.fn() });
+      await show();
+      editTitle('Replacement', 'insertText', 'Replacement');
+      await reopen();
+      type('account', '2');
+      expect(root.querySelector('dialog')).toBeNull();
+      expect(field('account').value).toBe('2');
+      expect(field('title').value).toBe('Replacement');
+    });
+
+    it.each([
+      '',
+      'Replacement',
+    ])('checks the account again after undoing a title replacement with "%s"', async (replacement) => {
+      await show();
+      editTitle(replacement, replacement ? 'insertText' : 'deleteContentBackward', replacement);
+      editTitle(HTML, 'historyUndo');
+      editTitle(HTML.slice(0, -1), 'deleteContentBackward');
+      type('account', '2');
+      expect(root.querySelector('dialog')?.open).toBe(true);
+      expect(field('account').value).toBe('1');
+      expect(count('SOLID_SAVE_CHECK')).toBe(1);
+      await press('Keep editing here');
+      expect(field('title').value).toBe(HTML.slice(0, -1));
+    });
+
+    it('recognises a new title typed over a selection even if the first letter was in the old title', async () => {
+      await show();
+      editTitle('a', 'insertText', 'a');
+      editTitle('ab', 'insertText', 'b');
+      type('account', '2');
+      expect(root.querySelector('dialog')).toBeNull();
+      expect(field('account').value).toBe('2');
+      expect(field('title').value).toBe('ab');
     });
 
     it.each([

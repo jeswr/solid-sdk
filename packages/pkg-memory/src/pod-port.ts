@@ -6,6 +6,8 @@ export interface PodPort {
   readonly webId: string;
   read(
     url: string,
+    /** Cleanup needs absence at the original URL, even when a redirect also leads to a 404. */
+    options?: { redirect: "error" },
   ): Promise<{ body: Uint8Array; contentType: string; etag?: string; url?: string }>;
   /** Unique, unanchored server-advertised WAC ACL, including on HTTP 404. ACP is unsupported. */
   head?(

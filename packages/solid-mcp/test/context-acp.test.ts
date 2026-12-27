@@ -252,6 +252,27 @@ it("never asks about ACP on a WAC pod", async () => {
 });
 
 describe("setting up", () => {
+  it("does not warn that refused bytes were public and releases the empty reservation", async () => {
+    const { pod, documents } = acpPod();
+    const write: PodPort["write"] = async (...args) => {
+      if (args[0] === CONTEXT && args[3].ifMatch)
+        throw Object.assign(new Error("denied"), { status: 403 });
+      return pod.write(...args);
+    };
+    const remove = vi.fn<PodPort["delete"]>(async (url, cond) => {
+      if (cond?.ifMatch !== `"${documents.get(url)?.version}"`) throw new Error("conflict");
+      documents.delete(url);
+    });
+    const result = await setupSharedContext(
+      { ...pod, write, delete: remove },
+      { webId: OWNER, initialText: TEXT },
+    );
+    expect(result).toEqual(failed);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(CONTEXT, { ifMatch: '"1"' });
+    expect(documents.has(CONTEXT)).toBe(false);
+    expect(documents.has(INDEX)).toBe(false);
+  });
+
   it.each(
     ADVERTISED,
   )("checks the empty document before sending text on %s", async (_, advertise) => {
@@ -433,6 +454,27 @@ describe("setting up", () => {
     });
     expect(remove).not.toHaveBeenCalled();
     expect(documents.get(INDEX)?.text).toContain(CONTEXT);
+  });
+
+  it("finishes a slow reservation and its checks without a false exposure warning", async () => {
+    const { pod, documents } = acpPod();
+    vi.useFakeTimers();
+    try {
+      pod.audience.mockImplementation(async (url) => {
+        if (url === CONTEXT) await new Promise((resolve) => setTimeout(resolve, 2_000));
+        return "private";
+      });
+      const result = setupSharedContext(pod, { webId: OWNER, initialText: TEXT });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(documents.get(CONTEXT)?.text).toBe(TEXT);
+      expect(
+        pod.audience.mock.calls.filter(([url]) => url === CONTEXT).length,
+      ).toBeGreaterThanOrEqual(3);
+      expect(await result).toMatchObject({ status: "created", registered: true });
+      noRulesWritten(pod);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("bounds each folder creation separately, including its privacy checks", async () => {

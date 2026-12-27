@@ -166,6 +166,77 @@ describe("an import into a busy pod", () => {
     expect(chats(pod.urls())).toHaveLength(3);
   });
 
+  it("does not count a queued replacement as saved just because the old copy is private", async () => {
+    const pod = createMemoryPod();
+    const first = session(pod);
+    await importInto(createFetchPodWriter(first.options));
+    const [url] = chats(first.stored);
+    if (!url) throw new Error("Expected a stored chat");
+    const before = pod.get(url);
+    const second = session(pod, (request) =>
+      request === `PUT ${url}` ? new Response(null, { status: 202 }) : undefined,
+    );
+    await expect(importInto(createFetchPodWriter(second.options))).rejects.toMatchObject({
+      status: 202,
+      url,
+    });
+    expect(pod.get(url)).toBe(before);
+  });
+
+  it.each([
+    "write",
+    "absence",
+  ])("never trusts another document's %s response for cleanup", async (stage) => {
+    const pod = createMemoryPod();
+    let saved = "";
+    let deletions = 0;
+    const { options } = session(pod, async (request, send) => {
+      if (!saved && request.startsWith(`PUT ${FOLDER}`) && request.endsWith(".ttl")) {
+        saved = request.slice(4);
+        const response = await send();
+        await openFolder(pod);
+        if (stage === "write")
+          Object.defineProperty(response, "url", { value: `${FOLDER}other.ttl` });
+        return response;
+      }
+      if (request === `DELETE ${saved}`) {
+        deletions++;
+        if (stage === "absence") return new Response(null, { status: 204 });
+      }
+      if (deletions && request === `HEAD ${saved}`)
+        return Object.defineProperty(new Response(null, { status: 404 }), "url", {
+          value: `${FOLDER}missing.ttl`,
+        });
+    });
+    const error = await importInto(createFetchPodWriter(options)).catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      name: "PrivateDestinationError",
+      phase: "after-write",
+      removed: false,
+      url: saved,
+    });
+    expect(deletions).toBe(stage === "write" ? 0 : 1);
+    expect(chats(pod.urls())).toEqual([saved]);
+  });
+
+  it("keeps a sign-in refusal before dispatch distinct from possible exposure", async () => {
+    const reason = new UnreadableCredentialError(adapterId);
+    const { options, stored } = session(createMemoryPod(), (request) => {
+      if (request.startsWith("PUT ")) throw reason;
+    });
+    const confirmPrivateWrite = vi.fn(async () => false);
+    const writer = createFetchPodWriter({ ...options, confirmPrivateWrite });
+    await expect(
+      writer.writeBinary?.({
+        slug: "a.bin",
+        contentType: "application/octet-stream",
+        body: Uint8Array.of(1),
+      }),
+    ).rejects.toBe(reason);
+    expect(confirmPrivateWrite).not.toHaveBeenCalled();
+    expect(stored).toHaveLength(0);
+  });
+
   it.each([
     "gateway",
     "disconnect",
@@ -234,6 +305,49 @@ describe("an import into a busy pod", () => {
     } finally {
       run.release();
     }
+  });
+
+  it.each([
+    "privacy check",
+    "retry refusal",
+  ])("warns when a delayed PUT reaches a shared folder after its 503 probe (%s)", async (when) => {
+    const pod = createMemoryPod();
+    let file = "";
+    let deliver: (() => Promise<Response>) | undefined;
+    let attempts = 0;
+    const { options, stored } = session(pod, async (request, send) => {
+      if (!file && request.startsWith(`PUT ${FOLDER}`) && request.endsWith(".ttl")) {
+        attempts++;
+        file = request.slice(4);
+        deliver = send;
+        return new Response("Gateway", { status: 503 });
+      }
+      if (deliver && request === `HEAD ${file}` && when === "privacy check") {
+        const before = await send();
+        await deliver();
+        deliver = undefined;
+        await openFolder(pod);
+        return before;
+      }
+      if (deliver && request === `PUT ${file}`) {
+        attempts++;
+        await deliver();
+        deliver = undefined;
+        await openFolder(pod);
+        return new Response(null, { status: 403 });
+      }
+    });
+    const result = await importInto(createFetchPodWriter(options)).catch((error: unknown) => error);
+    expect(chats(stored)).toEqual([file]);
+    expect(chats(pod.urls())).toEqual([file]);
+    expect(attempts).toBe(when === "privacy check" ? 1 : 2);
+    expect(result).toMatchObject({
+      name: "PrivateDestinationError",
+      phase: "after-write",
+      removed: false,
+      url: file,
+      message: expect.stringMatching(/may be visible/),
+    });
   });
 
   it("proves the folder private again after a wait, before the document is sent again", async () => {

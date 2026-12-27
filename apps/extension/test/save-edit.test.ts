@@ -444,6 +444,39 @@ describe('removing one', () => {
     expect(JSON.stringify([...session])).toContain('Mine');
   });
 
+  it.each([
+    'unchanged',
+    'recreated',
+    'unreadable',
+    'disconnected',
+  ])('keeps the copy for Undo if removal was acknowledged but the target is %s', async (stage) => {
+    const original = await stored();
+    let deleted = false;
+    pod.intercept = ({ method, url }) => {
+      if (url !== FILE) return;
+      if (method === 'DELETE') {
+        deleted = true;
+        if (stage === 'unchanged') return new Response(null, { status: 204 });
+      }
+      if (deleted && method === 'HEAD') {
+        if (stage === 'recreated') pod.put(FILE, STORED.replace('Mine', 'New copy'));
+        if (stage === 'unreadable') return new Response(null, { status: 403 });
+        if (stage === 'disconnected') throw new TypeError('Network error');
+      }
+    };
+    const reply = await remove(original);
+    expect(reply).toMatchObject({ unconfirmed: true, undoId: expect.any(String) });
+    expect(writes().map(({ method }) => method)).toEqual(['DELETE']);
+    pod.intercept = undefined;
+    if (stage === 'unchanged' || stage === 'recreated') {
+      expect(await undo(reply.undoId)).toHaveProperty('error');
+      expect(body()).toContain(stage === 'unchanged' ? 'Mine' : 'New copy');
+    } else {
+      expect(await undo(reply.undoId)).toEqual({ ok: true });
+      expect(body()).toBe(STORED);
+    }
+  });
+
   it('can still be undone when the answer was lost', async () => {
     const bookmark = await stored();
     const send = pod.fetch;

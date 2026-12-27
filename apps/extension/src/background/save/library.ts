@@ -535,10 +535,12 @@ async function saveRecipe(
     fetch: async (input, init) => {
       const url = addressOf(input);
       const read = ['GET', 'HEAD', 'OPTIONS'].includes(methodOf(input, init));
-      // Skip the Type Index's fallback probe of the profile directory as well.
+      // The WebID document or its parent can itself be a folder the recipe
+      // store must inspect for storage discovery and access checks.
       const forIndex =
-        url === profile ||
-        (url === profileFolder && url !== pod.storageUrl && !folders.includes(url));
+        (url === profile || url === profileFolder) &&
+        url !== pod.storageUrl &&
+        !folders.includes(url);
       if (solid && (read ? forIndex : !folders.some((folder) => url.startsWith(folder))))
         throw new TypeError('After the save');
       return pod.fetch(input, init);
@@ -632,6 +634,49 @@ async function saveEvent(
   return { kind: 'event', url, etag, openUrl: openUrl('event', url, item.start) };
 }
 
+/**
+ * Both repositories reserve a file by POST, read it and fill it with If-Match. A
+ * wildcard is an unconditional write in the storage client. Stop before handing
+ * an unusable version to either the fill or its empty-file cleanup. A missing
+ * version after a completed PUT only affects Undo.
+ */
+function forReservation(pod: SavePod): SavePod {
+  let reservation: { url: string; version: string | null; attempted: boolean } | undefined;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const method = methodOf(input, init);
+    const url = addressOf(input);
+    const file = reservation?.url === url ? reservation : undefined;
+    if (file && (method === 'PUT' || method === 'DELETE')) {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      // A failed fill can trigger a second read. A different empty file still belongs to someone else.
+      if (!file.version || headers.get('if-match') !== file.version) throw new SaveError('version');
+      if (method === 'PUT') file.attempted = true;
+    }
+    const response = await pod.fetch(input, init);
+    if (method === 'POST' && response.ok) {
+      const location = response.headers.get('location');
+      if (location && URL.canParse(location, url))
+        reservation = {
+          url: addressOf(new URL(location, url)),
+          version: strong(response.headers.get('etag')),
+          attempted: false,
+        };
+    }
+    if (file && !file.attempted && method === 'GET' && response.status === 200) {
+      const version = strong(response.headers.get('etag'));
+      if (!version || (file.version && file.version !== version)) {
+        void response.body?.cancel().catch(() => {});
+        throw new SaveError('version');
+      }
+      file.version = version;
+    }
+    return response;
+  };
+  return { ...pod, fetch };
+}
+
 export async function saveItem(
   pod: SavePod,
   item: SaveItem,
@@ -640,9 +685,9 @@ export async function saveItem(
   checkFields(item);
   switch (item.kind) {
     case 'bookmark':
-      return saveBookmark(pod, item, settings);
+      return saveBookmark(forReservation(pod), item, settings);
     case 'recipe':
-      return saveRecipe(pod, item);
+      return saveRecipe(forReservation(pod), item);
     case 'event':
       return saveEvent(pod, item);
     default:
@@ -717,8 +762,25 @@ export async function registerSaved(
   else await bookmarks(pod, storage, settings, true).initialize();
 }
 
+/** Deletion and Undo both need to know whether that exact file is gone. */
+export async function removeVersion(
+  storage: StorageClient,
+  url: string,
+  etag: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!strong(etag)) throw new SaveError('changed');
+  await storage.delete(url, { ifMatch: etag, signal });
+  try {
+    await storage.head(url, { revalidate: true, signal });
+  } catch (error) {
+    if (error instanceof StorageError && error.code === 'not-found') return;
+  }
+  throw new SaveError('unconfirmed');
+}
+
 /** Take a save back, only while the pod still holds the version this save made. */
 export async function undoSave(pod: SavePod, url: string, etag: string): Promise<void> {
   if (!strong(etag)) throw new SaveError('changed');
-  await (await client(pod)).delete(url, { ifMatch: etag, signal: pod.signal });
+  await removeVersion(await client(pod), url, etag, pod.signal);
 }

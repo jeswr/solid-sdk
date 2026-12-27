@@ -33,6 +33,7 @@ export class BookmarkEdit {
   private filled: Values;
   /** Source of edits that survive a conflicting read or a deletion on the pod. */
   private readonly inherited = new Map<BookmarkField, string>();
+  private titleFromScratch = false;
   /** Fields the person changed that the pod's newest version changed too. */
   private clashes: BookmarkField[] = [];
 
@@ -50,9 +51,25 @@ export class BookmarkEdit {
     return this.differing(this.saved ? shown(this.saved) : this.page);
   }
 
+  /** Keep the names only. A recovery copy need not retain an old, deleted bookmark. */
+  get sources(): readonly BookmarkField[] | undefined {
+    if (!this.inherited.size) return undefined;
+    return [...this.inherited.keys()].filter(
+      (field) => field !== 'title' || !this.titleFromScratch,
+    );
+  }
+
+  restoreSources(fields: readonly BookmarkField[]): void {
+    for (const field of fields) {
+      if (!this.inherited.has(field)) this.inherited.set(field, this.held[field]);
+    }
+    this.titleFromScratch = this.inherited.has('title') && !fields.includes('title');
+  }
+
   /** Moving an edited field can also move the private text it started with. */
   get carriesDetails(): boolean {
     return this.differing(this.filled).some((field) => {
+      if (field === 'title' && this.titleFromScratch) return false;
       const edit = this.held[field];
       return !!edit && this.inherited.has(field) && !same(field, edit, this.page[field]);
     });
@@ -63,17 +80,25 @@ export class BookmarkEdit {
   titleEdited(value: string, event: Event): void {
     const original = this.inherited.get('title');
     if (!original) return;
-    if (!value) {
-      this.inherited.delete('title');
-      return;
+    // Keep the source even after a replacement. Undo can bring it back in one keystroke.
+    if (event instanceof InputEvent) {
+      if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+        this.titleFromScratch = false;
+        return;
+      }
+      if (event.inputType === 'insertText' && event.data === value) {
+        this.titleFromScratch = true;
+        return;
+      }
+      if (value && event.data !== value) return;
     }
-    // Native input identifies inserted text. For a value assigned as a whole, keep
-    // the warning if any part of the old title was carried over.
-    if (event instanceof InputEvent && event.data !== value) return;
+    // Some controls assign the whole value without telling us which part changed.
+    this.titleFromScratch = !value;
     if (original.includes(value) || value.includes(original)) return;
-    for (let i = 1; i < original.length; i++)
-      if (value.includes(original.slice(i - 1, i + 1))) return;
-    this.inherited.delete('title');
+    const pairs = new Set<string>();
+    for (let i = 1; i < value.length; i++) pairs.add(value.slice(i - 1, i + 1));
+    for (let i = 1; i < original.length; i++) if (pairs.has(original.slice(i - 1, i + 1))) return;
+    this.titleFromScratch = true;
   }
 
   /** Fill in the stored bookmark. What the person typed stays, unless they asked to drop it. */
@@ -86,6 +111,7 @@ export class BookmarkEdit {
     for (const field of FIELDS) {
       if (typed.includes(field)) continue;
       this.held[field] = next[field];
+      if (field === 'title') this.titleFromScratch = false;
       if (next[field] && !same(field, next[field], this.page[field]))
         this.inherited.set(field, next[field]);
       else this.inherited.delete(field);

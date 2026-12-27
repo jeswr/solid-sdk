@@ -13,6 +13,7 @@ import { quickly, type SavePod } from '../src/background/save/pod';
 import { MAX_AGE_MS, RecentReads } from '../src/background/save/recent';
 import type { SaveItem } from '../src/shared/save';
 import { MemoryPod, POD, WEBID } from './memory-pod';
+import { saveAccess } from './save-access';
 
 const PAGE = 'https://news.example/story';
 const EVERYONE = 'acl:agentClass foaf:Agent';
@@ -473,4 +474,81 @@ it('checks the current version and access while editing in at most three rounds'
   await updateBookmark(network.account(true), target, { title: 'Edited' }, settings);
   network.within('Edit bookmark', 3);
   expect(pod.files.get(saved.url)?.body).toContain('Edited');
+});
+
+it.each([
+  POD,
+  `${POD}recipes/`,
+  `${POD}meal-plans/`,
+])('keeps recipe discovery and privacy checks when the profile is also a required folder at %s', async (document) => {
+  const webId = `${document}#me`;
+  if (document !== POD) pod.put(document, '');
+  pod.put(`${POD}.acl`, await saveAccess(POD, webId, 'owner'));
+  const saved = await saveItem({ ...open(), webId }, ITEMS.recipe, settings);
+  expect(pod.files.get(saved.url)?.body).toContain('Mine');
+  expect(sent()).toContain(`HEAD ${document}`);
+  expect(sent()).toContain(`GET ${POD}.acl`);
+});
+
+it.each([
+  'bookmark',
+  'recipe',
+  'event',
+] as const)('reads just the %s back for Undo when the pod omits the final PUT ETag', async (kind) => {
+  const send: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const response = await pod.fetch(request);
+    if (request.method === 'PUT' && pod.files.get(request.url)?.body.includes('Mine'))
+      return new Response(null, { status: request.headers.has('if-match') ? 205 : 201 });
+    return response;
+  };
+  const saved = await saveItem({ ...open(), ...reads.view(POD, send) }, ITEMS[kind], settings);
+  await settle();
+  const last = sent().lastIndexOf(`PUT ${saved.url}`);
+  expect(last).toBeGreaterThan(-1);
+  expect(saved.etag).toBeTruthy();
+  expect(sent().slice(last + 1)).toEqual([`GET ${saved.url}`]);
+});
+
+it.each([
+  'bookmark',
+  'recipe',
+  'event',
+] as const)('saves a %s without Undo if neither the write nor the readback gives a strong version', async (kind) => {
+  const send: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const response = await pod.fetch(request);
+    if (pod.files.get(request.url)?.body.includes('Mine')) {
+      if (request.method === 'PUT') response.headers.delete('etag');
+      else response.headers.set('etag', 'W/"weak"');
+    }
+    return response;
+  };
+  const saved = await saveItem({ ...open(), ...reads.view(POD, send) }, ITEMS[kind], settings);
+  expect(pod.files.get(saved.url)?.body).toContain('Mine');
+  expect(saved.etag).toBeNull();
+  expect(sent().filter((call) => call === `PUT ${saved.url}`)).toHaveLength(1);
+});
+
+it.each([
+  'bookmark',
+  'recipe',
+  'event',
+] as const)('keeps Undo off a later edit when a %s PUT omitted the ETag', async (kind) => {
+  let replaced = false;
+  const send: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const response = await pod.fetch(request);
+    if (request.method === 'PUT' && pod.files.get(request.url)?.body.includes('Mine')) {
+      pod.put(request.url, '');
+      replaced = true;
+      return new Response(null, { status: request.headers.has('if-match') ? 205 : 201 });
+    }
+    return response;
+  };
+  const saved = await saveItem({ ...open(), ...reads.view(POD, send) }, ITEMS[kind], settings);
+  expect(replaced).toBe(true);
+  expect(saved.etag).toBeNull();
+  expect(pod.files.get(saved.url)?.body).toBe('');
+  expect(sent()).not.toContain(`DELETE ${saved.url}`);
 });

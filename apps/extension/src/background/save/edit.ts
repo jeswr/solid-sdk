@@ -25,6 +25,7 @@ import {
   checkTags,
   client,
   MAX_ENTRY_BYTES,
+  removeVersion,
   type Seen,
   splitTags,
   strong,
@@ -192,7 +193,7 @@ export async function removeBookmark(
   if (!(await parseBookmarkTtl(url, document))) throw new SaveError('gone');
   await keep(document);
   pod.signal.throwIfAborted();
-  await storage.delete(url, { ifMatch: target.etag, signal: pod.signal });
+  await removeVersion(storage, url, target.etag, pod.signal);
 }
 
 /** Put a removed bookmark back at its own address, only where nothing has taken its place. */

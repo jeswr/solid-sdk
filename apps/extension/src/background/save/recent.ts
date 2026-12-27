@@ -178,6 +178,8 @@ export class RecentReads {
   view(root: string, send: typeof fetch, fresh = false): PodView {
     const began = this.order + 1;
     let reservedAt = 0;
+    let reservation: string | undefined;
+    let readBack: string | undefined;
     const created = new Set<string>();
     const inside = (url: string) => url.startsWith(root) && safeTargetUrl(url)?.href === url;
     const ahead = (from: string, older = false) => {
@@ -214,6 +216,12 @@ export class RecentReads {
           this.forget(url);
           fresh = true;
         }
+        // A bookmark or recipe fills its own empty reservation. Without a PUT
+        // ETag the storage client wants a version, and Undo needs the contents.
+        readBack =
+          method === 'PUT' && url === reservation && response.ok && !response.headers.has('etag')
+            ? url
+            : undefined;
         const place = response.headers.get('location');
         const made =
           response.status !== 201
@@ -228,6 +236,7 @@ export class RecentReads {
           // or an unrelated-looking ACL link can have changed during creation.
           if (method === 'POST') {
             reservedAt = this.order + 1;
+            reservation = made;
             ahead(made);
             this.ask(send, 'GET', made, new Headers({ accept: 'text/turtle' }));
           } else if (made.endsWith('/')) ahead(made);
@@ -241,8 +250,20 @@ export class RecentReads {
         (name) => !request.headers.has(name),
       );
       if (!plain) return send(input, init);
-      // A read back or a subsequent destination check needs the current parent rules too.
-      if (created.size && (created.has(url) || method === 'HEAD')) ahead(url);
+      if (method === 'HEAD' && readBack === url) {
+        // Use one fresh GET for both. Only the full comparison can authorize Undo.
+        readBack = undefined;
+        const read = this.ask(send, 'GET', url, new Headers({ accept: 'text/turtle' }));
+        const answer = await untilAborted(read.answer, request.signal);
+        if (answer) return give({ ...answer, body: null });
+      }
+      // A destination check starts with HEAD and can revisit a document
+      // (e.g. a new Type Index). A GET alone for Undo needs no parent rules.
+      if (
+        created.size &&
+        (method === 'HEAD' || (created.has(url) && this.recent(`HEAD ${url}`, began)))
+      )
+        ahead(url);
       const accept = request.headers.get('accept') ?? '';
       const known = this.recent(`${method} ${url}`, fresh ? began : 0);
       const held = known ?? this.ask(send, method, url, request.headers);

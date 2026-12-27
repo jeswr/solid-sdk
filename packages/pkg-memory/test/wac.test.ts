@@ -140,8 +140,63 @@ it("needs the exact owner-only ACL and no contradictory public access after a wr
   await expect(confirm()).resolves.toBeUndefined();
   pod.head = async () => ({ acl, wacAllow: 'user="read", public="read"' });
   await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  for (const wacAllow of ['user="read write control",public=""', ' public = " " , user="read" ']) {
+    pod.head = async () => ({ acl, wacAllow });
+    await expect(confirm()).resolves.toBeUndefined();
+  }
+  for (const wacAllow of [
+    'user="read", public="", public="read"',
+    'user="read", user="read"',
+    'public="read",user="read"',
+    'user="read",public=""\n',
+  ]) {
+    pod.head = async () => ({ acl, wacAllow });
+    await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+  }
   delete pod.head;
   await expect(confirm()).rejects.toThrow("WAC protection unavailable");
+});
+
+it.each([
+  undefined,
+  'W/"rules"',
+  '"rules"',
+])("can reuse exact owner rules without replacing an ACL with ETag %s", async (etag) => {
+  const { pod, memory, store, write } = fixture();
+  await store.put(await medicalFact());
+  const target = policy(store.container);
+  const lockRules = policy(`${store.container}.write-lock`);
+  const read = vi.fn(async (url: string) => ({
+    ...(await memory.read(url)),
+    etag,
+  }));
+  pod.read = read;
+  write.mockClear();
+  const other = new NanopubStore(pod, { ...boundary, reuseOwnerOnlyAcl: true });
+  await other.put(await medicalFact("second"));
+  for (const url of [target, lockRules]) {
+    expect(write.mock.calls.some(([at]) => at === url)).toBe(false);
+    expect(read.mock.calls.filter(([at]) => at === url)).toHaveLength(2);
+  }
+});
+
+it("rechecks the rules before reuse and still requires a validator to change them", async () => {
+  const { pod, memory, store, write } = fixture();
+  await store.put(await medicalFact());
+  const target = policy(store.container);
+  const changed = await aclBody(store.container);
+  let reads = 0;
+  pod.read = async (url) => {
+    const value = await memory.read(url);
+    if (url === target && ++reads > 1) return { ...value, body: changed, etag: undefined };
+    return value;
+  };
+  write.mockClear();
+  const other = new NanopubStore(pod, { ...boundary, reuseOwnerOnlyAcl: true });
+  const second = await medicalFact("second");
+  await expect(other.put(second)).rejects.toThrow("Memory protection unavailable");
+  await expect(other.put(second)).rejects.toThrow("strong ETag");
+  expect(write).not.toHaveBeenCalled();
 });
 
 it("refuses replacement when an existing policy ACL read is an alias", async () => {
@@ -165,6 +220,68 @@ it("does not request cleanup with a weak receipt", async () => {
     "WAC protection unavailable",
   );
   expect(remove).not.toHaveBeenCalled();
+});
+
+it.each([
+  new Error("HTTP 404 Not Found"),
+  new Error("HTTP 403 Forbidden"),
+  null,
+])("requires an explicit missing response when verifying a fetch-backed cleanup (%s)", async (failure) => {
+  const read = vi.fn(async () => {
+    throw failure;
+  });
+  const task = removePrivateCopy({ read, delete: async () => {} }, FIRST, '"created"');
+  if (failure?.message === "HTTP 404 Not Found") await expect(task).resolves.toBeUndefined();
+  else await expect(task).rejects.toThrow("Removal could not be confirmed");
+  expect(read).toHaveBeenCalledExactlyOnceWith(FIRST, { redirect: "error" });
+});
+
+it.each([
+  "gone",
+  "queued",
+  "forbidden",
+  "changed",
+])("confirms private cleanup only on a missing copy (%s)", async (result) => {
+  const { memory } = fixture();
+  const { etag } = await memory.write(FIRST, encode("owned"), "text/plain", {});
+  if (!etag) throw new Error("Expected an ETag");
+  if (result === "changed") await memory.write(FIRST, encode("other"), "text/plain", {});
+  const remove = vi.fn(result === "queued" ? async () => {} : memory.delete);
+  const read = vi.fn(
+    result === "forbidden"
+      ? async () => {
+          throw { status: 403 };
+        }
+      : memory.read,
+  );
+  const cleanup = removePrivateCopy({ read, delete: remove }, FIRST, etag);
+  if (result === "gone") await expect(cleanup).resolves.toBeUndefined();
+  else await expect(cleanup).rejects.toThrow();
+  expect(remove).toHaveBeenCalledExactlyOnceWith(FIRST, { ifMatch: etag });
+  if (result === "changed") {
+    expect(read).not.toHaveBeenCalled();
+    expect(decode((await memory.read(FIRST)).body)).toBe("other");
+  } else expect(read).toHaveBeenCalledExactlyOnceWith(FIRST, { redirect: "error" });
+});
+
+it.each([
+  202, 206, 207, 408,
+])("checks for possible exposure after an uncertain HTTP %s", async (status) => {
+  const cleanup = vi.fn();
+  const confirm = vi.fn(async () => {
+    throw new Error("Public");
+  });
+  await expect(
+    writeWithWac(
+      async () => {
+        throw { status };
+      },
+      confirm,
+      cleanup,
+    ),
+  ).rejects.toThrow(/others may have read/i);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(cleanup).not.toHaveBeenCalled();
 });
 
 it("keeps the deadline aware of lost replies, failed confirmations and cleanup failures", async () => {

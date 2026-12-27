@@ -14,7 +14,12 @@ import { mediaType, RDF_MEDIA_TYPES } from "../content.js";
 import { MemoryNode, status } from "../memory-context.js";
 import { PodOutput, podOutputError, withheldPlaces } from "../output.js";
 import { requireRegisteredReadAccess, type WithheldPlaces } from "../personal-data.js";
-import { POD_READ_TIMEOUT_MS, withPodDataAccess, withPodFetchLimits } from "../pod-operation.js";
+import {
+  POD_READ_TIMEOUT_MS,
+  POD_WRITE_TIMEOUT_MS,
+  withPodDataAccess,
+  withPodFetchLimits,
+} from "../pod-operation.js";
 import { configurePodSearchLimits, type PodPort, podSearchLimits } from "../pod-port.js";
 import { SearchBudget, searchLimit } from "../search-budget.js";
 import { EverydayToolError } from "./error.js";
@@ -150,13 +155,17 @@ export class AppReader {
     throw isUnknown(this.failure) ? new EverydayToolError(otherwise) : this.failure;
   }
 
-  /** A parsed RDF document, or undefined when it is missing or is another kind of file. */
-  async document(url: string): Promise<AppDocument | undefined> {
+  /** A selected id must still name that file, including on a retry. Listings
+   * can discover canonical ids, but cannot silently redirect an edit. */
+  async document(
+    url: string,
+    redirect: "error" | "follow" = "error",
+  ): Promise<AppDocument | undefined> {
     const target = this.allowed(url);
     if (!target) return undefined;
     let read: Awaited<ReturnType<PodOutput["read"]>>;
     try {
-      read = await this.bounded(() => this.output.read(target, { accept: RDF_ACCEPT }));
+      read = await this.bounded(() => this.output.read(target, { accept: RDF_ACCEPT, redirect }));
     } catch (error) {
       if (missing(error)) return undefined;
       throw error;
@@ -223,7 +232,7 @@ export class AppReader {
           return;
         }
         try {
-          const document = await this.document(queue[at] as string);
+          const document = await this.document(queue[at] as string, "follow");
           if (document) found[at] = await use(document);
         } catch (error) {
           this.note(error, places ? queue[at] : undefined);
@@ -324,9 +333,9 @@ export class AppReader {
   }
 }
 
-function readBudget(source: PodPort) {
+function readBudget(source: PodPort, defaultTimeout = POD_READ_TIMEOUT_MS) {
   const limits = podSearchLimits(source);
-  const timeout = searchLimit(limits?.maxTimeMs ?? POD_READ_TIMEOUT_MS, "maxTimeMs");
+  const timeout = searchLimit(limits?.maxTimeMs ?? defaultTimeout, "maxTimeMs");
   const budget = new SearchBudget(
     searchLimit(limits?.maxResources ?? MAX_RESOURCES, "maxResources"),
     timeout,
@@ -353,7 +362,11 @@ export function limitChange<Input, Result>(
   change: (pod: PodPort, input: Input) => Promise<Result>,
 ) {
   return async (input: Input): Promise<Result> => {
-    const { budget, timeout } = readBudget(source);
+    // A recurring task needs a verified completion copy and a second write.
+    // Keep individual searches bounded and respect any explicit whole-call
+    // deadline. By default distinguish steady progress from a stalled step.
+    const { budget, timeout } = readBudget(source, POD_WRITE_TIMEOUT_MS);
+    let stall: ReturnType<typeof setTimeout> | undefined;
     let mayHaveWritten = false;
     const run = async <T>(url: string, action: () => Promise<T>, writing = false) => {
       if (budget.spent || !budget.claim(url)) throw new ReadBudgetSpent();
@@ -364,6 +377,8 @@ export function limitChange<Input, Result>(
       } catch (error) {
         if (writing && status(error) === 412) mayHaveWritten = previous;
         throw error;
+      } finally {
+        if (!budget.spent) stall?.refresh();
       }
     };
     const { head, audience } = source;
@@ -386,10 +401,13 @@ export function limitChange<Input, Result>(
     configurePodSearchLimits(pod, podSearchLimits(source));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+      const expire = () => {
         budget.stop();
         reject(new ReadBudgetSpent());
-      }, timeout);
+      };
+      timer = setTimeout(expire, timeout);
+      if (podSearchLimits(source)?.maxTimeMs === undefined)
+        stall = setTimeout(expire, POD_READ_TIMEOUT_MS);
     });
     try {
       return await Promise.race([change(pod, input), deadline]);
@@ -401,6 +419,7 @@ export function limitChange<Input, Result>(
       );
     } finally {
       clearTimeout(timer);
+      clearTimeout(stall);
       budget.stop();
     }
   };

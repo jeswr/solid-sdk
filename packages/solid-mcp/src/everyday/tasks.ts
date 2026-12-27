@@ -704,7 +704,9 @@ async function findTask(pod: PodPort, id: string): Promise<ListedTask> {
     const lists = await readLists(pod, reader);
     const list = lists.find(({ tasks, archived }) => !archived && tasks === folder);
     if (list) {
-      const document = await reader.document(url);
+      // Resolve membership as the list does. An alias is not the selected
+      // task, even if its destination is another member of the same list.
+      const document = await reader.document(url, "follow");
       if (document?.url !== url) throw new EverydayToolError(MISSING);
       return { ...document, list: list.name };
     }

@@ -3974,6 +3974,49 @@ describe('worker-owned class discovery', () => {
     }
   });
 
+  it('uses a short session with no refresh token only until the actual expiry', async () => {
+    await seedSession();
+    storage.set('solid:granted-origins', [APPX.origin]);
+    await loadWorker();
+    const record = profileDb.state.records[0];
+    const expiresAt = Date.now() + 20_000;
+    record.session = { ...record.session!, refreshToken: null, expiresAt };
+    const state = () => send({ type: 'SOLID_GET_STATE', stampedOrigin: APPX.origin }, APPX);
+    expect(await state()).toMatchObject({ isActive: true, webId: WEBID });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+    try {
+      expect(await state()).toMatchObject({ isActive: false, webId: null });
+      expect(profileDb.state.records[0].session).toBeNull();
+      expect(fetchCalls).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    429, 503,
+  ])('preserves the grant while refresh is busy (%i), without using the expired token', async (status) => {
+    await seedSession();
+    storage.set('solid:granted-origins', [APPX.origin]);
+    await loadWorker();
+    const session = { ...profileDb.state.records[0].session!, expiresAt: 0 };
+    profileDb.state.records[0].session = session;
+    fetchImpl = async () =>
+      status === 429
+        ? new Response(null, { status })
+        : Response.json({ error: 'temporarily_unavailable' }, { status });
+    const state = () => send({ type: 'SOLID_GET_STATE', stampedOrigin: APPX.origin }, APPX);
+    expect(await state()).toMatchObject({ isActive: false, webId: null });
+    expect(profileDb.state.records[0].session).toEqual(session);
+    fetchImpl = async () => Response.json({ access_token: 'fresh', expires_in: 300 });
+    expect(await state()).toMatchObject({ isActive: true, webId: WEBID });
+    expect(profileDb.state.records[0].session?.accessToken).toBe('fresh');
+    expect(fetchCalls.map(({ url }) => url)).toEqual([
+      session.tokenEndpoint,
+      session.tokenEndpoint,
+    ]);
+  });
+
   it('keeps an account signed in when its token runs out without a connection', async () => {
     await seedSession();
     storage.set('solid:granted-origins', [APPX.origin]);
@@ -4047,6 +4090,10 @@ describe('worker-owned class discovery', () => {
 
   it.each([
     ['rejection', () => new Response(null, { status: 401 })],
+    [
+      'busy reply with an explicit refusal',
+      () => Response.json({ error: 'invalid_grant' }, { status: 503 }),
+    ],
     ['error response', () => Response.json({ error: 'invalid_grant' })],
     ['missing access token', () => Response.json({ expires_in: 300 })],
     ['expired response', () => Response.json({ access_token: 'expired', expires_in: 0 })],

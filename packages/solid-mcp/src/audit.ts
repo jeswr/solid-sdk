@@ -55,7 +55,7 @@ export async function auditSpecialRead(
 
   async function optional(target: string) {
     try {
-      return await output.read(target, { accept: "text/turtle" });
+      return await output.read(target, { accept: "text/turtle", redirect: "error" });
     } catch (error) {
       if (status(error) === 404) return undefined;
       throw error;
@@ -87,15 +87,13 @@ export async function auditSpecialRead(
   async function protect(target: string, inherit: boolean) {
     const acl = await association(target);
     const existing = await optional(acl);
-    const cond = condition(existing);
+    let current: Store | undefined;
     if (existing) {
       try {
         if (existing.contentType.split(";")[0]?.trim().toLowerCase() !== "text/turtle")
           throw new Error();
-        validateDedicatedWacAcl(
-          await parseBoundedRdf(decoder.decode(existing.body), "text/turtle", acl),
-          target,
-        );
+        current = await parseBoundedRdf(decoder.decode(existing.body), "text/turtle", acl);
+        validateDedicatedWacAcl(current, target);
       } catch {
         throw new Error("Audit protection unavailable");
       }
@@ -110,7 +108,9 @@ export async function auditSpecialRead(
     for (const mode of ["Read", "Write", "Control"]) grants.push([`${ACL}mode`, ACL + mode]);
     if (inherit) grants.push([`${ACL}default`, target]);
     for (const [predicate, object] of grants) node.terms(predicate).add(df.namedNode(object));
-    await write(acl, serializeBoundedTurtle(dataset), cond);
+    // A replay can verify the existing owner-only rules without replacing them.
+    if (current?.size !== dataset.size || ![...dataset].every((quad) => current.has(quad)))
+      await write(acl, serializeBoundedTurtle(dataset), condition(existing));
     const confirm = () =>
       confirmWacProtection(
         {
@@ -165,7 +165,7 @@ export async function auditSpecialRead(
         previous ? undefined : (ifMatch) => removePrivateCopy(pod, url, ifMatch),
         beginPrivateWrite,
       );
-      const persisted = await output.read(url, { accept: "text/turtle" });
+      const persisted = await output.read(url, { accept: "text/turtle", redirect: "error" });
       const verified = await parseBoundedRdf(
         decoder.decode(persisted.body),
         persisted.contentType,

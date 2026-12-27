@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { BookmarkPrivacyError } from '@jeswr/solid-bookmark/pod';
 import { RecipePrivacyError } from '@jeswr/solid-recipe';
@@ -15,6 +16,8 @@ const MESSAGES = {
   busy: 'Your pod is busy. Wait a moment, then try again.',
   full: 'Your pod is full. Free some space, then try again.',
   changed: 'This has changed since it was saved, so it was left in your pod.',
+  version:
+    'Your pod didn’t give the new file a usable version. Your entry wasn’t sent. An empty file may remain.',
   gone: 'This is no longer in your pod.',
   invalid: 'Check what you entered, then try again.',
   stopped: 'The save was interrupted before anything was stored. Try again.',
@@ -65,6 +68,7 @@ export function saveErrorCode(error: unknown): SaveErrorCode {
   )
     return 'private';
   if (error instanceof StorageError) {
+    if (error.cause instanceof SaveError && error.cause.code === 'version') return 'version';
     switch (error.code) {
       case 'unauthenticated':
         return 'signed-out';

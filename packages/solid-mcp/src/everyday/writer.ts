@@ -7,13 +7,20 @@
  */
 import type { Term } from "@rdfjs/types";
 import { DataFactory, type Term as N3Term, Store, termToId } from "n3";
-import { serializeBoundedTurtle } from "../bounded-rdf.js";
+import { parseBoundedRdf, serializeBoundedTurtle } from "../bounded-rdf.js";
+import { mediaType } from "../content.js";
 import { hasOwnAccess, ownerAudience, sameInheritedAccess } from "../context-access.js";
-import { strongWriteEtag, WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "../generic-mutation.js";
+import {
+  MUTATION_DISCOVERY_UNAVAILABLE,
+  strongWriteEtag,
+  WRITE_CONFLICT,
+  WRITE_ETAG_REQUIRED,
+} from "../generic-mutation.js";
 import { status } from "../memory-context.js";
 import { PodOutput, podOutputError } from "../output.js";
+import { PERSONAL_DATA_DENIED } from "../personal-data.js";
 import { withPodReadLimits } from "../pod-operation.js";
-import type { PodPort } from "../pod-port.js";
+import type { PodConditions, PodPort } from "../pod-port.js";
 import { EverydayToolError } from "./error.js";
 import { type AppDocument, withAppReader } from "./reader.js";
 
@@ -100,8 +107,24 @@ export interface NewItem {
   /** This is the copy an app keeps in its Trash of an item that is being removed. */
   removing?: boolean | undefined;
 }
-/** Takes a document made a moment ago back again; false when that did not work. */
-export type TakeBack = () => Promise<boolean>;
+/** A new document can be checked before retiring its source and taken back on conflict. */
+export type TakeBack = (() => Promise<boolean>) & { confirmed: () => Promise<boolean> };
+
+/** A successful DELETE may only mean that the request was queued. */
+async function gone(output: PodOutput, url: string): Promise<boolean> {
+  try {
+    const { exists } = await output.head(url);
+    if (exists !== undefined) return !exists;
+    try {
+      await output.read(url, { redirect: "error" });
+    } catch (error) {
+      return status(error) === 404;
+    }
+  } catch {
+    // An unreadable resource may still be there.
+  }
+  return false;
+}
 
 async function sharedAlike(pod: PodPort, a: string, b: string): Promise<boolean> {
   try {
@@ -114,6 +137,54 @@ async function sharedAlike(pod: PodPort, a: string, b: string): Promise<boolean>
 const sameBytes = (a: Uint8Array, b: Uint8Array) =>
   a.byteLength === b.byteLength && a.every((value, at) => value === b[at]);
 
+/** Discover protected paths first. Check who can read new words at the
+ * actual send, then check again if the pod may have lost the reply. */
+async function writeWords(
+  pod: PodPort,
+  output: PodOutput,
+  url: string,
+  body: Uint8Array,
+  condition: PodConditions,
+  options: Pick<NewItem, "place" | "allowShared" | "listTool" | "repeats"> & {
+    removingIn?: string | undefined;
+    mayHaveWritten?: (() => void) | undefined;
+  },
+) {
+  let before: "private" | "shared" | undefined;
+  try {
+    const { etag } = await output.write(url, body, "text/turtle", condition, async (send) => {
+      const alike = options.repeats !== undefined && (await sharedAlike(pod, options.repeats, url));
+      before = await requireAudience(pod, url, {
+        ...options,
+        allowShared: options.allowShared || alike,
+      });
+      return send();
+    });
+    options.mayHaveWritten?.();
+    return { etag, before };
+  } catch (error) {
+    if (
+      before === undefined &&
+      error instanceof Error &&
+      [PERSONAL_DATA_DENIED, MUTATION_DISCOVERY_UNAVAILABLE].includes(error.message)
+    )
+      throw new EverydayToolError(
+        `The pod could not confirm access to ${options.place}, so nothing was ${options.removingIn ? "removed" : "saved"}. Check its sharing in the app.`,
+      );
+    const code = status(error);
+    const uncertain =
+      before !== undefined &&
+      !conflicted(error) &&
+      (!code || code < 300 || code === 408 || code >= 500);
+    if (uncertain) options.mayHaveWritten?.();
+    if (uncertain && before === "private" && (await audience(pod, url)) !== "private")
+      throw new EverydayToolError(
+        `The pod did not confirm the save or that it stayed private. Others may have read it. Check with ${options.listTool} and check sharing before trying again.`,
+      );
+    throw error;
+  }
+}
+
 /**
  * Create a document that must not exist yet. `place` names where it goes in words, for example
  * `the list "Shopping"`, and `app` the app that shows it.
@@ -124,44 +195,67 @@ export async function createDocument(
   dataset: Store,
   options: NewItem,
 ): Promise<TakeBack> {
-  const alike = options.repeats !== undefined && (await sharedAlike(pod, options.repeats, url));
-  const before = await requireAudience(pod, url, {
-    place: options.place,
-    allowShared: options.allowShared || alike,
-    removingIn: options.removing ? options.app : undefined,
-  });
   const output = new PodOutput(pod);
   const body = new TextEncoder().encode(serializeBoundedTurtle(dataset));
   let etag: string | undefined;
+  let before: "private" | "shared" | undefined;
   try {
-    etag = (await output.write(url, body, "text/turtle", { ifNoneMatch: "*" })).etag;
+    ({ etag, before } = await writeWords(
+      pod,
+      output,
+      url,
+      body,
+      { ifNoneMatch: "*" },
+      {
+        ...options,
+        removingIn: options.removing ? options.app : undefined,
+      },
+    ));
   } catch (error) {
     if (conflicted(error) || (error instanceof Error && error.message === WRITE_ETAG_REQUIRED))
       throw unreadablePlace(`${options.place.replace(/^t/, "T")} already exists but`, options.app);
     throw unconfirmed(error, options.listTool);
   }
-  const takeBack = async () => {
+  const readCopy = () => output.read(url, { accept: "text/turtle", redirect: "error" });
+  const confirmed = async () => {
     try {
-      if (!etag || !strongWriteEtag(etag)) {
-        // Many servers give no version when they save. Ask, and only trust it for our own words.
-        const saved = await output.read(url, { accept: "text/turtle" });
-        etag = sameBytes(saved.body, body) ? saved.etag : undefined;
-      }
-      if (!etag || !strongWriteEtag(etag)) return false;
-      await output.delete(url, { ifMatch: etag });
-      return true;
+      const saved = await readCopy();
+      if (saved.isContainer) return false;
+      if (mediaType(saved.contentType) === "text/turtle" && sameBytes(saved.body, body))
+        return true;
+      // A pod may have reserialized the Turtle. Preserve every statement,
+      // including details the app itself would not display.
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(saved.body);
+      return sameStatements(
+        dataset,
+        await parseBoundedRdf(text, mediaType(saved.contentType), url),
+      );
     } catch {
       return false;
     }
   };
+  const takeBack = Object.assign(
+    async () => {
+      try {
+        // A sync can restore identical words as a new version. A readback
+        // proves the copy is there, but only the PUT receipt lets us undo it.
+        if (!etag || !strongWriteEtag(etag)) return false;
+        await output.delete(url, { ifMatch: etag });
+        return await gone(output, url);
+      } catch {
+        return false;
+      }
+    },
+    { confirmed },
+  );
   if (before === "shared") return takeBack;
   // Sharing may have changed in between, or a stray access file may have been waiting for this
   // name. Take the document back rather than leave private text where others can read it.
   if ((await audience(pod, url)) === "private") return takeBack;
   throw new EverydayToolError(
     (await takeBack())
-      ? `The pod could not confirm that ${options.place} is private, so the new item was removed again.`
-      : `The item was saved in ${options.place}, but the pod could not confirm that it is private and it could not be removed. Tell the person to check its sharing.`,
+      ? `The pod could not confirm that ${options.place} is private, so the new item was removed again. Others may have read it.`
+      : `The pod could not confirm that ${options.place} is private. The new item could not be removed with certainty. Others may have read it. Tell the person to check its sharing.`,
   );
 }
 
@@ -203,12 +297,16 @@ export async function replaceDocument(
     return new EverydayToolError(
       clean
         ? message
-        : `The change was only half made: a new copy was saved, but the original is unchanged. Check with ${listTool}; the same thing may now be there twice.`,
+        : `The change was only half made. The new copy may still be there. Check with ${listTool} before trying again to avoid making another copy.`,
     );
   };
   if (!source.etag || !strongWriteEtag(source.etag)) {
     throw await nothing(WRITE_ETAG_REQUIRED);
   }
+  if (undone && !(await undone.confirmed()))
+    throw new EverydayToolError(
+      `The pod did not confirm the new copy, so the original was left alone. Check with ${listTool} before trying again.`,
+    );
   const output = new PodOutput(pod);
   try {
     if (next)
@@ -245,6 +343,13 @@ export async function replaceDocument(
     }
     if (next && now?.url === source.url && sameStatements(now.dataset, next)) return;
     if (now?.url === source.url && now.etag === source.etag) {
+      // A queued request or a gateway timeout can come back before the pod
+      // finishes. Removing the backup here could lose both copies.
+      const code = status(error);
+      if (undone && (!code || code < 300 || code === 408 || [502, 503, 504].includes(code)))
+        throw new EverydayToolError(
+          `The pod did not confirm the change. It may be half made, so the new copy was kept. Check with ${listTool} before trying again.`,
+        );
       const refused = podOutputError(error).message;
       throw await nothing(
         refused === "Pod operation failed"
@@ -256,6 +361,11 @@ export async function replaceDocument(
       `The pod did not confirm the change. Check with ${listTool} before trying again: it may have worked, or be half done.`,
     );
   }
+  // A queued removal can still happen later. Keep the new copy in that case.
+  if (!next && !(await gone(output, source.url)))
+    throw new EverydayToolError(
+      `The pod did not confirm the removal. Check with ${listTool} before trying again.`,
+    );
 }
 
 /** Read the item to change or remove. */
@@ -356,6 +466,8 @@ export async function updateDocument<T extends { newText: boolean }>(
     missing: string;
     place: string;
     allowShared?: boolean | undefined;
+    /** A second document may now refer to a new file, even if the reply was lost. */
+    mayHaveWritten?: (() => void) | undefined;
   },
   change: (document: AppDocument) => T,
 ): Promise<T> {
@@ -364,14 +476,14 @@ export async function updateDocument<T extends { newText: boolean }>(
       typeof source === "string" ? await openItem(pod, source, options.missing) : await source();
     const result = change(document);
     if (!document.etag || !strongWriteEtag(document.etag)) throw new Error(WRITE_ETAG_REQUIRED);
-    const seenBy = result.newText ? await requireAudience(pod, document.url, options) : undefined;
+    const output = new PodOutput(pod);
+    const body = new TextEncoder().encode(serializeBoundedTurtle(document.dataset));
+    const condition = { ifMatch: document.etag };
+    let seenBy: "private" | "shared" | undefined;
     try {
-      await new PodOutput(pod).write(
-        document.url,
-        new TextEncoder().encode(serializeBoundedTurtle(document.dataset)),
-        "text/turtle",
-        { ifMatch: document.etag },
-      );
+      if (result.newText)
+        seenBy = (await writeWords(pod, output, document.url, body, condition, options)).before;
+      else await output.write(document.url, body, "text/turtle", condition);
     } catch (error) {
       if (!conflicted(error)) throw unconfirmed(error, options.listTool);
       if (attempt > 0)

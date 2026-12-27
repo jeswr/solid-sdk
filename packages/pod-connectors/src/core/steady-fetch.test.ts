@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UnreadableCredentialError } from "./errors.js";
 import { createSteadyFetch } from "./steady-fetch.js";
 
 const URL_ = "https://pod.test/a";
@@ -129,14 +130,17 @@ describe("a pod transport for a busy server", () => {
   it("stops waiting for a retry guard when cancelled", async () => {
     const { transport } = server(busy(429));
     const stop = new AbortController();
-    const guard = Promise.withResolvers<void>();
-    const send = createSteadyFetch(transport, stop.signal).rechecking(() => guard.promise);
+    let finish!: () => void;
+    const guard = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const send = createSteadyFetch(transport, stop.signal).rechecking(() => guard);
     const result = send(URL_, create).catch((reason: unknown) => reason);
     await vi.advanceTimersByTimeAsync(1_000);
     stop.abort(new Error("Stopped"));
     await vi.advanceTimersByTimeAsync(0);
     expect(await Promise.race([result, Promise.resolve("still waiting")])).toBe(stop.signal.reason);
-    guard.resolve();
+    finish();
     await vi.advanceTimersByTimeAsync(0);
     expect(transport).toHaveBeenCalledOnce();
   });
@@ -146,6 +150,41 @@ describe("a pod transport for a busy server", () => {
     Object.defineProperty(head, "url", { value: `${URL_}/other` });
     const { transport, methods } = server(busy(503), head);
     const answer = createSteadyFetch(transport)(URL_, create);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await answer).status).toBe(503);
+    expect(methods()).toEqual(["PUT", "HEAD"]);
+  });
+
+  it.each([
+    "HEAD",
+    "PUT",
+    "DELETE",
+    "GET",
+  ])("rejects a followed %s redirect at the original address", async (method) => {
+    const answer = new Response("other");
+    Object.defineProperties(answer, { url: { value: URL_ }, redirected: { value: true } });
+    const { transport } = server(answer);
+    const check = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(() => undefined, check);
+    await expect(send(URL_, { method, redirect: "manual" })).rejects.toThrow(/another resource/);
+    expect(check).toHaveBeenCalledTimes(method === "PUT" ? 1 : 0);
+    expect(answer.bodyUsed).toBe(true);
+  });
+
+  it("keeps ordinary GET navigation and compares document addresses without fragments", async () => {
+    const redirected = Object.defineProperty(status(200), "redirected", { value: true });
+    const profile = Object.defineProperty(status(200), "url", { value: URL_ });
+    const { transport } = server(redirected, profile);
+    const send = createSteadyFetch(transport);
+    expect(await send(new Request(URL_))).toBe(redirected);
+    expect(await send(`${URL_}#me`, { redirect: "error" })).toBe(profile);
+  });
+
+  it.each([
+    202, 206, 207,
+  ])("never repeats a replacement after an incomplete HEAD with status %i", async (code) => {
+    const { transport, methods } = server(busy(503), status(code, { etag: '"v1"' }));
+    const answer = createSteadyFetch(transport)(URL_, replace);
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await answer).status).toBe(503);
     expect(methods()).toEqual(["PUT", "HEAD"]);
@@ -258,6 +297,71 @@ describe("a pod transport for a busy server", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect((await answer).status).toBe(503);
     expect(methods()).toEqual(["PUT", "HEAD", "PUT", "PUT"]);
+  });
+
+  it("does not report a private write before the host obtains credentials", async () => {
+    const error = new UnreadableCredentialError("telegram");
+    const transport = vi.fn<typeof fetch>().mockRejectedValueOnce(error);
+    const check = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(() => undefined, check);
+    await expect(send(URL_, create)).rejects.toBe(error);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("still checks possible exposure if sign-in fails after an ambiguous PUT", async () => {
+    const error = new UnreadableCredentialError("telegram");
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(busy(503))
+      .mockResolvedValueOnce(status(404))
+      .mockRejectedValueOnce(error);
+    const check = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(() => undefined, check);
+    const result = expect(send(URL_, create)).rejects.toBe(error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await result;
+    expect(check).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "guard",
+    "403",
+    "429",
+    "saved",
+  ])("rechecks an earlier 503 if a retry stops before confirmation (%s)", async (outcome) => {
+    const answer = outcome === "429" ? busy(429, "60") : status(outcome === "403" ? 403 : 201);
+    const { transport } = server(busy(503), status(404), answer);
+    const confirm = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(async () => {
+      if (outcome === "guard") throw new Error("Stopped");
+    }, confirm);
+    const result = send(URL_, create).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (outcome === "guard") expect(await result).toMatchObject({ message: "Stopped" });
+    else expect(await result).toBe(answer);
+    expect(confirm).toHaveBeenCalledTimes(outcome === "saved" ? 0 : 1);
+  });
+
+  it("accepts the storage adapter's completed replacement without a probe", async () => {
+    const { transport } = server(status(205));
+    const check = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(() => undefined, check);
+    expect((await send(URL_, replace)).status).toBe(205);
+    expect(check).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it("treats an accepted PUT as unconfirmed, including after a wait", async () => {
+    const queued = new Response("queued", { status: 202 });
+    const { transport } = server(busy(429), queued);
+    const check = vi.fn(async () => {});
+    const send = createSteadyFetch(transport).rechecking(() => undefined, check);
+    const result = expect(send(URL_, replace)).rejects.toMatchObject({ status: 202, url: URL_ });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await result;
+    expect(queued.bodyUsed).toBe(true);
+    expect(check).toHaveBeenCalledOnce();
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it("passes on a 412 after a 429, which says the first try was not carried out", async () => {

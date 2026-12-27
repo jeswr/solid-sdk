@@ -24,6 +24,7 @@ import type { StoredDpopKeyRecord } from '../src/background/core/dpop-key-db';
 import { ProfileStore } from '../src/background/core/profile-store';
 import type { ReplicaMetadata } from '../src/background/core/replica-db';
 import type { StoredSession } from '../src/background/session-store';
+import { MemoryPod, WEBID as SAVE_WEBID } from './memory-pod';
 import { fixtureGrant, MemoryProfileDb, profileCredentials } from './profile-fixtures';
 import { opaqueRedirect, redirectProbe } from './redirect-fixtures';
 
@@ -1575,6 +1576,80 @@ describe('ProfileStore runtime API and adversarial isolation', () => {
     // Signing out still ends it.
     await profileMessage('SOLID_LOGOUT');
     expect(reading?.aborted).toBe(true);
+  });
+
+  it.each([
+    'renewed',
+    'refused',
+    'replaced',
+  ])('handles a token expiring during a slow bookmark save when the session is %s', async (outcome) => {
+    const pod = new MemoryPod();
+    profileDb.state.migrated = true;
+    const store = new ProfileStore(profileDb, async () => {});
+    const login = async () => {
+      const { session, keyPair, display } = await profileCredentials();
+      const account = { ...session, webId: SAVE_WEBID, expiresAt: Date.now() + 35_000 };
+      await store.login(account, keyPair, { ...display, webId: SAVE_WEBID, photoUrl: null });
+      return account;
+    };
+    const original = await login();
+    await loadWorker();
+    Object.assign(chrome.storage, { session: chrome.storage.local });
+    const clock = vi.spyOn(Date, 'now');
+    let expired = false;
+    const sent: (string | null)[] = [];
+    try {
+      fetchImpl = async (url, init) => {
+        if (url === original.tokenEndpoint) {
+          expect(init?.body instanceof URLSearchParams && init.body.get('refresh_token')).toBe(
+            original.refreshToken,
+          );
+          return outcome === 'refused'
+            ? new Response(null, { status: 401 })
+            : Response.json({ access_token: 'renewed', refresh_token: 'next', expires_in: 300 });
+        }
+        if (expired) sent.push(new Headers(init?.headers).get('authorization'));
+        const response = await pod.fetch(url, init);
+        // The reservation comes back just after the original token expires.
+        if (init?.method === 'POST') {
+          expired = true;
+          clock.mockReturnValue(original.expiresAt + 1);
+          if (outcome === 'replaced') await login();
+        }
+        return response;
+      };
+      const result = await sendMessage(
+        {
+          type: 'SOLID_SAVE_COMMIT',
+          profileId: '1',
+          item: {
+            kind: 'bookmark',
+            url: 'https://news.example/',
+            title: 'Private title',
+            description: '',
+            note: 'Private note',
+            tags: '',
+          },
+        },
+        { ...PROFILE_OWNER, id: EXTENSION_ID },
+      );
+      expect(pod.requests.filter(({ method }) => method === 'POST')).toHaveLength(1);
+      const refreshes = fetchCalls.filter(({ url }) => url === original.tokenEndpoint);
+      expect(refreshes).toHaveLength(outcome === 'replaced' ? 0 : 1);
+      const filled = [...pod.files.values()].filter(({ body }) => body.includes('Private note'));
+      if (outcome === 'renewed') {
+        expect(result).toMatchObject({ ok: true, undoId: expect.any(String) });
+        expect(filled).toHaveLength(1);
+        expect(new Set(sent)).toEqual(new Set(['DPoP renewed']));
+        expect(profileDb.state.records[0].session?.refreshToken).toBe('next');
+      } else {
+        expect(result).toHaveProperty('error');
+        expect(filled).toHaveLength(0);
+        expect(sent).toEqual([]);
+      }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('uses what it just read again for the same sign-in only', async () => {
