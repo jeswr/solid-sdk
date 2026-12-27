@@ -18,7 +18,9 @@ The Next.js application is `@jeswr/app-suite`. Use Node 24 and the root pnpm wor
   Permissions stays closed until you choose to make it public again.
 - In the editor, use Link or Button to add a web address or choose one of your forms that
   anyone can already answer. More opens Version history. Restoring an earlier version
-  saves a private draft. Update is a separate action.
+  saves a private draft. Update is a separate action. Each tab keeps its own unsaved
+  writing on the device. Reopen the page to recover a copy. If the page changed in the
+  meantime, choose which version to keep. The previous saved draft remains in Version history.
 - Deleted pages and sites stay in Trash for 30 days. Restore brings back pages as drafts and
   sites closed to readers. If permanent deletion is interrupted, use Finish deleting.
   Publish keeps files it cannot match to the versions recorded on deletion and reports their

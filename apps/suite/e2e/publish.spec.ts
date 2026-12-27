@@ -1012,3 +1012,45 @@ test("Delete forever keeps a replacement picture and shows its address", async (
   expect(kept?.[1].etag).toBe(etag);
   expect(kept?.[1].body).toEqual(body);
 });
+
+test("keeps another tab's offline words through a restore and offers both saved versions", async ({
+  page,
+}) => {
+  await open(page, "/publish?site=field-journal");
+  await page.getByRole("link", { name: "A slower Sunday", exact: true }).click();
+  await title(page).fill("The longer walk");
+  await saved(page);
+  const other = await page.context().newPage();
+  await open(other, page.url());
+  await expect(title(other)).toHaveValue("The longer walk");
+
+  async function history() {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Version history" }).click();
+    return page.getByRole("dialog", { name: "Version history" });
+  }
+  const dialog = await history();
+  await button(dialog, /A slower Sunday/).click();
+  await other.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    dispatchEvent(new Event("offline"));
+  });
+  await title(other).fill("On the evening train");
+  await expect(
+    other.getByText("Your writing is kept on this device", { exact: false }),
+  ).toBeVisible();
+  await other.close();
+
+  await button(dialog, "Restore as draft").click();
+  await expect(title(page)).toHaveValue("A slower Sunday");
+  await historySettled(page);
+  await open(page);
+  await expect(title(page)).toHaveValue("On the evening train");
+  await expect(page.locator(".pub-save-state")).toHaveText("Not saved");
+  await capture(page, "offline-restore");
+  await button(page, "Keep this version").click();
+  await saved(page);
+  await history();
+  await expect(button(dialog, /The longer walk/)).toBeVisible();
+  await expect(button(dialog, /A slower Sunday/).first()).toBeVisible();
+});

@@ -32,16 +32,13 @@ import { useConnectionState } from "@/shell/sync/connection-state";
 import { pageIdOf, siteKeyOf } from "../lib/address";
 import { type OpenedBody, openBody } from "../lib/body/parse";
 import {
-  draftKey,
   type EditorDraft,
   editorDraft,
   editorPage,
   followTitle,
-  forgetDraft,
   freshPage,
-  keepDraft,
+  openPageDraft,
   publishProblem,
-  recoverDraft,
   sameDraft,
   savable,
   UNTITLED,
@@ -76,18 +73,25 @@ function deviceStorage(): Storage | undefined {
 const stamp = (page: StoredPage) => working(page).modified.toISOString();
 
 /** Where the author's words start: this device's unsaved copy if it has one, else storage. */
-function useStart(key: string, stored: StoredPage | undefined, blank: PageData) {
+function useStart(
+  webId: string,
+  root: string,
+  url: string,
+  stored: StoredPage | undefined,
+  blank: PageData,
+) {
   return useState(() => {
     const saved = editorDraft(stored ? working(stored) : blank);
-    const kept = recoverDraft(deviceStorage(), key);
+    const device = openPageDraft(deviceStorage(), webId, root, url, saved);
+    const kept = device.recovered;
     const base = stored ? stamp(stored) : "";
-    const differs = kept !== undefined && !sameDraft(kept.draft, saved);
     return {
-      draft: differs ? kept.draft : saved,
-      dirty: differs,
+      device,
+      draft: kept?.draft ?? saved,
+      dirty: kept !== undefined,
       base,
       // Written here from one version, while another was saved elsewhere.
-      conflict: differs && stored !== undefined && kept.base !== base,
+      conflict: kept !== undefined && stored !== undefined && kept.base !== base,
     };
   })[0];
 }
@@ -116,9 +120,14 @@ export function PageEditor(props: PageEditorProps) {
 function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
   const { session, workspace, repository, snapshot } = usePublish();
   const online = useConnectionState() === "online";
-  const key = draftKey(session.webId, `${session.mode}:${session.storageUrl}`, url);
   const [blank] = useState(() => freshPage(fresh, pages));
-  const start = useStart(key, stored, blank);
+  const start = useStart(
+    session.webId,
+    `${session.mode}:${session.storageUrl}`,
+    url,
+    stored,
+    blank,
+  );
   const [draft, setDraft] = useState(start.draft);
   const [opened, setOpened] = useState<{ body: OpenedBody; version: number }>(() => ({
     body: openBody(start.draft.body),
@@ -201,9 +210,8 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     if (saved || (after && stamp(after) === at.toISOString())) {
       now.current.base = at.toISOString();
       // An address still being typed isn't stored, so this device goes on remembering it.
-      if (sameDraft(now.current.draft, value) && data.slug === value.slug)
-        forgetDraft(deviceStorage(), key);
-      else keepDraft(deviceStorage(), key, now.current.draft, at);
+      if (sameDraft(now.current.draft, value) && data.slug === value.slug) start.device.forget();
+      else setOnDevice(start.device.keep(now.current.draft, at));
       return true;
     }
     changedElsewhere();
@@ -249,14 +257,14 @@ function Editor({ site, pages, url, stored, fresh }: PageEditorProps) {
     if (next.title.trim()) setUntitled(false);
     now.current.draft = next;
     setDraft(next);
-    setOnDevice(keepDraft(deviceStorage(), key, next, new Date(now.current.base || page.modified)));
+    setOnDevice(start.device.keep(next, new Date(now.current.base || page.modified)));
     if (!now.current.conflict) autosave.current?.change(next);
   }
   /** Show another version, forgetting what was typed over it. */
   function show(value: PageData, base: string) {
     const next = editorDraft(value);
     autosave.current?.settle();
-    forgetDraft(deviceStorage(), key);
+    start.device.forget();
     const epoch = now.current.epoch + 1;
     now.current = { ...now.current, draft: next, base, conflict: false, epoch };
     setConflict(false);
