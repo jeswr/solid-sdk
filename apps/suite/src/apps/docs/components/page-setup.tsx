@@ -283,6 +283,7 @@ export function PageSetupDialog({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         className="docs-page-setup-dialog"
+        dir="auto"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           done();
@@ -318,18 +319,19 @@ export function PageSetupDialog({
               >
                 <div
                   className="docs-page-setup-sheet"
+                  dir="ltr"
                   style={{
                     gridTemplateRows: `${part(sheet.marginTop)} minmax(0, 1fr) ${part(sheet.marginBottom)}`,
                     paddingInline: `${part(sheet.marginLeft)} ${part(sheet.marginRight)}`,
                   }}
                 >
                   <p>
-                    <span>{shown.header}</span>
+                    <span dir="auto">{shown.header}</span>
                     <span>{numberAt("top-right")}</span>
                   </p>
                   <div />
                   <p>
-                    <span>{shown.footer}</span>
+                    <span dir="auto">{shown.footer}</span>
                     <span>{numberAt("bottom-center")}</span>
                     <span>{numberAt("bottom-right")}</span>
                   </p>
@@ -349,6 +351,7 @@ export function PageSetupDialog({
               <label htmlFor={`${id}-header`}>Header</label>
               <Input
                 id={`${id}-header`}
+                dir="auto"
                 maxLength={MAX_MARGIN_TEXT}
                 value={draft.header}
                 onChange={(event) => setDraft({ ...draft, header: event.target.value })}
@@ -356,6 +359,7 @@ export function PageSetupDialog({
               <label htmlFor={`${id}-footer`}>Footer</label>
               <Input
                 id={`${id}-footer`}
+                dir="auto"
                 maxLength={MAX_MARGIN_TEXT}
                 value={draft.footer}
                 onChange={(event) => setDraft({ ...draft, footer: event.target.value })}

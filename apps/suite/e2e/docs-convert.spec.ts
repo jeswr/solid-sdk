@@ -76,6 +76,43 @@ test("DOCX import keeps headings, lists, tables, an image and its footnote", asy
   await audit(page);
 });
 
+test("returns to the chosen reference of a shared Markdown note and keeps its link", async ({
+  page,
+  baseURL,
+}) => {
+  const link = new URL("/conditions", baseURL).href;
+  await upload(page, {
+    name: "Guide.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(`First[^a].\n\nSecond[^a].\n\n[^a]: See [terms][link].\n\n[link]: ${link}`),
+  });
+  const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  const note = page.getByRole("textbox", { name: "Footnote 1", exact: true });
+  const signs = body.locator('[role="doc-noteref"]');
+  await expect(signs).toHaveCount(2);
+  await expect(note).toHaveText("See terms.");
+  await expect(note.locator("a")).toHaveAttribute("href", link);
+
+  await body.press("Control+End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Control+Alt+Shift+f");
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText(" again");
+  await expect(body.locator("p").nth(1)).toHaveText("Second∗ again.");
+
+  await body.press("Control+Home");
+  await signs.last().click();
+  await page.getByRole("button", { name: "Footnote 1: back to the text" }).click();
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText(" here");
+  await expect(body.locator("p").nth(1)).toHaveText("Second∗ here again.");
+  await expect(body.locator("p").first()).toHaveText("First∗.");
+  const { bytes } = await readDownload(page, "Markdown (.md)");
+  expect(bytes.toString("utf8")).toContain(`[terms](${link})`);
+});
+
 test("keeps a footnote picture linked and its number shared through Word", async ({
   page,
   baseURL,

@@ -413,6 +413,113 @@ function writingNote() {
   if (!noteEditor) throw new Error("The footnote takes focus");
   return { page, peer, id, noteEditor };
 }
+function repeatedNote() {
+  const page = shared();
+  const { editor } = page;
+  editor.view.pasteHTML(
+    '<p>One<sup id="fnref-a"><a href="#fn-a" role="doc-noteref">1</a></sup>.</p>' +
+      '<p>Two<sup><a href="#fn-a" role="doc-noteref">1</a></sup>.</p>' +
+      '<ol><li id="fn-a"><p>Same note <a href="#fnref-a">back</a></p></li></ol>',
+  );
+  const [first, second] = signs(editor);
+  if (!first || !second || first.id !== second.id)
+    throw new Error("Expected two references to the same note");
+  editor.view.setProps({ handleScrollToSelection: () => true });
+  render(
+    createElement(Footnotes, {
+      editor,
+      document: page.doc,
+      editable: true,
+      active: () => {},
+    }),
+  );
+  const openBeside = (from: number) => {
+    act(() => {
+      editor.commands.setTextSelection(from);
+      const id = footnoteAtCaret(editor);
+      if (!id) throw new Error("Expected a reference at the caret");
+      footnoteStorage(editor).open?.(id, { type: true });
+    });
+    const field = screen.getByRole("textbox", { name: "Footnote 1" });
+    expect(document.activeElement).toBe(field);
+    return field;
+  };
+  return { ...page, first, second, openBeside };
+}
+
+it("returns from a shared note to the reference used to open it on either side of the caret", () => {
+  const page = repeatedNote();
+  for (const from of [page.second.from, page.first.from + 1, page.second.from + 1]) {
+    const field = page.openBeside(from);
+    fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+    const expected = from === page.first.from + 1 ? page.first : page.second;
+    expect(page.editor.state.selection.from).toBe(expected.from + 1);
+  }
+});
+
+it("uses the selected reference when two signs share a boundary", () => {
+  const { editor, first, second } = repeatedNote();
+  act(() => {
+    editor.commands.deleteRange({ from: first.from + 1, to: second.from });
+  });
+  const adjacent = signs(editor);
+  expect(adjacent.map((sign) => sign.from)).toEqual([first.from, first.from + 1]);
+  act(() => {
+    editor.commands.setTextSelection({ from: first.from + 1, to: first.from + 2 });
+    const id = footnoteAtCaret(editor);
+    if (!id) throw new Error("Expected the selected reference");
+    footnoteStorage(editor).open?.(id, { type: true });
+  });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Footnote 1" }), {
+    key: "Escape",
+    code: "Escape",
+  });
+  expect(editor.state.selection.from).toBe(first.from + 2);
+});
+
+it("follows the chosen note reference when a collaborator edits around it", () => {
+  const page = repeatedNote();
+  const peer = shared();
+  pass(page.doc, peer.doc);
+  const field = page.openBeside(page.second.from + 1);
+  peer.editor.commands.insertContentAt(page.second.from + 1, " added");
+  peer.editor.commands.insertContentAt(1, "Before ");
+  act(() => pass(peer.doc, page.doc));
+  fireEvent.keyDown(field, { key: "f", code: "KeyF", ctrlKey: true, altKey: true, shiftKey: true });
+  const moved = signs(page.editor)[1];
+  expect(moved?.from).toBe(page.second.from + 7);
+  expect(page.editor.state.selection.from).toBe(page.second.from + 8);
+});
+
+it("returns to the clicked reference from the footnote number and keeps the document unchanged", () => {
+  const { editor, first, second, doc } = repeatedNote();
+  const before = encodeStateVector(doc);
+  const view = editor.view;
+  const mark = view.dom.querySelectorAll<HTMLElement>('[role="doc-noteref"]')[1];
+  if (!mark) throw new Error("Expected the second sign");
+  act(() => {
+    editor.commands.setTextSelection(first.from);
+    const click = new MouseEvent("click");
+    Object.defineProperty(click, "target", { value: mark });
+    expect(view.someProp("handleClick", (handle) => handle(view, second.from, click))).toBe(true);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Footnote 1: back to the text" }));
+  expect(editor.state.selection.from).toBe(second.from + 1);
+  expect(encodeStateVector(doc)).toEqual(before);
+});
+
+it("uses a surviving reference to the same note when the chosen one is removed", () => {
+  const page = repeatedNote();
+  const peer = shared();
+  pass(page.doc, peer.doc);
+  const field = page.openBeside(page.second.from);
+  peer.editor.commands.deleteRange({ from: page.second.from, to: page.second.from + 1 });
+  act(() => pass(peer.doc, page.doc));
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+  expect(page.editor.state.selection.from).toBe(page.first.from + 1);
+  expect(words(page)).toEqual(["Same note"]);
+});
+
 it("keeps the words of pasted notes as numbered text inside a footnote", () => {
   const source = shared("<p>Report</p>");
   add(source, 7, "Quoted <b>words</b>");

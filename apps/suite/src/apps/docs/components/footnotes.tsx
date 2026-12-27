@@ -31,7 +31,13 @@ import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { EditorAction } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
 import { focusDocument } from "../editor/focus";
-import { footnoteKey, footnoteShortcut, footnoteStorage, goToSign } from "../editor/footnotes";
+import {
+  footnoteKey,
+  footnoteShortcut,
+  footnoteStorage,
+  goToSign,
+  rememberSign,
+} from "../editor/footnotes";
 import {
   EMPTY_NOTE,
   footnoteId,
@@ -332,13 +338,15 @@ export function Footnotes({
   };
   useEffect(() => {
     const storage = footnoteStorage(editor);
-    storage.open = (id, { type }) => {
+    storage.open = (id, { type, from }) => {
+      rememberSign(editor, id, from);
       wanted.current = { id, type };
       flushSync(redraw);
       go.current(id, type);
     };
     return () => {
       storage.open = null;
+      storage.origin = undefined;
     };
   }, [editor]);
   const shown = ids.join();

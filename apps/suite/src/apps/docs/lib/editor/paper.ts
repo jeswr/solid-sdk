@@ -171,9 +171,24 @@ export const formatLength = (mm: number, unit: Unit, locale?: string) =>
   new Intl.NumberFormat(locale, { maximumFractionDigits: 2, useGrouping: false }).format(
     mm / unit.mm,
   );
-/** A typed length in millimetres. Both decimal marks are taken, whatever the region. */
+/** Read the digits shown by NumberFormat, including a margin pasted from
+ * another locale. Han decimal uses ideographs outside the decimal digit class. */
+function lengthSymbol(symbol: string): string {
+  if (symbol === "," || symbol === "٫") return ".";
+  const han = "〇一二三四五六七八九".indexOf(symbol);
+  if (han >= 0) return String(han);
+  if (!/\p{Decimal_Number}/u.test(symbol)) return symbol;
+  // Unicode decimal digits come in ordered sets of ten. Some sets touch.
+  const point = symbol.codePointAt(0) as number;
+  let first = point;
+  while (/\p{Decimal_Number}/u.test(String.fromCodePoint(first - 1))) first--;
+  return String((point - first) % 10);
+}
+
+/** A typed length in millimetres. Grouping and signs are not part of a margin. */
 export function parseLength(text: string, unit: Unit): number | undefined {
-  const match = /^(\d+\.?\d*|\.\d+)\s*(mm|cm|in|")?$/i.exec(text.trim().replace(",", "."));
+  const length = text.trim().replace(/[^0-9.]/gu, lengthSymbol);
+  const match = /^(\d+\.?\d*|\.\d+)\s*(mm|cm|in|")?$/i.exec(length);
   if (!match) return undefined;
   const scale = { mm: 1, cm: 10, in: 25.4, '"': 25.4 };
   const suffix = (match[2]?.toLowerCase() ?? unit.label) as keyof typeof scale;

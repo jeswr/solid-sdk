@@ -477,6 +477,99 @@ describe("Word", () => {
 });
 
 describe("Markdown", () => {
+  it("keeps the document’s reference links in editable notes through import and export", async () => {
+    const source =
+      "Tip[^a].\n\n[^a]: See [terms][link].\n\n[link]: https://host.example/conditions";
+    const file = Object.assign(new File([source], "terms.md"), { text: async () => source });
+    const result = await convertImport(file, session, upload, () => {});
+    expect(read(result.json)).toEqual(["Tip{See terms.}."]);
+    expect(result.skipped).toEqual([]);
+    expect(result.html).toContain('href="https://host.example/conditions"');
+    const exported = exportMarkdown(result.json);
+    expect(exported).toContain("[terms](https://host.example/conditions)");
+    const { json } = importMarkdown(exported, "again.md", "editable");
+    expect(Object.values(footnotesOf(json))).toEqual(Object.values(footnotesOf(result.json)));
+  });
+
+  it("shares link labels with notes, including short links, emphasis and pictures", () => {
+    const source = [
+      "[Terms]: https://host.example/first",
+      "Check [terms] here[^a] and here[^b].",
+      "[^a]: *[Terms][]* and [terms]",
+      "[^b]: [Read][TERMS] ![Route][map]",
+      "[map]: https://host.example/route.png",
+      "[terms]: https://host.example/later",
+    ].join("\n\n");
+    const { json, skipped } = importMarkdown(source, "check.md", "editable");
+    expect(read(json)).toEqual(["Check terms here{Terms and terms} and here{Read Route}."]);
+    const markdown = exportMarkdown(json);
+    expect(markdown.match(/(?:\]\(|href=")https:\/\/host\.example\/first/g)).toHaveLength(4);
+    const again = importMarkdown(markdown, "again.md", "editable");
+    expect(read(again.json)).toEqual(read(json));
+    expect(Object.values(footnotesOf(again.json))).toEqual(Object.values(footnotesOf(json)));
+    expect(markdown).not.toContain("https://host.example/later");
+    expect(markdown).toContain("[Route](https://host.example/route.png)");
+    expect(skipped).toEqual([{ label: "Footnote pictures kept as links", count: 1, kept: true }]);
+  });
+
+  it("keeps a repeated link definition with its block and the first address in the note", () => {
+    const source = [
+      "Look[^a].",
+      "[^a]: Here [A]",
+      "[a]: https://host.example/first",
+      "[a]: https://host.example/second",
+      "[a]: https://host.example/third",
+    ].join("\n\n");
+    const { json } = importMarkdown(source, "guide.md", "editable");
+    expect(read(json)).toEqual(["Look{Here A}."]);
+    expect(exportMarkdown(json)).toContain("[A](https://host.example/first)");
+  });
+
+  it("keeps paragraph breaks inside a note before a following link definition", () => {
+    const source = "Look[^a].\n\n[^a]: One\n\n    Two [a]\n[a]:\n  https://host.example/guide";
+    const { json } = importMarkdown(source, "guide.md", "editable");
+    expect(read(json)).toEqual(["Look{One/Two a}."]);
+    expect(exportMarkdown(json)).toContain("[a](https://host.example/guide)");
+  });
+
+  it("resolves an unindented link definition directly after a footnote", () => {
+    const source = "Note[^a] [rules][r].\n\n[^a]: [Terms][r]\n[r]: https://host.example/terms";
+    const { json, skipped } = importMarkdown(source, "terms.md", "editable");
+    expect(read(json)).toEqual(["Note{Terms} rules."]);
+    expect(exportMarkdown(json).match(/https:\/\/host\.example\/terms/g)).toHaveLength(2);
+    expect(skipped).toEqual([]);
+  });
+
+  it("keeps literal and nested signs distinct from reference links inside a note", () => {
+    const source = [
+      "One[^a] two[^b]",
+      "[^a]: Keep [^b] and `[text][r]`, follow [terms][r].",
+      "[^b]: Other",
+      "[r]: https://host.example/guide",
+    ].join("\n\n");
+    const { json, skipped } = importMarkdown(source, "notes.md", "editable");
+    expect(read(json)).toEqual(["One{Keep [^b] and [text][r], follow terms.} two{Other}"]);
+    expect(skipped).toEqual([]);
+  });
+
+  it("checks reference destinations in notes and scopes each definition to its own file", () => {
+    const source = "Fact[^a]\n\n[^a]: [Read][doc] and ![Key][key]";
+    const unsafe = importMarkdown(
+      `${source}\n\n[doc]: javascript:open()\n\n[key]: file:///map`,
+      "unsafe.md",
+      "editable",
+    );
+    expect(read(unsafe.json)).toEqual(["Fact{Read and Key}"]);
+    expect(unsafe.skipped).toEqual([
+      { label: "Unsupported marks", count: 1 },
+      { label: "Unsafe images", count: 1 },
+    ]);
+    expect(JSON.stringify(footnotesOf(unsafe.json))).not.toMatch(/href|javascript|file:/);
+    const other = importMarkdown(source, "other.md", "editable");
+    expect(read(other.json)).toEqual(["Fact{[Read][doc] and ![Key][key]}"]);
+    expect(other.skipped).toEqual([]);
+  });
+
   it("keeps footnote picture descriptions and links through file import, saving and export", async () => {
     const source = "Fact[^a].\n\n[^a]: ![Drawing a plan](https://pod.example/plan.png)";
     const file = Object.assign(new File([source], "plan.md"), { text: async () => source });
