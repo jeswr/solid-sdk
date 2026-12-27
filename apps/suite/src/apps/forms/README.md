@@ -86,14 +86,17 @@ location, before they are sent (`components/prepare-picture.ts`, with Publish's 
 
 - A picture is stored before the form names it, with the form's audience on the whole folder, so
   nobody sees a form without its pictures. It never changes: a replacement has a new name.
-- The save that stops naming a picture deletes it, and isn't done until that has worked, because
-  whoever knows the address could still open it. Undo puts it back from what this tab still has.
+- Before removing a picture, Forms keeps its bytes in this tab for Undo, even when the page
+  is closing. If the picture cannot be read, it stays in storage. Choose Save now to retry or
+  Undo to put it back. The save deletes only the version it checked. A changed file stays in
+  storage and the editor says so. Anyone with access and the address may still see a kept file.
 - A copy of a form gets copies of its pictures. Closing and Trash take the audience off the folder.
   "Delete forever" removes the form's pictures and leaves unrelated files alone.
 - Opening a form checks every file in the folder against the saved picture names and types.
   Retrying a picture upload at an existing address checks both the type and the bytes.
   An access check removes only its own temporary document, using its original version.
-- What was left by a page that closed too early is deleted after a day, when Forms opens.
+- Cleanup after a day is limited to unused uploads for which this tab can confirm both the
+  original version and the bytes. A file name and age alone cannot authorise deletion.
 
 ## Files that people send (`lib/files.ts`)
 

@@ -31,6 +31,7 @@ import {
   shapeOf,
 } from "../src/apps/forms/lib/questions";
 import { buildForm } from "../src/apps/forms/lib/templates";
+import { FormDraft } from "../src/apps/forms/state/autosave";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { ALICE, BOB, createWacPod } from "./forms-pod";
 
@@ -951,4 +952,253 @@ it.each(["access", "form"])("keeps Undo private if the %s cannot be confirmed", 
   const restored = await restoreForm(limited, stored, was);
   expect(restored.stored.model.deleted).toBeUndefined();
   expect(await access.read(shape)).toEqual({ status: "closed" });
+});
+
+describe("keeping the picture for Undo", () => {
+  it.each([
+    false,
+    true,
+  ])("keeps the bytes until this tab has its own copy, closing %s", async (closing) => {
+    const { add, tab, form, faults, pod, requests } = await setup();
+    const { saved, name, url } = await add();
+    const { store } = await tab();
+    const draft = new FormDraft(store, await store.read(saved.url));
+    faults((at, method) =>
+      at === url && method === "GET" ? new Response(null, { status: 503 }) : undefined,
+    );
+    await expect(store.picture(saved.model, name)).rejects.toThrow();
+    draft.change({ ...form.model, label: "On the lawn" });
+    await draft.flush(closing);
+    expect(pod.has(url)).toBe(true);
+    expect(requests.some((req) => req.method === "DELETE" && req.url === url)).toBe(false);
+    expect(draft.getState()).toMatchObject({ status: "failed", canUndo: true, keptPicture: true });
+    if (closing) expect((await store.read(saved.url)).model.label).toBe("On the lawn");
+    faults(() => undefined);
+    draft.undo();
+    await draft.flush();
+    expect(draft.getState().status).toBe("saved");
+    expect((await store.read(saved.url)).model.picture?.name).toBe(name);
+    expect(await (await pod.fetch(url)).text()).toBe("robin");
+    draft.redo();
+    await draft.flush();
+    expect(pod.has(url)).toBe(false);
+    draft.undo();
+    await draft.flush();
+    expect(await (await pod.fetch(url)).text()).toBe("robin");
+  });
+
+  it("backs up a question picture even when the page closes during removal", async () => {
+    const { add, form, pod, store, tab } = await setup();
+    const { saved, url } = await add();
+    const question = await store.save(saved, {
+      ...form.model,
+      fields: form.model.fields.map((field, i) =>
+        i ? field : { ...field, picture: saved.model.picture },
+      ),
+    } as FormModel);
+    const other = await tab();
+    const draft = new FormDraft(other.store, await other.store.read(question.url));
+    draft.change({ ...form.model, fields: form.model.fields.slice(1) });
+    await draft.flush(true);
+    expect(pod.has(url)).toBe(false);
+    draft.undo();
+    await draft.flush();
+    expect(draft.getState().status).toBe("saved");
+    expect(await (await pod.fetch(url)).text()).toBe("robin");
+  });
+
+  it("keeps a different picture at the same address through removal and later tidying", async () => {
+    const { add, form, pod, store } = await setup();
+    const { saved, url } = await add();
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/png" },
+      body: "another picture",
+    });
+    const bare = await store.save(saved, form.model);
+    expect(bare.keptPicture).toBe(true);
+    expect(await (await pod.fetch(url)).text()).toBe("another picture");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+    await store.tidyPictures(bare);
+    expect(await (await pod.fetch(url)).text()).toBe("another picture");
+  });
+});
+
+it("keeps the version recorded on the first attempt when retrying a removal", async () => {
+  const { add, form, pod, tab, faults } = await setup();
+  const { saved, url } = await add();
+  const { store } = await tab();
+  const draft = new FormDraft(store, await store.read(saved.url));
+  faults((at, method) =>
+    at === url && method === "GET" ? new Response(null, { status: 503 }) : undefined,
+  );
+  draft.change(form.model);
+  await draft.flush();
+  expect(draft.getState().status).toBe("failed");
+  faults(() => undefined);
+  await pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "different",
+  });
+  await draft.flush();
+  expect(draft.getState()).toMatchObject({ status: "saved", keptPicture: true });
+  expect(await (await pod.fetch(url)).text()).toBe("different");
+});
+
+it("puts back all the pictures when Undo follows a partly completed save", async () => {
+  const { add, store, form, pod, shape, faults } = await setup();
+  const { saved, url } = await add();
+  const field = picture();
+  const second = pictureUrl(shape, field.name);
+  await store.addPicture(form.model, field.name, bytes("wren"));
+  const both = await store.save(saved, {
+    ...saved.model,
+    fields: saved.model.fields.map((f, i) => (i ? f : { ...f, picture: field })),
+  });
+  const draft = new FormDraft(store, both);
+  let deleted = 0;
+  faults((at, method) =>
+    [url, second].includes(at) && method === "DELETE" && ++deleted === 2
+      ? new Response(null, { status: 503 })
+      : undefined,
+  );
+  draft.change(form.model);
+  await draft.flush();
+  expect(draft.getState().status).toBe("failed");
+  expect([pod.has(url), pod.has(second)].filter(Boolean)).toHaveLength(1);
+  faults(() => undefined);
+  draft.undo();
+  await draft.flush();
+  expect(draft.getState().status).toBe("saved");
+  expect(await (await pod.fetch(url)).text()).toBe("robin");
+  expect(await (await pod.fetch(second)).text()).toBe("wren");
+});
+
+it.each([
+  "*",
+  'W/"weak"',
+  '"one","two"',
+])("needs a single strong version before removing a picture (%s)", async (etag) => {
+  const { add, form, pod, store, faults } = await setup();
+  const { saved, url } = await add();
+  faults((at, method) =>
+    at === url && method === "HEAD"
+      ? new Response(null, { headers: { "content-type": "image/png", etag } })
+      : undefined,
+  );
+  await expect(store.save(saved, form.model)).rejects.toThrow(/no version/);
+  expect(pod.has(url)).toBe(true);
+});
+it("keeps a file if its version changes before a conditional delete reaches storage", async () => {
+  const { add, form, pod, store, faults } = await setup();
+  const { saved, url } = await add();
+  faults((at, method) =>
+    at === url && method === "DELETE" ? new Response(null, { status: 412 }) : undefined,
+  );
+  expect((await store.save(saved, form.model)).keptPicture).toBe(true);
+  expect(pod.has(url)).toBe(true);
+});
+it.each([
+  404, 200, 206,
+])("requires a complete picture after reading the metadata (%s)", async (status) => {
+  const { add, form, pod, tab, faults } = await setup();
+  const { saved, url } = await add();
+  const { store } = await tab();
+  faults((at, method) =>
+    at === url && method === "GET"
+      ? new Response(status === 206 ? "part" : null, {
+          status,
+          headers: { "content-type": "image/png" },
+        })
+      : undefined,
+  );
+  await expect(store.save(saved, form.model)).rejects.toThrow(/Undo/);
+  expect(pod.has(url)).toBe(true);
+});
+it("keeps an upload if it was replaced or its name is known only in another tab", async () => {
+  const { add, shape, pod, store, tab } = await setup();
+  const { saved } = await add();
+  const name = picture().name;
+  const at = pictureUrl(shape, name);
+  await store.addPicture(saved.model, name, bytes("unattached"));
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 86_400_000);
+  await (await tab()).store.tidyPictures(saved);
+  expect(pod.has(at)).toBe(true);
+  await pod.fetch(at, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "new upload",
+  });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 86_400_000);
+  await store.tidyPictures(saved);
+  expect(await (await pod.fetch(at)).text()).toBe("new upload");
+});
+
+it("finishes a removal when storage completed the delete but the reply was lost", async () => {
+  const { add, store, pod, form, faults } = await setup();
+  const { saved, url } = await add();
+  faults((at, method) =>
+    at === url && method === "DELETE" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(store.save(saved, form.model)).rejects.toThrow();
+  faults(() => undefined);
+  await pod.fetch(url, { method: "DELETE" });
+  const bare = await store.save(saved, form.model);
+  await store.save(bare, saved.model);
+  expect(await (await pod.fetch(url)).text()).toBe("robin");
+});
+it("keeps an unrecorded file when retrying after unavailable metadata", async () => {
+  const { add, form, pod, tab, faults } = await setup();
+  const { saved, url } = await add();
+  const { store } = await tab();
+  faults((at, method) =>
+    at === url && method === "HEAD" ? new Response(null, { status: 503 }) : undefined,
+  );
+  await expect(store.save(saved, form.model)).rejects.toThrow();
+  faults(() => undefined);
+  await pod.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "image/png" },
+    body: "another file",
+  });
+  const bare = await store.save(saved, form.model);
+  expect(bare.keptPicture).toBe(true);
+  expect(await (await pod.fetch(url)).text()).toBe("another file");
+});
+
+it("uses the original upload receipt to keep a picture for Undo without downloading it again", async () => {
+  const { form, pod, alice, store, access, shape } = await setup();
+  await access.pictures(shape);
+  const { storage } = await formReader({ ...alice, fetch: pod.fetch });
+  const direct = createFormsStore({
+    storage,
+    formsFolder: store.formsFolder,
+    keysFolder: async () => "",
+    copiesFolder: async () => "",
+  });
+  const header = picture();
+  await direct.addPicture(form.model, header.name, bytes("wren"));
+  const shown = await direct.save(form, { ...form.model, picture: header });
+  const address = pictureUrl(shape, header.name);
+  const get = vi.spyOn(storage, "read");
+  await direct.save(shown, form.model);
+  expect(get.mock.calls.filter(([url]) => url === address)).toHaveLength(0);
+  expect(pod.has(address)).toBe(false);
+  expect(await (await direct.picture(form.model, header.name)).text()).toBe("wren");
+});
+
+it("treats a confirmed absence as completion and keeps files when the version is uncertain", async () => {
+  const { add, form, pod, store, faults } = await setup();
+  const { saved, url } = await add();
+  faults((at, method) =>
+    at === url && method === "DELETE" ? new Response(null, { status: 404 }) : undefined,
+  );
+  const bare = await store.save(saved, form.model);
+  expect(bare.model.picture).toBeUndefined();
+  faults(() => undefined);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+  const { source: _ignored, ...listed } = bare;
+  await store.tidyPictures(listed);
+  expect(pod.has(url)).toBe(true);
 });

@@ -225,3 +225,17 @@ it("keeps other subjects intact even when their metadata resembles part of a sha
   expect(next.size).toBe(source.size);
   for (const item of source) expect(next.has(item)).toBe(true);
 });
+
+it("preserves properties when a save starts with only the model and version", async () => {
+  const { store, model, read, write } = await setup();
+  const form = await store.create(model);
+  const graph = await read(form.url);
+  values(graph, form.model.shape, comment).add(text("Kept with the form"));
+  await write(form.url, graph);
+  const { source: _source, ...before } = await store.read(form.url);
+  await store.save(before, { ...before.model, label: "Changed" });
+  expect(readOne(await read(form.url), form.model.shape, comment)?.value).toBe(
+    "Kept with the form",
+  );
+  await expect(store.save(before, { ...before.model, label: "Stale" })).rejects.toThrow(/changed/);
+});

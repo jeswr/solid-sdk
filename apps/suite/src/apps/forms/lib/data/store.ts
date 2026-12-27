@@ -53,6 +53,8 @@ export interface StoredForm {
   model: FormModel;
   /** The admitted document as read, before adding any private quiz answers. */
   source?: { dataset: DatasetCore; model: FormModel };
+  /** The file at a removed picture's address belonged to a different version. */
+  keptPicture?: true;
   /** The form is reserved for permanent deletion. Only finishing it is safe. */
   erasing?: true;
   /**
@@ -94,6 +96,9 @@ export class FormChangedError extends Error {
   }
 }
 
+/** The file was left alone because this tab could not keep it for Undo. */
+export class PictureKeptError extends Error {}
+
 /** Anyone can write to an open form's answers folder, so everything read from it has a limit. */
 export const MAX_ANSWER_BYTES = 128 * 1024;
 export const ANSWERS_PER_PAGE = 500;
@@ -121,9 +126,9 @@ export async function discard(storage: StorageClient, url: string, recursive = f
 }
 /** Unknown settings can still name a file. These values may prevent a deletion,
  * but can never supply an address to read, share or delete. */
-function referencedPictures({ model, source }: StoredForm) {
+function referencedPictures(model: FormModel, dataset?: DatasetCore) {
   const names = picturesOf(model);
-  for (const { object } of source?.dataset ?? []) {
+  for (const { object } of dataset ?? []) {
     const name = object.value.slice(object.value.lastIndexOf("/") + 1);
     if (PICTURE_NAME.test(name)) names.add(name);
   }
@@ -133,6 +138,22 @@ function referencedPictures({ model, source }: StoredForm) {
 /** Only a file of the expected picture type can be shared or taken away with a form. */
 export function isPictureFile(name: string, contentType: string | null) {
   return PICTURE_NAME.test(name) && contentType?.split(";")[0] === pictureType(name);
+}
+
+const strongVersion = (etag: string | null): etag is string => !!etag && /^"[^"\r\n]*"$/.test(etag);
+async function deleteVersion(storage: StorageClient, url: string, etag: string) {
+  try {
+    await storage.delete(url, { ifMatch: etag });
+  } catch (error) {
+    if (clash(error)) return false;
+    if (!missing(error)) throw error;
+  }
+  return true;
+}
+async function sameBytes(a: Blob, b: Blob) {
+  const chosen = new Uint8Array(await a.arrayBuffer());
+  const existing = new Uint8Array(await b.arrayBuffer());
+  return chosen.length === existing.length && chosen.every((byte, i) => byte === existing[i]);
 }
 
 async function discardPicture(storage: StorageClient, url: string) {
@@ -326,34 +347,75 @@ export function createFormsStore(options: {
   /** What an answer said does not change, so refreshing reads only the new ones. */
   const read = new Map<string, { dataset: DatasetCore; stamp: string }>();
   /** Pictures that were shown or added in this tab, so that Undo can put a deleted one back. */
-  const held = new Map<string, Blob>();
+  const held = new Map<string, { blob: Blob; etag: string | null }>();
+  const uploads = new Map<string, { etag: string; blob: Blob }>();
+  const removed = new Set<string>();
+  const readPicture = async (url: string, name: string) => {
+    const file = await storage.read(url, { maxBytes: MAX_FILE_BYTES, revalidate: true });
+    const blob = await file.blob();
+    if (file.status !== 200 || !blob.size || !isPictureFile(name, file.contentType))
+      throw new Error("This file could not be read as a picture.");
+    return { blob: new Blob([blob], { type: pictureType(name) as string }), etag: file.etag };
+  };
   const picture = async ({ shape }: Pick<FormModel, "shape">, name: string) => {
     const url = pictureUrl(shape, name);
-    let found = held.get(url);
-    if (!found) {
-      const blob = await (await storage.read(url, { maxBytes: MAX_FILE_BYTES })).blob();
-      found = new Blob([blob], { type: pictureType(name) as string });
-      held.set(url, found);
-    }
-    return found;
+    const found = held.get(url) ?? (await readPicture(url, name));
+    held.set(url, found);
+    return found.blob;
   };
   const addPicture = async ({ shape }: Pick<FormModel, "shape">, name: string, blob: Blob) => {
     const url = pictureUrl(shape, name);
     if (blob.type !== pictureType(name) || !blob.size || blob.size > MAX_FILE_BYTES)
       throw new Error("Choose a picture under 10 MB.");
+    let etag: string | null;
     try {
-      await storage.create(picturesFolder(shape), blob, { name, contentType: blob.type });
+      const added = await storage.create(picturesFolder(shape), blob, {
+        name,
+        contentType: blob.type,
+      });
+      etag = added.etagSource === "response" ? added.etag : null;
+      if (strongVersion(added.etag)) uploads.set(url, { etag: added.etag, blob });
     } catch (error) {
       if (!clash(error)) throw error;
       // A lost reply is only a success if these exact bytes were stored.
-      const file = await storage.read(url, { maxBytes: MAX_FILE_BYTES, revalidate: true });
-      if (!isPictureFile(name, file.contentType)) throw error;
-      const existing = await file.bytes();
-      const chosen = new Uint8Array(await blob.arrayBuffer());
-      if (chosen.length !== existing.length || !chosen.every((byte, i) => byte === existing[i]))
-        throw error;
+      const file = await readPicture(url, name);
+      if (!(await sameBytes(blob, file.blob))) throw error;
+      etag = file.etag;
     }
-    held.set(url, blob);
+    held.set(url, { blob, etag });
+  };
+  // Bind retries to the file present when this draft first tried to remove it.
+  const versions = new WeakMap<StoredForm, Map<string, string | false>>();
+  const forUndo = async (stored: StoredForm, name: string) => {
+    const url = pictureUrl(stored.model.shape, name);
+    const expected = versions.get(stored) ?? new Map<string, string | false>();
+    versions.set(stored, expected);
+    let listed = false;
+    try {
+      const { etag, contentType } = await storage.head(url, { revalidate: true });
+      listed = true;
+      if (!isPictureFile(name, contentType)) {
+        expected.set(url, false);
+        return false;
+      }
+      if (!strongVersion(etag))
+        throw new PictureKeptError("This picture has no version to delete.");
+      if (expected.has(url) && expected.get(url) !== etag) return false;
+      expected.set(url, etag);
+      const previous = held.get(url);
+      if (previous?.etag !== etag) {
+        const file = await readPicture(url, name);
+        if (file.etag !== etag || (previous && !(await sameBytes(file.blob, previous.blob))))
+          return false;
+        held.set(url, file);
+      }
+      return etag;
+    } catch (error) {
+      if (!expected.has(url) && !held.has(url)) expected.set(url, false);
+      if (missing(error) && !listed) return;
+      if (error instanceof PictureKeptError) throw error;
+      throw new PictureKeptError("The picture could not be kept for Undo.");
+    }
   };
   /** The pictures that one version of a form shows and another doesn't. */
   const onlyIn = (form: FormModel, other: FormModel) => {
@@ -403,7 +465,7 @@ export function createFormsStore(options: {
         keyUrl(url),
         model.fields.map(({ path }) => path),
       );
-    const stored: StoredForm = {
+    const stored: StoredForm & { source: NonNullable<StoredForm["source"]> } = {
       url,
       etag: result.etag,
       source: { dataset: result.dataset, model },
@@ -607,6 +669,13 @@ export function createFormsStore(options: {
     async save(stored, model, keepalive = false) {
       const { url } = stored;
       if (stored.erasing) throw new FormChangedError(stored);
+      // A caller may only have the model. Reacquire the graph of that exact version.
+      let source = stored.source;
+      if (!source) {
+        const current = (await readForm(url)).stored;
+        if (current.etag !== stored.etag || current.erasing) throw new FormChangedError(current);
+        source = current.source;
+      }
       // The form can still have the same bytes while the key has changed.
       // Check it before disabling marking or disclosing answers in the form.
       let keyGone = false;
@@ -621,15 +690,29 @@ export function createFormsStore(options: {
         keyGone = !latest && !model.quiz;
       }
       const graph = documentOf(model);
-      if (stored.source) {
-        preserveProperties(stored.source.dataset, documentOf(stored.source.model), graph);
-        compileForm(graph, model.shape);
-      }
+      preserveProperties(source.dataset, documentOf(source.model), graph);
+      compileForm(graph, model.shape);
+      const used = referencedPictures(model, graph);
+      const takingOut = onlyIn(stored.model, model).filter((name) => !used.has(name));
+      // Start with the version at removal, even on page hide. The form may be
+      // saved in parallel, but no file goes until we have its bytes for Undo.
+      const copies = mapConcurrent(takingOut, async (name) => ({
+        name,
+        version: await forUndo(stored, name).catch((error: PictureKeptError) => error),
+      }));
       const back = (async () => {
-        for (const name of onlyIn(model, stored.model)) {
+        const before = picturesOf(stored.model);
+        for (const name of picturesOf(model)) {
           const address = pictureUrl(model.shape, name);
-          const blob = held.get(address);
-          if (blob && !(await exists(storage, address))) await addPicture(model, name, blob);
+          const file = held.get(address);
+          // A delete can succeed even when its reply or a later deletion fails.
+          if (
+            file &&
+            (removed.has(address) || !before.has(name)) &&
+            (!(await exists(storage, address)) || removed.has(address))
+          )
+            await addPicture(model, name, file.blob);
+          removed.delete(address);
         }
       })();
       // Nobody should see the form before its pictures, but the last words can't wait for them.
@@ -651,15 +734,17 @@ export function createFormsStore(options: {
       const { stored: saved, dataset } = await readForm(url);
       if (!same(graph, dataset)) throw new FormChangedError(saved);
       await back;
-      // Until they are gone the form doesn't count as saved, so that this is tried again.
-      const used = referencedPictures(saved);
-      for (const name of onlyIn(stored.model, model)) {
-        if (used.has(name)) continue;
-        // Undo may want it back, also when it was never on screen here.
-        if (!keepalive) await picture(model, name).catch(() => {});
+      for (const name of picturesOf(model)) uploads.delete(pictureUrl(model.shape, name));
+      // Until the backup is complete this save can be retried. Only delete
+      // the recorded version, even if another file now has the same name.
+      for (const { name, version } of await copies) {
         if ((await storage.head(url, { revalidate: true })).etag !== saved.etag)
           throw new FormChangedError((await readForm(url)).stored);
-        await discardPicture(storage, pictureUrl(model.shape, name));
+        if (version instanceof PictureKeptError) throw version;
+        if (version === undefined) continue;
+        const address = pictureUrl(model.shape, name);
+        removed.add(address);
+        if (!version || !(await deleteVersion(storage, address, version))) saved.keptPicture = true;
       }
       // This save is known to have arrived. A later clash is with somebody else.
       attempts.delete(url);
@@ -702,13 +787,20 @@ export function createFormsStore(options: {
         )
           left.push(entry.url);
       const loose = (form: StoredForm) => {
-        const used = referencedPictures(form);
+        const used = referencedPictures(form.model, form.source?.dataset);
         return left.filter((address) => !used.has(address.slice(folder.length)));
       };
       if (!loose(stored).length) return;
       // The form as it is now decides: it may have changed since it was listed.
-      for (const address of loose((await readForm(url)).stored))
-        await discardPicture(storage, address);
+      for (const address of loose((await readForm(url)).stored)) {
+        // A file name and age alone do not establish who uploaded a picture.
+        const upload = uploads.get(address);
+        if (!upload) continue;
+        // A tag returned by a follow-up HEAD may already be another writer's.
+        const copy = await readPicture(address, address.slice(folder.length));
+        if (copy.etag === upload.etag && (await sameBytes(copy.blob, upload.blob)))
+          await deleteVersion(storage, address, upload.etag);
+      }
     },
     async remove({ url, model, etag, erasing }) {
       // Claim the exact deletion before the first answer or picture goes. A stale

@@ -861,3 +861,43 @@ test("Enter chooses a single matching contact and the author still decides wheth
   await fits(page);
   await capture(page, "people");
 });
+
+test("keeps the picture available for Undo while the picture cannot be read", async ({ page }) => {
+  await start(page, /^Blank form/);
+  await page.getByTestId("picture-top of the form").setInputFiles(await phonePhoto(page));
+  await page.getByLabel("What the picture shows", { exact: true }).fill("A teal banner");
+  await saved(page);
+
+  // The demo pod runs in this tab. Fail only its picture GET, leaving HEAD
+  // and DELETE as well as the form and its permission checks available.
+  await page.addInitScript(() => {
+    window.Response = class extends Response {
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        const headers = new Headers(init?.headers);
+        if (
+          body &&
+          headers.has("x-solid-demo-access-control") &&
+          headers.get("content-type")?.startsWith("image/") &&
+          sessionStorage.getItem("picture-read") !== "ready"
+        ) {
+          super(null, { status: 503 });
+        } else super(body, init);
+      }
+    };
+  });
+  await page.reload();
+  await expect(button(page, "Try the picture again")).toBeVisible();
+  await button(page, "Remove picture: top of the form").click();
+  const notice = page.getByText("The picture is still in storage.", { exact: false });
+  await expect(notice).toBeVisible();
+  await capture(page, "picture-undo");
+  await fits(page);
+  await accessible(page);
+  await page.evaluate(() => sessionStorage.setItem("picture-read", "ready"));
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await saved(page);
+  await expect(notice).toBeHidden();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+  await page.reload();
+  await expect(page.getByAltText("A teal banner")).toBeVisible();
+});

@@ -55,7 +55,7 @@ export function FormPage({
   const { put, session } = useForms();
   const { store, access } = useLibrary();
   const [draft] = useState(() => openDraft(store, entry, put));
-  const { model, status, canUndo, canRedo } = useSyncExternalStore(
+  const { model, status, keptPicture, canUndo, canRedo } = useSyncExternalStore(
     draft.subscribe,
     draft.getState,
     draft.getState,
@@ -189,10 +189,19 @@ export function FormPage({
       </header>
       {status === "failed" && (
         <div role="alert" className="fm-notice">
-          <p>Your last changes aren't saved yet. Keep this page open.</p>
+          <p>
+            {keptPicture
+              ? "The picture is still in storage. Save again to finish removing it, or use Undo."
+              : "Your last changes aren't saved yet. Keep this page open."}
+          </p>
           <Button size="sm" variant="outline" onClick={() => void draft.flush()}>
             Save now
           </Button>
+        </div>
+      )}
+      {status === "saved" && keptPicture && (
+        <div role="status" className="fm-notice">
+          <p>The file at the picture’s address changed. Forms left it in storage.</p>
         </div>
       )}
       {status === "changed" && (
