@@ -7,6 +7,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
 import { emptyHealth, ready, resetHealthDemo } from "./health/helpers";
 import { historySettled } from "./history";
+import { holdDemoRead } from "./hold-demo-read";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 const accessible = async (page: Page) =>
@@ -624,6 +625,13 @@ test("reads older Health days on request and opens the same year offline", async
   const chart = page.getByRole("region", { name: "Weight", exact: true });
   await expect(chart).toBeVisible({ timeout: 30_000 });
   await expect(chart.locator(".ins-day")).not.toContainText("2 Feb 2026");
+
+  // An earlier read of the shorter period must not overwrite the year when it finishes last.
+  const other = await context.newPage();
+  await open(other);
+  const held = await holdDemoRead(other, /\/health\/observations\/.*\.ttl$/);
+  await other.getByRole("button", { name: "Refresh", exact: true }).click();
+  await held.waiting();
   const year = page.getByRole("radio", { name: "1 year", exact: true });
   await year.press("Space");
   await expect(page).toHaveURL(/period=365&health.weight=2026-02-02/);
@@ -631,6 +639,9 @@ test("reads older Health days on request and opens the same year offline", async
     timeout: 30_000,
   });
   await expect(chart.locator(".ins-day")).toContainText(/2 Feb 2026.*74\.2 kg/);
+  await held.release();
+  await expect(other.getByText(/^Read at /)).toBeVisible();
+  await expect(other.getByRole("link", { name: "Weight", exact: true })).toBeVisible();
   await noOverflow(page);
   await accessible(page);
   await page.evaluate(async () => {
