@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6
@@ -19,8 +20,10 @@ const mocks = vi.hoisted(() => ({
   query: "",
   extra: {} as Record<string, string>,
   router: { replace: vi.fn(), push: vi.fn() },
-  /** Settings > Offline as the shell's preferences report it; undefined: no shell. */
-  preferences: undefined as undefined | { ready: boolean; preferences: { offline: boolean } },
+  /** Account settings, or no shell around the calendar. */
+  preferences: undefined as
+    | undefined
+    | { ready: boolean; preferences: { offline: boolean; weekStart?: number | null } },
 }));
 vi.mock("@/shell/settings/preferences", async (original) => ({
   ...(await original<typeof import("../src/shell/settings/preferences")>()),
@@ -126,6 +129,27 @@ async function settle() {
     await new Promise((resolve) => setTimeout(resolve, 80));
   });
 }
+it("uses the shared week start only while the account has chosen one", async () => {
+  const view = await mount(screen());
+  try {
+    const first = () => view.host.querySelector('[data-slot$=":0"]')?.getAttribute("data-slot");
+    await settle();
+    expect(first()).toBe("2026-10-26:0");
+    for (const [weekStart, date] of [
+      [0, "2026-11-01"],
+      [6, "2026-10-31"],
+      [null, "2026-10-26"],
+    ] as const) {
+      mocks.preferences = { ready: true, preferences: { offline: true, weekStart } };
+      await view.render(screen());
+      await settle();
+      expect(first()).toBe(`${date}:0`);
+    }
+  } finally {
+    await view.unmount();
+  }
+});
+
 function buttons(host: HTMLElement, title: string) {
   return [...host.querySelectorAll<HTMLButtonElement>("button.cal-event")].filter((button) =>
     (button.getAttribute("aria-label") ?? button.textContent ?? "").startsWith(title),

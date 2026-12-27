@@ -189,6 +189,8 @@ export const es = {
     followSystem: "Seguir el sistema",
     reduce: "Reducir",
     colours: "Mostrar colores de apps en la barra",
+    weekStart: "La semana empieza el",
+    appWeek: "Usar el ajuste de cada aplicación",
     timeFormat: "Formato de hora",
     timeSystem: "Predeterminado del sistema",
     time12: "12 horas",

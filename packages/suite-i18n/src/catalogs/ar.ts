@@ -188,6 +188,8 @@ export const ar = {
     followSystem: "اتباع النظام",
     reduce: "تقليل",
     colours: "عرض ألوان التطبيقات في الشريط",
+    weekStart: "يبدأ الأسبوع يوم",
+    appWeek: "استخدام إعداد كل تطبيق",
     timeFormat: "تنسيق الوقت",
     timeSystem: "الإعداد الافتراضي للنظام",
     time12: "12 ساعة",

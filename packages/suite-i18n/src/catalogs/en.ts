@@ -185,6 +185,8 @@ export const en = {
     followSystem: "Follow system",
     reduce: "Reduce",
     colours: "Show app colours on rail",
+    weekStart: "Week starts on",
+    appWeek: "Use each app’s setting",
     timeFormat: "Time format",
     timeSystem: "System default",
     time12: "12-hour",
