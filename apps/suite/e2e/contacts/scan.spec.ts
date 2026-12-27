@@ -24,7 +24,10 @@ async function openScan(page: Page) {
   // instant sees it half way.
   // On a phone it is in the menu, which isn't open.
   if ((page.viewportSize()?.width ?? 0) >= 1024)
-    await expect(page.getByRole("button", { name: "Export all (.vcf)" })).toBeEnabled();
+    // The dialog hides the rest of the page from assistive technology, but it is still there.
+    await expect(
+      page.getByRole("button", { name: "Export all (.vcf)", includeHidden: true }),
+    ).toBeEnabled();
 }
 
 test("a picture of someone's code fills in a new contact", async ({ page }) => {
