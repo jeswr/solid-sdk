@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -5,19 +6,42 @@
 import { useOutbox as useDurableOutbox } from "@jeswr/suite-sdk/offline";
 import { toast } from "@jeswr/suite-ui";
 import { ConflictDialog } from "@jeswr/suite-ui/sync";
-import { useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useOptionalAccounts } from "../../../shell/session/accounts-context";
 import { useConnectionState } from "../../../shell/sync/connection-state";
+import { EditConflict } from "../../../shell/sync/edit-conflict";
+import { useEditSession } from "../../../shell/sync/edit-context";
 import { useOutboxSession } from "../../../shell/sync/outbox-session";
-import { purgeStaleTasksCaches, type Saved, TASKS_REPLAY, TasksOffline } from "./offline";
+import {
+  purgeStaleTasksCaches,
+  type Saved,
+  TASKS_REPLAY,
+  TasksOffline,
+  tasksReplay,
+} from "./offline";
 import { browserDatabases, SavedDocuments } from "./saved-documents";
 import type { TasksCache } from "./tasks-cache";
 
 export function useTasksOffline(session: PodSession) {
   const connection = useConnectionState();
   const accounts = useOptionalAccounts();
-  const shell = useOutboxSession();
+  const legacy = useOutboxSession();
+  const edits = useEditSession();
+  const selected = edits === undefined ? legacy : edits;
+  const shell =
+    selected?.account.webId === session.webId &&
+    (!selected.account.storageUrl || selected.account.storageUrl === session.storageUrl)
+      ? selected
+      : null;
   const current = useRef({ connection, shell });
   current.current = { connection, shell };
   const [offline] = useState(() => {
@@ -34,6 +58,7 @@ export function useTasksOffline(session: PodSession) {
       storageUrl: session.storageUrl,
       fetch: session.fetch,
       online: () => current.current.connection === "online",
+      edits: true,
       outbox: () =>
         current.current.shell?.account.webId === session.webId
           ? current.current.shell.outbox
@@ -74,48 +99,72 @@ export function useTasksOffline(session: PodSession) {
     return offline.watchQueue(shell.outbox);
   }, [offline, shell, session.webId]);
   useEffect(() => {
-    if (!shell || shell.account.webId !== session.webId || !shell.storage) return;
-    const unregister = shell.registerReplayDelegate(
-      TASKS_REPLAY,
-      ({ fetch }) =>
-        async (delivery, ctx) => {
-          const replay = new TasksOffline({
-            webId: session.webId,
-            storageUrl: session.storageUrl,
-            fetch: (input, init) => fetch(input, { ...init, signal: ctx.signal }),
-            online: () => true,
-            outbox: () => shell.outbox,
-            onConfirm: offline.confirm,
-            onSettled: offline.settled,
-            baseEtag: offline.baseEtag,
-            onApplied: offline.markApplied,
-            wasApplied: offline.wasApplied,
-          });
-          return replay.replay(delivery, ctx);
-        },
+    if (edits && shell === edits) return edits.followTasks(offline);
+  }, [edits, shell, offline]);
+  // The earlier WebID-only queue may still contain changes made before the per-pod queue.
+  useEffect(() => {
+    if (
+      !legacy?.storage ||
+      legacy.account.webId !== session.webId ||
+      (legacy.account.storageUrl && legacy.account.storageUrl !== session.storageUrl)
+    )
+      return;
+    const unregister = legacy.registerReplayDelegate(TASKS_REPLAY, ({ fetch }) =>
+      tasksReplay({
+        webId: session.webId,
+        storageUrl: session.storageUrl,
+        fetch,
+        outbox: legacy.outbox,
+        mounted: offline,
+        edits: false,
+      }),
     );
-    if (connection === "online") void shell.adapter.reconnected().catch(() => {});
+    if (connection === "online") void legacy.adapter.reconnected().catch(() => {});
     return unregister;
-  }, [offline, shell, session, connection]);
+  }, [offline, legacy, session, connection]);
   return offline;
+}
+
+const Changes = createContext<ReadonlyMap<string, string>>(new Map());
+export function useTaskSync(url: string) {
+  return useContext(Changes).get(url);
 }
 
 /** Tasks conflicts open on reconnect; the same records remain available in the shell sync sheet. */
 export function TasksConflicts({
+  children,
   cache,
   offline,
   webId,
 }: {
+  children?: ReactNode;
   cache: TasksCache;
   offline?: TasksOffline;
   webId: string;
 }) {
-  const current = useOutboxSession();
+  const legacy = useOutboxSession();
+  const edits = useEditSession();
+  const current = edits === undefined ? legacy : edits;
   const shell = current?.account.webId === webId ? current : null;
   const { pending, conflicts } = useDurableOutbox(shell?.outbox ?? null);
   const [dismissed, setDismissed] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<{ id: string; text: string }>();
+  const changes = useMemo(() => {
+    const rows = new Map<string, string>();
+    for (const item of pending) {
+      if (item.guard?.tag !== TASKS_REPLAY || rows.has(item.url)) continue;
+      rows.set(
+        item.url,
+        item.status === "conflict"
+          ? "Review changes"
+          : item.status === "failed"
+            ? "Couldn't sync"
+            : "Waiting to sync",
+      );
+    }
+    return rows;
+  }, [pending]);
   const previous = useRef(pending);
   useEffect(() => {
     const urls = previous.current
@@ -132,7 +181,7 @@ export function TasksConflicts({
   const item = pending.find((item) => item.id === conflict?.itemId);
   const conflictId = conflict?.id;
   useEffect(() => {
-    if (!offline || !conflictId) return;
+    if (edits || !offline || !conflictId) return;
     let active = true;
     void offline
       .conflictSummary(conflictId)
@@ -143,35 +192,43 @@ export function TasksConflicts({
     return () => {
       active = false;
     };
-  }, [offline, conflictId]);
+  }, [edits, offline, conflictId]);
   return (
-    <ConflictDialog
-      open={!!conflict && dismissed !== conflict.id && !busy}
-      onOpenChange={(open) => {
-        if (!open) setDismissed(conflict?.id);
-      }}
-      conflict={
-        conflict
-          ? {
-              id: conflict.id,
-              name: item?.label ?? "Task",
-              where: "Tasks",
-              summary:
-                summary?.id === conflict.id
-                  ? summary.text
-                  : "Title, due date or completion changed elsewhere",
-              changedAt: new Date(item?.createdAt ?? 0),
-            }
-          : null
-      }
-      onChoose={(choice) => {
-        if (!shell || !conflict || busy) return;
-        setBusy(true);
-        void shell.adapter
-          .resolve(conflict.id, choice)
-          .catch(() => toast.error("Couldn't sync this change. It is still saved on this device."))
-          .finally(() => setBusy(false));
-      }}
-    />
+    <Changes.Provider value={changes}>
+      {children}
+      {edits && conflictId && dismissed !== conflictId && (
+        <EditConflict id={conflictId} close={() => setDismissed(conflictId)} />
+      )}
+      <ConflictDialog
+        open={!edits && !!conflict && dismissed !== conflict.id && !busy}
+        onOpenChange={(open) => {
+          if (!open) setDismissed(conflict?.id);
+        }}
+        conflict={
+          conflict
+            ? {
+                id: conflict.id,
+                name: item?.label ?? "Task",
+                where: "Tasks",
+                summary:
+                  summary?.id === conflict.id
+                    ? summary.text
+                    : "Title, due date or completion changed elsewhere",
+                changedAt: new Date(item?.createdAt ?? 0),
+              }
+            : null
+        }
+        onChoose={(choice) => {
+          if (!shell || !conflict || busy) return;
+          setBusy(true);
+          void shell.adapter
+            .resolve(conflict.id, choice)
+            .catch(() =>
+              toast.error("Couldn't sync this change. It is still saved on this device."),
+            )
+            .finally(() => setBusy(false));
+        }}
+      />
+    </Changes.Provider>
   );
 }

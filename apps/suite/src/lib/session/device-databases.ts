@@ -1,20 +1,24 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 /**
  * The per-account IndexedDB databases of `device-storage.ts`'s list: whole documents and
  * workbooks, the queue of changes made offline and photos still to upload. A copy whose edits all reached the pod is
  * deleted; one with edits that did not, or that cannot be read to tell, is kept and counted.
  */
+import { outboxStoreLock } from "@jeswr/solid-offline/outbox";
 import {
   NOTES_COPIES_PREFIX,
   NOTES_PICTURES_PREFIX,
   picturesWait,
 } from "@/apps/notes/lib/offline/keys";
 import type { DeviceAccount } from "./device-storage";
+import { EDIT_NAMESPACE, editNamespace } from "./edit-scope";
 
 type Owner = Pick<DeviceAccount, "webId" | "storageUrl">;
 interface Named {
   /** Undefined when the name does not say; `[legacy]` names say only where the document is. */
   webId?: string;
+  namespace?: string;
   /** The document's or workbook's address (or a draft's id): its databases go or stay together. */
   item: string;
 }
@@ -82,11 +86,12 @@ export const DEVICE_DATABASES: readonly DatabaseEntry[] = [
     holds: "queue",
     as: "edits",
     read: (rest) => {
-      // Namespaced queues are Chat's, which counts and discards its own.
-      if (rest.includes(":")) return undefined;
+      // Chat counts and discards its own. Count each edits database independently.
+      const namespace = rest.match(EDIT_NAMESPACE)?.[0].slice(0, -1);
+      if (!namespace && rest.includes(":")) return undefined;
       try {
-        const webId = decodeURIComponent(rest);
-        return { webId, item: webId };
+        const webId = decodeURIComponent(rest.replace(EDIT_NAMESPACE, ""));
+        return namespace ? { webId, item: rest, namespace } : { webId, item: webId };
       } catch {
         return undefined;
       }
@@ -235,8 +240,10 @@ export function deleteDatabase(
 async function deleteEmptyQueue(factory: Factory, name: string): Promise<boolean> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return true;
-  return await locks.request(name, async () =>
-    (await queuedChanges(factory, name)) ? true : await deleteDatabase(name, factory),
+  return await locks.request(name, () =>
+    locks.request(outboxStoreLock(name), async () =>
+      (await queuedChanges(factory, name)) ? true : await deleteDatabase(name, factory),
+    ),
   );
 }
 
@@ -254,8 +261,10 @@ const named = (name: string): { entry: DatabaseEntry; of: Named } | undefined =>
       }
     : undefined;
 };
-const isOf = ({ webId, item }: Named, { webId: owner, storageUrl }: Owner): boolean =>
-  webId === undefined ? storageUrl !== "" && item.startsWith(storageUrl) : webId === owner;
+const isOf = ({ webId, item, namespace }: Named, { webId: owner, storageUrl }: Owner): boolean =>
+  webId === undefined
+    ? storageUrl !== "" && item.startsWith(storageUrl)
+    : webId === owner && (!namespace || (!!storageUrl && editNamespace(storageUrl) === namespace));
 
 /**
  * Go through the copies of `owners` (or, without owners, of every account): `remove` deletes
@@ -266,12 +275,15 @@ export async function settleCopies(
   owners: readonly Owner[] | undefined,
   {
     remove,
+    pods = owners,
     queues = true,
     wanted = () => false,
     counted,
     factory = browserFactory(),
   }: {
     remove: boolean;
+    /** Per-pod queues can leave while the same WebID still uses its shared copies. */
+    pods?: readonly Owner[];
     /** Whether an empty queue (offline changes, uploads) goes too: not while its account is
      * signed in, which may be about to use it. */
     queues?: boolean;
@@ -294,7 +306,9 @@ export async function settleCopies(
   for (const name of names) {
     const found = named(name);
     if (found?.entry.waits?.(found.of.webId as string)) continue;
-    if (!found || (owners && !owners.some((owner) => isOf(found.of, owner)))) continue;
+    if (!found) continue;
+    const accounts = found.of.namespace ? pods : owners;
+    if (accounts && !accounts.some((owner) => isOf(found.of, owner))) continue;
     // A document's databases link to one another, so they are judged as one.
     const key =
       found.entry.as === "copy"
@@ -352,11 +366,26 @@ export async function settleCopies(
 export async function discardCopies(
   owners: readonly Owner[],
   factory: Factory | undefined = browserFactory(),
+  stillSignedOut: (owner: Owner, perPod: boolean) => boolean = () => true,
+  pods: readonly Owner[] = owners,
 ): Promise<boolean> {
   if (typeof factory?.databases !== "function") return false;
-  const names = (await factory.databases()).flatMap(({ name }) => {
-    const found = name ? named(name) : undefined;
-    return name && found && owners.some((owner) => isOf(found.of, owner)) ? [name] : [];
-  });
-  return !(await Promise.all(names.map((name) => deleteDatabase(name, factory)))).includes(false);
+  const databases = await factory.databases();
+  const removed = await Promise.all(
+    databases.map(({ name }) => {
+      if (!name) return true;
+      const found = named(name);
+      if (!found) return true;
+      const perPod = !!found.of.namespace;
+      const owner = (perPod ? pods : owners).find((account) => isOf(found.of, account));
+      if (!owner) return true;
+      // The account can return while listing databases or waiting for an in-flight send.
+      const discard = async () => stillSignedOut(owner, perPod) && deleteDatabase(name, factory);
+      const locks = globalThis.navigator?.locks;
+      return locks && found.entry.holds === "queue"
+        ? locks.request(name, () => locks.request(outboxStoreLock(name), discard))
+        : discard();
+    }),
+  );
+  return !removed.includes(false);
 }

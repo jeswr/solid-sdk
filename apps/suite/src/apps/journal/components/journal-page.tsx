@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -64,6 +65,7 @@ import {
   relativeDay,
   timeOfDay,
 } from "../lib/entries";
+import { isWaitingEntry } from "../offline/entry";
 import { useDrafts, useJournal } from "../state/journal-context";
 import type { FailedEdit } from "../state/journal-controller";
 import { JournalCalendar, MiniCalendar } from "./calendar";
@@ -79,6 +81,7 @@ import { PrivacyRepair } from "./privacy-repair";
 import { Reader } from "./reader";
 import { StrandedDrafts } from "./stranded-drafts";
 import { downloadMarkdown, UnsavedChanges } from "./unsaved-changes";
+import { WaitingEntries } from "./waiting-entries";
 
 const VIEWS = [
   { key: "timeline", label: "Entries", icon: BookOpen },
@@ -608,12 +611,7 @@ export function JournalPage() {
             {store.registrationWarning}
           </p>
         )}
-        {connection !== "online" && (
-          <div className="jn-notice" role="status">
-            You're offline. You can keep writing: unsaved words stay in this browser. Save them once
-            you're connected.
-          </div>
-        )}
+        <WaitingEntries />
         <div role="status" className="jn-muted jn-saving">
           {saving
             ? `Saving ${saving === 1 ? "your entry" : `${saving} entries`}…`
@@ -994,6 +992,7 @@ const EntryCard = memo(function EntryCard({
           </p>
         )}
         <div className="jn-facts">
+          {isWaitingEntry(entry) && <span>Waiting to sync</span>}
           <time dateTime={entry.created.toISOString()}>{timeOfDay(entry.created)}</time>
           {entry.mood && (
             <button

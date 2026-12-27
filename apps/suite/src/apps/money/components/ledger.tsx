@@ -145,7 +145,7 @@ export function TransactionsScreen() {
   // The sheet belongs to the app, so it stays open when the request leaves the address.
   useCreateIntent({
     transaction: () => {
-      add();
+      add({ quick: true });
       return true;
     },
   });

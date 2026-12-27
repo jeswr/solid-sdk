@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
 /**
@@ -304,6 +305,8 @@ export const DEVICE_KEYS: readonly DeviceEntry[] = [
   { prefix: "suite.tasks.draft.v1:", owns: byWebId, shared: true, atSignOut: "delete" },
   // Links still being saved, there too (`bookmarks/lib/unsent-links.ts`).
   { prefix: "suite.bookmarks.unsent.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
+  // The quick box keeps unfinished typing separate from links already submitted.
+  { prefix: "suite.bookmarks.quick.v1:", owns: byWebId, shared: "storage", atSignOut: "delete" },
   { prefix: "events:form:", owns: byWebId, shared: true, atSignOut: "delete" },
   {
     prefix: "events:reply:",

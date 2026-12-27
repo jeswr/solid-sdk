@@ -17,6 +17,7 @@ import {
 import { Palette, Tag } from "lucide-react";
 import Link from "next/link";
 import { useId, useState } from "react";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteConflictError, NoteMoveBlockedError } from "../lib/model/errors";
 import { NoteColour } from "../lib/model/prefs";
 import { useNotesContext } from "../state/notes-context";
@@ -152,12 +153,16 @@ export function ConfirmDialog({
   description,
   confirm,
   close,
+  permanent = false,
 }: {
   title: string;
   description: string;
   confirm: () => Promise<unknown>;
   close: () => void;
+  permanent?: boolean;
 }) {
+  const connection = useConnectionState();
+  const unavailable = permanent && connection !== "online";
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const [blocked, setBlocked] = useState<NoteMoveBlockedError>();
@@ -178,6 +183,7 @@ export function ConfirmDialog({
       >
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
+        {unavailable && <p role="status">Reconnect to delete notes forever.</p>}
         {failed && <p role="alert">{failed}</p>}
         {blocked && (
           <p role="alert">
@@ -199,7 +205,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant="destructive"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={() => {
               setBusy(true);
               setFailed(undefined);

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -11,6 +12,7 @@ import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-sessio
 import { AppFrame, AppSessionGuard } from "@/shell/app-frame";
 import { useCreateIntent } from "@/shell/create-intent";
 import { ShortcutsProvider } from "@/shell/shortcuts/provider";
+import { useConnectionState } from "@/shell/sync/connection-state";
 import { movedNote } from "../lib/links";
 import type { NoteFailure, StoredNote } from "../lib/model/store";
 import { noteSearchHref, parseNoteSearch } from "../lib/search-filters";
@@ -116,6 +118,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
   const { store, session, refresh, notes, openNote, offline, offlineChanges, elsewhere, unread } =
     useNotesContext();
   const [purgeFailures, setPurgeFailures] = useState<NoteFailure[]>([]);
+  const connection = useConnectionState();
   useNoteReminders(
     session.webId,
     notes,
@@ -124,6 +127,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
     () => router.push("/notes/reminders"),
   );
   useEffect(() => {
+    if (connection !== "online") return;
     const key = `suite.notes.purged.${session.webId}.${store.containers.active}`;
     if (purged.has(key)) return;
     purged.add(key);
@@ -148,7 +152,7 @@ function NotesChrome({ children }: { children: ReactNode }) {
         }
       },
     );
-  }, [store, session.webId, refresh]);
+  }, [store, session.webId, refresh, connection]);
   // The sidebar's New note comes here from views that have no box to write in.
   useCreateIntent({ note: focusCapture });
   return (

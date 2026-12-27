@@ -26,7 +26,11 @@ beforeEach(() => {
   localStorage.clear();
   accounts.value = { accounts: [{ webId: ALICE }] };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 async function clear() {
   fireEvent.click(screen.getByRole("button", { name: "Clear saved copies" }));
@@ -67,4 +71,43 @@ it("counts several offline notes and says nothing when there are none or no acco
   accounts.value = null;
   render(<OfflineSettings />);
   expect((await clear()).textContent).not.toContain("made offline");
+});
+
+/** Deleting the copies fails, as when something still has them open. */
+async function clearAndFail() {
+  vi.stubGlobal("caches", { keys: () => Promise.reject(new Error("blocked")) });
+  render(<OfflineSettings />);
+  const words = (await clear()).textContent;
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Clear saved copies" }).at(-1) as HTMLElement,
+  );
+  return { words, failed: (await screen.findByRole("alert")).textContent };
+}
+
+it("asks to close other tabs on the web, before and after a failure", async () => {
+  const { words, failed } = await clearAndFail();
+  expect(words).toContain("this device. Close other Solid Suite tabs before continuing.");
+  expect(failed).toBe(
+    "Couldn't clear all saved copies. Close other Solid Suite tabs and try again.",
+  );
+});
+
+it("never mentions tabs or a browser in the phone app", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUITE_TARGET", "native");
+  const { failed } = await clearAndFail();
+  expect(failed).toBe("Couldn't clear all saved copies. Close the app and try again.");
+  expect(document.body.textContent).not.toMatch(/browser|\btabs?\b/i);
+});
+
+it("says how much is saved on this device, or that it can't tell", async () => {
+  const estimate = vi.fn().mockResolvedValue({ usage: 2048 });
+  vi.stubGlobal("navigator", { ...navigator, storage: { estimate } });
+  const { unmount } = render(<OfflineSettings />);
+  expect(await screen.findByText(/^2.* saved on this device$/)).toBeTruthy();
+  unmount();
+  estimate.mockResolvedValue({});
+  render(<OfflineSettings />);
+  expect(
+    await screen.findByText("The size of saved copies isn't available on this device."),
+  ).toBeTruthy();
 });

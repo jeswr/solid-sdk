@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 "use client";
@@ -123,7 +124,7 @@ export function ConnectAssistant({
   account,
 }: {
   url: string | undefined;
-  /** The signed-in account; a demo pod lives in this browser, where no assistant can reach it. */
+  /** An assistant cannot reach the local demo pod. */
   account?: Pick<PodSession, "webId" | "mode"> | undefined;
 }) {
   if (!url)
@@ -152,8 +153,8 @@ export function ConnectAssistant({
       </p>
       {account?.mode === "demo" && (
         <p role="note" className="assistant-warning">
-          You're in the demo, which exists only in this browser, so an assistant can't reach it.
-          Sign in to your own pod first.
+          The demo is stored only on this device, so an assistant can't reach it. Sign in to your
+          own pod first.
         </p>
       )}
       {hardToReach(url) && (

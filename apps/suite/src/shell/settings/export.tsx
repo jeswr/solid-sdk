@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button, Checkbox, Progress } from "@jeswr/suite-ui";
@@ -66,7 +67,11 @@ function MoveSettings() {
         <Button variant="outline" asChild>
           <a href={migrator?.href} target="_blank" rel="noopener noreferrer">
             Open Pod Migrator
-            <span className="suite-sr-only"> (opens in a new tab)</span>
+            <span className="suite-sr-only">
+              {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+                ? " (opens outside Solid Suite)"
+                : " (opens in a new tab)"}
+            </span>
           </a>
         </Button>
       </div>

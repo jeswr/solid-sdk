@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { beforeEach, expect, it, vi } from "vitest";
 import { PodUnreachableError } from "../src/apps/notes/lib/offline/snapshot";
@@ -153,9 +154,13 @@ it("gives the keyboard back to the closed box once a slow pod has the note", asy
           new MouseEvent("click", { bubbles: true, detail: close === "mouse" ? 1 : 0 }),
         ),
       );
+    const saving = () => document.querySelector(".notes-capture-footer [role='status']");
+    expect(saving()?.textContent).toBe("Saving…");
+    expect(field<HTMLTextAreaElement>("Note text").value).toBe("Ring the plumber");
     await act(() => (document.activeElement as HTMLElement | null)?.blur());
     await act(async () => saved.resolve({}));
     await frame();
+    expect(saving()).toBeNull();
     expect(document.activeElement === field("Take a note"), close).toBe(close !== "mouse");
     await ui.unmount();
   }

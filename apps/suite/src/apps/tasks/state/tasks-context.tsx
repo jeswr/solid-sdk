@@ -279,8 +279,9 @@ export function TasksProvider({ session, children }: { session: PodSession; chil
   return (
     <TasksNowContext value={now}>
       <TasksContext value={value}>
-        {children}
-        <TasksConflicts cache={value.cache} offline={offline} webId={session.webId} />
+        <TasksConflicts cache={value.cache} offline={offline} webId={session.webId}>
+          {children}
+        </TasksConflicts>
       </TasksContext>
     </TasksNowContext>
   );

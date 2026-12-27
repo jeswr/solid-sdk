@@ -48,6 +48,7 @@ const KINDS: readonly { id: EntryKind; label: string }[] = [
 /** `readAmount` reads an amount in the chosen account's currency, when that is known. */
 const entrySchema = (
   readAmount: (typed: string, account: string) => { message?: string | undefined },
+  quick: boolean,
 ) =>
   z
     .object({
@@ -66,13 +67,19 @@ const entrySchema = (
       if (input.kind === "transfer") {
         if (!input.to)
           context.addIssue({ code: "custom", path: ["to"], message: "Choose where it went" });
-      } else if (!input.description)
+      } else if (!input.description && !(quick && input.kind === "out"))
         context.addIssue({
           code: "custom",
           path: ["description"],
           message: input.kind === "out" ? "Enter who you paid" : "Enter who it came from",
         });
-    });
+    })
+    // The Home shortcut can record just the amount. Give it a searchable title.
+    .transform((input) =>
+      quick && input.kind === "out" && !input.description
+        ? { ...input, description: "Expense" }
+        : input,
+    );
 type Entry = z.infer<ReturnType<typeof entrySchema>>;
 
 /** An edit starts with the amount as it is stored, which is not in doubt however it looks. */
@@ -101,6 +108,7 @@ export function TransactionDialog({
   onOpenChange,
   transaction,
   kind: startKind = "out",
+  quick = false,
 }: {
   /** The account to start with; otherwise the one used last. */
   account?: AccountSummary | undefined;
@@ -108,6 +116,7 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   transaction?: Transaction | undefined;
   kind?: EntryKind;
+  quick?: boolean;
 }) {
   const money = useMoney();
   const id = useId();
@@ -144,9 +153,9 @@ export function TransactionDialog({
               transaction?.currency ??
               latest.current.accounts.find((row) => row.id === id)?.currency;
             return currency ? readAmount(currency, typed, transaction) : {};
-          }),
+          }, quick),
         ),
-      [transaction],
+      [transaction, quick],
     ),
   });
   const undoable = useUndoable();
@@ -417,7 +426,7 @@ export function TransactionDialog({
           <>
             <MerchantField
               id={`${id}-description`}
-              label={kind === "in" ? "Received from" : "Paid to"}
+              label={kind === "in" ? "Received from" : quick ? "Paid to (optional)" : "Paid to"}
               value={watch("description") ?? ""}
               onChange={describe}
               suggestions={matchMerchants(known, watch("description") ?? "", kind)}

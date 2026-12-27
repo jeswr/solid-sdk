@@ -7,6 +7,7 @@ import { type SkipPlan, skipToastCopy } from "../lib/views/skip";
 import type { TaskView } from "../lib/views/types";
 import { completionVisuals } from "./completion-visuals";
 import { DelayedDeletes, UNDO_WINDOW } from "./delayed-delete";
+import { DELETE_ONLINE, OfflineTaskStore } from "./offline";
 import type { TasksCache } from "./tasks-cache";
 import type { TasksContextValue } from "./tasks-context";
 
@@ -107,7 +108,13 @@ export function pendingDeletes(cache: object): DelayedDeletes {
   }
   return controller;
 }
+export function canDeleteTasks(cache: TasksCache): boolean {
+  if (!(cache.store instanceof OfflineTaskStore) || cache.store.online()) return true;
+  toast.error(DELETE_ONLINE);
+  return false;
+}
 export async function deleteTask(view: TaskView, tasks: TasksContextValue): Promise<void> {
+  if (!canDeleteTasks(tasks.cache)) return;
   const stored = tasks.cache
     .getSnapshot()
     .tasks[view.projectUrl]?.items.find((task) => task.url === view.url);

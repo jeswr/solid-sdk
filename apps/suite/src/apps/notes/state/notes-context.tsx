@@ -21,6 +21,7 @@ import { appFolderFetch } from "@/lib/app-folder";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { useDateRefresh } from "@/lib/use-date-format";
+import { reportAppQueue } from "@/shell/lib/app-queues";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { NoteFailures } from "../components/note-failures";
 import { ShareNote } from "../components/share-note";
@@ -50,7 +51,7 @@ import {
 import { createNoteCopies } from "../lib/offline/copies";
 import { notesSnapshotKey } from "../lib/offline/snapshot";
 import { toggleChecklistItem } from "../lib/ui/checklist";
-import { getPendingDrafts } from "./draft-registry";
+import { getPendingDrafts, HEARTBEAT_TTL } from "./draft-registry";
 import { useNotesMutations } from "./mutations";
 import { useNotesOffline } from "./offline";
 import { useNotesOfflineChanges } from "./offline-changes";
@@ -66,6 +67,11 @@ const FIRST_RETRY = 4000;
 const MAX_RETRY = 60_000;
 
 function useNotesValue(session: PodSession) {
+  const connection = useConnectionState();
+  // A debounced save or a confirmation can outlive the connection. Read copies can
+  // still be served, but even a reachable demo pod must wait for an online session.
+  const connected = useRef(false);
+  connected.current = connection === "online";
   // Changes made offline follow this device's own saves of a note (see change-queue.ts).
   const rebaseRef = useRef<(url: string, from: string, to: string | null) => void>(() => {});
   // Settings > Offline decides whether notes read before may be kept on this device.
@@ -91,7 +97,12 @@ function useNotesValue(session: PodSession) {
   const store = useMemo(
     () =>
       createNotesStore({
-        fetch: appFolderFetch(session, "notes"),
+        fetch: appFolderFetch(session, "notes", (input, init) => {
+          const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+          if (!connected.current && !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()))
+            return Promise.reject(new TypeError("Failed to fetch"));
+          return session.fetch(input, init);
+        }),
         podRoot: session.storageUrl,
         webId: session.webId,
         ...(copies ? { copies } : {}),
@@ -173,7 +184,6 @@ function useNotesValue(session: PodSession) {
     if (offline.writeCopy) copies?.flush();
   }, [copies, offline.dropCopy, offline.writeCopy]);
   const { active, archived, trashed } = offline.lists;
-  const connection = useConnectionState();
   /** Whether something kept on this device is for the storage that is open now. */
   const here = useCallback((url: string) => url.startsWith(store.containers.active), [store]);
   const own = useCallback(
@@ -184,6 +194,7 @@ function useNotesValue(session: PodSession) {
   /** Everything in this storage was read from the pod, which can be reached. */
   const ready =
     connection === "online" &&
+    !offline.cached &&
     loadedActive.data !== undefined &&
     loadedActive.error === undefined &&
     loadedArchived.error === undefined &&
@@ -213,12 +224,43 @@ function useNotesValue(session: PodSession) {
       // Someone else's note, open here through a link, is saved by the same drafts.
       if (saved && own(url)) commit({ ...saved, url }, saved);
     });
-    for (const entry of pending.all()) {
-      if (own(entry.note.url)) pending.bind(entry.note, (...args) => store.save(...args));
-    }
-    void pending.retry();
     return unsubscribe;
-  }, [pending, store, own, commit]);
+  }, [pending, own, commit]);
+  // A cold launch can have a different tab id. Adopt only this pod's edits from closed
+  // pages. Keep other active editors independent, including across account switches.
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const resume = async (again = false) => {
+      let recent = false;
+      const closed = pending.outside(
+        (url) => !own(url),
+        () => {
+          recent = true;
+        },
+      );
+      for (const { note } of closed) {
+        if (!live) return;
+        if (!pending.get(note.url)) await pending.recover(note);
+      }
+      if (!live) return;
+      for (const { note } of pending.all()) {
+        if (own(note.url)) pending.bind(note, (...args) => store.save(...args));
+      }
+      // A killed page may have left its last heartbeat behind. Check once more
+      // after it expires, only if there really is another page's draft.
+      if (recent && !again) timer = setTimeout(() => void resume(true), HEARTBEAT_TTL + 1);
+      else setChecking(false);
+      // Checking a remembered sign-in can finish without an online event.
+      if (connection === "online") void pending.retry();
+    };
+    void resume();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [connection, pending, own, store]);
   const ticks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // A connection can be poor without being gone: what couldn't be saved is tried again by itself.
   const failing = pending.all().some((entry) => entry.status === "failed");
@@ -245,6 +287,44 @@ function useNotesValue(session: PodSession) {
     ...(trashed.data ?? []),
   ]);
   const recovered = pending.all().filter((entry) => own(entry.note.url));
+  const [openedAt] = useState(() => new Date());
+  const queuedAt = (stamp?: string | number) => {
+    const time = new Date(stamp ?? Number.NaN);
+    return Number.isFinite(time.getTime()) ? time : openedAt;
+  };
+  // The sheet carries no note content. A conflict needs review in the note editor.
+  const waiting = [
+    ...offline.queued.map((entry) => ({
+      id: `capture-${entry.id}`,
+      label: entry.error ? "Open Notes to retry a new note" : "New note",
+      queuedAt: queuedAt(entry.queuedAt),
+    })),
+    ...changes.changes.map((entry) => ({
+      id: `change-${entry.id}`,
+      label: entry.error ? "Open Notes to review a change" : "Note change",
+      queuedAt: queuedAt(entry.queuedAt),
+    })),
+    ...recovered.map(({ note, status }) => ({
+      id: `draft-${note.url}`,
+      label:
+        status === "conflict" || status === "read-only"
+          ? "Open Notes to review an edit"
+          : "Note edit",
+      queuedAt: queuedAt(pending.keptAt(note.url)),
+    })),
+  ];
+  useEffect(() => {
+    reportAppQueue(
+      "notes",
+      waiting.map((item) => ({ ...item, where: "Notes", state: "pending" })),
+    );
+  });
+  useEffect(
+    () => () => {
+      reportAppQueue("notes", []);
+    },
+    [],
+  );
   // Changes made offline show on recovered drafts too (an editor's move made offline).
   const notes = projectNoteChanges(
     [
@@ -467,6 +547,8 @@ function useNotesValue(session: PodSession) {
     notes,
     /** Whether `notes` is every note of this storage: nothing failed or is still loading. */
     allRead,
+    checking,
+    waiting: waiting.length > 0,
     /** How many notes the lists leave out because the pod answered with an error. */
     unread: ready ? store.incomplete : 0,
     refresh,
@@ -519,6 +601,14 @@ function useNotesValue(session: PodSession) {
 }
 type NotesContextValue = ReturnType<typeof useNotesValue>;
 const Context = createContext<NotesContextValue | null>(null);
+/** Reuse the very same queue locks, picture uploads, merge rules and preference writes. */
+export function NotesWriter({ session, done }: { session: PodSession; done(): void }) {
+  const { waiting, checking } = useNotesValue(session);
+  useEffect(() => {
+    if (!checking && !waiting) done();
+  }, [done, waiting, checking]);
+  return null;
+}
 export function NotesProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const value = useNotesValue(session);
   return (

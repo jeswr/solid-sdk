@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -110,17 +111,19 @@ function showNotice({ notice, message, persistent }: SignOutNotice): void {
 /** The device-only work a sign-out notice covers. */
 interface Waiting {
   /** Accounts, one per WebID, whose notes, drafts, documents and queued changes wait. */
-  owners: readonly ChatAccount[];
+  owners: readonly PodOwner[];
+  /** Edits are per pod, even if a different pod of this person remains signed in. */
+  pods: readonly PodOwner[];
   /**
    * Accounts (WebID and storage) whose unsent Chat messages wait, with how many. Chat's drafts
    * and legacy queue copies are kept per WebID only: `includeLocal` marks the one entry per WebID
    * that covers them, and none while another account of that WebID is signed in (review F1).
    */
-  chat: readonly { account: ChatAccount; count: number; includeLocal: boolean }[];
+  chat: readonly { account: PodOwner; count: number; includeLocal: boolean }[];
 }
-type ChatAccount = Pick<SuiteAccount, "webId" | "storageUrl">;
-/** Chat keeps one queue per WebID and storage root. */
-const sameChat = (a: ChatAccount, b: ChatAccount) =>
+type PodOwner = Pick<SuiteAccount, "webId" | "storageUrl">;
+/** Chat and the edits queue each keep their own data per WebID and storage root. */
+const samePod = (a: PodOwner, b: PodOwner) =>
   a.webId === b.webId && canonicalStorage(a.storageUrl) === canonicalStorage(b.storageUrl);
 
 /**
@@ -132,9 +135,9 @@ const sameChat = (a: ChatAccount, b: ChatAccount) =>
  * undefined when nothing waits.
  */
 function noticeQueuedNotes(
-  { owners, chat }: Waiting,
+  { owners, pods, chat }: Waiting,
   copies: CopiesResult,
-  onDevice: () => readonly ChatAccount[],
+  onDevice: () => readonly PodOwner[],
   onDismiss: (id: string | number) => void,
 ): string | number | undefined {
   const kept = {
@@ -168,14 +171,17 @@ function noticeQueuedNotes(
         onClick: () => {
           // Someone who signed in again meanwhile has this work open: it is no longer waiting.
           const signedIn = onDevice();
-          const back = ({ webId }: ChatAccount) => signedIn.some((item) => item.webId === webId);
+          const back = ({ webId }: PodOwner) => signedIn.some((item) => item.webId === webId);
           const left = owners.filter((account) => !back(account));
-          const unsent = chat.filter(
-            ({ account }) => !signedIn.some((item) => sameChat(item, account)),
+          const departed = pods.filter(
+            (account) => !signedIn.some((item) => samePod(item, account)),
           );
-          if (left.length + unsent.length < owners.length + chat.length)
+          const unsent = chat.filter(
+            ({ account }) => !signedIn.some((item) => samePod(item, account)),
+          );
+          if (left.length < owners.length || departed.length < pods.length)
             toast(
-              left.length + unsent.length
+              left.length + departed.length
                 ? "Changes of an account that signed in again were kept."
                 : "You signed in again, so nothing was discarded.",
             );
@@ -184,11 +190,20 @@ function noticeQueuedNotes(
             discardQueuedContactChangesFor(webId);
             discardUnsavedKeys(webId);
           }
-          if (left.length && Object.keys(keptCopies(copies)).length)
-            void discardCopies(left)
+          if ((left.length || departed.length) && Object.keys(keptCopies(copies)).length)
+            void discardCopies(
+              left,
+              undefined,
+              (account, perPod) =>
+                !onDevice().some((item) =>
+                  perPod ? samePod(item, account) : item.webId === account.webId,
+                ),
+              departed,
+            )
               .catch(() => false)
               .then((gone) => {
-                if (!gone) toast(copiesLeft);
+                if (!gone)
+                  toast("Some changes couldn't be discarded. They may still be on this device.");
               });
           for (const { account, includeLocal } of unsent)
             void discardUnsentChat(account, undefined, includeLocal && !back(account));
@@ -201,14 +216,18 @@ function noticeQueuedNotes(
   return id;
 }
 
-const copiesLeft =
-  "Some saved copies are still on this device. Close other Solid Suite tabs, then use Settings, Offline, Clear saved copies.";
+const copiesLeft = () =>
+  process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+    ? "Some saved copies are still on this device. Reopen Solid Suite, then choose Clear saved copies in Settings under Offline."
+    : "Some saved copies are still on this device. Close other Solid Suite tabs, then use Settings, Offline, Clear saved copies.";
 /** Copies that sign-out meant to delete and could not. */
 function noticeCopiesLeft({ failed, unlisted }: CopiesResult): void {
-  if (failed) toast(copiesLeft);
+  if (failed) toast(copiesLeft());
   else if (unlisted)
     toast(
-      "This browser can't list saved documents. To remove any copies from this device, clear this site's data in the browser's settings.",
+      process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+        ? "Solid Suite couldn't check which documents are saved on this device. Some copies may still be here."
+        : "This browser can't list saved documents. To remove any copies from this device, clear this site's data in the browser's settings.",
     );
 }
 
@@ -310,7 +329,7 @@ function storedAccounts(): AccountsState | undefined {
 }
 
 /** One account per WebID. */
-const onePerWebId = <T extends ChatAccount>(accounts: readonly T[]): T[] =>
+const onePerWebId = <T extends PodOwner>(accounts: readonly T[]): T[] =>
   accounts.filter(({ webId }, index) => accounts.findIndex((a) => a.webId === webId) === index);
 
 /** The longest an account switch waits for its before-switch handlers. */
@@ -521,14 +540,15 @@ export function AccountsProvider({
   );
   const noticeNotes = useCallback(
     async (
-      departed: readonly ChatAccount[],
-      chatAccounts: readonly ChatAccount[] = [],
+      departed: readonly PodOwner[],
+      podAccounts: readonly PodOwner[] = [],
       settled?: Promise<CopiesResult>,
     ) => {
-      const copies = await (settled ?? settleCopies(departed, { remove: false }));
+      const copies = await (settled ??
+        settleCopies(departed, { remove: false, pods: podAccounts }));
       if (settled) noticeCopiesLeft(copies);
       const queued = await Promise.all(
-        chatAccounts.map(async (account) => ({
+        podAccounts.map(async (account) => ({
           account,
           count: await countUnsentChat(account, undefined, false),
         })),
@@ -544,8 +564,9 @@ export function AccountsProvider({
       });
       const waiting: Waiting = {
         owners: departed.filter(({ webId }) => !listed.some((item) => item.webId === webId)),
+        pods: podAccounts.filter((account) => !listed.some((item) => samePod(item, account))),
         chat: counted.filter(
-          ({ account, count }) => count > 0 && !listed.some((item) => sameChat(item, account)),
+          ({ account, count }) => count > 0 && !listed.some((item) => samePod(item, account)),
         ),
       };
       const id = noticeQueuedNotes(waiting, copies, onDevice, (closed) =>
@@ -561,16 +582,16 @@ export function AccountsProvider({
   const retireNotices = useCallback(() => {
     if (!notesNotices.current.size) return;
     const signedIn = onDevice();
-    for (const [id, { owners, chat }] of [...notesNotices.current]) {
+    for (const [id, { owners, pods }] of [...notesNotices.current]) {
       const back =
         owners.some(({ webId }) => signedIn.some((item) => item.webId === webId)) ||
-        chat.some(({ account }) => signedIn.some((item) => sameChat(item, account)));
+        pods.some((account) => signedIn.some((item) => samePod(item, account)));
       if (!back) continue;
       notesNotices.current.delete(id);
       toast.dismiss(id);
       void noticeNotes(
         owners.filter(({ webId }) => !signedIn.some((item) => item.webId === webId)),
-        chat.map(({ account }) => account),
+        pods.filter((account) => !signedIn.some((item) => samePod(item, account))),
       ).catch(reportNoticeFailure);
     }
   }, [noticeNotes, onDevice]);
@@ -653,7 +674,7 @@ export function AccountsProvider({
         // The tray's reminder items name this account's tasks (review F7).
         clearReminderTray(account.id),
         shared ? undefined : purgeNativePodCache(account.webId),
-        listed.some((item) => sameChat(item, account)) ? undefined : purgeDrivePins(account),
+        listed.some((item) => samePod(item, account)) ? undefined : purgeDrivePins(account),
       ];
     },
     [onDevice],
@@ -667,11 +688,14 @@ export function AccountsProvider({
       let unsaved: UnsavedCopies = { documents: 0, spreadsheets: 0, queued: 0 };
       const work = async () => {
         await Promise.all(accounts.map(({ webId }) => closeOpenCopies(webId)));
-        const back = ({ webId }: ChatAccount) => onDevice().some((item) => item.webId === webId);
+        const back = ({ webId }: PodOwner) => onDevice().some((item) => item.webId === webId);
         const owners = onePerWebId(accounts).filter((account) => !back(account));
+        const returned = (account: PodOwner) => onDevice().some((item) => samePod(item, account));
+        const pods = accounts.filter((account) => !returned(account));
         const result = await settleCopies(owners, {
           remove: true,
-          wanted: () => owners.some(back),
+          pods,
+          wanted: () => owners.some(back) || pods.some(returned),
           counted: (found) => {
             unsaved = found;
           },
@@ -730,7 +754,11 @@ export function AccountsProvider({
   const leftElsewhere = useCallback(
     (gone: readonly SuiteAccount[]) => {
       for (const account of gone) {
-        toast(`${account.name} was signed out in another tab.`);
+        toast(
+          process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+            ? `${account.name} was signed out.`
+            : `${account.name} was signed out in another tab.`,
+        );
         // The other tab counts what is unsaved and offers to discard it, but it cannot see edits
         // in a document that is open here.
         const open = hasOpenCopies(account.webId);
@@ -823,8 +851,8 @@ export function AccountsProvider({
         // Unsent Chat text is kept, and counted in the notice, unless an account on the same
         // WebID and storage still sends it (review M2, L1).
         if (
-          !current.current.accounts.some((item) => sameChat(item, account)) &&
-          !forgottenChat.some((item) => sameChat(item, account))
+          !current.current.accounts.some((item) => samePod(item, account)) &&
+          !forgottenChat.some((item) => samePod(item, account))
         )
           forgottenChat.push(account);
         void Promise.allSettled(cleanDevice(account)).then((results) => {
@@ -1334,7 +1362,7 @@ export function AccountsProvider({
     // The notice waits on IndexedDB; sign-out never waits on the notice.
     void noticeNotes(
       listed.some((item) => item.webId === account.webId) ? [] : [account],
-      listed.some((item) => sameChat(item, account)) ? [] : [account],
+      listed.some((item) => samePod(item, account)) ? [] : [account],
       documents,
     ).catch(reportNoticeFailure);
     try {
@@ -1426,7 +1454,7 @@ export function AccountsProvider({
     void noticeNotes(
       onePerWebId(accounts),
       accounts.filter(
-        (account, index) => accounts.findIndex((item) => sameChat(item, account)) === index,
+        (account, index) => accounts.findIndex((item) => samePod(item, account)) === index,
       ),
       documents,
     ).catch(reportNoticeFailure);

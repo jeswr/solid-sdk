@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -64,6 +65,7 @@ import {
 import { useNow } from "../state/clock";
 import { useListFocusNow } from "../state/list-focus";
 import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
+import { useTaskSync } from "../state/offline-session";
 import { useTasksShortcuts } from "../state/shortcuts";
 import { useTaskData } from "../state/task-data";
 import { useTasksNow } from "../state/tasks-context";
@@ -174,6 +176,7 @@ export function TaskRow({
     labels.map((label) => labelColour(label.name, projects)),
   );
   const { issue, readOnly } = useIssueAccess(task);
+  const sync = useTaskSync(task.url);
   const pending = readOnly || !stored?.etag;
   const clock = useNow();
   const overdue = isOverdue(task, clock) && task.state === "open";
@@ -218,7 +221,8 @@ export function TaskRow({
   const attachments = attachmentCount(stored);
   const note = firstLine(task.description);
   const hasMeta = Boolean(
-    task.due ||
+    sync ||
+      task.due ||
       task.allDay ||
       task.recurring ||
       task.hasReminders ||
@@ -502,6 +506,7 @@ export function TaskRow({
         {note && <p className="tsk-row-note">{note}</p>}
         {hasMeta && (
           <div className="tsk-meta">
+            {sync && <span role="status">{sync}</span>}
             {(task.due || task.allDay) && (
               <button
                 type="button"

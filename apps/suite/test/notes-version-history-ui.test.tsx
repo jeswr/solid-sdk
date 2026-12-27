@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
@@ -248,6 +249,66 @@ it("keeps a restore conflict in the normal draft flow, leaves the server intact,
     expect((screen.getByLabelText("Note title") as HTMLInputElement).value).toBe("Other editor"),
   );
   expect(getPendingDrafts(webId).get(stored.url)).toBeUndefined();
+});
+
+it.each([
+  "Keep mine",
+  "Load latest",
+])("asks again when the note changed after comparison before %s", async (choice) => {
+  const registry = getPendingDrafts(webId);
+  registry.restore({
+    note: stored,
+    draft: { title: "Typed here", body: stored.body, labels: stored.labels },
+    status: "conflict",
+  });
+  const other = await store.save(stored, { title: "Another device" }, stored.etag);
+  render(<NoteDialog note={stored} />);
+  await screen.findByText("Another device");
+  const after = await store.save(other, { title: "One more change" }, other.etag);
+  save.mockClear();
+  fireEvent.click(button(choice));
+  await screen.findByText("One more change");
+  expect(screen.getByRole("alert").textContent).toContain("This note changed again");
+  expect(registry.get(stored.url)?.draft.title).toBe("Typed here");
+  expect(save).not.toHaveBeenCalled();
+  expect((await store.read(stored.url))?.title).toBe("One more change");
+  fireEvent.click(button(choice));
+  await waitFor(() => expect(registry.get(stored.url)).toBeUndefined());
+  if (choice === "Keep mine") {
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ url: stored.url }),
+      expect.objectContaining({ title: "Typed here" }),
+      after.etag,
+    );
+    expect((await store.read(stored.url))?.title).toBe("Typed here");
+  } else {
+    expect(save).not.toHaveBeenCalled();
+    expect((screen.getByLabelText("Note title") as HTMLInputElement).value).toBe("One more change");
+  }
+});
+
+it("keeps a conflict for later when the pod cannot supply the other version", async () => {
+  const registry = getPendingDrafts(webId);
+  registry.restore({
+    note: stored,
+    draft: { title: "Written here", body: stored.body, labels: stored.labels },
+    status: "conflict",
+  });
+  const read = vi.spyOn(store, "read").mockRejectedValueOnce(new Error("Unavailable"));
+  render(<NoteDialog note={stored} />);
+  await screen.findByText("Check again");
+  expect((button("Load latest") as HTMLButtonElement).disabled).toBe(true);
+  expect((button("Keep mine") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Check again"));
+  await screen.findByText("Current title");
+  read.mockRejectedValueOnce(new Error("Unavailable"));
+  fireEvent.click(button("Keep mine"));
+  await waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(4));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(button("Review later"));
+  expect(mock.context.closeNote).toHaveBeenCalledOnce();
+  expect(registry.get(stored.url)?.draft.title).toBe("Written here");
+  expect(registry.kept(stored.url)).toBe(true);
 });
 
 it("aborts before restore when flushing the pending draft conflicts", async () => {
