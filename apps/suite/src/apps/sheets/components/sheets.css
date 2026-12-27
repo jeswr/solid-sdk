@@ -474,9 +474,10 @@
   .sht-title {
     flex: 1;
   }
-  /* "Untitled spreadsheet" just fits. */
+  /* With no gap, the desktop inset would overlap the Back link. */
   .sht-title .suite-editable {
-    padding-inline-end: 0;
+    margin-inline-start: 0;
+    padding-inline: 0;
   }
   .sht-back {
     width: 24px;
