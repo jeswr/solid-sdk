@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { describe, expect, it, vi } from "vitest";
 import { ContactPhotoError, isStoredPhoto } from "../src/apps/contacts/lib/model/photo";
 import {
@@ -107,6 +108,20 @@ describe("a contact's own photo", () => {
     await controller.update(id, { photo: LINK });
     await vi.waitFor(() => expect(photos.size).toBe(0));
     await controller.update(id, { photo: undefined });
+  });
+  it("releases the first photo only after a retried add saves its replacement", async () => {
+    const { controller, photos, data, pod } = await harness();
+    const url = `${ROOT}contacts/people/robin.ttl`;
+    pod.fail = (target, method) =>
+      target === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+    await expect(controller.create({ name: "Robin", photo: OLD }, url)).rejects.toThrow();
+    expect(photos.has(OLD)).toBe(true);
+    pod.fail = undefined;
+    const next = await controller.savePhoto(jpeg());
+    await controller.create({ name: "Robin", photo: next }, url);
+    expect(data().people.find((person) => person.url === url)?.data.photo).toBe(next);
+    expect((await controller.model.loadContact(url)).data.photo).toBe(next);
+    await vi.waitFor(() => expect([...photos.keys()]).toEqual([next]));
   });
   it("stays while another contact, or one in Trash, still uses it", async () => {
     const { controller, photos, data } = await harness();

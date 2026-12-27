@@ -10,4 +10,8 @@ export interface ScannedDraft {
   picture?: Blob;
   unreadablePhoto?: boolean;
 }
-export const { give: handScanned, read: scanned, clear: clearScanned } = draftHandoff<ScannedDraft>();
+export const {
+  give: handScanned,
+  read: scanned,
+  clear: clearScanned,
+} = draftHandoff<ScannedDraft>();

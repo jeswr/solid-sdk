@@ -82,10 +82,18 @@ export function mailSearchHref(emails: readonly string[]): string {
   return `/mail/search?q=${encodeURIComponent(query)}`;
 }
 
+/** Only successful reads live for the session sample's five minutes, including empty folders. */
+interface MailReads {
+  accounts?: string[];
+  folders: Map<string, readonly SampledMessage[]>;
+}
+
 export async function sampleMail(
   client: Pick<MailClient, "accounts" | "folderSample">,
+  reads: MailReads = { folders: new Map() },
 ): Promise<MailSample> {
-  const all = await client.accounts();
+  reads.accounts ??= await client.accounts();
+  const all = reads.accounts;
   const accounts = all.slice(0, MAX_ACCOUNTS);
   let partial = all.length > accounts.length;
   let mailProblem: MailSample["mailProblem"];
@@ -94,7 +102,12 @@ export async function sampleMail(
     for (const [folder, cap] of RECENT_FOLDERS) {
       const share = Math.floor(cap / accounts.length);
       try {
-        const read = await client.folderSample(account, [folder], share);
+        const key = JSON.stringify([account, folder]);
+        let read = reads.folders.get(key);
+        if (!read) {
+          read = await client.folderSample(account, [folder], share);
+          reads.folders.set(key, read);
+        }
         partial ||= read.length >= share;
         for (const message of read) messages.set(message.value, message);
       } catch (error) {
@@ -182,7 +195,7 @@ export async function recentChat(
   return chat;
 }
 
-interface Sources {
+interface Sources extends MailReads {
   at: number;
   mail?: Promise<MailSample>;
   chat?: { client: ChatClient; rooms: Promise<Room[]> };
@@ -192,7 +205,7 @@ const sessions = new WeakMap<PodSession, Sources>();
 function sources(session: PodSession): Sources {
   const known = sessions.get(session);
   if (known && Date.now() - known.at < RECENT_TTL) return known;
-  const fresh = { at: Date.now() };
+  const fresh: Sources = { at: Date.now(), folders: new Map() };
   sessions.set(session, fresh);
   return fresh;
 }
@@ -214,18 +227,20 @@ export async function recentActivity(
   const { fetch, storageUrl, webId, mode } = session;
   const mail = async (): Promise<MailSample> => {
     if (!hasApp("mail") || !person.emails.some(address)) return { messages: [], partial: false };
-    if (!cache.mail) {
-      cache.mail = sampleMail(new MailClient(fetch, storageUrl, webId, mode)).then((sample) => {
+    // Concurrent cards share the same attempt. A later card retries only missing reads.
+    cache.mail ??= sampleMail(new MailClient(fetch, storageUrl, webId, mode), cache)
+      .catch(
+        (error): MailSample => ({
+          messages: [],
+          partial: true,
+          mailProblem: classifyError(error) === "forbidden" ? "forbidden" : "unavailable",
+        }),
+      )
+      .then((sample) => {
         if (sample.mailProblem) delete cache.mail;
         return sample;
       });
-    }
-    return cache.mail.catch((error) => {
-      delete cache.mail;
-      if (classifyError(error) === "forbidden")
-        return { messages: [], partial: true, mailProblem: "forbidden" };
-      return { messages: [], partial: false };
-    });
+    return cache.mail;
   };
   const chat = async () => {
     if (!person.webId || !hasApp("chat")) return undefined;

@@ -75,14 +75,26 @@ test("a contact keeps what each number is for, a job title, a website and a birt
   // They are found by them, and leave with them.
   await page.goto("/contacts");
   await searchContacts(page, "nurse");
-  await expect(contactRow(page, "Petra Lane")).toContainText("Job title: Nurse");
+  const match = contactRow(page, "Petra Lane").locator(".con-match");
+  await expect(match).toBeVisible();
+  await expect(match).toHaveText("Job title: Nurse");
+  await expect(match.locator("mark")).toHaveText("Nurse");
   const work = contactRow(page, "Petra Lane").locator(".con-work");
+  const size = page.viewportSize();
+  const narrow =
+    (await page.locator(".suite-table-viewport").evaluate((el) => el.clientWidth)) < 810;
+  if (narrow) {
+    await expect(work).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: size?.height ?? 844 });
+  }
+  await expect(work).toBeVisible();
   await expect(work).toHaveText("Nurse, Harbour Clinic");
   await expect(work).toHaveAttribute("title", "Nurse, Harbour Clinic");
   await expect(work.locator("mark")).toHaveText("Nurse");
-  if ((await page.locator(".con-table").evaluate((el) => el.clientWidth)) >= 810)
-    await expect(work).toBeVisible();
-  else await expect(work).toBeHidden();
+  if (narrow && size) {
+    await page.setViewportSize(size);
+    await expect(work).toHaveCount(0);
+  }
   await contactRow(page, "Petra Lane").press("Enter");
   const download = page.waitForEvent("download");
   await cardAction(page, "Export (.vcf)");

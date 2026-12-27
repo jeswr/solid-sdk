@@ -126,17 +126,25 @@ describe("recent mail with one person", () => {
       });
       folders.mockRejectedValueOnce({ status: 503 });
       expect(await recentActivity(session, person)).toMatchObject({
-        emails: [],
+        emails: [{ subject: "Lunch" }],
         mailProblem: "unavailable",
         partial: true,
       });
       expect(await recentActivity(session, person)).toEqual({
-        emails: [],
+        emails: recentEmails(sample(incoming), person.emails),
         searchHref: mailSearchHref(person.emails),
         partial: false,
       });
       await recentActivity(session, person);
-      expect(accounts).toHaveBeenCalledTimes(3);
+      expect(accounts).toHaveBeenCalledOnce();
+      expect(folders.mock.calls.map(([, keys]) => keys[0])).toEqual([
+        "inbox",
+        "sent",
+        "archive",
+        "sent",
+        "archive",
+        "sent",
+      ]);
     } finally {
       folders.mockRestore();
       accounts.mockRestore();
@@ -266,6 +274,62 @@ describe("the direct chat with one person", () => {
 });
 
 describe("one person across the pod's apps", () => {
+  it("retries just Archive across cards, then refreshes every folder after five minutes", async () => {
+    const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
+    let down = true;
+    const fetch = vi.fn<typeof pod.fetch>(async (input, init) => {
+      if (down && decodeURIComponent(String(input)).endsWith("/folders/system:archive.ttl"))
+        return new Response(null, { status: 503 });
+      return pod.fetch(input, init);
+    });
+    const session = {
+      mode: "demo",
+      webId: DEMO_WEBID,
+      displayName: "Alice",
+      storageUrl: DEMO_ROOT,
+      fetch,
+      subscribe: pod.subscribe,
+      reset: async () => {},
+    } as const;
+    const carol = { emails: ["carol.wilder@example.org"] };
+    const bram = { emails: ["bram@example.org"] };
+    const first = await recentActivity(session, carol);
+    expect(first.mailProblem).toBe("unavailable");
+    expect(first.emails.length).toBeGreaterThan(0);
+    const count = fetch.mock.calls.length;
+    const [second, same] = await Promise.all([
+      recentActivity(session, bram),
+      recentActivity(session, carol),
+    ]);
+    expect(second.mailProblem).toBe("unavailable");
+    expect(second.emails.length).toBeGreaterThan(0);
+    expect(same).toEqual(first);
+    expect(fetch.mock.calls.slice(count).map(([url]) => decodeURIComponent(String(url)))).toEqual([
+      expect.stringMatching(/\/folders\/system:archive\.ttl$/),
+    ]);
+    down = false;
+    expect((await recentActivity(session, bram)).partial).toBe(false);
+    const recovered = fetch.mock.calls.length;
+    expect(recovered).toBeGreaterThan(count + 1);
+    await recentActivity(session, carol);
+    expect(fetch.mock.calls).toHaveLength(recovered);
+    const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + RECENT_TTL);
+    try {
+      await recentActivity(session, carol);
+      expect(
+        fetch.mock.calls.slice(recovered).map(([url]) => decodeURIComponent(String(url))),
+      ).toEqual(
+        expect.arrayContaining(
+          ["inbox", "sent", "archive"].map((key) =>
+            expect.stringContaining(`/folders/system:${key}.ttl`),
+          ),
+        ),
+      );
+    } finally {
+      time.mockRestore();
+    }
+  });
+
   it("finds the demo story's mail and chat, and reads the pod once for everyone", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, snapshot: await buildDemoStory(Date.now()) });
     const fetch = vi.fn(pod.fetch);
@@ -351,7 +415,7 @@ describe("one person across the pod's apps", () => {
     }
   });
 
-  it("stays quiet when Mail and Chat fail, and tries again next time", async () => {
+  it("flags a failed Mail check, omits failed Chat and tries both again next time", async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 500 }));
     const session = {
       mode: "solid",
@@ -363,10 +427,16 @@ describe("one person across the pod's apps", () => {
       subscribe: () => () => {},
     } as const;
     const person = { emails: ["bram@example.org"], webId: "https://bram.example/#me" };
-    const none = { emails: [], partial: false, searchHref: expect.any(String) };
-    expect(await recentActivity(session, person)).toEqual(none);
+    const unavailable = {
+      emails: [],
+      partial: true,
+      mailProblem: "unavailable",
+      searchHref: mailSearchHref(person.emails),
+    };
+    expect(await recentActivity(session, person)).toEqual(unavailable);
     const reads = fetch.mock.calls.length;
-    expect(await recentActivity(session, person)).toEqual(none);
+    expect(reads).toBeGreaterThan(0);
+    expect(await recentActivity(session, person)).toEqual(unavailable);
     expect(fetch.mock.calls.length).toBe(reads * 2);
   });
 });

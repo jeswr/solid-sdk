@@ -97,6 +97,7 @@ import {
   readStars,
   starsKey,
 } from "../src/apps/contacts/state/data";
+import { ContactsOutbox, contactsOutboxKey } from "../src/apps/contacts/state/outbox";
 import { readUsage, usageKey } from "../src/apps/contacts/state/usage";
 import { MailClient } from "../src/apps/mail/lib/client";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -379,6 +380,31 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await view.unmount();
   });
 
+  it("shows a recovered contact's waiting changes for review and saves only the chosen details", async () => {
+    const queue = new ContactsOutbox(localStorage, contactsOutboxKey(DEMO_WEBID, DEMO_ROOT));
+    const url = `${DEMO_ROOT}contacts/people/00000000-0000-4000-8000-000000000001.ttl`;
+    const submitted = { name: "Ada Fern" };
+    queue.queueCreate(url, { ...submitted, jobTitle: "Writer", note: "On Thursdays" }, submitted);
+    const view = await setup();
+    const bar = view.host.querySelector('[aria-label="Changes on this device"]');
+    expect(bar?.textContent).toContain("1 change waits on this device for review.");
+    expect(bar?.textContent).not.toContain("Try again");
+    await click(button(view.host, "Review changes"));
+    const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("Yours: Writer");
+    expect(dialog.textContent).toContain("Changed elsewhere: Astronomer");
+    expect(dialog.textContent).toContain("Yours: On Thursdays");
+    await click(button(dialog, "Save mine"));
+    await settle(() => expect(view.host.querySelector(".con-queued")).toBeNull());
+    expect(queue.list()).toEqual([]);
+    const model = new ContactsModel(view.fetch, DEMO_ROOT);
+    expect((await model.loadContact(url)).data).toMatchObject({
+      name: "Ada Fern",
+      jobTitle: "Writer",
+      note: "On Thursdays",
+      organization: "Fictional Observatory",
+    });
+  });
   it("adds a contact offline, shows it waiting on this device, and saves it on reconnect", async () => {
     // AUTHORED-BY Claude Opus 5.5
     env.width = 1280;
@@ -1131,7 +1157,11 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       return response;
     });
     await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
-    await settle(() => expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(true));
+    await settle(() =>
+      expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(
+        true,
+      ),
+    );
     expect(deleted).not.toBe("");
     expect((await fetch(deleted)).status).toBe(404);
     expect(view.host.querySelector(".con-migration")).toBeNull();
@@ -1152,10 +1182,26 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       return fetch(input, init);
     });
     await click(button(view.host.querySelector(".con-migration") as Element, "Move them here"));
-    await settle(() => expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(true));
-    expect(toast).toHaveBeenCalledWith("1 moved. We couldn't confirm 1 move. Check your address book before trying again.");
+    await settle(() =>
+      expect(vi.mocked(toast).mock.calls.some(([text]) => String(text).includes("moved"))).toBe(
+        true,
+      ),
+    );
+    expect(toast).toHaveBeenCalledWith(
+      "1 moved. We couldn't confirm 1 move. Check your address book before trying again.",
+    );
     expect(vi.mocked(toast).mock.calls.flat().join(" ")).not.toContain("originals are safe");
     expect((await fetch(blocked)).status).toBe(200);
+    // A fresh load can finish the pending move without making another copy.
+    view.fetch.mockImplementation(fetch);
+    await click(
+      button(view.host.querySelector('[aria-label="Unfinished changes"]') as Element, "Try again"),
+    );
+    await settle(() => {
+      expect(view.host.querySelector(".con-migration")).toBeNull();
+      expect(view.host.querySelector(".con-list-heading")?.textContent).toContain("42 contacts");
+    });
+    expect((await fetch(blocked)).status).toBe(404);
     await view.unmount();
   });
   it("migrates the PM banner candidates sequentially and never fetches external WebIDs", async () => {
@@ -1552,16 +1598,56 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   it("selects by tapping on a phone, only after Select", async () => {
     env.width = 375;
     const view = await setup();
+    const checkGrid = (selecting: boolean) => {
+      const row = findRow(view.host, "Ada Fern");
+      const count = selecting ? 3 : 2;
+      expect(row.closest('[role="grid"]')?.getAttribute("aria-colcount")).toBe(String(count));
+      expect(row.querySelectorAll("td")).toHaveLength(count);
+      expect(row.querySelectorAll('[aria-label="Select Ada Fern"]')).toHaveLength(
+        selecting ? 1 : 0,
+      );
+      expect(row.querySelector("td:nth-last-child(2) .con-name")?.textContent).toBe("Ada Fern");
+      expect(row.querySelector("td:last-child .con-star")).not.toBeNull();
+    };
+    checkGrid(false);
     await click(button(view.host.querySelector(".con-list") as Element, "Select"));
+    checkGrid(true);
     const cell = () => findRow(view.host, "Ada Fern").querySelector(".con-name") as Element;
     await click(cell());
     expect(env.href).toBe("/contacts");
     expect(view.host.querySelector(".con-selection")?.textContent).toContain("1 selected");
     await click(view.host.querySelector('[aria-label="Clear selection"]') as Element);
     expect(view.host.querySelector(".con-selection")).toBeNull();
+    checkGrid(false);
     await click(cell());
     await settle(() => expect(env.href).toContain("/contacts/c/"));
     await view.unmount();
+  });
+  it.each([
+    [569, []],
+    [570, ["Email", "Labels"]],
+    [659, ["Email", "Labels"]],
+    [660, ["Email", "Phone", "Labels"]],
+    [809, ["Email", "Phone", "Labels"]],
+    [810, ["Email", "Phone", "Job title and organisation", "Labels"]],
+  ] as const)("counts only the columns that fit a %ipx list on desktop", async (width, details) => {
+    const size = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    const view = await setup();
+    try {
+      const row = findRow(view.host, "Ada Fern");
+      const table = row.closest('[role="grid"]') as HTMLElement;
+      const expected = ["Name", ...details, "Star"];
+      expect(table.getAttribute("aria-colcount")).toBe(String(expected.length + 1));
+      expect([...table.querySelectorAll("th")].slice(1).map((cell) => cell.textContent)).toEqual(
+        expected,
+      );
+      expect(row.querySelectorAll("td")).toHaveLength(expected.length + 1);
+      expect(row.querySelector('td:first-child [aria-label="Select Ada Fern"]')).not.toBeNull();
+      expect(row.querySelector("td:last-child .con-star")).not.toBeNull();
+    } finally {
+      size.mockRestore();
+      await view.unmount();
+    }
   });
   it("jumps to a letter's first contact", async () => {
     const view = await setup();
@@ -1579,17 +1665,20 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       restoreFrames();
     }
   });
-  it("offers a search even when only part of Mail could be checked and no match was found", async () => {
+  it.each([
+    [403, "You don't have access to some mail."],
+    [503, "We couldn't check all your mail."],
+  ] as const)("offers a search even when Mail returns %i and no match was found", async (status, warning) => {
     const view = await setup();
-    const accounts = vi.spyOn(MailClient.prototype, "accounts").mockRejectedValue({ status: 403 });
+    const accounts = vi.spyOn(MailClient.prototype, "accounts").mockRejectedValue({ status });
     try {
       await key(findRow(view.host, "Ada Fern"), "Enter");
       await settle(() => {
         const recent = view.host.querySelector(".con-recent");
-        expect(recent?.textContent).toContain("You don't have access");
+        expect(recent?.querySelector('[role="status"]')?.textContent).toBe(warning);
         expect(recent?.querySelector("ul")?.hidden).toBe(true);
         const search = recent?.querySelector("a");
-        expect(search?.textContent).toBe("Search all mail with Ada Fern");
+        expect(search?.textContent).toBe("Search Mail for Ada Fern");
         expect(search?.dataset.prefetch).toBe("off");
         const href = new URL(search?.href as string);
         expect(href.pathname).toBe("/mail/search");
@@ -1638,6 +1727,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     );
     const links = [...view.host.querySelectorAll<HTMLAnchorElement>(".con-recent a")];
     expect(links[0]?.getAttribute("href")).toMatch(/^\/mail\/t\//);
+    expect(links.at(-1)?.textContent).toBe("Search Mail for Ada Fern");
     expect(links.at(-1)?.getAttribute("href")).toMatch(/^\/mail\/search\?q=/);
     await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
     await open("Amir Vale");

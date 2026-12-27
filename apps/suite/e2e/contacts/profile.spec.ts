@@ -62,11 +62,13 @@ test("Add these keeps the preview and a cleared field across a resize", async ({
   let reads = 0;
   await page.route("https://robin.example/**", async (route) => {
     reads++;
-    await route.fulfill(await profileOf(account, (person) => {
-      person.name = "Robin Vale";
-      person.organization = reads === 1 ? "Vale Pottery" : "Unseen change";
-      person.jobTitle = "Potter";
-    }));
+    await route.fulfill(
+      await profileOf(account, (person) => {
+        person.name = "Robin Vale";
+        person.organization = reads === 1 ? "Vale Pottery" : "Unseen change";
+        person.jobTitle = "Potter";
+      }),
+    );
   });
   await page.goto("/contacts/new");
   await box(page, "Full name").fill("Robin Vale");
@@ -77,7 +79,9 @@ test("Add these keeps the preview and a cleared field across a resize", async ({
   const preview = card(page).getByRole("region", { name: "Public profile of Robin Vale" });
   await expect(preview).toContainText("Vale Pottery");
   await expect(preview).toBeFocused();
-  await expect(card(page).getByRole("status").filter({ hasText: "Profile details loaded for Robin Vale." })).toHaveCount(1);
+  await expect(
+    card(page).getByRole("status").filter({ hasText: "Profile details loaded for Robin Vale." }),
+  ).toHaveCount(1);
   await preview.getByRole("link", { name: "Add these to the contact" }).click();
   const company = box(page, "Organisation");
   await expect(company).toHaveValue("Vale Pottery");
@@ -231,9 +235,11 @@ test("choose which of two contacts with the same name and account gets the profi
     "bob.meadow@example.org",
   );
   const other = choices.getByRole("link", { name: /bob\.work@example\.org/ });
-  const href = new URL(await other.getAttribute("href") as string, page.url());
+  const href = new URL((await other.getAttribute("href")) as string, page.url());
   expect(href.pathname).toBe(`${work}/edit`);
-  expect(href.search).toMatch(/^\?fill=profile&preview=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+  expect(href.search).toMatch(
+    /^\?fill=profile&preview=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/,
+  );
   await accessible(page);
   await other.click();
   await expect(box(page, "Email 1")).toHaveValue("bob.work@example.org");

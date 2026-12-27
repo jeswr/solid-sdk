@@ -74,7 +74,11 @@ export function shareOptions(data: ContactData): ShareOption[] {
 }
 
 const comparable = (value: string) =>
-  value.trim().toLowerCase().replace(/^(?:mailto:|https?:\/\/)/, "").replace(/\/$/, "");
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:mailto:|https?:\/\/)/, "")
+    .replace(/\/$/, "");
 
 /** An import without a name may use the company, email or phone in its place. */
 function repeatsName(data: ContactData, option: ShareOption, region?: PhoneRegion) {
@@ -82,7 +86,8 @@ function repeatsName(data: ContactData, option: ShareOption, region?: PhoneRegio
   const same = (value?: string) => value !== undefined && comparable(value) === name;
   switch (option.field) {
     case "phones": {
-      const number = (value: string) => phoneToStore(shownPhone(value), { region }) ?? comparable(value);
+      const number = (value: string) =>
+        phoneToStore(shownPhone(value), { region }) ?? comparable(value);
       return number(data.name) === number(option.value);
     }
     case "organization":
@@ -97,7 +102,11 @@ function repeatsName(data: ContactData, option: ShareOption, region?: PhoneRegio
 }
 
 /** A blank name means the sender must supply another before sharing this selection. */
-export function sharedContact(data: ContactData, chosen: ReadonlySet<string>, region?: PhoneRegion): ContactData {
+export function sharedContact(
+  data: ContactData,
+  chosen: ReadonlySet<string>,
+  region?: PhoneRegion,
+): ContactData {
   const hiddenName = shareOptions(data).some(
     (option) => !chosen.has(option.key) && repeatsName(data, option, region),
   );

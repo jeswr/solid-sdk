@@ -172,12 +172,16 @@ test("My QR code waits for a choice between two cards for the same account", asy
   expect(text).not.toContain("home@example.org");
 });
 
-test("unticking an email used as the name pauses sharing until the name changes", async ({ page }) => {
+test("unticking an email used as the name pauses sharing until the name changes", async ({
+  page,
+}) => {
   const email = "private@example.org";
   await page.goto(`/contacts/new?name=${email}&email=${email}`);
   await page.getByRole("button", { name: "Save contact", exact: true }).click();
-  await page.getByRole("region", { name: "Contact details", exact: true })
-    .getByRole("button", { name: `More for ${email}`, exact: true }).click();
+  await page
+    .getByRole("region", { name: "Contact details", exact: true })
+    .getByRole("button", { name: `More for ${email}`, exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: `Share ${email}`, exact: true });
   const code = dialog.getByRole("img", { name: /^QR code/ });

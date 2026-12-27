@@ -846,7 +846,10 @@ describe("labels named while a contact is being made", () => {
     expect(mutations.createLabel.mock.calls).toEqual([["Work"]]);
   });
 
-  it.each(["Choir", "family"])("saves %s straight from New label with the phone keyboard open", async (label) => {
+  it.each([
+    "Choir",
+    "family",
+  ])("saves %s straight from New label with the phone keyboard open", async (label) => {
     env.groups = [{ url: Family, data: { name: "Family", members: [] } }];
     env.contact = person("mira", { name: "Mira" });
     const view = await editor(390, "mira");
@@ -856,7 +859,9 @@ describe("labels named while a contact is being made", () => {
     document.documentElement.setAttribute("data-phone-keyboard", "");
     try {
       const save = view.button("Save contact");
-      expect(save.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+      expect(
+        save.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })),
+      ).toBe(false);
       expect(document.activeElement).toBe(input);
       await click(save);
       await settled();
@@ -878,7 +883,9 @@ describe("labels named while a contact is being made", () => {
     await fill(box(view.form), "Choir");
     await click(view.button("Cancel"));
     expect(replace).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard changes?");
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+      "Discard changes?",
+    );
     await click(dialogButton("Keep editing"));
     expect(view.form.textContent + box(view.form).value).toContain("Choir");
   });

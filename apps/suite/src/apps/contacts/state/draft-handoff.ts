@@ -6,12 +6,15 @@ const LIFETIME = 60_000;
 
 /** Only the random ID goes in the URL. Each session has at most one pending transfer of this kind. */
 export function draftHandoff<T>() {
-  const waiting = new WeakMap<PodSession, {
-    id: string;
-    data: T;
-    expires: number;
-    timer: ReturnType<typeof setTimeout>;
-  }>();
+  const waiting = new WeakMap<
+    PodSession,
+    {
+      id: string;
+      data: T;
+      expires: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   function clear(session: PodSession, id?: string) {
     const entry = waiting.get(session);
     if (!entry || (id !== undefined && entry.id !== id)) return;

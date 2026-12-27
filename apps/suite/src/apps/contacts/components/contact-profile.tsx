@@ -175,9 +175,7 @@ function ProfileTargets({
             return (
               <li key={url}>
                 {more ? (
-                  <Link {...edit(url)}>
-                    {label}
-                  </Link>
+                  <Link {...edit(url)}>{label}</Link>
                 ) : (
                   <div>
                     {label}
@@ -239,7 +237,8 @@ export function ContactProfile({
       .then((result) => {
         if (!live) return;
         // The successful lookup removes its button. Leave focus alone if the person moved on.
-        followFocus.current = result.status === "found" && document.activeElement === lookupButton.current;
+        followFocus.current =
+          result.status === "found" && document.activeElement === lookupButton.current;
         setLookup(result);
       });
     return () => {
@@ -269,7 +268,12 @@ export function ContactProfile({
         </span>
       </a>
       {pod && lookup.status === "found" && (
-        <section ref={resultCard} tabIndex={-1} className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
+        <section
+          ref={resultCard}
+          tabIndex={-1}
+          className="con-profile-card"
+          aria-label={`Public profile of ${contactName}`}
+        >
           <TypedView data={lookup.profile} />
           <ProfileTargets
             pod={pod}
@@ -297,8 +301,12 @@ export function ContactProfile({
         )}
         <span role="status">
           {lookup.status === "forbidden" && DENIED}
-          {offer && lookup.status === "missing" && `No public details found at ${shortWebId(webId)}.`}
-          {offer && lookup.status === "idle" && `Asks ${shortWebId(webId)} for their role, email and phone.`}
+          {offer &&
+            lookup.status === "missing" &&
+            `No public details found at ${shortWebId(webId)}.`}
+          {offer &&
+            lookup.status === "idle" &&
+            `Asks ${shortWebId(webId)} for their role, email and phone.`}
           {requested > 0 && lookup.status === "loading" && "Loading profile details…"}
           {requested > 0 && found && `Profile details loaded for ${contactName}.`}
         </span>
@@ -331,7 +339,12 @@ export function useProfileFill({
   const pod = session.status === "ready" ? session.session : undefined;
   // Editing an account and putting it back still cancels the first request.
   const target = useMemo(() => ({ pod, account }), [pod, account]);
-  const [said, setSaid] = useState<{ target: typeof target; text: string; busy: boolean; link?: string | undefined }>();
+  const [said, setSaid] = useState<{
+    target: typeof target;
+    text: string;
+    busy: boolean;
+    link?: string | undefined;
+  }>();
   const latest = useRef({ target, onFound, onPicture });
   latest.current = { target, onFound, onPicture };
   // The latest press. An answer to an earlier one, or after the form was left, counts for nothing.
@@ -358,7 +371,12 @@ export function useProfileFill({
       });
       if (!wanted()) return;
       if (!picture) say(`${problem} Kept a link to their photo.`, false, getPhoto);
-      else say(latest.current.onPicture(picture, getPhoto) ? "Added their photo. Check it, then save." : "");
+      else
+        say(
+          latest.current.onPicture(picture, getPhoto)
+            ? "Added their photo. Check it, then save."
+            : "",
+        );
       return;
     }
     let details: ContactData;
@@ -456,7 +474,13 @@ export function useProfileFill({
       )}
       <p role="status">{shown?.text}</p>
       {link && (
-        <Button type="button" variant="outline" size="sm" aria-disabled={shown?.busy} onClick={() => void fill({ link })}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-disabled={shown?.busy}
+          onClick={() => void fill({ link })}
+        >
           Get photo from {shortWebId(link)}
         </Button>
       )}

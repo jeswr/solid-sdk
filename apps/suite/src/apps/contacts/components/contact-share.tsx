@@ -3,9 +3,16 @@
 "use client";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import { classifyError } from "@jeswr/suite-sdk/errors";
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from "@jeswr/suite-ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  Input,
+} from "@jeswr/suite-ui";
 import { Download, Share2 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { qrPath } from "@/apps/forms/lib/qr";
 import { readProfile } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -81,6 +88,7 @@ function Code({ contact, label }: { contact: ContactData; label: string }) {
 function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
   const options = useMemo(() => shareOptions(data), [data]);
   const [region] = useState(ownRegion);
+  const nameId = useId();
   const [replacement, setReplacement] = useState("");
   /** What the person ticked or unticked. The rest is as usual. */
   const [changed, setChanged] = useState<Readonly<Record<string, boolean>>>({});
@@ -98,17 +106,27 @@ function ShareBody({ data, own }: { data: ContactData; own?: boolean }) {
     <>
       <div className="con-share-body">
         {contact.name && (
-          <Code contact={contact} label={own ? "QR code with your details" : `QR code with the details of ${contact.name}`} />
+          <Code
+            contact={contact}
+            label={
+              own ? "QR code with your details" : `QR code with the details of ${contact.name}`
+            }
+          />
         )}
         <fieldset className="con-share-choices">
           <legend>What to share</legend>
           {!contact.name || replacement ? (
             <div className="con-share-name">
-              <label>
+              <label htmlFor={nameId}>
                 Name to share
-                <Input value={replacement} onChange={(event) => setReplacement(event.target.value)} />
+                <Input
+                  id={nameId}
+                  aria-describedby={`${nameId}-help`}
+                  value={replacement}
+                  onChange={(event) => setReplacement(event.target.value)}
+                />
               </label>
-              <div role="status">
+              <div role="status" id={`${nameId}-help`}>
                 {!contact.name && "Enter a name without the details you left out."}
               </div>
             </div>
@@ -286,12 +304,12 @@ export function ShareMine({
         choices && !card
           ? "Which card do you want to share?"
           : card?.source === "contact"
-          ? "Your details, from your own card in Contacts."
-          : !data
-            ? "Your details, for someone to add to their contacts."
-            : more
-              ? "Your details, from your Solid profile."
-              : "Your name and Solid account. To share a phone number or email too, add yourself as a contact with your Solid account."
+            ? "Your details, from your own card in Contacts."
+            : !data
+              ? "Your details, for someone to add to their contacts."
+              : more
+                ? "Your details, from your Solid profile."
+                : "Your name and Solid account. To share a phone number or email too, add yourself as a contact with your Solid account."
       }
       onClose={onClose}
     >
@@ -315,8 +333,12 @@ export function ShareMine({
                   setCard({ data, source: "contact" });
                 }}
               >
-                <span>{data.name} ({index + 1} of {choices.length})</span>
-                {details.length > 0 && <span className="con-share-kind">{details.join(" · ")}</span>}
+                <span>
+                  {data.name} ({index + 1} of {choices.length})
+                </span>
+                {details.length > 0 && (
+                  <span className="con-share-kind">{details.join(" · ")}</span>
+                )}
               </Button>
             );
           })}

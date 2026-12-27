@@ -88,7 +88,7 @@ export function ContactRecent({
       )}
       {(activity.emails.length > 0 || activity.partial) && (
         <Link className="con-recent-more" href={activity.searchHref} prefetch={false}>
-          {activity.partial ? "Search all mail with" : "See all mail with"} {name}
+          Search Mail for {name}
         </Link>
       )}
     </section>

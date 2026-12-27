@@ -59,13 +59,15 @@
   store skips the count silently; the action still happens.
 - `useRecentActivity(...)` (`use-recent.tsx`, `recent.ts`) supplies the card's Recent section: the
   latest emails with the person, and the direct chat with them. It starts after the card has
-  painted and loads its code separately. Mail has no index by person and its search reads every
-  message, so it reads a bounded sample once (`RECENT_*`: 50 inbox, 40 sent and 30 archived
+  painted and loads its code separately. Mail has no index by person, so Contacts reads a
+  bounded sample (`RECENT_*` covers 50 inbox, 40 sent and 30 archived
   messages, over at most two accounts) and keeps it for five minutes across contacts in the same
   session. The four newest matching conversations in that sample can appear before Chat finishes.
   A folder's order is not by date, so a larger mailbox may have newer mail. If a limit is reached
-  or a folder fails, the card keeps any matches and offers a full search in Mail even if none
-  matched. A refused read is labelled and the next visit tries again. Chat checks at most 25 rooms
+  or a folder or account lookup fails, the card keeps any matches and offers a search in Mail
+  even if none matched. Mail searches the current account's newest 5,000 messages, excluding
+  Spam and Trash by default. The card explains failed reads. The next card retries only the
+  failed reads and reuses the folders already checked. Chat checks at most 25 rooms
   and the last seven days, and leaves out blocked people.
 - `sharedItems` (`shared-items.ts`) runs only when someone opens Show shared items. It uses the
   Permissions readers to show up to four direct shares for the contact's account. The check stops
@@ -148,7 +150,7 @@ The unit tests are in `apps/suite/test` and the browser journeys in `apps/suite/
 | Find a job title or organisation, filter inside a label and star a row on narrow and wide screens | `contacts-ui.test.ts`, `contacts-search-fields.test.ts` | `list.spec.ts`, `details.spec.ts` |
 | Edit with the phone keyboard open, validate and save | `contacts-form.test.ts` | `edit.spec.ts` |
 | Check direct shares on a card and manage them in Permissions | `contacts-sharing.test.tsx` | `details.spec.ts` |
-| Open recent mail and chat, or search all mail with the contact | `contacts-recent.test.ts`, `contacts-ui.test.ts` | `everyday.spec.ts` |
+| Open recent mail and chat, or search Mail for the contact | `contacts-recent.test.ts`, `contacts-ui.test.ts` | `everyday.spec.ts` |
 | Dismiss the message or move contacts saved outside the address book | `contacts-ui.test.ts`, `contacts-state-controller.test.ts`, `contacts-crud.test.ts` | `list.spec.ts` |
 
 ## People index names
@@ -214,8 +216,12 @@ confirmation counts it too.
 
 After a load that reached the pod (and when the shell's connection returns with changes queued),
 the controller replays the queue one entry at a time through the normal write queue: an add is
-the journaled `create` intent with the document URL chosen offline (an add already on the pod,
-saved by another tab or before a reload, is dropped without writing); an edit is a conditional
+the journaled `create` intent with the document URL chosen offline. An add already saved by
+another tab or before a reload needs no further write. A retry after an interrupted online
+save keeps the first submission with it so that later edits can be checked for conflicts and
+applied to the recovered card without replacing unrelated changes. If the same field has also
+changed elsewhere, the draft waits on this device for a choice in Contacts. Other contacts
+continue to sync. An edit is a conditional
 update of the freshly loaded person (`If-Match`); a label change is the label document's
 conditional membership write (a set add or remove, so it needs no base). Each edit remembers the value its fields had
 before it (`base`); a field the pod now holds with a third value was changed elsewhere, and the

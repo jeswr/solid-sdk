@@ -41,6 +41,7 @@ import {
   ContactsWriteError,
   PartialWriteError,
   replacement,
+  rootCause,
   type Snapshot,
 } from "../lib/model/transport";
 import {
@@ -95,6 +96,8 @@ import {
   type Field,
   type OutboxEntry,
   patchOf,
+  type RetryReview,
+  retryReviews,
   type StoredFields,
   storedContact,
   withMember,
@@ -158,6 +161,8 @@ export interface ContactsState {
   refreshError?: unknown;
   /** Who each change that stopped part-way is about. They are tried again on every full load. */
   unfinished?: string[];
+  /** A recovered contact and its queued draft changed in the same places. */
+  reviews?: RetryReview[];
 }
 const empty = (): ContactsData => ({
   book: null,
@@ -226,6 +231,11 @@ export class EditConflictError extends Error {
     super("This contact was changed elsewhere while you were editing it.");
     this.name = "EditConflictError";
   }
+}
+
+function addConflict(url: string, base: ContactData, patch: ContactPatch, current: ContactData) {
+  const fields = editConflicts(patch, base, current);
+  if (fields.length) return new EditConflictError(fields, current, { url, base });
 }
 
 // AUTHORED-BY Claude Opus 5.5
@@ -536,6 +546,7 @@ export class ContactsController {
   private publish() {
     const data = this.pending.reduce((data, mutation) => mutation.apply(data), this.baseline);
     const entries = this.outbox?.list() ?? [];
+    const reviews = retryReviews(entries, this.baseline.people);
     const queued = entries.length;
     const failed = this.loadError !== undefined;
     const status = this.loaded ? "ready" : failed ? "error" : "loading";
@@ -551,6 +562,7 @@ export class ContactsController {
       saving: this.pending.length > 0,
       ...(!failed ? {} : { [this.loaded ? "refreshError" : "error"]: this.loadError }),
       ...(unfinished.length ? { unfinished: unfinished.map(({ name }) => name) } : {}),
+      ...(reviews.length ? { reviews } : {}),
       ...(this.offline && status === "ready" ? { offline: true } : {}),
       ...(queued
         ? { queued, ...(this.online && !this.offline ? {} : { queuedOffline: true }) }
@@ -1066,6 +1078,9 @@ export class ContactsController {
   outboxChanged() {
     this.publish();
   }
+  resolveRetry(review: RetryReview, keepMine: boolean) {
+    return this.enqueue((outbox) => outbox.resolveRetry(review, keepMine));
+  }
   /** Discard every change waiting on this device (one being saved now may still be saved). */
   discardQueued() {
     for (const entry of this.outbox?.list() ?? [])
@@ -1158,7 +1173,14 @@ export class ContactsController {
       );
     try {
       for (;;) {
-        const entry = outbox.list().find((item) => !done.includes(item.id));
+        // Keep the draft and any changes behind it until the person chooses. Other cards can sync.
+        const entry = outbox
+          .list()
+          .find(
+            (item) =>
+              !done.includes(item.id) &&
+              !this.current.reviews?.some((review) => review.entry.url === item.url),
+          );
         if (!entry || !this.online || this.offline) return;
         // Saved by another tab that has not reloaded yet: this pass's reload removes it.
         if (entry.saved) {
@@ -1193,12 +1215,12 @@ export class ContactsController {
           if (await reload()) continue;
           return;
         }
-        // Already saved (by another tab, or before this tab closed): nothing left to do. An add
-        // anywhere but a new person document of this address book (an altered queue) is never
-        // written.
+        // A recovered add may still have edits made after the first submission.
+        // An altered queue can never add a contact outside this book's people folder.
         if (
           entry.kind === "create" &&
-          (this.baseline.people.some((p) => p.url === target) || !this.queuedDocument(target))
+          (!this.queuedDocument(target) ||
+            (!entry.submitted && this.baseline.people.some((p) => p.url === target)))
         ) {
           outbox.remove(entry.id);
           this.publish();
@@ -1264,7 +1286,11 @@ export class ContactsController {
   /** The write that saves a queued change through the normal paths. */
   private replayWrite(entry: OutboxEntry): Mutation {
     if (entry.kind === "create")
-      return this.creation(contactOf(entry.data), this.inBook(entry.url));
+      return this.creation(
+        contactOf(entry.data),
+        this.inBook(entry.url),
+        entry.submitted && contactOf(entry.submitted),
+      );
     if (entry.kind === "label")
       return this.labelling(`${entry.url}#this`, entry.label, entry.add, true);
     if (entry.kind === "delete")
@@ -1277,6 +1303,8 @@ export class ContactsController {
   }
   /** What a failed replay reports: a conflict (the change is dropped), or `KeptForLater`. */
   private replayError(entry: OutboxEntry, error: unknown, network: boolean): Error {
+    // A conflicting edit can arrive after the load. Reread it and offer both versions.
+    if (error instanceof EditConflictError) return new KeptForLater(error);
     const verdict = replayFailure(error, network || !this.online);
     if (verdict === "conflict") return error as Error;
     if (verdict === "wait") return new KeptForLater(error);
@@ -1527,14 +1555,23 @@ export class ContactsController {
     if (this.needsBook() && !this.queues()) return this.withBook(() => this.create(given, named));
     const data = { ...given, ...newTypes(given) };
     const url = this.inBook(named);
-    if (this.queues())
+    const submitted = this.interruptedAdds.get(url);
+    if (this.queues()) {
+      const saved = submitted && this.current.data.people.find((person) => person.url === url);
+      if (submitted && saved) {
+        const conflict = addConflict(url, submitted, contactEdits(submitted, data), saved.data);
+        if (conflict) return Promise.reject(conflict);
+      }
       return this.enqueue((outbox) => {
         if (!this.needsBook()) this.book(this.current.data);
         if (!this.queuedDocument(url)) throw new TypeError("Invalid contact reference");
         validateContact(data);
-        return outbox.queueCreate(url, data);
-      }).then(() => `${url}#this`);
-    const submitted = this.interruptedAdds.get(url);
+        return outbox.queueCreate(url, data, submitted);
+      }).then(() => {
+        this.interruptedAdds.delete(url);
+        return `${url}#this`;
+      });
+    }
     return this.mutate(this.creation(data, url, submitted)).then(
       () => {
         this.interruptedAdds.delete(url);
@@ -1778,9 +1815,9 @@ export class ContactsController {
           const base = submitted ?? (pending?.person && (await openDocument(pending.person)).data);
           if (!base) return;
           const patch = edits ?? contactEdits(base, data);
-          const fields = editConflicts(patch, base, saved.data);
           this.touched.add(url);
-          if (fields.length) throw new EditConflictError(fields, saved.data, { url, base });
+          const conflict = addConflict(url, base, patch, saved.data);
+          if (conflict) throw conflict;
           if (changedSince(wanted, saved.data).some((field) => field in patch)) {
             const next = applyContactPatch(saved.data, patch);
             if (next.photo !== saved.data.photo) this.release(saved.data.photo);
@@ -2591,8 +2628,10 @@ export class ContactsController {
       const saved = copy && this.baseline.people.find((person) => person.url === copy.url);
       if (copy && saved && !this.offline && this.loadError === undefined) {
         try {
-          if (isomorphic([...saved.dataset], [...(await openDocument(copy)).dataset]) &&
-            !(await absentOr(() => this.live.loadFlatContacts(id)))) {
+          if (
+            isomorphic([...saved.dataset], [...(await openDocument(copy)).dataset]) &&
+            !(await absentOr(() => this.live.loadFlatContacts(id)))
+          ) {
             moved++;
             continue;
           }
@@ -2602,9 +2641,17 @@ export class ContactsController {
         }
       }
       failed++;
-      if (classifyError(error) === "forbidden")
+      const cause = rootCause(error);
+      if (classifyError(cause instanceof IntentRefusedError ? cause.cause : cause) === "forbidden")
         this.onError("You don't have access to move this contact.");
-      else if (privacyRefusal(error) || refusalReason(error) || error instanceof IntentRefusedError || error instanceof IntentConflictError)
+      else if (classifyError(this.loadError) === "forbidden")
+        this.onError("You don't have access to check this move.");
+      else if (
+        privacyRefusal(error) ||
+        refusalReason(error) ||
+        error instanceof IntentRefusedError ||
+        error instanceof IntentConflictError
+      )
         this.onError(writeMessage(error));
     }
     return { moved, failed };

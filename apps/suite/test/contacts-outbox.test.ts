@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -941,6 +942,8 @@ describe("Contacts outbox storage", () => {
       { id: 3, kind: "create", url: "a", data: { name: "A" } },
       { id: "3", kind: "create", url: 1, data: { name: "A" } },
       { id: "3", kind: "create", url: "a", data: { note: "no name" } },
+      { id: "3", kind: "create", url: "a", data: { name: "A" }, submitted: { name: 4 } },
+      { id: "3", kind: "create", url: "a", data: { name: "A" }, submitted: { note: "no name" } },
       { id: "3", kind: "create", url: "a", data: [] },
       { id: "3", kind: "create", url: "a", data: null },
       { id: "3", kind: "create", url: "a", data: { name: null } },
