@@ -967,6 +967,10 @@ function MigrationApp({ connections }: { connections: readonly [PodConnection, P
         continuing.current = move.prior;
         setLeftOut([...new Set([...move.excluded, ...(resuming && !selected ? leftOut : [])])]);
         if (!retryReview.current) setAccountChoice(move.choices.account);
+      } else if (move.prior?.done && !retryReview.current) {
+        // Repeating a finished move starts with the last selection. Keep
+        // edits to it on a retry, and ask about sharing and replacements anew.
+        setLeftOut(move.excluded);
       }
       let painted: Progress["phase"] | undefined;
       let paint = 0;
