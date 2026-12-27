@@ -37,7 +37,11 @@ import { createNotifications, type Subscription, type Timers } from "@jeswr/pod-
 import { createPodClient } from "@jeswr/storage-client";
 import { z } from "zod";
 import { createConnectorsJob } from "./connectors.js";
-import { createConversationWatcher, DRAFT_OFF_REASON } from "./conversations.js";
+import {
+  createConversationWatcher,
+  DRAFT_OFF_REASON,
+  QUESTION_GONE_REASON,
+} from "./conversations.js";
 import {
   type Gate,
   type GateVerdict,
@@ -532,28 +536,37 @@ export function createDaemon(o: DaemonOptions): Daemon {
     }
   }
   /**
-   * Refuse a conversation's proposals for a channel on which the owner turned Draft off for one of
-   * the host's accounts. The projector picks the account later, after the gate has signed, so with
-   * several accounts on a channel each of them must allow it.
+   * Refuse what a conversation may not ask of the owner: proposals for a channel on which they
+   * turned Draft off for one of the host's accounts, and those of a question that is `gone`. The
+   * projector picks the account later, after the gate has signed, so with several accounts on a
+   * channel each of them must allow it. A refusal stands, whatever the settings say afterwards.
    */
-  async function withoutBlockedDrafts(result: ProposalResult): Promise<ProposalResult> {
-    // A result that was already released keeps what it released.
-    if (auditedEarlier(result)) return result;
+  async function withoutBlockedDrafts(result: ProposalResult, gone = false) {
+    if (result.proposals.length === 0) return result;
+    const asked = new Set<string>();
+    const refusedEarlier = new Set<string>();
+    for (const { record } of o.audit.entries()) {
+      if (record.type === "proposal") asked.add(record.id);
+      else if (record.type === "decision" && record.reason === DRAFT_OFF_REASON && record.proposal)
+        refusedEarlier.add(record.proposal);
+    }
     const blocked = new Set<string>();
     for (const binding of new Set(result.proposals.map(({ intent }) => intent.binding)))
       for (const account of accounts)
         if (account.binding.id === binding && !(await allows(account, "draft")))
           blocked.add(binding);
-    if (blocked.size === 0) return result;
-    const refused = result.proposals.filter(({ intent }) => blocked.has(intent.binding));
-    return checkedProposalResult({
-      ...result,
-      proposals: result.proposals.filter(({ intent }) => !blocked.has(intent.binding)),
-      refused: [
-        ...(result.refused ?? []),
-        ...refused.map(({ id }) => ({ id, reason: DRAFT_OFF_REASON })),
-      ],
-    });
+    const proposals: ProposalResult["proposals"][number][] = [];
+    const refused = [...(result.refused ?? [])];
+    for (const proposal of result.proposals) {
+      const { id, intent } = proposal;
+      if (refusedEarlier.has(id)) refused.push({ id, reason: DRAFT_OFF_REASON });
+      // The owner was already asked, and may have answered.
+      else if (asked.has(id)) proposals.push(proposal);
+      else if (gone) refused.push({ id, reason: QUESTION_GONE_REASON });
+      else if (blocked.has(intent.binding)) refused.push({ id, reason: DRAFT_OFF_REASON });
+      else proposals.push(proposal);
+    }
+    return checkedProposalResult({ ...result, proposals, ...(refused.length && { refused }) });
   }
   async function accountPass(account: DaemonAccount, gate: SessionGate) {
     if (!(await allows(account, "read"))) return;
@@ -880,9 +893,9 @@ export function createDaemon(o: DaemonOptions): Daemon {
           results: o.proposalResults,
           ...(o.conversationMemory && { memory: o.conversationMemory }),
           running: async () => (await o.executor.status()) !== "stopped",
-          publish: async (key, result, task) =>
-            publish(key, await withoutBlockedDrafts(result), task, gate),
-          recordCalls: (records, task) => calls(records, task),
+          publish: async (key, result, task, gone) =>
+            publish(key, await withoutBlockedDrafts(result, gone), task, gate),
+          recordCalls: calls,
           append,
           now,
           ...(o.log && { log: o.log }),

@@ -144,7 +144,9 @@ describe("when one is due", () => {
     expect(dueTime(late, new Date("2026-12-29T02:58:59Z"))).toBe(due);
     expect(dueTime(late, new Date("2026-12-29T03:00:00Z"))).toBeUndefined();
     expect(dueTime(late, new Date("2026-12-30T00:01:00Z"))).toBeUndefined();
-    expect(dueTime({ ...late, since: "2026-12-29T00:00:00Z" }, new Date("2026-12-29T00:01:00Z"))).toBeUndefined();
+    expect(
+      dueTime({ ...late, since: "2026-12-29T00:00:00Z" }, new Date("2026-12-29T00:01:00Z")),
+    ).toBeUndefined();
     expect(dueTime({ ...late, time: "20:00" }, new Date("2026-12-29T00:01:00Z"))).toBeUndefined();
   });
   it("takes yesterday from the chosen clock even at a year boundary", () => {
@@ -158,7 +160,9 @@ describe("when one is due", () => {
     const repeatedHour = repeat({ days: ["Sunday"], time: "01:30" });
     expect(dueTime(repeatedHour, new Date("2027-10-31T00:35:00Z"))).toBe("2027-10-31T01:30");
     expect(dueTime(repeatedHour, new Date("2027-10-31T01:35:00Z"))).toBe("2027-10-31T01:30");
-    expect(dueTime({ ...repeatedHour, since: "2027-10-31T01:10:00Z" }, new Date("2027-10-31T00:35:00Z"))).toBeUndefined();
+    expect(
+      dueTime({ ...repeatedHour, since: "2027-10-31T01:10:00Z" }, new Date("2027-10-31T00:35:00Z")),
+    ).toBeUndefined();
   });
   it("makes up for nothing from before it was chosen", () => {
     expect(dueTime(repeat({ since: "2026-12-28T09:00:00Z" }), at("10:00"))).toBeUndefined();

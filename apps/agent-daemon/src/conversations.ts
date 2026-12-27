@@ -85,6 +85,7 @@ export const REPLIES = {
   rememberTooLong: `That is too long to remember. Keep it to ${MAX_REMEMBER_FACT_LENGTH} characters or fewer.`,
   rememberRefused: "I can't remember that because it contains hidden formatting characters.",
   rememberUnavailable: "Memory is not set up for this agent, so I can't remember that yet.",
+  repeatFailed: "I couldn't answer your repeated question this time.",
   draftOff:
     "I haven't prepared a message, because drafting is turned off for this kind of account or its settings couldn't be read. You can change that under Accounts.",
 } as const;
@@ -93,6 +94,8 @@ export const REPEAT_INSTRUCTIONS =
   "The owner asked for this question to be answered again by itself at a set time, and that time has come. The owner may not be here, so answer with what you can find now and don't ask anything back.";
 /** The refusal reason of a proposal for an account whose Draft switch is off. */
 export const DRAFT_OFF_REASON = "account-draft-off";
+/** The refusal reason of a proposal for a question that was deleted or replaced meanwhile. */
+export const QUESTION_GONE_REASON = "question-gone";
 /** The stored length of a reply (checkedProposalResult). */
 const MAX_REPLY_LENGTH = 16_384;
 
@@ -120,8 +123,15 @@ export interface ConversationWatcherOptions {
     key: string,
     result: ProposalResult,
     task: TaskContext,
+    /** The question is gone: what the owner wasn't asked yet is refused, not asked. */
+    gone?: true,
   ) => Promise<ProposalResult>;
-  readonly recordCalls: (calls: readonly ModelCall[], task: TaskContext) => Promise<void>;
+  /** `proposal` is the only one of its result, if it has one: publishing names it as well. */
+  readonly recordCalls: (
+    calls: readonly ModelCall[],
+    task: TaskContext,
+    proposal?: string,
+  ) => Promise<void>;
   readonly append: (record: AuditRecord) => Promise<void>;
   readonly now: () => number;
   readonly log?: (message: string) => void;
@@ -321,6 +331,11 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     }
     return files;
   }
+  /** Whether this very message still stands at its address: another one can take its place. */
+  async function stands(turn: ConversationTurn): Promise<boolean> {
+    const now = await o.workspace.turn(turn.id);
+    return !!now && digestOf(now) === digestOf(turn);
+  }
   /** Write the reply after the newest turn, unless a newer owner turn superseded it. */
   const gone = new Set<string>();
   async function write(
@@ -344,7 +359,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       };
       // The owner deleted the conversation: a reply would bring it back with nothing else in it.
       // The answer stays pending, for if they undo that.
-      if (!numbered.some(({ n }) => n === request.n)) {
+      if (!(await stands(request.turn))) {
         gone.add(conversation);
         // As it was published: what was withheld from an owner who had deleted it stays withheld.
         await o.results.put(key, { ...result, reply: { text: reply.text, state: "pending" } });
@@ -413,6 +428,7 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       messageDigest: turnDigest,
       ...task,
     });
+    const fresh = !result?.reply;
     if (!result?.reply) {
       const command = parseCommand(turn.text);
       if (command.kind === "stop") {
@@ -503,13 +519,18 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       // Replay data is durable before any proposal, audit record or turn escapes.
       await o.results.put(key, result);
     }
-    // A Halt that landed while the model ran stops the proposals too, not only the turn.
-    if (!(await o.running())) return false;
+    // A Halt that landed while the model ran stops the proposals too, not only the turn. The call
+    // was made all the same, so it is audited now.
+    if (!(await o.running())) {
+      const [first, ...others] = result.proposals;
+      if (fresh) await o.recordCalls(result.calls, task, others.length ? undefined : first?.id);
+      return false;
+    }
     // Nor is anything asked of an owner who deleted the conversation meanwhile.
-    const there =
-      !result.proposals.length ||
-      (await o.workspace.turns(conversation)).some(({ n }) => n === request.n);
-    const published = await o.publish(key, there ? result : { ...result, proposals: [] }, task);
+    const published =
+      !result.proposals.length || (await stands(turn))
+        ? await o.publish(key, result, task)
+        : await o.publish(key, result, task, true);
     return write(conversation, request, key, withDraftNote(published));
   }
   /**
@@ -571,13 +592,14 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
   }
   /** Write the answer to a repeated question as the newest turn, once for each due time. */
   async function writeRepeat(
-    { conversation, question }: Repeat,
+    { conversation }: Repeat,
     key: string,
-    /** As the model gave it: until the answer stands there, a later try publishes from this. */
-    result: ProposalResult,
+    /** As it was published. What was refused once stays refused, also when this is tried again. */
     published: ProposalResult,
+    /** Whether this is still what the owner chose. */
+    chosen: () => Promise<boolean>,
   ): Promise<boolean> {
-    const kept = result.reply as ConversationReply;
+    const kept = published.reply as ConversationReply;
     const { text } = withDraftNote(published).reply as ConversationReply;
     const written = (turn: string) =>
       o.results.put(key, { ...published, reply: { text, state: "written", turn } });
@@ -590,12 +612,12 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       }
     }
     for (let attempt = 0; attempt < MAX_RESERVATIONS; attempt++) {
-      if (!(await o.running())) return false;
       const numbered = await o.workspace.turns(conversation);
-      // Deleted meanwhile, or the owner wrote something that is answered first.
-      if (!numbered.some(({ url }) => url === question) || !(await open(numbered))) return false;
+      // The owner wrote something meanwhile that is answered first.
+      if (!(await open(numbered))) return false;
       const turn = agentTurn(conversation, numbered, text, published.proposals);
-      await o.results.put(key, { ...result, reply: { ...kept, turn: turn.id } });
+      await o.results.put(key, { ...published, reply: { ...kept, turn: turn.id } });
+      if (!(await chosen())) return false;
       if (await o.workspace.appendTurn(turn)) {
         touch(conversation, o.now());
         await written(turn.id);
@@ -612,10 +634,12 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
    */
   async function answerRepeat(
     repeat: Repeat,
+    due: string,
     key: string,
     attempt: Attempt,
   ): Promise<"waiting" | "done" | "answered"> {
-    const { conversation, question } = repeat;
+    const { conversation, question, questionDigest } = repeat;
+    const started = new Date(o.now());
     let result = await o.results.get(key);
     if (result) result = checkedProposalResult(result);
     if ((result?.reply && result.reply.state !== "pending") || spent(key, o.now())) return "done";
@@ -624,10 +648,25 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
     const turn = await o.workspace.turn(question);
     // Only what the owner asked. A command is meant for the moment it was written.
     if (!turn || !owner(turn)) return "waiting";
+    const messageDigest = digestOf(turn);
+    // Another message at that address isn't the one that was chosen.
+    if (questionDigest !== undefined && questionDigest !== messageDigest) return "waiting";
     const command = parseCommand(turn.text);
     if (command.kind !== "converse" || command.mode !== "reply") return "waiting";
     if (!(await open(numbered)) || !(await o.running())) return "waiting";
-    const messageDigest = digestOf(turn);
+    const same = (other: Repeat) =>
+      other.question === question &&
+      other.owner === repeat.owner &&
+      other.questionDigest === questionDigest &&
+      dueTime(other, started) === due;
+    /** Why this can't go on, or undefined while it is still what the owner chose. */
+    const obstacle = async (): Promise<"stopped" | "gone" | "changed" | undefined> => {
+      if (!(await o.running())) return "stopped";
+      if (!(await o.workspace.repeats()).some(same)) return "changed";
+      const now = await o.workspace.turn(question);
+      if (!now) return "gone";
+      return digestOf(now) === messageDigest ? undefined : "changed";
+    };
     const task = taskOf(key, conversation);
     attempt.giveUp = {
       type: "conversation",
@@ -686,15 +725,54 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
         await o.recordCalls(generated.calls, task);
         throw error;
       }
-      // Durable before any proposal, audit record or turn escapes, as for an ordinary answer.
-      await o.results.put(key, result);
-    }
-    // Stopped or deleted while the model ran: nothing is asked of the owner either.
-    if (!(await o.running())) return "waiting";
-    if (!(await o.workspace.turns(conversation)).some(({ url }) => url === question))
-      return "waiting";
+      const { calls } = result;
+      let stopped: Awaited<ReturnType<typeof obstacle>>;
+      try {
+        stopped = await obstacle();
+        if (stopped) {
+          // Nothing that was drafted is kept, so nothing can be asked of the owner later. Without
+          // drafts the answer may still be given, once it can go on. With them it may speak of
+          // what nobody was asked, and what was changed has no use for it.
+          const later = stopped !== "changed" && result.proposals.length === 0;
+          const { text } = result.reply as ConversationReply;
+          result = {
+            calls,
+            proposals: [],
+            reply: { text, state: later ? "pending" : "skipped" },
+          };
+        }
+        // Durable before any proposal, audit record or turn escapes, as for an ordinary answer.
+        await o.results.put(key, result);
+      } catch (error) {
+        // The call was made and is audited, whatever failed after it. Its answer is lost.
+        await o.recordCalls(calls, task);
+        throw error;
+      }
+      if (stopped) {
+        await o.recordCalls(calls, task);
+        return "waiting";
+      }
+    } else if (await obstacle()) return "waiting";
     const published = await o.publish(key, result, task);
-    return (await writeRepeat(repeat, key, result, published)) ? "answered" : "waiting";
+    const chosen = async () => !(await obstacle());
+    return (await writeRepeat(repeat, key, published, chosen)) ? "answered" : "waiting";
+  }
+  /**
+   * After the last failed try for one time, the owner gets a short note in the conversation. It is
+   * kept like an answer, so it is written once, also after a restart, and the model isn't asked again.
+   */
+  async function noteFailure(key: string): Promise<boolean> {
+    const failed = failures.get(key);
+    if (!failed || failed.count < MAX_ATTEMPTS || failed.windows + 1 < MAX_WINDOWS) return false;
+    if ((await o.results.get(key))?.reply) return false;
+    await o.results.put(key, {
+      proposals: [],
+      calls: [],
+      reply: { text: REPLIES.repeatFailed, state: "pending" },
+    });
+    // Writing it has tries of its own.
+    failures.delete(key);
+    return true;
   }
   /**
    * Answer the first of the owner's repeated questions whose time has come. One in a pass, so that
@@ -721,7 +799,9 @@ export function createConversationWatcher(o: ConversationWatcherOptions) {
       const key = digestOf({ repeat: question, conversation, due });
       const attempt: Attempt = { key };
       try {
-        answered = (await answerRepeat(repeat, key, attempt)) === "answered";
+        answered = (await answerRepeat(repeat, due, key, attempt)) === "answered";
+        if (await noteFailure(key))
+          answered = (await answerRepeat(repeat, due, key, attempt)) === "answered";
       } catch (error) {
         if (o.fatal?.(error)) throw error;
         await giveUp(attempt, "Repeated question failed; left for the next pass");

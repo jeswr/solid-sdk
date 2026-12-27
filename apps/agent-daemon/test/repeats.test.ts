@@ -603,7 +603,8 @@ describe("when something goes wrong", () => {
     expect(h.converse).toHaveBeenCalledOnce();
   });
 
-  it("publishes again from what the model gave, not from what was published", async () => {
+  // What was refused once must not come back on a second try, when the settings may have changed.
+  it("keeps a refusal when the answer has to be written again", async () => {
     const h = harness();
     await h.asked();
     h.clock.now = at("08:00");
@@ -615,13 +616,16 @@ describe("when something goes wrong", () => {
     h.options.publish.mockImplementation(async (_key, result) => ({
       ...result,
       proposals: [],
-      refused: result.proposals.map(({ id }) => ({ id, reason: DRAFT_OFF_REASON })),
+      refused: [
+        ...(result.refused ?? []),
+        ...result.proposals.map(({ id }) => ({ id, reason: DRAFT_OFF_REASON })),
+      ],
     }));
     vi.spyOn(h.workspace, "appendTurn").mockRejectedValueOnce(new Error("connection lost"));
     await h.watcher().pass();
     await h.watcher().pass();
     expect(h.options.publish.mock.calls.map(([, result]) => result.proposals.length)).toEqual([
-      1, 1,
+      1, 0,
     ]);
     expect((await h.texts()).slice(2)).toEqual([`agent: I prepared it.\n\n${REPLIES.draftOff}`]);
     const key = digestOf({
