@@ -127,6 +127,74 @@ it("does not open a file saved again with identical bytes while its grant is pen
   expect(target.access.get(target.acl(to))).toBe(lock);
 });
 
+it("does not finish someone else's unmarked folder from an intent alone", async () => {
+  const { target, from, to, run } = await move(true);
+  expect((await run("creating")).result.cancelled).toBe(true);
+  target.store(to, "", "text/turtle");
+  const { plan, result } = await run();
+  expect(plan.report.find((i) => i.resourceUrl === from && i.kind === "finish")).toMatchObject({
+    recommended: "skip",
+  });
+  expect(result.aclWritten).toEqual([]);
+  expect(await target.permissions(to)).toEqual(new Set());
+});
+
+it("does not lock or open a newly created folder with an unexpected child", async () => {
+  const { target, to, run } = await move(true);
+  target.afterWrite = (url) => {
+    if (url === to) target.store(`${to}mine`, "my notes");
+  };
+  const { result } = await run();
+  expect(result.verified).toBe(false);
+  expect(result.aclWritten).toEqual([]);
+  expect(await target.permissions(to)).toEqual(new Set());
+  expect(target.data.has(`${to}mine`)).toBe(true);
+});
+
+for (const tags of [false, true])
+  it.each([
+    "content",
+    "rules",
+  ] as const)(`never adopts an owner's identical %s resave during verification (PUT tags ${tags})`, async (edit) => {
+    const { source, target, from, to, rows } = await move(false);
+    target.writeEtags = tags;
+    const sides = {
+      source: source.side(),
+      target: target.side(),
+      leaving: true,
+      journal: {
+        previous: rows,
+        async put(row: MoveRow) {
+          rows.set(row.sourceUrl, row);
+        },
+      },
+    };
+    const initial = await planMigration(sides);
+    let changed = false;
+    await executeMigration(finalizePlan(initial, resolve(initial)), {
+      ...sides,
+      onProgress({ phase, current }) {
+        if (phase !== "grant" || current !== to) return;
+        changed = true;
+        if (edit === "content") target.store(to, "shared");
+        else target.setAcl(to, new TextDecoder().decode(target.access.get(target.acl(to))?.bytes));
+      },
+    });
+    expect(changed).toBe(true);
+    const owner = target.data.get(to);
+    const rules = target.access.get(target.acl(to));
+    expect(rows.get(from)).not.toMatchObject({ etag: owner?.etag, aclEtag: rules?.etag });
+    source.store(from, "later");
+    const plan = await planMigration(sides);
+    expect(
+      plan.report.find((i) => i.resourceUrl === from && i.kind === "target-exists")?.recommended,
+    ).toBe("per-resource");
+    const result = await executeMigration(finalizePlan(plan, resolve(plan)), sides);
+    expect(result.copied).toEqual([`${to}-from-old-pod`]);
+    expect(target.data.get(to)).toBe(owner);
+    expect(target.access.get(target.acl(to))).toBe(rules);
+  });
+
 it.each([
   "application/pdf",
   "text/plain",

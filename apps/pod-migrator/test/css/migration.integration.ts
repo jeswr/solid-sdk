@@ -272,7 +272,7 @@ describe.sequential("real CSS 7.2 migration security", () => {
     const source = await emptyFolder(old, "acp");
     const destination = await emptyFolder(next, "wac");
     const saved = new Map<string, MoveRow>();
-    const run = async (signal?: AbortSignal, onCopy?: () => void) => {
+    const run = async (signal?: AbortSignal, onCopy?: () => void, approveFinish = false) => {
       const journal = {
         previous: structuredClone(saved),
         async put(row: MoveRow) {
@@ -281,7 +281,12 @@ describe.sequential("real CSS 7.2 migration security", () => {
       };
       const sides = { source, target: destination, leaving: true, journal };
       const plan = await planMigration(sides);
-      const choices = Object.fromEntries(plan.report.map((item) => [item.id, item.recommended]));
+      const choices = Object.fromEntries(
+        plan.report.map((item) => [
+          item.id,
+          approveFinish && item.kind === "finish" ? "per-resource" : item.recommended,
+        ]),
+      );
       return executeMigration(finalizePlan(plan, choices), {
         ...sides,
         signal,
@@ -371,7 +376,10 @@ describe.sequential("real CSS 7.2 migration security", () => {
     expect(result.unshared).toBeUndefined();
   });
 
-  it("preserves a private folder when its owner saved the same lock again after a lost reply", async () => {
+  it.each([
+    false,
+    true,
+  ])("keeps an unconfirmed CSS folder lock private until approval (owner saved again %s)", async (resaved) => {
     const { old, next, source, destination, saved, run, intercept } = await interruptedMove();
     const from = `${source.root}photos/`,
       to = `${destination.root}photos/`;
@@ -398,18 +406,27 @@ describe.sequential("real CSS 7.2 migration security", () => {
     const lock = () => destination.http.get(link, { accept: "text/turtle" });
     const previous = await lock();
     const tag = previous.headers.get("etag") as string;
-    const edit = await destination.http.put(link, await previous.text(), {
-      ifMatch: tag,
-      contentType: "text/turtle",
-    });
-    expect(edit.ok).toBe(true);
+    const text = await previous.text();
+    if (resaved) {
+      const edit = await destination.http.put(link, text, {
+        ifMatch: tag,
+        contentType: "text/turtle",
+      });
+      expect(edit.ok).toBe(true);
+    }
     const changed = (await lock()).headers.get("etag");
-    expect(changed).not.toBe(tag);
+    if (resaved) expect(changed).not.toBe(tag);
+    else expect(changed).toBe(tag);
     expect((await boundedFetch(to)).status).toBe(401);
     const result = await run();
     expect((await boundedFetch(to)).status).toBe(401);
     expect((await lock()).headers.get("etag")).toBe(changed);
     expect(result.aclWritten).toEqual([]);
+    if (!resaved) {
+      const approved = await run(undefined, undefined, true);
+      expect(approved).toMatchObject({ verified: true, failed: [], aclWritten: [link] });
+      expect((await boundedFetch(to)).status).toBe(200);
+    }
   });
 
   it.each([

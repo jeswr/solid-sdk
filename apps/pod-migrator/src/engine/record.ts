@@ -45,6 +45,11 @@ export const placeholderType = (url: string, marker: string) =>
   `${url.endsWith("/") ? "text/turtle" : "application/octet-stream"}; move=${marker}`;
 export const lockPrefix = (url: string, marker: string) => `${url}?migration=${marker}`;
 
+export function hasRuleMarker(document: AccessDocument, marker: string) {
+  const prefix = `${lockPrefix(document.url, marker)}#`;
+  return document.policy.grants.some((rule) => rule.source.node.startsWith(prefix));
+}
+
 /** A write intent, the shape of a policy and a digest of identical data are
  * not ownership. The server must return our marker or BOTH recorded versions.
  * Folder representations change as children arrive. Their unique lock and
@@ -72,8 +77,6 @@ export function ownership(
     !!row?.marker &&
     row.targetUrl.endsWith("/") &&
     !!document &&
-    document.policy.grants.some((rule) =>
-      rule.source.node.startsWith(`${lockPrefix(document.url, row.marker as string)}#`),
-    );
+    hasRuleMarker(document, row.marker);
   return { marked, lock, owned: lock && (content || folder) };
 }

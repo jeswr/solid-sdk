@@ -29,7 +29,7 @@ import {
   requireRepresentation,
   requireStored,
 } from "./rdf.js";
-import { type MoveRow, ownership, pendingMoves, placeholderType } from "./record.js";
+import { hasRuleMarker, type MoveRow, ownership, pendingMoves, placeholderType } from "./record.js";
 import { contentHash, download, ResourceReadError, readResourceBytes } from "./resource-body.js";
 import { pauseFor } from "./retry.js";
 import {
@@ -411,7 +411,7 @@ export async function executeMigration(
     url: string,
     policy: EffectivePolicy,
     mergeDocument?: AccessDocument,
-    locking?: { etag?: string; resumedFolder: boolean; marker: string },
+    locking?: { etag?: string; marker: string },
     recheck?: () => Promise<boolean>,
   ): Promise<boolean> {
     const acl = accessAt(url);
@@ -428,7 +428,11 @@ export async function executeMigration(
       // even if the later conditional content upload would have failed.
       if (locking?.etag && head.headers.get("etag") !== locking.etag)
         throw new SourceChanged(reasons.targetChanged);
-      if (locking?.resumedFolder && (await targetMembers(state.target, url, opts.signal)).length)
+      if (
+        locking &&
+        url.endsWith("/") &&
+        (await targetMembers(state.target, url, opts.signal)).length
+      )
         throw new TypeError("The folder is no longer empty. Make a new plan.");
     }
     const [, document] = await Promise.all([
@@ -451,6 +455,7 @@ export async function executeMigration(
       if (!(await recheck())) return false;
       checkCancel();
     }
+    const marker = locking?.marker ?? crypto.randomUUID();
     const response = await writeAccess(
       state.target,
       url,
@@ -468,9 +473,24 @@ export async function executeMigration(
         },
       },
       mergeDocument,
-      locking?.marker,
+      marker,
     );
-    const nextEtag = response.headers.get("etag");
+    let nextEtag = response.headers.get("etag");
+    if (!locking && !nextEtag) {
+      // On CSS pin the version of this specific grant now. A later read
+      // during verification might already be the owner's next save.
+      const granted = await readAccess(
+        state.target,
+        url,
+        state.targetSystem,
+        opts.signal,
+        acl,
+        true,
+      );
+      if (!granted || !hasRuleMarker(granted, marker))
+        throw new TypeError("Target access document changed after write");
+      nextEtag = granted.etag;
+    }
     if (nextEtag) aclEtags.set(url, nextEtag);
     else aclEtags.delete(url);
     result.aclWritten.push(acl);
@@ -485,7 +505,6 @@ export async function executeMigration(
     await record(entry, "locking", { etag, marker });
     await writeAcl(url, ownerPolicy(state.target.ownerWebId, url.endsWith("/")), undefined, {
       etag,
-      resumedFolder: entry.state.exists && url.endsWith("/"),
       marker,
     });
     // CSS does not return an ETag on PUT. Pin the version of the exact owner
@@ -1143,7 +1162,8 @@ export async function executeMigration(
       if (expected) {
         if (!actual || !samePermissions(expected, actual.policy))
           throw new TypeError("Access verification failed");
-        if (actual.etag) aclEtags.set(current, actual.etag);
+        if (actual.etag && actual.etag !== aclEtags.get(current))
+          throw new TypeError("Target access document changed after write");
       }
       if (entry.state.resource.kind === "container" && current !== state.target.root)
         folders.push(current);
@@ -1154,7 +1174,14 @@ export async function executeMigration(
         omit(entry, error.reason, error);
         continue;
       }
-      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified", { etag });
+      // A matching hash or graph verifies the result, but cannot establish
+      // ownership of a new version. Keep only validators from our writes.
+      const saved = receipts.get(entry.state.resource.sourceUrl);
+      if (etag && saved?.etag && etag !== saved.etag) {
+        omit(entry, reasons.targetChanged, new TypeError("Target changed after write"));
+        continue;
+      }
+      if (!entry.skipped && !waiting.has(current)) await record(entry, "verified");
       progress("verify", index + 1, checked.length, current);
     }
     if (stillPrivate.size || waitingForRoom.length) {

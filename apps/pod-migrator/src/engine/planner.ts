@@ -1004,7 +1004,7 @@ async function buildPlan(opts: {
           "target-exists",
           resource.sourceUrl,
           "The earlier move stopped at an empty item. Check that this one belongs to that move before finishing here.",
-          askFinish || !folder
+          askFinish || !marked
             ? ["skip", "per-resource", "abort"]
             : ["per-resource", "skip", "abort"],
           "finish",
