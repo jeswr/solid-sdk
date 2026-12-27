@@ -402,9 +402,9 @@ test("explains access when the document is added to a shared folder", async ({ p
   await expect(page).toHaveURL(/\/docs\/d\//);
   const message = page
     .locator("[data-sonner-toast]")
-    .filter({ hasText: "Added to a shared folder" });
+    .filter({ hasText: /other (person|people) can open/ });
   await expect(message).toBeVisible();
-  await expect(message).toContainText("Use Share to give them access");
+  await expect(message).toContainText("doesn't share the document");
   await page.screenshot({ path: `e2e/screenshots/docs-in-folder-${info.project.name}.png` });
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share Afternoon walks" });

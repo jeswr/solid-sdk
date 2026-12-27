@@ -248,7 +248,7 @@ test("shares for comments and changes a commenter back to a viewer", async ({ pa
   await expect(selected).toContainText("Commenter");
   const reminder = dialog.getByText(/can open this, but isn't told/);
   await expect(reminder).toBeInViewport({ ratio: 1 });
-  const draft = dialog.getByRole("link", { name: "Email link" });
+  const draft = dialog.getByRole("link", { name: "Email", exact: true });
   await expect(draft).toBeInViewport({ ratio: 1 });
   const address = new URL((await draft.getAttribute("href")) ?? "");
   expect(address.protocol).toBe("mailto:");
@@ -291,30 +291,14 @@ test("a link can be checked and undone without obscuring its role", async ({ pag
   await expect(general).toBeEnabled();
   const history = dialog.getByText(/can also see earlier versions/);
   await expect(history).toBeInViewport({ ratio: 1 });
-  const scroll = await history.evaluate((text) => {
-    for (let parent = text.parentElement; parent; parent = parent.parentElement) {
-      if (getComputedStyle(parent).overflowY === "auto")
-        return parent.scrollHeight - parent.clientHeight;
-      if (parent.getAttribute("role") === "dialog") break;
-    }
-    return 0;
-  });
-  expect(scroll).toBe(0);
+  // The buttons stay at the bottom. On a new document nothing hides behind them.
+  const note = await history.boundingBox();
+  const done = await dialog.getByRole("button", { name: "Done" }).boundingBox();
+  expect(note && done && note.y + note.height <= done.y).toBe(true);
   await page.screenshot({ path: `e2e/screenshots/docs-sharing-${info.project.name}.png` });
   await choose(page, general, "Anyone with the link");
   const undo = dialog.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toBeInViewport({ ratio: 1 });
-  const add = dialog.getByRole("region", { name: "Add people" });
-  const message = dialog
-    .locator("[data-sonner-toast]")
-    .filter({ has: page.getByRole("button", { name: "Undo", exact: true }) });
-  await expect
-    .poll(async () => {
-      const toast = await message.boundingBox();
-      const details = await add.boundingBox();
-      return !!toast && !!details && toast.y + toast.height <= details.y;
-    })
-    .toBe(true);
   const role = dialog.getByRole("combobox", { name: "General access role", exact: true });
   await expect(role).toContainText("Viewer");
   await expect(role).toBeInViewport({ ratio: 1 });

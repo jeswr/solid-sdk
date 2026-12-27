@@ -745,6 +745,10 @@ function HydratedEditor({
       setBusy(false);
     }
   };
+  // A copy matters most when the connection is gone, so have what makes one before that.
+  useEffect(() => {
+    if (editor) void import("../editor/export-document").catch(() => {});
+  }, [editor]);
   const opens = {
     link: () => setLink(true),
     image: () => chooseFiles(fileRef.current, { maxBytes: 20 * 1024 * 1024 }),
