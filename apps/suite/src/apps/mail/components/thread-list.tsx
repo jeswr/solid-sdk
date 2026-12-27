@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
 import { MailCheck, MailOpen, Paperclip, RefreshCw, Star } from "lucide-react";
@@ -346,7 +347,11 @@ export function ThreadList({
       event?.preventDefault();
       const query = new URLSearchParams(params);
       query.set("t", encodeRef(row.iri));
-      router.push(`${pathname}?${query}`, { scroll: false });
+      // A reading pane changes only this folder's query. Asking the router for the
+      // dynamic folder route in a static build can reload the entire mailbox.
+      const pane = `${pathname}?${query}`;
+      if (window.location.pathname === pathname) window.history.pushState(null, "", pane);
+      else router.push(pane, { scroll: false });
     } else {
       leaveList(row.iri);
       if (!event) router.push(href(row));

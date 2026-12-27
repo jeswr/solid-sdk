@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 
 /**
@@ -291,7 +292,12 @@ function useFilters() {
         else search.delete("app");
       }
       const query = search.toString();
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const href = query ? `${pathname}?${query}` : pathname;
+      // The exported app has no server route for an individual folder. Changing its query
+      // through the router can reload the page and close the menu halfway through a choice.
+      if (pathname.startsWith("/drive/f/") && window.location.pathname === pathname)
+        window.history.replaceState(null, "", href);
+      else router.replace(href, { scroll: false });
     },
     [params, pathname, router, types, modified, range],
   );

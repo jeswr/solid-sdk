@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Fable 5.2
 /**
  * Drive roadmap items: Recent day groups (DRV-09), the Custom Modified filter and Shared
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     success: vi.fn(),
   }),
   params: new URLSearchParams(),
+  pathname: "/drive/my",
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -30,7 +32,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
-  usePathname: () => "/drive/my",
+  usePathname: () => mocks.pathname,
   useSearchParams: () => mocks.params,
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
@@ -311,6 +313,28 @@ describe("Custom Modified filter (DRV-04)", () => {
     expect(input(view.host, "Modified from").value).toBe("2026-11-01");
     expect(input(view.host, "Modified to").min).toBe("2026-11-01");
     expect(input(view.host, "Modified from").max).toBe("2026-11-30");
+  });
+
+  it("changes a folder's filters in place, keeping the other choices and Back", async () => {
+    const original = window.location.href;
+    mocks.pathname = "/drive/f/YnVkZ2V0";
+    mocks.params = new URLSearchParams("type=documents&modified=custom&from=2026-11-01");
+    window.history.replaceState(null, "", `${mocks.pathname}?${mocks.params}`);
+    try {
+      const view = await mount(tree(dated));
+      const before = window.history.length;
+      await type(input(view.host, "Modified to"), "2026-11-30");
+      expect(window.location.search).toBe(
+        "?type=documents&modified=custom&from=2026-11-01&to=2026-11-30",
+      );
+      expect(window.location.pathname).toBe(mocks.pathname);
+      expect(window.history.length).toBe(before);
+      expect(mocks.router.replace).not.toHaveBeenCalled();
+      expect(mocks.router.push).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", original);
+      mocks.pathname = "/drive/my";
+    }
   });
 
   it("writes each bound to the URL and keeps the other filters", async () => {

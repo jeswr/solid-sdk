@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
 import {
   Badge,
@@ -355,6 +356,10 @@ export function ThreadView({
     const query = new URLSearchParams(params);
     if (beside) query.set("t", encodeRef(next));
     // Going back leads to the list, not through everything read on the way.
+    if (beside && window.location.pathname === pathname) {
+      window.history.replaceState(null, "", `${pathname}?${query}`);
+      return;
+    }
     router.replace(
       beside
         ? `${pathname}?${query}`
@@ -366,7 +371,12 @@ export function ThreadView({
     const next = neighbour(comingNext() ?? iri, by);
     if (next) show(next);
   };
-  const close = () => router.push(back);
+  const close = () => {
+    if (!beside || window.location.pathname !== pathname) return router.push(back);
+    const query = new URLSearchParams(params);
+    query.delete("t");
+    window.history.pushState(null, "", query.size ? `${pathname}?${query}` : pathname);
+  };
   /** After filing or deleting: the next conversation beside a list, else back to the list. */
   const goOn = () => {
     const next = without(iri);
