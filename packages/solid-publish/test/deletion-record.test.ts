@@ -120,9 +120,27 @@ it("chooses a free name when a public folder remains or another tab reserves a s
     name: "note.txt",
     contentType: "text/plain",
   });
-  const fresh = await open().createSite("orchard", siteData);
+  const partial = open(
+    wrap({
+      async *listAll(url, options) {
+        for await (const item of storage.listAll(url, options))
+          if (item.url !== old.url) yield item;
+      },
+    }),
+  );
+  const fresh = await partial.createSite("orchard", siteData);
   expect(fresh.url).not.toContain("/orchard/");
   expect((await storage.head(note.url)).etag).toBe(note.etag);
+  // If neither listing can confirm a free address, stop before writing.
+  await storage.create(sites.url, null, { name: "orchard-3", kind: "container" });
+  const stale = open(
+    wrap({
+      async *listAll(url, options) {
+        if (url !== sites.url) yield* storage.listAll(url, options);
+      },
+    }),
+  );
+  await expect(stale.createSite("orchard", siteData)).rejects.toThrow(/another tab/);
   let taken: string | undefined;
   const racing = open(
     wrap({

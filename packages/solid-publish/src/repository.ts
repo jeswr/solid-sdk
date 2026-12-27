@@ -832,27 +832,30 @@ export function publishRepository(
   }
   // The site document can be gone while a newer draft, a picture or public
   // files remain. Reserve a new folder even if the listing missed a race.
-  async function newSiteFolder(key: string, retry = true): Promise<string> {
+  async function newSiteFolder(key: string): Promise<string> {
     const publicRoot = new URL("public/sites/", storage.root).href;
     const taken = [
       ...(await sourceMembers()).map(({ url }) => childKey(sourceRoot, url)),
       ...(await members(publicRoot, async () => [])).map(({ url }) => childKey(publicRoot, url)),
     ].filter((name) => name !== undefined);
-    const preferred = uniqueSlug(key, taken);
-    const url = new URL(`${preferred}/`, sourceRoot).href;
-    if (await exists(url)) {
-      // The listing and the folder disagree. Surface any access problem
-      // without changing the existing folder's permissions or contents.
-      await assertOwnerOnly(url);
-      taken.push(preferred);
+    // Recheck both addresses. A listing may be incomplete or another
+    // writer may just have taken the name. Try one fresh name in that case.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const name = uniqueSlug(key, taken);
+      taken.push(name);
+      const url = new URL(`${name}/`, sourceRoot).href;
+      if (await exists(url)) {
+        await assertOwnerOnly(url);
+        continue;
+      }
+      if (await exists(new URL(`${name}/`, publicRoot).href)) continue;
+      try {
+        return await newContainer(sourceRoot, name, true);
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === "conflict")) throw error;
+      }
     }
-    try {
-      return await newContainer(sourceRoot, uniqueSlug(key, taken), true);
-    } catch (error) {
-      if (retry && error instanceof StorageError && error.code === "conflict")
-        return newSiteFolder(key, false);
-      throw error;
-    }
+    throw changedElsewhere();
   }
   async function createSite(key: string, data: SiteData): Promise<StoredSite> {
     assertSlug(key);
