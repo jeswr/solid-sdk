@@ -1777,3 +1777,42 @@ it("removes private leftovers on retry and leaves other folders alone", async ()
   expect(await retry()).toBe("removed");
   expect(await status(folder)).toBe(404);
 });
+
+/** The index could not record that a move finished, so its slot keeps a receipt of its own. A
+ * later attempt takes the record over, and must not leave that receipt naming an earlier owner. */
+it.each([
+  ["restored", "restored"],
+  ["restored", "deleted forever"],
+  ["deleted forever", "deleted forever"],
+])("can still be finished when being %s stopped halfway, by being %s", async (first, then) => {
+  const { boards, board, client, status, parts, trash, refusing } = await setup();
+  const act = (way: string) => async (entries: Awaited<ReturnType<typeof trash>>) =>
+    way === "restored"
+      ? restoreItems(client, DRIVE, entries)
+      : deleteForever(client, DRIVE, entries);
+  let moved = false;
+  refusing.when = (method, url) => {
+    if (method === "DELETE" && url === board.id) moved = true;
+    return moved && method === "PUT" && url === `${DRIVE}.trash/index.ttl`;
+  };
+  await boards.remove(await boards.read(board.id));
+  refusing.when = () => false;
+  const [entry] = await trash();
+  if (!entry) throw new Error("Expected a board in Trash");
+  const receipt = new URL("partial.ttl", entry.url).href;
+  expect(await status(receipt)).toBe(200);
+
+  refusing.when = (method, url) =>
+    first === "restored"
+      ? method === "PUT" && url === board.id
+      : method === "DELETE" && url === entry.url;
+  expect((await act(first)([entry])).failed).toHaveLength(1);
+  expect(await status(entry.url)).toBe(200);
+
+  refusing.when = () => false;
+  expect((await act(then)(await trash())).failed).toEqual([]);
+  expect(await trash()).toEqual([]);
+  expect(await status(receipt)).toBe(404);
+  if (then === "restored") expect((await boards.read(board.id)).scene).toEqual(board.scene);
+  else for (const url of [board.id, ...parts]) expect(await status(url)).toBe(404);
+});

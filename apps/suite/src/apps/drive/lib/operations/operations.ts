@@ -1440,6 +1440,27 @@ async function removeRecoveryMarker(
   await discardRecoveryRdf(client, url, current, (data) => sameGraph(expected, data));
 }
 
+/** Restore and Delete forever give a board's record a new owner, or none. A receipt left by the
+ * move that put it here still names the earlier one, and would refuse every later attempt. Record
+ * what it says in the index, then remove it, while it can still be told that both belong together. */
+async function settleBoardMarker(
+  client: DriveClient,
+  driveRoot: string,
+  entry: TrashEntry,
+  owner: string | undefined,
+  marker: NonNullable<Awaited<ReturnType<typeof recoveryRecord>>>,
+  versions: Map<string, string>,
+): Promise<void> {
+  await updateIndex(client, driveRoot, (index) => {
+    const record = transferRecord(index, entry.url);
+    requireRecoveryIdentity(record, versions.get(entry.url));
+    if (record.status !== "pending") return false;
+    record.status = marker.status;
+    versions.set(entry.url, recoveryIdentity(record));
+  });
+  await removeRecoveryMarker(client, driveRoot, entry, owner, recoveryIdentity(marker.record));
+}
+
 /** Foreign slot members belong to another writer; leave their container intact. */
 async function removeEmptySlot(client: DriveClient, slot: string): Promise<void> {
   try {
@@ -1823,7 +1844,7 @@ async function restoreEntriesUnlocked(
         if (entry.etag === undefined || !entry.verifyHeaders)
           source = { ...discoveryOptions(current), ...entry, etag: current.etag };
       }
-      const receipt = await checkedRecoveryRecord(client, driveRoot, entry, leaseOwner);
+      let receipt = await checkedRecoveryRecord(client, driveRoot, entry, leaseOwner);
       const fallback = receipt?.record.restoredLocation;
       if (restoredLocation && fallback && restoredLocation !== fallback)
         throw new DriveError("conflict", 409, recoveryMarker(driveRoot, entry));
@@ -1842,6 +1863,10 @@ async function restoreEntriesUnlocked(
         const { drawing, canvas } = await boardDrawing(client, entry, record);
         if (!canvas) throw new BoardFilesKeptError(drawing);
         guards.push(canvas);
+        if (receipt) {
+          await settleBoardMarker(client, driveRoot, entry, leaseOwner, receipt, versions);
+          receipt = undefined;
+        }
       }
       // Workbook and presentation RDF contains absolute internal links. Restoring to a different slug
       // would leave them pointing at the file now there, so retain the trash copy.
@@ -2395,10 +2420,14 @@ async function deleteForeverUnlocked(
         versions.set(entry.url, recoveryIdentity(record));
       });
       const owner = captured.leaseOwner;
-      const marker = await checkedRecoveryRecord(client, driveRoot, entry, owner);
-      const receipt = marker && recoveryIdentity(marker.record);
+      let marker = await checkedRecoveryRecord(client, driveRoot, entry, owner);
       const archive = await capturePolicyArchive(client, entry.url);
       client.bindRecoveryPolicy?.(entry.url, archive);
+      if (marker && isBoardOriginal(client, entry.original)) {
+        await settleBoardMarker(client, driveRoot, entry, owner, marker, versions);
+        marker = undefined;
+      }
+      const receipt = marker && recoveryIdentity(marker.record);
       await removeBoardParts(client, driveRoot, entry, captured, (record) =>
         versions.set(entry.url, recoveryIdentity(record)),
       );
