@@ -12,6 +12,11 @@ relay on the storage server, including a room address template for edits.
 The server must check read access on delivery and edit access on each update. A cursor or a display
 name proves nothing about who may edit.
 
+A new document takes its title from the first line as you write. It stops
+following that line when you finish it, choose a title or receive another
+writer's change. If two people give it different titles, Docs asks which to
+keep. Connecting the cursors leaves the selection and typing style in place.
+
 After the first save, Docs saves after a two-second pause or within three seconds
 of continuous typing, subject to connectivity. Editors follow the log and readers
 follow the saved document. Where notifications are unavailable, Docs checks for
