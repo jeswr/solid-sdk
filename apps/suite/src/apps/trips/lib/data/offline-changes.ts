@@ -15,6 +15,7 @@ import {
   type TripSnapshot,
   type TripsStore,
 } from "@jeswr/solid-trips";
+import type { TripsState } from "../../state/trips-state";
 import { kindLabels } from "../booking-form";
 import { addItems, readNotes, readWords, removeItem, tickItem, writeText } from "../packing";
 import { type SeenReaders, savedStore } from "./saved";
@@ -484,21 +485,18 @@ export function offlineStore(
 }
 
 /** The part of the Trips state that saving the changes later needs. */
-export interface Target {
-  getSnapshot(): TripSnapshot & { saving: number; error?: string | undefined };
-  subscribe(listener: () => void): () => void;
-  resolveId(id: string): string;
-  edit(id: string, patch: Partial<Omit<Trip, "id" | "etag">>): void;
-  editWords(
-    id: string,
-    change: (now: Pick<Trip, "notes" | "checklist">) => Pick<Trip, "notes" | "checklist">,
-  ): void;
-  add(trip: Trip): void;
-  put(tripId: string, create: readonly Reservation[], link: readonly Reservation[]): void;
-  editBooking(id: string, input: ReservationInput): void;
-  removeTrip(id: string): unknown;
-  removeBooking(id: string, tripId: string): unknown;
-}
+export type Target = Pick<
+  TripsState,
+  | "getSnapshot"
+  | "resolveId"
+  | "edit"
+  | "editWords"
+  | "add"
+  | "put"
+  | "editBooking"
+  | "removeTrip"
+  | "removeBooking"
+>;
 const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
 const isWords = (op: Operation) => "text" in op || (op.kind === "field" && op.field === "notes");
 /** Changes to one trip that take one request together. */
@@ -507,7 +505,7 @@ const together = (a: Operation, b: Operation) =>
   (isWords(a) ? isWords(b) : a.kind === "field" && b.kind === "field" && !isWords(b));
 
 /** Sends changes that take one request together. Answers whether the pod has them. */
-export function send(
+export async function send(
   ops: readonly Operation[],
   state: Target,
   signal: AbortSignal,
@@ -517,14 +515,15 @@ export function send(
   const [op] = ops as [Operation];
   const trip = byId(state.getSnapshot().trips, op.id);
   let overtaken = false;
-  if (op.kind === "new trip") state.add(op.trip);
-  else if (op.kind === "delete trip") state.removeTrip(op.id);
-  else if (op.kind === "booking") state.editBooking(op.id, inputOf(op.to));
+  let saved: Promise<boolean>;
+  if (op.kind === "new trip") saved = state.add(op.trip);
+  else if (op.kind === "delete trip") saved = state.removeTrip(op.id).saved;
+  else if (op.kind === "booking") saved = state.editBooking(op.id, inputOf(op.to));
   else if (op.kind === "put")
-    state.put(op.id, op.create ? [op.item] : [], op.create ? [] : [op.item]);
-  else if (op.kind === "take off") state.removeBooking(op.item.id, op.id);
+    saved = state.put(op.id, op.create ? [op.item] : [], op.create ? [] : [op.item]);
+  else if (op.kind === "take off") saved = state.removeBooking(op.item.id, op.id).saved;
   else if (isWords(op))
-    state.editWords(op.id, (now) =>
+    saved = state.editWords(op.id, (now) =>
       (ops as readonly Edit[]).reduce(
         (words, each) => {
           if (each.kind === "field" && !chosen) {
@@ -541,25 +540,14 @@ export function send(
       ),
     );
   else
-    state.edit(
+    saved = state.edit(
       op.id,
       (ops as readonly Extract<Operation, { kind: "field" }>[]).reduce(
         (patch, { field, to }) => Object.assign(patch, patchFor(trip as Trip, field, to)),
         {},
       ),
     );
-  return new Promise<boolean>((resolve) => {
-    const look = () => {
-      const { saving, error } = state.getSnapshot();
-      if (saving && !signal.aborted) return;
-      stop();
-      signal.removeEventListener("abort", look);
-      resolve(!signal.aborted && !error && !overtaken);
-    };
-    const stop = state.subscribe(look);
-    signal.addEventListener("abort", look);
-    look();
-  });
+  return (await saved) && !signal.aborted && !overtaken;
 }
 const ABOUT: Record<Exclude<Field, "notes">, string> = {
   name: "name",

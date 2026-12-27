@@ -800,3 +800,35 @@ it.each([
   expect(retry).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
   expect(message).toHaveBeenCalledOnce();
 });
+
+it.each([
+  true,
+  false,
+])("settles a replayed rename only from its own result (refused %s)", async (refused) => {
+  const t = await away();
+  const other = await t.make("Braga", []);
+  t.offline.edit(t.id, { name: "My new name" });
+  await t.idle();
+  const save = t.store.saveTrip;
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<void>();
+  vi.spyOn(t.store, "saveTrip").mockImplementation(async (trip, options) => {
+    if (trip.id === t.id) {
+      started.resolve();
+      await response.promise;
+    }
+    if ((trip.id === t.id) === refused) throw new Error("Refused");
+    return save(trip, options);
+  });
+  const sending = t.back();
+  await started.promise;
+  t.state.edit(other, { archived: true });
+  response.resolve();
+  const result = await sending;
+  await t.settle();
+  const stored = (await t.store.load()).trips;
+  expect(stored.find((trip) => trip.id === t.id)?.name).toBe(refused ? "Lisbon" : "My new name");
+  expect(!!stored.find((trip) => trip.id === other)?.archived).toBe(refused);
+  expect(result.failed).toHaveLength(refused ? 1 : 0);
+  expect(queued(t.kept.read())).toHaveLength(refused ? 1 : 0);
+});

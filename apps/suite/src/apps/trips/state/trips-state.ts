@@ -72,10 +72,12 @@ type Pending = {
   /** Takes the result of a try made once Trips has closed. */
   settle?(unsaved?: Unsaved): void;
 };
+type Queued = Pending & { complete(saved: boolean): void };
 /** Told why a form's changes were not saved, once the form has closed. */
 export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
 export type Undo = (onSaved?: () => void, onFailed?: () => void) => void;
+type Removal = Undo & { saved: Promise<boolean> };
 /** What the undo of a deletion needs to know about it. */
 interface Deletion {
   /** The records just before it, as the pod held them. */
@@ -181,7 +183,7 @@ export function createTripsState(
       if (!confirmed.trips.some((trip) => trip.id === on && trip.reservations.includes(id)))
         addedHere.delete(id);
   }
-  let pending: Pending[] = [];
+  let pending: Queued[] = [];
   let view: TripsView = { ...initial, saving: 0 };
   let alive = true;
   const listeners = new Set<() => void>();
@@ -294,7 +296,7 @@ export function createTripsState(
   let refreshing: Promise<void> | undefined;
   // A request already sent outlives the component. Reopening waits for it even after disposal.
   let writing = Promise.resolve();
-  async function drain(next: Pending) {
+  async function drain(next: Queued) {
     if (refreshing) await refreshing;
     let error: string | undefined;
     let settled = () => next.onSaved?.();
@@ -307,7 +309,10 @@ export function createTripsState(
         const kept = pending;
         pending = [];
         onBusy(false);
-        for (const each of kept) each.onSaved?.();
+        for (const each of kept) {
+          each.complete(false);
+          each.onSaved?.();
+        }
         return;
       }
       let latest = true;
@@ -337,6 +342,7 @@ export function createTripsState(
     pending = pending.slice(1);
     if (!pending.length) onBusy(false);
     publish(error);
+    next.complete(error === undefined);
     if (alive) settled();
     if (next.settle) next.settle(unsaved);
     else if (unsaved) onLost(unsaved);
@@ -344,11 +350,15 @@ export function createTripsState(
     if (following) await drain(following);
   }
   function enqueue(operation: Pending) {
+    // Replay needs this request's result, even if another request is already waiting.
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const next = { ...operation, complete: resolve };
     const start = !pending.length;
-    pending.push(operation);
+    pending.push(next);
     if (start) onBusy(true);
     publish();
-    if (start) writing = drain(operation);
+    if (start) writing = drain(next);
+    return promise;
   }
   /** `opened` is the `version` of the trip that the person was shown when they began. */
   function edit(
@@ -370,7 +380,7 @@ export function createTripsState(
         trips: snapshot.trips.map((trip) => (trip.id === actual(id) ? written : trip)),
       };
     };
-    enqueue({
+    return enqueue({
       of: { what: tripName(id) },
       about: () => [id],
       onRefused,
@@ -427,7 +437,7 @@ export function createTripsState(
         trips: snapshot.trips.map((entry) => (entry === trip ? written : entry)),
       };
     };
-    enqueue({
+    return enqueue({
       of: { what: tripName(id) },
       about: () => [id],
       onRefused,
@@ -561,7 +571,7 @@ export function createTripsState(
       reservations: [...snapshot.reservations, ...create],
     });
     const lost: Deletion = { before: withThese(view), unsure: true, unsaved: true };
-    enqueue({
+    return enqueue({
       of: {
         // A trip that isn't saved yet is what they wait for, so they are retried after it.
         what: actual(tripId).startsWith("pending:")
@@ -942,7 +952,7 @@ export function createTripsState(
    * Take a booking off a trip. One the person added is deleted with it; one from the mail
    * connector keeps its own document. Returns the way back.
    */
-  function removeBooking(reservationId: string, tripId: string): Undo {
+  function removeBooking(reservationId: string, tripId: string): Removal {
     const selected = view.reservations.find((item) => is(item, reservationId));
     const trip = view.trips.find((entry) => is(entry, tripId));
     // Every document that confirms the same booking: leaving one would bring it straight back.
@@ -1018,8 +1028,8 @@ export function createTripsState(
         };
       },
     };
-    enqueue(operation);
-    return undoFor(tripId, same, false, deletion);
+    const saved = enqueue(operation);
+    return Object.assign(undoFor(tripId, same, false, deletion), { saved });
   }
   return {
     getSnapshot: () => view,
@@ -1055,7 +1065,7 @@ export function createTripsState(
       // Assign it before the request so a lost reply and the copy kept here agree.
       const trip = input.created ? input : { ...input, created: new Date().toISOString() };
       const lost: Deletion = { before: view, unsure: true };
-      enqueue({
+      return enqueue({
         of: { what: `trip ${trip.name}` },
         onRefused,
         again: wayBack(trip.id, [], true, lost),
@@ -1099,7 +1109,7 @@ export function createTripsState(
           reservations: snapshot.reservations.map((item) => (item === current ? written : item)),
         };
       };
-      enqueue({
+      return enqueue({
         of: { what: bookingName(input) },
         about: () => [reservationId],
         onRefused,
@@ -1120,7 +1130,7 @@ export function createTripsState(
      * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
      * Returns the way back, which gives the trip and those bookings new documents.
      */
-    removeTrip(id: string): Undo {
+    removeTrip(id: string): Removal {
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
@@ -1187,8 +1197,8 @@ export function createTripsState(
           };
         },
       };
-      enqueue(operation);
-      return shown ? undoFor(id, bookings, true, deletion) : () => {};
+      const saved = enqueue(operation);
+      return Object.assign(shown ? undoFor(id, bookings, true, deletion) : () => {}, { saved });
     },
     move(reservationId: string, fromId: string, toId: string) {
       // One inside the trip's own document is copied into Trips first.
