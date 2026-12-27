@@ -148,6 +148,22 @@ test.describe("Egyptian Arabic number formatting", () => {
     await left.fill("٢");
     await top.fill("١٫٢٧");
     await expect(dialog.getByRole("alert")).toHaveCount(0);
+    // The preview represents physical sides of the paper in every writing direction.
+    const ratio = await dialog.locator(".docs-page-setup-sheet").evaluate((sheet) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(sheet);
+      return Number.parseFloat(paddingLeft) / Number.parseFloat(paddingRight);
+    });
+    expect.soft(ratio).toBeCloseTo(20 / 25.4, 2);
+    const titleRight = await dialog
+      .getByRole("heading", { name: "Page setup" })
+      .evaluate((title) => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        return range.getBoundingClientRect().right;
+      });
+    const close = await dialog.getByRole("button", { name: "Close", exact: true }).boundingBox();
+    if (!close) throw new Error("Expected a visible close button");
+    expect(titleRight).toBeLessThanOrEqual(close.x);
     await page.screenshot({ path: `e2e/screenshots/docs-margin-ar-${info.project.name}.png` });
     expect(seriousViolations(await new AxeBuilder({ page }).analyze())).toEqual([]);
     await dialog.getByRole("button", { name: "Save", exact: true }).press("Enter");
