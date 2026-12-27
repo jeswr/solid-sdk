@@ -211,6 +211,12 @@ it.each([
     return Math.floor((n / 2 ** 32) * size);
   };
   const t = await twoTabs();
+  const source = await t.make("Coimbra", [
+    { ...stay, title: "Riverside", reservationNumber: "MOVE1" },
+  ]);
+  const moving = t.booking("Riverside", source);
+  assert.isDefined(moving);
+  const moveAt = random(101) % 8;
   const expected = { name: "Porto", notes: "", destination: "" };
   const read = () => t.store.load();
   const check = (snapshot: TripSnapshot) => {
@@ -224,7 +230,12 @@ it.each([
     expect(snapshot.reservations.find(({ id }) => id === t.room.id)).toMatchObject({
       reservationNumber: "HOTEL7",
     });
+    expect(snapshot.reservations.find(({ id }) => id === moving.id)).toMatchObject({
+      reservationNumber: "MOVE1",
+    });
+    expect(snapshot.trips.some((trip) => trip.reservations.includes(moving.id))).toBe(true);
     expect(t.calls).not.toContain(`DELETE ${documentOf(t.room.id)}`);
+    expect(t.calls).not.toContain(`DELETE ${documentOf(moving.id)}`);
   };
   const outcomes = ["ok", "lost", "refused", "closed"] as const;
   const fields = ["name", "notes", "destination"] as const;
@@ -258,6 +269,36 @@ it.each([
     await retry.send();
     check(await read());
     expect(retry.edits.read()).toBeUndefined();
+    if (step === moveAt) {
+      const snapshot = await read();
+      const mover = t.disconnected({
+        trips: snapshot.trips,
+        reservations: snapshot.reservations.filter((item) => item.id === moving.id),
+      });
+      mover.move(moving.id, source, t.b);
+      await mover.finished();
+      await mover.removeTrip(source).saved;
+      const sender = await t.reopen();
+      const reply = outcomes[ending];
+      saves.mockImplementationOnce(async (trip, options) => {
+        if (reply === "refused") throw new Error("Refused link");
+        const saved = await save(trip, options);
+        if (reply === "lost") throw new TypeError("Lost link reply");
+        if (reply === "closed") sender.stop.abort();
+        return saved;
+      });
+      await sender.send();
+      const current = await read();
+      check(current);
+      if (reply !== "ok")
+        expect(current.trips.find((trip) => trip.id === source)?.reservations).toContain(moving.id);
+      await (await t.reopen()).send();
+      const moved = await read();
+      check(moved);
+      expect(moved.trips.find((trip) => trip.id === source)).toBeUndefined();
+      expect(moved.trips.find((trip) => trip.id === t.b)?.reservations).toContain(moving.id);
+      expect(sender.edits.read()).toBeUndefined();
+    }
     if (random(2) && step !== 7) continue;
     const away = t.disconnected({ trips: (await read()).trips, reservations: [] });
     const undo = away.removeTrip(t.a);
@@ -277,6 +318,20 @@ it.each([
     expect(now.trips.find(({ id }) => id === t.a)?.reservations).toEqual([t.room.id]);
     expect(sender.edits.read()).toBeUndefined();
   }
+  // Finally let a deletion stand. The only view that asked for it could
+  // never read the booking file, including these freshly added notes.
+  const away = t.disconnected({ trips: (await read()).trips, reservations: [] });
+  await away.removeTrip(t.a).saved;
+  const notes = `Check-in ${random(1000)}`;
+  await t.store.updateReservation(t.room, { ...stay, notes });
+  const last = await t.reopen();
+  await last.send();
+  const current = await read();
+  check(current);
+  expect(current.trips.some((trip) => trip.id === t.a)).toBe(false);
+  expect(current.reservations.find((item) => item.id === t.room.id)?.notes).toBe(notes);
+  expect(last.state.getSnapshot().retained).toMatchObject([{ count: 1 }]);
+  expect(last.edits.read()).toBeUndefined();
 });
 
 it("keeps the unseen file out of automatic cleanup even when Delete must be retried", async () => {
