@@ -17,6 +17,10 @@ import { ChartWorkspace } from "../src/apps/sheets/components/chart-workspace";
 import { chartPicture, pictureDrawing } from "../src/apps/sheets/lib/charts/picture";
 import { shiftChartRanges } from "../src/apps/sheets/lib/charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
+import {
+  type AnchorDeletions,
+  WorkbookCommentAnchors,
+} from "../src/apps/sheets/lib/comments/anchors";
 import type { GridLayout, GridView, SheetEngine, Snapshot } from "../src/apps/sheets/lib/contract";
 import type { StructuralEdit } from "../src/apps/sheets/lib/refs";
 import { act, click, h, mount } from "./drive-ui-dom";
@@ -85,7 +89,9 @@ async function open(charts: ChartSpec[], { readOnly = false, panel = false, widt
     show: vi.fn(),
     wheel: vi.fn(),
   };
+  const anchors = new WorkbookCommentAnchors(data);
   const engine = {
+    trackCommentDraft: anchors.track.bind(anchors),
     snapshot: () => structuredClone(data),
     peek: () => ({ ...data }),
     view: () => view,
@@ -133,10 +139,18 @@ async function open(charts: ChartSpec[], { readOnly = false, panel = false, widt
     change: (next: ChartSpec[]) => act(() => engine.setCharts(withCharts({}, next).charts)),
     charts: () => readCharts(data).charts,
     structures,
+    anchors,
+    structural(edit: StructuralEdit, inverse?: AnchorDeletions) {
+      const removed = anchors.shift(edit);
+      if (inverse) anchors.revive(inverse);
+      for (const listener of structures) listener(edit);
+      return removed;
+    },
     /** Rows put in above everything, by this person or another. */
     insertRows: (count: number, sheet = "data") =>
       act(() => {
         const edit = { sheet, axis: "row", kind: "insert", index: 1, count } as const;
+        anchors.shift(edit);
         engine.setCharts(
           withCharts({}, shiftChartRanges(readCharts(data).charts, sheet, edit)).charts,
         );
@@ -669,6 +683,49 @@ it("brings a deleted chart back with its own cells after rows were added above",
 const lastUndo = () =>
   (mocks.toast.mock.lastCall as unknown as [string, { action: { onClick(): void } }])[1].action
     .onClick;
+
+it.each([
+  ["row", 2],
+  ["row", 1],
+  ["column", 2],
+  ["column", 1],
+] as const)("restores the chart with its cells after undoing a %s deletion of size %i", async (axis, count) => {
+  const original = { ...spec, range: "A1:B2", place: { row: 0, column: 0, ...at, dx: 4, dy: 7 } };
+  const o = await open([original]);
+  await press(o.box(), "Delete");
+  const undo = lastUndo();
+  const remove = { sheet: "data", axis, kind: "delete", index: 1, count } as const;
+  const restore = { ...remove, kind: "insert" } as const;
+  for (let pass = 0; pass < 2; pass++) {
+    const deleted = o.structural(remove);
+    o.structural(restore, deleted);
+  }
+  await act(undo);
+  expect(o.charts()).toEqual([original]);
+  expect(o.anchors.identitySnapshot().drafts).toEqual({});
+  expect(o.anchors.snapshot()).toEqual({});
+});
+
+it("restores a rectangular chart source after its boundary rows change order", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const remove = { sheet: "data", axis: "row", kind: "delete", index: 1, count: 3 } as const;
+  const deleted = o.structural(remove);
+  o.structural({ ...remove, kind: "insert" }, deleted);
+  o.structural({ ...remove, kind: "reorder", count: 1, destination: 4 });
+  await act(lastUndo());
+  expect(o.charts()[0]?.range).toBe("A1:B3");
+});
+
+it("keeps a deleted chart source separate from new rows at the same address", async () => {
+  const o = await open([spec]);
+  await press(o.box(), "Delete");
+  const remove = { sheet: "data", axis: "row", kind: "delete", index: 1, count: 3 } as const;
+  o.structural(remove);
+  o.structural({ ...remove, kind: "insert" });
+  await act(lastUndo());
+  expect(o.charts()[0]?.range).toBeNull();
+});
 
 it("marks charts with unfamiliar kinds or settings at their place on the sheet", async () => {
   const o = await open([spec]);

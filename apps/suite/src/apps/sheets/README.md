@@ -56,8 +56,10 @@ somebody moves or sizes it: opening a workbook never writes. Charts scroll under
 columns, move by mouse, finger or arrow keys, resize from the corner or with Shift+arrows, and
 export as a PNG. The chart menu offers “Copy as picture” and “Download as picture” to viewers
 and editors alike. Both draw the same title, plot and wrapped legend in the current theme.
-Browsers that block clipboard access can still download the file. Deleting
-a chart offers Undo; Ctrl+Z on a chart takes back its last move or resize here, and is separate
+Browsers that block clipboard access can still download the file. While the Undo notice for
+a deleted chart is open, temporary cell anchors follow its source and position through
+deletions and their reversal. Fresh rows at the same address do not revive a deleted source.
+Ctrl+Z on a chart takes back its last move or resize here, and is separate
 from the cells' undo. A drag of a finger scrolls the cells (`lib/engine/touch.ts`), except from
 the selected cells, where it extends the selection.
 

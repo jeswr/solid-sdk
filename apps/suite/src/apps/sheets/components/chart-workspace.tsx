@@ -19,7 +19,7 @@ import {
 } from "react";
 import { chartModel, suggestTitle } from "../lib/charts/model";
 import { freePlace, rectOf } from "../lib/charts/place";
-import { chartSheet, chartSource, shiftChartRanges, specValues } from "../lib/charts/range";
+import { chartSheet, chartSource, specValues, trackDeletedChart } from "../lib/charts/range";
 import {
   CHART_UNAVAILABLE,
   type ChartSpec,
@@ -138,7 +138,7 @@ export function ChartWorkspace({
   const [current, setCurrent] = useState(snapshot);
   const [draft, setDraft] = useState<ChartSpec>();
   const openedSource = useRef<ChartSpec | undefined>(undefined);
-  const sourceWhenTyping = useRef<ChartSpec | undefined>(undefined);
+  const sourceWhenTyping = useRef<Pick<ChartSpec, "range"> | undefined>(undefined);
   const [inserting, setInserting] = useState(false);
   const [error, setError] = useState("");
   const insert = useRef<HTMLButtonElement>(null);
@@ -214,12 +214,9 @@ export function ChartWorkspace({
     if (!persist(all.filter((chart) => chart.id !== spec.id))) return;
     if (!open) engine?.focus?.();
     // Undo puts it back beside its cells, wherever rows and columns have taken them.
-    let chart = spec;
-    const unsubscribe = engine?.onStructure?.((edit) => {
-      chart = shiftChartRanges([chart], edit.sheet, edit)[0] as ChartSpec;
-    });
+    const pending = trackDeletedChart(engine, spec);
     const stop = () => {
-      if (undo.current.delete(stop)) unsubscribe?.();
+      if (undo.current.delete(stop)) pending.dispose();
     };
     undo.current.add(stop);
     toast(`Deleted ${spec.title ? `“${spec.title}”` : "the chart"}`, {
@@ -230,6 +227,7 @@ export function ChartWorkspace({
         label: "Undo",
         onClick: () => {
           if (!undo.current.has(stop)) return;
+          const chart = pending.current();
           stop();
           const latest = latestBook();
           const now = readCharts(latest).charts;

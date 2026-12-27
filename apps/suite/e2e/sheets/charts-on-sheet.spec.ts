@@ -87,6 +87,28 @@ test("puts a chart on the sheet, where it moves, resizes, follows its cells and 
   expect(again.y).toBeCloseTo(kept.y, 0);
 });
 
+test("chart Undo follows the rows restored by spreadsheet Undo", async ({ page }) => {
+  const chart = await budget(page);
+  await expect(chart).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(chart).toHaveCount(0);
+  await select(page, "A1:A3");
+  await chooseFrom(page, "Edit", "3 rows", "Delete");
+  await expect.poll(async () => (await cells(page))?.trim()).toBe("");
+  await chooseFrom(page, "Edit", "Undo");
+  await expect.poll(() => cells(page)).toBe("Month,Rent\r\nJan,800\r\nFeb,805\r\n");
+  await page
+    .locator("[data-sonner-toast]")
+    .getByRole("button", { name: "Undo", exact: true })
+    .click();
+  const drawing = chart.getByRole("img", { name: /^Rent .*800 to 805/ });
+  await expect(drawing).toBeVisible();
+  await expect(page.getByText("Saved to your pod", { exact: true })).toBeVisible();
+  await page.reload();
+  await waitForEngine(page);
+  await expect(drawing).toBeVisible();
+});
+
 test("keys pressed on a chart never reach the cells, and a deleted chart comes back with Undo", async ({
   page,
 }) => {

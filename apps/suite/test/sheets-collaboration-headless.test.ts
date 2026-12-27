@@ -111,6 +111,7 @@ vi.mock("@/lib/session/pod-session", () => ({
 }));
 
 import * as Y from "yjs";
+import { trackDeletedChart } from "../src/apps/sheets/lib/charts/range";
 import { type ChartSpec, readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import {
   cells,
@@ -357,6 +358,36 @@ it("keeps absolute/mixed range and other-sheet formula references attached to th
       ).toBe("='Data Sheet'!$D$5");
     }
   } finally {
+    p.dispose();
+  }
+});
+
+it.each([
+  "left",
+  "right",
+] as const)("tracks the chart's source while the %s grid undoes a deletion", async (side) => {
+  const p = await pair();
+  const engine = p.left.engine;
+  const spec = readCharts(engine.snapshot()).charts[0] as ChartSpec;
+  engine.setCharts?.({ version: 1, entries: [] });
+  const pending = trackDeletedChart(engine, spec);
+  try {
+    await p[side].structural("row", "remove", 0, 3);
+    p.sync();
+    expect(pending.current().range).toBeNull();
+    await p[side].undo();
+    p.sync();
+    expect(pending.current().range).toBe("A1:B3");
+    await p[side].redo();
+    p.sync();
+    await p[side].undo();
+    p.sync();
+    await p.right.structural("row", "insert", 0);
+    p.sync();
+    expect(pending.current().range).toBe("A2:B4");
+    expect(readCharts(engine.snapshot()).charts).toEqual([]);
+  } finally {
+    pending.dispose();
     p.dispose();
   }
 });
