@@ -308,6 +308,11 @@ describe("Word", () => {
 });
 
 describe("Markdown", () => {
+  it("keeps both definitions in the text when a note label is ambiguous", () => {
+    const source = "Plan[^a] and notes[^b]\n\n[^a]: Earlier\n\n[^a]: Later\n\n[^b]: Confirmed";
+    const { json } = importMarkdown(source, "notes.md", "editable");
+    expect(read(json)).toEqual(["Plan[^a] and notes{Confirmed}", "[^a]: Earlier", "[^a]: Later"]);
+  });
   it("keeps a matching reference and its definition in text and imports them as one editable note in a file", async () => {
     const source = "The route[^a].\n\n[^a]: Check the **map**.";
     const body = importMarkdown(source, "plan.md");

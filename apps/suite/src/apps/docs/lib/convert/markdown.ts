@@ -946,7 +946,7 @@ let mappingSkipped: SkippedItem[] = [];
 /** Our names for the footnotes of the current import, by the names they have in it. */
 let noteLabels: ReadonlyMap<string, string> = new Map();
 /** The Markdown of each note, as the containers around it were read. */
-let noteSources = new Map<string, string>();
+let noteSources = new Map<string, string | undefined>();
 const FOOTNOTE = /\[\^((?:\\.|[^\]\\\s[])+)\]/;
 const FOOTNOTE_START = new RegExp(`^${FOOTNOTE.source}`);
 const FOOTNOTE_NOTE = new RegExp(`^ {0,3}${FOOTNOTE.source}:[ \\t]*([^\\n]*)(?:\\n|$)`);
@@ -1319,7 +1319,9 @@ markdown.instance.use({
       // This runs in every block container, after literal code has been handled.
       const note = footnoteNote(source);
       if (note && noteLabels.has(note.label)) {
-        if (!noteSources.has(note.label)) noteSources.set(note.label, note.text);
+        // No one definition can stand for two. Leave every occurrence in
+        // the text on the next pass so neither writer's words are dropped.
+        noteSources.set(note.label, noteSources.has(note.label) ? undefined : note.text);
         return { type: "def", raw: note.raw, tag: `^${note.label}`, href: "", title: "" };
       }
       // A note that nothing refers to stays as text; it isn't a link's address.
@@ -1702,7 +1704,9 @@ function parseWithFootnotes(source: string, mode: "text" | "editable") {
     const json = parse(source);
     noteLabels = new Map();
     const used = new Set(jsonFootnotes(json));
-    const whole = [...labels].filter(([label, id]) => used.has(id) && noteSources.has(label));
+    const whole = [...labels].filter(
+      ([label, id]) => used.has(id) && noteSources.get(label) !== undefined,
+    );
     if (whole.length === labels.size) {
       const notes = whole.map(([label, id]) => [
         id,
