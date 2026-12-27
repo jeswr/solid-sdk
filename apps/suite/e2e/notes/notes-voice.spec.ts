@@ -147,12 +147,13 @@ test.describe(() => {
     await page.goBack();
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/\/notes\/?$/);
-    await expect(page.locator("html")).not.toHaveAttribute("data-phone-keyboard");
+    // The shell keeps the form still until the keyboard has really gone, not just lost its field.
     await page.evaluate(() => {
       const view = window.visualViewport as VisualViewport;
       Reflect.deleteProperty(view, "height");
       view.dispatchEvent(new Event("resize"));
     });
+    await expect(page.locator("html")).not.toHaveAttribute("data-phone-keyboard");
     await openNote(page, "Waterside");
     await expect(button(dialog, "Play Wind & waves")).toBeVisible();
     await expect(dialog.getByRole("status").first()).toHaveText("Saved");
