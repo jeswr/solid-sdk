@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import type { CDPSession, Page } from "@playwright/test";
 import { capture, card, expect, test } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 const FILE = "settings/suite/notes.ttl";
 const titles = (page: Page) => page.locator(".notes-card h3");
@@ -54,13 +56,22 @@ test("pins, colours and order follow the person to another browser", async ({ pa
   await card(page, "Apples").getByRole("button", { name: "Pin note", exact: true }).click();
   await expect(titles(page)).toHaveText(["Apples", "Candles", "Bread"]);
   await card(page, "Bread").hover();
-  await card(page, "Bread").getByRole("button", { name: "Note colour", exact: true }).click();
+  const colour = card(page, "Bread").getByRole("button", { name: "Note colour", exact: true });
+  await colour.click();
   await page.getByTitle("Teal", { exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(card(page, "Bread")).toHaveAttribute("data-note-colour", "teal");
-  await card(page, "Candles").locator(".notes-card-body").focus();
+  // Escape returns focus to Bread only once the colour picker has closed.
+  await expect(page.getByRole("dialog", { name: "Note colour", exact: true })).toBeHidden();
+  await expect(colour).toBeFocused();
+  await historySettled(page);
+  const candles = card(page, "Candles").locator(".notes-card-body");
+  await candles.focus();
+  await expect(candles).toBeFocused();
   await page.keyboard.press("Shift+J");
   await expect(titles(page)).toHaveText(["Apples", "Bread", "Candles"]);
+  await expect(page.getByRole("status").filter({ hasText: "Moved to 2 of 2" })).toHaveCount(1);
+  await expect(candles).toBeFocused();
   await expect.poll(() => unsent(page)).toEqual(["[]"]);
   await onAnotherDevice(page);
   await expect(titles(page)).toHaveText(["Apples", "Bread", "Candles"]);

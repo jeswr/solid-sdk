@@ -602,8 +602,8 @@ body:has(.notes-workspace) [data-slot="tooltip-content"] {
   padding: 0;
 }
 .notes-card button,
-.notes-dialog button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]),
-.notes-capture button {
+:is(.notes-dialog, .notes-capture)
+  button:where([data-variant="ghost"], [data-variant="outline"], [data-variant="link"]) {
   color: inherit;
 }
 .notes-labels {

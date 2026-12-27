@@ -2,7 +2,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // Quick capture as people do it on a phone: a photo, a shopping list, a word looked up.
 import { deflateSync } from "node:zlib";
-import type { Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import {
   audit,
   capture,
@@ -48,15 +48,9 @@ function photo() {
     ]),
   };
 }
-const drawn = (page: Page, where: string) =>
+const drawn = (picture: Locator) =>
   expect
-    .poll(() =>
-      page
-        .locator(where)
-        .first()
-        .evaluate((image: HTMLImageElement) => image.naturalWidth)
-        .catch(() => 0),
-    )
+    .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth).catch(() => 0))
     .toBeGreaterThan(0);
 
 test.describe("on a phone or tablet", () => {
@@ -78,24 +72,31 @@ test.describe("on a phone or tablet", () => {
       await chooser.setFiles(photo());
     };
     await pick(true);
-    await drawn(page, ".notes-capture-images img");
+    await drawn(page.locator(".notes-capture-images img"));
     await expect(page.getByRole("button", { name: "Choose from Drive or Photos" })).toBeVisible();
     await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Coastal walk");
     await page.getByRole("textbox", { name: "Description of image 1" }).fill("The headland");
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await expect(card(page, "Coastal walk")).toHaveAttribute("aria-busy", "false");
+    await historySettled(page);
     const dialog = await openNote(page, "Coastal walk");
+    const seePicture = async (name: string) => {
+      const picture = dialog.getByRole("img", { name, exact: true });
+      await expect(picture).toBeVisible();
+      await drawn(picture);
+    };
+    await seePicture("The headland");
     await pick(false);
     await page.getByRole("textbox", { name: "Describe this image" }).fill("At the harbour");
     await page.getByRole("button", { name: "Insert image", exact: true }).tap();
-    await expect(dialog.getByRole("img", { name: "At the harbour" })).toBeVisible();
+    await seePicture("At the harbour");
+    await seePicture("The headland");
     await expect(dialog.getByRole("status").first()).toHaveText("Saved");
     await noSidewaysScroll(page, "device pictures");
     await historySettled(page);
     await page.reload();
-    for (const name of ["The headland", "At the harbour"]) {
-      await expect(dialog.getByRole("img", { name })).toBeVisible();
-    }
+    await seePicture("The headland");
+    await seePicture("At the harbour");
   });
 
   test("Close saves a long draft above the phone keyboard", async ({ page }) => {
@@ -111,7 +112,7 @@ test.describe("on a phone or tablet", () => {
       Object.defineProperty(view, "height", { configurable: true, value: 370 });
       view.dispatchEvent(new Event("resize"));
     });
-    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard", "");
+    await expect(page.locator("html")).toHaveAttribute("data-phone-keyboard");
     await expect(body).toBeFocused();
     const close = page.getByRole("button", { name: "Close", exact: true });
     await expect
@@ -128,6 +129,7 @@ test.describe("on a phone or tablet", () => {
       .toBe(true);
     await close.tap();
     await expect(card(page, "Field notes")).toHaveAttribute("aria-busy", "false");
+    await historySettled(page);
     await page.reload();
     const dialog = await openNote(page, "Field notes");
     await expect(dialog.getByRole("textbox", { name: "Note body" })).toContainText(
@@ -149,7 +151,7 @@ test.describe("on a phone or tablet", () => {
     ]);
     expect(await chooser.element().getAttribute("capture")).toBe("environment");
     await chooser.setFiles(photo());
-    await drawn(page, ".notes-capture-images img");
+    await drawn(page.locator(".notes-capture-images img"));
     await audit(page, "photo-capture");
     await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Parking spot");
     await page.getByRole("textbox", { name: "Description of image 1" }).fill("Level 3, bay 12");
@@ -157,7 +159,7 @@ test.describe("on a phone or tablet", () => {
     await expect(card(page, "Parking spot")).toHaveAttribute("aria-busy", "false");
     await historySettled(page);
     await page.reload();
-    await drawn(page, ".notes-card .notes-card-cover");
+    await drawn(page.locator(".notes-card .notes-card-cover"));
     const dialog = await openNote(page, "Parking spot");
     const [second] = await Promise.all([
       page.waitForEvent("filechooser"),
@@ -183,7 +185,7 @@ test("a photo taken without a connection waits on the device and goes with its n
   await expect(page.getByRole("heading", { name: "Notes you add appear here" })).toBeVisible();
   await context.setOffline(true);
   await page.getByLabel("Photo from the camera").setInputFiles(photo());
-  await drawn(page, ".notes-capture-images img");
+  await drawn(page.locator(".notes-capture-images img"));
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill("Trail sign");
   await page.getByRole("textbox", { name: "Description of image 1" }).fill("Turn left");
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -215,7 +217,7 @@ test("a photo taken without a connection waits on the device and goes with its n
     )
     .toBe(0);
   await page.reload();
-  await drawn(page, ".notes-card .notes-card-cover");
+  await drawn(page.locator(".notes-card .notes-card-cover"));
   const dialog = await openNote(page, "Trail sign");
   await expect(dialog.getByRole("img", { name: "Turn left" })).toHaveCount(1);
 });

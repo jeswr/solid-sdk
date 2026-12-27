@@ -16,6 +16,8 @@ import {
   PopoverTrigger,
   toast,
 } from "@jeswr/suite-ui";
+import { GapCursor } from "@tiptap/pm/gapcursor";
+import { Selection } from "@tiptap/pm/state";
 import { EditorContent, isMacOS, useEditor } from "@tiptap/react";
 import {
   Archive,
@@ -254,6 +256,13 @@ export function NoteDialog({ note }: { note: StoredNote }) {
     if (error) {
       toast.error(error);
       return false;
+    }
+    // A note can open with its first picture or recording selected. Add image must
+    // leave it in place. Give the upload a caret, even between two pictures.
+    if (editor && !editor.state.selection.empty) {
+      const { selection, tr } = editor.state;
+      const next = Selection.near(selection.$to);
+      editor.view.dispatch(tr.setSelection(next.empty ? next : new GapCursor(selection.$to)));
     }
     setImage({ file, ...(transfer ? { transfer } : {}) });
     return true;

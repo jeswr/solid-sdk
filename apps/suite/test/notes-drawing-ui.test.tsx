@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import "./drive-ui-dom";
+import { SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import { Editor } from "@tiptap/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -20,7 +21,7 @@ const changed = `${root}notes/media/updated.png`;
 const dot: Drawing = {
   width: 300,
   height: 200,
-  strokes: [{ colour: "#202124", tool: "pen", width: 1.5, points: [[100, 100]] }],
+  strokes: [{ colour: SCENE_PALETTE[0].hex, tool: "pen", width: 1.5, points: [[100, 100]] }],
 };
 const png = new Blob(
   [

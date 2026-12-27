@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY GPT-6.3 Astra
 import { crc32, deflateSync } from "node:zlib";
+import { SCENE_HIGHLIGHTS, SCENE_PALETTE } from "@jeswr/excalidraw-scene";
 import { expect, it } from "vitest";
 import { drawn, redone, startHistory, undone } from "../src/apps/notes/lib/drawing/history";
 import {
@@ -23,9 +24,10 @@ import {
   type Stroke,
 } from "../src/apps/notes/lib/drawing/strokes";
 
+const ink = SCENE_PALETTE[0].hex;
 const line = (y: number, more: Partial<Stroke> = {}): Stroke => ({
   tool: "pen",
-  colour: "#202124",
+  colour: ink,
   width: 1.5,
   points: [
     [10, y],
@@ -39,7 +41,7 @@ const stored = (more: object = {}, stroke: object = {}) =>
     v: 1,
     w: 300,
     h: 400,
-    s: [{ t: "pen", c: "#202124", w: 1, p: [1, 2, 3, 4], ...stroke }],
+    s: [{ t: "pen", c: ink, w: 1, p: [1, 2, 3, 4], ...stroke }],
     ...more,
   });
 const chunk = (type: string, data: Uint8Array) => {
@@ -59,7 +61,7 @@ const says = (text: string) => chunk("tEXt", Buffer.from(`Solid Suite drawing\0$
 it("keeps a drawing in its own picture and finds the same strokes there", async () => {
   const given = drawing(
     line(20),
-    line(40, { tool: "marker", colour: "#ffd43b", width: 5 }),
+    line(40, { tool: "marker", colour: SCENE_HIGHLIGHTS[0].hex, width: 5 }),
     line(60, { pressures: [0.25, 0.9] }),
   );
   const picture = await withStrokes(file(), given);
@@ -142,7 +144,7 @@ it("refuses strokes that Notes could not have written", () => {
     stored({ h: DRAWING_LIMITS.side + 1 }),
     stored({ s: [] }),
     stored({ s: "not strokes" }),
-    stored({ s: many(DRAWING_LIMITS.strokes + 1, { t: "pen", c: "#202124", w: 1, p: [1, 2] }) }),
+    stored({ s: many(DRAWING_LIMITS.strokes + 1, { t: "pen", c: ink, w: 1, p: [1, 2] }) }),
     stored({ more: 1 }),
     stored({}, { t: "eraser" }),
     stored({}, { c: "url(https://evil.example/)" }),
@@ -167,7 +169,7 @@ it("refuses strokes that Notes could not have written", () => {
     `${stored()}${" ".repeat(2 * 1024 * 1024)}`,
   ])
     expect(parseDrawing(text), text.slice(0, 100)).toBeUndefined();
-  const full = { t: "pen", c: "#202124", w: 1, p: many(DRAWING_LIMITS.strokePoints * 2, 1) };
+  const full = { t: "pen", c: ink, w: 1, p: many(DRAWING_LIMITS.strokePoints * 2, 1) };
   expect(parseDrawing(stored({ s: many(12, full) }))).toBeDefined();
   expect(parseDrawing(stored({ s: many(13, full) }))).toBeUndefined();
 });

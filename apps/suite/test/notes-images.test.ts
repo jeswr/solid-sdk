@@ -15,6 +15,7 @@ import {
 } from "../src/apps/notes/lib/images";
 import { planKeepImport } from "../src/apps/notes/lib/keep";
 import { createNotesStore, type StoredNote } from "../src/apps/notes/lib/model/store";
+import { imagesHtml } from "../src/apps/notes/lib/ui/capture";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
@@ -310,6 +311,84 @@ it.each([
 
   await click(button("Remove image"));
   expect(mocks.editor?.getHTML()).not.toContain("<img");
+  await ui.unmount();
+});
+
+it("Add image keeps the picture that was selected when an image-only note opened", async () => {
+  const first = { src: SRC, alt: "The headland" };
+  const { note, pod, store } = await fixture(imagesHtml([first]));
+  await pod.fetch(SRC, { method: "PUT", body: png(), headers: { "content-type": "image/png" } });
+  const ui = await mount(h(NoteDialog, { note }));
+  const editor = mocks.editor as Editor;
+  expect(editor.isActive("image")).toBe(true);
+  await selectImage();
+  await fillAlt("At the harbour");
+  await click(button("Insert image"));
+  await waitForImageDialogClose();
+  const pictures = noteImages(editor.getHTML(), POD);
+  expect(pictures).toEqual([
+    first,
+    { src: expect.stringMatching(/\/notes\/media\/[a-f0-9-]+\.png$/), alt: "At the harbour" },
+  ]);
+  await click(button("Close"));
+  await vi.waitFor(async () => {
+    expect(noteImages((await store.read(note.url))?.body ?? "", POD)).toEqual(pictures);
+  });
+  await ui.unmount();
+});
+
+it("Add image between two pictures leaves each copy in place", async () => {
+  const first = { src: SRC, alt: "First" };
+  const last = { src: SRC, alt: "Last" };
+  const { note } = await fixture(imagesHtml([first, last]));
+  const ui = await mount(h(NoteDialog, { note }));
+  const editor = mocks.editor as Editor;
+  await selectImage();
+  await fillAlt("Middle");
+  await click(button("Insert image"));
+  await waitForImageDialogClose();
+  expect(noteImages(editor.getHTML(), POD)).toEqual([
+    first,
+    expect.objectContaining({ alt: "Middle" }),
+    last,
+  ]);
+  await ui.unmount();
+});
+
+it("Add image preserves selected words", async () => {
+  const { note } = await fixture("<p>Coastal walk</p>");
+  const ui = await mount(h(NoteDialog, { note }));
+  const editor = mocks.editor as Editor;
+  await act(() => editor.commands.setTextSelection({ from: 1, to: 8 }));
+  await selectImage();
+  await fillAlt("After the word");
+  await click(button("Insert image"));
+  await waitForImageDialogClose();
+  expect(editor.getJSON().content).toMatchObject([
+    { type: "paragraph", content: [{ text: "Coastal" }] },
+    { type: "image", attrs: { alt: "After the word" } },
+    { type: "paragraph", content: [{ text: " walk" }] },
+  ]);
+  await ui.unmount();
+});
+
+it("adding a picture beside a selected recording and undoing it leaves the recording alone", async () => {
+  const sound = { src: `${POD}notes/media/sound.webm`, alt: "Waves (0:12)" };
+  const { note } = await fixture(imagesHtml([sound]));
+  const ui = await mount(h(NoteDialog, { note }));
+  const editor = mocks.editor as Editor;
+  expect(editor.isActive("image")).toBe(true);
+  await selectImage();
+  await fillAlt("Beach");
+  await click(button("Insert image"));
+  await waitForImageDialogClose();
+  expect(noteImages(editor.getHTML(), POD)).toEqual([
+    sound,
+    expect.objectContaining({ alt: "Beach" }),
+  ]);
+  await act(() => editor.commands.undo());
+  expect(noteImages(editor.getHTML(), POD)).toEqual([sound]);
+  expect(button("Play Waves")).toBeDefined();
   await ui.unmount();
 });
 

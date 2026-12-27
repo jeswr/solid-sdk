@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 // What this device keeps for another storage, and what it does while the pod gives no answer.
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
 import { audit, capture, card, expect, folders, navigate, test } from "../fixtures/notes";
+import { historySettled } from "../history";
 
 const OTHER = "https://previous-storage.example/";
 /** A note that waits on this device, as Notes keeps it while there is no connection. */
@@ -53,13 +55,20 @@ test("a note for another storage waits, and is saved here or discarded only when
   await waiting.getByRole("button", { name: "Discard For my other storage" }).click();
   const question = page.getByRole("dialog", { name: "Discard", exact: true });
   await expect(question).toContainText("is only on this device");
+  await expect(question).toContainText("This can't be undone.");
   await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toBeHidden();
+  await historySettled(page);
   await expect(waiting).toBeVisible();
   await waiting.getByRole("button", { name: "Discard For my other storage" }).click();
   await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(question).toBeHidden();
   await expect(waiting).toHaveCount(0);
+  // The phone shell takes the closed dialog out of history asynchronously.
+  await historySettled(page);
   await page.reload();
   await expect(card(page, "From an older version")).toBeVisible();
+  await expect(card(page, "For my other storage")).toHaveCount(0);
   await expect(waiting).toHaveCount(0);
 });
 
@@ -136,8 +145,11 @@ test("this tab's draft for another storage is saved here once and discarded at t
   await wasWriting("Not wanted");
   await waiting.getByRole("button", { name: "Discard Not wanted" }).click();
   const question = page.getByRole("dialog", { name: "Discard", exact: true });
+  await expect(question).toContainText("This can't be undone.");
   await question.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(question).toBeHidden();
   await expect(waiting).toHaveCount(0);
+  await historySettled(page);
   await page.reload();
   await expect(card(page, "Written elsewhere")).toHaveCount(1);
   await expect(card(page, "Not wanted")).toHaveCount(0);

@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import "./drive-ui-dom";
+import { readFileSync } from "node:fs";
 import { Editor, EditorContent } from "@tiptap/react";
 import { createRef, StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -208,6 +209,31 @@ it("records only on request, pauses out of sight, previews privately and keeps a
     [],
     expect.any(String),
   );
+  await ui.unmount();
+});
+
+it("keeps the primary button text colour on Stop and Add to note inside the capture box", async () => {
+  // Vitest doesn't build Tailwind. Include the foreground utility used by the real buttons
+  // before the Notes stylesheet, so an accidental override on the capture box is visible.
+  const css = readFileSync(
+    new URL("../src/apps/notes/components/notes.css", import.meta.url),
+    "utf8",
+  );
+  const ui = await mount(
+    <>
+      <style>{`.text-primary-foreground { color: var(--primary-foreground); }\n${css}`}</style>
+      <CaptureBar />
+    </>,
+  );
+  await click(button("Record"));
+  await click(button("Pause recording"));
+  const stop = button("Stop");
+  const colour = getComputedStyle(stop).color;
+  await click(stop);
+  expect([colour, getComputedStyle(button("Add to note")).color]).toEqual([
+    "var(--primary-foreground)",
+    "var(--primary-foreground)",
+  ]);
   await ui.unmount();
 });
 
