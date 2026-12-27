@@ -43,7 +43,7 @@ vi.mock("../src/shell/settings/preferences", () => ({
 }));
 vi.mock("../src/shell/settings/start-page", () => ({ useStartPage: () => "/tasks" }));
 
-import Privacy from "../src/app/(public)/privacy/page";
+import Privacy from "@/app/(public)/privacy/page";
 import { OnboardingPage } from "../src/shell/onboarding/onboarding";
 import { ProgressPanel } from "../src/shell/registration/progress-panel";
 import { SignupFlow } from "../src/shell/registration/signup";

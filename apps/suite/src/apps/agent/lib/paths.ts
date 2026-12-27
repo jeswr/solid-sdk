@@ -3,7 +3,6 @@
 // AUTHORED-BY Claude Opus 5.6
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
-import { NS } from "@jeswr/suite-vocab";
 import {
   DatasetWrapper,
   LiteralAs,
@@ -160,7 +159,7 @@ export async function discoverWorkspace(
     // Only confirm that exact selection, never infer a root or override a claim.
     const stated = SetFrom.subjectPredicate(
       owner,
-      `${NS.PIM}storage`,
+      "http://www.w3.org/ns/pim/space#storage",
       TermAs.term,
       TermFrom.itself,
     );

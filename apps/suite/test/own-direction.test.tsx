@@ -46,7 +46,13 @@ it("gives a document's name its own direction, apart from the icons beside it", 
 it("draws a task's title and the coloured words under it in the same direction", () => {
   const page = draw(
     <TitleField
-      {...({ id: "title", label: "Title", text: HEBREW, chips: [], suggest: () => [] } as never)}
+      {...({
+        id: "title",
+        label: "Title",
+        text: HEBREW,
+        chips: [],
+        suggest: () => [],
+      } as unknown as React.ComponentProps<typeof TitleField>)}
     />,
   );
   expect(page.querySelector("textarea")?.dir).toBe("auto");
