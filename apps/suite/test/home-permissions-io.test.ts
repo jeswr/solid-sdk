@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -703,6 +704,28 @@ describe("bounded Home permission discovery", () => {
     expect(aclLink(new Headers({ link: '<other>; rel="type"' }), ROOT)).toBeUndefined();
     expect(aclLink(new Headers(), ROOT)).toBeUndefined();
     expect(aclLink(new Headers({ link: '<other>; type="text/turtle"' }), ROOT)).toBeUndefined();
+  });
+  it("uses only an unambiguous access document for this resource", () => {
+    const link = (link: string) => aclLink(new Headers({ link }), ROOT);
+    expect(link('<other>; rel="acl"; anchor="sibling", <.acl>; rel="ACL"')).toBe(`${ROOT}.acl`);
+    expect(link('<other>; title="some; rel=acl"; rel="type", <.acl>; rel="acl"')).toBe(
+      `${ROOT}.acl`,
+    );
+    expect(link(`<.acr>; rel="${ACP}accessControl", <.acr>; rel=acl`)).toBe(`${ROOT}.acr`);
+    expect(link(`<.acr>; rel="${ACP}accessControl"`)).toBe(`${ROOT}.acr`);
+    expect(link('<other>; rel="acl"; anchor="sibling"')).toBeUndefined();
+  });
+  it.each([
+    "<.acl>; rel=acl, <other>; rel=acl",
+    `<.acl>; rel=acl, <.acr>; rel="${ACP}accessControl"`,
+    '<.acl>; rel="acl"; rel="type"',
+    '<.acl>; rel="acl"; anchor="./"; anchor="sibling"',
+    "<.acl#rule>; rel=acl",
+    "<./>; rel=acl",
+    "<.acl>; rel=acl, <bad address>; rel=acl",
+    `<.acl>; rel=acl, ${"<other>; rel=type, ".repeat(65)}<.acr>; rel=acl`,
+  ])("refuses ambiguous or incomplete access headers (%#)", (link) => {
+    expect(() => aclLink(new Headers({ link }), ROOT)).toThrow(UnsupportedAccessError);
   });
   it("reports inactive ACP credential matchers and ACP hints without a discoverable endpoint", async () => {
     const body = `${PREFIX} <> a acp:AccessControlResource; acp:resource <${ROOT}>; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:anyOf <#match>. <#match> acp:vc <urn:credential>.`;

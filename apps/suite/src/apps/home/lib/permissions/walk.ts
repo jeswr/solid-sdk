@@ -8,6 +8,7 @@ import { RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { containedResources } from "@jeswr/ldp-container";
 import { type EffectivePolicy, type PodImplementation, readWac } from "@jeswr/pod-access";
+import { parseLinkHeaders } from "@jeswr/storage-capabilities";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
@@ -24,15 +25,29 @@ import { readGrantRecords, recordsFrom } from "./records";
 import type { GrantRecordIndex, PermissionsSnapshot, WalkedAccess } from "./types";
 import { ACL, ACP, AccessNode, isExposureCondition, UnsupportedAccessError } from "./vocab";
 
-/** Only HTTP Link syntax is parsed here; RDF always goes through typed readers. */
+/** Only this resource's access link counts. A partial or ambiguous answer cannot direct a write. */
 export function aclLink(headers: Headers, resource: string): string | undefined {
-  for (const part of (headers.get("link") ?? "").split(/,(?=\s*<)/)) {
-    const target = part.match(/^\s*<([^>]+)>/);
-    const rel = part.match(/;\s*rel\s*=\s*(?:"([^"]*)"|([^;\s]+))/i);
-    if (target?.[1] && (rel?.[1] ?? rel?.[2] ?? "").split(/\s+/).includes("acl"))
-      return new URL(target[1], resource).href;
+  const header = headers.get("link");
+  if (!header || !/;\s*rel\s*=/i.test(header)) return undefined;
+  const targets = new Set<string>();
+  try {
+    for (const link of parseLinkHeaders(header, resource, {
+      onOverflow: "throw",
+      onMalformed: "throw",
+    })) {
+      if (
+        link.context !== resource ||
+        !link.rel.some((rel) => rel === "acl" || rel === `${ACP}accesscontrol`)
+      )
+        continue;
+      if (link.target.includes("#") || link.target === resource) throw new UnsupportedAccessError();
+      targets.add(link.target);
+    }
+  } catch {
+    throw new UnsupportedAccessError();
   }
-  return undefined;
+  if (targets.size > 1) throw new UnsupportedAccessError();
+  return [...targets][0];
 }
 export function acpHeaders(headers: Headers): boolean {
   return [...headers].some(([name, value]) => /^(acp|acr)(-|$)/i.test(name) || value.includes(ACP));
@@ -302,9 +317,10 @@ export async function loadPermissions(
       const walkedAt = nodes.length;
       while (current) {
         if (current !== visit.url) headers = (await inspect(current)).headers;
-        endpoint = aclLink(headers, current) ?? `${current}.acl`;
+        const advertised = aclLink(headers, current);
+        endpoint = advertised ?? `${current}.acl`;
         own ??= endpoint;
-        if (acpHeaders(headers) && !aclLink(headers, current)) throw new UnsupportedAccessError();
+        if (acpHeaders(headers) && !advertised) throw new UnsupportedAccessError();
         let document: Awaited<ReturnType<typeof readResource>>;
         try {
           document = await once(aclDocuments, endpoint);
