@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   createEventsRepository,
   EVENT_STATUS,
@@ -17,6 +18,7 @@ import {
   lastCalendarKey,
 } from "../../src/apps/calendar/state/add-to-calendar";
 import { discoverCalendars } from "../../src/apps/calendar/state/repository";
+import { loadTrash, restoreEvent } from "../../src/apps/calendar/state/trash-store";
 import type { CalendarInfo } from "../../src/apps/calendar/state/view";
 import { calendarEntry } from "../../src/apps/events/lib/calendar";
 import {
@@ -379,6 +381,94 @@ it.each([
   expect(hostOffered(session, fresh)).toBe(true);
   await old(event);
   expect(hostOffered(session, event)).toBe(false);
+});
+
+it.each(["host", "guest"])(
+  "never offers a private calendar title or retry after switching during a %s write",
+  async (kind) => {
+    let active = true;
+    session.active = () => active;
+    refuse = (method, url) => {
+      if (method === "PUT" && isEntryDocument(url)) {
+        active = false;
+        throw new TypeError("offline");
+      }
+      return undefined;
+    };
+    if (kind === "host") await save(data(), nobody);
+    else await answer(invitation(), RSVP_RESPONSE.yes);
+    expect(active).toBe(false);
+    expect(warning).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["Try again", "Undo addition", "Undo removal"])(
+  "a host's old %s cannot change their calendar after switching accounts",
+  async (label) => {
+    let active = true;
+    session.active = () => active;
+    if (label === "Try again")
+      refuse = (method, url) => method === "PUT" && isEntryDocument(url) ? 503 : undefined;
+    const live = await save(data(), nobody);
+    if (label === "Undo removal")
+      await save({ ...live, eventStatus: EVENT_STATUS.cancelled }, nobody, live);
+    const notice = label === "Try again" ? warning : success;
+    expect(notice.mock.lastCall?.[1]?.action).toMatchObject({ label: label.startsWith("Undo") ? "Undo" : label });
+    refuse = () => undefined;
+    active = false;
+    asked = [];
+    press(notice);
+    await afterAction(live.url);
+    expect(asked).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps a late Undo failure with the original host", async () => {
+  let active = true;
+  session.active = () => active;
+  await save(data(), nobody);
+  refuse = (method) => {
+    if (method === "DELETE") {
+      active = false;
+      return 503;
+    }
+    return undefined;
+  };
+  press(success);
+  await vi.waitFor(() => expect(active).toBe(false));
+  expect(error).not.toHaveBeenCalled();
+});
+
+it("drops a host's private series name when the account changes during comparison", async () => {
+  const live = await save(data(), nobody);
+  await (await entry()).change({ name: "My five Fridays", recurrence: { frequency: "WEEKLY", count: 5 } });
+  localStorage.clear();
+  let active = true;
+  session.active = () => active;
+  refuse = (method, url) => {
+    if (method === "GET" && isEntryDocument(url)) active = false;
+    return undefined;
+  };
+  expect(await hostedTime(session, { ...live, startDate: laterTime().startDate })).toBeUndefined();
+  expect(active).toBe(false);
+  expect(info).not.toHaveBeenCalled();
+});
+
+it("a time comparison cannot save after its account changes", async () => {
+  let active = true;
+  session.active = () => active;
+  await answer(invitation(), RSVP_RESPONSE.yes);
+  forget();
+  const moved = laterTime();
+  const review = await invitedCalendar(session).opened(moved);
+  expect(review).toBeDefined();
+  active = false;
+  expect(await review?.update(moved)).toBe(false);
+  expect((await entry()).said.start).toEqual(invitation().startDate);
 });
 
 it("a sign-out between the calendar confirmation and its receipt leaves no host record", async () => {
@@ -929,6 +1019,51 @@ it("says when access is refused, including during Undo, without losing the reply
   await vi.waitFor(() => expect(error.mock.lastCall?.[0]).toContain("You don't have access"));
   expect(await entries()).toHaveLength(1);
 });
+
+it.each(["accept", "retry then accept", "retry then undo", "restore", "retry then restore"])(
+  "keeps a calendar entry when an earlier DELETE arrives after I %s",
+  async (choice) => {
+    const event = invitation();
+    await answer(event, RSVP_RESPONSE.yes);
+    const send = session.fetch;
+    let delayed: (() => Promise<number>) | undefined;
+    session.fetch = async (input, init) => {
+      if (delayed || init?.method !== "DELETE" || !isEntryDocument(String(input)))
+        return send(input, init);
+      const original = await send(input);
+      expect(new Headers(init.headers).get("If-Match")).toBe(original.headers.get("etag"));
+      const version = await original.text();
+      // Like a content-based ETag, the old version matches again if the bytes come back.
+      delayed = async () => {
+        const current = await send(input);
+        if (!current.ok || (await current.text()) !== version) return 412;
+        const headers = new Headers(init.headers);
+        headers.set("If-Match", current.headers.get("etag") as string);
+        return (await send(input, { ...init, headers })).status;
+      };
+      return new Response(null, { status: 504 });
+    };
+    await answer(event, RSVP_RESPONSE.no);
+    expect(delayed).toBeDefined();
+    expect(warning).toHaveBeenCalledOnce();
+    const [copy] = (await loadTrash(session)).items;
+    if (!copy) throw new Error("Missing copy of the pending removal");
+    if (choice.startsWith("retry")) {
+      press(warning);
+      await afterAction(event.url);
+      expect(await entries()).toEqual([]);
+    }
+    if (choice.endsWith("accept")) await answer(event, RSVP_RESPONSE.yes);
+    else if (choice.endsWith("undo")) {
+      press(success);
+      await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    } else await restoreEvent(session, copy, calendars[0] as CalendarInfo);
+    expect(await entries()).toHaveLength(1);
+    const status = await delayed?.();
+    expect(await entries()).toEqual([[calendars[0]?.title, event.name]]);
+    expect(status).toBe(412);
+  },
+);
 
 it("keeps a later edit when the earlier Take it out is pressed and asks again", async () => {
   await answer(invitation(), RSVP_RESPONSE.yes);

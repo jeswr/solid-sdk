@@ -788,6 +788,26 @@ it("can be closed while it saves, and says afterwards how that ended", async () 
   expect(controller.submit.mock.calls[1]?.[0]).toMatchObject({ name: "Dinner" });
   expect(notices.success).toHaveBeenCalledWith("'Dinner' is saved");
 });
+it.each(["saved", "failed"])("keeps a closed form's title out of a later account (%s)", async (result) => {
+  const controller = organise();
+  let active = true;
+  context.value.session = solid({ webId: event.organizer, active: () => active });
+  const saving = deferred<Invitation>();
+  controller.submit.mockReturnValueOnce(saving.promise);
+  const view = await mount(detail());
+  await press(view.host, "Edit");
+  await change(view.host.querySelector("#ev-name"), "Private dinner");
+  await submitForm(view.host, "Save changes");
+  await press(view.host, "Close");
+  expect(controller.submit).toHaveBeenCalledOnce();
+  active = false;
+  await act(async () => {
+    if (result === "failed") saving.reject(new Error("offline"));
+    else saving.resolve({ ...event, name: "Private dinner" });
+  });
+  expect(notices.error).not.toHaveBeenCalled();
+  expect(notices.success).not.toHaveBeenCalled();
+});
 it("doesn't close the next form when an earlier one has finished saving", async () => {
   const onClose = vi.fn();
   const saving = deferred<Invitation>();
@@ -1310,6 +1330,43 @@ it("lets the host delete a reply after asking, and says when that couldn't be co
 });
 
 // AUTHORED-BY GPT-6.3 Astra
+it("doesn't show a private invitation that finished loading after an account switch", async () => {
+  let active = true;
+  const session = solid({ active: () => active });
+  const reading = deferred<Invitation>();
+  const onOpened = vi.fn();
+  read.invitation.mockReturnValueOnce(reading.promise);
+  const view = await mount(h(GuestInvitation, { url: event.url, session, onOpened }));
+  active = false;
+  await act(async () => reading.resolve(event));
+  expect(onOpened).not.toHaveBeenCalled();
+  expect(view.host.textContent).not.toContain(event.name);
+});
+
+it.each(["host", "guest"])("hides a late calendar time comparison from the next account (%s)", async (kind) => {
+  let active = true;
+  const session = solid({ active: () => active, webId: kind === "host" ? event.organizer : "https://guest.example/me" });
+  const comparison = deferred<unknown>();
+  if (kind === "host") {
+    organise();
+    context.value.session = session;
+    calendar.hosted.mockReturnValueOnce(comparison.promise);
+  } else {
+    read.invitation.mockResolvedValue(event);
+    calendar.opened.mockReturnValueOnce(comparison.promise);
+  }
+  const view = await mount(kind === "host" ? detail() : h(GuestInvitation, { url: event.url, session }));
+  expect(kind === "host" ? calendar.hosted : calendar.opened).toHaveBeenCalled();
+  active = false;
+  await act(async () => comparison.resolve({
+    before: { start: new Date("2099-02-01T15:00:00Z") },
+    after: { start: event.startDate },
+    update: vi.fn(),
+    href: "/calendar/week",
+  }));
+  expect(view.host.querySelector('[aria-label="Calendar time"]')).toBeNull();
+});
+
 it("shows both times even without a receipt and changes only after a fresh check and a click", async () => {
   const before = { name: "My title", start: new Date("2099-02-01T15:00:00Z") };
   const after = { name: event.name, start: event.startDate };

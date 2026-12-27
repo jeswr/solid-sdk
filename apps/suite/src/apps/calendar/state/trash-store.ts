@@ -17,7 +17,7 @@ import {
   trashDocument,
   trashedPerson as trashedStatements,
 } from "../../contacts/lib/model/trash";
-import { type CalendarEvent, CalendarHttpError, calendarIO, parseEvent } from "../lib/model";
+import { type CalendarEvent, CalendarHttpError, calendarIO, isEntryDocument, parseEvent, versionEntry } from "../lib/model";
 import { isGone } from "./first-calendar";
 import type { CalendarAccount } from "./repository";
 import { trashFolder } from "./trash";
@@ -279,9 +279,22 @@ export async function restoreEvent(
     }
   };
   if (container !== before) await elsewhere();
-  else if ((await create(original, event)) === "taken") {
+  else if (isEntryDocument(original)) {
+    const version = crypto.randomUUID();
+    versionEntry(original, event, version);
+    if ((await create(original, event)) === "taken") {
+      // A matching event might still be about to go. Retire that version before
+      // releasing its backup, without overwriting an edit made since.
+      let same = false;
+      await io.editDocument(original, (there) => {
+        versionEntry(original, there, version);
+        same = isomorphic([...there], [...event]);
+        return same;
+      });
+      if (!same) await elsewhere();
+    }
+  } else if ((await create(original, event)) === "taken") {
     const there = await io.stored(original);
-    // The event never went, or was put back before: its copy is all there is to deal with.
     if (!there || !isomorphic([...there], [...event])) await elsewhere();
   }
   // It is back. Should its copy stay, restoring it again only takes the copy away.

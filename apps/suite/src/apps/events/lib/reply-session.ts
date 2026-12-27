@@ -1,25 +1,24 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { RsvpData } from "@jeswr/solid-events";
+import type { PodSession } from "@/lib/session/pod-session";
 
 /** A confirmed reply that the browser couldn't save, and what it left on disk instead. */
 interface Pending {
   previous: string | null | undefined;
   value: string | null;
 }
+export interface ReplyDraft {
+  response: RsvpData["response"];
+  name: string;
+  comment: string;
+  extra: string;
+  guestKey: string;
+}
 interface ReplySession {
   ended: boolean;
   pending: Map<string, Pending>;
-  /** A form closed during a save that then failed. Never send it automatically. */
-  unsent: Map<
-    string,
-    {
-      response: RsvpData["response"];
-      name: string;
-      comment: string;
-      extra: string;
-      guestKey: string;
-    }
-  >;
+  /** The latest unsubmitted fields, in memory for this account only. */
+  unsent: Map<string, ReplyDraft>;
 }
 const sessions = new Map<string | undefined, ReplySession>();
 
@@ -31,6 +30,13 @@ export function replySession(webId: string | undefined): ReplySession {
     sessions.set(webId, session);
   }
   return session;
+}
+
+/** Capture before awaiting. Switching accounts deactivates the shell session.
+ * Signing out also clears replies, even if the same account signs back in. */
+export function sessionGuard(session: PodSession | undefined) {
+  const device = replySession(session?.webId);
+  return () => !device.ended && session?.active?.() !== false;
 }
 
 /** Guest replies made without an account are independent of signing out. */

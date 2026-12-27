@@ -5,6 +5,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY GPT-6.3 Astra
 import { fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -308,7 +309,7 @@ export interface EventsRepositoryOptions {
    * them back: a draft is private, whoever shared it. Called even if the save then fails. */
   onAccessRemoved?: () => void;
   /** An editor can throw synchronously if a guest list has changed since review. Checked on
-   * every read, including before removal and when reconciling a publication. Only records
+   * every read, including before removal, editing a published invitation and reconciling a publication. Only records
    * successfully added to a draft through this repository have addedToDraft set. */
   checkInvitees?: (
     eventUrl: string,
@@ -1152,6 +1153,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     if (narrowing) await closeReplies(storage, existing.url, owner, acpDialect);
     if (existing.publication === "published" && existing.visibility === "link")
       await withdrawReplyRead(storage, existing.url, data, acpDialect);
+    // Guest changes don't advance the invitation's ETag. Ask again after the access checks,
+    // before writing anything the current guests could read.
+    if (options.checkInvitees && existing.publication === "published")
+      await readInvitees(existing.url, storage);
     let published: Awaited<ReturnType<StorageClient["write"]>>;
     try {
       published = await storage.write(existing.url, body, {

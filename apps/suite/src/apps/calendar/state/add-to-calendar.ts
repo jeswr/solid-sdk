@@ -8,6 +8,7 @@ import {
   CalendarHttpError,
   calendarIO,
   exportICal,
+  isEntryDocument,
   type StoredItem,
 } from "../lib/model";
 import type { CalendarAccount } from "./repository";
@@ -26,15 +27,15 @@ export interface CalendarEntry {
   description?: string | undefined;
   /** What the calendar last got. With null that is unknown and an existing entry is read only. */
   was?: CalendarEntry | null | undefined;
+  /** A previous DELETE may still reach the pod after the person changed their mind. */
+  reinstate?: boolean | undefined;
 }
 
 /** The document an entry lives in, whichever calendar it is in: derived from its source alone. */
 export function entryDocumentName(source: string): string {
   return `from-${bytesToHex(sha256(utf8ToBytes(source))).slice(0, 40)}.ttl`;
 }
-export function isEntryDocument(url: string): boolean {
-  return /\/from-[0-9a-f]{40}\.ttl$/.test(url);
-}
+export { isEntryDocument };
 
 /** The calendar used last in Calendar itself; the same key its editor writes. */
 export const lastCalendarKey = (webId: string) => `suite:calendar:last:${webId}`;
@@ -183,6 +184,9 @@ export async function addEntries(
     const item = await io.loadEvent(found.url);
     if (!item || item.url !== found.url || item.data.uid !== entry.source)
       throw new TypeError("The earlier entry is not the expected event");
+    if (entry.reinstate && !item.data.recurrence) {
+      item.etag = await io.renewEntry(item.url, item.etag as string);
+    }
     if (entry.was === null || item.data.recurrence)
       return { ...found, start: item.data.start, outcome: "unchanged", existing: item };
     if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);

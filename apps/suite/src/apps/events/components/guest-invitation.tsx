@@ -25,7 +25,7 @@ import { calendarEntry } from "../lib/calendar";
 import { hostOf } from "../lib/format";
 import { changeText, inOrganisersPod, type Receipt, readReceipt } from "../lib/invitations";
 import { calendarFileName } from "../lib/links";
-import { replySession } from "../lib/reply-session";
+import { sessionGuard } from "../lib/reply-session";
 import { useSeenList } from "../state/guest-list";
 import { invitedCalendar, type TimeReview } from "../state/own-calendar";
 import { useReplies } from "../state/replies";
@@ -65,7 +65,7 @@ export function GuestInvitation({
   focus?: boolean;
 }) {
   const fetch = useMemo(() => invitationFetch(session, url), [session, url]);
-  const device = useMemo(() => replySession(session?.webId), [session?.webId]);
+  const active = useMemo(() => sessionGuard(session), [session]);
   const [state, setState] = useState<State>({ step: "loading" });
   const read = useCallback(
     async () =>
@@ -77,11 +77,11 @@ export function GuestInvitation({
   );
   const show = useCallback(
     (event: Invitation) => {
-      if (device.ended) return;
+      if (!active()) return;
       setState({ step: "ready", event });
       onOpened?.(event);
     },
-    [onOpened, device],
+    [onOpened, active],
   );
   /** The event as it is now, never a copy the browser kept. */
   const again = useCallback(async () => {
@@ -97,7 +97,7 @@ export function GuestInvitation({
     read().then(
       (event) => live && show(event),
       (error: unknown) => {
-        if (!live) return;
+        if (!live || !active()) return;
         const status = (error as { status?: number }).status;
         setState({ step: status === 401 || status === 403 ? "denied" : "failed" });
       },
@@ -105,7 +105,7 @@ export function GuestInvitation({
     return () => {
       live = false;
     };
-  }, [read, show, attempt]);
+  }, [read, show, attempt, active]);
   if (state.step === "loading") return <LoadingSkeleton preset="list" />;
   if (state.step === "ready")
     return (
@@ -159,9 +159,11 @@ export function GuestInvitation({
         open={async () => {
           // Both grants start in the click; the browser's user activation covers them together.
           await Promise.all(addresses.map((address) => grant(address)));
+          if (!active()) return;
           try {
             show(await read());
           } catch (error) {
+            if (!active()) return;
             const status = (error as { status?: number }).status;
             if (status === 401 || status === 403)
               toast.error("The host hasn't invited this account.", {
@@ -208,15 +210,16 @@ function ReadyInvitation({
     () => (session && !own ? invitedCalendar(session) : undefined),
     [session, own],
   );
+  const active = useMemo(() => sessionGuard(session), [session]);
   const [review, setReview] = useState<TimeReview>();
   const pending = useRef(0);
   const compare = useCallback((reading: Promise<TimeReview | undefined> | undefined) => {
     const mine = ++pending.current;
     setReview(undefined);
     void reading?.then((found) => {
-      if (mine === pending.current) setReview(found);
+      if (mine === pending.current && active()) setReview(found);
     });
-  }, []);
+  }, [active]);
   useEffect(() => {
     compare(calendar?.opened(event));
     return () => {
@@ -231,7 +234,7 @@ function ReadyInvitation({
     <div className="ev-detail">
       {notice}
       {review && (
-        <CalendarTime review={review} check={check} dismiss={() => setReview(undefined)} />
+        <CalendarTime active={active} review={review} check={check} dismiss={() => setReview(undefined)} />
       )}
       {changed && event.eventStatus === EVENT_STATUS.scheduled && (
         <div className="ev-notice ev-changed" role="status">
@@ -278,12 +281,12 @@ function ReadyInvitation({
           {summary && <SeenGuests list={seen} />}
         </div>
         <RsvpPanel
-          key={`${event.url}:${session?.webId ?? "anonymous"}`}
           event={event}
           fetch={fetch}
           session={session}
           again={again}
           onReply={(reply, now) => {
+            if (!active()) return;
             replies.add(reply);
             setReceipt(readReceipt(session?.webId, event.url));
             compare(calendar?.answered(now, reply.response));
@@ -296,10 +299,12 @@ function ReadyInvitation({
 }
 
 export function CalendarTime({
+  active,
   review,
   check,
   dismiss,
 }: {
+  active(): boolean;
   review: TimeReview;
   check(): Promise<Invitation>;
   dismiss(): void;
@@ -309,13 +314,18 @@ export function CalendarTime({
   const [problem, setProblem] = useState("");
   const changed = "The invitation or your calendar changed. Open the invitation again to check.";
   async function update() {
+    if (!active()) return;
     setSaving(true);
     setProblem("");
     try {
       const fresh = await check();
-      if (await review.update(fresh)) setSaved(true);
+      if (!active()) return;
+      const updated = await review.update(fresh);
+      if (!active()) return;
+      if (updated) setSaved(true);
       else setProblem(changed);
     } catch (error) {
+      if (!active()) return;
       const status = (error as { status?: number }).status;
       setProblem(
         status === 403
@@ -325,7 +335,7 @@ export function CalendarTime({
             : "Couldn't update the time. Try again.",
       );
     } finally {
-      setSaving(false);
+      if (active()) setSaving(false);
     }
   }
   if (saved)

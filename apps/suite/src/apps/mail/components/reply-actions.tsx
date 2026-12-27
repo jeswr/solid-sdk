@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { mailDraftLink } from "@/lib/mail-draft";
 import { encodeRef } from "@/lib/refs";
+import { PUBLIC_SUITE_URL } from "@/lib/urls";
 import type { ReplyMode } from "../lib/client";
 import { downloadMessage } from "../state/files";
 import { useContactPage } from "../state/people";
@@ -26,8 +27,10 @@ export function replyHref(iri: string, mode: ReplyMode): string {
   return `/mail/compose?reply=${encodeRef(iri)}&mode=${mode}`;
 }
 
-const conversation = (thread: string) =>
-  new URL(`/mail/t/${encodeRef(thread)}`, window.location.origin);
+function conversation(thread: string) {
+  const suite = process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : window.location.origin;
+  return `${suite}/mail/t/${encodeRef(thread)}`;
+}
 
 /** One paragraph of the sender's own words, with room for a short greeting. */
 function excerpt(text: string): string {
