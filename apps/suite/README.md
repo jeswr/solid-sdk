@@ -98,10 +98,11 @@ apps with only private data use `ownerOnlyContainers` (`src/lib/private-containe
 ## Slides
 
 Open **Slides** to start a presentation or import a Markdown or PowerPoint file.
-Use **Star** to put a saved presentation in **Starred** on this device until you
+Use **Star presentation** to put a saved presentation in **Starred** on this device until you
 sign out. **Trash** opens the bin in Drive, where you can restore deleted presentations.
 
-- Shift-click objects, or use **Choose several objects** on a touch screen.
+- Shift-click objects, or use **Choose several objects** and tap the ones you want.
+  With a keyboard, use Tab and Space to add or remove objects from the selection.
   Choose **Group** in **Arrange** or the context menu. Ctrl+G groups and
   Ctrl+Shift+G ungroups (use Cmd on a Mac). Groups have one level. Grouping
   brings the objects together in the stack on the same side of the slide text
@@ -114,22 +115,35 @@ sign out. **Trash** opens the bin in Drive, where you can restore deleted presen
 - Paste a range of cells to make an editable table. **Insert** (under **File**
   on phones) also offers a movable table and **Chart from Sheets**. Paste or
   choose a chart picture, preview it and describe it for readers. This inserts
-  a snapshot. It gives readers no access to the spreadsheet.
-- Closing **Comments** keeps unfinished words on the page. Reopen it to carry on.
-  If a conversation disappears or someone edits the same comment, you can still
-  copy your words. Finish or cancel the draft before starting another reply.
+  a snapshot. It gives readers no access to the spreadsheet. A standalone table
+  with room for its cells stays editable in PowerPoint. Grouped, rotated and
+  decorated tables travel as text inside their shapes.
+- Close **Comments** and reopen it to carry on writing. Finish or cancel the
+  draft before starting another reply. If a conversation disappears or someone
+  edits the same comment, you can still copy your words. When device storage
+  is available, reopen the presentation and look under **Drafts on this device**
+  in **Comments** to recover unsent text. Each tab keeps its own drafts.
+  Check what was posted before sending again. Mentions stay in the open tab.
 
-Open windows refresh after a save and on return to a presentation. Slides combines
+Open windows refresh after a save and on return to a presentation. When the
+presentation's storage offers a live relay and connects you, other editors on
+the same slide can see your pointer and the objects you select. Their names
+are self-reported. Slide text and speaker notes stay out of cursor messages.
+The demo and pods without a relay show saved changes only.
+
+Slides combines
 independent edits using the last common version. When the same part changes twice,
-you can download your version, keep it as a copy or use the saved one. This browser keeps
+you can download your version, keep it as a copy or use the saved one. If the
+file has disappeared, for example after another tab moved it to Trash, keep a
+copy to save your latest changes. This browser keeps
 unsent slide edits separately for each window when storage is available. A refusal to
 read or save pauses automatic retries for that file. Restore access and choose
 **Try again**, or download your work before leaving. If a shared presentation
 no longer opens, **Download my earlier changes** recovers the draft from this
 device as Markdown. Import that file in Slides to keep working. It contains
 picture addresses, so pictures still depend on access to their files.
-Readers get new pictures
-once the presentation containing them has saved. If this fails, use **Share pictures**
+Readers get new pictures once the presentation containing them has saved.
+If this fails, use **Share pictures**
 in **Share** after saving.
 
 ## Browser tests

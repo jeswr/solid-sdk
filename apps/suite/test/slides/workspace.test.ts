@@ -260,6 +260,26 @@ it("opens the linked deck with undo and redo disabled until something changes", 
   store.dispose();
   await view.unmount();
 });
+it("hands focus to the comments panel after the File menu closes", async () => {
+  const { view, button, labelled, store } = await open();
+  const toggle = labelled("Comments, 0 open");
+  await click(button("Show comments"));
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await click(button("Close"));
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  store.dispose();
+  await view.unmount();
+});
+it("checks access to the presentation list again only when asked", async () => {
+  const retry = vi.fn();
+  const view = await mount(h(SlidesWorkspace, { opening: { error: "forbidden", retry } }));
+  expect(retry).not.toHaveBeenCalled();
+  const check = view.host.querySelector<HTMLButtonElement>('[role="alert"] button');
+  expect(check?.textContent).toBe("Try again");
+  await click(check as HTMLButtonElement);
+  expect(retry).toHaveBeenCalledOnce();
+  await view.unmount();
+});
 // The search field was replaced as the presentations arrived, and took the typed words with it.
 it("keeps the header's search while presentations load", async () => {
   window.history.replaceState(null, "", "/slides");
@@ -332,6 +352,17 @@ it("takes the shortcut inside deck fields but leaves other fields to the browser
   expect(await press(document.body, { key: "a", metaKey: true })).toBe(false);
   expect(off("Undo")).toBe(false);
   store.dispose();
+  await view.unmount();
+});
+it("puts the presentation menus together below the desktop title", async () => {
+  const { view, field, store } = await open();
+  const menus = view.host.querySelector('nav[aria-label="Presentation menus"]');
+  expect(menus?.textContent).toContain("Make a copy");
+  expect(menus?.textContent).toContain("Select all objects");
+  expect(menus?.textContent).toContain("Chart from Sheets");
+  expect(menus?.contains(field("name"))).toBe(false);
+  expect(menus?.closest(".sld-editor")).toBeTruthy();
+  await store.dispose();
   await view.unmount();
 });
 it("opens sharing for a saved deck and pauses the shortcut while it is open", async () => {
@@ -637,6 +668,26 @@ it("offers to try again when the versions or one of them can't be loaded", async
     "This version couldn't be opened",
   );
   expect(inside("Restore this version")).toBeUndefined();
+});
+it("offers to keep or discard unsaved edits to a missing presentation", async () => {
+  const { store } = await open();
+  const remote = stored();
+  const local = { ...remote.deck, name: "New title" };
+  await act(async () =>
+    store.restore(JSON.stringify({ conflicts: [{ local, remote, missing: true }] })),
+  );
+  const dialog = document.querySelector("[role='dialog']") as HTMLElement;
+  expect(dialog.textContent).toContain("can’t be found");
+  expect(dialog.textContent).toContain("Keep mine as a copy");
+  expect(dialog.textContent).toContain("Download my version");
+  expect(dialog.textContent).not.toContain("Use saved version");
+  await click(
+    [...dialog.querySelectorAll("button")].find(
+      (entry) => entry.textContent === "Discard my changes",
+    ) as HTMLButtonElement,
+  );
+  expect(store.getSnapshot().conflict).toBeNull();
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe(remote.deck.name);
 });
 // The copy used to go on showing the other presentation's picture files.
 it("gives a version kept as a copy its own pictures", async () => {

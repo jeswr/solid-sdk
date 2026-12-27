@@ -29,9 +29,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   EmptyState,
   IconButton,
@@ -101,6 +98,7 @@ import { DeckHistory } from "./deck-history";
 import { DeckPrint } from "./deck-print";
 import { deleteWithUndo } from "./delete-deck";
 import { EditorToolbar } from "./editor-toolbar";
+import { FileSubmenu } from "./file-submenu";
 import { Filmstrip, type SlideActions, slideName } from "./filmstrip";
 import { useKeptCaret } from "./kept-caret";
 import { Presenter } from "./presenter";
@@ -109,6 +107,7 @@ import { ShareDeck } from "./share-deck";
 import { shortcutKeys } from "./shortcut-keys";
 import type { LookChange } from "./slide-choices";
 import { SlideSessionContext } from "./slide-picture";
+import { useSlideRoom } from "./slide-presence";
 import { type SlideField, SlideStage, type UpdateSlide, ViewedSlide } from "./slide-stage";
 import { useCopyDeck } from "./use-copy-deck";
 import { useDeckRefresh } from "./use-deck-refresh";
@@ -387,7 +386,7 @@ export function DeckEditor({
     if (!slide) return;
     // Opening a new comment cannot silently move a draft to another slide.
     if (commenting === undefined || !hasCommentDraft(commentPanel())) setCommenting(slide.id);
-    else commentPanel()?.querySelector("textarea")?.focus();
+    else commentPanel()?.querySelector<HTMLTextAreaElement>("textarea:not([readonly])")?.focus();
     setCommentsOpen(true);
   };
   // Undo, moving and deleting change the slides silently, so a polite live region says what
@@ -881,6 +880,19 @@ export function DeckEditor({
     else setEditor(editors.current.body ?? null);
   }, []);
   const saved = store.isSaved(url);
+  const presence = useSlideRoom(
+    session,
+    saved &&
+      item.etag &&
+      !readOnly &&
+      !unreadable &&
+      !refused &&
+      !slides.conflicts.some((conflict) => conflict.url === url)
+      ? url
+      : undefined,
+    deck.created.toISOString(),
+    own,
+  );
   const present = (notes: boolean) => {
     const id = crypto.randomUUID();
     if (notes) {
@@ -999,16 +1011,154 @@ export function DeckEditor({
       <DropdownMenuItem onSelect={choose(linkByAddress)}>
         Use a picture’s web address
       </DropdownMenuItem>
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={!slide}>Shape</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
-          {(Object.keys(SHAPES) as Shape[]).map((shape) => (
-            <DropdownMenuItem key={shape} onSelect={choose(() => addShape(shape))}>
-              {SHAPES[shape].label}
+      <FileSubmenu label="Shape" disabled={!slide}>
+        {(Object.keys(SHAPES) as Shape[]).map((shape) => (
+          <DropdownMenuItem key={shape} onSelect={choose(() => addShape(shape))}>
+            {SHAPES[shape].label}
+          </DropdownMenuItem>
+        ))}
+      </FileSubmenu>
+    </>
+  );
+
+  const menus = (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={fileButton} variant="ghost" size="sm" className="sld-file" aria-label="File">
+            <span>File</span>
+            <Ellipsis aria-hidden="true" size={20} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          className="sld-file-menu"
+          align={compact ? "end" : "start"}
+          onCloseAutoFocus={afterMenu}
+        >
+          <DropdownMenuItem
+            onSelect={() => {
+              if (mayLeave()) onOpen(store.add(blankDeck()));
+            }}
+          >
+            New presentation
+          </DropdownMenuItem>
+          {compact && !readOnly && <FileSubmenu label="Insert">{insert}</FileSubmenu>}
+          <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
+            Make a copy
+          </DropdownMenuItem>
+          {own && (
+            <DropdownMenuItem disabled={!saved} onSelect={() => stars.toggle(url)}>
+              {starLabel}
             </DropdownMenuItem>
-          ))}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
+          )}
+          {!readOnly && (
+            <DropdownMenuItem
+              onSelect={choose(() => {
+                name.current?.focus();
+                name.current?.select();
+              })}
+            >
+              Rename
+            </DropdownMenuItem>
+          )}
+          {versions.covers(store.resolveUrl(url)) && (
+            <DropdownMenuItem onSelect={choose(() => setDialog("history"))}>
+              Version history
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={choose(comment)}>
+            Comment on this slide
+            <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={choose(() => setCommentsOpen(true))}>
+            Show comments{comments.open > 0 && ` (${comments.open})`}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
+          {own && <DropdownMenuItem onSelect={choose(share)}>Share presentation</DropdownMenuItem>}
+          <FileSubmenu label="Download">
+            <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
+              PowerPoint (.pptx)
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!deck.slides.length}
+              onSelect={() => {
+                const left = downloadMarkdown(deck);
+                if (left) toast.info(left);
+              }}
+            >
+              Markdown (.md)
+            </DropdownMenuItem>
+          </FileSubmenu>
+          <DropdownMenuItem onSelect={choose(print)}>
+            Print or save as PDF
+            <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={choose(() => setPrinting("notes"))}>
+            Print with speaker notes
+          </DropdownMenuItem>
+          {url.startsWith(repository.container) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  if (!mayLeave()) return;
+                  deleteWithUndo(store, store.resolveUrl(url), deck.name.trim() || UNTITLED);
+                  onBack();
+                }}
+              >
+                Delete presentation
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {!compact && !readOnly && (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                Edit
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+              <DropdownMenuItem disabled={!store.canUndoEdit(url)} onSelect={() => step("undo")}>
+                Undo
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl Z")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!store.canRedoEdit(url)} onSelect={() => step("redo")}>
+                Redo
+                <DropdownMenuShortcut>{shortcutKeys("Ctrl Shift Z")}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!editing.objects.length}
+                onSelect={choose(() => {
+                  editing.choose(editing.objects.map(({ id }) => id));
+                  editing.focus(editing.objects[0]?.id);
+                })}
+              >
+                Select all objects
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!slide} onSelect={choose(() => setAsMarkdown(slide))}>
+                Edit as Markdown
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                Insert
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
+              {insert}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )}
     </>
   );
 
@@ -1069,158 +1219,7 @@ export function DeckEditor({
               <Star size={18} aria-hidden="true" fill={starred ? "currentColor" : "none"} />
             </IconButton>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                ref={fileButton}
-                variant="ghost"
-                size="sm"
-                className="sld-file"
-                aria-label="File"
-              >
-                <span>File</span>
-                <Ellipsis aria-hidden="true" size={20} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
-              <DropdownMenuItem
-                onSelect={() => {
-                  if (mayLeave()) onOpen(store.add(blankDeck()));
-                }}
-              >
-                New presentation
-              </DropdownMenuItem>
-              {compact && !readOnly && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Insert</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>{insert}</DropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              <DropdownMenuItem disabled={copying} onSelect={() => void openCopy()}>
-                Make a copy
-              </DropdownMenuItem>
-              {own && (
-                <DropdownMenuItem disabled={!saved} onSelect={() => stars.toggle(url)}>
-                  {starLabel}
-                </DropdownMenuItem>
-              )}
-              {!readOnly && (
-                <DropdownMenuItem
-                  onSelect={choose(() => {
-                    name.current?.focus();
-                    name.current?.select();
-                  })}
-                >
-                  Rename
-                </DropdownMenuItem>
-              )}
-              {versions.covers(store.resolveUrl(url)) && (
-                <DropdownMenuItem onSelect={choose(() => setDialog("history"))}>
-                  Version history
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={choose(comment)}>
-                Comment on this slide
-                <DropdownMenuShortcut>{shortcutKeys("Ctrl Alt M")}</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setCommentsOpen(true)}>
-                Show comments{comments.open > 0 && ` (${comments.open})`}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => present(true)}>Presenter view</DropdownMenuItem>
-              {own && <DropdownMenuItem onSelect={choose(share)}>Share</DropdownMenuItem>}
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Download</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuItem disabled={exporting} onSelect={exportPptx}>
-                    PowerPoint (.pptx)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!deck.slides.length}
-                    onSelect={() => {
-                      const left = downloadMarkdown(deck);
-                      if (left) toast.info(left);
-                    }}
-                  >
-                    Markdown (.md)
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuItem onSelect={choose(print)}>
-                Print or save as PDF
-                <DropdownMenuShortcut>{shortcutKeys("Ctrl P")}</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={choose(() => setPrinting("notes"))}>
-                Print with speaker notes
-              </DropdownMenuItem>
-              {url.startsWith(repository.container) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => {
-                      if (!mayLeave()) return;
-                      deleteWithUndo(store, store.resolveUrl(url), deck.name.trim() || UNTITLED);
-                      onBack();
-                    }}
-                  >
-                    Delete presentation
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {!compact && !readOnly && (
-            <>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm">
-                    Edit
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
-                  <DropdownMenuItem
-                    disabled={!store.canUndoEdit(url)}
-                    onSelect={() => step("undo")}
-                  >
-                    Undo
-                    <DropdownMenuShortcut>{shortcutKeys("Ctrl Z")}</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={!store.canRedoEdit(url)}
-                    onSelect={() => step("redo")}
-                  >
-                    Redo
-                    <DropdownMenuShortcut>{shortcutKeys("Ctrl Shift Z")}</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={!editing.objects.length}
-                    onSelect={choose(() => {
-                      editing.choose(editing.objects.map(({ id }) => id));
-                      editing.focus(editing.objects[0]?.id);
-                    })}
-                  >
-                    Select all objects
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={!slide} onSelect={choose(() => setAsMarkdown(slide))}>
-                    Edit as Markdown
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm">
-                    Insert
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" onCloseAutoFocus={afterMenu}>
-                  {insert}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
-          )}
+          {compact && menus}
         </div>
       }
       actions={
@@ -1279,6 +1278,11 @@ export function DeckEditor({
         data-read-only={readOnly || undefined}
         data-comments={commentsOpen || undefined}
       >
+        {!compact && (
+          <nav className="sld-menus" aria-label="Presentation menus">
+            {menus}
+          </nav>
+        )}
         {(notice || unreadable || noBackup || refused) && (
           <div className="sld-notices">
             {notice}
@@ -1377,6 +1381,7 @@ export function DeckEditor({
               ) : (
                 <SlideStage
                   key={slide.id}
+                  presence={presenting || printing ? undefined : presence}
                   slide={slide}
                   deck={deck}
                   textBeside={besideOn === slide.id}

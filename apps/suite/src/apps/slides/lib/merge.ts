@@ -9,7 +9,7 @@
  */
 import type { Deck, Slide, SlideObject } from "@jeswr/solid-slides";
 import { isPlaced } from "./design";
-import { groupsOf } from "./groups";
+import { groupsOf, withoutLoneGroups } from "./groups";
 import { mergeText } from "./merge-text";
 
 /** The same for two values that say the same, however they came about. */
@@ -182,13 +182,17 @@ function mergeSlide(base: Slide, mine: Slide, theirs: Slide, apart: boolean): Sl
   for (const unit of units) {
     if (unit.some((member) => !!member.behindText !== !!unit[0]?.behindText)) throw new Clash();
   }
-  return { ...slide, objects: units.flat() };
+  // Two separate deletions can leave just one member, even if both editors still saw a pair.
+  return { ...slide, objects: withoutLoneGroups(units.flat()) };
 }
 /**
  * Both changes together, or undefined where they are to the same thing. With `apart`, words both
  * wrote in the same place of a text count as the same thing too.
  */
 export function mergeDecks(base: Deck, mine: Deck, theirs: Deck, apart = false): Deck | undefined {
+  // Reusing an address after deletion must not carry edits or undo history into another talk.
+  const created = base.created.getTime();
+  if (mine.created.getTime() !== created || theirs.created.getTime() !== created) return;
   try {
     const deck = mergeFields(
       base,

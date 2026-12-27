@@ -94,6 +94,40 @@ it("leaves a newer record and changed window entries alone when saving a recover
   expect([...values.values()].join()).toContain("later");
   expect([...values.values()].join()).not.toContain("early");
 });
+it("keeps a record upgraded during recovery, including in the first open window", async () => {
+  const { values, storage } = browserStorage();
+  const locks = lockManager();
+  const future = JSON.stringify({ version: 3, data: "later" });
+  values.set(key, record("closed"));
+  const first = createDraftStorage(key, { storage, locks, id: "first" });
+  expect(await first.load()).toEqual([record("closed")]);
+  values.set(key, future);
+  first.save(record("restored"));
+  expect(values.get(key)).toBe(future);
+  expect(values.get(`${key}:window:first`)).toContain("restored");
+  first.save(empty);
+  expect(values.get(key)).toBe(future);
+  expect(values.size).toBe(1);
+  first.dispose();
+});
+it("keeps a newer format in a window's own slot alongside ongoing edits", async () => {
+  const { values, storage } = browserStorage();
+  const slot = `${key}:window:first`;
+  const future = JSON.stringify({ version: 3, data: "A change from the newer editor" });
+  const first = createDraftStorage(key, { storage, locks: null, id: "first" });
+  await first.load();
+  first.save(record("one"));
+  expect(values.get(slot)).toContain("one");
+  values.set(slot, future);
+  first.save(record("two"));
+  expect(values.get(slot)).toBe(future);
+  first.dispose();
+  const next = createDraftStorage(key, { storage, locks: null, id: "next", staleAfter: 0 });
+  expect(await next.load()).toEqual([record("two")]);
+  next.save(empty);
+  expect([...values.values()]).toEqual([future]);
+  next.dispose();
+});
 it("keeps separate storage slots when the browser supports locks but hides the lock list", async () => {
   const { values, storage } = browserStorage();
   const locks = lockManager();

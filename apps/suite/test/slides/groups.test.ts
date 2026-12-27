@@ -193,6 +193,17 @@ it("offsets a pasted set together and creates independent ids for each group and
   expect(pastedObjects([a], [])[0]?.group).toBeUndefined();
   expect(pastedObjects([c], [], true)[0]).toMatchObject({ x: 520, y: 70 });
 });
+it("keeps a full-width group together when no clear space remains for another copy", () => {
+  const full = [
+    { ...a, x: 0, y: 0 },
+    { ...b, x: 860, y: 490 },
+  ];
+  const [left, right] = pastedObjects(full, full, true);
+  expect(left?.group).toBe(right?.group);
+  expect(left?.group).not.toBe(a.group);
+  expect(left).toMatchObject({ x: 8, y: 8 });
+  expect(right).toMatchObject({ x: 868, y: 498 });
+});
 it("keeps a copy near the bottom edge on the slide, including on repeated paste", () => {
   const low = [
     { ...a, x: 600, y: 485 },

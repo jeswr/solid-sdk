@@ -401,6 +401,68 @@
   inset: 0;
   pointer-events: none;
 }
+.sld-peers {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+  container-type: inline-size;
+}
+.sld-peer {
+  color: var(--sld-person);
+}
+.sld-peer-frame {
+  position: absolute;
+  min-width: 1px;
+  min-height: 1px;
+  outline: 2px dashed;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, white 48%, transparent);
+}
+.sld-peer-point {
+  position: absolute;
+}
+.sld-peer-point svg {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  stroke: white;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 30%));
+}
+.sld-peer-point bdi {
+  position: absolute;
+  top: 0.85rem;
+  left: 0.85rem;
+  max-width: min(10rem, 42cqw);
+  width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 0.4rem;
+  border: 1px solid var(--sld-person);
+  box-shadow: var(--shadow-2);
+  padding: 0.16rem 0.42rem;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.sld-peer-point[data-right] bdi {
+  left: auto;
+  right: 0.75rem;
+}
+.sld-peer-point[data-bottom] bdi {
+  top: auto;
+  bottom: 0.75rem;
+}
+@media print {
+  .sld-peers {
+    display: none;
+  }
+}
 .sld-select {
   position: absolute;
   outline: 2px solid var(--primary);
@@ -742,16 +804,31 @@
 }
 .sld-editor {
   display: grid;
-  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
+  grid-template: auto auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
   grid-template-areas:
+    "menus menus"
     "notice notice"
     "toolbar toolbar"
     "film work";
   height: 100%;
   background: var(--surface-2);
 }
+.sld-menus {
+  grid-area: menus;
+  display: flex;
+  align-items: center;
+  padding-inline: 3.5rem;
+  background: var(--background);
+}
+.sld-menus > button {
+  min-height: 2rem;
+  padding-inline: 0.625rem;
+  font-weight: 400;
+}
 .sld-toolbar {
   grid-area: toolbar;
+  /* The hidden labels scroll with their tools, without widening the page. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.125rem;
@@ -760,6 +837,22 @@
   scrollbar-width: none;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+@media (min-width: 768px) {
+  .sld-editor {
+    background: var(--background);
+  }
+  .sld-toolbar {
+    min-width: 0;
+    min-height: 2.75rem;
+    margin: 0 0.75rem 0.5rem;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: var(--surface-3);
+  }
+  .sld-work {
+    background: var(--surface-2);
+  }
 }
 .sld-toolbar > * {
   flex: none;
@@ -1084,8 +1177,9 @@
 
 /* ---- Comments ---- */
 .sld-editor[data-comments] {
-  grid-template: auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
+  grid-template: auto auto auto minmax(0, 1fr) / 12.5rem minmax(0, 1fr) 20rem;
   grid-template-areas:
+    "menus menus menus"
     "notice notice notice"
     "toolbar toolbar toolbar"
     "film work comments";
@@ -1117,6 +1211,14 @@
   border-inline-start: 1px solid var(--border);
   background: var(--surface);
   font-size: var(--text-sm);
+}
+.sld-comments .docs-comments-sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  /* Leave room for the focus outline at the edges of the scrolling list. */
+  padding: 0.375rem;
+  margin: -0.375rem;
+  scroll-padding: 0.375rem;
 }
 .sld-comments :is(.docs-comments-sidebar, .docs-comment-message) > header {
   display: flex;
@@ -1203,16 +1305,23 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
+.sld-comments .docs-comment-local label {
+  display: grid;
+  gap: 0.375rem;
+}
+.sld-comments .docs-comment-local > p {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.sld-comments .docs-comment-local,
 .sld-comments .docs-comment-unanchored {
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
-.sld-comments .docs-comment-unanchored h3 {
+.sld-comments :is(.docs-comment-local, .docs-comment-unanchored) h3 {
   font-weight: 600;
 }
 .sld-comment-add {
-  position: sticky;
-  bottom: 0;
   flex: none;
   margin-top: 0.75rem;
 }
@@ -2260,6 +2369,20 @@
   }
   .sld-file svg {
     display: block;
+  }
+  /* Leave space beside File for the commands in Insert and Download. */
+  .sld-file-menu[data-slot] {
+    width: min(12rem, 52vw);
+  }
+  :is(.sld-file-menu, .sld-file-submenu) [data-slot="dropdown-menu-shortcut"] {
+    display: none;
+  }
+  :is(.sld-file-menu, .sld-file-submenu) [role="menuitem"] {
+    min-height: 2.75rem;
+  }
+  .sld-file-submenu[data-slot] {
+    max-height: calc(100dvh - 1rem);
+    overflow-y: auto;
   }
   .sld-library {
     padding-bottom: 7rem;
