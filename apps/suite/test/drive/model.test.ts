@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Ported regression cases from apps/pod-drive.
-import { DataFactory } from "n3";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   DriveContainer,
@@ -190,6 +191,32 @@ describe("model edge cases", () => {
 });
 
 describe("DriveContainerDataset", () => {
+  it("does not guess an address for an unnamed folder", () => {
+    const store = new Store();
+    new DriveContainer(DataFactory.blankNode(), store, DataFactory).contains.add(
+      new DriveResource("https://pod.example/drive/item", store, DataFactory),
+    );
+    expect(new DriveContainerDataset(store, DataFactory).container).toBeUndefined();
+  });
+
+  it("uses the requested folder and declines to guess between several folders", () => {
+    const store = new Store();
+    const base = "https://pod.example/drive/";
+    const first = new DriveContainer("https://pod.example/", store, DataFactory);
+    first.contains.add(new DriveResource(`${base}other.ttl`, store, DataFactory));
+    const alias = new DriveContainer(base.slice(0, -1), store, DataFactory);
+    alias.contains.add(new DriveResource(`${base}equivalent.ttl`, store, DataFactory));
+    const unanchored = new DriveContainerDataset(store, DataFactory);
+    expect(unanchored.container).toBeUndefined();
+    const requested = readContainer(base, store);
+    expect(requested.entries.map((item) => item.name)).toEqual(["equivalent.ttl"]);
+    requested.contains.add(new DriveResource(`${base}preferred.ttl`, store, DataFactory));
+    expect(requested.entries.map((item) => item.name)).toEqual(["preferred.ttl"]);
+    requested.contains.add(new DriveResource(`${base}photos/`, store, DataFactory));
+    requested.contains.add(new DriveResource("https://pod.example/outside.ttl", store, DataFactory));
+    expect(requested.entries.map((item) => item.name)).toEqual(["photos", "preferred.ttl"]);
+  });
+
   it("exposes the container as a DriveContainer", () => {
     const ds = new DriveContainerDataset(turtle(FULL), DataFactory);
     const container = ds.container;
