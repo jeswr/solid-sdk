@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** Task lists and tasks, on the shared task model and the Tasks app's own folders. */
 import {
   buildTask,
@@ -60,7 +61,6 @@ import {
   ALLOW_SHARED,
   createDocument,
   maybeUnreadable,
-  openItem,
   replaceDocument,
   requireNoOwnAccess,
   requireNothingElse,
@@ -522,13 +522,16 @@ export function taskTools(
             throw new EverydayToolError("dueTime needs due, the day it is due.");
           // Before anything is read, so that a wrong day is refused at once.
           if (due && due !== "none") resolveDue(due, dueTime === "none" ? undefined : dueTime, at);
-          const url = itemUrl(pod, input.id, "tasks_list");
+          const lookup = () => findTask(pod, input.id);
           if (input.stopRepeating && !done)
             throw new EverydayToolError("stopRepeating goes with done: true.");
           if (done && !input.stopRepeating) {
-            const document = await openItem(pod, url, MISSING);
+            const document = await lookup();
             const task = parseTask(document.url, document.dataset);
-            if (task?.state === "open" && schedulingLinks(document.dataset, url, "recurrence")) {
+            if (
+              task?.state === "open" &&
+              schedulingLinks(document.dataset, document.url, "recurrence")
+            ) {
               if ([title, due, notes, priority].some((value) => value !== undefined))
                 throw new EverydayToolError(
                   "Completing a repeating task moves it on to its next date, so do that in a call of its own, with only id, done and timeZone.",
@@ -538,7 +541,7 @@ export function taskTools(
           }
           const { document, data } = await updateDocument(
             pod,
-            url,
+            lookup,
             {
               listTool: "tasks_list",
               missing: MISSING,
@@ -663,19 +666,23 @@ async function findTask(pod: PodPort, id: string): Promise<AppDocument> {
       "This task was imported from another service, such as GitHub, and is only a copy here. Ask the person to change it there.",
     );
   const folder = new URL(".", url).href;
-  await withAppReader(pod, async (reader) => {
+  return withAppReader(pod, async (reader) => {
+    if (!reader.allowed(url)) throw new EverydayToolError(MISSING);
     const lists = await readLists(pod, reader);
-    if (lists.some(({ tasks }) => tasks === folder)) return;
+    if (lists.some(({ tasks, archived }) => !archived && tasks === folder)) {
+      const document = await reader.document(url);
+      if (document?.url !== url) throw new EverydayToolError(MISSING);
+      return document;
+    }
     if (reader.closed) throw maybeUnreadable("That task's list", reader.closed, "Tasks");
     if (reader.partial)
       throw new EverydayToolError(
-        "The pod took too long to list its task lists, so nothing was removed. Try again.",
+        "The pod took too long to list its task lists, so nothing was changed. Try again.",
       );
     throw new EverydayToolError(
       "That id is not a task in the person's lists. Use an id from tasks_list.",
     );
   });
-  return openItem(pod, url, MISSING);
 }
 
 /** Remove a task for good, as the Tasks app does; returns what it said. */

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { parseTask, parseTracker } from "@jeswr/solid-task-model";
 import { NS } from "@jeswr/suite-vocab";
 import { Parser, Store } from "n3";
@@ -101,6 +102,14 @@ describe("tasks_list", () => {
     expect(await refuse("tasks_add", { title: "Eggs", list: "Shopping" })).toMatch(
       /The lists are: "Inbox"/,
     );
+    const id = "tasks/projects/shopping/milk.ttl";
+    expect(await refuse("tasks_update", { id, done: true })).toMatch(
+      /not a task in the person's lists/,
+    );
+    expect(await refuse("item_remove", { type: "task", id, title: "Milk" })).toMatch(
+      /not a task in the person's lists/,
+    );
+    expect((await stored(id))?.state).toBe("open");
   });
 
   it("does not follow a list whose tasks are kept outside the pod or in a protected folder", async () => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -9,7 +10,12 @@ import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType } from "./content.js";
-import { advertisesAcp, requireAcpPrivate, verifyContextAcl } from "./context-access.js";
+import {
+  advertisesAcp,
+  confirmAcpPrivate,
+  requireAcpPrivate,
+  verifyContextAcl,
+} from "./context-access.js";
 import { MemoryNode, status } from "./memory-context.js";
 import {
   connectorHealthArea,
@@ -286,7 +292,7 @@ export function contextTypeIndex(
         ifNoneMatch: "*",
       });
       // Nothing gets linked from here if someone else was let in meanwhile.
-      if (again) await protect(url, opts.kind === "container");
+      if (again) await confirmAcpPrivate(pod, url);
       return { url, etag: result.etag ?? null, created: true };
     },
     async head(url) {
@@ -294,6 +300,7 @@ export function contextTypeIndex(
       // pod-type-index inspects every mutation destination's Link evidence for auxiliary
       // resources, so expose the port's governing associations as storage-client links.
       const metadata = target === pod.root || pod.head ? await pod.head?.(target) : undefined;
+      if (metadata?.aclError) throw new Error("acl_unverifiable");
       const links = new Map<string, { target: string; params: Record<string, string> }[]>();
       const add = (rel: string, value: string) =>
         links.set(rel, [...(links.get(rel) ?? []), { target: value, params: {} }]);

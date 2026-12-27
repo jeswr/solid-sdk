@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import {
   discoverWacAcl,
   ownerOnlyWacAcl,
@@ -99,7 +100,9 @@ export async function verifyContextAcl(
       // Malformed, ambiguous or unsupported access-control links never verify.
       throw new Error("acl_unverifiable");
     }
-    if (metadata.aclError) throw new Error("acl_unverifiable");
+    // A missing target would check the audience of a future child, not the bytes just read.
+    if (metadata.aclError || (target === url && metadata.exists === false))
+      throw new Error("acl_unverifiable");
     if (publicMutation(metadata.wacAllow)) throw new Error("public_write");
     if (advertisesAcp(metadata)) {
       // An ancestor's ACP rules say nothing about a resource that advertised WAC itself.
@@ -165,6 +168,18 @@ export async function requireAcpPrivate(
     // What cannot be checked is not proven.
   }
   if (!proven) throw new Error("acl_unverifiable");
+}
+
+/** Recheck an ACP creation without ever provisioning access rules on the new resource. */
+export async function confirmAcpPrivate(
+  pod: PodPort,
+  url: string,
+  wacAllow?: string,
+): Promise<void> {
+  const metadata = await pod.head?.(url);
+  if (!metadata || metadata.aclError || metadata.exists === false || !advertisesAcp(metadata))
+    throw new Error("acl_unverifiable");
+  await requireAcpPrivate(pod, url, wacAllow, metadata.wacAllow);
 }
 
 /** `url`'s own ACL, or the nearest ancestor's it inherits; a word when that cannot be known. */
@@ -325,6 +340,7 @@ export async function protectContextResource(
   inherit: boolean,
 ): Promise<boolean> {
   const metadata = await pod.head?.(target);
+  if (metadata?.aclError) throw new Error("acl_unverifiable");
   if (
     metadata &&
     (advertisesAcp(metadata) ||
@@ -332,7 +348,6 @@ export async function protectContextResource(
       // folder above that does, and answers for ACP alone: WAC without its link stays refused.
       (metadata.exists === false && !metadata.acl))
   ) {
-    if (metadata.aclError) throw new Error("acl_unverifiable");
     await requireAcpPrivate(pod, target, metadata.wacAllow);
     return true;
   }

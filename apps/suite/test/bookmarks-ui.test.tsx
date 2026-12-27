@@ -663,6 +663,9 @@ it("reads a file handed over by Connect, and adds nothing until told to", async 
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("1 bookmark to import.");
   });
   expect(document.querySelector("[role=dialog]")?.textContent).toContain("bookmarks.html");
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+    "read on this device without visiting the saved sites",
+  );
   expect(store.importBookmarks).not.toHaveBeenCalled();
 });
 

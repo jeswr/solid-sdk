@@ -336,6 +336,42 @@ it("offers a new recipe on phones only over the box and the meal plan", async ()
   expect(cooking.host.querySelector(".create-button-phone")).toBeNull();
 });
 
+it("keeps the draft and offers manual paste when the page and clipboard are unavailable", async () => {
+  setup();
+  await currentState.refresh();
+  const view = await mount(h(RecipesApp));
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Offline"));
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const readText = vi.fn().mockRejectedValueOnce(new Error("Denied")).mockResolvedValue(" ");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText } });
+  try {
+    await click(button(document.body, "Import"));
+    const source = document.querySelector("#recipe-import-source") as HTMLTextAreaElement;
+    await type(source, "Leek soup");
+    await type(
+      document.querySelector("#recipe-import-link") as Element,
+      "https://recipe.example/soup",
+    );
+    await click(button(document.body, "Read page"));
+    expect(document.querySelector(".recipes-refused")?.textContent).toContain("recipe.example");
+    await click(button(document.body, "Paste it here"));
+    expect(document.querySelector(".recipes-form-error")?.textContent).toContain(
+      "Paste the recipe directly into the text box.",
+    );
+    expect(source.value).toBe("Leek soup");
+    await click(button(document.body, "Paste it here"));
+    expect(document.querySelector(".recipes-form-error")?.textContent).toContain(
+      "Nothing is copied",
+    );
+    expect(source.value).toBe("Leek soup");
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    fetch.mockRestore();
+    await view.unmount();
+  }
+});
+
 // Escape, a click outside and the X threw away a pasted recipe.
 it("asks before the import dialog closes with something in it", async () => {
   setup();

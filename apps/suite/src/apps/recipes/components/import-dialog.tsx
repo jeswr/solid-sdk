@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 import { createGuardedFetch } from "@jeswr/guarded-fetch";
 import { importRecipe, type RecipeData } from "@jeswr/solid-recipe";
@@ -171,11 +172,12 @@ export function ImportDialog({
     setError("");
     try {
       const text = await navigator.clipboard.readText();
-      setSource(text);
-      if (text.trim()) read(text, refused);
-      else setError("Nothing is copied yet. Copy the recipe's page first.");
+      if (text.trim()) {
+        setSource(text);
+        read(text, refused);
+      } else setError("Nothing is copied yet. Copy the recipe's page first.");
     } catch {
-      setError("This browser doesn't allow that. Press in the box below and paste there.");
+      setError("Couldn’t read the clipboard. Paste the recipe directly into the text box.");
     }
   };
   const step = run ? "run" : reading ? "reading" : found ? "review" : "choose";
@@ -304,8 +306,8 @@ export function ImportDialog({
                 </p>
                 {readSolidExtension().present && (
                   <p>
-                    With the Solid extension in this browser: open the recipe, open the extension
-                    and choose Save. It goes straight into this box.
+                    You can also open the recipe, open the Solid extension and choose Save. The
+                    recipe goes straight into this box.
                   </p>
                 )}
                 <ol>

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 /**
  * Shared-context tools (decisions/0004, use case 3). The shared context is one owner-authored
  * Markdown document in the pod that every conversation can start from: how the owner works,
@@ -15,7 +16,7 @@ import { z } from "zod";
 import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { requirePodScopedUrl } from "./auth.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
-import { protectContextResource, verifyContextAcl } from "./context-access.js";
+import { confirmAcpPrivate, protectContextResource, verifyContextAcl } from "./context-access.js";
 import {
   ContextDiscoveryError,
   type ContextDiscoveryReason,
@@ -181,70 +182,82 @@ export async function setupSharedContext(
   pod: PodPort,
   options: { webId: string; initialText?: string },
 ): Promise<SharedContextSetupResult> {
-  return withPodReadLimits<SharedContextSetupResult>(async () => {
-    try {
-      const owner = new URL(options.webId);
-      if (
-        !/^https?:$/.test(owner.protocol) ||
-        owner.username ||
-        owner.password ||
-        (pod.webId && pod.webId !== options.webId)
-      )
-        throw new Error("Invalid context owner");
-      // Delegate through current methods and retain their receiver, including class-based ports.
-      const port: PodPort = {
-        root: pod.root,
-        webId: options.webId,
-        read: (url, opts) => pod.read(url, opts),
-        list: (url) => pod.list(url),
-        write: (url, body, type, cond) => pod.write(url, body, type, cond),
-        delete: (url, cond) => pod.delete(url, cond),
-        head: pod.head
-          ? (url) => {
-              if (!pod.head) throw new Error("WAC protection unavailable");
-              return pod.head(url);
-            }
-          : undefined,
-        audience: async (url, owner) => (await pod.audience?.(url, owner)) ?? "unverifiable",
-      };
-      const url = sharedContextUrl(port.root);
-      const protect = (target: string, inherit: boolean) =>
-        protectContextResource(port, target, inherit);
-      const index = contextTypeIndex(port, protect);
-      const registration = await index.discover();
-      if (registration && registration !== url)
-        return { status: "error", reason: "foreign_registration" };
-      let existing: PodReadResult | undefined;
+  let finished = false;
+  try {
+    const owner = new URL(options.webId);
+    if (
+      !/^https?:$/.test(owner.protocol) ||
+      owner.username ||
+      owner.password ||
+      (pod.webId && pod.webId !== options.webId)
+    )
+      throw new Error("Invalid context owner");
+    // Delegate through current methods and retain their receiver, including class-based ports.
+    const port: PodPort = {
+      root: pod.root,
+      webId: options.webId,
+      read: (url, opts) => pod.read(url, opts),
+      list: (url) => pod.list(url),
+      write: (url, body, type, cond) => {
+        // An injected port may finish a check after the transport deadline.
+        if (finished) throw new Error("Context setup ended");
+        return pod.write(url, body, type, cond);
+      },
+      delete: (url, cond) => pod.delete(url, cond),
+      head: pod.head
+        ? (url) => {
+            if (!pod.head) throw new Error("WAC protection unavailable");
+            return pod.head(url);
+          }
+        : undefined,
+      audience: async (url, owner) => (await pod.audience?.(url, owner)) ?? "unverifiable",
+    };
+    const url = sharedContextUrl(port.root);
+    const protect = (target: string, inherit: boolean) =>
+      protectContextResource(port, target, inherit);
+    const index = contextTypeIndex(port, protect);
+    // Setup is a fixed sequence of operations. Give each the same bounded transport
+    // and deadline as a read, including all access checks for that operation. A slow
+    // discovery or container creation must never start the next write after timeout.
+    const registration = await withPodReadLimits(() => index.discover());
+    if (registration && registration !== url)
+      return { status: "error", reason: "foreign_registration" };
+    const readIfPresent = async (target: string) => {
       try {
-        existing = await port.read(url, { redirect: "error" });
+        const raw = await port.read(target, { redirect: "error" });
+        if (raw.url && raw.url !== target) throw new Error("redirect refused");
+        return raw;
       } catch (error) {
         if (status(error) !== 404) throw error;
+        return undefined;
       }
-      if (existing && ((existing.url && existing.url !== url) || existing.isContainer))
-        throw new Error("redirect refused");
-      if (!existing) {
-        const bytes = new TextEncoder().encode(options.initialText ?? "# Shared context\n");
-        if (bytes.byteLength > MAX_CONTENT_BYTES) throw new Error("Context exceeds bounded limit");
-        // Protect ancestors before creation too: some Solid servers create them implicitly.
-        for (const path of ["agent/", "agent/context/"]) {
-          const target = new URL(path, port.root).href;
-          let present = false;
+    };
+    let existing = await withPodReadLimits(() => readIfPresent(url));
+    if (existing?.isContainer) throw new Error("redirect refused");
+    const bytes = existing
+      ? undefined
+      : new TextEncoder().encode(options.initialText ?? "# Shared context\n");
+    if (bytes) {
+      if (bytes.byteLength > MAX_CONTENT_BYTES) throw new Error("Context exceeds bounded limit");
+      // Protect ancestors before creation too: some Solid servers create them implicitly.
+      for (const path of ["agent/", "agent/context/"]) {
+        const target = new URL(path, port.root).href;
+        await withPodReadLimits(async () => {
+          if (await readIfPresent(target)) return;
+          const acp = await protect(target, true);
           try {
-            await port.read(target, { redirect: "error" });
-            present = true;
+            await port.write(target, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" });
           } catch (error) {
-            if (status(error) !== 404) throw error;
+            if (status(error) !== 412) throw error;
           }
-          if (!present) {
-            await protect(target, true);
-            try {
-              await port.write(target, new Uint8Array(), "text/turtle", { ifNoneMatch: "*" });
-            } catch (error) {
-              if (status(error) !== 412) throw error;
-            }
-          }
-        }
-        await protect(url, false);
+          if (acp) await confirmAcpPrivate(port, target);
+        });
+      }
+    }
+    await withPodReadLimits(async () => {
+      let createdUnderAcp = false;
+      if (bytes) {
+        createdUnderAcp = await protect(url, false);
         try {
           await port.write(url, bytes, "text/markdown", { ifNoneMatch: "*" });
         } catch (error) {
@@ -254,25 +267,25 @@ export async function setupSharedContext(
       }
       // Never register an existing or raced-in document without verified owner-only writes.
       const saved = await port.read(url, { redirect: "error" });
-      if (
-        (saved.url && saved.url !== url) ||
-        saved.isContainer ||
-        !(await verifyContextAcl(port, url, saved))
-      )
+      if ((saved.url && saved.url !== url) || saved.isContainer)
         throw new Error("acl_unverifiable");
-      if (!registration) await index.register(url);
-      return { status: existing ? "already_exists" : "created", url, registered: true };
-    } catch (error) {
-      return {
-        status: "error",
-        reason: error instanceof ContextDiscoveryError ? error.reason : "setup_failed",
-        ...(error instanceof ContextDiscoveryError && error.reason === "pointer_acl_untrusted"
-          ? {
-              setup:
-                "The owner must fix the effective private type index/preferences ACLs to allow only owner mutations, then rerun context-init.",
-            }
-          : {}),
-      };
-    }
-  }).catch(() => ({ status: "error" as const, reason: "setup_failed" as const }));
+      if (createdUnderAcp) await confirmAcpPrivate(port, url, saved.wacAllow);
+      else if (!(await verifyContextAcl(port, url, saved))) throw new Error("acl_unverifiable");
+    });
+    if (!registration) await withPodReadLimits(() => index.register(url));
+    return { status: existing ? "already_exists" : "created", url, registered: true };
+  } catch (error) {
+    return {
+      status: "error",
+      reason: error instanceof ContextDiscoveryError ? error.reason : "setup_failed",
+      ...(error instanceof ContextDiscoveryError && error.reason === "pointer_acl_untrusted"
+        ? {
+            setup:
+              "The owner must fix the effective private type index/preferences ACLs to allow only owner mutations, then rerun context-init.",
+          }
+        : {}),
+    };
+  } finally {
+    finished = true;
+  }
 }

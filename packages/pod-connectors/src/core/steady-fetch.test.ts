@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSteadyFetch } from "./steady-fetch.js";
 
@@ -66,10 +67,33 @@ describe("a pod transport for a busy server", () => {
     expect(transport).toHaveBeenCalledTimes(5);
   });
 
-  it("does not wait for longer than 30 seconds", async () => {
-    const { transport } = server(busy(503, "31"));
-    expect((await createSteadyFetch(transport)(URL_)).status).toBe(503);
+  it.each(["31", "4294967296"])("does not retry after a delay of %s seconds", async (delay) => {
+    const { transport } = server(busy(503, delay));
+    const answer = createSteadyFetch(transport)(URL_);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await answer).status).toBe(503);
     expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts recent waits even when the first wait was over an hour ago", async () => {
+    const { transport } = server(
+      busy(429),
+      status(200),
+      ...Array.from({ length: 20 }, () => [busy(429, "30"), status(200)]).flat(),
+      busy(429, "30"),
+    );
+    const steady = createSteadyFetch(transport);
+    const ask = async (wait: number) => {
+      const answer = steady(URL_);
+      await vi.advanceTimersByTimeAsync(wait);
+      return (await answer).status;
+    };
+    expect(await ask(1_000)).toBe(200);
+    await vi.advanceTimersByTimeAsync(50 * 60_000);
+    for (let i = 0; i < 19; i++) expect(await ask(30_000)).toBe(200);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await ask(30_000)).toBe(200);
+    expect(await ask(30_000)).toBe(429);
   });
 
   it("waits for ten minutes in all within an hour", async () => {
@@ -106,6 +130,8 @@ describe("a pod transport for a busy server", () => {
   ])("sends a %s with %o once when the answer is 503, which can come after it was carried out", async (method, headers) => {
     const { transport } = server(busy(503));
     const answer = createSteadyFetch(transport)(URL_, { method, headers });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await answer).status).toBe(503);
     expect(transport).toHaveBeenCalledTimes(1);
@@ -154,6 +180,52 @@ describe("a pod transport for a busy server", () => {
     const answer = createSteadyFetch(transport)(URL_, create);
     await vi.advanceTimersByTimeAsync(1_000);
     expect((await answer).status).toBe(412);
+  });
+
+  it("leaves only the latest 503 readable when a second check rules out another PUT", async () => {
+    const first = busy(503);
+    const last = busy(503);
+    const { transport, methods } = server(first, status(404), last, status(403));
+    const answer = createSteadyFetch(transport)(URL_, create);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toBe(last);
+    expect(await last.text()).toBe("busy");
+    expect(first.bodyUsed).toBe(true);
+    expect(methods()).toEqual(["PUT", "HEAD", "PUT", "HEAD"]);
+  });
+
+  it.each([
+    "probe",
+    "guard",
+    "repeat",
+  ])("releases the busy response if the %s fails", async (where) => {
+    const refused = busy(503);
+    const fail = async (): Promise<never> => {
+      throw new Error("Stopped");
+    };
+    const transport = vi.fn<typeof fetch>(fail).mockResolvedValueOnce(refused);
+    if (where !== "probe") transport.mockResolvedValueOnce(status(404));
+    const send = createSteadyFetch(transport).rechecking(
+      where === "guard" ? fail : () => undefined,
+    );
+    const answer = expect(send(URL_, create)).rejects.toThrow("Stopped");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await answer;
+    expect(transport).toHaveBeenCalledTimes(where === "repeat" ? 3 : 2);
+    expect(refused.bodyUsed).toBe(true);
+  });
+
+  it("cancels an interrupted 503 wait without starting a probe", async () => {
+    const stop = new AbortController();
+    const refused = busy(503);
+    const { transport, methods } = server(refused);
+    const send = createSteadyFetch(transport, stop.signal);
+    const answer = expect(send(URL_, replace)).rejects.toThrow("Stopped");
+    await vi.advanceTimersByTimeAsync(500);
+    stop.abort(new Error("Stopped"));
+    await answer;
+    expect(methods()).toEqual(["PUT"]);
+    expect(refused.bodyUsed).toBe(true);
   });
 
   it("asks again before a repeat, and sends nothing when the answer is no", async () => {

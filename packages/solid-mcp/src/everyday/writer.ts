@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /**
  * Writes made by the everyday tools. They go through the same guarded {@link PodOutput} as
  * `pod_write`, are create-only or conditional on the version just read, and only add text to a
@@ -331,7 +332,8 @@ const conflicted = (error: unknown) =>
  */
 export async function updateDocument<T extends { newText: boolean }>(
   pod: PodPort,
-  url: string,
+  /** A lookup can recheck app membership on each attempt, including after a conflict. */
+  source: string | (() => Promise<AppDocument>),
   options: {
     listTool: string;
     missing: string;
@@ -341,8 +343,8 @@ export async function updateDocument<T extends { newText: boolean }>(
   change: (document: AppDocument) => T,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const document = await withAppReader(pod, (reader) => reader.document(url));
-    if (!document) throw new EverydayToolError(options.missing);
+    const document =
+      typeof source === "string" ? await openItem(pod, source, options.missing) : await source();
     const result = change(document);
     if (!document.etag || !strongWriteEtag(document.etag)) throw new Error(WRITE_ETAG_REQUIRED);
     const seenBy = result.newText ? await requireAudience(pod, document.url, options) : undefined;

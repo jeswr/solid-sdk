@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 /** The owner's shared context on a pod whose access is managed by ACP. */
 import { describe, expect, it, vi } from "vitest";
 import { protectContextResource, verifyContextAcl } from "../src/context-access.js";
@@ -171,6 +172,13 @@ describe.each(ADVERTISED)("as advertised by %s", (_, advertise) => {
 });
 
 describe("reading", () => {
+  it("withholds the document when HEAD says it disappeared after GET", async () => {
+    const { pod } = withContext();
+    const head = async (url: string) => ({ ...css(url), exists: url !== CONTEXT });
+    expect(await readSharedContext({ ...pod, head })).toEqual(denied);
+    expect(pod.audience).not.toHaveBeenCalled();
+  });
+
   it("needs an owner to ask about", async () => {
     const { pod } = withContext();
     expect(await readSharedContext({ ...pod, webId: "" })).toEqual(denied);
@@ -240,6 +248,101 @@ it("never asks about ACP on a WAC pod", async () => {
 });
 
 describe("setting up", () => {
+  it("bounds each folder creation separately, including its privacy checks", async () => {
+    const { pod, documents } = acpPod();
+    vi.useFakeTimers();
+    try {
+      pod.audience.mockImplementation(async (url) => {
+        if (url.startsWith(`${ROOT}agent/`) && url.endsWith("/") && !documents.has(url))
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        return "private";
+      });
+      const result = setupSharedContext(pod, { webId: OWNER });
+      await vi.advanceTimersByTimeAsync(6001);
+      expect(await result).toMatchObject({ status: "created", registered: true });
+      noRulesWritten(pod);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    `${ROOT}agent/`,
+    CONTEXT,
+    INDEX,
+  ])("starts no more writes after a check for %s times out", async (target) => {
+    const { pod, documents } = acpPod();
+    vi.useFakeTimers();
+    try {
+      pod.audience.mockImplementation(async (url) => {
+        if (url === target) await new Promise((resolve) => setTimeout(resolve, 6000));
+        return "private";
+      });
+      const result = setupSharedContext(pod, { webId: OWNER });
+      await vi.advanceTimersByTimeAsync(5001);
+      expect(await result).toEqual(failed);
+      expect(pod.audience).toHaveBeenCalledWith(target, OWNER);
+      const writes = pod.write.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(pod.write).toHaveBeenCalledTimes(writes);
+      expect(documents.has(target)).toBe(false);
+      expect(documents.get(`${ROOT}profile/card`)?.text).toBe("");
+      noRulesWritten(pod);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    `${ROOT}agent/`,
+    `${ROOT}agent/context/`,
+  ])("stops before sending the text when %s becomes shared on creation", async (folder) => {
+    const { pod, documents } = acpPod();
+    pod.audience.mockImplementation(async (url) =>
+      url === folder && documents.has(url) ? "shared" : "private",
+    );
+    expect(await setupSharedContext(pod, { webId: OWNER, initialText: TEXT })).toEqual(failed);
+    expect(documents.has(folder)).toBe(true);
+    expect(documents.has(CONTEXT)).toBe(false);
+    noRulesWritten(pod);
+  });
+
+  it.each([
+    CONTEXT,
+    INDEX,
+    PREFS,
+  ])("refuses a change from ACP to WAC after creating %s without provisioning an ACL", async (made) => {
+    const { pod, documents } = acpPod();
+    const head = async (url: string) =>
+      url === made && documents.has(made) ? { acl: `${url}.acl`, exists: true } : pod.head(url);
+    expect(await setupSharedContext({ ...pod, head }, { webId: OWNER })).toEqual(failed);
+    expect(documents.has(made)).toBe(true);
+    expect(documents.get(`${ROOT}profile/card`)?.text).toBe("");
+    noRulesWritten(pod);
+  });
+
+  it("refuses ambiguous root evidence even when the audience would be private", async () => {
+    const { pod } = withContext((url) => ({ ...css(url), aclError: url === ROOT }));
+    expect(await setupSharedContext(pod, { webId: OWNER })).toEqual(failed);
+    expect(pod.write).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a missing PUT validator as permission to skip the second check", async () => {
+    const { pod, documents } = acpPod();
+    const write: PodPort["write"] = async (...args) => {
+      await pod.write(...args);
+      return {};
+    };
+    pod.audience.mockImplementation(async (url) => {
+      if (url === INDEX && documents.has(url)) throw new Error("private backend detail");
+      return "private";
+    });
+    expect(await setupSharedContext({ ...pod, write }, { webId: OWNER })).toEqual(failed);
+    expect(documents.has(INDEX)).toBe(true);
+    expect(documents.has(PREFS)).toBe(false);
+    noRulesWritten(pod);
+  });
+
   it("works where the server says nothing about what is not there yet", async () => {
     const made = acpPod();
     const { pod } = made;
