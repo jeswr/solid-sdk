@@ -61,7 +61,7 @@ function text(subject: Node, predicate: string, tagged = false): string {
     throw new TypeError("Malformed comment.");
   return value.value;
 }
-function readComment(resource: Resource): TaskComment {
+export function readComment(resource: Resource): TaskComment {
   const id = `${resource.url}#it`;
   const annotation = node(id, resource.dataset);
   const body = only(annotation, `${OA}hasBody`);
@@ -110,6 +110,35 @@ export function isProjectComment(
   } catch {
     return false;
   }
+}
+
+/** A comment edit may change its body but cannot move it to another
+ * conversation, change its author or replace it with a new annotation. */
+export function sameComment(saved: DeletedDocument, current: Resource) {
+  const before = readComment({ ...saved, dataset: new Store([...saved.dataset]), etag: null });
+  const after = readComment(current);
+  return (
+    before.kind === after.kind &&
+    before.target === after.target &&
+    before.creator === after.creator &&
+    before.created === after.created
+  );
+}
+
+/** Only the threads of tasks in the project snapshot belong in its backup.
+ * An offline deletion can have left the sole copy of another task's thread here. */
+export function commentsOfTasks(items: Resource[], tasks: readonly StoredTask[]) {
+  const live = new Set(tasks.map(({ task }) => task.id));
+  const entries = items.map(readComment);
+  const roots = new Map(
+    entries.filter((entry) => entry.kind === "root").map((entry) => [entry.id, entry.target]),
+  );
+  return items.filter((_, index) => {
+    const entry = entries[index] as TaskComment;
+    const target = entry.kind === "root" ? entry.target : roots.get(entry.target);
+    // A reply can still be readable after its root has gone or become private.
+    return target ? live.has(target) : tasks.some((task) => forTask(entry.url, taskName(task.url)));
+  });
 }
 
 function checkLength(value: string) {

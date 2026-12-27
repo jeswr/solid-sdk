@@ -227,18 +227,22 @@ function condition(text: string, query: { usesNames: boolean }): Condition {
   if (search) return () => (task) => matchesText(task, plain(search[1] as string));
   if (term === "assigned to:" || term === "assigned to")
     throw new Error("Write a name after assigned to.");
-  const person = /^assigned to:? (.+)$/.exec(term);
+  const person = /^assigned\s+to(?:\s*:\s*|\s+)(.+)$/i.exec(text);
   if (person) {
-    const pattern = person[1] as string;
-    const byAddress = /^https?:\/\//.test(pattern);
-    if (!byAddress) query.usesNames = true;
+    const pattern = (person[1] as string).trim();
+    // A WebID identifies one person. Its path and fragment are case-sensitive.
+    if (/^https?:\/\//i.test(pattern)) {
+      const address = plain(pattern);
+      return () =>
+        ({ assignee }) =>
+          assignee === address;
+    }
+    query.usesNames = true;
     return ({ nameOf }) => {
-      const matches = nameMatcher(pattern);
+      const matches = nameMatcher(pattern.replace(/\s+/g, " "));
       const found = new Map<string, boolean>();
       return ({ assignee }) => {
         if (assignee === undefined) return false;
-        const addressMatches = matches(assignee);
-        if (byAddress || addressMatches) return addressMatches;
         const known = found.get(assignee);
         if (known !== undefined) return known;
         const name = nameOf?.(assignee).trim().replace(/\s+/g, " ") ?? "";

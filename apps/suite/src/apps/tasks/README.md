@@ -28,28 +28,39 @@ Deleting a task gives you eight seconds to undo it. After that, Tasks checks
 that only you can read `tasks/.trash/` and writes a new copy there before
 removing the task. Offline, the copy goes into the queue first. Tasks checks
 access when it reconnects and waits for the copy before sending the deletion.
-A temporary failure leaves the original on the pod. If the pod refuses the
-copy, is full, cannot keep it private or the copy is too large, Tasks deletes
-the original and tells you that it cannot be recovered from Trash.
+If the copy fails, including when storage is full or private access cannot
+be confirmed, the original stays on the pod. Retry once the problem is fixed.
+After offline edits, Tasks copies the saved revision, including changes merged
+from other devices, and checks it again before deleting.
 
 Project deletion needs a connection. Tasks takes one copy before marking the
 project for deletion. The mark identifies that copy so an interrupted deletion
-can resume. Until the mark is saved, the tab keeps the copy identifier, the
-original revision and the deletion time for a retry after a reload. These
-details are cleared on success. **Undo** restores a deleted project privately. A new project with
-the same name gets a different address while the original is in Trash.
+can resume. If new tasks would be removed on Retry, Tasks asks again. Restore
+can cancel an interrupted project deletion and put back missing documents
+while keeping later edits. A new project with the same name gets a different
+address while the project or any of its tasks remain in Trash.
+The tab keeps the copy identifier, original revision and start time for an
+online retry after a reload. These details are cleared on success. Queued
+changes keep their own copy address. **Undo** restores a project privately.
 Moves, conversions, undoing a creation and Issues do not create Trash entries.
 
 **Restore** recreates the original documents without overwriting changes. A
 project comes back at its old address, registered and private. Share it again
 to give others access. If a task's project has gone or is archived, choose
-another project. The copy determines the new task and comment addresses so
-retrying in that project cannot create duplicates.
+another project. Tasks checks for any comments left on the pod before moving
+the task. The copy records the destination before the first write, so Retry
+uses the same project and the same task and comment addresses.
+
+The first copy is created only at an unused address. Further changes to its
+status require the exact revision from the previous step. During deletion and
+comment clean-up, other tabs cannot restore or purge it. An unfinished restore
+also protects the copy from permanent deletion. The 30 days start when removal
+is confirmed. Automatic removal needs both the device and the pod to agree
+that the time has passed.
 
 Unreadable comments stay in place. **Delete forever** checks the original
-address again before removing any remaining comments. Automatic removal needs
-both the device and the pod to show that more than 30 days have passed. Without
-reliable times from the pod, the copy stays in Trash.
+address again and leaves changed threads and those needed by other copies
+alone.
 
 # Task folders
 

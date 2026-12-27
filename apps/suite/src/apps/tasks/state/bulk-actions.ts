@@ -268,6 +268,8 @@ export function deleteTasks(
     const skipped = new Set<string>();
     const notKept = new Map<number, string[]>();
     let refused = false;
+    let full = false;
+    let tooLarge = false;
     const result = await runBulk(
       entries,
       async ({ view, item }) => {
@@ -278,7 +280,11 @@ export function deleteTasks(
         const deleting = tasks.cache.deleteTask(item, {
           trash: true,
           onFailure: (error) => {
-            if (error instanceof ModelError && error.status === 403) refused = true;
+            if (error instanceof ModelError) {
+              if (error.status === 403) refused = true;
+              if (error.status === 507) full = true;
+              if (error.status === 413) tooLarge = true;
+            }
           },
           onSkipped: (status) => {
             const titles = notKept.get(status) ?? [];
@@ -298,6 +304,8 @@ export function deleteTasks(
     const repair = refreshed ? [] : tasks.cache.projectsToRepair();
     const summary = [
       options.description?.(),
+      full ? "Your storage is full" : "",
+      tooLarge ? "Some tasks are too large for Trash" : "",
       refused ? "You don't have access" : "",
       repair.length
         ? `Repair ${new Intl.ListFormat("en").format(repair)} first: ${repair.length === 1 ? "its task folder was" : "their task folders were"} changed`

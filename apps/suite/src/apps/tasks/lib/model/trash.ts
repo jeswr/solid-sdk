@@ -37,7 +37,15 @@ export interface DeletedItem {
   /** The tasks in a deleted project. */
   tasks: number;
   comments: number;
+  /** Absent for a confirmed deletion, including copies made by earlier versions. */
+  phase?: TrashPhase;
+  /** A restore retry must return to the same project, even after a reload. */
+  destination?: string;
 }
+export type TrashPhase = "deleting" | "interrupted" | "restoring" | "purging";
+export const phaseKey = `${NS.SCHEDULING}deletionState`;
+export const destinationKey = `${NS.SCHEDULING}initializationOwner`;
+
 export class TooLargeForTrash extends Error {
   constructor() {
     super("Too large to keep in Trash");
@@ -87,6 +95,7 @@ export async function trashCopy(
   const dataset = new Store();
   const record = node(url, dataset);
   record.types.add(`${NS.PROV}Entity`);
+  record.setText(phaseKey, "deleting");
   record.setIri(`${NS.PROV}wasDerivedFrom`, main.url);
   record.setDate(`${NS.PROV}invalidatedAtTime`, details.deletedAt);
   record.setIri(`${NS.PROV}wasAttributedTo`, details.deletedBy);
@@ -125,6 +134,18 @@ export async function readTrashCopy(
   const projectUrl = original && originalProject(original, projects);
   if (!original || !projectUrl || !record.types.has(`${NS.PROV}Entity`)) return undefined;
   if (!deletedAt || Number.isNaN(+deletedAt)) return undefined;
+  const phase = record.text(phaseKey);
+  if (
+    phase !== undefined &&
+    phase !== "deleting" &&
+    phase !== "interrupted" &&
+    phase !== "restoring" &&
+    phase !== "purging"
+  )
+    return undefined;
+  const destination = record.text(destinationKey);
+  if (phase === "restoring" && (!destination || !documentIn(destination, projects)))
+    return undefined;
   const parts = new Map<string, string>();
   for (const part of partOf(record)) {
     const source = part.iri(`${NS.DCT}source`);
@@ -168,6 +189,8 @@ export async function readTrashCopy(
       deletedAt,
       tasks: rest.length - comments,
       comments,
+      ...(phase && { phase }),
+      ...(phase === "restoring" && destination && { destination }),
     },
   };
 }

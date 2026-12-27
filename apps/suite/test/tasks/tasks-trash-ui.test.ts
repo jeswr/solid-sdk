@@ -35,6 +35,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", async () =>
   (await import("./tasks-context-mock")).tasksContext(() => ({ cache })),
 );
 
+import { ProjectFamilyConfirmationDialog } from "../../src/apps/tasks/components/project-nesting";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { TrashView } from "../../src/apps/tasks/components/views/trash-view";
 import { deleteTask, pendingDeletes } from "../../src/apps/tasks/state/actions";
@@ -135,7 +136,17 @@ it("retries a lost reply in the chosen project through the real cache without ma
   );
   expect(document.activeElement?.getAttribute("role")).toBe("alert");
   expect(select.value).toBe(target.url);
+  expect(select.disabled).toBe(true);
   expect(await real.store.listTasks(folder)).toHaveLength(1);
+  await press("Cancel");
+  expect(find("Delete forever Read meter")?.disabled).toBe(true);
+  await act(() => cache.restoreProject(source));
+  await press("Restore Read meter");
+  const locked = document.querySelector("select") as HTMLSelectElement;
+  expect(locked.disabled).toBe(true);
+  expect(locked.value).toBe(target.url);
+  expect(text()).toContain("Finish restoring this task in Home.");
+  expect(text()).not.toContain("The project it was in is no longer there.");
   real.pod.intercept = undefined;
   await press("Restore");
   await until(() => expect(text()).toContain("Trash is empty"));
@@ -372,11 +383,7 @@ it("reads Trash again once a deletion made elsewhere is saved", async () => {
   await mount(h(TrashView));
   await until(() => expect(text()).toContain("Trash is empty"));
   bin = [deleted("Pay rent")];
-  await act(() =>
-    cache.updateTask(task, (item) => {
-      item.title = "Pay the rent";
-    }),
-  );
+  await act(() => cache.deleteTask(task, { trash: true }));
   await until(() => expect(find("Restore Pay rent")).toBeDefined());
 });
 
@@ -451,4 +458,252 @@ it("keeps the user's choices in view while offline and checks again on reconnect
   online.mockReturnValue(true);
   await act(() => window.dispatchEvent(new Event("online")));
   await until(() => expect(find("Restore Call mum")?.disabled).toBe(false));
+});
+
+it("leaves Trash alone on an unrelated save and shares overlapping reads", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const out = await cache.createTask(real.inbox, { title: "Concert" });
+  const live = await cache.createTask(real.inbox, { title: "Hotel" });
+  if (!out || !live) throw new Error("Missing tasks");
+  await cache.deleteTask(out, { trash: true });
+  await mount(h(TrashView));
+  await until(() => expect(find("Restore Concert")).toBeDefined());
+  const [copy] = (await cache.loadTrash()).items;
+  if (!copy) throw new Error("Missing backup");
+  real.pod.requests.length = 0;
+  const reads = () => real.pod.requests.filter((r) => r.method === "GET" && r.url === copy.url);
+  await act(() =>
+    cache.updateTask(live, (t) => {
+      t.title = "Hotel booking";
+    }),
+  );
+  expect(reads()).toHaveLength(0);
+  await Promise.all([cache.loadTrash(), cache.loadTrash()]);
+  expect(reads()).toHaveLength(1);
+});
+
+it("describes same-titled tasks by project and date, including in the confirmation", async () => {
+  const second = await cache.createProject("Garden");
+  if (!second) throw new Error("Missing project");
+  bin = [
+    deleted("Book"),
+    deleted("Book", {
+      url: "copy-2",
+      projectUrl: second.url,
+      projectTitle: "Garden",
+      deletedAt: now,
+    }),
+  ];
+  await mount(h(TrashView));
+  await until(() => expect(find("Delete forever Book")).toBeDefined());
+  const rows = [...document.querySelectorAll(".tsk-trash-list li")];
+  expect(rows).toHaveLength(2);
+  for (const [i, row] of rows.entries()) {
+    for (const button of row.querySelectorAll("button")) {
+      const description = button
+        .getAttribute("aria-describedby")
+        ?.split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ");
+      expect(description).toContain(i === 0 ? "Task in Inbox" : "Task in Garden");
+      expect(description).toContain(row.querySelector(".tsk-trash-deleted")?.textContent);
+    }
+  }
+  await press("Delete forever Book");
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("Task in Garden");
+  expect(dialog?.textContent).toContain(rows[1]?.querySelector(".tsk-trash-deleted")?.textContent);
+  expect(dialog?.textContent).toContain("This can't be undone.");
+});
+
+it("keeps focus on the next row after a failed restore refreshes the list", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const project = await cache.createProject("Old");
+  if (!project) throw new Error("Missing project");
+  await cache.loadTasks(project);
+  const first = await cache.createTask(project, { title: "Rent" });
+  const second = await cache.createTask(real.inbox, { title: "Internet" });
+  if (!first || !second) throw new Error("Missing tasks");
+  await cache.deleteTask(first, { trash: true });
+  await cache.deleteTask(second, { trash: true });
+  await cache.archiveProject(project);
+  await mount(h(TrashView));
+  await press("Restore Rent");
+  real.pod.intercept = ({ method, url }) =>
+    method === "PUT" && url.startsWith(real.inbox.tracker.stateStore as string)
+      ? new Response(null, { status: 503 })
+      : undefined;
+  await press("Restore");
+  await until(() => expect(text()).toContain("It is still in Trash."));
+  expect(document.querySelector("select")?.disabled).toBe(true);
+  real.pod.intercept = undefined;
+  await press("Restore");
+  await until(() => expect(find("Restore Rent")).toBeUndefined());
+  await until(() => expect(document.activeElement).toBe(find("Restore Internet")));
+});
+
+it("does not promise a copy after both the final DELETE and its check lose their replies", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const task = await cache.createTask(real.inbox, { title: "Concert" });
+  if (!task) throw new Error("Missing task");
+  await cache.deleteTask(task, { trash: true });
+  const [saved] = (await cache.loadTrash()).items;
+  if (!saved) throw new Error("Missing backup");
+  await mount(h(TrashView));
+  let lost = false;
+  real.pod.intercept = ({ method, url }) => {
+    if (url === saved.url && method === "DELETE") {
+      real.pod.files.delete(url);
+      lost = true;
+      throw new TypeError("Lost answer");
+    }
+    if (url === saved.url && lost && method === "GET") return new Response(null, { status: 503 });
+  };
+  await press("Restore Concert");
+  await until(() => expect(text()).toContain("Trash is empty"));
+  expect((await real.store.readTask(task.url)).task.title).toBe("Concert");
+  expect(mocks.toast.error).not.toHaveBeenCalledWith(expect.stringContaining("still in Trash"));
+  expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("Check"));
+});
+
+it("keeps unfinished work out of Empty trash and explains how to recover a project", async () => {
+  const ready = deleted("Pay rent");
+  bin = [
+    deleted("Concert", { phase: "deleting" }),
+    deleted("Garden", { phase: "interrupted", kind: "project", tasks: 2 }),
+    deleted("Camping", { phase: "restoring", kind: "project", tasks: 1 }),
+    ready,
+  ];
+  await mount(h(TrashView));
+  await until(() => expect(text()).toContain("Moving to Trash"));
+  expect(find("Restore Concert")?.disabled).toBe(true);
+  expect(text()).toContain("Restore to bring back the missing tasks.");
+  expect(text()).toContain("Choose Restore to finish.");
+  for (const title of ["Concert", "Garden", "Camping"])
+    expect(find(`Delete forever ${title}`)?.disabled).toBe(true);
+  expect(find("Empty trash")).toBeUndefined();
+  await press("Delete available items");
+  expect(text()).toContain("1 task will be deleted forever.");
+  expect(text()).toContain("Unfinished items will stay in Trash.");
+  await press("Delete available items");
+  await until(() => expect(trash.deleteForever).toHaveBeenCalledWith([ready]));
+  expect(bin).toHaveLength(3);
+  trash.restoreFromTrash.mockResolvedValueOnce({ ...frame.inbox, keptNewerComments: true });
+  await press("Restore Garden");
+  await until(() =>
+    expect(mocks.toast.success).toHaveBeenCalledWith(
+      "Restored 'Garden'",
+      expect.objectContaining({
+        description: expect.stringContaining("We kept the newer comments."),
+      }),
+    ),
+  );
+});
+
+it.each([
+  false,
+  true,
+])("rechecks tasks added after a failed project deletion (sub-projects also changed: %s)", async (nested) => {
+  const real = await frameCache();
+  cache = real.cache;
+  const project = await cache.createProject("Trip");
+  if (!project) throw new Error("Missing project");
+  await cache.loadTasks(project);
+  await cache.createTask(project, { title: "Find hotel" });
+  await mount(h(ProjectFamilyConfirmationDialog));
+  real.pod.intercept = ({ method, url }) =>
+    method === "PUT" && url.includes("/.trash/") ? new Response(null, { status: 507 }) : undefined;
+  await act(() => cache.deleteProject(project));
+  const retry = real.failures.mock.calls[0]?.[1];
+  if (!retry) throw new Error("Missing retry");
+  real.pod.intercept = undefined;
+  const newTask = (title: string) => real.store.createTask(project, { title, state: "open" });
+  const late = await newTask("Renew passport");
+  if (nested) {
+    const child = await real.store.createProject("Travel dates");
+    await real.store.updateProject(child, (tracker) => {
+      tracker.parent = project.tracker.id;
+    });
+  }
+  await act(() => retry());
+  if (nested) {
+    await until(() => expect(text()).toContain("The sub-projects changed."));
+    await press("Delete");
+  }
+  await until(() => expect(text()).toContain("This will also delete Renew passport."));
+  expect(real.pod.files.has(late.url)).toBe(true);
+  const another = await newTask("Get tickets");
+  await press("Delete");
+  await until(() => expect(text()).toContain("This will also delete Get tickets."));
+  expect(real.pod.files.has(another.url)).toBe(true);
+  expect(real.pod.files.has(late.url)).toBe(true);
+  await press("Delete");
+  await until(() => expect(cache.getSnapshot().saving).toEqual([]));
+  expect(real.pod.files.has(project.url)).toBe(false);
+  expect((await cache.loadTrash()).items).toMatchObject([{ tasks: 3 }]);
+});
+
+it("updates an open Trash after a restore or purge outside this view", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  for (const title of ["Read meter", "Collect keys"]) {
+    const task = await cache.createTask(real.inbox, { title });
+    if (!task) throw new Error("Missing task");
+    await cache.deleteTask(task, { trash: true });
+  }
+  const { items } = await cache.loadTrash();
+  const restore = items.find(({ title }) => title === "Read meter");
+  const purge = items.find(({ title }) => title === "Collect keys");
+  if (!restore || !purge) throw new Error("Missing copies");
+  await mount(h(TrashView));
+  await until(() => expect(find("Restore Read meter")).toBeDefined());
+  await act(() => cache.restoreFromTrash(restore));
+  await until(() => expect(find("Restore Read meter")).toBeUndefined());
+  expect(find("Restore Collect keys")).toBeDefined();
+  await act(() => cache.deleteForever([purge]));
+  await until(() => expect(text()).toContain("Trash is empty"));
+});
+
+it("keeps focus on an available action when the next row is still being deleted", async () => {
+  bin = [deleted("First"), deleted("Second", { phase: "deleting" }), deleted("Third")];
+  await mount(h(TrashView));
+  await press("Restore First");
+  await until(() => expect(find("Restore First")).toBeUndefined());
+  expect(find("Restore Second")?.disabled).toBe(true);
+  expect(document.activeElement).toBe(find("Restore Third"));
+});
+
+it("can cancel a partial deletion in Trash after a remaining task has changed", async () => {
+  const real = await frameCache();
+  cache = real.cache;
+  const project = await cache.createProject("Garden");
+  if (!project) throw new Error("Missing project");
+  await cache.loadTasks(project);
+  const removed = await cache.createTask(project, { title: "Order seeds" });
+  const kept = await cache.createTask(project, { title: "Find tools" });
+  if (!removed || !kept) throw new Error("Missing tasks");
+  real.pod.intercept = ({ method, url }) =>
+    method === "DELETE" && url === kept.url ? new Response(null, { status: 503 }) : undefined;
+  expect(await cache.deleteProject(project)).toBeUndefined();
+  expect(real.pod.files.has(removed.url)).toBe(false);
+  real.pod.intercept = undefined;
+  await real.store.updateTask(kept, (task) => {
+    task.title = "Find a spade";
+  });
+  expect(await cache.deleteProject(project)).toBeUndefined();
+  await mount(h(TrashView));
+  await until(() => expect(text()).toContain("Deletion stopped"));
+  expect(find("Delete forever Garden")?.disabled).toBe(true);
+  await press("Restore Garden");
+  await until(() => expect(text()).toContain("Trash is empty"));
+  expect(
+    cache
+      .getSnapshot()
+      .views.map(({ title }) => title)
+      .sort(),
+  ).toEqual(["Find a spade", "Order seeds"]);
+  expect((await real.store.readTask(kept.url)).task.title).toBe("Find a spade");
 });

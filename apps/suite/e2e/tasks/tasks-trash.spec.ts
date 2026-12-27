@@ -95,10 +95,12 @@ test("a deleted task is in Trash, and goes back to its project", async ({ page }
   await expect(rent).toContainText("Task in Inbox");
   await expect(rent).toContainText(/Deleted \d/);
   await accessible(page);
-  if ((page.viewportSize()?.width ?? 1280) < 640)
-    expect((await rent.getByRole("button").first().boundingBox())?.height).toBeGreaterThanOrEqual(
-      44,
-    );
+  if ((page.viewportSize()?.width ?? 1280) < 640) {
+    const buttons = rent.getByRole("button");
+    await expect(buttons).toHaveCount(2);
+    for (const button of await buttons.all())
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
   await page.screenshot({ path: info.outputPath("trash.png"), fullPage: true });
   await rent.getByRole("button", { name: "Restore Pay rent", exact: true }).click();
   await expect(rows(page)).toHaveCount(1);
@@ -119,9 +121,15 @@ test("a deleted task is in Trash, and goes back to its project", async ({ page }
 });
 
 test("undoing a deletion leaves nothing in Trash", async ({ page }) => {
+  await page.clock.install();
   await inboxWith(page, "Pay rent");
   await removeTask(page, "Pay rent");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, "Pay rent")).toHaveCount(1);
+  // Undo must cancel the delayed write, even after the toast has gone.
+  await page.clock.fastForward(9_000);
+  await expect(row(page, "Pay rent")).toHaveCount(1);
+  await page.reload();
   await expect(row(page, "Pay rent")).toHaveCount(1);
   await openTrash(page);
   await expect(trash(page)).toContainText("Trash is empty");
@@ -168,7 +176,7 @@ test("Undo brings the project and its tasks back at the same address", async ({ 
   await accessible(page);
 });
 
-test("a new project with the same name cannot take a deleted task", async ({ page }) => {
+async function deleteTaskThenProject(page: Page) {
   await page.goto("/tasks/inbox");
   await newProject(page, "Garden");
   const original = page.url();
@@ -179,6 +187,11 @@ test("a new project with the same name cannot take a deleted task", async ({ pag
   await (await sidebar(page)).getByRole("link", { name: /^Garden/ }).click();
   await expect(page).toHaveURL(original);
   await removeProject(page, "Garden");
+  return original;
+}
+
+test("a new project with the same name cannot take a deleted task", async ({ page }) => {
+  const original = await deleteTaskThenProject(page);
   await newProject(page, "Garden");
   await expect(page).not.toHaveURL(original);
   await openTrash(page);
@@ -186,12 +199,44 @@ test("a new project with the same name cannot take a deleted task", async ({ pag
   await trash(page).getByRole("button", { name: "Restore Order seeds", exact: true }).click();
   const choose = page.getByRole("dialog", { name: "Restore 'Order seeds'", exact: true });
   await expect(choose).toContainText("The project it was in is no longer there.");
-  await choose.getByLabel("Project", { exact: true }).selectOption({ label: "Inbox" });
+  await choose
+    .getByRole("combobox", { name: "Project", exact: true })
+    .selectOption({ label: "Inbox" });
   await choose.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText("Garden");
   await page.goto("/tasks/inbox");
   await expect(row(page, "Order seeds")).toHaveCount(1);
+});
+
+test("a task keeps its project address after the project is deleted forever", async ({ page }) => {
+  const original = await deleteTaskThenProject(page);
+  await openTrash(page);
+  await expect(rows(page)).toHaveCount(2);
+  await trash(page).getByRole("button", { name: "Delete forever Garden", exact: true }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Delete 'Garden' forever?");
+  await ask.getByRole("button", { name: "Delete forever", exact: true }).click();
+  await expect(rows(page)).toHaveCount(1);
+  await page.reload();
+  await expect(rows(page)).toContainText("Order seeds");
+  await newProject(page, "Garden");
+  await expect(page).not.toHaveURL(original);
+  const replacement = page.url();
+  await openTrash(page);
+  await trash(page).getByRole("button", { name: "Restore Order seeds", exact: true }).click();
+  const choose = page.getByRole("dialog", { name: "Restore 'Order seeds'", exact: true });
+  await expect(choose).toContainText("The project it was in is no longer there.");
+  await choose
+    .getByRole("combobox", { name: "Project", exact: true })
+    .selectOption({ label: "Inbox" });
+  await choose.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(trash(page)).toContainText("Trash is empty");
+  await page.goto("/tasks/inbox");
+  await expect(row(page, "Order seeds")).toHaveCount(1);
+  await page.goto(replacement);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Garden");
+  await expect(row(page, "Order seeds")).toHaveCount(0);
 });
 
 test("a task whose project is archived asks where to go", async ({ page }) => {
@@ -202,6 +247,8 @@ test("a task whose project is archived asks where to go", async ({ page }) => {
   await openTrash(page);
   await expect(rows(page)).toHaveCount(1, kept);
   const nav = await sidebar(page);
+  // A fine pointer reveals the menu only while it is over the project row.
+  await nav.getByRole("link", { name: /^Garden/ }).hover();
   await nav.getByRole("button", { name: "Project actions for Garden", exact: true }).click();
   await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
   await expect(nav.getByRole("link", { name: /^Garden/ })).toHaveCount(0);
@@ -216,7 +263,9 @@ test("a task whose project is archived asks where to go", async ({ page }) => {
   await choose.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(restore).toBeFocused();
   await restore.click();
-  await choose.getByLabel("Project", { exact: true }).selectOption({ label: "Inbox" });
+  await choose
+    .getByRole("combobox", { name: "Project", exact: true })
+    .selectOption({ label: "Inbox" });
   await choose.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(trash(page)).toContainText("Trash is empty");
   await page.goto("/tasks/inbox");
@@ -231,8 +280,10 @@ test("deleting for good asks first, one task or all of them", async ({ page }) =
   await expect(rows(page)).toHaveCount(2, kept);
   const ask = page.getByRole("alertdialog");
   const forever = page.getByRole("button", { name: "Delete forever Pay rent", exact: true });
+  await expect(forever).toHaveAccessibleDescription(/Task in Inbox.*Deleted \d/);
   await forever.click();
   await expect(ask).toContainText("Delete 'Pay rent' forever?");
+  await expect(ask).toContainText(/Task in Inbox\. Deleted \d/);
   await ask.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(forever).toBeFocused();
   await forever.click();

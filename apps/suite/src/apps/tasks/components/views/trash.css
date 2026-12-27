@@ -85,8 +85,9 @@
   gap: 8px;
 }
 @media (max-width: 639px) {
-  .tsk-trash button,
+  .tsk-trash button[data-slot="button"],
   .tsk-trash-dialog button,
+  .tsk-trash-dialog button[data-size],
   .tsk-trash-dialog select {
     min-height: 44px;
   }

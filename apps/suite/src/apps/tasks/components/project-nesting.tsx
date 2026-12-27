@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   AlertDialog,
@@ -50,8 +51,10 @@ export function ProjectFamilyConfirmationDialog() {
             {action} {project.tracker.title ?? "Untitled"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            The sub-projects changed. Review the updated scope before continuing. {affected.length}{" "}
-            {affected.length === 1 ? "project" : "projects"}:{" "}
+            {confirmation.addedTasks
+              ? `This will also delete ${new Intl.ListFormat("en-GB").format(confirmation.addedTasks)}. `
+              : "The sub-projects changed. Review the updated scope before continuing. "}
+            {affected.length} {affected.length === 1 ? "project" : "projects"}:{" "}
             {affected.map((item) => item.tracker.title ?? "Untitled").join(", ")}.
             {children === "promote" && " Sub-projects will be moved to top level."}
             {kind === "delete" &&
@@ -69,7 +72,7 @@ export function ProjectFamilyConfirmationDialog() {
               const operation =
                 kind === "archive"
                   ? tasks.cache.archiveProject(project, children, scope)
-                  : tasks.cache.deleteProject(project, children, scope);
+                  : tasks.cache.deleteProject(project, children, scope, confirmation.taskScope);
               void operation.then((removed) => {
                 if (
                   removed &&

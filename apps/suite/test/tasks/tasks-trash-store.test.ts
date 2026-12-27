@@ -6,6 +6,7 @@ import { NS, node, parse, Store, serialize } from "../../src/apps/tasks/lib/mode
 import { type StoreOptions, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { createTask } from "../../src/apps/tasks/lib/model/task";
 import { type DeletedItem, trashFolder } from "../../src/apps/tasks/lib/model/trash";
+import { failureMessage } from "../../src/apps/tasks/state/offline";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { trashAttempts } from "../../src/apps/tasks/state/trash";
 import { now, Pod, storage, webId } from "./pod";
@@ -82,7 +83,11 @@ describe("a recoverable task deletion", () => {
     pod.intercept = ({ url, method, headers }) => {
       if (method === "PUT" && url.startsWith(folder)) {
         expect(pod.privatePolicies.has(folder)).toBe(true);
-        expect(headers.get("If-None-Match")).toBe("*");
+        const previous = pod.files.get(url);
+        if (previous) {
+          expect(headers.get("If-Match")).toBe(`"${previous.version}"`);
+          expect(headers.has("If-None-Match")).toBe(false);
+        } else expect(headers.get("If-None-Match")).toBe("*");
         if (url !== folder) expect(pod.privatePolicies.has(url)).toBe(true);
       }
       if (method === "DELETE" && url === task.url) {
@@ -329,7 +334,7 @@ describe("a reload before the original was changed", () => {
       expect(memory.size).toBe(0);
       expect(pod.files.has(source.url)).toBe(false);
       const copy = await only();
-      expect(copy.deletedAt).toEqual(now);
+      expect(copy.deletedAt).toEqual(new Date(+now + 60_000));
       await fresh.restoreFromTrash(copy);
       expect((await fresh.readTask(task.url)).task.title).toBe(task.task.title);
       expect(pod.files.has(root.url)).toBe(true);
@@ -370,9 +375,10 @@ describe("a reload before the original was changed", () => {
       const { pod, task, cache, failure, notice, remove } = await setup({
         trashAttempts: trashAttempts(webId),
       });
+      let blocked = full;
       let needsConfirmation = false;
       pod.intercept = ({ url, method }) => {
-        if (full && url === folder) return refuse(507);
+        if (blocked && url === folder) return refuse(507);
         if (url !== task.url) return;
         if (method === "DELETE") {
           pod.files.delete(url);
@@ -386,18 +392,27 @@ describe("a reload before the original was changed", () => {
       };
       expect(await remove()).toBeUndefined();
       expect(failure).toHaveBeenCalledOnce();
-      expect(failure.mock.calls[0]?.[0]).toMatchObject({ status: 503 });
+      if (full) {
+        expect(failure.mock.calls[0]?.[0]).toMatchObject({ status: 507 });
+        expect(memory.size).toBe(0);
+        expect(pod.files.has(task.url)).toBe(true);
+        expect(pod.requests.some((r) => r.method === "DELETE")).toBe(false);
+        blocked = false;
+        failure.mock.calls[0]?.[1]();
+        await vi.waitFor(() => expect(failure).toHaveBeenCalledTimes(2));
+      }
+      expect(failure.mock.calls.at(-1)?.[0]).toMatchObject({ status: 503 });
       expect(notice).not.toHaveBeenCalled();
-      expect(memory.size).toBe(full ? 0 : 1);
+      expect(memory.size).toBe(1);
       pod.intercept = undefined;
-      failure.mock.calls[0]?.[1]();
+      failure.mock.calls.at(-1)?.[1]();
       await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
-      expect(failure).toHaveBeenCalledOnce();
+      expect(failure).toHaveBeenCalledTimes(full ? 2 : 1);
       expect(memory.size).toBe(0);
-      expect(documents(pod)).toHaveLength(full ? 0 : 1);
+      expect(documents(pod)).toHaveLength(1);
       expect(pod.requests.filter(({ method }) => method === "DELETE")).toHaveLength(1);
-      if (full) expect(notice).toHaveBeenCalledWith(expect.stringContaining("storage is full"));
-      else expect(notice).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      expect((await cache.loadTrash()).items[0]?.phase).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -429,32 +444,36 @@ describe("what happens when the pod cannot keep a copy", () => {
     [403, "You don't have access"],
     [507, "storage is full"],
     [413, "too large"],
-    [501, "couldn't keep a copy"],
-  ] as const)("still deletes on a definite refusal (%s) and says what happened", async (status, reason) => {
-    const { pod, task, notice, failure, remove } = await setup();
+    [501, "couldn't save"],
+  ] as const)("retains the task and reports a refused copy (%s)", async (status, reason) => {
+    const { pod, task, root, reply, notice, failure, remove } = await setup();
     pod.intercept = ({ url, method }) =>
       url.startsWith(folder) && url.endsWith(".ttl") && method === "PUT"
         ? refuse(status)
         : undefined;
-    expect(await remove()).toBe(true);
-    expect(notice).toHaveBeenCalledWith(expect.stringContaining(reason));
-    expect(notice).toHaveBeenCalledWith(expect.stringContaining("'Pay rent' isn't in Trash"));
-    expect(failure).not.toHaveBeenCalled();
-    expect(pod.files.has(task.url)).toBe(false);
+    expect(await remove()).toBeUndefined();
+    expect(failure).toHaveBeenCalledWith(expect.objectContaining({ status }), expect.any(Function));
+    expect(failureMessage(failure.mock.calls[0]?.[0])).toContain(reason);
+    expect(notice).not.toHaveBeenCalled();
+    for (const item of [task, root, reply]) expect(pod.files.has(item.url)).toBe(true);
     expect(documents(pod)).toEqual([]);
   });
 
   it.each(["folder", "document"])("sends no private content if the %s is shared", async (at) => {
-    const { pod, cache, task, notice, remove } = await setup({
+    const { pod, cache, task, notice, failure, remove } = await setup({
       ensurePrivateTasksAccess: async (url) =>
         at === "folder" ? url !== folder : !url.startsWith(folder) || url === folder,
       readTrashAudience: async () => "others",
     });
-    expect(await remove()).toBe(true);
+    expect(await remove()).toBeUndefined();
     expect(await cache.trashAudience()).toBe("others");
     expect(pod.mutations().some(({ url }) => url.startsWith(folder) && url !== folder)).toBe(false);
-    expect(pod.files.has(task.url)).toBe(false);
-    expect(notice).toHaveBeenCalledWith(expect.stringContaining("isn't in Trash"));
+    expect(pod.files.has(task.url)).toBe(true);
+    expect(failure).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 403 }),
+      expect.any(Function),
+    );
+    expect(notice).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -552,9 +571,11 @@ describe("what happens when the pod cannot keep a copy", () => {
       value.description = "a".repeat(505000);
     });
     const onSkipped = vi.fn();
-    await store.deleteTask(large, { trash: true, onSkipped });
-    expect(onSkipped).toHaveBeenCalledWith(413);
-    expect(pod.files.has(task.url)).toBe(false);
+    await expect(store.deleteTask(large, { trash: true, onSkipped })).rejects.toMatchObject({
+      status: 413,
+    });
+    expect(onSkipped).not.toHaveBeenCalled();
+    expect(pod.files.has(task.url)).toBe(true);
     expect(pod.files.has(folder)).toBe(false);
   });
 });
@@ -728,8 +749,11 @@ describe("project deletion and restore", () => {
     expect(pod.files.has(root.url)).toBe(false);
     expect(pod.files.has(late.url)).toBe(true);
     expect(documents(pod)).toEqual([saved.url]);
-    expect(pod.mutations().filter(({ url }) => url === saved.url)).toHaveLength(1);
-    await other.restoreFromTrash(saved);
+    const writes = pod.mutations().filter(({ url }) => url === saved.url);
+    expect(writes.filter((r) => r.headers.get("If-None-Match") === "*")).toHaveLength(1);
+    expect(writes.slice(1).map((r) => r.headers.get("If-Match"))).toEqual(['"1"', '"2"', '"3"']);
+    await expect(other.restoreFromTrash(saved)).rejects.toMatchObject({ status: 412 });
+    await other.restoreFromTrash(await only());
     for (const url of [home.url, task.url, second.url, root.url, late.url])
       expect(pod.files.has(url)).toBe(true);
   });
@@ -775,13 +799,17 @@ describe("project deletion and restore", () => {
     expect(documents(pod)).toHaveLength(0);
   });
 
-  it("warns about a full pod only after the project has gone", async () => {
-    const { pod, cache, home, notice } = await setup();
+  it("keeps the whole project when the pod is full", async () => {
+    const { pod, cache, home, task, root, reply, failure, notice } = await setup();
     pod.intercept = ({ url, method }) =>
       url.startsWith(folder) && method === "PUT" ? refuse(507) : undefined;
-    expect(await cache.deleteProject(home)).toBe(true);
-    expect(pod.files.has(home.url)).toBe(false);
-    expect(notice).toHaveBeenCalledWith(expect.stringContaining("'Home' isn't in Trash"));
+    expect(await cache.deleteProject(home)).toBeUndefined();
+    for (const item of [home, task, root, reply]) expect(pod.files.has(item.url)).toBe(true);
+    expect(failure).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 507 }),
+      expect.any(Function),
+    );
+    expect(notice).not.toHaveBeenCalled();
     expect(documents(pod)).toHaveLength(0);
   });
 });
@@ -1050,13 +1078,19 @@ describe("recovery boundaries", () => {
       if (url.startsWith(folder) && method === "PUT") return refuse(507);
       if (url === task.url && method === "DELETE") return refuse(503);
     };
+    await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({ status: 507 });
+    expect(pod.files.has(task.url)).toBe(true);
+    expect(pod.files.has(home.url)).toBe(true);
+    pod.intercept = ({ method, url }) =>
+      url === task.url && method === "DELETE" ? refuse(503) : undefined;
     await expect(store.deleteProject(home, { trash: true })).rejects.toMatchObject({ status: 503 });
     pod.intercept = undefined;
     const onSkipped = vi.fn();
     await frameStore(pod).deleteProject(home, { trash: true, onSkipped });
-    expect(onSkipped).toHaveBeenCalledWith(507);
+    expect(onSkipped).not.toHaveBeenCalled();
     expect(pod.files.has(home.url)).toBe(false);
-    expect(documents(pod)).toEqual([]);
+    expect(documents(pod)).toHaveLength(1);
+    expect((await store.loadTrash()).items[0]?.tasks).toBe(1);
   });
 
   it("preserves unreadable comments in a project being recreated", async () => {
@@ -1194,6 +1228,24 @@ describe("Undo and expiry", () => {
     expect(documents(pod)).toHaveLength(0);
   });
 
+  it("also explains a newer comment kept when using Undo", async () => {
+    const { cache, pod, home, notice, comments, root } = await setup();
+    pod.intercept = async ({ method, url }) => {
+      if (method === "DELETE" && url === root.url) {
+        pod.intercept = undefined;
+        await comments.edit(root, "The revised instalment");
+      }
+    };
+    expect(await cache.deleteProject(home)).toBeUndefined();
+    expect(await cache.deleteProject(home)).toBe(true);
+    const undo = notice.mock.calls.at(-1)?.[1];
+    await undo();
+    expect((await comments.list())[0]?.root.text).toBe("The revised instalment");
+    expect(notice).toHaveBeenLastCalledWith(
+      "Project restored privately. We kept the newer comments.",
+    );
+  });
+
   it("does not move promoted children back over a newer change", async () => {
     const { cache, home, store, notice } = await setup();
     const child = await cache.createProject("Kitchen");
@@ -1282,18 +1334,28 @@ it("copies other threads while an unreadable root and its replies stay in place"
   );
 });
 
-it("warns about a refused copy even when the successful DELETE lost its answer", async () => {
-  const { pod, task, notice, remove } = await setup();
+it("requires the refused copy to succeed before resolving a lost DELETE response", async () => {
+  const { pod, task, notice, failure, remove, only } = await setup();
+  let full = true;
   pod.intercept = ({ url, method }) => {
-    if (url === folder) return refuse(507);
+    if (url === folder && full) return refuse(507);
     if (url === task.url && method === "DELETE") {
       pod.files.delete(url);
       throw new Error("Lost reply");
     }
   };
-  expect(await remove()).toBe(true);
-  expect(notice).toHaveBeenCalledWith(expect.stringContaining("isn't in Trash"));
+  expect(await remove()).toBeUndefined();
+  expect(failure).toHaveBeenCalledWith(
+    expect.objectContaining({ status: 507 }),
+    expect.any(Function),
+  );
+  expect(pod.files.has(task.url)).toBe(true);
   expect(documents(pod)).toEqual([]);
+  full = false;
+  expect(await remove()).toBe(true);
+  expect(notice).not.toHaveBeenCalled();
+  expect(pod.files.has(task.url)).toBe(false);
+  expect((await only()).comments).toBe(2);
 });
 
 it("flags a forbidden copy and leaves it intact", async () => {

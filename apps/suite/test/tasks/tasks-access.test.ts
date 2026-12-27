@@ -187,13 +187,16 @@ describe("owner access verification in a signed-in pod", () => {
       else await rules(copy, "accessTo");
     }
     const onSkipped = vi.fn();
-    await store.deleteTask(task, { trash: true, onSkipped });
-    expect((await pod.fetch(task.url)).status).toBe(404);
+    const deleting = store.deleteTask(task, { trash: true, onSkipped });
     if (policy === "private") {
+      await deleting;
+      expect((await pod.fetch(task.url)).status).toBe(404);
       expect(onSkipped).not.toHaveBeenCalled();
       expect((await store.loadTrash()).items).toMatchObject([{ title: "Private notes" }]);
     } else {
-      expect(onSkipped).toHaveBeenCalledWith(403);
+      await expect(deleting).rejects.toMatchObject({ status: 403 });
+      expect(onSkipped).not.toHaveBeenCalled();
+      expect((await pod.fetch(task.url)).status).toBe(200);
       expect((await pod.fetch(copy)).status).toBe(404);
     }
   });

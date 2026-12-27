@@ -268,6 +268,20 @@ describe("filters written as text", () => {
     expect(filterTasks(rows, { v: 2, text: "/Up next" }, projects, now, webId)).toEqual([rows[1]]);
   });
 
+  it("matches an assignee address exactly, preserving the path and fragment", () => {
+    const address = "https://pod.test/People#Alice";
+    const rows = [address, "https://pod.test/people#Alice", "https://pod.test/People#alice"].map(
+      (assignee) => view(assignee, { assignee }),
+    );
+    const nameOf = vi.fn(() => "Alice");
+    for (const prefix of ["assigned to: ", "Assigned   TO:", "assigned to "]) {
+      expect(
+        filterTasks(rows, { v: 2, text: prefix + address }, projects, now, webId, nameOf),
+      ).toEqual([rows[0]]);
+    }
+    expect(nameOf).not.toHaveBeenCalled();
+  });
+
   it("looks up each person once, and only for a filter that needs a name", () => {
     const mira = "https://other.test/#me";
     const nameOf = vi.fn(() => "Mira  Patel");
