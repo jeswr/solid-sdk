@@ -1,4 +1,5 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix mail: <https://jeswr.org/ns/profiles/mail#> .
 @prefix mailsh: <https://jeswr.org/ns/profiles/mail/shapes#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -12,7 +13,7 @@
 
 <https://jeswr.org/ns/profiles/mail/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Mailbox"@en ;
-    dcterms:source <https://jeswr.org/ns/profiles/mail/1.0.0> .
+    dcterms:source <https://jeswr.org/ns/profiles/mail/1.1.0> .
 
 #################################################################
 ### Shapes
@@ -101,6 +102,9 @@ mailsh:EmailMessageShape a sh:NodeShape ;
         [ sh:codeIdentifier "messageAttachment" ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path sdo:messageAttachment ] ,
+        [ sh:codeIdentifier "replyTo" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path mail:replyTo ] ,
         [ sh:codeIdentifier "replyToUrl" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -109,6 +113,10 @@ mailsh:EmailMessageShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path sdo:sender ] ,
+        [ sh:codeIdentifier "snoozedUntil" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path mail:snoozedUntil ] ,
         [ sh:codeIdentifier "text" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
@@ -117,6 +125,16 @@ mailsh:EmailMessageShape a sh:NodeShape ;
             sh:nodeKind sh:BlankNodeOrIRI ;
             sh:path sdo:toRecipient ] ;
     sh:targetClass sdo:EmailMessage .
+
+mailsh:MailSettingsShape a sh:NodeShape ;
+    sh:codeIdentifier "MailSettings" ;
+    sh:name "Mail settings"@en ;
+    sh:property [ sh:codeIdentifier "signature" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:maxLength 2000 ;
+            sh:path mail:signature ] ;
+    sh:targetClass mail:MailSettings .
 
 mailsh:MediaObjectShape a sh:NodeShape ;
     sh:codeIdentifier "MediaObject" ;

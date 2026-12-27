@@ -49,6 +49,7 @@ import {
   sanitizeText,
   subjectIri,
   tryRead,
+  withinLengthBounds,
 } from "./guards.js";
 import {
   constraintTerm,
@@ -356,7 +357,7 @@ function sameValueZero(a: unknown, b: unknown): boolean {
  * Apply the CLOSED, DATA-ONLY value guards (numeric range + string length /
  * non-blank) fail-closed: a value violating a guard is DROPPED (→ `undefined`),
  * never coerced. Numbers are gated by `minInclusive`/`maxInclusive`; strings by
- * `minLength` and the singleton `nonBlank` (whitespace-only) drop. Applied on every
+ * `minLength`, `maxLength` and the singleton `nonBlank` (whitespace-only) drop. Applied on every
  * read, write, and set-member boundary regardless of the value's provenance.
  */
 export function applyScalarGuards(field: ManifestField, value: unknown): unknown {
@@ -386,9 +387,7 @@ export function applyScalarGuards(field: ManifestField, value: unknown): unknown
       !(g.iriPattern === "http-https" && value.startsWith("http://"))
     )
       return undefined;
-    // minLength counts Unicode CODE POINTS (not UTF-16 code units) to match
-    // SHACL/XSD character-length semantics for astral characters.
-    if (g.minLength !== undefined && [...value].length < g.minLength) return undefined;
+    if (!withinLengthBounds(value, g.minLength, g.maxLength)) return undefined;
     if (g.nonBlank === true && value.trim() === "") return undefined;
     if (g.stringPattern !== undefined && !matchesStringPattern(g.stringPattern, value))
       return undefined;

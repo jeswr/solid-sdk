@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
 import type { DataFactory, Term } from "@rdfjs/types";
@@ -12,7 +13,7 @@ import {
   VALIDATED_DATATYPES,
   XSD,
 } from "./datatypes.js";
-import { isSafeAbsoluteIri } from "./guards.js";
+import { isSafeAbsoluteIri, withinLengthBounds } from "./guards.js";
 import {
   type AnyManifestEntity,
   isCompositeEntity,
@@ -232,10 +233,7 @@ export function validateConstraintTerm(raw: unknown, field: ManifestField): Cons
   )
     fail("term is outside field bounds");
   if (typeof value === "string") {
-    if (
-      (g?.minLength !== undefined && [...value].length < g.minLength) ||
-      (g?.nonBlank && !value.trim())
-    )
+    if (!withinLengthBounds(value, g?.minLength, g?.maxLength) || (g?.nonBlank && !value.trim()))
       fail("term violates string guards");
     for (const scheme of [g?.iriPattern, g?.iriScheme])
       if (
