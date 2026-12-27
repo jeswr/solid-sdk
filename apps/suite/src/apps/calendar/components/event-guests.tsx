@@ -8,15 +8,20 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   IconButton,
+  Textarea,
 } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { appItemPage } from "@/lib/app-item";
 import type { PodSession } from "@/lib/session/pod-session";
+import { ShellLink } from "@/shell/shell-link";
 import type { CalendarEvent } from "../lib/model";
-import type { Hosting } from "../state/guest-event";
+import type { EmailDraft, Hosting } from "../state/guest-event";
 import { type GuestList, guestEmail } from "../state/new-event";
 import { eventDateRange } from "../state/view";
 
@@ -127,7 +132,7 @@ export function EventGuests({
               </ul>
             </div>
           )}
-          <Link href={page.href}>Manage guests and replies in Events</Link>
+          <ShellLink href={page.href}>Manage guests and replies in Events</ShellLink>
         </>
       )}
       {message && <p className="cal-muted">{message}</p>}
@@ -142,6 +147,7 @@ export function EventGuests({
               }}
             >
               <GuestPicker
+                loadOnFocus
                 session={session}
                 value={people}
                 exclude={[session.webId, ...(hosting?.guests.map(({ webId }) => webId) ?? [])]}
@@ -200,6 +206,56 @@ export function EventGuests({
   );
 }
 
+export function EmailInvitation({ draft, finish }: { draft: EmailDraft; finish(): void }) {
+  const [recipients, setRecipients] = useState(draft.recipients);
+  const [error, setError] = useState("");
+  return (
+    <Dialog open>
+      <DialogContent showCloseButton={false} className="cal-guest-review">
+        <DialogTitle>Event saved</DialogTitle>
+        <div className="cal-guest-summary">
+          <DialogDescription>
+            Send the email invitation in your email app. Anyone with the link can see the event and
+            reply. Discarding the email keeps the event.
+          </DialogDescription>
+          <label htmlFor="cal-email-recipients">Email addresses</label>
+          <Textarea
+            id="cal-email-recipients"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={Boolean(error)}
+            aria-describedby="cal-email-hint"
+            value={recipients}
+            onChange={(event) => {
+              setRecipients(event.target.value);
+              setError("");
+            }}
+          />
+          <p id="cal-email-hint" className="cal-muted">
+            Separate addresses with commas.
+          </p>
+          {error && <p role="alert">{error}</p>}
+        </div>
+        <div className="cal-actions" data-form-actions="">
+          <Button variant="outline" onClick={finish}>
+            Discard email
+          </Button>
+          <Button
+            onClick={() => {
+              const problem = draft.open(recipients);
+              if (problem) setError(problem);
+              else finish();
+            }}
+          >
+            {draft.label}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ReviewGuests({
   event,
   guests,
@@ -228,7 +284,8 @@ export function ReviewGuests({
               ? "Update the invitation?"
               : `Invite ${total} ${total === 1 ? "guest" : "guests"}?`}
         </AlertDialogTitle>
-        <section className="cal-guest-summary" aria-label="Invitation details">
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the invitation details. */}
+        <section className="cal-guest-summary" aria-label="Invitation details" tabIndex={0}>
           <AlertDialogDescription>
             {link
               ? "Anyone with the link can see these details and reply."

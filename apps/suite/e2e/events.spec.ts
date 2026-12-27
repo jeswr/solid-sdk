@@ -307,6 +307,8 @@ test.describe("organising and being invited", () => {
     await saved(page);
     await page.goto("/calendar/agenda");
     await expect(page.locator("main")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load more", exact: true })).toBeVisible();
+    await expect(page.locator(".cal-screen .cal-warning")).toHaveCount(0);
     await expect(entry).toHaveCount(0);
   });
 

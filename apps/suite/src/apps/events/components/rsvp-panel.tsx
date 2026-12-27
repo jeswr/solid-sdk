@@ -27,6 +27,7 @@ import {
   responseText,
   writeReceipt,
 } from "../lib/invitations";
+import { replySession } from "../lib/reply-session";
 
 const RESPONSES = [
   [RSVP_RESPONSE.yes, Check],
@@ -64,11 +65,11 @@ export function RsvpPanel({
   const [response, setResponse] = useState<RsvpData["response"]>(RSVP_RESPONSE.yes);
   const [sent, setSent] = useState<RsvpData["response"]>();
   const [sending, setSending] = useState(false);
+  const [unsent, setUnsent] = useState(false);
   const [name, setName] = useState(session?.displayName ?? "");
   const [extra, setExtra] = useState("0");
   const [comment, setComment] = useState("");
   const guestKey = useRef<string>(crypto.randomUUID());
-  const confirmed = useRef<RsvpData["response"]>(undefined);
   const revision = useRef(0);
   const live = useRef(true);
   useEffect(() => {
@@ -78,11 +79,19 @@ export function RsvpPanel({
     if (receipt?.response) {
       setResponse(receipt.response);
       setSent(receipt.response);
-      confirmed.current = receipt.response;
     }
     if (receipt?.displayName !== undefined) setName(receipt.displayName);
     if (receipt?.additionalGuests !== undefined) setExtra(String(receipt.additionalGuests));
     if (receipt?.comment !== undefined) setComment(receipt.comment);
+    const draft = replySession(session?.webId).unsent.get(event.url);
+    setUnsent(Boolean(draft));
+    if (draft) {
+      guestKey.current = receipt?.guestKey ?? draft.guestKey;
+      setResponse(draft.response);
+      setName(draft.name);
+      setExtra(draft.extra);
+      setComment(draft.comment);
+    }
     return () => {
       live.current = false;
       ++revision.current;
@@ -131,15 +140,31 @@ export function RsvpPanel({
               repliedAt: new Date(),
             };
             const generation = ++revision.current;
-            setSent(response);
+            const device = replySession(session?.webId);
             setSending(true);
+            // Moving to another page ends this form, not the reply. The shell can still finish
+            // a requested save after closing the app, but never after an account change.
+            const current = () => live.current && generation === revision.current;
+            const keepIfClosed = () => {
+              if (!current())
+                device.unsent.set(event.url, {
+                  response,
+                  name,
+                  extra,
+                  comment,
+                  guestKey: reply.guestKey ?? guestKey.current,
+                });
+            };
+            const canFinish = () =>
+              !device.ended &&
+              (session?.active?.() !== false || (!live.current && session.resume?.() === true));
             const send = async () => {
-              if (!live.current || generation !== revision.current) return;
+              if (!canFinish()) return;
               const now = (await again?.()) ?? event;
-              if (needsAnotherLook(event, now) || !live.current || generation !== revision.current)
-                return;
+              if (needsAnotherLook(event, now) || !canFinish()) return;
               // Tabs that opened the same invitation before either sent a reply now share a key.
-              reply.guestKey = readReceipt(session?.webId, event.url)?.guestKey ?? guestKey.current;
+              const key = readReceipt(session?.webId, event.url)?.guestKey;
+              if (key) reply.guestKey = key;
               const result = await appendRsvp(
                 async (input, init) => {
                   const response = await fetch(input, init);
@@ -149,33 +174,38 @@ export function RsvpPanel({
                 now,
                 reply,
               );
-              if (live.current && generation === revision.current)
-                writeReceipt(session?.webId, now.url, reply, now);
-              return { result, now };
-            };
-            const settle = () => {
-              setSent(confirmed.current);
-              setSending(false);
+              if (!canFinish()) return;
+              const saved = writeReceipt(session?.webId, now.url, reply, now);
+              return { result, now, saved };
             };
             void withJournalLock(receiptKey(session?.webId, event.url), send).then(
               (result) => {
-                if (!live.current) return;
-                if (result) confirmed.current = response;
-                if (generation !== revision.current) return;
+                if (!canFinish()) return;
+                if (current()) setSending(false);
                 if (!result) {
-                  settle();
+                  keepIfClosed();
                   toast.warning(
                     "Your reply wasn't sent, because the host has just changed this event. Check the details, then send it.",
                   );
                   return;
                 }
-                setSending(false);
+                device.unsent.delete(event.url);
+                if (current()) {
+                  setUnsent(false);
+                  setSent(response);
+                }
                 onReply(result.result, result.now);
-                toast.success(own ? "You're on the list" : "Your reply has been sent");
+                if (result.saved)
+                  toast.success(own ? "You're on the list" : "Your reply has been sent");
+                else
+                  toast.warning(
+                    "Your reply was sent, but this device couldn't save it. It may be missing when you return.",
+                  );
               },
               (error: unknown) => {
-                if (!live.current || generation !== revision.current) return;
-                settle();
+                if (!canFinish()) return;
+                if (current()) setSending(false);
+                keepIfClosed();
                 toast.error(
                   (error as { status?: number }).status === 403
                     ? "You don't have access. Your reply wasn't sent."
@@ -185,6 +215,7 @@ export function RsvpPanel({
             );
           }}
         >
+          {unsent && <p role="status">Unsent reply. Check the details before sending.</p>}
           <fieldset className="ev-response" aria-label="Your answer">
             {RESPONSES.map(([value, Icon]) => (
               <Button

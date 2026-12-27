@@ -328,6 +328,22 @@ it("requires a version for removal and checks it again after the person agrees",
   expect((await io().loadEvent(url))?.data.name).toBe(flight.name);
 });
 
+it("even a matching version never lets a single entry's removal take out a series", async () => {
+  const { entries } = await addEntries(session, calendars, personal, [flight]);
+  const url = entries[0]?.url as string;
+  const item = await io().loadEvent(url);
+  if (!item) throw new Error("Missing flight");
+  const recurrence = { frequency: "WEEKLY" as const, count: 5 };
+  const etag = await io().saveEvent(
+    url,
+    { ...item.data, recurrence },
+    { etag: item.etag as string },
+  );
+  const result = await removeEntry(session, calendars, flight, flight, { url, etag });
+  expect(result).toMatchObject({ series: { url, name: flight.name } });
+  expect((await io().loadEvent(url))?.data.recurrence).toMatchObject(recurrence);
+});
+
 it("checks the created version immediately on pods that only return it on a read", async () => {
   let refuse = false;
   const noVersion = {

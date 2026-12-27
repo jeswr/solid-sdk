@@ -3,6 +3,7 @@
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import { useEffect } from "react";
+import { forgetReplies } from "@/apps/events/lib/reply-session";
 import { onBeforeSignOut } from "@/shell/session/sign-out-cleanup";
 import type { SuiteAccount } from "@/shell/session/types";
 import { entryFor } from "./device-storage";
@@ -30,6 +31,7 @@ export function isAccountRecordKey(key: string, account: Owner): boolean {
 /** Remove this account's outdated-site notes of Publish and reply receipts of Events (sst-j25j),
  * and Recipes' notes on this device (shopping ticks, timers). */
 export function purgeAccountRecords(storage: Storage | undefined, account: Owner): void {
+  forgetReplies(account.webId);
   if (!storage) return;
   for (const key of Object.keys(storage))
     if (isAccountRecordKey(key, account)) storage.removeItem(key);

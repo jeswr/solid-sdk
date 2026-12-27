@@ -47,7 +47,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
 }));
 vi.mock("next/link", () => ({
-  default: ({ children, ...props }: Record<string, unknown>) => h("a", props, children as string),
+  default: ({ children, onNavigate, prefetch: _, ...props }: Record<string, unknown>) =>
+    h("a", { onClick: onNavigate, ...props }, children as string),
 }));
 
 import { CalendarApp } from "../src/apps/calendar/components/calendar-app";
@@ -70,6 +71,7 @@ import {
   warmWindow,
 } from "../src/apps/calendar/state/view";
 import { encodeRef } from "../src/lib/refs";
+import { answerLeaving, leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 
 const NOW = Date.UTC(2026, 10, 1, 12);
 let unsubscribe: (() => void) | undefined;
@@ -1856,12 +1858,17 @@ it("a reconcile from an earlier render keeps the selection the user changed sinc
   expect(context.selected).toBeUndefined();
 });
 
-async function changeField(input: HTMLInputElement | HTMLSelectElement, value: string) {
+async function changeField(
+  input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  value: string,
+) {
   await act(() => {
     const prototype =
       input instanceof window.HTMLSelectElement
         ? window.HTMLSelectElement.prototype
-        : window.HTMLInputElement.prototype;
+        : input instanceof window.HTMLTextAreaElement
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value);
     input.dispatchEvent(
       new Event(input instanceof window.HTMLSelectElement ? "change" : "input", { bubbles: true }),
@@ -3364,6 +3371,45 @@ async function guestForm(extra: Record<string, string> = {}) {
   return { mounted, editor, input, title };
 }
 const guestDialog = () => document.querySelector(".cal-guest-review") as HTMLElement;
+it("lets keyboard users focus the invitation details to scroll through a long review", async () => {
+  const { editor } = await guestForm({
+    title: "Harbour lunch",
+    people: guestAccount,
+    description: "Notes for guests. ".repeat(250),
+  });
+  await submitForm(editor);
+  const details = guestDialog().querySelector<HTMLElement>('[aria-label="Invitation details"]');
+  expect(details?.textContent).toContain(guestAccount);
+  expect(details?.tabIndex).toBe(0);
+  await act(() => details?.focus());
+  expect(document.activeElement).toBe(details);
+  await pressIn(guestDialog(), "Keep editing");
+});
+
+it("reads contacts only when the guest picker is used for the first time", async () => {
+  const session = mocks.session as PodSession;
+  const found: string[] = [];
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) => {
+      if (/contacts|addressbook/i.test(String(input))) found.push(String(input));
+      return session.fetch(input, init);
+    },
+  };
+  const { title, input } = await guestForm();
+  await settle();
+  expect(document.activeElement).toBe(title);
+  expect(found).toHaveLength(0);
+  await act(() => input.focus());
+  await vi.waitFor(async () => {
+    await settle();
+    expect(found.length).toBeGreaterThan(0);
+  });
+  await changeField(input, guestAccount);
+  await key(input, "Enter");
+  expect(document.querySelector(".cal-guests")?.textContent).toContain(guestAccount);
+});
+
 async function guestRecords(folder = "work") {
   const session = mocks.session as PodSession;
   const { createEventsRepository } = await import("@jeswr/solid-events");
@@ -3484,6 +3530,20 @@ it("checks guests before saving, keeps unfinished text and edits the very same i
   const next = document.querySelector(".cal-editor-page") as HTMLElement;
   expect(next.querySelector(".cal-guests a")?.getAttribute("href")).toContain(encodeRef(event.url));
   await changeField(next.querySelector("#cal-event-location") as HTMLInputElement, "South pier");
+  const ask = vi.fn();
+  const release = answerLeaving(ask);
+  try {
+    const move = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(() => {
+      next.querySelector(".cal-guests a")?.dispatchEvent(move);
+    });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(move.defaultPrevented).toBe(true);
+    expect(mocks.router.push).not.toHaveBeenCalled();
+    expect(next.querySelector<HTMLInputElement>("#cal-event-location")?.value).toBe("South pier");
+  } finally {
+    release();
+  }
   await submitForm(next);
   expect(guestDialog().textContent).toContain("Update the invitation?");
   await pressIn(guestDialog(), "Update invitation");
@@ -3543,6 +3603,92 @@ it("keeps the guest and title in the form after access is refused, then retries 
   expect((await guestRecords()).entries).toHaveLength(1);
 });
 
+it("only confirms the calendar write that belongs to the current edit", async () => {
+  const session = mocks.session as PodSession;
+  let written = false;
+  let retry = false;
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) => {
+      const url = String(input);
+      if (init?.method === "PUT") {
+        if (url.includes("/calendar/work/from-")) {
+          if (retry) return new Response(null, { status: 403 });
+          written = true;
+        }
+        if (written && url.includes("/events/") && url.endsWith("/index.ttl"))
+          return new Response(null, { status: 503 });
+      }
+      return session.fetch(input, init);
+    },
+  };
+  const { editor, title } = await guestForm({ title: "Harbour lunch", people: guestAccount });
+  const error = () => editor.querySelector('[role="alert"]')?.textContent;
+  for (const message of ["The calendar entry was saved.", "You don't have access"]) {
+    if (retry) await changeField(title, "A new title");
+    await submitForm(editor);
+    await pressIn(guestDialog(), "Save and invite");
+    await vi.waitFor(
+      async () => {
+        await settle();
+        expect(error()).toContain(message);
+      },
+      { timeout: 5000 },
+    );
+    retry = true;
+  }
+  expect(error()).not.toContain("The calendar entry was saved.");
+  expect(title.value).toBe("A new title");
+  expect(editor.textContent).toContain(guestAccount);
+  expect((await guestRecords()).entries).toHaveLength(1);
+  expect(mocks.router.push).not.toHaveBeenCalled();
+});
+
+it.each([
+  "open",
+  "discard",
+])("keeps the email recipients editable until I %s the draft", async (choice) => {
+  const mail = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  onTestFinished(() => mail.mockRestore());
+  const { editor } = await guestForm({ title: "Harbour lunch", people: "sam@example.org" });
+  await submitForm(editor);
+  await pressIn(guestDialog(), "Save and share by link");
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(document.querySelector("#cal-email-recipients")).not.toBeNull();
+    },
+    { timeout: 5000 },
+  );
+  const addresses = document.querySelector("#cal-email-recipients") as HTMLTextAreaElement;
+  const draft = addresses.closest('[role="dialog"]') as HTMLElement;
+  expect(addresses.value).toBe("sam@example.org");
+  expect(leavingNeedsWarning()).toBe(true);
+  await changeField(addresses, "new@example.org, pat@");
+  await pressIn(draft, "Email invitation");
+  expect(draft.querySelector('[role="alert"]')?.textContent).toContain("Check");
+  expect(addresses.value).toBe("new@example.org, pat@");
+  await key(addresses, "Escape");
+  expect(addresses.isConnected).toBe(true);
+  expect(mail).not.toHaveBeenCalled();
+  expect(mocks.router.push).not.toHaveBeenCalled();
+  await changeField(addresses, "new@example.org, pat@example.org");
+  if (choice === "open") {
+    await pressIn(draft, "Email invitation");
+    expect(mail).toHaveBeenCalledOnce();
+    const href = (mail.mock.contexts[0] as HTMLAnchorElement).href;
+    expect(new URL(href).searchParams.get("bcc")).toBe("new@example.org,pat@example.org");
+    expect(href).not.toContain("sam");
+  } else {
+    await pressIn(draft, "Discard email");
+    expect(mail).not.toHaveBeenCalled();
+  }
+  expect(mocks.router.push).toHaveBeenCalledOnce();
+  const { entries, repo } = await guestRecords();
+  expect(entries).toHaveLength(1);
+  expect(await repo.list()).toMatchObject([{ publication: "published" }]);
+});
+
 it("keeps an email guest visible, asks before sharing by link and lets the host remove them", async () => {
   const { editor, input, title } = await guestForm();
   await changeField(title, "Harbour lunch");
@@ -3573,6 +3719,7 @@ it("takes Mail's title, people and text as an editable suggestion without sendin
   });
   expect(title.value).toBe("Harbour lunch tomorrow at 4");
   expect(editor.querySelector("textarea")?.value).toBe("Ask about the boat.\nBring a coat.");
+  expect(editor.querySelector("textarea")?.labels?.[0]?.textContent?.trim()).toBe("Description");
   expect(editor.querySelector<HTMLInputElement>('[aria-label="Start time"]')?.value).toBe("12:00");
   expect(editor.textContent).toContain(guestAccount);
   expect(editor.textContent).toContain("noel@example.org");
@@ -3657,6 +3804,7 @@ it("opens Guests on the saved appointment and converts the original once through
   const input = form.querySelector<HTMLInputElement>(".cal-guests input[role=combobox]");
   if (!input) throw new Error("Missing guest field");
   expect(document.activeElement).toBe(input);
+  expect(form.querySelector("textarea")?.labels?.[0]?.textContent?.trim()).toBe("Description");
   await changeField(input, guestAccount);
   await key(input, "Enter");
   await submitForm(form);

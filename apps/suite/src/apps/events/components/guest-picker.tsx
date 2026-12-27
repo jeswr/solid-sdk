@@ -20,6 +20,7 @@ export function GuestPicker({
   onChange,
   exclude = [],
   label = "Guests",
+  loadOnFocus = false,
   search,
   instead,
 }: {
@@ -29,18 +30,22 @@ export function GuestPicker({
   /** People already invited, left out of the suggestions. */
   exclude?: readonly (string | undefined)[];
   label?: string;
+  /** An appointment might never have guests. Wait until the person uses this field. */
+  loadOnFocus?: boolean;
   /** An enclosing form can keep unfinished input and check it before saving. */
   search?: { query: string; change(query: string): void };
   /** How to invite somebody who has no account, and so can't be a guest here. */
   instead(person: PersonWithoutAccount): ReactNode;
 }) {
-  const contacts = useContacts(session, true);
+  const [used, setUsed] = useState(false);
+  const contacts = useContacts(session, !loadOnFocus || used);
   const [localQuery, setLocalQuery] = useState("");
   const query = search?.query ?? localQuery;
   const setQuery = search?.change ?? setLocalQuery;
   const [pasting, setPasting] = useState("");
   return (
     <div
+      onFocusCapture={() => setUsed(true)}
       onPointerDownCapture={keepPickerFocus}
       onPasteCapture={(event) => {
         const pasted = pastedPeople(event.clipboardData.getData("text"));

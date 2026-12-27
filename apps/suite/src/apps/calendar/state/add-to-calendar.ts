@@ -86,7 +86,7 @@ export interface AddedEntry {
   start: CalendarEvent["start"];
   /** Undo may remove only the version added by this action. */
   etag?: string | null;
-  /** An existing entry whose last offer is unknown. Only its owner can decide what to change. */
+  /** An unknown baseline or a personal series. Only its owner can decide what to change. */
   existing?: StoredItem<CalendarEvent>;
 }
 const COMPARED = ["name", "start", "end", "location", "description"] as const;
@@ -183,7 +183,7 @@ export async function addEntries(
     const item = await io.loadEvent(found.url);
     if (!item || item.url !== found.url || item.data.uid !== entry.source)
       throw new TypeError("The earlier entry is not the expected event");
-    if (entry.was === null)
+    if (entry.was === null || item.data.recurrence)
       return { ...found, start: item.data.start, outcome: "unchanged", existing: item };
     if (entry.was) event = keepChanges(item.data, entryEvent(entry.was), event);
     const placed = { ...found, start: event.start };
@@ -204,6 +204,7 @@ export async function addEntries(
 }
 
 export type EntryVersion = Pick<StoredItem<CalendarEvent>, "url" | "etag">;
+export type CalendarSeries = Pick<AddedEntry, "url" | "start"> & { name: string };
 
 /** An unknown baseline or any personal change needs a separate decision. Bind that decision
  * to the exact document and version shown, even if the entry moves to another calendar. */
@@ -213,25 +214,28 @@ export async function removeEntry(
   next: CalendarEntry,
   was: CalendarEntry | undefined,
   confirmed?: EntryVersion,
-): Promise<"none" | { changed: EntryVersion; differs: boolean } | { removed: Deletion }> {
+  onRemoving?: () => void,
+): Promise<
+  | "none"
+  | { changed: EntryVersion; differs: boolean }
+  | { series: CalendarSeries }
+  | { removed: Deletion }
+> {
   const { source } = next;
   const io = calendarIO(account.fetch, account.storageUrl);
   const found = await findAdded(account, calendars, source);
   const item = found && (await io.loadEvent(found.url));
   if (!item || item.url !== found.url || item.data.uid !== source) return "none";
   const { url, etag, data } = item;
+  // An answer to one invitation can never decide the scope of a series deletion.
+  if (data.recurrence) return { series: { url, start: data.start, name: data.name } };
   if (!etag || etag === "*" || etag.startsWith("W/")) throw new Error("The entry has no version");
   if (confirmed) {
     if (confirmed.url !== url || confirmed.etag !== etag) throw new CalendarHttpError(412, etag);
-  } else if (
-    !was ||
-    !sameEntry(data, entryEvent(was)) ||
-    data.recurrence ||
-    data.timeZone ||
-    data.reminders?.length
-  )
+  } else if (!was || !sameEntry(data, entryEvent(was)) || data.timeZone || data.reminders?.length)
     return { changed: { url, etag }, differs: !sameEntry(data, entryEvent(next)) };
   const { deleteEntry } = await import("./deletion");
+  onRemoving?.();
   return { removed: await deleteEntry(account, url, etag) };
 }
 
@@ -267,7 +271,7 @@ export function resultMessage({ entries }: AddResult): string {
 }
 
 /** The earliest entry, opened in the week it starts. */
-export function addedHref(entries: readonly AddedEntry[]): string {
+export function addedHref(entries: readonly Pick<AddedEntry, "url" | "start">[]): string {
   const [first] = [...entries].sort((a, b) => (dateKey(a.start) < dateKey(b.start) ? -1 : 1));
   if (!first) return "/calendar";
   return `/calendar/week?${new URLSearchParams({ d: dateKey(first.start), event: encodeRef(first.url) })}`;

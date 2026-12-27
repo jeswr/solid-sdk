@@ -19,6 +19,7 @@ import {
 
 import type { CalendarEntry } from "@/apps/calendar/state/add-to-calendar";
 import { period } from "./format";
+import { savedReply, saveReply } from "./reply-session";
 
 /** What a host's notice says, word for word. It names neither the event nor its date: an inbox can
  * be readable by others, and the event page says them. */
@@ -130,7 +131,7 @@ export const receiptKey = (webId: string | undefined, url: string) =>
 type Host = { webId: string; storageUrl: string };
 const hostKey = ({ webId, storageUrl }: Host, { url }: Invitation) =>
   receiptKey(webId, `@host:${JSON.stringify([storageUrl, url])}`);
-const usableVersion = (etag: string | null): etag is string =>
+export const usableVersion = (etag: string | null): etag is string =>
   !!etag && etag.length <= 512 && etag !== "*" && !etag.startsWith("W/");
 
 export function hostOffered(host: Host, event: Invitation): boolean {
@@ -265,7 +266,14 @@ export interface Receipt {
   /** A fresh identity even when two tabs give the same answer in the same millisecond. */
   revision?: string;
   /** What a calendar in this particular storage heard, including a later cancellation. */
-  calendar?: { storage: string; modified: Date; leftOut: boolean };
+  calendar?: {
+    storage: string;
+    modified: Date;
+    leftOut: boolean;
+    version?: string;
+    /** The last removal may have reached the calendar even if its answer never arrived. */
+    removing?: boolean;
+  };
   guestKey?: string;
   response?: RsvpData["response"];
   displayName?: string;
@@ -287,7 +295,7 @@ const fits = (text: string) =>
 
 export function readReceipt(webId: string | undefined, url: string): Receipt | undefined {
   try {
-    const raw = localStorage.getItem(receiptKey(webId, url)) ?? "null";
+    const raw = savedReply(webId, receiptKey(webId, url)) ?? "null";
     const value = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
     const text = (key: string) =>
@@ -298,7 +306,13 @@ export function readReceipt(webId: string | undefined, url: string): Receipt | u
       modified.toISOString() === value.calendar.modified &&
       typeof value.calendar.storage === "string" &&
       typeof value.calendar.leftOut === "boolean"
-        ? { storage: value.calendar.storage, modified, leftOut: value.calendar.leftOut }
+        ? {
+            storage: value.calendar.storage,
+            modified,
+            leftOut: value.calendar.leftOut,
+            ...(typeof value.calendar.version === "string" && { version: value.calendar.version }),
+            ...(value.calendar.removing === true && { removing: true }),
+          }
         : undefined;
     // A broken record of which pod heard the reply isn't an older receipt without one.
     // Keep the person's answer, but it can't authorise a change in this calendar.
@@ -363,15 +377,25 @@ function parseOffered(value: unknown, url: string): Pick<Receipt, "offered"> {
   };
 }
 
-function saveReceipt(key: string, receipt: Receipt) {
+function saveReceipt(webId: string | undefined, key: string, receipt: Receipt) {
   const { offered, plan, ...reply } = receipt;
   const whole = JSON.stringify(receipt);
-  if (fits(whole)) return localStorage.setItem(key, whole);
+  if (fits(whole)) return saveReply(webId, key, whole);
   // The person's own words take priority, then the plan they answered.
   const answer = JSON.stringify({ ...reply, plan });
   const small = fits(answer) ? answer : JSON.stringify(reply);
-  if (fits(small)) localStorage.setItem(key, small);
-  else localStorage.removeItem(key);
+  return saveReply(webId, key, fits(small) ? small : null);
+}
+
+/** Observing a change retires older prompts even when all we do is compare the two times.
+ * It doesn't settle an outstanding answer or say the calendar changed. */
+export function noteInvitation(
+  webId: string,
+  key: string,
+  receipt: Receipt,
+  calendar: NonNullable<Receipt["calendar"]>,
+): void {
+  saveReceipt(webId, key, { ...receipt, calendar });
 }
 
 export function writeReceipt(
@@ -379,25 +403,21 @@ export function writeReceipt(
   url: string,
   reply: RsvpData,
   event: Invitation,
-): void {
-  try {
-    const { offered, calendar } = readReceipt(webId, url) ?? {};
-    const { guestKey, displayName, response, additionalGuests, comment } = reply;
-    saveReceipt(receiptKey(webId, url), {
-      revision: crypto.randomUUID(),
-      ...(guestKey && { guestKey }),
-      ...(displayName !== undefined && { displayName }),
-      response,
-      additionalGuests,
-      ...(comment !== undefined && { comment }),
-      plan: planOf(event),
-      ...(offered && { offered }),
-      ...(calendar && { calendar }),
-      due: true,
-    });
-  } catch {
-    /* The reply is already with the host. */
-  }
+): boolean {
+  const { offered, calendar } = readReceipt(webId, url) ?? {};
+  const { guestKey, displayName, response, additionalGuests, comment } = reply;
+  return saveReceipt(webId, receiptKey(webId, url), {
+    revision: crypto.randomUUID(),
+    ...(guestKey && { guestKey }),
+    ...(displayName !== undefined && { displayName }),
+    response,
+    additionalGuests,
+    ...(comment !== undefined && { comment }),
+    plan: planOf(event),
+    ...(offered && { offered }),
+    ...(calendar && { calendar }),
+    due: true,
+  });
 }
 /** Note beside the reply what the calendar now has, or that it has nothing. */
 export function writeOffered(
@@ -409,19 +429,15 @@ export function writeOffered(
 ): void {
   const kept = readReceipt(webId, url);
   if (!kept) return;
-  try {
-    // Taken out after a yes, it was the host who called it off: it returns if the event does.
-    // If another reply arrived during the write, it must still be applied. The entry
-    // that write left behind is the starting point for the newer answer.
-    if (!progress || progress.revision === kept.revision)
-      kept.due = removed && kept.response !== RSVP_RESPONSE.no;
-    if (progress) kept.calendar = progress.calendar;
-    if (offered) kept.offered = offered;
-    else delete kept.offered;
-    saveReceipt(receiptKey(webId, url), kept);
-  } catch {
-    /* The calendar can still be checked next time. */
-  }
+  // Taken out after a yes, it was the host who called it off: it returns if the event does.
+  // If another reply arrived during the write, it must still be applied. The entry
+  // that write left behind is the starting point for the newer answer.
+  if (!progress || progress.revision === kept.revision)
+    kept.due = removed && kept.response !== RSVP_RESPONSE.no;
+  if (progress) kept.calendar = progress.calendar;
+  if (offered) kept.offered = offered;
+  else delete kept.offered;
+  saveReceipt(webId, receiptKey(webId, url), kept);
 }
 
 export interface InvitedRow {

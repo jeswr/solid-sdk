@@ -1,6 +1,5 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { createEventsRepository, EVENT_STATUS } from "@jeswr/solid-events";
-import { toast } from "@jeswr/suite-ui";
 import { beforeEach, expect, it, vi } from "vitest";
 import { type CalendarEvent, calendarIO, type StoredItem } from "../src/apps/calendar/lib/model";
 import { entryDocumentName, isEntryDocument } from "../src/apps/calendar/state/add-to-calendar";
@@ -8,7 +7,9 @@ import { withSourceCalendar } from "../src/apps/calendar/state/editing";
 import { GuestEvent, guestProblem, type Hosting } from "../src/apps/calendar/state/guest-event";
 import { hostedInRange, hostedLayer, loadHosted } from "../src/apps/calendar/state/hosted-events";
 import { hostedInvitation } from "../src/apps/calendar/state/invitation";
-import { discoverCalendars } from "../src/apps/calendar/state/repository";
+import { createEventOutbox } from "../src/apps/calendar/state/outbox";
+import { discoverCalendars, eventMutations } from "../src/apps/calendar/state/repository";
+import { createTrash } from "../src/apps/calendar/state/trash";
 import type { CalendarInfo } from "../src/apps/calendar/state/view";
 import {
   openEmail,
@@ -20,6 +21,7 @@ import { EventChangedError } from "../src/apps/events/state/controller";
 import { ownCalendar } from "../src/apps/events/state/own-calendar";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
+import { purgeAccountRecords } from "../src/lib/session/app-draft-cleanup";
 import type { PodSession } from "../src/lib/session/pod-session";
 import "./drive-ui-dom";
 
@@ -28,7 +30,6 @@ vi.mock("../src/apps/events/components/send-invitations", () => ({
   sendInvitations: vi.fn(),
   tellOfChange: vi.fn(),
 }));
-const toastSuccess = vi.spyOn(toast, "success");
 const now = Date.UTC(2026, 10, 1, 12);
 const guest = { webId: "https://sam.example/profile/card#me", displayName: "Sam" };
 const other = { webId: "https://robin.example/profile/card#me", displayName: "Robin" };
@@ -175,6 +176,88 @@ it("gives an existing appointment its invitation's name only after copying it sa
   expect(await repo.list()).toHaveLength(1);
 });
 
+it("does not bring a host record back when the editor finishes publishing after sign-out", async () => {
+  refuse = (method, url) => {
+    if (method === "PUT" && url.endsWith("/index.ttl") && save.stored)
+      purgeAccountRecords(undefined, { ...session, kind: "demo" });
+    return undefined;
+  };
+  await expect(save.save(change())).rejects.toThrow("signed out");
+  expect(await repo.list()).toMatchObject([{ publication: "published" }]);
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("events:reply:"))).toEqual([]);
+  expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it.each([
+  "lost",
+  "offline",
+  "edited",
+  "refused",
+])("checks the journal and the verified copy after an interrupted move (%s)", async (failure) => {
+  const url = `${calendar.container}walk.ttl`;
+  await io.saveEvent(url, { ...appointment(), uid: "walk" }, { create: true });
+  const input = change(await io.loadEvent(url));
+  let attempts = 0;
+  let offline = false;
+  const account: PodSession = {
+    ...session,
+    fetch: async (input, init) => {
+      if (offline) throw new TypeError("Offline");
+      if (String(input) === url && init?.method === "DELETE" && ++attempts === 1) {
+        if (failure === "refused") return new Response(null, { status: 403 });
+        expect((await session.fetch(input, init)).ok).toBe(true);
+        offline = failure === "offline";
+        throw new TypeError("Lost response");
+      }
+      return session.fetch(input, init);
+    },
+  };
+  const trash = createTrash(account);
+  const send = eventMutations(account, vi.fn(), vi.fn(), vi.fn());
+  const box = createEventOutbox(
+    DEMO_WEBID,
+    localStorage,
+    (write) => (write.kind === "delete" ? trash.removing(write, () => send(write)) : send(write)),
+    vi.fn(),
+    vi.fn(),
+    { ...account, notice: vi.fn(), warn: vi.fn() },
+  );
+  const mutations = { ...input.mutations, compound: box.compound, resolve: box.resolve };
+  const editor = new GuestEvent(account);
+  await expect(editor.save({ ...input, mutations })).rejects.toThrow();
+  expect(attempts).toBe(1);
+  expect(await repo.list()).toMatchObject([{ publication: "draft" }]);
+  expect(sendInvitations).not.toHaveBeenCalled();
+  expect((await session.fetch(url)).status).toBe(failure === "refused" ? 200 : 404);
+  const copies = await addresses();
+  expect(copies).toHaveLength(failure === "refused" ? 0 : 1);
+  if (offline) {
+    await expect(editor.confirm()).rejects.toThrow();
+    offline = false;
+  }
+  if (failure === "edited") {
+    const copy = await io.loadEvent(copies[0] as string);
+    if (!copy?.etag) throw new Error("Missing replacement");
+    await io.saveEvent(
+      copy.url,
+      { ...copy.data, description: "Changed elsewhere" },
+      { etag: copy.etag },
+    );
+    await expect(editor.save({ ...input, mutations })).rejects.toBeInstanceOf(EventChangedError);
+    expect((await io.loadEvent(copy.url))?.data.description).toBe("Changed elsewhere");
+    expect(await repo.list()).toMatchObject([{ publication: "draft" }]);
+    expect(sendInvitations).not.toHaveBeenCalled();
+    return;
+  }
+  const edited = { ...input.edited, name: "Walk on the beach" };
+  await editor.save({ ...input, mutations, edited });
+  expect(await repo.list()).toMatchObject([{ publication: "published", name: edited.name }]);
+  expect(await addresses()).toHaveLength(1);
+  expect(editor.stored?.data.name).toBe(edited.name);
+  expect(attempts).toBe(failure === "refused" ? 2 : 1);
+  expect(sendInvitations).toHaveBeenCalledOnce();
+});
+
 it("leaves the original in place and the draft private on a calendar refusal, then retries that draft", async () => {
   const url = `${calendar.container}walk.ttl`;
   await io.saveEvent(url, { ...appointment(), uid: "walk" }, { create: true });
@@ -272,16 +355,20 @@ it("doesn't tell guests that the time or place changed for a spelling correction
 
 it("offers an addressed email draft only after the person asked to share by link", async () => {
   const input = change();
-  await save.save({
+  const email = await save.save({
     ...input,
     guests: { people: [], emails: ["sam@example.org", "lee@example.org"] },
   });
   expect(await repo.list()).toMatchObject([{ visibility: "link", guestListVisible: false }]);
   expect(sendInvitations).not.toHaveBeenCalled();
   expect(openEmail).not.toHaveBeenCalled();
-  const email = toastSuccess.mock.lastCall?.[1]?.action as { label: string; onClick(): void };
+  if (!email) throw new Error("No email draft");
   expect(email.label).toBe("Email invitation");
-  email.onClick();
+  expect(email.recipients).toBe("sam@example.org, lee@example.org");
+  expect(email.open("sam@example.org, unfinished@")).toContain("Check");
+  expect(email.open(Array(51).fill("one@example.org").join(","))).toContain("50");
+  expect(openEmail).not.toHaveBeenCalled();
+  expect(email.open(email.recipients)).toBeUndefined();
   expect(decodeURIComponent(vi.mocked(openEmail).mock.calls[0]?.[0] as string)).toContain(
     "bcc=sam@example.org,lee@example.org",
   );
@@ -348,6 +435,91 @@ it("refuses to publish a guest added to the draft from a second tab", async () =
   await repo.addInvitees(event, [{ ...other, event: `${event.url}#it`, invitedAt: new Date() }]);
   await expect(save.save(input)).rejects.toBeInstanceOf(EventChangedError);
   expect(await repo.list()).toMatchObject([{ publication: "draft" }]);
+  expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it.each([
+  "failed",
+  "replaced",
+  "recreated with identical details",
+])("doesn't remove another tab's record for the same guest after an addition was %s", async (attempt) => {
+  const input = change();
+  refuse = (method, url) =>
+    save.stored &&
+    (method === "PUT" || method === "POST") &&
+    (attempt === "failed" ? url.includes("/invitees/") : url.endsWith("/index.ttl"))
+      ? 503
+      : undefined;
+  await expect(save.save(input)).rejects.toThrow();
+  refuse = () => undefined;
+  const [draft] = await repo.list();
+  if (!draft) throw new Error("Missing draft");
+  const [saved] = await repo.invitees(draft);
+  if (attempt !== "failed") {
+    expect(saved).toBeDefined();
+    await repo.removeInvitee(draft, guest.webId);
+  }
+  expect(await repo.invitees(draft)).toEqual([]);
+  const theirs =
+    attempt === "recreated with identical details" && saved
+      ? saved
+      : { ...guest, event: `${draft.url}#it`, invitedAt: new Date(now) };
+  await repo.addInvitees(draft, [theirs]);
+  await expect(
+    save.save({ ...input, guests: { people: [other], emails: [] } }),
+  ).rejects.toBeInstanceOf(EventChangedError);
+  expect(await repo.invitees(draft)).toEqual([theirs]);
+  expect((await repo.read(draft.url)).publication).toBe("draft");
+  expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it("checks the approved audience again after writing the calendar entry", async () => {
+  const input = change();
+  input.mutations.create.mockImplementationOnce(async (url, data) => {
+    const [draft] = await repo.list();
+    if (!draft) throw new Error("Missing draft");
+    await repo.addInvitees(draft, [
+      { ...other, event: `${draft.url}#it`, invitedAt: new Date(now) },
+    ]);
+    await io.saveEvent(url, data, { create: true });
+  });
+  await expect(save.save(input)).rejects.toBeInstanceOf(EventChangedError);
+  const [event] = await repo.list();
+  if (!event) throw new Error("Missing draft");
+  expect(event.publication).toBe("draft");
+  expect(await repo.invitees(event)).toMatchObject([other]);
+  expect(sendInvitations).not.toHaveBeenCalled();
+});
+
+it("refuses a guest added as publication reads the final audience", async () => {
+  let joined = false;
+  const editor: GuestEvent = new GuestEvent({
+    ...session,
+    fetch: async (input, init) => {
+      if (
+        !joined &&
+        init?.method === "HEAD" &&
+        String(input).endsWith("/index.ttl") &&
+        editor.stored
+      ) {
+        const [event] = await repo.list();
+        if (event && (await repo.invitees(event)).length === 1) {
+          joined = true;
+          await repo.addInvitees(event, [
+            { ...other, event: `${event.url}#it`, invitedAt: new Date(now) },
+          ]);
+        }
+      }
+      return session.fetch(input, init);
+    },
+  });
+  const result = await editor.save(change()).catch((error: unknown) => error);
+  expect(joined).toBe(true);
+  const [event] = await repo.list();
+  if (!event) throw new Error("No draft");
+  expect(event.publication).toBe("draft");
+  expect(await repo.invitees(event)).toHaveLength(2);
+  expect(result).toBeInstanceOf(EventChangedError);
   expect(sendInvitations).not.toHaveBeenCalled();
 });
 

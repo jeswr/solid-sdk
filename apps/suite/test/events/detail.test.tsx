@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import {
   EVENT_STATUS,
   type EventData,
@@ -418,6 +419,23 @@ it("gives the calendar the event as it is when the answer is sent, and never the
     });
   await send(view.host);
   await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes));
+  expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
+  // Somebody who leaves before the host's pod has answered has replied all the same.
+  calendar.answered.mockClear();
+  localStorage.clear();
+  const slow = deferred<typeof answered>();
+  read.append.mockReset().mockReturnValueOnce(slow.promise);
+  const leaving = await mount(h(GuestInvitation, { url: event.url, session }));
+  await vi.waitFor(() => expect(leaving.host.querySelector(".ev-rsvp form")).not.toBeNull());
+  await send(leaving.host);
+  await vi.waitFor(() => expect(read.append).toHaveBeenCalled());
+  expect(leaving.host.textContent).toContain("Sending…");
+  expect(leaving.host.textContent).not.toContain("You replied");
+  expect(readReceipt(session.webId, event.url)).toBeUndefined();
+  await leaving.render(null);
+  slow.resolve(answered);
+  await vi.waitFor(() => expect(calendar.answered).toHaveBeenCalledOnce());
+  expect(calendar.answered).toHaveBeenCalledWith(now, RSVP_RESPONSE.yes);
   expect(readReceipt(session.webId, event.url)?.response).toBe(RSVP_RESPONSE.yes);
   calendar.opened.mockClear();
   read.invitation.mockResolvedValue({ ...first, organizer: session.webId });

@@ -293,6 +293,8 @@ export interface SeriesMutations {
 /** A confirmed replacement created by an unfinished compound save; removed on failure/retry. */
 export interface SeriesReplacement {
   current: { url: string; etag: string | null; durable?: boolean } | undefined;
+  /** A caller with more work to do can check a move whose last response was lost. */
+  trackMove?(check: () => Promise<string | undefined>): void;
 }
 export async function removeReplacement(
   mutations: SeriesMutations,

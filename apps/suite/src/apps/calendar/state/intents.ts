@@ -428,6 +428,18 @@ export function createSeriesIntents(
           stop(intent, true);
           throw error;
         }
+        if (original.kind === "delete" && intent.attemptingOriginal) {
+          // Only this journal knows that the copy was confirmed before we tried to remove
+          // the source. Finish any pending recovery under its lock before reusing that copy.
+          const etag = intent.replacementEtag as string;
+          replacement.trackMove?.(() =>
+            journal.lock(async () => {
+              const pending = journal.list().find(({ id }) => id === intent.id);
+              if (pending) await replay(pending);
+              return (await read(original.url)) ? undefined : etag;
+            }),
+          );
+        }
         try {
           // A lost original response must be reconciled before removing its replacement.
           intent.rollback = true;
