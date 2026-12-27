@@ -1044,3 +1044,37 @@ it("reports only changes the pod still lacks when clearing copies or signing out
   await press("Again");
   expect(notice()).toBe("");
 });
+
+it("keeps a previously shared trip's bookings after access was withdrawn and the page reloaded twice", async () => {
+  const prior = opened();
+  const editor = "https://editor.example/card#me";
+  const privateReaders = { people: [], editors: [], link: false };
+  Object.assign(prior.store, {
+    readers: (id: string) =>
+      id === trip.id ? { people: [editor], editors: [editor], link: false } : privateReaders,
+  });
+  vi.mocked(openTrips).mockResolvedValueOnce(prior);
+  await show();
+  expect(localStorage.getItem(key)).toContain(editor);
+  const privateAgain = opened();
+  const remove = vi.fn().mockResolvedValue(undefined);
+  const deleted = vi.fn().mockResolvedValue(undefined);
+  Object.assign(privateAgain.store, {
+    readers: () => privateReaders,
+    owns: () => true,
+    deleteTrip: deleted,
+    bookingsInUse: async () => ({ complete: true, ids: new Set() }),
+    removeReservation: remove,
+  });
+  for (let i = 0; i < 2; i++) {
+    await act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(openTrips).mockResolvedValueOnce(privateAgain);
+    await show();
+    expect(text()).toBe("Porto live edit");
+    expect(localStorage.getItem(key)).not.toContain(editor);
+  }
+  await press("Delete");
+  expect(deleted).toHaveBeenCalledOnce();
+  expect(remove).not.toHaveBeenCalled();
+});

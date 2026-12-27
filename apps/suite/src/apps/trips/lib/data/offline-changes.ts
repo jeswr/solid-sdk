@@ -3,7 +3,6 @@
 /** One record for each edit that still needs to reach the pod. */
 import {
   includes,
-  NOBODY,
   type Reservation,
   type ReservationInput,
   sameDetails,
@@ -32,7 +31,7 @@ import {
   type Value,
   valueIn,
 } from "./edit-log";
-import { type SeenReaders, savedStore } from "./saved";
+import { previousReaders, type SeenReaders, savedStore } from "./saved";
 
 export type { OfflineChanges, Operation, Records } from "./edit-log";
 export { keyOf } from "./edit-log";
@@ -628,15 +627,7 @@ export type Target = Pick<
 >;
 const inputOf = ({ id: _id, etag: _etag, origin: _origin, ...input }: Reservation) => input;
 const isWords = (op: Operation) => "text" in op || (op.kind === "field" && op.field === "notes");
-function previousReaders(changes: OfflineChanges, id: string) {
-  const before = changes.readers?.[id];
-  return before &&
-    Array.isArray(before.people) &&
-    Array.isArray(before.editors) &&
-    typeof before.link === "boolean"
-    ? before
-    : NOBODY;
-}
+
 /** Changes to one trip that take one request together. */
 const together = (a: Operation, b: Operation) =>
   a.id === b.id &&
@@ -666,7 +657,7 @@ export async function send(
     if (!kept || !sent) return false;
     const undo =
       op.kind === "delete trip"
-        ? state.removeTrip(op.id, previousReaders(sent, op.id))
+        ? state.removeTrip(op.id, previousReaders(sent.readers, op.id))
         : state.removeBooking(op.item.id, op.id, true);
     const removed = await undo.saved;
     if (signal.aborted) return false;
@@ -818,7 +809,7 @@ export async function replay(
     const wider = (id: string) => {
       const audience = options?.readers(id);
       if (!audience) return false;
-      return !includes(previousReaders(changes, id), audience);
+      return !includes(previousReaders(changes.readers, id), audience);
     };
     if (
       (stands === "ready" || stands === "both") &&

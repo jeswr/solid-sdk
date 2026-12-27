@@ -24,7 +24,12 @@ import {
 import { StorageError } from "@jeswr/storage-client";
 import type { Unsaved } from "@/shell/lib/unsaved";
 import { merged, onto, type TripsStoreWithLinks, withoutBookings } from "../lib/data/booking-links";
-import { unreachable } from "../lib/data/saved";
+import {
+  previousReaders,
+  type SeenAudience,
+  type SeenReaders,
+  unreachable,
+} from "../lib/data/saved";
 import type { Written as Words } from "../lib/packing";
 import type { TripAccess } from "../lib/sharing";
 
@@ -173,12 +178,14 @@ export function createTripsState(
   {
     keepUnsent,
     prepareTickets,
+    earlierReaders,
   }: {
     /**
      * Handed the records as the pod last held them and as the person left them, when the pod
      * can't be reached. True if they were kept, and then nothing more is sent from here.
      */
     keepUnsent?: ((confirmed: TripSnapshot, now: TripSnapshot) => boolean) | undefined;
+    earlierReaders?: SeenReaders | undefined;
     /** Resolve files added offline before any reservation is written to the pod. */
     prepareTickets?: ((input: ReservationInput) => Promise<ReservationInput>) | undefined;
   } = {},
@@ -191,7 +198,12 @@ export function createTripsState(
     const readers = store.readers?.(trip.id);
     if (trip.inline?.length || (readers && !includes(NOBODY, readers))) shared.add(trip.id);
   }
-  initial.trips.forEach(rememberSharing);
+  const wasSharedWithOthers = (readers: SeenAudience) =>
+    readers.sharedBefore || !includes(NOBODY, readers);
+  for (const trip of initial.trips) {
+    if (wasSharedWithOthers(previousReaders(earlierReaders, trip.id))) shared.add(trip.id);
+    rememberSharing(trip);
+  }
   /** A booking we created for this trip stays ours to share with it only for as long
    * as it stays on it. Someone else may have put it back after it left. */
   const addedHere = new Map<string, string>();
@@ -1249,8 +1261,8 @@ export function createTripsState(
      * Delete a trip and the bookings kept for it alone. Bookings from mail stay where they are.
      * Returns the way back, which gives the trip and those bookings new documents.
      */
-    removeTrip(id: string, earlier?: Readers): Removal {
-      if (isShared(earlier)) shared.add(actual(id));
+    removeTrip(id: string, earlier?: SeenAudience): Removal {
+      if (earlier && wasSharedWithOthers(earlier)) shared.add(actual(id));
       const shown = view.trips.find((trip) => is(trip, id));
       const bookings = view.reservations.filter((item) => shown?.reservations.includes(item.id));
       const deletion: Deletion = { before: view, unsure: false };
@@ -1425,6 +1437,7 @@ export function createTripsState(
     },
     /** Whether the person put this booking on a trip on this page. */
     added: addedTo,
+    wasShared: (id: string) => shared.has(id),
     /** Look again at who can open a trip and what is on it, after the Share dialog. */
     async lookAgain(tripId: string) {
       const trip = view.trips.find((entry) => is(entry, tripId));
@@ -1435,7 +1448,8 @@ export function createTripsState(
           .filter((item) => trip.reservations.includes(item.id) && store.owns(item))
           .map(({ id }) => id),
       ]);
-      rememberSharing(trip);
+      // The saved copy also records who could see the trip when it was opened.
+      confirm({ ...confirmed, trips: [...confirmed.trips] });
       publish(view.error);
     },
     /**
