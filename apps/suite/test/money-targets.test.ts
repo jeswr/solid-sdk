@@ -39,6 +39,17 @@ const monthly: BudgetTarget = {
 };
 const yearly: BudgetTarget = { ...monthly, repeat: "P1Y", amount: money("JPY", 12000) };
 describe("how much to set aside", () => {
+  it.each([
+    ["deadline", due, "2026-12"],
+    ["yearly", { ...yearly, amount: money("GBP", 10000) }, "2027-09"],
+  ] as const)("caps a %s contribution at the balance still missing after money was moved out", (_, goal, selected) => {
+    const progress = (assigned: number) =>
+      targetProgress(goal, selected, { rollover: 20000, assigned }, 20000);
+    expect(progress(-8000)).toMatchObject({ monthsLeft: 2, needed: 0, setAside: 0 });
+    expect(progress(-10000)).toMatchObject({ needed: 0, setAside: 0 });
+    expect(progress(-10001)).toMatchObject({ needed: 1, setAside: 1 });
+    expect(progress(-12000)).toMatchObject({ needed: 2000, setAside: 2000 });
+  });
   it("spreads what remains across the months left including this month, then deducts this month's assignment", () => {
     expect(targetProgress(due, "2026-11", { rollover: 1000, assigned: 2000 }, 400)).toEqual({
       status: "active",

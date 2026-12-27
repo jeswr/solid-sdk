@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { deviceWritesEnded } from "@/lib/session/device-storage";
 import type { PodSession } from "@/lib/session/pod-session";
-import { type DoseRecord, doseIri, sameAnswer } from "../data/doses";
+import { type DoseRecord, doseIri, removeDose, sameAnswer } from "../data/doses";
 import { MOST_IN_A_MONTH } from "../data/import";
 import { changeShard, type HealthStore, MANUAL, readShard } from "../data/metrics";
 import {
@@ -17,6 +17,7 @@ import {
   sameReading,
   storedReading,
 } from "../model";
+import { withQueueLock } from "./entry-lock";
 import { HEALTH_PENDING_PREFIX } from "./pending-key";
 
 type Account = Pick<PodSession, "webId" | "storageUrl" | "mode" | "active">;
@@ -59,11 +60,12 @@ const schema = z.discriminatedUnion("type", [
 export type PendingEntry = z.infer<typeof schema>;
 export type PendingReading = Extract<PendingEntry, { type: "reading" }>;
 export type PendingDose = Extract<PendingEntry, { type: "dose" }>;
+const active = (account: Account) => account.active?.() !== false && !deviceWritesEnded(account);
 
 /** An individual key keeps two tabs from replacing each other's work. Never store an
  * authenticated request or use a URL from storage as the target of a write. */
 export function keepEntry(account: Account, entry: PendingEntry) {
-  if (account.active?.() === false || deviceWritesEnded(account)) throw new Error("Signed out");
+  if (!active(account)) throw new Error("Signed out");
   const path = key(account, entry.id);
   const value = JSON.stringify(schema.parse(entry));
   const previous = localStorage.getItem(path);
@@ -91,14 +93,66 @@ export function waiting(account: Account) {
 }
 export function stillWaiting(account: Account, entry: PendingEntry) {
   return (
-    account.active?.() !== false &&
-    !deviceWritesEnded(account) &&
+    active(account) &&
     localStorage.getItem(key(account, entry.id)) === JSON.stringify(schema.parse(entry))
   );
 }
-export function forgetEntry(account: Account, entry: PendingEntry) {
-  if (stillWaiting(account, entry)) localStorage.removeItem(key(account, entry.id));
+
+type Action =
+  | { kind: "discard" }
+  | { kind: "undo"; store: HealthStore }
+  | { kind: "send"; store: HealthStore; undoRequested?: (() => boolean) | undefined };
+
+/** The snapshot from a tab's list is only a candidate. Take ownership before checking
+ * it, and check again before every conditional write. Only settlement of a confirmed
+ * write can outlive sign-out, and only for those exact bytes in the original account. */
+function processEntry(account: Account, candidate: PendingEntry, action: Action) {
+  const entry = schema.parse(candidate);
+  const path = key(account, entry.id);
+  const value = JSON.stringify(entry);
+  const present = () => localStorage.getItem(path) === value;
+  const stale = new Error("Entry no longer queued");
+  const check = () => {
+    if (!active(account) || !present()) throw stale;
+  };
+  return withQueueLock(async () => {
+    let confirmed = false;
+    let settled = false;
+    try {
+      check();
+      if (action.kind === "send") {
+        await writeEntry(action.store, account.webId, entry, check);
+        confirmed = true;
+      }
+      if (
+        entry.type === "dose" &&
+        (action.kind === "undo" || (action.kind === "send" && action.undoRequested?.()))
+      ) {
+        await removeDose(action.store, pendingDose(action.store, entry), check);
+      }
+      confirmed = true;
+    } catch (error) {
+      if (error !== stale) throw error;
+    } finally {
+      if (confirmed && present()) {
+        localStorage.removeItem(path);
+        settled = true;
+      }
+    }
+    return settled && active(account);
+  });
 }
+
+export const forgetEntry = (account: Account, entry: PendingEntry) =>
+  processEntry(account, entry, { kind: "discard" });
+export const undoEntry = (store: HealthStore, account: Account, entry: PendingDose) =>
+  processEntry(account, entry, { kind: "undo", store });
+export const sendEntry = (
+  store: HealthStore,
+  account: Account,
+  entry: PendingEntry,
+  undoRequested?: () => boolean,
+) => processEntry(account, entry, { kind: "send", store, undoRequested });
 
 export function manualReadings(
   store: Pick<HealthStore, "base">,
@@ -136,40 +190,52 @@ export async function writeManual(
   store: HealthStore,
   owner: string,
   readings: readonly Measurement[],
+  stillQueued?: () => void,
 ) {
   const path = `observations/${monthKey((readings[0] as Measurement).at)}.ttl`;
-  await changeShard(store, path, async (document) => {
-    const present = readings.filter(({ iri }) => mentions(document, iri));
-    if (present.length) {
-      if (
-        present.length !== readings.length ||
-        !present.every((item) => {
-          const previous = storedReading(document, item);
-          return (
-            previous &&
-            sameReading(previous, item) &&
-            document.observation(item.iri).patient === owner
-          );
-        })
-      )
-        throw changed();
-      await store.confirm(store.base + path, undefined);
-      return false;
-    }
-    if ([...document.observations].length + readings.length > MOST_IN_A_MONTH)
-      throw new LogConflict("This month is full. It can hold 10,000 readings.");
-    for (const reading of readings) {
-      addMeasurement(document, reading);
-      document.observation(reading.iri).patient = owner;
-    }
-    return true;
-  });
+  await changeShard(
+    store,
+    path,
+    async (document) => {
+      const present = readings.filter(({ iri }) => mentions(document, iri));
+      if (present.length) {
+        if (
+          present.length !== readings.length ||
+          !present.every((item) => {
+            const previous = storedReading(document, item);
+            return (
+              previous &&
+              sameReading(previous, item) &&
+              document.observation(item.iri).patient === owner
+            );
+          })
+        )
+          throw changed();
+        await store.confirm(store.base + path, undefined);
+        return false;
+      }
+      if ([...document.observations].length + readings.length > MOST_IN_A_MONTH)
+        throw new LogConflict("This month is full. It can hold 10,000 readings.");
+      for (const reading of readings) {
+        addMeasurement(document, reading);
+        document.observation(reading.iri).patient = owner;
+      }
+      return true;
+    },
+    { onAttempt: stillQueued },
+  );
 }
 
 /** Re-open the medicine and the month's doses after reconnecting. A more recent decision
  * made elsewhere always wins. Deleted or changed medicines require the person to review. */
-export async function sendEntry(store: HealthStore, owner: string, entry: PendingEntry) {
-  if (entry.type === "reading") return writeManual(store, owner, manualReadings(store, entry));
+async function writeEntry(
+  store: HealthStore,
+  owner: string,
+  entry: PendingEntry,
+  stillQueued: () => void,
+) {
+  if (entry.type === "reading")
+    return writeManual(store, owner, manualReadings(store, entry), stillQueued);
   const dose = pendingDose(store, entry);
   const url = dose.iri.split("#")[0] as string;
   await changeShard(
@@ -208,6 +274,6 @@ export async function sendEntry(store: HealthStore, owner: string, entry: Pendin
       putDose(document, { ...dose, medication: statement.medication, patient: owner });
       return true;
     },
-    "doses/",
+    { folder: "doses/", onAttempt: stillQueued },
   );
 }

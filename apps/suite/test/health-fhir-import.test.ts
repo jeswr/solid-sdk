@@ -12,7 +12,11 @@ import {
 import { deleteReadings } from "../src/apps/health/lib/data/readings";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
-import { type HealthRecords, serialiseFhirBundle } from "../src/apps/health/lib/fhir";
+import {
+  assertFhirBundle,
+  type HealthRecords,
+  serialiseFhirBundle,
+} from "../src/apps/health/lib/fhir";
 import {
   emptyHealthDocument,
   type Measurement,
@@ -68,6 +72,88 @@ const importFile = (
 ) => saveHealthFile(store, OWNER, previewHealthFile(json), progress, signal);
 
 describe("restoring Health’s own FHIR file", () => {
+  it.each([
+    ["Asia/Tokyo", "America/Los_Angeles"],
+    ["Pacific/Kiritimati", "Pacific/Honolulu"],
+    ["Pacific/Honolulu", "Pacific/Kiritimati"],
+  ] as const)("keeps January 1 readings without times between %s and %s", async (from, to) => {
+    const date = "2026-01-01";
+    const json = file({
+      observations: [
+        { ...weight, metric: "steps", unit: "{steps}", value: 1234, effective: date },
+        { ...bp, effective: date },
+        {
+          ...weight,
+          id: "sleep",
+          metric: "sleepDuration",
+          unit: "h",
+          value: 7.5,
+          effective: date,
+          detail: "This is only the day this sleep was noted. No time was recorded.",
+        },
+      ],
+    });
+    const store = storeFor();
+    try {
+      vi.stubEnv("TZ", from);
+      expect((await importFile(store, json)).added).toBe(3);
+      vi.stubEnv("TZ", to);
+      const january = exportRange(date, date, to);
+      const { json: exported } = await exportHealth(store, january, options);
+      const restored = assertFhirBundle(JSON.parse(exported)).entry ?? [];
+      expect(
+        restored.map(
+          ({ resource }) => resource.resourceType === "Observation" && resource.effectiveDateTime,
+        ),
+      ).toEqual([date, date, date]);
+      const readings = await loadMeasurements(store, january);
+      expect(readings).toHaveLength(4);
+      expect(readings.every((entry) => entry.untimed && entry.at.getHours() === 12)).toBe(true);
+      const { document } = await store.read("observations/2026-01.ttl");
+      for (const { iri } of readings) expect(document.instant(`${iri}-time`).day).toBe(date);
+      expect(await importFile(store, json)).toEqual({ added: 0, kept: 3, full: 0 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it.each([
+    { dosageText: "Two pills, Daily at 20:00 (UTC)" },
+    { dosageText: "Two pills, Daily at 08:00 (UTC)" },
+    { dosageText: "One pill, Daily at 20:00 (UTC)" },
+    { dosageText: "One pill, Weekly at 08:00 (UTC)" },
+    { dosageText: "One pill, Daily at 08:00 (Europe/Paris)" },
+    { end: "2026-01-13" },
+  ])("sets aside every prescription with a conflicting regimen before saving (%j)", async (change) => {
+    const first = { ...medicine, dosageText: "One pill, Daily at 08:00 (UTC)" };
+    const second = { ...first, ...change, id: "b", name: "EXAMPLE" };
+    const json = file({ medications: [first, second] });
+    const store = storeFor();
+    const write = vi.spyOn(store, "write");
+    expect(await importFile(store, json)).toEqual({ added: 0, kept: 0, full: 0 });
+    expect(write).not.toHaveBeenCalled();
+    expect(await loadRecords(store, "medications")).toEqual([]);
+    const preview = previewHealthFile(json);
+    expect(preview.records).toEqual([]);
+    expect(preview.conflictingMedicines.map(({ id }) => id).sort()).toEqual(["b", "m"]);
+  });
+  it("keeps unrelated and identical prescriptions, even when the conflicting ones are interleaved", async () => {
+    const later = { ...medicine, id: "later", start: "2026-01-11" };
+    const json = file({
+      medications: [
+        medicine,
+        later,
+        { ...medicine, id: "same" },
+        { ...later, id: "repeat" },
+        { ...medicine, id: "different", dosageText: "As needed" },
+      ],
+      conditions: [{ id: "c", name: medicine.name, onset: medicine.start }],
+    });
+    const store = storeFor();
+    expect(await importFile(store, json)).toEqual({ added: 2, kept: 1, full: 0 });
+    expect(await loadRecords(store, "medications")).toMatchObject([{ date: later.start }]);
+    expect(await loadRecords(store, "conditions")).toHaveLength(1);
+    expect(previewHealthFile(json).conflictingMedicines).toHaveLength(3);
+  });
   it("keeps space for a pair and counts another app’s unconvertible units towards the month", async () => {
     const store = storeFor();
     const document = emptyHealthDocument();

@@ -46,7 +46,9 @@ statement ID and requires matching columns. If the earlier file covered several 
 only the rows for the chosen account contribute evidence. A normalised bank
 statement records whether signs or direction words were used (`by`), the distinct combinations
 of signs and recognised words (`pairs`), and the person's reversal (`flip`). Older records can
-supply signs without words. When earlier choices leave an ambiguous reading, the preview asks
-the person to check it or turn it round. The totals show exactly what the selected
+supply signs without words. If a file has no negative amounts and every row is labelled
+debit or credit, the preview uses those labels when both occur. It asks for confirmation
+if this conflicts with past imports. When earlier choices leave an ambiguous reading,
+the preview asks the person to check it or turn it round. The totals show exactly what the selected
 rows add up to, including any duplicates the person chose to include. Only the
 accepted preview is committed.

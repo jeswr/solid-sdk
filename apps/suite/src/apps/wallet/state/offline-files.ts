@@ -11,9 +11,11 @@ export const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application
 export const MAX_FILE_BYTES = 10_485_760;
 export type Preview = (url: string) => Promise<Blob> | undefined;
 
-interface SavedFile {
+interface FileSlot {
   url: string;
-  blob: Blob;
+  /** Shared by reads until the file is forgotten. Older saved files have no revision yet. */
+  revision?: string;
+  blob?: Blob;
   savedAt: number;
 }
 
@@ -40,7 +42,7 @@ function request<T>(op: IDBRequest<T>) {
  */
 export class WalletFiles {
   private readonly database: string;
-  private revision = 0;
+  private session = new AbortController();
   constructor(
     key: string,
     private readonly folder: string,
@@ -63,6 +65,7 @@ export class WalletFiles {
     mode: IDBTransactionMode,
     work: (store: IDBObjectStore) => Promise<T>,
   ): Promise<T | undefined> {
+    const { signal } = this.session;
     try {
       // Another tab can block an open indefinitely. A device copy must not hold up either a
       // card the pod already accepted or a refusal that needs to discard the copy.
@@ -73,6 +76,7 @@ export class WalletFiles {
             opening.result.createObjectStore(STORE, { keyPath: "url" });
           const db = await request(opening);
           try {
+            signal.throwIfAborted();
             const tx = db.transaction(STORE, mode);
             const done = new Promise<boolean>((resolve) => {
               tx.oncomplete = () => resolve(true);
@@ -85,7 +89,7 @@ export class WalletFiles {
           }
         },
         5000,
-        undefined,
+        signal,
         globalThis,
       );
     } catch {
@@ -96,31 +100,46 @@ export class WalletFiles {
   async read(file: string): Promise<Blob | undefined> {
     const url = walletFile(this.folder, file);
     if (!url || !this.links().has(url)) return;
-    const revision = this.revision;
-    const stored = await this.run<SavedFile>("readonly", (store) => request(store.get(url)));
-    if (
-      revision === this.revision &&
-      this.links().has(url) &&
-      stored?.url === url &&
-      valid(stored.blob)
-    )
+    const { signal } = this.session;
+    const stored = await this.run<FileSlot>("readonly", (store) => request(store.get(url)));
+    if (!signal.aborted && this.links().has(url) && stored?.url === url && valid(stored.blob))
       return stored.blob;
     return undefined;
   }
 
-  /** Only a successful upload or a checked preview can give this a file to save. */
-  async save(file: string, blob: Blob, revision = this.revision): Promise<boolean> {
+  /**
+   * Take a revision before asking the pod, even on the first download. Forgetting the file
+   * deletes the revision with its bytes. A later read of the same URL starts a fresh one.
+   */
+  private async reserve(file: string) {
     const url = walletFile(this.folder, file);
-    if (!url || !valid(blob) || revision !== this.revision || !this.links().has(url)) return false;
+    if (!url || !this.links().has(url)) return;
+    const { signal } = this.session;
+    return this.run("readwrite", async (store) => {
+      const slot: FileSlot | undefined = await request(store.get(url));
+      if (signal.aborted || !this.links().has(url)) return;
+      if (slot?.revision) return slot.revision;
+      const revision = crypto.randomUUID();
+      store.put({ savedAt: 0, ...slot, url, revision });
+      return revision;
+    });
+  }
+
+  /** Only a successful upload or a checked preview can give this a file to save. */
+  async save(file: string, blob: Blob, revision?: string): Promise<boolean> {
+    const url = walletFile(this.folder, file);
+    if (!url || !valid(blob) || !this.links().has(url)) return false;
+    const { signal } = this.session;
     return !!(await this.run("readwrite", async (store) => {
-      const saved: SavedFile[] = await request(store.getAll());
+      const saved: FileSlot[] = await request(store.getAll());
       const links = this.links();
-      if (revision !== this.revision || !links.has(url)) return false;
+      if (signal.aborted || !links.has(url)) return false;
+      if (revision && saved.find((slot) => slot.url === url)?.revision !== revision) return false;
       // A newly opened or added card takes priority over the oldest files if space runs out.
       let room = MAX_BYTES - blob.size;
       let left = MAX_FILES - 1;
       for (const item of saved.sort((a, b) => b.savedAt - a.savedAt)) {
-        if (item.url === url) continue;
+        if (item.url === url || (!item.blob && links.has(item.url))) continue;
         if (!links.has(item.url) || !valid(item.blob) || item.blob.size > room || !left)
           store.delete(item.url);
         else {
@@ -129,18 +148,23 @@ export class WalletFiles {
         }
       }
       // Strip the original filename and device timestamp from a selected File.
-      store.put({ url, blob: blob.slice(0, blob.size, blob.type), savedAt: Date.now() });
+      store.put({
+        url,
+        revision: revision ?? crypto.randomUUID(),
+        blob: blob.slice(0, blob.size, blob.type),
+        savedAt: Date.now(),
+      });
       return true;
     }));
   }
 
-  /** A refusal also invalidates previews that were already on their way. */
+  /** Only closing or clearing the Wallet cancels work for every card. */
   cancel() {
-    ++this.revision;
+    this.session.abort();
+    this.session = new AbortController();
   }
 
   async forget(file: string) {
-    this.cancel();
     const url = walletFile(this.folder, file);
     if (!url) return true;
     const removed = await this.run("readwrite", async (store) => {
@@ -155,25 +179,29 @@ export class WalletFiles {
     read: (url: string) => Promise<Blob>,
     confirmed?: (saved: boolean) => void,
   ) {
-    const revision = this.revision;
+    const { signal } = this.session;
+    const revision = await this.reserve(file);
+    signal.throwIfAborted();
     const blob = await read(file);
-    // Viewing the photo doesn't wait on IndexedDB. The offline confirmation does.
-    void this.save(file, blob, revision).then((saved) => {
-      if (revision === this.revision) confirmed?.(saved);
+    // Viewing the photo doesn't wait for the write. The offline confirmation does.
+    if (signal.aborted) return blob;
+    const saving = revision ? this.save(file, blob, revision) : Promise.resolve(false);
+    void saving.then((saved) => {
+      if (!signal.aborted) confirmed?.(saved);
     });
     return blob;
   }
 
   /** The pod creates a fresh URL for every replacement. Fetch only missing files, one at a time. */
   async sync(preview?: Preview) {
-    const revision = this.revision;
+    const { signal } = this.session;
     const kept = await this.run("readwrite", async (store) => {
-      const saved: SavedFile[] = await request(store.getAll());
+      const saved: FileSlot[] = await request(store.getAll());
       const links = this.links();
       const sizes = new Map<string, number>();
       for (const { url, blob } of saved) {
-        if (links.has(url) && valid(blob)) sizes.set(url, blob.size);
-        else store.delete(url);
+        if (!links.has(url)) store.delete(url);
+        else if (valid(blob)) sizes.set(url, blob.size);
       }
       return sizes;
     });
@@ -181,16 +209,19 @@ export class WalletFiles {
     let room = MAX_BYTES - [...kept.values()].reduce((sum, size) => sum + size, 0);
     let count = MAX_FILES - kept.size;
     for (const url of this.links()) {
-      if (revision !== this.revision || room <= 0 || count <= 0) break;
+      if (signal.aborted || room <= 0 || count <= 0) break;
       if (kept.has(url)) continue;
-      --count;
+      const revision = await this.reserve(url);
+      if (!revision || signal.aborted) continue;
       try {
         const blob = await preview(url);
         if (!blob) break;
         // Skip this card if its file cannot fit. A later, smaller photo may still fit.
         if (blob.size > room || !valid(blob)) continue;
-        if (!(await this.save(url, blob, revision))) break;
-        room -= blob.size;
+        if (!signal.aborted && (await this.save(url, blob, revision))) {
+          room -= blob.size;
+          --count;
+        }
       } catch {
         // An unreadable attachment needn't prevent another card opening at the counter.
       }

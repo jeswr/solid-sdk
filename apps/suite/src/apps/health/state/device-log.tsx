@@ -20,10 +20,12 @@ import {
   forgetEntry,
   keepEntry,
   LogConflict,
+  type PendingDose,
   type PendingEntry,
   pendingDose,
   sendEntry,
   stillWaiting,
+  undoEntry,
   waiting,
 } from "../lib/browser/pending";
 import { HEALTH_PENDING_PREFIX } from "../lib/browser/pending-key";
@@ -64,8 +66,13 @@ export function useDeviceLog(
   const [list, setList] = useState(none);
   const [sending, setSending] = useState(false);
   const [sentDoses, setSentDoses] = useState<DoseRecord[]>([]);
-  const [failures, setFailures] = useState(new Map<string, string>());
+  const [failures, setFailures] = useState(new Map<string, Error>());
   const busy = useRef(false);
+  const transfer = useRef<{
+    entry: PendingEntry;
+    undo: boolean;
+    done: Promise<boolean>;
+  } | null>(null);
   const tried = useRef(new Set<string>());
   const live = useRef(false);
   const refresh = useCallback(() => {
@@ -129,18 +136,34 @@ export function useDeviceLog(
     setRequest(undefined);
   };
   const discard = useCallback(
-    (entry: PendingEntry) => {
-      if (busy.current) return;
+    async (entry: PendingEntry) => {
       try {
-        forgetEntry(session, entry);
+        await forgetEntry(session, entry);
       } catch {
         setFailures((previous) =>
-          new Map(previous).set(entry.id, "Couldn't remove the copy here."),
+          new Map(previous).set(entry.id, new Error("Couldn't remove the copy here.")),
         );
       }
       refresh();
     },
     [refresh, session],
+  );
+  // Register a tap immediately, before the ordinary mutation queue waits for
+  // the send. Its owner can then undo under the same lock, before settlement.
+  const prepareUndo = useCallback(
+    (entry: PendingDose, local: boolean) => {
+      const current = transfer.current;
+      if (current && JSON.stringify(current.entry) === JSON.stringify(entry)) {
+        current.undo = true;
+        return () => current.done;
+      }
+      if (local) {
+        void discard(entry);
+        return;
+      }
+      return () => undoEntry(store, session, entry).finally(refresh);
+    },
+    [store, session, discard, refresh],
   );
   const send = useCallback(
     async (retry: boolean) => {
@@ -150,7 +173,7 @@ export function useDeviceLog(
       if (!batch.length) return;
       busy.current = true;
       setSending(true);
-      const errors = new Map<string, string>();
+      const errors = new Map<string, Error>();
       const sent: DoseRecord[] = [];
       try {
         await mutate(
@@ -160,16 +183,27 @@ export function useDeviceLog(
               tried.current.add(entry.id);
               try {
                 if (!stillWaiting(session, entry)) continue;
-                await sendEntry(store, session.webId, entry);
-                if (entry.type === "dose") sent.push(pendingDose(store, entry));
-                forgetEntry(session, entry);
+                const done = sendEntry(
+                  store,
+                  session,
+                  entry,
+                  () => transfer.current?.undo === true,
+                );
+                const current = { entry, done, undo: false };
+                transfer.current = current;
+                if ((await done) && !current.undo && entry.type === "dose")
+                  sent.push(pendingDose(store, entry));
               } catch (error) {
                 errors.set(
                   entry.id,
                   error instanceof LogConflict || error instanceof HealthPrivacyError
-                    ? error.message
-                    : "Couldn't confirm this entry on your pod. Check your connection and try again.",
+                    ? error
+                    : new Error(
+                        "Couldn't confirm this entry on your pod. Check your connection and try again.",
+                      ),
                 );
+              } finally {
+                transfer.current = null;
               }
             }
             if (sent.length && live.current) setSentDoses(sent);
@@ -232,6 +266,7 @@ export function useDeviceLog(
     keep,
     send,
     discard,
+    prepareUndo,
     dialog,
   };
 }
@@ -288,7 +323,7 @@ export function WaitingToSend({ device, clock }: { device: DeviceLog; clock: Dat
                   {entry.type === "reading" && entry.note && (
                     <p className="hlt-waiting-note">{entry.note}</p>
                   )}
-                  {failures.has(entry.id) && <p role="alert">{failures.get(entry.id)}</p>}
+                  {failures.has(entry.id) && <p role="alert">{failures.get(entry.id)?.message}</p>}
                   <button
                     className="hlt-text-button"
                     type="button"
@@ -326,7 +361,7 @@ export function WaitingToSend({ device, clock }: { device: DeviceLog; clock: Dat
             <AlertDialogAction
               disabled={sending}
               onClick={() => {
-                if (discarding) device.discard(discarding);
+                if (discarding) void device.discard(discarding);
               }}
             >
               Discard local copy

@@ -24,12 +24,25 @@ export interface StoreDependencies {
   seed: typeof ensureSample;
   load: typeof loadSources;
   now: () => Date;
+  startTime?: () => number;
 }
 /** What was read last, kept while someone moves between apps. */
 export interface LastRead {
   sources: Source[];
   now: Date;
+  /** A higher resolution start time, comparable between tabs even in the same millisecond. */
+  startedAt?: number;
   year?: true;
+}
+/** Older device copies have just the date captured at the start of a read. */
+export function isNewerRead(
+  previous: { now: number | Date; startedAt?: number },
+  now: Date,
+  startedAt?: number,
+) {
+  return previous.startedAt !== undefined && startedAt !== undefined
+    ? previous.startedAt > startedAt
+    : previous.now.valueOf() > now.getTime();
 }
 /** Session-owned state; late reads and unmounted sessions can never publish results. */
 export function createInsightsStore(
@@ -39,6 +52,7 @@ export function createInsightsStore(
     seed: ensureSample,
     load: loadSources,
     now: () => new Date(),
+    startTime: () => performance.timeOrigin + performance.now(),
   },
   /** Shown at once, until it has been read again. */
   last?: LastRead,
@@ -55,6 +69,7 @@ export function createInsightsStore(
   };
   /** As read. What is shown leaves out the sources turned off since. */
   let loaded: Source[] = last?.sources ?? [];
+  let startedAt = last?.startedAt;
   const listeners = new Set<() => void>();
   const publish = (next: InsightsSnapshot) => {
     snapshot = next;
@@ -98,7 +113,12 @@ export function createInsightsStore(
       : { sources };
   };
   const remember = ({ sources, now, year }: InsightsSnapshot) =>
-    onRead?.(year ? { sources: year, now, year: true } : { sources, now });
+    onRead?.({
+      sources: year ?? sources,
+      now,
+      ...(year && { year: true }),
+      ...(startedAt !== undefined && { startedAt }),
+    });
   const initial = last?.now ?? dependencies.now();
   let snapshot: InsightsSnapshot = {
     status: last ? "ready" : "loading",
@@ -119,6 +139,7 @@ export function createInsightsStore(
     publish({ ...snapshot, refreshing: true });
     try {
       const now = dependencies.now();
+      const start = dependencies.startTime?.();
       await dependencies.seed(session, now);
       if (captured !== generation) return;
       reread();
@@ -137,6 +158,7 @@ export function createInsightsStore(
       const failedAll = wanted.length > 0 && wanted.every((source) => source.status === "error");
       if (failedAll && !wanted.some((source) => source.denied)) return failed(sources);
       loaded = sources;
+      startedAt = start;
       const next: InsightsSnapshot = {
         status: failedAll ? "error" : "ready",
         ...visible(now, extended),
@@ -184,11 +206,13 @@ export function createInsightsStore(
       online = connected;
       if (online) return;
       generation++;
-      if (snapshot.status === "ready") {
+      // Another tab may have refreshed the device copy since this tab last opened Insights.
+      if (snapshot.status === "ready" && (!copy || !isNewerRead(copy, snapshot.now, startedAt))) {
         if (snapshot.refreshing) publish({ ...snapshot, refreshing: false });
         return;
       }
       loaded = copy?.sources ?? [];
+      startedAt = copy?.startedAt;
       publish({
         status: copy ? "ready" : "error",
         ...visible(copy?.now ?? snapshot.now, !!copy?.year),

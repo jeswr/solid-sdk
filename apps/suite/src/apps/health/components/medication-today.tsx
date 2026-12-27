@@ -34,7 +34,7 @@ function summary(states: readonly string[]) {
 export function MedicationToday() {
   const { clock, invalidate } = useHealth();
   const records = useRecords("medications");
-  const doses = useDoses();
+  const doses = useDoses(records);
   const [receipt, setReceipt] = useState<{ statement: string; time: number }>();
   const midnight = shift(clock, 0);
   const failed = records.status === "error" || doses.status === "error";

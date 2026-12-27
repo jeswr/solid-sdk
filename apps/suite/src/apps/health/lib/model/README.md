@@ -15,7 +15,9 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   temperature, oxygen saturation and height. Clinical codes use
   `health:CodeableConcept`; effective dates use `time:Instant`. Observation code/time links
   retain RDF terms, including blank nodes; resolution helpers accept terms or IRI strings.
-  Dates and shard keys use UTC.
+  Timestamps use UTC for shard keys. For a reading with only a calendar date, pass the original
+  `YYYY-MM-DD` as the third argument to `addMeasurement`. It writes `Instant.day` as an
+  `xsd:date`. Readers use noon on that local day for grouping and set `untimed`.
   Range end is exclusive. Steps and sleep sum; other metrics average. Weeks start Monday.
 - `../data/goals.ts` stores `schema:PropertyValue` entries in `goals.ttl`. The minimums are
   steps and sleep seconds per day, and minutes of exercise per Monday–Sunday week at
@@ -34,6 +36,8 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   as a deleted reading. Their calories (active energy) are `schema:calories`, as the Garmin and
   Fitbit imports write them ("312.5 kcal"). A workout that was saved without them gets them when a
   file that has them is imported again. Undo removes those calories if the value still matches.
+  Undoing a newly added workout preserves it if someone else has since filled in or changed its
+  energy. Pass the receipts for additions and updates from every attempt with the same file.
   Location tracks require a separate choice on each ZIP import. The first GPX reference on a
   workout can supply its missing `schema:encoding` and `schema:encodingFormat`. The address is
   `workouts/apple-<fingerprint>/route.gpx`. These folders have no per-workout index.
@@ -41,7 +45,11 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   The reader checks the track, byte count and checksum before uploading. An interrupted upload
   can resume from an identical file. Deletion takes the route with the workout, including a
   validated GPX at Health's exact address left by an interrupted update before linking.
-  Undo restores both as they were. Undoing an import checks the file still matches before removing it.
+  Undo restores both as they were. Import Undo tracks the link and the file separately. It
+  removes a new link to an existing file and leaves the file in place. Only a matching upload
+  can be deleted, using its current strong ETag. A refused year write leaves receipts only for
+  files the import may have uploaded. If cancelled, a retry finishes the links for the entire
+  batch already sent.
 - `importAppleHealth(chunks, iriFor, onWorkout?)`: an async generator over extracted XML string chunks,
   yielding canonical measurements. `onWorkout` is told of each workout (`appleWorkout`), or
   undefined for one without a usable time. It normalizes Apple dates/units, skips unsupported types and
@@ -127,7 +135,8 @@ read aliases come from `@jeswr/suite-vocab`. The original deployable is unchange
   existing route is verified, before writing its index. The data layer uses it to report partial
   imports; retrying with the same ID resumes that route without creating another resource.
   `saveRoute(id, xml)` writes only the file after the caller initialises Health. The destination
-  checks run before upload and the private write is confirmed afterwards. `readRoute(id)` returns
+  checks run before upload and the private write is confirmed afterwards. It returns `"created"`
+  for a new file and `"reused"` for an identical existing file. `readRoute(id)` returns
   bounded text and a version for conditional deletion, or null if the file is missing.
   `migrate` rewrites vocabulary in an explicitly supplied existing resource once; repeat calls
   perform no PUT. Discovery of resources to migrate stays with the caller.

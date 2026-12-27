@@ -1,9 +1,10 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
+import { newInlineId, serializeTrip, type Trip } from "@jeswr/solid-trips";
 import { expect, type Page, test } from "@playwright/test";
 import { seedDemoSession } from "./demo-session";
-import { disconnectTab } from "./trips-demo";
+import { bookingFiles, disconnectTab, shareWithEditor } from "./trips-demo";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const press = (page: Page, name: string) => button(page, name).press("Enter");
@@ -420,4 +421,352 @@ test("a new booking reconnects to the only copy of its ticket after losing the f
       };
     }),
   ).toEqual({ bookings: [address], tickets: 1 });
+});
+
+const lisbonName = "A long weekend in Lisbon";
+
+test("an open offline form keeps typed text and refuses to overwrite newer notes on reconnect", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  const other = await context.newPage();
+  await seedDemoSession(other);
+  await other.goto("/trips");
+  await lisbon(other);
+  const reconnect = await disconnectTab(page);
+  await expect(message(page)).toBeVisible();
+  await choose(page, "More actions for this trip", "Edit trip");
+  await field(page, "Trip name").fill("My day by the river");
+  expect(await pending(page)).toBe(0);
+  await choose(other, "More actions for this trip", "Edit trip");
+  await field(other, "Notes").fill("Meet at the new platform");
+  await press(other, "Save changes");
+  await expect(other.getByText("Meet at the new platform", { exact: true })).toBeVisible();
+  await caughtUp(other);
+  await other.close();
+  await reconnect();
+  await caughtUp(page);
+  await press(page, "Save changes");
+  await expect(page.getByRole("dialog")).toContainText("changed somewhere else");
+  await expect(field(page, "Trip name")).toHaveValue("My day by the river");
+  await press(page, "Close");
+  await press(page, "Discard");
+  await page.reload();
+  await expect(page.getByText("Meet at the new platform", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: lisbonName, level: 1 })).toBeVisible();
+});
+
+test("a single rename on this device keeps neither other trips nor unchanged fields", async ({
+  page,
+}) => {
+  await lisbon(page);
+  await disconnect(page);
+  await rename(page, "Lisbon by bike");
+  await expect.poll(() => pending(page)).toBe(1);
+  const entries = await page.evaluate(() =>
+    Object.entries(localStorage).filter(([key]) => key.startsWith("trips:changes:")),
+  );
+  expect(entries).toHaveLength(1);
+  const raw = entries[0]?.[1] as string;
+  expect(JSON.parse(raw).waiting).toEqual([
+    {
+      kind: "field",
+      field: "name",
+      from: lisbonName,
+      to: "Lisbon by bike",
+      id: expect.any(String),
+    },
+  ]);
+  expect(raw).not.toMatch(/Ghent by train|STAY17|Maya and Bob|EX204|Casa da Aurora/);
+  await page.context().setOffline(false);
+  await caughtUp(page);
+});
+
+async function sampleWithTrain(page: Page) {
+  const trip = await page.evaluate((name) => {
+    const key = Object.keys(localStorage).find((item) => item.startsWith("trips:saved:"));
+    if (!key) throw new Error("Missing trips copy");
+    return JSON.parse(localStorage.getItem(key) as string).trips.find(
+      (item: Trip) => item.name === name,
+    ) as Trip;
+  }, lisbonName);
+  const id = newInlineId(trip.id);
+  const put = async (title: string, writer = page) => {
+    const body = await serializeTrip({
+      ...trip,
+      reservations: [...trip.reservations, id],
+      inline: [
+        {
+          kind: "TrainReservation",
+          provider: "Rail",
+          reservationNumber: "TRAIN77",
+          id,
+          title,
+          start: trip.startDate,
+          trust: "unverified",
+        },
+      ],
+    });
+    const status = await writer.evaluate(
+      async ({ url, body }) => {
+        const pod = window.__suiteDemoPod;
+        if (!pod) throw new Error("Missing demo pod");
+        const before = await pod.fetch(url);
+        const version = before.headers.get("etag");
+        if (!version) throw new Error("Missing trip version");
+        const result = await pod.fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "text/turtle", "If-Match": version },
+          body,
+        });
+        return result.ok;
+      },
+      { url: trip.id.split("#")[0] as string, body },
+    );
+    expect(status).toBe(true);
+  };
+  await put("Early train");
+  await page.reload();
+  await lisbon(page);
+  await expect(button(page, "Actions for Early train")).toBeVisible();
+  return put;
+}
+
+test("Copy into Trips offline replaces the inline original and the file survives reload", async ({
+  page,
+  context,
+}) => {
+  await sampleWithTrain(page);
+  const before = await bookingFiles(page);
+  await disconnect(page);
+  await choose(page, "Actions for Early train", "Copy into Trips");
+  await expect.poll(() => pending(page)).toBe(1);
+  await context.setOffline(false);
+  await caughtUp(page);
+  await page.reload();
+  await expect(page.getByRole("article", { name: "Early train", exact: true })).toHaveCount(1);
+  await expect(button(page, "Copy confirmation TRAIN77")).toBeVisible();
+  expect(await bookingFiles(page)).toBe(before + 1);
+  await choose(page, "Actions for Early train", "Edit");
+  await expect(field(page, "Confirmation number")).toHaveValue("TRAIN77");
+});
+
+test("an offline delete asks before removing an inline booking changed under the same ID", async ({
+  page,
+  context,
+}) => {
+  const update = await sampleWithTrain(page);
+  const other = await context.newPage();
+  await seedDemoSession(other);
+  await other.goto("/trips");
+  await expect(button(other, "New trip")).toBeEnabled();
+  const reconnect = await disconnectTab(page);
+  await expect(message(page)).toBeVisible();
+  await choose(page, "More actions for this trip", "Delete");
+  await expect.poll(() => pending(page)).toBe(1);
+  await update("Later train", other);
+  await other.close();
+  await reconnect();
+  const conflict = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changed somewhere else too/ });
+  await expect(conflict).toBeVisible();
+  await conflict.getByRole("button", { name: "Keep theirs" }).press("Enter");
+  await caughtUp(page);
+  await page.reload();
+  await lisbon(page);
+  await expect(button(page, "Actions for Later train")).toBeVisible();
+});
+
+test("a private trip deletes its unused manual files after a reload and Undo puts them back", async ({
+  page,
+}) => {
+  await page.reload();
+  await lisbon(page);
+  const before = await bookingFiles(page);
+  await choose(page, "More actions for this trip", "Delete");
+  await expect.poll(() => bookingFiles(page)).toBe(before - 3);
+  await press(page, "Undo");
+  await expect.poll(() => bookingFiles(page)).toBe(before);
+  await caughtUp(page);
+  await page.reload();
+  await lisbon(page);
+  await expect(button(page, "Actions for Casa da Aurora (fictional)")).toBeVisible();
+});
+
+test("an Undo in another tab waits for a slow delete and restores the original booking files", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  const another = await context.newPage();
+  await seedDemoSession(another);
+  await another.goto("/trips");
+  await expect(button(another, "New trip")).toBeEnabled();
+  const before = await bookingFiles(another);
+  const reconnectSender = await disconnectTab(another);
+  await expect(message(another)).toBeVisible();
+  const reconnect = await disconnectTab(page);
+  await expect(message(page)).toBeVisible();
+  const held = await holdTripRequest(another, "delete");
+  await choose(page, "More actions for this trip", "Delete");
+  await expect.poll(() => pending(page)).toBe(1);
+  await reconnectSender();
+  try {
+    await held.started();
+    await press(page, "Undo");
+    await expect(
+      page.locator("[data-sonner-toast]").filter({ hasText: /Undo for .* on this device/ }),
+    ).toBeVisible();
+    await expect.poll(() => pending(page)).toBe(1);
+  } finally {
+    await held.finish();
+  }
+  await caughtUp(another);
+  await another.reload();
+  await lisbon(another);
+  expect(await bookingFiles(another)).toBe(before);
+  await expect(button(another, "Actions for Casa da Aurora (fictional)")).toBeVisible();
+  await reconnect();
+  await caughtUp(page);
+});
+
+/** Pause only the demo trip request participating in the race, after navigation is ready. */
+async function holdTripRequest(page: Page, when: "delete" | "refuse rename" | "after update") {
+  await page.evaluate((when) => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Missing demo pod");
+    const send = pod.fetch;
+    const resume = new Promise<void>((resolve) =>
+      window.addEventListener("finish-trip-request", () => resolve(), { once: true }),
+    );
+    let updated = "";
+    let next = true;
+    const held: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { method, url } = request;
+      if (next && /\/trips\/[^/]+$/.test(url) && !url.endsWith(".acl")) {
+        if (method === "PUT") updated = url;
+        if (
+          when === "delete"
+            ? method === "DELETE"
+            : when === "refuse rename"
+              ? method === "PUT"
+              : method === "GET" && url === updated
+        ) {
+          next = false;
+          document.body.dataset.requestHeld = "yes";
+          await resume;
+          if (when === "refuse rename") return new Response(null, { status: 403 });
+        }
+      }
+      return send(request);
+    };
+    Object.assign(pod, { fetch: held });
+  }, when);
+  return {
+    started: () => expect(page.locator("body")).toHaveAttribute("data-request-held", "yes"),
+    finish: () => page.evaluate(() => void dispatchEvent(new Event("finish-trip-request"))),
+  };
+}
+
+test("a refused rename stays on this device when an archive on a different trip succeeds", async ({
+  page,
+  context,
+}) => {
+  await lisbon(page);
+  await disconnect(page);
+  const name = "Waiting for my name";
+  await rename(page, name);
+  await expect.poll(() => pending(page)).toBe(1);
+  const held = await holdTripRequest(page, "refuse rename");
+  await context.setOffline(false);
+  try {
+    await held.started();
+    await page.getByRole("link", { name: "Upcoming", exact: true }).first().click();
+    await page.getByRole("link", { name: "Past trips", exact: true }).first().click();
+    await page.getByRole("link", { name: "Ghent by train", exact: true }).click();
+    await choose(page, "More actions for this trip", "Archive");
+    await expect(page.getByText("Trip archived", { exact: true })).toBeVisible();
+  } finally {
+    await held.finish();
+  }
+  const retry = page
+    .locator("[data-sonner-toast]")
+    .filter({ hasText: /changes you made offline aren't in your pod/ })
+    .getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByText("Saving to your pod…", { exact: true })).toBeHidden();
+  expect(await pending(page)).toBe(1);
+  await retry.press("Enter");
+  await caughtUp(page);
+  await page.goto("/trips?view=archive");
+  await expect(page.getByRole("link", { name: "Ghent by train", exact: true })).toBeVisible();
+  await page.goto("/trips");
+  await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+});
+
+test("a booking deleted elsewhere cannot move, stays available to copy and does not block a rename", async ({
+  page,
+  context,
+}) => {
+  const hotel = "Casa da Aurora (fictional)";
+  await lisbon(page);
+  const other = await context.newPage();
+  await seedDemoSession(other);
+  await other.goto("/trips");
+  await lisbon(other);
+  const before = await bookingFiles(other);
+  const reconnect = await disconnectTab(page);
+  await expect(message(page)).toBeVisible();
+  await press(page, `Actions for ${hotel}`);
+  await page.getByRole("menuitem", { name: "Move to another trip" }).press("ArrowRight");
+  await page.getByRole("menuitem", { name: "Ghent by train", exact: true }).press("Enter");
+  await expect.poll(() => pending(page)).toBe(1);
+  await choose(other, `Actions for ${hotel}`, "Delete");
+  await expect.poll(() => bookingFiles(other)).toBe(before - 1);
+  await other.close();
+  await reconnect();
+  const recovery = page.getByLabel("Changes to deleted trips or bookings");
+  await expect(recovery).toHaveValue(/Casa da Aurora/);
+  await rename(page, "Still going to Lisbon");
+  await expect(page.getByText("Saving to your pod…", { exact: true })).toBeHidden();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Still going to Lisbon" }),
+  ).toBeVisible();
+  await expect(recovery).toHaveValue(/Casa da Aurora/);
+  await press(page, "Discard these changes");
+  await press(page, "Discard");
+  await caughtUp(page);
+  await page.goto("/trips?view=past");
+  await page.getByRole("link", { name: "Ghent by train", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Ghent by train" })).toBeVisible();
+  await expect(page.getByRole("article", { name: hotel, exact: true })).toHaveCount(0);
+});
+
+test("a live refresh protects an unseen edit before the first delete", async ({ page }) => {
+  const update = await sampleWithTrain(page);
+  await shareWithEditor(page);
+  const held = await holdTripRequest(page, "after update");
+  try {
+    await update("Later train");
+    await held.started();
+    await expect(button(page, "Actions for Early train")).toBeVisible();
+    await choose(page, "More actions for this trip", "Delete");
+    await expect(page.getByText(/Removing 'A long weekend/)).toBeVisible();
+  } finally {
+    await held.finish();
+  }
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Couldn't save this change because it was edited somewhere else" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: lisbonName, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/trips$/);
+  await page.reload();
+  await lisbon(page);
+  await expect(button(page, "Actions for Later train")).toBeVisible();
 });

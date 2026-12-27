@@ -271,6 +271,7 @@ function settle(statement: Statement, pairs: readonly PlainCsvPair[], files: rea
   let open: readonly Reading[] = ["words", "signs", "turned", "against"];
   const seen = new Set(pairs);
   let turned = false;
+  let reversedWords = false;
   const words = (all: Iterable<PlainCsvPair>) => new Set([...all].map(wordIn).filter(Boolean)).size;
   const signedIn = (all: Iterable<PlainCsvPair>) => [...all].some((pair) => pair.startsWith("-"));
   for (const file of files) {
@@ -292,6 +293,7 @@ function settle(statement: Statement, pairs: readonly PlainCsvPair[], files: rea
     if (!left.length) break;
     open = left;
     turned ||= by === "signs" && flip;
+    reversedWords ||= by === "words" && flip;
     for (const pair of read) seen.add(pair);
   }
   const can = (reading: Reading) => open.includes(reading);
@@ -303,12 +305,19 @@ function settle(statement: Statement, pairs: readonly PlainCsvPair[], files: rea
   const both = words(seen) > 1;
   const signed = signedIn(seen);
   const name = statement.doubt ?? statement.words;
-  // With a plus on every amount, flipping all the signs can never put both debits and
-  // credits right. Use the complete column and let the person check the two directions.
-  if (statement.bySign && !signedIn(pairs) && words(pairs) > 1 && pairs.every(wordIn))
-    return { reading: "words" as const, bySign: false, unclear: name };
-  // Amounts that never have a sign leave it to the words, unless those are in doubt themselves.
-  const unsigned = both && !signed && usual === "words" && !(words(pairs) > 1 && statement.doubt);
+  // One sign cannot distinguish two directions, even if earlier files used signs.
+  // Only an explicit reversal of the words can reverse this column.
+  if (!signedIn(pairs) && words(pairs) > 1 && tells) {
+    const reverse = reversedWords && can("against");
+    const conflict = statement.bySign || (!reverse && !can("words"));
+    return {
+      reading: reverse ? ("against" as const) : ("words" as const),
+      bySign: false,
+      unclear: conflict ? name : can("signs") ? statement.doubt : undefined,
+    };
+  }
+  // A month with only debits or only credits can still use the column seen in earlier files.
+  const unsigned = both && !signed && usual === "words";
   if (tells && can("words") && (!can("signs") || same("words", "signs") || unsigned))
     return {
       reading: !both && same("words", "signs") ? ("signs" as const) : ("words" as const),
@@ -376,7 +385,8 @@ export async function readBankFile(
         typeof column === "string" ? headers.indexOf(column) : column;
       const amount = at(options.columns.amount ?? -1);
       const saved = options.columns.marker;
-      const beside = saved ?? (tells ? found.marker : undefined);
+      const mixedMarker = tells ? found.marker : undefined;
+      const beside = saved ?? mixedMarker;
       // What was said of a file with one word doesn't hold for one that has the other as well.
       const newWord =
         unclear !== undefined && twoWay && !hasBothWords(cellsOf(rows, headers.indexOf(unclear)));
@@ -393,6 +403,20 @@ export async function readBankFile(
           signsBeside(cellsOf(all, at(beside)), cellsOf(all, amount));
         const now = signs(mapping.rows);
         const then = signs(rows);
+        // Preserve the person's date and amount mapping, but never apply a sign choice
+        // or a different, repeated label to an unsigned file with both directions.
+        if (now === "none" && mixedMarker !== undefined && at(saved ?? -1) !== at(mixedMarker)) {
+          const { flip, unmarked, ...rest } = options;
+          return {
+            kind: "columns",
+            mapping: {
+              ...mapping,
+              unclear: headers[at(mixedMarker)],
+              options: { ...rest, columns: { ...rest.columns, marker: mixedMarker } },
+            },
+            sure: true,
+          };
+        }
         // A single label in both months has never distinguished money in from money out.
         // If there are now amounts of both signs, a flip of that label cannot fix the preview.
         const bothBefore = hasBothWords(cellsOf(rows, at(beside)));

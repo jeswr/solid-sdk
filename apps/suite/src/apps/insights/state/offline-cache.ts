@@ -8,13 +8,22 @@ import { startOfHistory } from "../lib/history";
 import { measure } from "../lib/measures";
 import type { Measure, Source } from "../lib/sources";
 import { insightsCacheKey } from "./offline-cache-key";
-import type { LastRead } from "./store";
+import { isNewerRead, type LastRead } from "./store";
+import { readOff } from "./switched-off";
 
 type SavedMeasure = Pick<Measure, "id" | "weightUnit" | "goal"> & {
   hidden?: true;
   values: [string, number][];
 };
 type SavedSource = Pick<Source, "id" | "status" | "droppedPoints"> & { series: SavedMeasure[] };
+interface SavedRead {
+  key: string;
+  timeZone: string;
+  now: number;
+  startedAt?: number;
+  year?: true;
+  sources: SavedSource[];
+}
 
 function restore(source: SavedSource, start: string, end: string): Source {
   const { id, status, droppedPoints } = source;
@@ -82,26 +91,46 @@ function restore(source: SavedSource, start: string, end: string): Source {
  */
 export class InsightsCopy {
   private readonly key: string;
+  private readonly webId: string;
+  private generation = 0;
   constructor(
     session: Pick<PodSession, "webId" | "storageUrl">,
     private readonly timeZone: string,
   ) {
     this.key = insightsCacheKey(session);
+    this.webId = session.webId;
+  }
+  cancel() {
+    ++this.generation;
   }
   clear() {
+    this.cancel();
     try {
       localStorage.removeItem(this.key);
     } catch {
       // The browser may deny access to device storage altogether.
     }
   }
-  read(): LastRead | undefined {
+  private stored(): SavedRead | undefined {
     try {
       const text = localStorage.getItem(this.key);
       if (!text || text.length > MAX_CACHE_CHARS) return;
       const saved = JSON.parse(text);
-      if (saved.key !== this.key || saved.timeZone !== this.timeZone || !Number.isFinite(saved.now))
-        return;
+      if (
+        saved.key === this.key &&
+        Number.isFinite(saved.now) &&
+        (saved.startedAt === undefined || Number.isFinite(saved.startedAt))
+      )
+        return saved;
+    } catch {
+      // A damaged entry can be replaced by a fresh read.
+    }
+    return undefined;
+  }
+  read(): LastRead | undefined {
+    try {
+      const saved = this.stored();
+      if (!saved || saved.timeZone !== this.timeZone) return;
       const now = new Date(saved.now);
       const end = calendarDay(now, this.timeZone);
       const year = saved.year === true;
@@ -112,17 +141,40 @@ export class InsightsCopy {
         seen.add(s.id);
         return restore(s, start, end);
       });
-      return { now, sources, ...(year && { year: true }) };
+      const { startedAt } = saved;
+      return {
+        now,
+        sources,
+        ...(year && { year: true }),
+        ...(startedAt !== undefined && { startedAt }),
+      };
     } catch {
       return undefined;
     }
   }
-  save({ sources, now, year }: LastRead): boolean {
+  /** Serialize only the comparison and write, never a pod read. Clearing or signing out
+   * invalidates a write that is still waiting for another tab to release the lock. */
+  async update(read: LastRead) {
+    const generation = this.generation;
+    const write = () => generation === this.generation && this.save(read);
     try {
-      const kept = sources.map(({ id, status, series, droppedPoints }) => ({
+      const locks = globalThis.navigator?.locks;
+      return locks ? await locks.request(this.key, write) : write();
+    } catch {
+      return false;
+    }
+  }
+  private daily({ sources, now, startedAt, year }: LastRead): SavedRead {
+    return {
+      key: this.key,
+      timeZone: this.timeZone,
+      now: now.getTime(),
+      ...(startedAt !== undefined && { startedAt }),
+      ...(year && { year }),
+      sources: sources.map(({ id, status, series, droppedPoints }) => ({
         id,
         status: status === "error" ? "unread" : status,
-        droppedPoints,
+        ...(droppedPoints !== undefined && { droppedPoints }),
         series:
           status !== "found"
             ? []
@@ -131,24 +183,43 @@ export class InsightsCopy {
                   ? { id, hidden: true, values: [] }
                   : {
                       id,
-                      goal,
-                      weightUnit,
+                      ...(goal !== undefined && { goal }),
+                      ...(weightUnit && { weightUnit }),
                       values: dailySeries(points, this.timeZone, aggregation).map(
                         ({ day, value }) => [day, value],
                       ),
                     },
               ),
-      }));
-      const text = JSON.stringify({
-        key: this.key,
-        timeZone: this.timeZone,
-        now: now.getTime(),
-        year,
-        sources: kept,
-      });
+      })),
+    };
+  }
+  save(read: LastRead): boolean {
+    const current = this.stored();
+    const stale = current && isNewerRead(current, read.now, read.startedAt);
+    try {
+      // A hide choice can come from an older tab or while this write waits for its lock.
+      // Apply it to the winning copy without ever taking numbers from the older read.
+      const saved = stale ? current : this.daily(read);
+      const off = readOff(this.webId);
+      let changed = !stale;
+      if (off.length)
+        saved.sources = saved.sources.map((source) => {
+          if (off.includes(source.id) && source.status !== "off") {
+            changed = true;
+            return { id: source.id, status: "off", series: [] };
+          }
+          source.series = source.series.map((item) => {
+            if (item.hidden || !off.includes(item.id)) return item;
+            changed = true;
+            return { id: item.id, hidden: true, values: [] };
+          });
+          return source;
+        });
+      if (!changed) return false;
+      const text = JSON.stringify(saved);
       if (text.length > MAX_CACHE_CHARS) throw new RangeError("Saved copy is too large");
       localStorage.setItem(this.key, text);
-      return true;
+      return !stale;
     } catch {
       this.clear();
       return false;

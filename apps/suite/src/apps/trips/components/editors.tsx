@@ -55,7 +55,7 @@ import {
 import { currencies, likelyCurrency } from "../lib/cost";
 import { readWords, unticked, writeText } from "../lib/packing";
 import { useTrips } from "../state/trips-context";
-import { bookingInput } from "../state/trips-state";
+import { bookingInput, type TripsState } from "../state/trips-state";
 import { TicketField } from "./tickets";
 
 /** Takes the keyboard to a field, also when the part of the form it is in was closed. */
@@ -71,6 +71,23 @@ const refusals = (what: "trip" | "booking") => ({
   changed: `This ${what} was changed somewhere else while you had it open, so nothing was saved. Copy what you want to keep, then close this and edit the latest version.`,
   deleted: `This ${what} isn't in your pod any more, so nothing was saved. Copy what you want to keep before you close this.`,
 });
+
+/** A version number only means something to the state that issued it. The form can outlive
+ * that state across reconnects, including when there was no other work waiting to be sent. */
+function useFormCheck(state: TripsState, record?: Trip | Reservation) {
+  const [opened] = useState(() => ({
+    read: state.getSnapshot,
+    version: record ? state.version(record.id) : 0,
+    record,
+  }));
+  return (id: string) => {
+    const original = opened.read === state.getSnapshot ? undefined : opened.record;
+    return {
+      refusal: state.refusal(id, original ?? opened.version),
+      version: original ? state.version(id) : opened.version,
+    };
+  };
+}
 
 /** What a form held when its changes were refused, and why. It opens again with this in it. */
 export interface Unkept<T> {
@@ -158,7 +175,7 @@ export function TripEditor({
     (field) => draft[field] !== saved[field],
   );
   useEffect(() => warnBeforeLeaving(() => dirty), [dirty]);
-  const [opened] = useState(() => (trip ? state.version(trip.id) : 0));
+  const check = useFormCheck(state, trip);
   const discard = useDiscardQuestion(
     dirty,
     trip ? "Discard your changes?" : "Discard this trip?",
@@ -203,9 +220,9 @@ export function TripEditor({
             const refused =
               onRefused && ((message: string) => onRefused({ typed: draft, message }));
             if (trip) {
-              const refusal = state.refusal(trip.id, opened);
+              const { refusal, version } = check(trip.id);
               if (refusal) return setProblem({ message: refusals("trip")[refusal] });
-              state.edit(trip.id, patch, opened, refused);
+              state.edit(trip.id, patch, version, refused);
             } else {
               const id = `pending:${crypto.randomUUID()}`;
               state.add({ ...patch, id, reservations: [] }, refused);
@@ -693,7 +710,7 @@ export function BookingEditor({
   const [added, setAdded] = useState<string[]>([]);
   const body = useRef<HTMLDivElement>(null);
   const record = booking ?? trip;
-  const [opened] = useState(() => state.version(record.id));
+  const check = useFormCheck(state, record);
   useEffect(() => {
     if (!added.length) return;
     body.current?.scrollTo?.({ top: 0 });
@@ -733,13 +750,13 @@ export function BookingEditor({
           onDirty={setDirty}
           save={(input, typed, another) => {
             const refused = onRefused && ((message: string) => onRefused({ typed, message }));
-            const refusal = state.refusal(record.id, opened);
+            const { refusal, version } = check(record.id);
             // Adding to a trip that was renamed since writes over nothing.
             if (refusal && (booking || refusal === "deleted"))
               return refusals(booking ? "booking" : "trip")[refusal];
             // A booking typed here makes no email-markup trust claim; the owner-only manual
             // container is what makes it trusted (see isTrusted).
-            if (booking) state.editBooking(booking.id, input, opened, refused);
+            if (booking) state.editBooking(booking.id, input, version, refused);
             else state.addBooking(trip.id, input, refused);
             if (another) {
               setAdded([...added, bookingName(input)]);

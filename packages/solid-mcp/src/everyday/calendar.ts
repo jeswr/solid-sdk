@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 /** Calendars and events, on the Calendar app's own model, folders and expansion. */
 import {
   buildCalendar,
@@ -6,6 +7,8 @@ import {
   CALENDAR_CLASS,
   type CalendarDate,
   type CalendarEvent,
+  isMonthlyWeekday,
+  type MonthlyWeekday,
   parseCalendar,
   parseEvent,
   type RecurrenceRule,
@@ -118,6 +121,14 @@ const SHORT_DAY = Object.fromEntries(
   Object.entries(WEEKDAYS).map(([key, name]) => [key, name.slice(0, 3)]),
 ) as Record<Weekday, string>;
 
+const POSITION: Record<string, string> = { "-1": "last", 1: "1st", 2: "2nd", 3: "3rd", 4: "4th" };
+
+function weekdayText(day: Weekday | MonthlyWeekday): string {
+  if (!isMonthlyWeekday(day)) return SHORT_DAY[day];
+  const weekday = day.slice(-2) as Weekday;
+  return `the ${POSITION[day.slice(0, -2)]} ${SHORT_DAY[weekday]}`;
+}
+
 /** The last day a series can fall on: one that ends before that day's time ends the day before. */
 function lastDay(until: Date, start: CalendarDate, timeZone: string): string {
   const day = dayOf(until, timeZone);
@@ -129,7 +140,7 @@ export function repeatText(rule: RecurrenceRule, start: CalendarDate, timeZone: 
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[rule.frequency];
   const every = (rule.interval ?? 1) === 1 ? `every ${unit}` : `every ${rule.interval} ${unit}s`;
   const days = rule.byDay?.length
-    ? ` on ${[...new Set(rule.byDay)].map((day) => SHORT_DAY[day]).join(", ")}`
+    ? ` on ${[...new Set(rule.byDay)].map(weekdayText).join(", ")}`
     : "";
   const until =
     rule.until === undefined

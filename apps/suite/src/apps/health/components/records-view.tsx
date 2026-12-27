@@ -105,20 +105,26 @@ type Open =
   // The version that was opened, so a change made elsewhere meanwhile is refused, not overwritten.
   | { mode: "edit"; record: ClinicalRecord };
 export function RecordsView({ kind }: { kind: ClinicalKind }) {
-  return kind === "medications" ? <Medications /> : <Records kind={kind} />;
+  const state = useRecords(kind);
+  return kind === "medications" ? (
+    <Medications state={state} />
+  ) : (
+    <Records kind={kind} state={state} />
+  );
 }
-function Medications() {
-  const doses = useDoses();
-  return <Records kind="medications" doses={doses} />;
+function Medications({ state }: { state: ReturnType<typeof useRecords> }) {
+  const doses = useDoses(state);
+  return <Records kind="medications" state={state} doses={doses} />;
 }
 function Records({
   kind,
+  state,
   doses,
 }: {
   kind: ClinicalKind;
+  state: ReturnType<typeof useRecords>;
   doses?: ReturnType<typeof useDoses> | undefined;
 }) {
-  const state = useRecords(kind);
   const { invalidate, clock } = useHealth();
   // Search opens the record it found.
   const asked = useSearchParams().get("open");

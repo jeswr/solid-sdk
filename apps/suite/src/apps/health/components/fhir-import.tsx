@@ -27,9 +27,32 @@ function result({ added, kept, full }: RestoreProgress) {
     .join(" ");
 }
 
-const Preview = memo(function Preview({ file }: { file: HealthFile }) {
+function RecordList({ records }: { records: HealthFile["records"] }) {
   const [shown, setShown] = useState(25);
-  const { readings, records, unsupported, doses, workouts } = file;
+  return (
+    <>
+      <ul>
+        {records.slice(0, shown).map(({ kind, draft, id }) => (
+          <li key={`${kind}-${id}`}>
+            <strong>{draft.name}</strong> · {dateText(draft.date)}
+            {draft.endDate && ` to ${dateText(draft.endDate)}`}
+            {kind === "medications" && (
+              <div>{[draft.dose, schedule(draft)].filter(Boolean).join(", ")}</div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {shown < records.length && (
+        <Button variant="outline" size="sm" onClick={() => setShown(shown + 25)}>
+          Show more records
+        </Button>
+      )}
+    </>
+  );
+}
+
+const Preview = memo(function Preview({ file }: { file: HealthFile }) {
+  const { readings, records, conflictingMedicines, unsupported, doses, workouts } = file;
   const leftOut = [
     doses && numberOf(doses, "logged dose"),
     workouts && numberOf(workouts, "workout"),
@@ -47,7 +70,10 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
         </div>
         <div>
           <dt>Medicines</dt>
-          <dd>{records.filter((item) => item.kind === "medications").length}</dd>
+          <dd>
+            {records.filter((item) => item.kind === "medications").length +
+              conflictingMedicines.length}
+          </dd>
         </div>
         <div>
           <dt>Conditions</dt>
@@ -59,25 +85,20 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
         </div>
       </dl>
       {leftOut && <p>Left out — {leftOut}.</p>}
+      {conflictingMedicines.length > 0 && (
+        <section aria-labelledby="hlt-prescription-review">
+          <h3 id="hlt-prescription-review">Medicines left out for review</h3>
+          <p>
+            These prescriptions have the same name and start date but different instructions or end
+            dates. Check them before adding them separately in Medicines.
+          </p>
+          <RecordList records={conflictingMedicines} />
+        </section>
+      )}
       {records.length > 0 && (
         <details open={records.length <= 10}>
           <summary>Check names and dates</summary>
-          <ul>
-            {records.slice(0, shown).map(({ kind, draft, id }) => (
-              <li key={`${kind}-${id}`}>
-                <strong>{draft.name}</strong> · {dateText(draft.date)}
-                {draft.endDate && ` to ${dateText(draft.endDate)}`}
-                {kind === "medications" && (
-                  <div>{[draft.dose, schedule(draft)].filter(Boolean).join(", ")}</div>
-                )}
-              </li>
-            ))}
-          </ul>
-          {shown < records.length && (
-            <Button variant="outline" size="sm" onClick={() => setShown(shown + 25)}>
-              Show more records
-            </Button>
-          )}
+          <RecordList records={records} />
         </details>
       )}
       <p>Matching readings and records with the same name and date stay as they are.</p>
@@ -103,6 +124,9 @@ export function FhirImport() {
     [file, includeMedicines],
   );
   const count = (file?.readings.length ?? 0) + selected.length;
+  const review = file?.conflictingMedicines.length
+    ? ` ${numberOf(file.conflictingMedicines.length, "prescription")} left out for review.`
+    : "";
   const choose = async (next?: File) => {
     if (!next || busy) return;
     setProgress(initial);
@@ -186,8 +210,8 @@ export function FhirImport() {
           ? "Checking your file…"
           : phase === "preview" && file
             ? file.readings.length + file.records.length === 0
-              ? "Nothing in this file can be restored."
-              : `${numberOf(count, "item")} selected.`
+              ? review || "Nothing in this file can be restored."
+              : `${numberOf(count, "item")} selected.${review}`
             : ""}
       </p>
       {file && phase !== "done" && (
@@ -244,7 +268,7 @@ export function FhirImport() {
           )}
         </>
       )}
-      {phase === "done" && <Outcome>{result(progress)}</Outcome>}
+      {phase === "done" && <Outcome>{result(progress) + review}</Outcome>}
       {error && <p role="alert">{error}</p>}
     </section>
   );

@@ -10,14 +10,9 @@ import {
   type Money,
   parseMoney,
 } from "../lib/budget";
-import {
-  type BudgetFile,
-  budgetMove,
-  saveBudgetAssignments,
-  withAssignments,
-} from "../lib/data/budget";
+import { budgetMove, saveBudgetAssignments } from "../lib/data/budget";
 import type { Category } from "../lib/model";
-import { type Snapshot, useIncompleteFigures, useMoney } from "../state/money-context";
+import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { categoryLook } from "./category-look";
 import { amountText, FormActions, Modal, MoneySelect, typedAmount } from "./money-forms";
 
@@ -94,10 +89,6 @@ export function MoveMoney({
       );
     const assignments = money.budgets.find((file) => file.month === month)?.assignments ?? [];
     const move = budgetMove(assignments, { from: from === READY ? undefined : from, to, amount });
-    const show = (changes: BudgetFile["assignments"]) => (snapshot: Snapshot) => ({
-      ...snapshot,
-      budgets: withAssignments(snapshot.budgets, month, changes),
-    });
     const { mutate, session } = money;
     // Keep the draft in the sheet until the pod has accepted the change.
     setPending(true);
@@ -113,10 +104,7 @@ export function MoveMoney({
       action: {
         label: "Undo",
         onClick: () =>
-          void mutate(
-            () => saveBudgetAssignments(session, month, move.back, move.changes),
-            show(move.back),
-          ),
+          void mutate(() => saveBudgetAssignments(session, month, move.back, move.changes, "undo")),
       },
     });
   };

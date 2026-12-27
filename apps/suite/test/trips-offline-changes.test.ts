@@ -17,6 +17,7 @@ import {
   savedElsewhere,
   send,
   standing,
+  waitingBookings,
 } from "../src/apps/trips/lib/data/offline-changes";
 import { addItems, readWords, tickItem } from "../src/apps/trips/lib/packing";
 import { tellReplayed } from "../src/apps/trips/state/replay-notices";
@@ -154,7 +155,7 @@ it("takes changes to an item among the notes, where lists were kept at first", (
 
 describe("how a change stands against the pod", () => {
   const only = (now: Records) => differences(base, now)[0] as ReturnType<typeof differences>[0];
-  const stands = (now: Records, latest: Records) => standing(only(now), base, latest);
+  const stands = (now: Records, latest: Records) => standing(only(now), latest);
   const none: Records = { trips: [], reservations: [] };
   it("is ready where nothing else changed there, and done where the pod has it", () => {
     for (const now of [
@@ -208,7 +209,7 @@ describe("what is kept on the device", () => {
     for (const op of differences(base, withTrip({ name: "Oporto", notes: "Card" })))
       kept.settle(op);
     expect(memory.size).toBe(0);
-    kept.settle({ kind: "delete trip", id: porto.id, trip: porto });
+    kept.settle({ kind: "delete trip", id: porto.id, trip: porto, bookings: [lunch] });
     kept.readdress("a", "b");
     expect(memory.size).toBe(0);
     kept.add(base, withTrip({ name: "Oporto" }));
@@ -229,7 +230,9 @@ describe("what is kept on the device", () => {
   it("lays the changes over the trips as last read", () => {
     expect(over(undefined, base)).toBe(base);
     const now = withTrip({ name: "Oporto" });
-    expect(over({ base, now, at: 1 }, withTrip({ notes: "Else" })).trips[0]).toMatchObject({
+    expect(
+      over({ waiting: differences(base, now), at: 1 }, withTrip({ notes: "Else" })).trips[0],
+    ).toMatchObject({
       name: "Oporto",
       notes: "Else",
     });
@@ -539,21 +542,21 @@ describe("saving the changes once the pod answers", () => {
   it("recognises a new record that was saved at another address", () => {
     const made = { ...porto, id: at("server"), created: "2027-01-01T10:00:00.000Z" };
     const op = { kind: "new trip", id: at("mine"), trip: { ...made, id: at("mine") } } as const;
-    expect(savedElsewhere(op, base, { ...base, trips: [porto, made] })).toBe(at("server"));
+    expect(savedElsewhere(op, { ...base, trips: [porto, made] })).toBe(at("server"));
     const tea = { ...lunch, id: "mine", title: "Tea" };
     const put = { kind: "put", id: porto.id, item: tea, create: true } as const;
     const latest = {
       ...withTrip({ reservations: [lunch.id, "theirs"] }),
       reservations: [lunch, { ...tea, id: "theirs" }],
     };
-    expect(savedElsewhere(put, base, latest)).toBe("theirs");
+    expect(savedElsewhere(put, latest)).toBe("theirs");
     const kept = keptChanges(device, "k");
     kept.add(base, {
       ...withTrip({ reservations: [lunch.id, "mine"] }),
       reservations: [lunch, tea],
     });
     kept.readdress("mine", "theirs");
-    expect(kept.read()?.now.trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
+    expect(over(kept.read(), base).trips[0]?.reservations).toEqual([lunch.id, "theirs"]);
   });
 });
 
@@ -590,7 +593,7 @@ it("keeps offline changes if a partial read misses the trip", async () => {
   );
   const result = await replay(kept, state, never);
   expect(result.failed).toHaveLength(1);
-  expect(kept.read()?.now.trips[0]?.notes).toBe("Keep this");
+  expect(over(kept.read(), base).trips[0]?.notes).toBe("Keep this");
 });
 
 it("recognises an online creation when the confirmation never came back", async () => {
@@ -620,7 +623,7 @@ it("recognises an online creation when the confirmation never came back", async 
   state.add({ ...lisbon, name: "Coastal path" });
   await state.finished();
   const latest = await store.load();
-  expect(kept.read()?.now.trips[0]?.created).toBe(latest.trips[0]?.created);
+  expect(over(kept.read(), snapshot).trips[0]?.created).toBe(latest.trips[0]?.created);
   const reopened = createTripsState({ ...store, saveTrip: save }, latest, vi.fn());
   expect(await replay(kept, reopened, never)).toEqual(nothing);
   expect(save).toHaveBeenCalledTimes(1);
@@ -632,10 +635,13 @@ it("does not attach a booking to an unrelated trip created at the same time", ()
   const created = "2027-01-01T08:00:00.000Z";
   const item = { ...porto, created, id: at("mine") };
   expect(
-    savedElsewhere({ kind: "new trip", id: item.id, trip: item }, base, {
-      ...base,
-      trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
-    }),
+    savedElsewhere(
+      { kind: "new trip", id: item.id, trip: item },
+      {
+        ...base,
+        trips: [porto, { ...item, id: at("other"), name: "Separate holiday" }],
+      },
+    ),
   ).toBeUndefined();
 });
 
@@ -665,7 +671,9 @@ it("gives a person plain details to copy without internal names and ticket URLs"
     changeText({ kind: "booking", id: lunch.id, from: lunch, to: { ...lunch, title: "Supper" } }),
   ).toBe("Edit booking\ntitle: Supper");
   expect(changeText({ kind: "take off", id: porto.id, item: lunch })).toContain("Remove booking");
-  expect(changeText({ kind: "delete trip", id: porto.id, trip: porto })).toContain("Delete trip");
+  expect(
+    changeText({ kind: "delete trip", id: porto.id, trip: porto, bookings: [lunch] }),
+  ).toContain("Delete trip");
 });
 it("waits for consent when a copy has no usable record of the previous audience", async () => {
   const t = await away();
@@ -677,7 +685,7 @@ it("waits for consent when a copy has no usable record of the previous audience"
   });
   expect(result.wider).toHaveLength(1);
   expect(t.trip(t.id).name).toBe("Lisbon");
-  expect(t.kept.read()?.now.trips[0]?.name).toBe("Books and cafés");
+  expect(over(t.kept.read(), t.state.getSnapshot()).trips[0]?.name).toBe("Books and cafés");
 });
 
 it.each([
@@ -706,7 +714,9 @@ it.each([
   reply.resolve();
   await first;
   await t.settle();
-  expect(t.kept.read()?.now.trips.find(({ id }) => id === original)?.name).toBe("Trail with lunch");
+  expect(
+    over(t.kept.read(), t.state.getSnapshot()).trips.find(({ id }) => id === original)?.name,
+  ).toBe("Trail with lunch");
   expect(await t.back()).toEqual(nothing);
   const saved = (await t.store.load()).trips.filter(({ id }) => id !== t.id);
   expect(saved).toHaveLength(1);
@@ -799,4 +809,491 @@ it.each([
   expect(t.kept.read()).toBeUndefined();
   expect(retry).toHaveBeenCalledTimes(choice === "cancel" ? 0 : 1);
   expect(message).toHaveBeenCalledOnce();
+});
+
+it.each([
+  true,
+  false,
+])("settles a replayed rename only from its own result (refused %s)", async (refused) => {
+  const t = await away();
+  const other = await t.make("Braga", []);
+  t.offline.edit(t.id, { name: "My new name" });
+  await t.idle();
+  const save = t.store.saveTrip;
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<void>();
+  vi.spyOn(t.store, "saveTrip").mockImplementation(async (trip, options) => {
+    if (trip.id === t.id) {
+      started.resolve();
+      await response.promise;
+    }
+    if ((trip.id === t.id) === refused) throw new Error("Refused");
+    return save(trip, options);
+  });
+  const sending = t.back();
+  await started.promise;
+  t.state.edit(other, { archived: true });
+  response.resolve();
+  const result = await sending;
+  await t.settle();
+  const stored = (await t.store.load()).trips;
+  expect(stored.find((trip) => trip.id === t.id)?.name).toBe(refused ? "Lisbon" : "My new name");
+  expect(!!stored.find((trip) => trip.id === other)?.archived).toBe(refused);
+  expect(result.failed).toHaveLength(refused ? 1 : 0);
+  expect(queued(t.kept.read())).toHaveLength(refused ? 1 : 0);
+});
+
+describe("the information a waiting edit needs", () => {
+  const other = { ...porto, id: at("unrelated"), name: "Private itinerary", reservations: [] };
+  const loaded = {
+    trips: [porto, other],
+    reservations: [{ ...lunch, reservationNumber: "TABLE-SECRET" }],
+  };
+  const readers = {
+    [porto.id]: { people: ["seen"], editors: [], link: false },
+    [lunch.id]: { people: ["other reader"], editors: [], link: false },
+    [other.id]: { people: ["former editor"], editors: [], link: false },
+  };
+  const renamed = withTrip({ name: "Oporto" }, loaded);
+  const edit = { kind: "field", id: porto.id, field: "name", from: "Porto", to: "Oporto" };
+  it("persists a rename and its audience alone, including after a second edit settles", () => {
+    const kept = keptChanges(device, "k");
+    kept.add(loaded, renamed, 1, readers);
+    const verify = () => {
+      const text = memory.get("k") as string;
+      expect(text).not.toMatch(
+        /TABLE-SECRET|Bring cash|Charger|Private itinerary|other reader|former editor|lunch/,
+      );
+      expect(JSON.parse(text)).toMatchObject({
+        waiting: [edit],
+        readers: { [porto.id]: readers[porto.id] },
+      });
+      expect(over(kept.read(), loaded)).toEqual(renamed);
+    };
+    verify();
+    const changed = { ...renamed, reservations: [{ ...lunch, title: "Brunch" }] };
+    kept.add(renamed, changed, 2, readers);
+    expect(memory.get("k")).toContain("TABLE-SECRET");
+    const [booking] = differences(renamed, changed);
+    assert.isDefined(booking);
+    kept.settle(booking);
+    verify();
+  });
+  it("migrates a legacy queue on read without losing its time, pause, or pending values", () => {
+    const kept = keptChanges(device, "k");
+    memory.set(
+      "k",
+      JSON.stringify({ at: 1, base: loaded, now: renamed, paused: "access", readers }),
+    );
+    const pending = kept.read();
+    expect(pending).toMatchObject({ at: 1, paused: "access" });
+    expect(over(pending, loaded)).toEqual(renamed);
+    expect(memory.get("k")).not.toMatch(
+      /TABLE-SECRET|Bring cash|Private itinerary|other reader|former editor/,
+    );
+    expect(JSON.parse(memory.get("k") as string).waiting).toEqual([edit]);
+  });
+  it("composes edits from separate tabs and rebases later typing on the exact settled value", () => {
+    const kept = keptChanges(device, "k");
+    kept.add(loaded, renamed);
+    kept.add(loaded, withTrip({ name: "Douro" }, loaded));
+    expect(queued(kept.read())).toHaveLength(1);
+    const [original] = differences(loaded, renamed);
+    assert.isDefined(original);
+    kept.settle(original);
+    expect(over(kept.read(), renamed).trips[0]?.name).toBe("Douro");
+    expect(JSON.parse(memory.get("k") as string).waiting).toEqual([
+      { ...edit, from: "Oporto", to: "Douro" },
+    ]);
+    kept.add(withTrip({ name: "Douro" }, loaded), renamed);
+    expect(kept.read()).toBeUndefined();
+  });
+});
+
+describe("composing and settling individual edits", () => {
+  it("keeps the first value of a booking until the last edit is acknowledged", () => {
+    const kept = keptChanges(device, "k");
+    const brunch = { ...base, reservations: [{ ...lunch, title: "Brunch" }] };
+    const tea = { ...base, reservations: [{ ...lunch, title: "Tea" }] };
+    kept.add(base, brunch);
+    kept.add(brunch, tea);
+    expect(kept.read()?.waiting).toEqual(differences(base, tea));
+    const [sent] = differences(base, brunch);
+    assert.isDefined(sent);
+    kept.settle(sent);
+    expect(kept.read()?.waiting).toEqual(differences(brunch, tea));
+    kept.add(tea, brunch);
+    expect(kept.read()).toBeUndefined();
+  });
+  it("keeps a new booking and later edits together when moving before its first save", async () => {
+    const live = await tripsPod();
+    const from = await live.make("Start", []);
+    const to = await live.make("End", []);
+    const saved = live.state.getSnapshot();
+    const kept = keptChanges(device, "k");
+    const store = offlineStore(live.session.storageUrl, saved, (a, b) => kept.add(a, b));
+    const state = createTripsState(store, saved, vi.fn());
+    state.addBooking(from, stay);
+    await state.finished();
+    const [item] = state.getSnapshot().reservations;
+    assert.isDefined(item);
+    state.editBooking(item.id, { ...stay, title: "Later check-in" });
+    state.move(item.id, from, to);
+    await state.finished();
+    expect(kept.read()?.waiting).toMatchObject([
+      { kind: "put", create: true, id: to, item: { title: "Later check-in" } },
+    ]);
+    expect(await replay(kept, live.state, never)).toEqual(nothing);
+    expect(live.trip(from).reservations).toEqual([]);
+    expect(live.booking("Later check-in", to)).toBeDefined();
+  });
+  it("keeps only the later change to a newly saved booking, even if the server chose its address", () => {
+    const kept = keptChanges(device, "k");
+    const blank = { ...withTrip({ reservations: [] }), reservations: [] };
+    kept.add(blank, base);
+    const [sent] = differences(blank, base);
+    assert.isDefined(sent);
+    kept.add(base, { ...base, reservations: [{ ...lunch, title: "Tea" }] });
+    kept.settle(sent);
+    kept.readdress(lunch.id, at("accepted"));
+    const id = at("accepted");
+    expect(kept.read()?.waiting).toEqual([
+      { kind: "booking", id, from: { ...lunch, id }, to: { ...lunch, id, title: "Tea" } },
+    ]);
+  });
+  it("distinguishes removing a checked item, re-adding it and ticking it again", () => {
+    const kept = keptChanges(device, "k");
+    const removed = withTrip({ checklist: "- [ ] Passport" });
+    const unticked = withTrip({ checklist: "- [ ] Passport\n- [ ] Charger" });
+    kept.add(base, removed);
+    const [sent] = differences(base, removed);
+    assert.isDefined(sent);
+    kept.add(removed, unticked);
+    expect(kept.read()?.waiting).toEqual(differences(base, unticked));
+    kept.settle(sent);
+    expect(kept.read()?.waiting).toEqual(differences(removed, unticked));
+    kept.add(unticked, base);
+    expect(kept.read()?.waiting).toEqual(differences(removed, base));
+    kept.add(base, removed);
+    expect(kept.read()).toBeUndefined();
+    kept.add(removed, base);
+    const [adding] = differences(removed, base);
+    assert.isDefined(adding);
+    kept.add(base, unticked);
+    kept.settle(adding);
+    expect(kept.read()?.waiting).toEqual(differences(base, unticked));
+    kept.add(unticked, removed);
+    expect(kept.read()?.waiting).toEqual(differences(base, removed));
+  });
+  it("compares a delete with the original trip after unrelated tabs and earlier offline changes", () => {
+    const kept = keptChanges(device, "k");
+    const tea = { ...lunch, id: at("tea"), title: "Tea" };
+    const edited = {
+      ...withTrip({
+        name: "Later",
+        checklist: "- [x] Passport\n- [ ] Bag",
+        reservations: [tea.id],
+      }),
+      reservations: [lunch, tea],
+    };
+    kept.add(base, edited);
+    kept.add(edited, { ...edited, trips: [] });
+    const waiting = kept.read()?.waiting;
+    expect(waiting).toHaveLength(1);
+    const [deletion] = waiting ?? [];
+    assert.isDefined(deletion);
+    expect(standing(deletion, base)).toBe("ready");
+    expect(standing(deletion, edited)).toBe("both");
+    expect(memory.get("k")).not.toMatch(/Later|Bag|Tea/);
+    const fresh = { ...porto, name: "A plan", id: at("new"), reservations: [] };
+    const empty = { trips: [], reservations: [] };
+    kept.add(empty, { ...empty, trips: [fresh] });
+    kept.add({ ...empty, trips: [fresh] }, empty);
+    expect(kept.read()?.waiting).toEqual(waiting);
+  });
+  it("doesn't treat a pre-existing matching trip or booking as a successful retry", () => {
+    const fresh = {
+      ...porto,
+      id: at("another"),
+      created: "2027-01-01T12:00:00Z",
+      reservations: [],
+    };
+    const old = { ...porto, created: fresh.created };
+    const other = { ...lunch, id: at("another-lunch") };
+    const before = { ...base, trips: [old] };
+    const [added, put] = differences(before, {
+      trips: [{ ...old, reservations: [lunch.id, other.id] }, fresh],
+      reservations: [lunch, other],
+    });
+    assert.isDefined(added);
+    assert.isDefined(put);
+    expect(savedElsewhere(added, before)).toBeUndefined();
+    expect(savedElsewhere(put, before)).toBeUndefined();
+  });
+  it("keeps a legacy booking edit and excludes a version-only change", () => {
+    const seat = { ...lunch, id: at("seat"), title: "Private seat" };
+    const before = { ...base, reservations: [lunch, seat] };
+    const now = {
+      ...base,
+      reservations: [
+        { ...lunch, title: "Tea" },
+        { ...seat, etag: "2" },
+      ],
+    };
+    memory.set("k", JSON.stringify({ base: before, now, waiting: [`booking ${lunch.id}`], at: 1 }));
+    expect(keptChanges(device, "k").read()?.waiting).toEqual(differences(before, now));
+    expect(memory.get("k")).not.toContain("Private seat");
+  });
+  it("reads the only copy even if the browser refuses to rewrite a legacy queue", () => {
+    const now = withTrip({ name: "Oporto" });
+    const raw = JSON.stringify({ base, now, at: 32 });
+    const kept = keptChanges(
+      () => ({
+        getItem: () => raw,
+        setItem: () => {
+          throw new Error("blocked");
+        },
+        removeItem: vi.fn(),
+      }),
+      "k",
+    );
+    expect(over(kept.read(), base)).toEqual(now);
+    memory.set("k", JSON.stringify({ base, now: base, at: 1 }));
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+    expect(memory.size).toBe(0);
+    memory.set("k", JSON.stringify({ waiting: ["old list"], at: 1 }));
+    expect(keptChanges(device, "k").read()).toBeUndefined();
+  });
+});
+
+it("does not replay a delete without the original booking records", () => {
+  const text = JSON.stringify({
+    at: 1,
+    waiting: [{ kind: "delete trip", id: porto.id, trip: porto }],
+  });
+  memory.set("k", text);
+  expect(keptChanges(device, "k").read()).toBeUndefined();
+  expect(memory.get("k")).toBe(text);
+});
+
+describe("reading only what a pending edit depends on", () => {
+  it("migrates old additions without mistaking a similar booking for an interrupted save", () => {
+    const sameTitle = { ...lunch, id: at("other"), reservationNumber: "SECOND" };
+    const train: Reservation = {
+      id: at("train"),
+      kind: "TrainReservation",
+      title: "Private train",
+    };
+    const old = { ...base, reservations: [lunch, sameTitle, train] };
+    const more = { ...lunch, id: at("later") };
+    const now = {
+      ...withTrip({ reservations: [lunch.id, more.id] }),
+      reservations: [...old.reservations, more],
+    };
+    memory.set(
+      "k",
+      JSON.stringify({ base: old, now, at: 2, waiting: [`put ${porto.id} ${more.id}`] }),
+    );
+    const kept = keptChanges(device, "k");
+    expect(kept.read()?.waiting).toEqual(differences(old, now));
+    expect(memory.get("k")).not.toMatch(/Private train|SECOND/);
+  });
+  it("unlinks just the source of a copy without a confirmation number", () => {
+    const mail: Reservation = {
+      kind: lunch.kind,
+      title: "Lunch from Mail",
+      id: at("mail"),
+      trust: "unverified",
+      source: at("message"),
+    };
+    const other = { ...mail, title: "Another email", id: at("other") };
+    const copy = { ...mail, id: at("ours"), source: undefined };
+    const extra = { ...copy, title: "Another", id: at("extra") };
+    const before = {
+      ...withTrip({ reservations: [lunch.id, mail.id, other.id] }),
+      reservations: [mail, other, lunch],
+    };
+    const after = {
+      ...withTrip({ reservations: [copy.id, extra.id] }),
+      reservations: [...before.reservations, copy, extra],
+    };
+    expect(differences(before, after)).toMatchObject([
+      { kind: "put", item: { id: copy.id }, replaces: [mail] },
+      { kind: "put", item: { id: extra.id } },
+      { kind: "take off", item: lunch },
+      { kind: "take off", item: other },
+    ]);
+    const kept = keptChanges(device, "k");
+    const first = { ...withTrip({ reservations: [copy.id] }), reservations: [lunch, copy] };
+    const original = { ...withTrip({ reservations: [mail.id] }), reservations: [mail] };
+    kept.add(original, first);
+    kept.add(first, withTrip({ reservations: [] }, first));
+    expect(kept.read()?.waiting).toEqual([{ kind: "take off", id: porto.id, item: mail }]);
+  });
+  it("keeps tickets for the latest edit of each booking without retaining the whole trip", () => {
+    const kept = keptChanges(device, "k");
+    const ticket = (name: string) => ({ name, url: `pending-ticket:${name}` });
+    const extra = { ...lunch, id: at("extra"), tickets: [ticket("Lunch")] };
+    const edited = { ...lunch, tickets: [ticket("Receipt")] };
+    const renamed = {
+      ...withTrip({ name: "A meal", reservations: [lunch.id, extra.id] }),
+      reservations: [edited, extra],
+    };
+    kept.add(base, renamed);
+    const revised = { ...extra, tickets: [ticket("Bill")] };
+    kept.add(renamed, { ...renamed, reservations: [edited, revised] });
+    expect(waitingBookings(kept.read())).toEqual([edited, revised]);
+    kept.discard();
+    expect(waitingBookings(kept.read())).toEqual([]);
+  });
+  it("follows a renamed trip and its audience to a server-assigned address", () => {
+    const kept = keptChanges(device, "k");
+    const audience = { people: ["Pat"], editors: [], link: false };
+    kept.add(base, withTrip({ name: "Tour" }), 1, { [porto.id]: audience });
+    const id = at("server");
+    kept.readdress(porto.id, id);
+    expect(kept.read()?.waiting).toMatchObject([{ kind: "field", id, to: "Tour" }]);
+    expect(kept.read()?.readers).toEqual({ [id]: audience });
+  });
+  it("keeps concurrent additions separate and applies a new trip only once", () => {
+    const kept = keptChanges(device, "k");
+    const extra = { ...porto, id: at("new"), name: "New", reservations: [] };
+    const before = withTrip({ name: "First" });
+    kept.add(base, before);
+    const added = { ...base, trips: [porto, extra] };
+    kept.add(base, added);
+    const changed = { ...extra, name: "Renamed" };
+    kept.add(added, { ...added, trips: [porto, changed] });
+    const saved = { ...extra, name: "Newer" };
+    expect(over(kept.read(), { ...base, trips: [porto, saved] }).trips).toEqual([
+      before.trips[0],
+      saved,
+    ]);
+    const pending = kept.read();
+    assert.isDefined(pending);
+    kept.start(pending, extra);
+    expect(over(kept.read(), added).trips).toEqual([before.trips[0], changed]);
+  });
+  it("applies repeated removals once and still checks an inline original held with the bookings", () => {
+    const kept = keptChanges(device, "k");
+    const none = withTrip({ reservations: [] });
+    kept.add(base, none);
+    kept.add(base, none);
+    expect(kept.read()?.waiting).toEqual(differences(base, none));
+    kept.add(none, { ...none, trips: [] });
+    expect(over(kept.read(), base).trips).toEqual([]);
+    const [deletion] = kept.read()?.waiting ?? [];
+    assert.isDefined(deletion);
+    const changed = withTrip({ inline: [{ ...lunch, title: "Tea" }] });
+    expect(standing(deletion, changed)).toBe("both");
+  });
+  it("shows the latest saved trip while Undo checks whether a deletion was refused", () => {
+    const kept = keptChanges(device, "k");
+    const gone = { ...base, trips: [] };
+    kept.add(base, gone);
+    const [op] = kept.read()?.waiting ?? [];
+    assert(op?.kind === "delete trip");
+    kept.sending(op, base);
+    kept.add(gone, base);
+    const current = withTrip({ notes: "Newer plans" });
+    expect(over(kept.read(), current)).toEqual(current);
+    kept.add(base, gone);
+    expect(kept.read()?.waiting).toEqual(differences(base, gone));
+  });
+});
+
+it("keeps original booking values matched with their links after the pod chooses an address", () => {
+  const kept = keptChanges(device, "k");
+  kept.add(base, { ...base, trips: [] });
+  const id = at("pod-chosen");
+  kept.readdress(lunch.id, id);
+  const [op] = kept.read()?.waiting ?? [];
+  assert(op?.kind === "delete trip");
+  expect(op.trip.reservations).toEqual([id]);
+  expect(op.bookings).toEqual([{ ...lunch, id }]);
+  const now = {
+    ...withTrip({ reservations: [id] }),
+    reservations: [{ ...lunch, id, title: "Changed" }],
+  };
+  expect(standing(op, now, () => true)).toBe("both");
+});
+
+it("keeps unrelated typing when an unsent addition is taken off", () => {
+  const kept = keptChanges(device, "k");
+  const none = { ...withTrip({ reservations: [] }), reservations: [] };
+  kept.add(none, base);
+  const renamed = withTrip({ name: "Porto by train" });
+  kept.add(base, renamed);
+  kept.add(renamed, withTrip({ name: "Porto by train" }, none));
+  expect(kept.read()?.waiting).toEqual(differences(base, renamed));
+});
+
+it("describes a cleared note, a new destination and each packing change for copying", () => {
+  const edited = withTrip({
+    notes: undefined,
+    destination: "Portugal",
+    checklist: "- [x] Passport\n- [ ] Hat",
+  });
+  expect(differences(base, edited).map(changeText)).toEqual([
+    "destination: Portugal",
+    "notes: (cleared)",
+    "Packed: Passport",
+    "Remove: Charger",
+    "Pack: Hat",
+  ]);
+});
+
+it.each([
+  "rename",
+  "booking",
+])("checks the record again if a live read won the race with an offline %s", async (kind) => {
+  const t = await away();
+  const original = t.booking("Casa Azul", t.id);
+  assert.isDefined(original);
+  if (kind === "rename") {
+    t.offline.edit(t.id, { name: "Mine" });
+    await t.store.saveTrip({ ...t.trip(t.id), name: "Theirs" });
+  } else {
+    t.offline.editBooking(original.id, { ...stay, title: "My stay" });
+    await t.store.updateReservation(original, { ...stay, title: "Their stay" });
+  }
+  await t.idle();
+  const loading = t.state.refresh();
+  const replaying = t.back();
+  await loading;
+  expect.soft((await replaying).failed).toHaveLength(1);
+  expect
+    .soft(t.kept.read()?.waiting.map(changeText).join())
+    .toContain(kind === "rename" ? "Mine" : "My stay");
+  const latest = await t.store.load();
+  if (kind === "rename") expect.soft(latest.trips[0]?.name).toBe("Theirs");
+  else expect.soft(latest.reservations[0]?.title).toBe("Their stay");
+  expect.soft((await t.back()).both).toHaveLength(1);
+});
+
+it("asks to restore when an Undo would reach more readers", async () => {
+  const t = await away();
+  const undo = t.offline.removeTrip(t.id);
+  await t.idle();
+  const [op] = t.kept.read()?.waiting ?? [];
+  assert(op?.kind === "delete trip");
+  t.kept.sending(op, t.state.getSnapshot());
+  await undo();
+  await t.idle();
+  const result = await replay(t.kept, t.state, never, {
+    readers: () => ({ people: [], editors: [], link: true }),
+    retainMissing: true,
+  });
+  expect(result.wider).toMatchObject([{ kind: "delete trip", restore: true }]);
+  message.mockClear();
+  const restore = vi.spyOn(t.state, "restore");
+  tellReplayed(result, t.kept, t.state, never, vi.fn(), vi.fn());
+  const [text, options] = message.mock.lastCall ?? [];
+  expect(text).toContain("More people can now open");
+  expect(options.action.label).toBe("Restore");
+  expect(restore).not.toHaveBeenCalled();
+  options.action.onClick();
+  await t.settle();
+  expect(restore).toHaveBeenCalledOnce();
+  expect(t.kept.read()).toBeUndefined();
 });

@@ -355,6 +355,50 @@ describe("logging doses in the pod", () => {
 });
 
 describe("what became of each dose", () => {
+  const pacific = record({
+    date: "2026-01-01",
+    times: ["08:00", "20:00"],
+    timeZone: "America/Los_Angeles",
+  });
+  it("keeps an unanswered Los Angeles evening visible after the morning leaves the summary", () => {
+    const now = new Date("2026-01-03T02:00Z");
+    const logged = [dose("2026-01-01", "taken", "16:00")];
+    expect(summaryDoses([pacific], logged, now)[0]).toMatchObject({
+      scheduledAt: new Date("2026-01-02T04:00Z"),
+      state: "missed",
+      dose: null,
+    });
+    const evening = dose("2026-01-02", "skipped", "04:00");
+    expect(
+      summaryDoses([pacific], [...logged, evening], now, {
+        statement: pacific.iri,
+        time: evening.at.getTime(),
+      })[0],
+    ).toMatchObject({ state: "skipped", dose: evening });
+  });
+  it.each([
+    "16:00",
+    "16:30",
+  ])("matches a log at %s UTC just once across adjacent windows, even after a time change", (time) => {
+    const logged = [dose("2026-01-01", "taken", time), dose("2026-01-03", "skipped", "04:15")];
+    const midnight = new Date("2026-01-02T00:00Z");
+    const start = shift(midnight, -1);
+    const end = shift(midnight, 2);
+    const part = (a: Date, b: Date) => scheduledDoses(pacific, logged, a, b, end);
+    const whole = part(start, end);
+    expect(whole.map((item) => item.state)).toEqual([
+      "taken",
+      "missed",
+      "missed",
+      "skipped",
+      "missed",
+    ]);
+    expect([
+      ...part(start, midnight),
+      ...part(midnight, shift(midnight, 1)),
+      ...part(shift(midnight, 1), end),
+    ]).toEqual(whole);
+  });
   it("carries unanswered doses across midnight for less than 24 hours, across months", () => {
     const now = new Date("2026-11-01T00:10Z");
     const iron = record({ times: ["00:10", "00:11", "19:00"] });

@@ -26,6 +26,7 @@ import { distance, plural, shortDate } from "../lib/format";
 import { inList, type PlaceList } from "../lib/lists";
 import { currentPosition } from "../lib/locate";
 import type { Position } from "../lib/map";
+import { onDevice } from "../lib/offline";
 import { formatPosition } from "../lib/position";
 import { CategoryIcon, CategorySelect, placeMarker } from "./common";
 import { ListOptions, ListSelect } from "./place-lists";
@@ -126,13 +127,21 @@ function Count({
   setFilter,
   lists,
   offline,
+  listPending,
   renameList,
   deleteList,
   sortable = false,
   historyMissing,
 }: Pick<
   ViewProps,
-  "filter" | "setFilter" | "lists" | "offline" | "renameList" | "deleteList" | "historyMissing"
+  | "filter"
+  | "setFilter"
+  | "lists"
+  | "offline"
+  | "listPending"
+  | "renameList"
+  | "deleteList"
+  | "historyMissing"
 > & {
   count: number;
   sortable?: boolean;
@@ -153,7 +162,11 @@ function Count({
         <ListOptions
           name={list}
           lists={lists}
-          disabled={offline || !lists.some(({ name }) => name.toLowerCase() === list.toLowerCase())}
+          disabled={
+            offline ||
+            listPending ||
+            !lists.some(({ name }) => name.toLowerCase() === list.toLowerCase())
+          }
           rename={(to) => renameList(list, to)}
           remove={() => deleteList(list)}
         />
@@ -218,7 +231,7 @@ function Rows({
             <p>{data.address ?? "No address"}</p>
           </div>
           <p className="pl-row-visits">
-            {url.startsWith("urn:uuid:")
+            {onDevice(url)
               ? "On this device"
               : !historyMissing && (visits ? plural(visits, "visit") : "Not visited")}
             {last && <span>{shortDate(last)}</span>}
@@ -246,6 +259,7 @@ interface ViewProps {
   newPlace: (start?: { query?: string; position?: Position }) => void;
   showImport: () => void;
   offline: boolean;
+  listPending?: boolean;
   canWait?: boolean;
   historyMissing?: boolean;
 }

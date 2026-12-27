@@ -7,7 +7,7 @@ import { readSharedTrip, serializeTrip, type Trip } from "@jeswr/solid-trips";
 import { expect, type Page, test } from "@playwright/test";
 import { DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/constants";
 import { seedDemoSession } from "./demo-session";
-import { disconnectTab } from "./trips-demo";
+import { bookingFiles, disconnectTab, shareWithEditor } from "./trips-demo";
 
 const file = "https://friends.demo.pod/trips/coast.ttl";
 const invite = "/trips?" + new URLSearchParams({ trip: file });
@@ -372,4 +372,38 @@ test("removing an offline editor keeps their draft and sends only the owner's pr
   );
   expect(ticketFiles).toHaveLength(2);
   for (const url of ticketFiles) expect(await others(url)).toEqual([]);
+});
+
+test("after reload a shared trip reports the files it keeps and checks before deleting a selected one", async ({
+  page,
+}) => {
+  await page.goto("/trips");
+  const name = "A long weekend in Lisbon";
+  await page.getByRole("link", { name, exact: true }).click();
+  await expect(button(page, "Actions for Flight to Lisbon")).toBeVisible();
+  await shareWithEditor(page);
+  await page.reload();
+  await expect(page.getByText("Shared with 1 person", { exact: true })).toBeVisible();
+  await select(page, "Delete");
+  const notice = page.getByRole("region", { name: "Kept bookings" });
+  await expect(notice).toContainText("Kept 3 bookings");
+  await expect(notice).toContainText("trips/reservations");
+  const hotel = notice.getByRole("button", { name: "Delete Casa da Aurora (fictional)" });
+  await hotel.press("Enter");
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Casa da Aurora (fictional)");
+  await expect(confirm.getByRole("button", { name: "Keep booking" })).toBeFocused();
+  await confirm.getByRole("button", { name: "Keep booking" }).press("Enter");
+  await expect(notice).toContainText("Kept 3 bookings");
+  await hotel.press("Enter");
+  await confirm.getByRole("button", { name: "Delete booking" }).press("Enter");
+  await expect(notice).toContainText("Kept 2 bookings");
+  await expect(hotel).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await notice.getByRole("button", { name: "Dismiss" }).press("Enter");
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(button(page, "New trip")).toBeEnabled();
+  expect(await bookingFiles(page)).toBe(5);
 });

@@ -949,6 +949,21 @@ describe("how much a past import says about the next statement", () => {
     );
     expect(rows.map(({ row }) => row.amount)).toEqual(["5", "-10"]);
   });
+  it("keeps a deliberate reversal of both codes in a later month with only one code", async () => {
+    await save(labelled("07"), true);
+    const next = bank(await read("Date,Description,Amount (GBP),Kind\n2026-08-13,Shop,5.00,D\n"));
+    const rows = await previewPart(
+      client,
+      account,
+      "GBP",
+      must(next.statement.parts[0]),
+      next.options,
+      [],
+    );
+    expect(next.options.by).toBe("words");
+    expect(next.options.flip).toBe(true);
+    expect(rows.map(({ row }) => row.amount)).toEqual(["5"]);
+  });
   it("doesn't learn a rule from a file that didn't say which way every payment went", async () => {
     await save(labelled("07", "2026-07-15,Bank,5.00,Fee\n"));
     const found = bank(await read(labelled("08")));
@@ -1084,6 +1099,51 @@ it("ignores a saved flip when the stored account choice no longer selects a row"
   expect(next.bySign).toBe(true);
 });
 describe("when a single sign or a single word cannot distinguish both directions", () => {
+  it("checks a newly complete direction column in place of a remembered card label", async () => {
+    const header = "Date,Description,Amount,Card,Type\n";
+    await take(`${header}2026-06-15,Shop,15,Debit,Online\n`, {
+      columns: { date: 0, description: 1, amount: 2, marker: 3 },
+    });
+    const text = `${header}2026-07-15,Station,15,Debit,Debit\n2026-07-16,Pay,3,Debit,Credit\n`;
+    const { mapping } = columns(await read(text));
+    const rows = await previewImport(client, account, "GBP", text, "csv", mapping.options);
+    expect(rows.map(({ row }) => row.amount)).toEqual(["-15", "3"]);
+    expect(mapping.unclear).toBe("Type");
+  });
+  it.each([
+    ["Amount", "Debit", "Credit"],
+    ["Amount (GBP)", "Debit", "Credit"],
+    ["Amount (GBP)", "D", "C"],
+  ])("checks a change from signed amounts to unsigned %s with %s and %s", async (column, debit, credit) => {
+    const header = `Date,Description,${column},Type\n`;
+    const preview = async (text: string) => {
+      const file = await read(text);
+      const original = file.kind === "bank" ? must(file.statement.parts[0]).text : text;
+      const options = file.kind === "bank" ? file.options : file.mapping.options;
+      const rows = await previewImport(client, account, "GBP", original, "csv", options);
+      return {
+        amounts: rows.map(({ row }) => row.amount),
+        unclear: file.kind === "bank" ? file.unclear : file.mapping.unclear,
+        accept: () => add(original, options, rows),
+      };
+    };
+    const first = await preview(
+      `${header}2026-06-15,Shop,-15,${debit}\n2026-06-16,Return,+3,${debit}\n`,
+    );
+    expect(first.amounts).toEqual(["-15", "3"]);
+    await first.accept();
+    const next = await preview(
+      `${header}2026-07-15,Market,15,${debit}\n2026-07-16,Pay,3,${credit}\n`,
+    );
+    expect(next).toMatchObject({ amounts: ["-15", "3"], unclear: "Type" });
+    await next.accept();
+    expect(await stored()).toEqual([
+      ["Market", "-15"],
+      ["Pay", "3"],
+      ["Return", "3"],
+      ["Shop", "-15"],
+    ]);
+  });
   it("checks a card payment if the only earlier evidence was a repeated Debit label", async () => {
     const header = "Date,Description,Amount,Type\n";
     const previous = `${header}2026-09-14,Shop,15,Debit\n`;
