@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -304,11 +305,258 @@ test("Home, search and Ask open the next meeting of a series that began months a
   await open(source.getByRole("link", { name: /Board games night/ }));
 });
 
+const pod = "https://garden.example/";
+const url = `${pod}events/walk/index.ttl`;
+const headers = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-expose-headers": "*",
+};
+
+/** A host can change the schedule between visits or while a guest is answering.
+ * Both tabs see the same invitation and the times on its pod's receipts. */
+async function visit(
+  page: Page,
+  read: () => { body: string; etag: string; fail?: boolean },
+  received?: (number: number) => Promise<Date>,
+) {
+  const replies: RsvpData[] = [];
+  await page.context().route(`${pod}**`, async (route) => {
+    const request = route.request();
+    const { body, etag, fail } = read();
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (request.method() === "POST") {
+      if (fail) return route.fulfill({ status: 503, headers });
+      const location = new URL(request.headers().slug as string, request.url()).href;
+      const data = await parseRdf(request.postData() as string, "text/turtle", {
+        baseIRI: location,
+      });
+      const reply = entities.Rsvp.parse(location, data);
+      if (!reply) throw new Error("No reply in POST");
+      replies.push(reply);
+      const arrival = await received?.(replies.length);
+      return route.fulfill({
+        status: 201,
+        headers: {
+          ...headers,
+          location,
+          ...(arrival && { "last-modified": arrival.toUTCString() }),
+        },
+      });
+    }
+    if (request.url() !== url) return route.fulfill({ status: 404, headers });
+    return route.fulfill({
+      headers: { ...headers, "content-type": "text/turtle", etag },
+      body,
+    });
+  });
+  await page.goto(`/events/view?event=${encodeURIComponent(url)}`);
+  return replies;
+}
+
+async function walk(
+  page: Page,
+  start: string,
+  rule: string,
+  zone = "Europe/London",
+  received?: (number: number) => Promise<Date>,
+) {
+  let version = 0;
+  let body = "";
+  const revise = async (at: string, repeats: string) => {
+    const startDate = new Date(at);
+    body = await entities.Event.serialize(url, {
+      name: "Garden walk",
+      organizer: `${pod}profile/card#me`,
+      startDate,
+      endDate: new Date(+startDate + 3_600_000),
+      timeZone: zone,
+      repeats,
+      eventStatus: EVENT_STATUS.scheduled,
+      visibility: "link",
+      publication: "published",
+      guestListVisible: false,
+      created: new Date("2026-12-20"),
+      modified: new Date(Date.UTC(2026, 11, 20, 0, ++version)),
+    });
+  };
+  await revise(start, rule);
+  const replies = await visit(page, () => ({ body, etag: `"${version}"` }), received);
+  await expect(page.getByRole("heading", { name: "Garden walk" })).toBeVisible({ timeout: 60_000 });
+  return { revise, replies };
+}
+
+test("a guest reviews a changed schedule after this device forgets the earlier offer", async ({
+  page,
+}) => {
+  await seedDemoSession(page, { story: true });
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00Z"));
+  const host = await walk(page, "2027-01-08T09:00Z", "FREQ=WEEKLY;COUNT=4");
+  const open = page.getByRole("link", { name: "Open in Calendar" });
+  const add = async () => {
+    await day(page, 0).press("ArrowRight");
+    await expect(day(page, 1)).toBeChecked();
+    await button(page, "Add to calendar").press("Enter");
+    await button(page, "Add event").press("Enter");
+  };
+  await add();
+  await expect(page.getByText(/^Added to /).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Sign-out clears the per-account comparisons, but leaves the event on the pod.
+  const forgotten = await page.evaluate(() => {
+    const keys = Object.keys(localStorage).filter((key) =>
+      key.startsWith("suite:calendar:offered:v1:"),
+    );
+    for (const key of keys) localStorage.removeItem(key);
+    return keys.length;
+  });
+  expect(forgotten).toBeGreaterThan(0);
+  await host.revise("2027-01-08T11:00Z", "FREQ=WEEKLY;COUNT=8");
+  await page.reload();
+  await add();
+  await expect(page.getByText(/has a different schedule/)).toBeVisible();
+  await expect(page.getByText(/^Already in /)).toHaveCount(0);
+  const review = page.locator(".cal-add-review");
+  await expect(review).toContainText(/09:00/);
+  await expect(review).toContainText("4 occurrences");
+  await expect(review).toContainText(/11:00/);
+  await expect(review).toContainText("8 occurrences");
+  await expect(open).toHaveAttribute("href", /at=2027-01-15T09%3A00/);
+  expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await accessible(page);
+  await button(page, "Update schedule").press("Enter");
+  await expect(page.getByText(/^Updated in /).first()).toBeVisible();
+  await expect(open).toHaveAttribute("href", /at=2027-01-15T11%3A00/);
+  await open.press("Enter");
+  await expect(page.locator(".cal-details")).toContainText("15 January 2027");
+  await expect(page.locator(".cal-details")).toContainText("11:00");
+  await page.goto("/calendar/week?d=2027-02-26");
+  await expect(page.getByRole("button", { name: /^Garden walk,/ })).toHaveCount(1);
+});
+
+test("a gap later in the series prevents a misleading Calendar file from the first day", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00Z"));
+  await walk(page, "2027-03-13T07:30Z", "FREQ=DAILY;COUNT=3", "America/New_York");
+  await expect(day(page, 0)).toBeChecked();
+  await expect(page.getByText(/A clock change would give Calendar different dates/)).toBeVisible();
+  await expect(button(page, "Add to calendar")).toHaveCount(0);
+  await day(page, 0).press("ArrowRight");
+  await expect(day(page, 1)).toHaveValue("2027-03-14");
+  await expect(day(page, 1)).toBeChecked();
+  await expect(button(page, "Add to calendar")).toHaveCount(0);
+  await accessible(page);
+});
+
+test("a removed 101st date leaves the guest's note unsent and available if restored", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-12-24T12:00Z"));
+  const start = "2027-01-11T09:00Z";
+  const rule = "FREQ=DAILY;COUNT=101";
+  const host = await walk(page, start, rule);
+  const pick = async () => {
+    for (let i = 0; i < 12; ++i) await button(page, "More dates").click();
+    await day(page, 100).press("Space");
+    await expect(day(page, 100)).toBeChecked();
+    await expect(day(page, 100)).toHaveValue("2027-04-21");
+  };
+  await pick();
+  await page.getByLabel(/^Only Wednesday 21 April/).check();
+  await page.getByLabel("Your name", { exact: true }).fill("Lou Lake");
+  const note = page.getByLabel("Note for the host (optional)");
+  await note.fill("Bringing a spare pair of boots");
+  await host.revise(start, "FREQ=DAILY;COUNT=100");
+  await button(page, "Send reply").click();
+  await expect(page.getByText(/Your reply wasn't sent/).first()).toBeVisible();
+  expect(host.replies).toHaveLength(0);
+  await host.revise(start, rule);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  await pick();
+  await expect(note).toHaveValue("Bringing a spare pair of boots");
+  await button(page, "Send reply").press("Enter");
+  await expect(page.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+  expect(host.replies).toMatchObject([
+    { onDate: new Date("2027-04-21"), comment: "Bringing a spare pair of boots" },
+  ]);
+});
+
+test("anonymous drafts opened before the first reply update one guest", async ({
+  page,
+  context,
+}) => {
+  const host = await walk(page, "2030-01-08T09:00Z", "FREQ=WEEKLY;COUNT=4");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  for (const tab of [page, other])
+    await tab.getByLabel("Your name", { exact: true }).fill("Lou Lake");
+  const note = other.getByLabel("Note for the host (optional)");
+  await note.fill("See you next week");
+  await button(page, "Send reply").press("Enter");
+  await expect(other.getByRole("heading", { name: "You replied: Going" })).toBeVisible();
+  await expect(note).toHaveValue("See you next week");
+  await button(other, "Can't go").press("Enter");
+  await button(other, "Update reply").press("Enter");
+  await expect(page.getByRole("heading", { name: "You replied: Can't go" })).toBeVisible();
+  expect(host.replies[0]?.guestKey).toBeTruthy();
+  expect(host.replies).toMatchObject([
+    { response: RSVP_RESPONSE.yes },
+    {
+      response: RSVP_RESPONSE.no,
+      guestKey: host.replies[0]?.guestKey,
+      comment: "See you next week",
+    },
+  ]);
+});
+
+test("two tabs show the answer the host received last for each date", async ({ page, context }) => {
+  const received = Date.now();
+  const waiting = Promise.withResolvers<void>();
+  const host = await walk(
+    page,
+    "2030-01-08T09:00Z",
+    "FREQ=WEEKLY;COUNT=4",
+    "Europe/London",
+    async (number) => {
+      if (number === 2) await waiting.promise;
+      return new Date(received - (number === 2 ? 0 : 4 - number) * 1000);
+    },
+  );
+  const answer = (tab: Page, text: string) =>
+    tab.getByRole("heading", { name: `You replied: ${text}` });
+  await page.getByLabel("Your name", { exact: true }).fill("Lou Lake");
+  await button(page, "Maybe").click();
+  await button(page, "Send reply").click();
+  await expect(answer(page, "Maybe")).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(answer(other, "Maybe")).toBeVisible();
+  await page.getByLabel(/^Only Tuesday 8 January/).check();
+  await button(page, "Going").click();
+  await button(page, "Update reply").click();
+  try {
+    await expect.poll(() => host.replies.length).toBe(2);
+    await button(other, "Can't go").click();
+    await button(other, "Update reply").click();
+    await expect(answer(other, "Can't go")).toBeVisible();
+  } finally {
+    waiting.resolve();
+  }
+  for (const tab of [page, other]) {
+    await expect(answer(tab, "Going")).toBeVisible();
+    await day(tab, 0).press("ArrowRight");
+    await expect(answer(tab, "Can't go")).toBeVisible();
+  }
+  expect(new Set(host.replies.map((reply) => reply.guestKey)).size).toBe(1);
+  expect(host.replies[1]?.onDate).toEqual(new Date("2030-01-08"));
+  expect(host.replies[2]?.onDate).toBeUndefined();
+});
+
 test("a guest downloads the series, replies to every date and changes just one", async ({
   page,
 }) => {
-  const pod = "https://garden.example/";
-  const url = `${pod}events/walk/index.ttl`;
   const invitation = (minute: string, timeZone = "Europe/London") =>
     entities.Event.serialize(url, {
       name: timeZone === "Europe/London" ? "Thursday walk" : "Tokyo walk",
@@ -327,33 +575,8 @@ test("a guest downloads the series, replies to every date and changes just one",
     });
   let body = await invitation("00");
   let etag = '"one"';
-  const replies: RsvpData[] = [];
   let fail = false;
-  const headers = {
-    "access-control-allow-origin": "*",
-    "access-control-allow-headers": "*",
-    "access-control-expose-headers": "*",
-  };
-  await page.route(`${pod}**`, async (route) => {
-    const request = route.request();
-    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (request.method() === "POST") {
-      if (fail) return route.fulfill({ status: 503, headers });
-      const location = new URL(request.headers().slug as string, request.url()).href;
-      const data = await parseRdf(request.postData() as string, "text/turtle", {
-        baseIRI: location,
-      });
-      const reply = entities.Rsvp.parse(location, data);
-      if (reply) replies.push(reply);
-      return route.fulfill({ status: 201, headers: { ...headers, location } });
-    }
-    if (request.url() !== url) return route.fulfill({ status: 404, headers });
-    return route.fulfill({
-      headers: { ...headers, "content-type": "text/turtle", etag },
-      body,
-    });
-  });
-  await page.goto(`/events/view?event=${encodeURIComponent(url)}`);
+  const replies = await visit(page, () => ({ body, etag, fail }));
   await expect(page.getByRole("heading", { name: "Thursday walk" })).toBeVisible({
     timeout: 60_000,
   });

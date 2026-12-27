@@ -146,7 +146,20 @@ export function createShoppingState(
   /** Whether what was last written here outlives this page. */
   let kept = true;
   const queue = () => operations(readDevice(queueKey));
-  const recent = () => operations((readDevice(copyKey) as { undo?: unknown } | undefined)?.undo);
+  const storedCopy = () =>
+    readDevice(copyKey) as
+      | { undo?: unknown; adding?: Record<string, "sending" | "undo"> }
+      | undefined;
+  const recent = () => operations(storedCopy()?.undo);
+  /** A refresh in another tab must preserve the IDs of writes still underway. */
+  const saveCopy = (value: object, finished?: Set<string>) => {
+    const adding = { ...storedCopy()?.adding };
+    if (finished) for (const id of finished) delete adding[id];
+    if (Object.keys(adding).length) return writeDevice(copyKey, { ...value, adding });
+    if (Object.keys(value).length) return writeDevice(copyKey, value);
+    removeDevice(copyKey);
+    return true;
+  };
   /** Changes that no longer fit are left out of the picture; the pod decides about them. */
   const shown = (changes: Queued[]) => {
     const list = copy ?? EMPTY_SHOPPING_LIST;
@@ -182,7 +195,7 @@ export function createShoppingState(
     if (snapshot.temporary !== temporary) onBusy(snapshot.temporary);
     for (const listener of listeners) listener();
   };
-  const takeCopy = (list: ShoppingListData, undo = recent()) => {
+  const takeCopy = (list: ShoppingListData, undo = recent(), finished?: Set<string>) => {
     copy = list;
     failed = false;
     if (keepCopy && alive) {
@@ -192,7 +205,7 @@ export function createShoppingState(
           ? got.has(change.key)
           : change.op === "setAmount" && applies(list, change),
       );
-      kept = writeDevice(copyKey, valid.length ? { ...list, undo: valid } : list);
+      kept = saveCopy(valid.length ? { ...list, undo: valid } : list, finished);
     }
   };
   const putQueue = (changes: Queued[]) => {
@@ -203,7 +216,18 @@ export function createShoppingState(
     clearTimeout(timer);
     timer = setTimeout(() => void send(), delay);
   };
-  const undoRequested = new Set<string>();
+  // Only a sender can tell which fields its write changed. Leave it the Undo
+  // request even if the tab that pressed Undo has already closed.
+  function trackAdds(changes: Queued[]) {
+    if (!keepCopy || !alive) return;
+    const ids = new Set(changes.filter((item) => item.recipe).map((item) => item.id));
+    if (!ids.size) return;
+    const stored = storedCopy();
+    const adding = { ...stored?.adding };
+    for (const id of ids) adding[id] = "sending";
+    writeDevice(copyKey, { ...stored, adding });
+    return ids;
+  }
   async function send(): Promise<void> {
     clearTimeout(timer);
     if (sending) {
@@ -213,10 +237,12 @@ export function createShoppingState(
     if (!queue().length) return;
     sending = true;
     saves++;
+    let active: Set<string> | undefined;
     try {
       await inTurn(queueKey, async () => {
         // Read here, since another tab may just have sent them.
         for (let changes = queue(); changes.length; changes = queue()) {
+          active = trackAdds(changes);
           let prior = copy ?? EMPTY_SHOPPING_LIST;
           let applied = changes;
           const saved = await store.changeShoppingList(
@@ -234,14 +260,19 @@ export function createShoppingState(
           const remaining = pending.filter(({ id }) => !sent.has(id));
           // Absence from the queue can also mean another tab sent it. Only an
           // explicit Undo reverses a write, ahead of any newer work.
-          const cancelled = undo.filter(({ id }) => sent.has(id) && undoRequested.has(id));
-          takeCopy(saved, undo);
+          const adding = storedCopy()?.adding;
+          const cancelled = undo.filter(({ id }) => sent.has(id) && adding?.[id] === "undo");
+          takeCopy(saved, undo, active);
           putQueue([...cancelled, ...remaining]);
         }
       });
       problem = undefined;
       wait = FIRST_RETRY_MS;
     } catch (error) {
+      if (active && keepCopy && alive) {
+        const { adding: _, ...before } = storedCopy() ?? {};
+        saveCopy(before, active);
+      }
       problem =
         error instanceof ShoppingListFullError
           ? "full"
@@ -249,7 +280,6 @@ export function createShoppingState(
             ? "access"
             : "unreachable";
     }
-    undoRequested.clear();
     sending = false;
     if (sendAgain && alive) schedule(0);
     else if (problem && alive) {
@@ -314,27 +344,29 @@ export function createShoppingState(
     schedule(PAUSE_MS);
     return true;
   }
+  function reverse(id: string) {
+    const later = new Set(queue().map(settles));
+    // The storage event for the saved list may not have reached this tab yet.
+    // Check the amount on the actual pod version when sending.
+    const undo = recent().filter((item) => item.id === id && !later.has(settles(item)));
+    return !undo.length || change(undo);
+  }
   /** Cancel by batch ID until sent. Once sent, reverse only confirmed changes. */
   function addRecipe(changes: readonly ShoppingListOperation[]) {
     const id = crypto.randomUUID();
     if (!change(changes, id)) return;
-    const reverse = () => {
-      const later = new Set(queue().map(settles));
-      // The storage event for the saved list may not have reached this tab yet.
-      // Check the amount on the actual pod version when sending.
-      const undo = recent().filter((item) => item.id === id && !later.has(settles(item)));
-      return !undo.length || change(undo);
-    };
     return () => {
       const pending = queue();
-      if (!pending.some((item) => item.id === id)) return reverse();
+      if (!pending.some((item) => item.id === id)) return reverse(id);
+      const stored = storedCopy();
+      if (stored?.adding?.[id] === "sending")
+        writeDevice(copyKey, { ...stored, adding: { ...stored.adding, [id]: "undo" } });
       putQueue(pending.filter((item) => item.id !== id));
       emit();
-      if (sending) undoRequested.add(id);
       // Another tab may already be committing this batch. Once its turn ends,
       // reverse only what it confirmed, if anything.
       void inTurn(queueKey, async () => {
-        reverse();
+        reverse(id);
       });
       return true;
     };
@@ -354,7 +386,6 @@ export function createShoppingState(
     }),
     onDiscardUnsaved((owner) => {
       if (owner !== webId) return;
-      undoRequested.clear();
       putQueue([]);
       emit();
     }),

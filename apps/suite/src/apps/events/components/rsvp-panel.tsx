@@ -19,7 +19,7 @@ import {
 } from "@jeswr/solid-events";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Check, CircleHelp, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import { moment } from "../lib/format";
@@ -106,30 +106,37 @@ export function RsvpPanel({
     if (sending || temporary) return warnBeforeLeaving();
     if (drafts.size) return warnBeforeLeaving(undefined, { within: "/events" });
   }, [sending, temporary, drafts.size]);
-  useEffect(() => {
+  // The first confirmed reply identifies this guest for every date in every tab.
+  // Keep the fields from this tab, even when another tab supplied the key.
+  const syncAnswers = useCallback(() => {
     const kept = readAnswers(session?.webId, event.url);
     setAnswers(kept);
+    const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey)?.guestKey;
+    if (key && key !== guestKey.current) {
+      guestKey.current = key;
+      if (latest.current.size) setTemporary(!keepReplyDrafts(draftKey, key, latest.current));
+    }
+    return guestKey.current;
+  }, [draftKey, event.url, session?.webId]);
+  useEffect(() => {
     const old = readReplyDrafts(draftKey);
     latest.current = old?.drafts ?? new Map();
     setDrafts(latest.current);
     setTemporary(false);
     setSending(false);
-    // One guest has one key, whichever dates they answered.
-    const key = [kept.all, ...kept.dates.values()].find((one) => one?.guestKey);
-    guestKey.current = key?.guestKey ?? old?.guestKey ?? crypto.randomUUID();
-    // Another tab may have received a later answer. Refresh only the receipts,
-    // so that any unsent fields and the guest key they use stay together.
+    guestKey.current = old?.guestKey ?? "";
+    syncAnswers();
+    guestKey.current ||= crypto.randomUUID();
     const address = receiptKey(session?.webId, event.url);
     const changed = ({ key }: StorageEvent) => {
-      if (!key || key === address || key.startsWith(`${address}#`))
-        setAnswers(readAnswers(session?.webId, event.url));
+      if (!key || key === address || key.startsWith(`${address}#`)) syncAnswers();
     };
     window.addEventListener("storage", changed);
     return () => {
       window.removeEventListener("storage", changed);
       ++revision.current;
     };
-  }, [draftKey, event.url, session?.webId]);
+  }, [draftKey, event.url, session?.webId, syncAnswers]);
 
   // Keep the last confirmed answer separate from each date's unfinished edits.
   const receipt = answerOn(answers, day);
@@ -251,6 +258,8 @@ export function RsvpPanel({
             const send = async () => {
               const now = (await again?.()) ?? event;
               if (needsAnotherLook(event, now, about)) return undefined;
+              // A confirmation can arrive during the check, ahead of its storage event.
+              if (generation === revision.current) reply.guestKey = syncAnswers();
               return appendRsvp(fetch, now, reply);
             };
             void send().then(
@@ -270,7 +279,7 @@ export function RsvpPanel({
                 }
                 const confirmed = receiptOf(reply, result);
                 const remembered = keepAnswer(session?.webId, confirmed, event);
-                if (remembered) setAnswers(readAnswers(session?.webId, event.url));
+                if (remembered) syncAnswers();
                 else
                   setAnswers((previous) =>
                     about

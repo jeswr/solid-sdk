@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import AxeBuilder from "@axe-core/playwright";
 import { serializeRecipe } from "@jeswr/solid-recipe";
 import { expect, type Page, test } from "@playwright/test";
@@ -524,6 +525,55 @@ test("a single recipe and this week's list share matching amounts and keep house
   await page.getByRole("button", { name: "Open this week's list" }).click();
   await expect(item(page, "Hand soap")).toBeVisible();
   await expect(item(page, "200 g rhubarb")).toBeChecked();
+});
+
+test("Undo without an offline list keeps the other recipe's matching tick", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const preview = page.locator(".recipes-app").getByRole("button", { name: "Shopping list" });
+  const add = page.getByRole("button", { name: "Add to shopping list" });
+  const waiting = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).some((key) => key.startsWith("recipes:list-changes:")),
+    );
+  await addRecipe(page, "Parsnip stew", "2 parsnips");
+  await preview.click();
+  await item(page, "2 parsnips").click();
+  await add.click();
+  await expect(page.getByRole("button", { name: "Open this week's list" })).toBeVisible();
+  await expect.poll(waiting).toBe(false);
+  await open(page, "/recipes?view=shopping");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+
+  await view(page, "Recipes");
+  await addRecipe(page, "Parsnip soup", "2 parsnips\n1 onion");
+  await saved(page);
+  // Reopen the recipe without a cached shopping list, then lose the connection.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("recipes:copy:") && key.includes(":list:")) localStorage.removeItem(key);
+  });
+  await page.reload();
+  await expect(preview).toBeVisible();
+  await context.setOffline(true);
+  await preview.click();
+  await expect(page.getByText(/Couldn't read your shopping list/)).toBeVisible();
+  await item(page, "2 parsnips").press("Space");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  await add.press("Enter");
+  await expect(page.getByText("Added Parsnip soup to your shopping list")).toBeVisible();
+  expect(await waiting()).toBe(true);
+  await page.getByRole("button", { name: "Undo", exact: true }).first().press("Enter");
+  await expect(add).toBeVisible();
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  expect(await waiting()).toBe(false);
+  await checkPage(page);
+  await context.setOffline(false);
+  await open(page, "/recipes?view=shopping");
+  await expect(item(page, "2 parsnips")).toBeChecked();
+  await expect(item(page, "4 parsnips")).toHaveCount(0);
 });
 
 test("prints the shopping list with what is still to get", async ({ page }) => {

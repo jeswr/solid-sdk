@@ -931,6 +931,21 @@ describe("when something fails", () => {
     ).rejects.toMatchObject({ code: "precondition-failed", url });
     expect(write.mock.calls.filter(([at]) => at === list)).toEqual([]);
   });
+  it.each([true, false])("reports a schedule change during the list PUT (created %s)", async (created) => {
+    const { pod, event } = await broken();
+    const shown = await pod.repository.showGuestList(event);
+    const other = tab(pod);
+    const write = pod.storage.write.bind(pod.storage);
+    pod.storage.write = async (at, body, options) => {
+      if (at !== list) return write(at, body, options);
+      await other.update(shown, { ...shown, repeats: "FREQ=DAILY;COUNT=5", timeZone: "UTC" });
+      return { ...(await write(at, body, options)), created };
+    };
+    await expect(
+      pod.repository.updateGuestList(shown, () => [{ name: "Cleo", response: yes }]),
+    ).rejects.toMatchObject({ code: "precondition-failed", url });
+    expect(await missing(pod)).toBe(false);
+  });
   it.each([
     { publication: "draft" },
     { guestListVisible: false },

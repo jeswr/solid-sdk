@@ -532,6 +532,28 @@ const button = (name: string) =>
 const panel = () => document.querySelector<HTMLElement>(".cal-add") as HTMLElement;
 afterEach(() => vi.restoreAllMocks());
 
+it("compares the New York clock and names each skipped day when viewed in London", async () => {
+  const saved = {
+    ...choir,
+    start: new Date("2027-01-08T14:00Z"),
+    timeZone: "America/New_York",
+    exceptDate: [new Date("2027-01-15T14:00Z")],
+  };
+  await addEntries(session, calendars, personal, [saved]);
+  localStorage.clear();
+  const next = { ...saved, exceptDate: [new Date("2027-01-22T14:00Z")] };
+  await mount(h(AddToCalendar, { session, entries: [next] }));
+  await click(button("Add to calendar"));
+  await vi.waitFor(() => expect(button("Add event")).toBeTruthy());
+  await click(button("Add event"));
+  await vi.waitFor(() => expect(panel().textContent).toContain("different schedule"));
+  const [before, after] = [...panel().querySelectorAll(".cal-add-review p")].map((p) => p.textContent);
+  expect.soft(before).toMatch(/0?9:00.*America\/New_York/);
+  expect.soft(after).toMatch(/0?9:00.*America\/New_York/);
+  expect.soft(before).toMatch(/15 Jan|Jan 15/);
+  expect.soft(after).toMatch(/22 Jan|Jan 22/);
+});
+
 it.each([
   false,
   true,

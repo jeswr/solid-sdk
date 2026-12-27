@@ -362,6 +362,14 @@ async function replyMembers(fetch: typeof globalThis.fetch, container: string) {
 const replyFile = (url: string) =>
   !url.endsWith("/") && !url.endsWith(".acl") && !url.endsWith(".acr");
 
+/** The guest's POST and the host's GET use the same clock. Without a valid
+ * server timestamp, laterReply uses the click time in the reply. */
+function replyReceipt(url: string, headers: Headers) {
+  const modified = headers.get("last-modified");
+  const receivedAt = modified ? new Date(modified) : undefined;
+  return receivedAt && Number.isFinite(+receivedAt) ? { url, receivedAt } : { url };
+}
+
 /** Keep per-file failures separate from container access denial.
  * Solid listings have no ordering/offset contract: list once, then page that snapshot.
  * fetch-rdf's exported streaming reader supplies the byte cap (storage boundedText is internal). */
@@ -440,13 +448,10 @@ export async function readReplies(
       const reply = parsed[0] as RsvpData;
       validateRsvp(reply);
       if (reply.event !== entities.Event.subject(document)) throw new TypeError("Unrelated reply");
-      const modified = result.headers.get("last-modified");
-      const receivedAt = modified ? new Date(modified) : undefined;
       const creator = options.authenticatedCreator?.(url, result.response);
       replies[index] = {
         ...reply,
-        url,
-        ...(receivedAt && Number.isFinite(+receivedAt) ? { receivedAt } : {}),
+        ...replyReceipt(url, result.headers),
         ...(creator === reply.agent && creator ? { verifiedAgent: creator } : {}),
       };
     } catch {
@@ -507,13 +512,7 @@ export async function appendRsvp(
   });
   if (new URL(saved).hash || new URL(saved).search || saved.endsWith("/"))
     throw new Error("The pod returned an invalid reply location");
-  const modified = response.headers.get("last-modified");
-  const receivedAt = modified ? new Date(modified) : undefined;
-  return {
-    ...safeReply,
-    url: saved,
-    ...(receivedAt && Number.isFinite(+receivedAt) ? { receivedAt } : {}),
-  };
+  return { ...safeReply, ...replyReceipt(saved, response.headers) };
 }
 
 const webIdOf = (guest: InviteeData & { webId: string }) => guest.webId;
