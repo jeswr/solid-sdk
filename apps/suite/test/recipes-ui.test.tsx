@@ -220,8 +220,11 @@ it.each([
       await act(() => shopping.retry());
       expect(saved.got).toHaveLength(2);
     }
-    const action = shown.mock.lastCall?.[1]?.action as { onClick(): void };
-    await act(() => action.onClick());
+    const action = shown.mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing shopping list action");
+    const undo = await mount(h("button", { onClick: action.onClick }, action.label));
+    await click(button(undo.host, "Undo"));
     await act(() => shopping.retry());
     expect(saved).toEqual(before);
     expect(shopping.getSnapshot().waiting).toBe(0);
