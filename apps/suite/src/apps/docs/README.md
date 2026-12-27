@@ -46,7 +46,8 @@ together after the text on screen and in browser prints. Word export uses one
 native footnote per note and a cross-reference for each further sign. On
 reimport the signs share a number and editing the note updates them all.
 Markdown files import paired references and definitions as editable
-notes. The import summary counts pictures kept as links in notes. The link
+notes. Links and pictures in a note can use link definitions elsewhere in
+the same file. The import summary counts pictures kept as links in notes. The link
 uses the picture description, which stays as text even when its address
 cannot be used. If two definitions use one label, both and their references
 stay in the text. The Markdown reader keeps both parts as text by default for callers
