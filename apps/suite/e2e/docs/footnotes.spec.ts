@@ -21,7 +21,6 @@ test.beforeEach(async ({ page }) => {
 test("footnotes follow their signs through keyboard editing, search, print and a copy", async ({
   page,
 }, info) => {
-  page.on("pageerror", (err) => console.log(err.message));
   await page.keyboard.insertText("Public transport survey");
   await page.keyboard.press("Control+Alt+f");
   const first = note(page, 1);
@@ -44,47 +43,9 @@ test("footnotes follow their signs through keyboard editing, search, print and a
   await expect(body(page)).toContainText("survey");
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Control+ArrowRight");
-  console.log(
-    "after Ctrl Right",
-    await body(page).evaluate((el) => [
-      el.textContent,
-      document.getSelection()?.focusOffset,
-      (el as any).editor?.state?.selection?.from,
-    ]),
-  );
   await page.getByRole("menuitem", { name: "Insert", exact: true }).press("ArrowDown");
-  console.log(
-    "before",
-    await page.evaluate(() => [
-      document.getSelection()?.focusOffset,
-      document.activeElement?.outerHTML.slice(0, 150),
-    ]),
-  );
   await page.getByRole("menuitem", { name: "Footnote Ctrl+Alt+F", exact: true }).press("Enter");
-  await expect(body(page).locator('[role="doc-noteref"]'))
-    .toHaveCount(2)
-    .finally(async () => {
-      console.log(
-        "after selection",
-        await body(page).evaluate((el) => [
-          el.textContent,
-          document.activeElement?.outerHTML.slice(0, 150),
-          (el as any).editor?.state?.selection?.from,
-          document.querySelectorAll('[role="menu"]').length,
-          document.querySelector("[role=status]")?.textContent,
-        ]),
-      );
-    });
-  console.log(
-    "after",
-    await page.evaluate(() => [
-      ...Array.from(document.querySelectorAll(".tiptap")).map((box) => [
-        box.outerHTML.slice(0, 500),
-        box === document.activeElement,
-      ]),
-      document.activeElement?.outerHTML.slice(0, 150),
-    ]),
-  );
+  await expect(body(page).locator('[role="doc-noteref"]')).toHaveCount(2);
   await expect(first).toBeFocused();
   await page.keyboard.insertText("Morning journeys");
   const second = note(page, 2);
