@@ -250,6 +250,23 @@ describe("the dialog", () => {
     await act(() => pending.resolve(true));
   });
 
+  it.each(["switch", "close"])("doesn't announce a late reminder save after %s", async (leave) => {
+    let active = true;
+    const pending = deferred<boolean>();
+    mocks.save.mockReturnValueOnce(pending.promise);
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+    const { unmount } = await mount(h(WritingReminder, { onClose, onSaved, active: () => active }));
+    await click(button("Save for my calendar"));
+    expect(mocks.save).toHaveBeenCalledOnce();
+    if (leave === "switch") active = false;
+    else await unmount();
+    await act(() => pending.resolve(true));
+    expect(mocks.success).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("makes a repeat export explicit and doesn't save a second file on Done", async () => {
     const onClose = vi.fn();
     const last = { time: "07:30", days: new Set<Weekday>(["MO", "TU"]) };

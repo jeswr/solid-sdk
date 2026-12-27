@@ -13,7 +13,7 @@ import {
   Label,
   toast,
 } from "@jeswr/suite-ui";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { browserWeekStart } from "@/apps/calendar/state/view";
 import { dateLocale } from "@/lib/dates";
 import { saveBlob } from "@/lib/native/save-file";
@@ -41,10 +41,12 @@ const journalAddress = () =>
 export type Reminder = { time: string; days: ReadonlySet<Weekday> };
 
 export function WritingReminder({
+  active = () => true,
   onClose,
   last,
   onSaved,
 }: {
+  active?: () => boolean;
   onClose: () => void;
   last?: Reminder | undefined;
   onSaved?: (reminder: Reminder) => void;
@@ -56,6 +58,12 @@ export function WritingReminder({
     last?.time === time && WEEKDAYS.every((day) => last.days.has(day) === days.has(day));
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      pending.current = false;
+    },
+    [],
+  );
   const [error, setError] = useState("");
   const toggle = (day: Weekday) => {
     const next = new Set(days);
@@ -64,7 +72,7 @@ export function WritingReminder({
     setError("");
   };
   const save = async () => {
-    if (pending.current) return;
+    if (pending.current || !active()) return;
     if (!time) return setError("Choose a time first.");
     if (!days.size) return setError("Choose at least one day first.");
     setError("");
@@ -80,13 +88,14 @@ export function WritingReminder({
       });
       const blob = new Blob([file], { type: "text/calendar" });
       // False when the phone's share sheet was dismissed: nothing was saved, so stay here.
-      if (await saveBlob(blob, "writing-reminder.ics", "text/calendar")) {
+      const saved = await saveBlob(blob, "writing-reminder.ics", "text/calendar");
+      if (saved && pending.current && active()) {
         onSaved?.({ time, days });
         toast.success("Reminder file saved. Open it to add it to your calendar.");
         onClose();
       }
     } catch {
-      setError("The reminder couldn't be saved. Try again.");
+      if (pending.current && active()) setError("The reminder couldn't be saved. Try again.");
     } finally {
       pending.current = false;
       setSaving(false);

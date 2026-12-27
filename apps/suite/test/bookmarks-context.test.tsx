@@ -713,6 +713,31 @@ it("puts deleted bookmarks in a private bin, whose changes don't read the librar
   put.mockReset();
 });
 
+it("stops save and bin notices once the session ends, even before the account list changes", async () => {
+  const f = fixture();
+  let active = true;
+  try {
+    await act(async () =>
+      f.root.render(
+        <BookmarksProvider session={{ ...f.session, active: () => active }} fallback={fallback}>
+          <Probe />
+        </BookmarksProvider>,
+      ),
+    );
+    expect(createBin).toHaveBeenCalledOnce();
+    const update = Promise.withResolvers<never>();
+    vi.mocked(f.repo.update).mockReturnValueOnce(update.promise);
+    await act(async () => f.host.querySelector("button")?.click());
+    expect(f.repo.update).toHaveBeenCalledOnce();
+    active = false;
+    await act(async () => update.reject({ status: 403 }));
+    vi.mocked(createBin).mock.calls[0]?.[0].onCleanupDenied?.();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
 it("tells the opening screen to explain access denied for a 403", async () => {
   const f = fixture();
   try {

@@ -27,7 +27,7 @@ const counted = (count: number) => (count === 1 ? "1 entry" : `${count.toLocaleS
 
 /** `?view=deleted`: put an entry back, delete it for good, or empty the bin. */
 export function DeletedView({ now, online = true }: { now: Date; online?: boolean }) {
-  const { bin } = useJournal();
+  const { active, bin } = useJournal();
   const { status, items, unreadable, incomplete, expiry } = useDeleted();
   const expiryMessage =
     expiry &&
@@ -123,6 +123,8 @@ export function DeletedView({ now, online = true }: { now: Date; online?: boolea
     opener.current = element;
     setConfirm(next);
   };
+  // A listing or a restore can finish between sign-out and this page closing.
+  if (!active()) return null;
   return (
     <section className="jn-deleted" aria-labelledby="jn-deleted-heading">
       <div className="jn-row">

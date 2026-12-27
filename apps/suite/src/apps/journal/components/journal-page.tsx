@@ -40,7 +40,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AppShortcut, AppShortcuts } from "@/apps/bookmarks/components/app-shortcuts";
 import { Highlight } from "@/apps/bookmarks/components/highlight";
 import { fromSidebar, SideLink } from "@/apps/bookmarks/components/side-link";
@@ -117,6 +117,7 @@ interface Writing {
 
 export function JournalPage() {
   const {
+    active,
     entries,
     loading,
     error,
@@ -162,6 +163,14 @@ export function JournalPage() {
     if (view === "deleted") setPrinting(undefined);
   }, [view]);
   const [exporting, setExporting] = useState(false);
+  const exportId = useRef<string | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      if (exportId.current) toast.dismiss(exportId.current);
+      exportId.current = undefined;
+    },
+    [],
+  );
   const focusReturn = useRef<HTMLElement | null>(null);
   const writing = useRef(false);
   writing.current = openKey !== undefined;
@@ -315,29 +324,39 @@ export function JournalPage() {
     write(held ?? { id: crypto.randomUUID(), ...(day ? { day } : {}) });
   };
   const exportAll = async () => {
+    if (!active() || exportId.current) return;
     const id = crypto.randomUUID();
+    exportId.current = id;
+    const current = () => exportId.current === id && active();
     setExporting(true);
     toast("Preparing your journal…", { id, duration: Number.POSITIVE_INFINITY });
     try {
       const { exportArchive } = await import("../lib/export");
+      if (!current()) return;
       const { blob, missing } = await exportArchive(entries, photo, (done, total) => {
+        // This runs after each read, including missing photos. Stop before the next one.
+        if (!current()) throw new Error("Journal closed");
         if (done % 10 === 0)
           toast(`Preparing your journal: ${done} of ${total} photos`, {
             id,
             duration: Number.POSITIVE_INFINITY,
           });
       });
-      await saveBlob(blob, `my-journal-${today}.zip`, "application/zip");
-      toast.dismiss(id);
-      if (missing)
+      if (!current()) return;
+      const saved = await saveBlob(blob, `my-journal-${today}.zip`, "application/zip");
+      if (current() && saved && missing)
         toast.warning(
           `${missing} ${missing === 1 ? "photo" : "photos"} couldn't be read and ${missing === 1 ? "is" : "are"} not in the file.`,
         );
     } catch {
-      toast.dismiss(id);
-      toast.error("Couldn't export your journal. Check your connection and try again.");
+      if (current())
+        toast.error("Couldn't export your journal. Check your connection and try again.");
     } finally {
-      setExporting(false);
+      if (exportId.current === id) {
+        toast.dismiss(id);
+        exportId.current = undefined;
+        setExporting(false);
+      }
     }
   };
   const resume = (draft: JournalDraft) => {
@@ -911,6 +930,7 @@ export function JournalPage() {
       ))}
       {reminding && (
         <WritingReminder
+          active={active}
           onClose={() => setReminding(false)}
           last={lastReminder}
           onSaved={setLastReminder}

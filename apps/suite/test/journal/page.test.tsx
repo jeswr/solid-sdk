@@ -35,7 +35,11 @@ vi.mock("@/shell/app-frame", () => ({
   AppHeading: ({ children }: { children: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock("@/shell/sync/connection-state", () => ({ useConnectionState: () => "online" }));
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() =>
+  Object.assign(vi.fn(), { dismiss: vi.fn(), error: vi.fn(), warning: vi.fn() }),
+);
+const saveBlob = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../../src/lib/native/save-file", () => ({ saveBlob }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast,
@@ -59,6 +63,8 @@ let state: ReturnType<typeof useJournal>;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  vi.clearAllMocks();
+  saveBlob.mockResolvedValue(true);
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal(
     "ResizeObserver",
@@ -75,6 +81,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   state = {
+    active: () => true,
     entries: [entry],
     loading: false,
     error: false,
@@ -973,6 +980,100 @@ async function journalOptions() {
     );
   });
 }
+async function preparePhotos(menuItem: string, count = 1) {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
+  // Keep the photo out of the timeline so only the requested action can read it.
+  asked.search = "view=moods";
+  history.replaceState(null, "", "/journal?view=moods");
+  const picture = Promise.withResolvers<Blob>();
+  const images = Array.from({ length: count }, (_, i) => `https://pod.example/journal/${i}.png`);
+  const read = vi.fn(() => picture.promise);
+  let active = true;
+  state.active = () => active;
+  state.entries = [{ ...entry, images }];
+  state.photo = read;
+  await render();
+  expect(read).not.toHaveBeenCalled();
+  await journalOptions();
+  const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (choice) => choice.textContent === menuItem,
+  );
+  if (!action) throw new Error(`Missing option: ${menuItem}`);
+  await act(async () => action.click());
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  return {
+    picture,
+    read,
+    switchAccount: () => {
+      active = false;
+    },
+  };
+}
+const zip = "Export with photos (ZIP)";
+it.each([
+  "switch",
+  "close",
+] as const)("does not offer the former journal's ZIP when a photo fails after %s", async (leave) => {
+  const { picture, switchAccount } = await preparePhotos(zip);
+  const id = toast.mock.lastCall?.[1].id;
+  expect(id).toBeTruthy();
+  if (leave === "switch") switchAccount();
+  else await act(async () => root.render(null));
+  await act(async () => picture.reject(new Error("Signed out")));
+  expect(saveBlob).not.toHaveBeenCalled();
+  expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(id);
+  expect(toast.warning).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("stops reading photos and reporting progress when the exporting session ends", async () => {
+  const { picture, read, switchAccount } = await preparePhotos(zip, 12);
+  const started = read.mock.calls.length;
+  expect(started).toBeLessThan(12);
+  switchAccount();
+  await act(async () => picture.reject(new Error("Signed out")));
+  expect(read).toHaveBeenCalledTimes(started);
+  expect(toast).toHaveBeenCalledOnce();
+  expect(saveBlob).not.toHaveBeenCalled();
+});
+it("offers the ZIP with a missing photo to the person who requested it", async () => {
+  const { picture } = await preparePhotos(zip);
+  await act(async () => picture.reject(new Error("Missing photo")));
+  expect(saveBlob).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Blob),
+    expect.stringMatching(/^my-journal-.*\.zip$/),
+    "application/zip",
+  );
+  expect(toast.warning).toHaveBeenCalledWith("1 photo couldn't be read and is not in the file.");
+});
+it.each([
+  "saved",
+  "failed",
+] as const)("keeps a late %s file sheet result out of the next session", async (outcome) => {
+  const sheet = Promise.withResolvers<boolean>();
+  saveBlob.mockReturnValueOnce(sheet.promise);
+  const { picture, switchAccount } = await preparePhotos(zip);
+  await act(async () => picture.reject(new Error("Missing photo")));
+  expect(saveBlob).toHaveBeenCalledOnce();
+  switchAccount();
+  await act(async () => {
+    if (outcome === "failed") sheet.reject(new Error("Save failed"));
+    else sheet.resolve(true);
+  });
+  expect(toast.warning).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("does not print private words after the session ends during a photo read", async () => {
+  const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  try {
+    const { switchAccount, picture } = await preparePhotos("Print or save as PDF");
+    switchAccount();
+    await act(async () => picture.reject(new Error("Signed out")));
+    expect(print).not.toHaveBeenCalled();
+    expect(document.querySelector(".jn-print")?.textContent).not.toContain(entry.title);
+  } finally {
+    print.mockRestore();
+  }
+});
 it.each([
   "",
   "good",

@@ -47,11 +47,16 @@ vi.mock("../src/apps/bookmarks/state/bookmarks-context", () => ({
   useBookmarks: () => ({ ...store, retryImport, getSnapshot: () => snapshot }),
   useBookmarkBin: () => bin,
 }));
+let signedIn = true;
 vi.mock("../src/lib/session/pod-session", () => ({
   PodSessionProvider: ({ children }: { children: ReactNode }) => children,
   usePodSessionState: () => ({
     status: "ready",
-    session: { webId: "https://me.example/#i", storageUrl: "https://me.example/" },
+    session: {
+      webId: "https://me.example/#i",
+      storageUrl: "https://me.example/",
+      active: () => signedIn,
+    },
   }),
 }));
 vi.mock("../src/shell/app-frame", () => ({
@@ -83,6 +88,7 @@ const searchFor = (words: string) => {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  signedIn = true;
   bin.available = true;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
@@ -1106,6 +1112,27 @@ it.each([
   });
   expect(toast.error).not.toHaveBeenCalled();
   expect(store.reload).not.toHaveBeenCalled();
+});
+
+it.each([
+  "fails",
+  "succeeds",
+])("a restore that %s during an account switch stays private before the page closes", async (outcome) => {
+  address = "view=deleted";
+  const pending = Promise.withResolvers<string>();
+  bin.list.mockResolvedValue({ items: [inBin("Private", 1)], unreadable: 0 });
+  bin.restore.mockReturnValueOnce(pending.promise);
+  await render();
+  await click(button("Restore Private"));
+  expect(bin.restore).toHaveBeenCalledOnce();
+  signedIn = false;
+  await act(async () => {
+    if (outcome === "fails") pending.reject(new Error("Timeout"));
+    else pending.resolve("Restored");
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(store.reload).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("Private");
 });
 
 it("tracks a touch browser's keyboard while saving a bookmark", async () => {

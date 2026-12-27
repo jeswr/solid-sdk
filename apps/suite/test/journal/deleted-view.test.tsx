@@ -37,13 +37,15 @@ const bin = {
     return { deleted: items.length, failed: 0 };
   }),
 };
+let signedIn = true;
 vi.mock("../../src/apps/journal/state/journal-context", () => ({
-  useJournal: () => ({ bin }),
+  useJournal: () => ({ bin, active: () => signedIn }),
   useDeleted: () => useSyncExternalStore(bin.subscribe, () => snapshot),
 }));
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(async () => {
+  signedIn = true;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.clearAllMocks();
   snapshot = { status: "ready", items: ["one", "two", "three"].map(item), unreadable: 0 };
@@ -80,6 +82,22 @@ it("lists what was deleted, restores it and moves on to the next", async () => {
   await click("Restore “three”");
   expect(status()).toContain("Check your connection");
   await focused("Restore “three”");
+});
+
+it("does not announce a restored title after the account changes", async () => {
+  const pending = Promise.withResolvers<void>();
+  bin.restore.mockReturnValueOnce(pending.promise);
+  await click("Restore “two”");
+  expect(bin.restore).toHaveBeenCalledOnce();
+  signedIn = false;
+  await act(async () => pending.resolve());
+  expect(host.textContent).not.toContain("“two” is back in your journal.");
+});
+
+it("does not show a late listing of the previous account's entries", async () => {
+  signedIn = false;
+  await act(async () => set({ items: [item("Private entry")] }));
+  expect(host.textContent).not.toContain("Private entry");
 });
 
 it("asks before deleting for good and before emptying", async () => {

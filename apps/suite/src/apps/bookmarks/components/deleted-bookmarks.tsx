@@ -18,6 +18,7 @@ import {
 import { ArrowLeft, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { accessDenied, BIN_DAYS, BinMovePendingError, NO_ACCESS } from "@/lib/bin";
+import { usePodSessionState } from "@/lib/session/pod-session";
 import { AppHeading } from "@/shell/app-frame";
 import { deletedWhen } from "../lib/deleted";
 import { bookmarkTitle } from "../lib/library";
@@ -47,9 +48,12 @@ export function DeletedBookmarks({
   onLeave: () => void;
 }) {
   const bin = useBookmarkBin();
+  const session = usePodSessionState();
   const store = useMemo(() => (bin ? createBinStore(bin) : undefined), [bin]);
   // A pending restore can finish after sign-out, when notices belong to the next account.
   const active = useRef(store);
+  const signedIn = () => session.status === "ready" && session.session.active?.() !== false;
+  const current = () => active.current === store && signedIn();
   useLayoutEffect(() => {
     active.current = store;
     return () => {
@@ -104,11 +108,11 @@ export function DeletedBookmarks({
     left.current = items.indexOf(item);
     try {
       await store?.restore(item);
-      if (active.current !== store) return;
+      if (!current()) return;
       say(`Restored '${title(item)}'.`);
       onRestored();
     } catch (error) {
-      if (active.current !== store) return;
+      if (!current()) return;
       toast.error(
         accessDenied(error)
           ? NO_ACCESS
@@ -130,16 +134,16 @@ export function DeletedBookmarks({
       failed =
         (await store?.purge(chosen, (count) => {
           missing = count;
-          if (count && active.current === store) onRestored();
+          if (count && current()) onRestored();
         })) ?? 0;
     } catch (error) {
-      if (active.current === store)
+      if (current())
         toast.error(
           accessDenied(error) ? NO_ACCESS : "Couldn't delete these bookmarks. Try again.",
         );
       return;
     }
-    if (active.current !== store) return;
+    if (!current()) return;
     const [only] = chosen;
     if (failed)
       toast.error(
@@ -157,6 +161,8 @@ export function DeletedBookmarks({
       );
   };
   const single = asked && !asked.all ? asked.items[0] : undefined;
+  // A failed restore can put a private title back in the list before the page closes.
+  if (!signedIn()) return null;
   return (
     <section className="bkm-page" aria-labelledby="bkm-deleted-heading">
       <header className="bkm-heading">
