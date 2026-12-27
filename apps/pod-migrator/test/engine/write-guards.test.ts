@@ -476,6 +476,7 @@ for (const system of ["wac", "acp"] as const)
     "during child checks",
     "during ancestor checks",
     "member rules only",
+    "tighter rule just after 429",
     "on retry",
     "unchanged on retry",
   ])(`reads the old folder rule last before a ${system} grant (%s)`, async (when) => {
@@ -495,7 +496,14 @@ for (const system of ["wac", "acp"] as const)
       when === "member rules only" ? policy(grant()) : policy(),
     );
     const unchanged = when.startsWith("unchanged");
-    const retry = when.endsWith("retry");
+    const retry = when.endsWith("retry") || when === "tighter rule just after 429";
+    const after429: string[] = [];
+    const editDuring =
+      when === "tighter rule just after 429"
+        ? target.acl(to) // First check of whether the refused grant arrived.
+        : when === "during ancestor checks"
+          ? source.acl(source.root)
+          : target.acl(`${to}b`);
     let checking = false;
     let edited = false;
     let previous = "";
@@ -515,14 +523,14 @@ for (const system of ["wac", "acp"] as const)
           }
           const response = await pod.fetch(url, init);
           previous = `${init?.method} ${url}`;
+          if (retry && beforeGrant.length === 1) after429.push(previous);
           if (
             checking &&
             !unchanged &&
             !edited &&
             beforeGrant.length === Number(retry) &&
             init?.method === "GET" &&
-            url ===
-              (when === "during ancestor checks" ? source.acl(source.root) : target.acl(`${to}b`))
+            url === editDuring
           ) {
             edited = true;
             source.setAcl(from, tighter);
@@ -544,6 +552,12 @@ for (const system of ["wac", "acp"] as const)
     expect(beforeGrant).toEqual(
       Array(Number(unchanged) + Number(retry)).fill(`GET ${source.acl(from)}`),
     );
+    if (retry) {
+      expect(after429[0]).toBe(`GET ${target.acl(to)}`);
+      expect(after429).toContain(`GET ${to}`);
+      for (const name of ["a", "b"]) expect(after429).toContain(`GET ${target.acl(to + name)}`);
+      expect(after429.at(-1)).toBe(`GET ${source.acl(from)}`);
+    }
     expect(await target.permissions(to)).toEqual(new Set(unchanged ? ["read"] : []));
     expect(result.verified).toBe(unchanged);
     if (!unchanged) expect(result.failed[0]?.url).toBe(to);
@@ -558,6 +572,7 @@ for (const system of ["wac", "acp"] as const)
     "missing version",
     "during old download",
     "tighter old rule",
+    "tighter old rule on retry",
     "on retry",
     "unchanged on retry",
   ])(`checks the file version last before a ${system} grant without another download (%s)`, async (when) => {
@@ -624,7 +639,7 @@ for (const system of ["wac", "acp"] as const)
             previous === `GET ${weak ? from : to}`
           ) {
             edited = true;
-            if (when === "tighter old rule") source.setAcl(from, tighter);
+            if (when.startsWith("tighter old rule")) source.setAcl(from, tighter);
             else if (when === "new type") {
               const file = target.data.get(to);
               if (file) file.type = "image/png";
@@ -647,7 +662,7 @@ for (const system of ["wac", "acp"] as const)
       expect(result.copied).toEqual([]);
       expect(result.skipped).toContainEqual({
         url: from,
-        reason: when === "tighter old rule" ? reasons.ruleChanged : reasons.targetChanged,
+        reason: when.startsWith("tighter old rule") ? reasons.ruleChanged : reasons.targetChanged,
       });
       expect(rows.get(from)?.stage).not.toBe("verified");
     }
