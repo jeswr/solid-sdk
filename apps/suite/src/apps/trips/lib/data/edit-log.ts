@@ -12,7 +12,7 @@ export interface OfflineChanges {
   /** After losing access, or a competing edit, wait for a decision before sending again. */
   paused?: "access" | "conflict" | "missing" | "size";
   readers?: SeenReaders | undefined;
-  /** The versions offered to the pod. Another tab can still edit the waiting trips. */
+  /** Older queues stored copies of trip creations separately from pending edits. */
   creating?: Trip[] | undefined;
 }
 /** The dates go together: one of each version could end a trip before it begins. */
@@ -26,9 +26,10 @@ export const FIELDS: readonly Field[] = [
   "notes",
 ];
 export type Value = string | boolean | undefined;
-/** A removal that reached the send step can only be undone by confirmation from the pod. */
-type Removal = { sending?: true; restore?: true };
-export type Operation =
+/** Each request has a durable identity. Older queues marked removals with true. */
+export type Operation = Change & { sending?: string | true };
+type Removal = { restore?: true };
+type Change =
   | { kind: "new trip"; id: string; trip: Trip; known?: string[] }
   | { kind: "field"; id: string; field: Field; from: Value; to: Value }
   /** `nth`: how many items with the same words stand before it. */

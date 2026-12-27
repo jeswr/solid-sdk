@@ -87,7 +87,7 @@ type Pending = {
   /** Takes the result of a try made once Trips has closed. */
   settle?(unsaved?: Unsaved): void;
 };
-type Queued = Pending & { complete(saved: boolean): void };
+type Queued = Pending & { result: Promise<boolean>; complete(saved: boolean): void };
 /** Told why a form's changes were not saved, once the form has closed. */
 export type Refused = (message: string) => void;
 /** Puts back what was deleted. It can be called again after it fails, and adds nothing twice. */
@@ -181,10 +181,12 @@ export function createTripsState(
     earlierReaders,
   }: {
     /**
-     * Handed the records as the pod last held them and as the person left them, when the pod
-     * can't be reached. True if they were kept, and then nothing more is sent from here.
+     * Save the difference between what is already durable and what is on screen.
+     * The last confirmed records are the base for displaying the whole offline queue.
      */
-    keepUnsent?: ((confirmed: TripSnapshot, now: TripSnapshot) => boolean) | undefined;
+    keepUnsent?:
+      | ((kept: TripSnapshot, now: TripSnapshot, confirmed: TripSnapshot) => boolean)
+      | undefined;
     earlierReaders?: SeenReaders | undefined;
     /** Resolve files added offline before any reservation is written to the pod. */
     prepareTickets?: ((input: ReservationInput) => Promise<ReservationInput>) | undefined;
@@ -328,6 +330,7 @@ export function createTripsState(
   let refreshing: Promise<void> | undefined;
   // A request already sent outlives the component. Reopening waits for it even after disposal.
   let writing = Promise.resolve();
+  const onDevice = new WeakSet<Promise<boolean>>();
   async function drain(next: Queued) {
     if (refreshing) await refreshing;
     let error: string | undefined;
@@ -336,7 +339,13 @@ export function createTripsState(
     try {
       confirm(await next.persist(confirmed));
     } catch (cause) {
-      if (alive && unreachable(cause) && keepUnsent?.(confirmed, view)) {
+      // A replay already has a durable record. Queue only later typing on an
+      // outage, so the original request cannot follow a newer edit or Undo.
+      if (
+        alive &&
+        unreachable(cause) &&
+        keepUnsent?.(onDevice.has(next.result) ? next.apply(confirmed) : confirmed, view, confirmed)
+      ) {
         // They are safe on this device, and shown from there from now on.
         const kept = pending;
         pending = [];
@@ -384,7 +393,7 @@ export function createTripsState(
   function enqueue(operation: Pending) {
     // Replay needs this request's result, even if another request is already waiting.
     const { promise, resolve } = Promise.withResolvers<boolean>();
-    const next = { ...operation, complete: resolve };
+    const next = { ...operation, result: promise, complete: resolve };
     const start = !pending.length;
     pending.push(next);
     if (start) onBusy(true);
@@ -1157,6 +1166,10 @@ export function createTripsState(
   return {
     getSnapshot: () => view,
     finished: () => writing,
+    alreadyKept(result: Promise<boolean>) {
+      onDevice.add(result);
+      return result;
+    },
     resolveId: actual,
     owns: store.owns,
     replaceBooking,

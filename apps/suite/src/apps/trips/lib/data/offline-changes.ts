@@ -59,9 +59,10 @@ function replacements(ops: Operation[]): Operation[] {
   const paired = new Set<Operation>();
   return ops
     .map((op) => {
-      if (op.kind !== "put" || !op.create || !op.item.trust || op.replaces) return op;
+      if (op.sending || op.kind !== "put" || !op.create || !op.item.trust || op.replaces) return op;
       const replaces = ops.flatMap((other) => {
-        if (other.kind !== "take off" || other.id !== op.id || paired.has(other)) return [];
+        if (other.sending || other.kind !== "take off" || other.id !== op.id || paired.has(other))
+          return [];
         const old = other.item;
         if (
           old.origin ||
@@ -285,6 +286,7 @@ const targetOf = (op: Operation) =>
         : op,
   );
 const order = (op: Operation) => {
+  if (op.sending) return -2;
   if (restoring(op)) return -1;
   switch (op.kind) {
     case "new trip":
@@ -326,24 +328,30 @@ function original(
   return { ...op, trip, bookings: [...bookings.values()] };
 }
 
-/** Compose a new edit with the earlier one it supersedes. Untouched operations from
- * other tabs survive even when this tab has never seen their trip. */
-function append(waiting: Operation[], next: Operation): Operation[] {
+/** Only unsent edits can be combined. A removal that may have reached the pod
+ * needs a separate restore, even if the sending tab closes before the response. */
+function restoreOf({ sending: _request, ...removal }: Removal): Removal {
+  return { ...removal, restore: true };
+}
+function append(waiting: Operation[], next: Operation, sent: Operation[]): Operation[] {
   const same = waiting.filter((op) => op.id === next.id);
   const rest = waiting.filter((op) => op.id !== next.id);
   const fresh = same.find((op) => op.kind === "new trip");
   if (next.kind === "delete trip") {
-    // Repeating a deletion must not replace the before-image already being sent.
     if (same.some((op) => op.kind === "delete trip" && !op.restore)) return waiting;
-    return fresh ? rest : [...rest, original(next, same)];
+    if (fresh || sent.some((op) => op.id === next.id && op.kind === "delete trip" && !op.restore))
+      return rest;
+    return [...rest, original(next, same)];
   }
   if (next.kind === "new trip") {
-    const removal = same.find((op) => op.kind === "delete trip");
-    if (removal) {
+    const removal = [...same, ...sent].find(
+      (op) => op.id === next.id && op.kind === "delete trip" && !op.restore,
+    );
+    if (removal?.kind === "delete trip") {
       const reservations = removal.bookings;
       return [
         ...rest,
-        ...(removal.sending ? [{ ...removal, restore: true as const }] : []),
+        ...(removal.sending ? [restoreOf(removal)] : []),
         ...differences(
           { trips: [removal.trip], reservations },
           { trips: [next.trip], reservations },
@@ -361,7 +369,12 @@ function append(waiting: Operation[], next: Operation): Operation[] {
       op.kind === "put" && op.item.id === next.id ? { ...op, item: next.to } : op,
     );
   const earlier = same.find((op) => targetOf(op) === targetOf(next));
-  if (!earlier) return [...waiting, next];
+  if (!earlier) {
+    const removing = sent.find((op) => targetOf(op) === targetOf(next));
+    if (next.kind === "put" && removing?.kind === "take off" && !removing.restore)
+      return [...waiting, restoreOf(removing)];
+    return [...waiting, next];
+  }
   const others = waiting.filter((op) => op !== earlier);
   if (earlier.kind === "field" && next.kind === "field")
     return earlier.from === next.to ? others : [...others, { ...next, from: earlier.from }];
@@ -382,14 +395,12 @@ function append(waiting: Operation[], next: Operation): Operation[] {
       remaining.push({ kind: "take off", id: next.id, item });
     return remaining;
   }
-  if (earlier.kind === "take off" && next.kind === "put")
-    return earlier.sending ? [...others, { ...earlier, restore: true }] : others;
+  if (earlier.kind === "take off" && next.kind === "put") return others;
   return waiting;
 }
 
 /** A response covers exactly the values that were sent. Rebase later typing on them. */
 function afterSave(sent: Operation, pending: Operation): Operation[] {
-  if (restoring(pending) && !restoring(sent)) return [pending];
   if (sent.kind === "field" && pending.kind === "field")
     return sent.to === pending.to ? [] : [{ ...pending, from: sent.to }];
   if (sent.kind === "booking" && pending.kind === "booking")
@@ -417,7 +428,17 @@ export function keptChanges(device: Device, key: string) {
   const read = (): OfflineChanges | undefined => {
     try {
       const edits = readChanges(device(), key);
-      return edits && { ...edits, waiting: replacements(edits.waiting) };
+      if (!edits) return;
+      // Older versions recorded the submitted trip separately, folding later
+      // typing into its draft. Recover the two entries in their original order.
+      const { creating, ...rest } = edits;
+      const waiting = replacements(edits.waiting).flatMap((op): Operation[] => {
+        const trip = creating?.find((item) => item.id === op.id);
+        if (!trip || op.kind !== "new trip") return [op];
+        const original = { ...op, trip, sending: true as const };
+        return [original, ...afterSave(original, op)];
+      });
+      return { ...rest, waiting };
     } catch {
       return undefined;
     }
@@ -439,44 +460,46 @@ export function keptChanges(device: Device, key: string) {
     },
     add(before: Records, after: Records, at = Date.now(), readers?: SeenReaders): boolean {
       const kept = read();
-      const waiting = sorted(differences(before, after).reduce(append, kept?.waiting ?? []));
+      const sent = kept?.waiting.filter((op) => op.sending) ?? [];
+      let tail = kept?.waiting.filter((op) => !op.sending) ?? [];
+      for (const op of differences(before, after)) tail = append(tail, op, sent);
+      const waiting = [...sent, ...sorted(tail)];
       return write({ ...kept, waiting, at, readers: { ...readers, ...kept?.readers } });
     },
-    /** Record the exact trip sent before a request that may outlive this tab. */
-    start(changes: OfflineChanges, trip: Trip) {
-      const others = (changes.creating ?? []).filter((earlier) => earlier.id !== trip.id);
-      return write({ ...changes, creating: [...others, trip] });
-    },
-    /** Another tab can undo a deletion while the request is on the wire. It must know
-     * that simply removing the edit can no longer cancel the request. */
-    sending(op: Removal, _latest: Records) {
+    /** Claim the exact values about to be sent. The request ID also prevents an
+     * old response from settling a later edit with the same field or booking ID. */
+    begin(ops: readonly Operation[]): Operation[] | undefined {
       const kept = read();
-      const current = kept?.waiting.find((other) => keyOf(other) === keyOf(op));
-      if (!kept || !current || restoring(current)) return;
-      const sent: Removal = { ...op, sending: true };
-      if (
-        write({
-          ...kept,
-          waiting: kept.waiting.map((other) => (other === current ? sent : other)),
-        })
-      )
-        return kept;
+      if (!kept) return;
+      const sending = crypto.randomUUID();
+      const batch: Operation[] = [];
+      for (const op of ops) {
+        const index = kept.waiting.findIndex((other) => targetOf(other) === targetOf(op));
+        if (JSON.stringify(kept.waiting[index]) !== JSON.stringify(op)) return;
+        const sent = { ...op, sending };
+        kept.waiting[index] = sent;
+        batch.push(sent);
+      }
+      if (write(kept)) return batch;
     },
     settle(op: Operation, decision: "sent" | "declined" = "sent") {
       const kept = read();
-      if (!kept) return;
+      const first = kept?.waiting.find((other) => targetOf(other) === targetOf(op));
+      if (!kept || !first || first.sending !== op.sending) return false;
       const waiting = kept.waiting.flatMap((other) => {
         // A declined move must never send just the removal.
         if (
           decision === "declined" &&
           op.kind === "put" &&
           other.kind === "take off" &&
+          !other.sending &&
           other.item.id === op.item.id
         )
           return [];
-        return targetOf(op) === targetOf(other) ? afterSave(op, other) : [other];
+        if (other !== first) return [other];
+        return first.sending ? [] : afterSave(op, first);
       });
-      write({ ...kept, waiting: sorted(waiting) });
+      return write({ ...kept, waiting: sorted(waiting) });
     },
     readdress(from: string, to: string) {
       const kept = read();
@@ -494,7 +517,7 @@ export function keptChanges(device: Device, key: string) {
       });
       const readers = { ...kept.readers };
       if (readers[from]) readers[to] ??= readers[from];
-      write({ ...kept, waiting, readers, creating: kept.creating?.map(trip) });
+      return write({ ...kept, waiting, readers });
     },
     discard() {
       write({ waiting: [], at: 0 });
@@ -503,17 +526,15 @@ export function keptChanges(device: Device, key: string) {
 }
 export type KeptChanges = ReturnType<typeof keptChanges>;
 
+/** A pending Undo supersedes the removal on screen. Both stay in the journal
+ * so the sender can still account for the removal's result. */
+const visible = (waiting: Operation[]) => {
+  const reversed = new Set(waiting.filter(restoring).map(keyOf));
+  return waiting.filter((op) => restoring(op) || !reversed.has(keyOf(op)));
+};
+
 export const over = (changes: OfflineChanges | undefined, saved: Records): Records =>
-  changes
-    ? changes.waiting.reduce((records, op) => {
-        // If a lost reply left the creation in the saved copy, only later edits are missing.
-        if (op.kind === "new trip" && byId(records.trips, op.id)) {
-          const sent = changes.creating?.find((trip) => trip.id === op.id);
-          if (sent) return afterSave({ ...op, trip: sent }, op).reduce(apply, records);
-        }
-        return apply(records, op);
-      }, saved)
-    : saved;
+  changes ? visible(changes.waiting).reduce(apply, saved) : saved;
 
 /** Tickets that are still needed by a pending booking must survive upload cleanup. */
 export const waitingBookings = (changes: OfflineChanges | undefined) =>
@@ -612,6 +633,7 @@ export type Target = Pick<
   TripsState,
   | "getSnapshot"
   | "finished"
+  | "alreadyKept"
   | "version"
   | "resolveId"
   | "edit"
@@ -642,7 +664,9 @@ export async function send(
   chosen = false,
   kept?: KeptChanges,
 ) {
-  const [op] = ops as [Operation];
+  const batch = kept ? kept.begin(ops) : ops;
+  if (!batch) return false;
+  const [op] = batch as [Operation];
   const trip = byId(state.getSnapshot().trips, op.id);
   let overtaken = false;
   let saved: Promise<boolean>;
@@ -653,20 +677,23 @@ export async function send(
         ? state.restore(op.id, op.bookings, op.trip)
         : state.restore(op.id, [op.item]);
   else if (op.kind === "delete trip" || op.kind === "take off") {
-    const sent = kept?.sending(op, state.getSnapshot());
-    if (!kept || !sent) return false;
+    if (!kept) return false;
     const undo =
       op.kind === "delete trip"
-        ? state.removeTrip(op.id, previousReaders(sent.readers, op.id), op.bookings)
+        ? state.removeTrip(op.id, previousReaders(kept.read()?.readers, op.id), op.bookings)
         : state.removeBooking(op.item.id, op.id, true);
-    const removed = await undo.saved;
+    const removed = await state.alreadyKept(undo.saved);
     if (signal.aborted) return false;
-    const pending = kept.read()?.waiting.find((other) => keyOf(other) === keyOf(op));
-    if (!pending || !restoring(pending)) return removed;
-    // Use this request's actual before-image and the access it removed while available.
-    if (!(await undo()) || signal.aborted) return false;
-    kept.settle(pending);
-    return true;
+    const pending = kept
+      .read()
+      ?.waiting.find((other) => restoring(other) && keyOf(other) === keyOf(op));
+    if (!pending) return removed && kept.settle(op);
+    // The request has ended. Undo uses the exact files and grants removed here.
+    // If that fails, only the separate restoration is still pending.
+    if (!kept.settle(op)) return false;
+    const [restore] = kept.begin([pending]) ?? [];
+    if (!restore || !(await state.alreadyKept(undo())) || signal.aborted) return false;
+    return kept.settle(restore);
   } else if (op.kind === "booking")
     saved = state.editBooking(op.id, inputOf(op.to), state.version(op.id));
   else if (op.kind === "put") {
@@ -703,7 +730,9 @@ export async function send(
       ),
       state.version(op.id),
     );
-  return (await saved) && !signal.aborted && !overtaken;
+  if (!(await (kept ? state.alreadyKept(saved) : saved)) || signal.aborted || overtaken)
+    return false;
+  return !kept || batch.every((op) => kept.settle(op));
 }
 const ABOUT: Record<Exclude<Field, "notes">, string> = {
   name: "name",
@@ -732,7 +761,7 @@ export const queued = (changes: OfflineChanges | undefined) => {
     ),
   );
   return changes
-    ? changes.waiting.map((op) => ({
+    ? visible(changes.waiting).map((op) => ({
         id: `trips ${keyOf(op)}`,
         label: `${restoring(op) ? "Restore" : op.kind === "new trip" || (op.kind === "put" && op.create) ? "Add" : op.kind === "delete trip" ? "Delete" : op.kind === "take off" ? "Remove" : "Change"} ${aboutOf(op, { trips: [], reservations: [] }, names.get(op.id))}`,
         where: "Trips",
@@ -797,22 +826,28 @@ export async function replay(
       latest.incomplete ||
       latest.outdated ||
       latest.notice?.skipped ||
-      (op.kind === "delete trip" && earlier.some((other) => overlaps(other, op))) ||
+      earlier.some(
+        (other) => (other.sending || op.kind === "delete trip") && overlaps(other, op),
+      ) ||
       result.failed.some((failed) => failed.kind === "new trip" && failed.id === op.id)
     ) {
       pass(result.failed, op);
       continue;
     }
-    // An earlier request may have succeeded without a response. Match what was actually
-    // sent, then apply only that to the base, leaving any later typing to replay separately.
-    const sent =
-      op.kind === "new trip"
-        ? { ...op, trip: changes.creating?.find((trip) => trip.id === op.id) ?? op.trip }
-        : op;
-    const elsewhere = savedElsewhere(sent, latest);
+    // After a lost reply the confirmed read tells us whether a removal ran.
+    // When Undo followed it, do not issue a second removal just to undo it.
+    const cancelled =
+      op.sending &&
+      !restoring(op) &&
+      ops.some((other) => restoring(other) && keyOf(other) === keyOf(op));
+    if (cancelled) {
+      if (!kept.settle(op)) pass(result.failed, op);
+      continue;
+    }
+    const elsewhere = savedElsewhere(op, latest);
     if (elsewhere) {
-      passed.add(keyOf(op));
-      kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere);
+      if (!kept.readdress(op.kind === "put" ? op.item.id : op.id, elsewhere))
+        pass(result.failed, op);
       continue;
     }
     // Half of a move: without the other trip having it, taking it off this one would delete it.
@@ -841,32 +876,29 @@ export async function replay(
       result.wider ??= [];
       pass(result.wider, op);
     } else if (stands === "both") pass(result.both, op);
-    else if (stands !== "ready") {
-      if (stands === "gone") result.gone.push(op);
-      passed.add(keyOf(op));
+    else if (stands === "gone") {
+      pass(result.gone, op);
       if (
-        stands !== "gone" ||
-        !(
-          options?.retainMissing ||
-          missingFile(op, latest, state.owns) ||
-          ops.some((other) => other.kind === "delete trip" && overlaps(op, other))
-        )
+        !options?.retainMissing &&
+        !missingFile(op, latest, state.owns) &&
+        !ops.some((other) => other.kind === "delete trip" && overlaps(op, other))
       )
-        kept.settle(sent);
-    } else if (op.kind === "new trip" && !kept.start(changes, op.trip)) {
-      pass(result.failed, op);
+        kept.settle(op);
+    } else if (stands === "done") {
+      if (!kept.settle(op)) pass(result.failed, op);
     } else {
       const batch = [
         op,
         ...ops
           .slice(1)
-          .filter((other) => together(op, other) && standing(other, latest) === "ready"),
+          .filter(
+            (other) =>
+              together(op, other) &&
+              op.sending === other.sending &&
+              standing(other, latest) === "ready",
+          ),
       ];
       if (await send(batch, state, signal, false, kept)) {
-        for (const each of batch) {
-          passed.add(keyOf(each));
-          kept.settle(each);
-        }
         const own = op.kind === "put" ? op.item.id : op.id;
         const at = state.resolveId(own);
         if (at !== own) kept.readdress(own, at);

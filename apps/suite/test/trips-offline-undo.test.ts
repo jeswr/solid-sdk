@@ -78,7 +78,9 @@ it.each([
   const held = t.second.read();
   const cached = over(held, t.state.getSnapshot());
   expect(cached.trips[0]?.reservations).toEqual([t.room.id]);
-  expect(held?.waiting.map(changeText)[0]).toContain(`Restore ${what}`);
+  expect(held?.waiting).toHaveLength(2);
+  expect(held?.waiting[0]).toEqual(record?.[0]);
+  expect(held?.waiting.map(changeText)[1]).toContain(`Restore ${what}`);
   if (what === "trip") {
     const empty = over(held, { trips: [], reservations: [] });
     expect(empty.trips[0]?.reservations).toEqual([t.room.id]);
@@ -87,7 +89,7 @@ it.each([
   t.reply.resolve();
   await sending;
   await t.settle();
-  expect.soft(record).toMatchObject([{ sending: true }]);
+  expect.soft(record).toMatchObject([{ sending: expect.any(String) }]);
   expect
     .soft(afterUndo.map((change) => change.label))
     .toEqual([expect.stringContaining("Restore")]);
@@ -226,10 +228,13 @@ it("keeps the pending Undo if a stale tab queues the same trip removal during th
   t.undo();
   await t.offline.finished();
   // A reply from an earlier attempt cannot acknowledge a concurrent Undo.
-  t.first.settle(sent);
+  expect(t.first.settle(sent)).toBe(false);
   const held = t.first.read();
   t.reply.resolve();
   await sending;
-  expect(held?.waiting).toMatchObject([{ kind: "delete trip", sending: true, restore: true }]);
+  expect(held?.waiting).toEqual([
+    { ...sent, sending: expect.any(String) },
+    { ...sent, restore: true },
+  ]);
   await t.verified();
 });
