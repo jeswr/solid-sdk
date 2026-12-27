@@ -961,6 +961,13 @@ async function renewPending(client: DriveClient, driveRoot: string, pending: Pen
   for (const record of updated) record.until = Math.max(record.until, next);
 }
 
+/** Keeps renewals of the lease from writing the index while a DELETE still has to check it. */
+interface IntentReads {
+  read<T>(read: () => Promise<T>): Promise<T>;
+  /** Nothing checks the last intent any more. */
+  used(): void;
+}
+
 async function trashItemsUnlocked(
   client: DriveClient,
   driveRoot: string,
@@ -971,18 +978,42 @@ async function trashItemsUnlocked(
   liveTransfers.add(owner);
   const pending: PendingTransfers = new Map();
   let renewing: Promise<void> | undefined;
-  const heartbeat = setInterval(() => {
-    if (!pending.size || renewing) return;
-    renewing = renewPending(client, driveRoot, pending)
+  const renew = () => {
+    renewing ??= renewPending(client, driveRoot, pending)
       .catch((error: unknown) => {
         console.warn(new TrashIndexWarning(indexUrlOf(driveRoot), error));
       })
       .finally(() => {
         renewing = undefined;
       });
+    return renewing;
+  };
+  // Each DELETE checks that the index is still the version its intent was read from. A renewal
+  // writes the index, so one that comes due in between waits until the DELETE is on its way. It
+  // waits no longer than one beat: a check that slow must not cost the lease.
+  let intentAt = Number.NEGATIVE_INFINITY;
+  let due = false;
+  const heartbeat = setInterval(() => {
+    if (!pending.size) return;
+    due = Date.now() - intentAt <= LEASE_MS / 4;
+    if (!due) void renew();
   }, LEASE_MS / 4);
+  const intents: IntentReads = {
+    read: async (read) => {
+      if (due) intents.used();
+      await renewing;
+      intentAt = Date.now();
+      return read();
+    },
+    used: () => {
+      intentAt = Number.NEGATIVE_INFINITY;
+      if (!due) return;
+      due = false;
+      void renew();
+    },
+  };
   try {
-    return await runTrash(client, driveRoot, items, options, owner, pending);
+    return await runTrash(client, driveRoot, items, options, owner, pending, intents);
   } finally {
     clearInterval(heartbeat);
     await renewing;
@@ -1001,6 +1032,7 @@ async function runTrash(
   options: { webId?: string; now?: Date; signal?: AbortSignal | undefined },
   owner: string,
   pending: PendingTransfers,
+  intents: IntentReads,
 ): Promise<BatchResult<TrashEntry>> {
   const result: BatchResult<TrashEntry> = { done: [], failed: [] };
   const trash = trashFolderOf(driveRoot);
@@ -1085,36 +1117,39 @@ async function runTrash(
               record.containerAcls = archive;
               expected.identity = transferIdentity(record);
             }),
-          beforeDelete: async () => {
-            let intent!: DeleteIntent;
-            await settleTogether(
-              [
-                () =>
-                  requireTrashEntry(client, driveRoot, entry, true, owner, (record, index) => {
-                    requirePending(pending, record);
-                    const url = indexUrlOf(driveRoot);
-                    const verify = index?.verifyHeaders;
-                    const etag = index?.etag ?? null;
-                    if (!index || !isStrongEtag(etag) || !verify)
-                      throw new DriveError("missing-validator", 409, url);
-                    const until = (record.leaseUntil as Date).getTime();
-                    intent = {
-                      url,
-                      etag,
-                      dataset: index.dataset,
-                      verifyHeaders: verify,
-                      verifyLease: () => {
-                        if (until <= Date.now())
-                          throw new DriveError("invalid-trash-record", 409, entry.url);
-                      },
-                    };
-                  }),
-                () => client.stat(entry.url),
-              ],
-              (check): Promise<unknown> => check(),
-            );
-            return intent;
-          },
+          beforeDelete: () =>
+            intents.read(async () => {
+              let intent!: DeleteIntent;
+              await settleTogether(
+                [
+                  () =>
+                    requireTrashEntry(client, driveRoot, entry, true, owner, (record, index) => {
+                      requirePending(pending, record);
+                      const url = indexUrlOf(driveRoot);
+                      const verify = index?.verifyHeaders;
+                      const etag = index?.etag ?? null;
+                      if (!index || !isStrongEtag(etag) || !verify)
+                        throw new DriveError("missing-validator", 409, url);
+                      const until = (record.leaseUntil as Date).getTime();
+                      intent = {
+                        url,
+                        etag,
+                        dataset: index.dataset,
+                        verifyHeaders: verify,
+                        verifyLease: () => {
+                          if (until <= Date.now())
+                            throw new DriveError("invalid-trash-record", 409, entry.url);
+                          // The last check before the DELETE: a renewal can't spoil it now.
+                          intents.used();
+                        },
+                      };
+                    }),
+                  () => client.stat(entry.url),
+                ],
+                (check): Promise<unknown> => check(),
+              );
+              return intent;
+            }),
         },
       );
       result.done.push({

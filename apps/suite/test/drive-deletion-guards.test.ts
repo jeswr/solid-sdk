@@ -301,6 +301,44 @@ it("skips heartbeats before a recorded intent and never queues renewals behind a
   }
 });
 
+it("a renewal that comes due during a deletion waits, and never spoils that deletion", async () => {
+  const pod = await wacPod();
+  const client = createSolidDriveClient({ storageUrl: ROOT, fetch: pod.fetch, webId: OWNER });
+  const source = `${PRIVATE}secret`;
+  const index = `${DRIVE}.trash/index.ttl`;
+  const item = await client.stat(source);
+  const { move } = client;
+  let intents = 0;
+  let writes = 0;
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  client.move = async function (from, to, policy, options) {
+    const read = options?.beforeDelete;
+    return move.call(this, from, to, policy, {
+      ...options,
+      beforeDelete: async () => {
+        const intent = await read?.();
+        intents++;
+        const before = pod.calls.filter(({ url, method }) => url === index && method === "PUT");
+        // The beat falls between reading the intent and the DELETE that depends on it.
+        await vi.advanceTimersByTimeAsync(15_000);
+        const after = pod.calls.filter(({ url, method }) => url === index && method === "PUT");
+        writes += after.length - before.length;
+        return intent as never;
+      },
+    });
+  };
+  try {
+    const result = await trashItems(client, DRIVE, [item], { webId: OWNER });
+    expect(result.failed).toEqual([]);
+    expect(result.done).toHaveLength(1);
+    expect(pod.pod.has(source)).toBe(false);
+    expect(intents).toBeGreaterThan(1);
+    expect(writes).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   "expired",
   "shortened",
